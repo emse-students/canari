@@ -26,7 +26,7 @@ peut-etre reformer un peu les espaces/audiences, je ne sais pas si on peut ameli
 | G3 | Nobody edits another person's post | the moderator tier may edit any post (`posts/posts.service.ts:592-608`, `canManage`) |
 | G4 | Republication stays THE inter-campus mechanism | it is (D38, D38b), beside co-organisation (D39) |
 | G5 | Public data matches only what Portail-etu shows | out of scope here |
-| G6 | An institution's members are managed by the platform admin only | its own `MANAGE_MEMBERS` holders and any reaching BDE manage them (section 6, row 5) |
+| G6 | An institution's members are managed by the platform admin only - **reversed 2026-12-02 by the owner**: its own `MANAGE_MEMBERS` holders manage them, the BDE-only flags and the archive staying the platform admin's ([decisions](decisions/owner-decisions-of-2026-12-02-institution-members.md)) | its own `MANAGE_MEMBERS` holders and any reaching BDE manage them (section 6, row 5) |
 | G7 | A BDE secretary may place themselves in any association they govern | already true through the super-admin tier (`mayAct`, `associations/associations.service.ts:2018-2035`) |
 
 | Round | # | Answer | Effect |

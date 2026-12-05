@@ -23,6 +23,7 @@ vi.mock('$lib/associations/api', async (original) => ({
   ...api,
 }));
 
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import EditProfileTab from './EditProfileTab.svelte';
 
 afterAll(adoptTransitionAnimations());
@@ -198,5 +199,63 @@ describe("a BDE's Campus events colour (review of #3539)", () => {
     expect(target.querySelector('[data-testid="neutral-event-color"]')).toBeNull();
     const payload = await save(target);
     expect(payload).not.toHaveProperty('neutralEventColor');
+  });
+});
+
+describe('what was typed and never saved (offline rule, 2026-11-30)', () => {
+  const nameInput = (target: HTMLElement) =>
+    [...target.querySelectorAll('input')].find(
+      (i) => i.value === 'Liste' || i.value === 'Renamed'
+    )!;
+  const draftKey = () => ACCOUNT_KEY.localDraft('user-a', `association-edit:${list.id}`);
+
+  it('survives a reload after a failed save, and is cleared once the save lands', async () => {
+    localStorage.clear();
+    localStorage.setItem('canari_saved_user', 'user-a');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const first = render(false);
+    const input = nameInput(first);
+    input.value = 'Renamed';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await tick();
+    expect(localStorage.getItem(draftKey())).not.toBeNull();
+    // The save fails (no network): the draft stays.
+    api.updateAssociation.mockRejectedValueOnce(new Error('offline'));
+    await save(first).catch(() => {});
+    // The app is killed and reopened: only the device remains.
+    mounted.pop()!();
+    document.body.innerHTML = '';
+    const second = render(false);
+    expect(nameInput(second).value).toBe('Renamed');
+    // The save now lands: nothing is left to keep.
+    api.updateAssociation.mockClear();
+    api.updateAssociation.mockResolvedValue({ ...list, name: 'Renamed' });
+    await save(second);
+    await vi.waitFor(() => expect(localStorage.getItem(draftKey())).toBeNull());
+    localStorage.clear();
+  });
+
+  it('a field another admin changed since is not overwritten, and a draft left with nothing is dropped', async () => {
+    localStorage.clear();
+    localStorage.setItem('canari_saved_user', 'user-a');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const field = (value: string) => ({
+      name: value,
+      description: '',
+      bio: '',
+      contactEmail: '',
+      promo: '',
+      name2: '',
+    });
+    // Typed against a name the server no longer has.
+    localStorage.setItem(
+      draftKey(),
+      JSON.stringify({ values: field('Typed on stale'), base: field('An older name') })
+    );
+    const target = render(false);
+    expect(nameInput(target).value).toBe('Liste');
+    expect(localStorage.getItem(draftKey())).toBeNull();
+    localStorage.clear();
   });
 });

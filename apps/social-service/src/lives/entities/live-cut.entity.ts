@@ -21,7 +21,7 @@ import type { LiveCutReason, LiveEndReason } from '../live.constants';
 @Check('live_cuts_reason', `reason IN ('spam', 'harassment', 'inappropriate', 'other')`)
 @Check(
   'live_cuts_live_end_reason',
-  `"liveEndReason" IN ('broadcaster', 'dropped', 'max_duration', 'cut')`
+  `"liveEndReason" IN ('broadcaster', 'association', 'dropped', 'max_duration', 'cut')`
 )
 export class LiveCut {
   @PrimaryColumn({ type: 'uuid', primaryKeyConstraintName: 'live_cuts_pkey' })

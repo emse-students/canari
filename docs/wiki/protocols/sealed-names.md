@@ -19,7 +19,7 @@ gateway relays socket payloads opaquely).
 
 | Reader | What it does | Who receives the name | Where it goes |
 | --- | --- | --- | --- |
-| `GroupsController` create (`POST mls/groups`) and rename (`PATCH`) | writes it | - | the client stops sending it (step 3) |
+| `GroupsController` create (`POST mls/groups`) and rename (`PATCH`) | writes it | - | the client stops sending it (step 3 part 2, built 2026-12-01); the server refuses it (slice C) |
 | `MembersController` `GET mls/users/:userId/groups` | serves it to the members' list; `repairGroupLabel` on the device used to treat it as the authority | members | the device's dated name (step 1, built) |
 | `MessagingService` push composition (`groupName` in `PushMessageInput`) | the push title when the device cannot decrypt | Google and Apple, in clear | closed by [content-free push](content-free-push.md); the device names the group from its own row |
 | `utils/join-ask-announce.ts` | "X veut rejoindre <groupName>" as push text and `contentArg` | Google and Apple, in clear | the device composes it from its row (`contentKey` already exists) |
@@ -465,26 +465,191 @@ card names the group after the sign-in; paste it in a chat: the card names it; t
 `/g/join/<token>` names nothing), and both phones (the link copied on the phone, opened on the other
 phone through the app link: the card names the group).
 
-## The remaining steps, in order
+## Step 3, part 2 - built (2026-12-01): this build never tells the server a group's name
 
-1. **Step 3 - the server stops knowing group names (about 1 week, native included).** Create and rename
-   send no name, and the server refuses one. The `groupName` push field and the join-ask
-   `contentArg` go. The native push path names the group from the mirrored rows (Android
-   `ChatBackgroundService`, iOS App Group copy). The invite preview's name moved to the link's
-   `#fragment` in part 1 (above); what is left is the server's `GET mls/group-invites/:token`
-   ceasing to answer `groupName`.
-   Builds older than step 1 read only the server's list, so this step ships behind the minimum-version
-   gate ([legacy-compatibility](../legacy-compatibility.md)) at the version decided below.
-2. **Step 4 - the held migration (about 1 day, then the owner's approval line).** Set `dm_groups.name`
-   to NULL with a before and after count of rows still readable by the server. Rollback: the column
-   stays and the clients write nothing to it, so reverting the code needs no schema change. The names
-   themselves come back only from the pre-migration dump. The migration is HELD
-   ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)).
-3. **Step 5 - the sealed community state (2 to 4 weeks).** Community name, photo, salon names, role
-   labels and community nicknames go into one state, sealed under a key the key group distributes and
-   versioned by a monotone counter. Every reader in the social-service table above moves to the
-   device. The slug and its unique index go, and `by-slug` becomes by-id. Its own held migration nulls
-   the columns, with a count.
+The owner's order of 2026-12-01: build now, ship in `1.8.6`. The floor is already `1.8.3` on both
+estates ([legacy-compatibility](../legacy-compatibility.md)), past the `1.7.2` the owner set for step 3,
+so every build still served dates its names by the members' frames (steps 1 and 2). This part changes
+the CLIENT only; the server keeps accepting and serving a name an older build sends, until slice C.
+
+- **Creation sends no name** (`createGroup`, `groupCreation.ts`: `createRemoteGroup(null, true)`). The
+  members learn it from the silent statement sent right after the row is written
+  (`stateCreatedGroupName`, step 2), a newcomer from the join push or the register answer. A DM still
+  sends its canonical `self::peer` key: that is an id pair, not a name anyone chose.
+- **The creation's statement is recorded BEFORE the row's first save** (review of #4369): the
+  statement is minted first and the row is written already holding it as `nameSync.statement`, so a
+  creation whose statement was never answered (the app killed, the socket down) is re-sent by the
+  next connection's sweep. `nameStatementDue` reads that record before the server's list: a recorded
+  own statement whose name is the row's name is re-sent (or done, once answered) whatever the list
+  says - the list names nothing for a group this build created, and read first it made the sweep
+  call the group unnamed and drop the statement for good. A clock refusal keeps the record, so the
+  sweep mints again with a sound clock; an eviction or a deleted group drops it.
+- **A newcomer takes the dated name from the register answer too** (`systemMessageHandler.ts`), with
+  the join push's bound and rule (`boundedRestatedGroupName`, taken only onto an undated row): a
+  device admitted through the register's sealed history bundle saw no join push, and with no name on
+  the server it had no other way to learn it before the next rename.
+- **A rename is the frame alone** (`renameGroupAndBroadcast`, `groupActions.ts`). The server's copy is
+  no longer written, so the whole `serverCopy` debt is gone: `OwedServerCopy`, its compare-and-set
+  settlement in `settleNameSync`, the `serverCopyOwed` result, and the client's
+  `renameGroup` (`PATCH mls/groups/:groupId`) with it. A pending frame that came back, or a re-send
+  that was delivered, owes nothing more. A row an older build saved with `nameSync.serverCopy` drops
+  that half on read (`parseNameSync`, `[LEGACY]` once per process at INFO), and its next save removes it.
+- **The server's list relabels only a PLACEHOLDER** (`repairGroupLabel`, `serverGroupConversation.ts`).
+  No build above the floor writes the list any more, so it is the name an older build last wrote, and
+  goes stale at the first rename made since. A dated name was already the members' word; now an
+  UNDATED name a member chose (this device's own rename answered with no server time, a statement the
+  server took without one) is kept too, and the disagreement is said once per name, by length. Only
+  an empty row name or a raw id is replaced. Decision taken here (reversible): the stale list wrongly
+  overriding a real name is now the likelier error than a real name the list could have corrected.
+  **The residual, accepted:** a row an older build labelled by a push's SENDER (below) and never
+  swept since is no longer repaired; every connection's sweep has repaired such rows for months, so
+  only one created between an older build's last sweep and its update to this one can remain.
+- **A group push placeholder is labelled by its id, never the sender's name**
+  (`placeholderIdentityForPushEntry`, `fcmCache.ts`). An unnamed group's push already carried no
+  name, and from slice C no group push does: a row labelled by the sender sat in the list as that
+  person's DM (the 2026-09-08 defect), and it is no placeholder the label repair can recognise. The
+  id is (`isRawId`), so the list draws the group by its members' first names until the join push or a
+  frame names it.
+- **Accepted meanwhile**, and recorded with its removal condition in
+  [legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01),
+  each until the device updates (a `1.8.6` device is covered by slice B, below):
+  - a NEW named group has no name on the server, so a killed app's notification on a build below
+    `1.8.6` titles it by the members' first names, never its name;
+  - a group renamed by a `1.8.6` device keeps its OLD name in the server's list and push, so a build
+    below `1.8.6` titles its notification, and an older build's list, by that old name;
+  - the join-request push composes its text from the server's name, so for a group this build
+    created it ends in "la conversation" on every build, until slice C composes it on the device;
+  - a `1.8.3`-`1.8.5` newcomer admitted through the register answer learns no name from it (only
+    `1.8.6` reads the name there) and shows the group by its members until the next rename.
+
+Tests: `groupName.test.ts` (the legacy half dropped, said once), `serverGroupConversation.nameSync.test.ts`
+(nothing owed to the server; the stale list relabels no chosen name, a placeholder still),
+`actions.discovery.test.ts` (an undated chosen name kept and said once; a placeholder relabelled),
+`visibleNotices.test.ts` (a delivered rename is the frame alone), `useConversations.ownNotice.svelte.test.ts`,
+`fcmCache.test.ts` (the placeholder by id), `groupCreation.unnamed.test.ts` (a named group sends no name;
+the statement is on the row at its first save), `systemMessageHandler.nickname.test.ts` (the register
+answer names the group, never over a dated name).
+
+## Slice B - built (2026-12-01): the dead-app push names a group from the DEVICE
+
+A and B merge together (review of #4369): without B, a killed app's notification for a group this
+build created would carry no name on any build.
+
+- **The WebView mirrors the name each group row shows** (`groupNameMirror.ts`, an `$effect` in
+  `ChatBackgroundService.svelte`): `heldGroupNames` keeps every group row (a row with no
+  `conversationType` is one, as every other reader takes it) with a name of its own (an empty name
+  and a raw-id placeholder are left out), and `mirrorGroupNames` restates the WHOLE set to
+  `store_group_names` whenever it changes - one write in flight, a failed one kept owed, hiding the
+  app flushes. The effect reads a TEXT key (the account and its names), so a message that changes no
+  name never re-runs it. **Each write is tagged with the account the rows belong to**, read with them
+  in the same derivation, never the account signed in when the write runs: a set read during an
+  account switch is never written under the next account, and that account's sign-out removes it
+  (review of #4369). **The sign-out retires the account first** (`forgetGroupNameMirror`, synchronously,
+  before its removal): it runs while the session still reads as signed in, and a row change in that
+  window writes nothing for that account until a new session of it opens the mirror again
+  (`openGroupNameMirror`, once per signed-in session). A missing cache key is a typed answer
+  (`GroupNamesStored`, `noKey`), never read out of an error's text: the set stays owed and the line is
+  said on the transition only, as Rust's `KeyPresence`. The sign-out removes it
+  (`forget_group_names`, from `stores/user.ts` and `sessionAuth.ts`), as does an account deletion
+  (`remove_account_push_and_name_files`) and the iOS wipe (`wipe_group_names`).
+- **The copy** (`commands/group_names.rs`) is **SEALED AT REST, exactly as the push cache**
+  (`native_cache`, its own purpose `GroupNames`, under the install's native cache key): principle 1,
+  and the file sits beside the push cache in a directory a background process reads. The file is
+  `{"userId", "groups": <base64 of the sealed {"userId", "groups": {id: name}}>}`: the owner in the
+  clear lets the sign-out and the account deletion prove whose copy it is with no key, and the owner
+  inside the seal is the one a reader compares, so a sealed set moved under another owner opens to
+  nothing. The app writes it with `app_cache_key`, in an ASYNC command whose key read and writes run
+  in `spawn_blocking` (as `with_app_mirror`): iOS runs a sync command inline on the main thread, and
+  the key read goes through the keystore plugin. The three native readers hand the key they already
+  read for the push cache (`NativeCacheKey.retrieve`, `retrieveNativeCacheKey`,
+  `CanariRetrieveNativeCacheKey`), read ONCE per push for the cache row and the title alike, to the
+  rule, a new last argument of `nativeUnnamedGroupTitle` and
+  `canari_native_unnamed_group_title`. With no key (the iOS Keychain before the first unlock, where
+  the push cache is unreadable too) nothing is written and nothing sealed is read
+  (`group-names-no-key`), never anything in the clear. Written through a temporary file renamed over
+  the old one, in the data directory and on iOS in the
+  App Group (`mirror_dirs`); capped at 5000 groups and 200 characters a name; a mirror stem of the
+  backup exclusion (`backup_exclusion.rs`, `ShareCapture.swift`). A copy naming another account is
+  never read (`group-names-other-account`).
+- **ONE Rust rule titles every group push** (`unnamed_group_title_from_json`,
+  `mobile/unnamed_group_label.rs`, behind `nativeUnnamedGroupTitle` and
+  `canari_native_unnamed_group_title`, names kept, the cache key added): the device's copy
+  (`"source": "sealed"`, read even when the message could not be opened), else the members' first
+  names (`"source": "members"`; an empty members array means no tree, `no-tree`, an ordinary state),
+  with `nameReason` on every answer with no label.
+- **The three native call sites ask it for EVERY group push** (`isGroup`), no longer only when the
+  push's `groupName` is empty - the discriminator the #4188 review named: once the server knows no
+  name, "empty" no longer means "unnamed". Each (`groupTitle` in `CanariFirebaseMessagingService.kt`
+  and `canari_NSE/NotificationService.swift`, `CanariGroupTitle` in `canari_push.mm`) takes the
+  device's name first, then a name the push still carries (logged `[LEGACY]` ONCE per process per
+  group, until slice C - a line per push is one its reader learns to skip), then the members' label,
+  then the generic word.
+- **The creation's statement has ONE send** (`claimNameStatementSend`, `groupName.ts`): claimed
+  before the row holding the record is written, released once its outcome is on the row (one `try`
+  from the claim to the hand-off, so any throw releases it); a connection sweep reading the record in
+  that gap leaves it, rather than sending the same `messageId` again. The sweep claims AFTER its
+  clock read and drain, then reads the row again and acts only on a verdict of the same kind and the
+  same frame: a creation answered and released during that await is not sent twice.
+- **A legacy `serverCopy` is dropped from EVERY row that held it** (`takeLegacyServerCopyRows`,
+  saved once at the end of the discovery sweep in `actions.ts`), a group this account left included,
+  which the per-group pass never visits: the `[LEGACY]` line goes quiet after one start.
+
+Tests: `group_names.rs` and `unnamed_group_label.rs` (`the_device_copy_of_the_name_comes_first`),
+`groupNameMirror.test.ts`, `messageNotificationShape.test.ts` (every group push asks; the order of the
+three sources in all three natives, the cache key handed by all three, the `[LEGACY]` line once per
+group), `nativeCacheSeal.test.ts` (the stem), `group_names.rs`
+(`the_names_are_sealed_and_bound_to_their_owner`, no key and another key read nothing),
+`serverGroupConversation.nameSync.test.ts` (a sweep in the gap leaves the creation's send).
+**Unverified:** Swift and Objective-C compile only on the release runner (the edits mirror the
+existing calls and the existing `retrieveNativeCacheKey` / `CanariRetrieveNativeCacheKey` pattern;
+the FFI gains one argument, changed in both headers); Kotlin and the Android JNI compile in CI only
+(no NDK on the workstation). **Readings owed on the Mi 9T AND the iPhone** (the first alpha carrying A and
+B): a killed app's notification for a NEW named group shows its name; after a rename made on a
+`1.8.6` device, a killed app's notification shows the NEW name.
+
+## The remaining steps, in order - the slicing (2026-12-01)
+
+Each slice is its own draft pull request, safe alone. A, B and C close step 3; D is step 4; E is
+step 5.
+
+1. **Slice A - built: the client never tells the server a group's name** (step 3 part 2, above;
+   ships in `1.8.6`).
+2. **Slice B - built: the dead-app push names a group from the DEVICE** (`1.8.6`, native included,
+   merged with A; above). The plan as written:
+   WebView mirrors every group row's dated name into a native copy (`group_names.json`, one file per
+   install naming its owner, the shape of `conversation_nicknames.json`; written through a temporary
+   file renamed over the old one; the App Group container on iOS). One Rust rule
+   (`src-tauri/src/mobile/unnamed_group_label.rs`, renamed to the group title) answers, for a push
+   that declares a group: the sealed name the copy holds, else the members' first names, else the
+   generic word - and the three native call sites (`presentFrame` in
+   `CanariFirebaseMessagingService.kt`, `handleMlsMessage` in `canari_NSE/NotificationService.swift`,
+   `CanariHandleMlsMessage` in `canari_push.mm`) call it for EVERY group push (`isGroup`), no longer
+   only when `groupName` is empty. That is the fix for the discriminator the #4188 review named: once
+   the server knows no name, "`groupName` empty" no longer means "unnamed". The push's `groupName`
+   stays the last resort while a server still sends it. Swift and Objective-C compile only on the
+   release runner; the reading is the one already owed for unnamed groups, extended to a named one.
+3. **Slice C - the server stops knowing group names** (behind the floor at the build carrying A and
+   B, so `1.8.7` at the earliest). `POST mls/groups` refuses a `name` on a group (400, typed), keeps
+   it on a DM (the `self::peer` key); `PATCH mls/groups/:groupId` goes; the group list, the group row
+   and `GET mls/group-invites/:token` answer no name for a group; `MessagingService` sends
+   `groupName: ''` and the join-ask push composes its text from `contentKey` alone (the device names
+   the group). The client's legacy branches go with it: the invite card's server `groupName`, and the
+   placeholder relabel from the list (the list names nothing any more).
+4. **Slice D - step 4, the HELD migration** (about 1 day, then the approval line). In
+   chat-delivery: count, then `UPDATE dm_groups SET name = NULL WHERE "isGroup" = true AND name IS
+   NOT NULL`, then count again, both counts logged by the migration. **Only groups**: a DM's row holds
+   its canonical `self::peer` key in that column, which the 1:1 lookup reads. `down()` is a no-op that
+   says so: the column stays, and the names come back only from the pre-migration dump - which is why
+   it is HELD ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Reverting the
+   code needs no schema change.
+5. **Slice E - step 5, the sealed community state (2 to 4 weeks)**, itself in four pull requests:
+   E1 the state's format and its sealing under a key the community's key group (Graine) distributes,
+   versioned by a monotone counter, written BESIDE the plaintext columns; E2 every reader of the
+   social-service table above moves to the device (lists, socket events carry ids only, push titles
+   composed on the device, the delete confirmation compared on the device, `by-slug` becomes by-id);
+   E3 the server stops accepting the plaintext, behind the floor carrying E2; E4 the held migration
+   nulling `channel_workspaces.name`, `channel_workspaces.slug` and `channels.name`, and dropping the
+   slug's unique index, with a before and after count.
 
 ## Decisions taken by the owner (2026-11-17)
 

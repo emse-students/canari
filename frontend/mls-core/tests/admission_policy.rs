@@ -194,11 +194,15 @@ fn a_device_rejoining_after_losing_its_state_is_accepted() {
 
 // ---- The legitimate paths that produce an entry no member made (review of #2817) ---------------
 //
-// One named test each. Every one is the commit #2815 refused and froze on; each must be MERGED, the
-// group must stay converged, and the verdict still names it (the `[UNINVITED_ENTRY]` count the
-// fix-forward is read on). And the ENTRANT names it too, before it builds: its standing on the very
-// GroupInfo it commits on is `NoLeafOfUser` - the fact its own report (`entrant-*` kinds) and, at the
-// emission side, its ask instead of a commit are decided on (slice 1 of the fix-forward).
+// One named test each. Every one is the commit #2815 refused and froze on. The ENTRANT names it
+// before it builds: its standing on the very GroupInfo it would commit on is `NoLeafOfUser` (slice 1
+// of the fix-forward). Since slice 3 that standing decides the door:
+// - in a 1:1 the peer IS the conversation, so it still enters by its own external commit, which is
+//   MERGED, the verdict still naming it (`direct-peer`);
+// - in a GROUP conversation it builds NOTHING and asks a member, whose Add (a member-signed commit,
+//   never `Uninvited`) and Welcome bring it in - the ask instead of the merge, pinned per producer.
+// The `[UNINVITED_ENTRY]` count the fix-forward is read on then holds no group entry of a client at
+// that build (docs/wiki/protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal).
 
 /// `entrant` lets itself into `gid` from `alice`'s base; alice (and `others`) merge the commit, and
 /// the entrant can read what alice sends next.
@@ -242,6 +246,55 @@ fn merged_and_converged(
     assert_eq!(plaintext, b"welcome back");
 }
 
+/// `entrant` - holding no leaf of its user in `gid` - builds NOTHING and is brought in by a MEMBER's
+/// Add instead (slice 3): `alice` adds its KeyPackage, `others` merge that member-signed commit,
+/// the entrant joins by the Welcome and reads what alice sends next.
+fn asked_and_added_by_a_member(
+    alice: &mut MlsManager,
+    others: &mut [&mut MlsManager],
+    entrant: &mut MlsManager,
+    entrant_id: &str,
+    gid: &str,
+) {
+    let info = alice.export_group_info(gid).expect("group info");
+    assert_eq!(
+        entrant.external_join_standing(&info).expect("standing"),
+        ExternalJoinStanding::NoLeafOfUser,
+        "the entrant reads that it holds no leaf, so in a group it asks instead of building"
+    );
+    let epoch_before = alice.get_epoch(gid).expect("epoch");
+    let kp = entrant
+        .generate_key_package()
+        .expect("the entrant's KeyPackage");
+    let (commit, welcome, _added, skipped) = alice
+        .add_members_bulk(gid, &[&kp])
+        .expect("the member answers the ask with an Add");
+    assert!(skipped.is_empty(), "the entrant's KeyPackage is added");
+    alice.merge_pending_commit_for(gid).expect("merge the Add");
+    for other in others.iter_mut() {
+        other
+            .process_incoming_message(gid, &commit)
+            .expect("every member merges a member's Add");
+    }
+    let rt = alice.export_ratchet_tree_for(gid).expect("tree");
+    entrant
+        .process_welcome(welcome.as_deref().expect("a Welcome"), Some(&rt))
+        .expect("the entrant joins by the member's Welcome");
+    assert_eq!(alice.get_epoch(gid).expect("epoch"), epoch_before + 1);
+    assert!(
+        sorted_identities(alice, gid).contains(&entrant_id.to_string()),
+        "the entrant holds a leaf, written by a member"
+    );
+    let ciphertext = alice
+        .send_message(gid, b"welcome back")
+        .expect("alice sends");
+    let plaintext = entrant
+        .process_incoming_message(gid, &ciphertext)
+        .expect("the entrant decrypts")
+        .expect("application message");
+    assert_eq!(plaintext, b"welcome back");
+}
+
 #[test]
 fn a_1_1_peer_whose_key_package_was_skipped_at_creation_enters_and_is_merged() {
     // alice created the 1:1 while bob had no usable KeyPackage, so the tree holds alice alone and
@@ -255,9 +308,19 @@ fn a_1_1_peer_whose_key_package_was_skipped_at_creation_enters_and_is_merged() {
 }
 
 #[test]
-fn a_user_whose_only_device_was_revoked_and_swept_comes_back_and_is_merged() {
+fn a_group_seat_whose_key_package_was_skipped_asks_and_is_added_by_a_member() {
+    // An Add skipped carol's KeyPackage, so her seat stands with no leaf (`entrant-unhonoured-seat`):
+    // her first device asks, and a member's Add brings her in.
+    let gid = "g-legit-skipped-kp-group";
+    let (mut alice, mut bob) = conversation_alice_bob(gid);
+    let mut carol = make_device("carol", "dev1");
+    asked_and_added_by_a_member(&mut alice, &mut [&mut bob], &mut carol, "carol:dev1", gid);
+}
+
+#[test]
+fn a_user_whose_only_device_was_revoked_and_swept_asks_and_is_added_by_a_member() {
     // bob's only device was revoked, so a member's stray sweep removed its leaf; bob's new device
-    // holds no leaf of its user any more.
+    // holds no leaf of its user any more (`entrant-no-device-row`).
     let gid = "g-legit-swept";
     let (mut alice, _bob) = conversation_alice_bob(gid);
     alice
@@ -265,15 +328,18 @@ fn a_user_whose_only_device_was_revoked_and_swept_comes_back_and_is_merged() {
         .expect("the sweep removes the revoked leaf");
     alice.merge_pending_commit_for(gid).expect("merge");
     let mut bob_new = make_device("bob", "dev2");
-    merged_and_converged(&mut alice, &mut [], &mut bob_new, "bob:dev2", gid);
+    asked_and_added_by_a_member(&mut alice, &mut [], &mut bob_new, "bob:dev2", gid);
 }
 
 #[test]
-fn a_user_whose_only_leaf_was_evicted_on_a_standing_seat_rejoins_and_is_merged() {
+fn a_user_whose_only_leaf_was_evicted_on_a_standing_seat_asks_and_is_added_by_a_member() {
     // bob's only leaf was evicted (a duplicate-leaf repair, a fork heal) while his roster seat still
-    // stands (`unhonoured-seat`): the same device id rejoins with no leaf of its user in the tree.
+    // stands (`entrant-not-pending`): the same device id comes back with no leaf of its user in the
+    // tree, so it asks. THE SAME DEVICE, under the key the members pinned for it: a member's Add
+    // refuses a package naming `bob:dev1` under any other key (`SignatureKeyChanged`,
+    // `device_trust`), and a device that lost its identity comes back under a NEW id instead.
     let gid = "g-legit-evicted";
-    let (mut alice, _bob) = conversation_alice_bob(gid);
+    let (mut alice, mut bob) = conversation_alice_bob(gid);
     let mut carol = make_device("carol", "dev1");
     let kp = carol.generate_key_package().expect("kp");
     let (_c, welcome, _a, _s) = alice.add_members_bulk(gid, &[&kp]).expect("add carol");
@@ -292,14 +358,9 @@ fn a_user_whose_only_leaf_was_evicted_on_a_standing_seat_rejoins_and_is_merged()
     carol
         .process_incoming_message(gid, &eviction)
         .expect("carol merges the eviction");
-    let mut bob_again = make_device("bob", "dev1");
-    merged_and_converged(
-        &mut alice,
-        &mut [&mut carol],
-        &mut bob_again,
-        "bob:dev1",
-        gid,
-    );
+    // bob's device no longer holds a usable group: it drops it, as the client does for an evicted one.
+    bob.forget_group(gid, 0);
+    asked_and_added_by_a_member(&mut alice, &mut [&mut carol], &mut bob, "bob:dev1", gid);
 }
 
 #[test]

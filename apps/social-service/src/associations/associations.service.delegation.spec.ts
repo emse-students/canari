@@ -37,6 +37,8 @@ function makeService(seed: Record<string, Partial<Association>>) {
       return Promise.resolve({ affected: 1 });
     }),
   };
+  /** The bell rows the transactional writes saved. */
+  const notices: Record<string, unknown>[] = [];
   // The transactional writes (request, cancel) read and write the same map through a manager.
   const manager = {
     findOne: jest.fn((_entity: unknown, { where: { id } }: { where: { id: string } }) =>
@@ -45,6 +47,21 @@ function makeService(seed: Record<string, Partial<Association>>) {
     update: jest.fn((_entity: unknown, id: unknown, patch: Partial<Association>) => {
       if (typeof id === 'string' && db.has(id)) Object.assign(db.get(id)!, patch);
       return Promise.resolve({ affected: 0 });
+    }),
+    // A new request is stamped and told to the receiver's shop managers in the same transaction
+    // (`delegation-request-notice.ts`): the stamp, then the receiver's MANAGE_PRODUCTS holders.
+    query: jest.fn((sql: string, params: unknown[]) => {
+      if (sql.includes('SET "paymentDelegationRequestedAt"')) {
+        const at = new Date('2026-12-01T10:00:00.000Z');
+        Object.assign(db.get(params[0] as string)!, { paymentDelegationRequestedAt: at });
+        return Promise.resolve([[{ at }], 1]);
+      }
+      return Promise.resolve([{ userId: 'shop-manager' }]);
+    }),
+    create: jest.fn((_entity: unknown, row: Record<string, unknown>) => row),
+    save: jest.fn((_entity: unknown, rows: Record<string, unknown>[]) => {
+      notices.push(...rows);
+      return Promise.resolve(rows);
     }),
   };
   Object.assign(assoRepo, {
@@ -71,7 +88,7 @@ function makeService(seed: Record<string, Partial<Association>>) {
     undefined as never, // userTagService
     { enabled: () => false, tell: async () => 0 } as never // lydiaNotifier
   );
-  return { service, db };
+  return { service, db, notices };
 }
 
 const ready = { lydiaOnboardingComplete: true, lydiaAccountId: 'vendor_x' };
@@ -194,6 +211,35 @@ describe('AssociationsService payment delegation', () => {
         parentAssociationId: 'parent',
         parentReady: true,
       });
+    });
+
+    it("tells the receiver's shop managers of a new request, once, naming it (owner, 2026-12-01)", async () => {
+      const { service, notices } = makeService({ club: { name: 'Club' }, parent: { ...ready } });
+      await service.requestPaymentDelegation('club', 'parent');
+      expect(notices).toEqual([
+        expect.objectContaining({
+          recipientId: 'shop-manager',
+          type: 'delegation_requested',
+          postId: 'parent',
+          actorId: 'system',
+          text: 'Club',
+          meta: { childId: 'club', requestedAt: '2026-12-01T10:00:00.000Z' },
+        }),
+      ]);
+      // The same request asked again is not a new one: nobody is told twice.
+      await service.requestPaymentDelegation('club', 'parent');
+      expect(notices).toHaveLength(1);
+    });
+
+    it('a request moved to another receiver is a new request, told to it', async () => {
+      const { service, notices } = makeService({
+        club: { name: 'Club' },
+        parent: { ...ready },
+        other: { ...ready },
+      });
+      await service.requestPaymentDelegation('club', 'parent');
+      await service.requestPaymentDelegation('club', 'other');
+      expect(notices.map((n) => n.postId)).toEqual(['parent', 'other']);
     });
 
     it.each([

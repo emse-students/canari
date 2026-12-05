@@ -28,7 +28,7 @@
           personalBestMs = standing.personalBestMs;
         }
       } catch {
-        // Badge is optional — swallow network errors.
+        // Badge is optional - swallow network errors.
       }
     })();
     return () => {

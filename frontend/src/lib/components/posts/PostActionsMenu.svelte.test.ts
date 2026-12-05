@@ -188,6 +188,33 @@ it('never lets the pencil follow canManage: the bin alone for a manager not serv
   expect(labels.some((t) => t.includes('Modifier le post'))).toBe(false);
 });
 
+it('offers "Republier en tant que..." to the author-officer only (D38b amended, 2026-11-29)', () => {
+  const onRequestRepublication = vi.fn();
+  // The author holding POST_AS_ASSO somewhere: served the gate, labelled as their own act.
+  const card = mountMenu({ canRequestRepublication: true, ownPost: true, onRequestRepublication });
+  card.querySelector('button')!.click();
+  flushSync();
+  const items = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+  const own = items.find((el) => el.textContent?.includes('Republier en tant que'));
+  expect(own).toBeDefined();
+  expect(items.some((el) => el.textContent?.includes('Demander à republier'))).toBe(false);
+  (own as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+  flushSync();
+  expect(onRequestRepublication).toHaveBeenCalledTimes(1);
+});
+
+it('offers nothing to republish as to an author who speaks for no association (no gate served)', () => {
+  const labels = menuLabels({ ownPost: true });
+  expect(labels.some((t) => t.includes('Republier en tant que'))).toBe(false);
+  expect(labels.some((t) => t.includes('Demander à republier'))).toBe(false);
+});
+
+it('keeps "Demander à republier" for a reader who is not the author', () => {
+  const labels = menuLabels({ canRequestRepublication: true });
+  expect(labels.some((t) => t.includes('Republier en tant que'))).toBe(false);
+  expect(labels.some((t) => t.includes('Demander à republier'))).toBe(true);
+});
+
 it('offers no request entry by default', () => {
   const card = mountMenu({});
   card.querySelector('button')!.click();

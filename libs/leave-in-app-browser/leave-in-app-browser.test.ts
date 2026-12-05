@@ -260,6 +260,13 @@ describe('the nginx gate', () => {
     );
   });
 
+  it("logs the requested route, mapped from $request_uri and not from the post-redirect $uri", () => {
+    expect(conf).toContain('map $request_uri $leave_iab_route {');
+    expect(conf).not.toContain('map $uri $leave_iab_route');
+    // First segment only: the class stops at '?' so a query string never reaches the log.
+    expect(conf).toContain('"~^/(?<first>[^/?]*)" "/$first";');
+  });
+
   it("serves the interstitial with gate.ts's CSP and headers, and passes the rest to authentik", () => {
     expect(conf).toContain(`add_header Content-Security-Policy "${interstitialCsp(html)}" always;`);
     expect(conf).toContain('add_header Cache-Control "no-store" always;');

@@ -86,6 +86,15 @@ for file in docker-compose.prod.yml docker-compose.dev.yml; do
     fail "$file: $declared services declared, $planned planned"
   fi
 
+  # chat-delivery is replaced BEFORE core: core's outbox calls routes a release adds to chat-delivery
+  # (`visitor-end`, #4427), so a new core must never drain against an old one. docs/wiki/visitor-sign-in.md.
+  order="$(printf '%s\n' "$plan" | cut -d' ' -f1 | grep -nxE 'chat-delivery-service|core-service' | cut -d: -f2 | tr '\n' ' ')"
+  if [ "$order" = "chat-delivery-service core-service " ]; then
+    ok "$file: chat-delivery-service is replaced before core-service"
+  else
+    fail "$file: replacement order is '$order', expected chat-delivery-service then core-service"
+  fi
+
   # The edge is the ONLY service holding the estate's host port, and it is pinned.
   holders="$(printf '%s' "$config" | "$PYTHON" -c '
 import json, sys
@@ -152,7 +161,12 @@ for v in json.load(sys.stdin)["services"]["frontend"].get("volumes") or []:
       var="target_${svc//-/_}"
       case "${rot%%:*}" in
       frontend)
-        if grep -qF "map \"\" \$$var { default $svc:${rot#*:}; }" "$FRONTEND_NGINX" && grep -qF "proxy_pass http://\$$var" "$FRONTEND_NGINX"; then
+        # At rest as a list line, or - for a service of ROTATION_SIDE_SERVICES - as the default of a map
+        # that includes the service's optional side file.
+        if { grep -qF "map \"\" \$$var { default $svc:${rot#*:}; }" "$FRONTEND_NGINX" ||
+          { grep -qF "map \"\" \$$var {" "$FRONTEND_NGINX" && grep -qF "    default $svc:${rot#*:};" "$FRONTEND_NGINX" &&
+            grep -qF "include /etc/nginx/targets/frontend-$svc.entrie[s];" "$FRONTEND_NGINX"; }; } &&
+          grep -qF "proxy_pass http://\$$var" "$FRONTEND_NGINX"; then
           ok "$file: $svc is proxied to through \$$var, $svc:${rot#*:} at rest in the frontend image"
         else
           fail "$file: $svc is routed through the frontend on port ${rot#*:}, but the frontend image has no \$$var at rest, or proxies through none"
@@ -374,6 +388,35 @@ else
   fail "rotation_block renders '$(line_of chat-gateway 3000)' / '$(line_of chat-gateway 3000 canari-chat-gateway-2)'"
 fi
 
+# A SERVICE OF ROTATION_SIDE_SERVICES HAS NO LINE IN THE LIST, and its target is a side file: nothing at
+# rest, one `"" <container>:<port>;` entry during a take-out, nothing again once restored.
+side_dir="$(mktemp -d)"
+side_out="$(
+  # shellcheck source-path=SCRIPTDIR source=../../../infrastructure/lib/rolling.sh
+  . "$ROLLING"
+  # shellcheck disable=SC2030 # this subshell's own
+  ROTATION_DIR="$side_dir"
+  rotation_routes_set <<<"$(printf 'chat-gateway overlap no frontend:3000 img\ncall-service overlap no frontend:3004 img\n')"
+  sf="$(rotation_side_file frontend call-service)"
+  rotation_write frontend "" ""
+  printf 'rest-list:%s rest-entry:%s\n' "$(grep -c call_service "$side_dir/frontend.conf")" "$(grep -c '^"" ' "$sf")"
+  rotation_write frontend call-service "$(rotation_block call-service 3004 canari-call-service-2)"
+  printf 'out-entry:%s changed:%s\n' "$(grep -c '^"" canari-call-service-2:3004;$' "$sf")" "$ROTATION_CHANGED"
+  rotation_write frontend chat-gateway "$(rotation_block chat-gateway 3000 canari-chat-gateway-2)"
+  printf 'sibling-keeps-entry:%s\n' "$(grep -c '^"" canari-call-service-2:3004;$' "$sf")"
+  rotation_write frontend call-service "$(rotation_block call-service 3004)"
+  printf 'restored-entry:%s\n' "$(grep -c '^"" ' "$sf")"
+  rotation_write frontend "" ""
+  printf 'back-entry:%s\n' "$(grep -c '^"" ' "$sf")"
+)"
+rm -rf "$side_dir"
+if [ "$side_out" = "$(printf 'rest-list:0 rest-entry:0\nout-entry:1 changed:yes\nsibling-keeps-entry:1\nrestored-entry:0\nback-entry:0')" ]; then
+  ok "call-service's target is a side file: absent from the list, an entry during a take-out, kept by a sibling's write, no entry once restored or at rest"
+else
+  fail "the side file of call-service misbehaves: $(tr '\n' ' ' <<<"$side_out")"
+fi
+
+
 # THE RESTING FORM IS THE LIST THE FRONTEND IMAGE BAKES: between deploys a list names each service by
 # its DNS name, exactly as an estate with no such deploy reads it, so the seed and the image can never
 # disagree about what "no replacement in progress" looks like.
@@ -384,7 +427,7 @@ resting="$(
   . "$ROLLING"
   rotation_routes_set <<<"$PROD_PLAN"
   printf '%s\n' "$ROTATION_ROUTES" | while read -r svc via port; do
-    [ "$via" = frontend ] && rotation_block "$svc" "$port"
+    [ "$via" = frontend ] && ! rotation_is_side "$svc" && rotation_block "$svc" "$port"
   done | sort
 )"
 if [ -n "$resting" ] && [ "$baked" = "$resting" ]; then

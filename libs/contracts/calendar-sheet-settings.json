@@ -1,0 +1,20 @@
+{
+  "description": "Every setting of a month sheet of the agenda (docs/wiki/frontend/modules/calendar.md, 'A month is a saved project, and publishing it freezes two files'): the bounds and defaults the export page's controls offer (DEFAULT_EXPORT_OPTIONS and its *_MAX constants in frontend/src/lib/utils/calendarExport.ts) and the ones social-service accepts in a saved month (calendar-month-rules.ts). Each side's spec asserts its constants equal these, so a control can never offer a value the save refuses.",
+  "numbers": {
+    "bgOpacity": { "min": 0, "max": 100, "default": 100 },
+    "scrimOpacity": { "min": 0, "max": 80, "default": 0 },
+    "vignetteOpacity": { "min": 0, "max": 100, "default": 0 },
+    "bgBlur": { "min": 0, "max": 40, "default": 0 },
+    "cellBgOpacity": { "min": 0, "max": 100, "default": 82 },
+    "logoOpacity": { "min": 0, "max": 100, "default": 55 }
+  },
+  "colors": {
+    "textColor": "#ffffff",
+    "accentColor": "#a01f2d",
+    "cellBg": "#8b939c"
+  },
+  "choices": {
+    "cellBorderWidth": { "values": [0, 1, 2, 3], "default": 2 },
+    "cellBorderColor": { "values": ["dark", "light"], "default": "dark" }
+  }
+}

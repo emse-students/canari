@@ -162,7 +162,7 @@ export function hashSeedToU32(seed: string): number {
   return h >>> 0;
 }
 
-/** Mulberry32 PRNG — small, fast, good enough for board generation. */
+/** Mulberry32 PRNG - small, fast, good enough for board generation. */
 export function mulberry32(seed: number): Rng {
   let state = seed >>> 0;
   return () => {
@@ -660,7 +660,7 @@ function applyCspAssists(
     return changed;
   }
 
-  // Always split into components — joint 2^n on a wide frontier is too costly at high density.
+  // Always split into components - joint 2^n on a wide frontier is too costly at high density.
   for (const component of frontierComponents(constraints, frontier)) {
     if (component.length > maxVars) continue;
     const { forcedMines, forcedSafe } = deduceForced(
@@ -679,7 +679,7 @@ function applyCspAssists(
 
 /**
  * Runs logical assists until the board stabilizes (basic chords + CSP).
- * Used for no-guess generation / solvability checks only — not during play.
+ * Used for no-guess generation / solvability checks only - not during play.
  * During play, flag-then-open chords are manual via {@link chordCell}.
  */
 export function runAutoAssists(
@@ -817,7 +817,7 @@ function solveUntilStuck(
   let stuckSets: number[][] = [];
   if (!won && !lost) {
     const { constraints } = collectConstraints(sim);
-    // Prefer mixed sets (both mines and clears) — uniform sets yield empty perturbs.
+    // Prefer mixed sets (both mines and clears) - uniform sets yield empty perturbs.
     stuckSets = constraints
       .map((c) => c.vars)
       .filter((vars) => {
@@ -912,7 +912,7 @@ function tathamPerturb(
 
     let type: number;
     if (knownAny.has(i)) {
-      type = 3; // already deduced — last resort swap partner
+      type = 3; // already deduced - last resort swap partner
     } else {
       const x = i % board.width;
       const y = Math.floor(i / board.width);
@@ -1748,13 +1748,15 @@ export interface VerifyResult {
 /**
  * Replays `moves` on a fresh board generated from `seed` by the named `generator` (the one the
  * challenge was issued with; 1 for a challenge that predates versions).
- * Server anti-cheat uses this: a score is accepted only when replay ends in `won`.
+ * Server anti-cheat uses this: a score is accepted only when replay ends in `won`. `observe` is told of each
+ * move before it is applied, to judge the game by what the board showed then; it cannot change the replay.
  */
 export function verifySolve(
   seed: string,
   moves: ReadonlyArray<MinesweeperMove>,
   config: MinesweeperConfig = CHALLENGE,
-  generator: GeneratorVersion = 1
+  generator: GeneratorVersion = 1,
+  observe?: (board: MinesweeperBoard, move: MinesweeperMove, index: number) => void
 ): VerifyResult {
   if (moves.length === 0) {
     return { ok: false, status: 'playing', reason: 'no_moves' };
@@ -1764,7 +1766,7 @@ export function verifySolve(
   }
 
   const board = createBoard(config, seed, generator);
-  for (const move of moves) {
+  for (const [index, move] of moves.entries()) {
     if (board.status !== 'playing') break;
     if (!Number.isInteger(move.x) || !Number.isInteger(move.y)) {
       return {
@@ -1774,6 +1776,8 @@ export function verifySolve(
         generation: board.generationReport,
       };
     }
+    // The evidence of a cheat reads the board as the player saw it, BEFORE the move (`cheat.ts`); it changes nothing.
+    observe?.(board, move, index);
     if (move.type === 'reveal') revealCell(board, move.x, move.y);
     else if (move.type === 'flag') toggleFlag(board, move.x, move.y);
     else

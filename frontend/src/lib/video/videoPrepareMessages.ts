@@ -26,6 +26,8 @@ export function videoPrepareFailureMessage(error: VideoPrepareError): string | n
       return m.video_prepare_failed();
     case 'interrupted':
       return m.video_prepare_interrupted();
+    case 'metadata':
+      return m.video_prepare_metadata();
   }
 }
 
@@ -43,6 +45,7 @@ export function isUnpreparableFault(fault: VideoPrepareFault): boolean {
     case 'too-long':
     case 'unsupported':
     case 'too-large':
+    case 'metadata':
       return true;
     case 'encode':
     case 'interrupted':

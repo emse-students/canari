@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { flushMacrotask } from '../../test/flush';
 import { AnswerBodyLostError, NotFromApiError } from '$lib/utils/apiJson';
 import {
   isSessionQuestionOpen,
@@ -44,8 +43,6 @@ const {
   setSessionExpiredHandler,
   setToken,
   isRefreshCredentialProvenDead,
-  noteAccountErasedOnServer,
-  isAccountErasedOnServer,
   clearAuth,
 } = await import('$lib/stores/auth');
 const { IdentitySplitError, getIdentitySplit } = await import('$lib/stores/tokenIdentity.svelte');
@@ -309,20 +306,6 @@ describe('the dead-credential latch, as a fact a caller can read', () => {
   });
 });
 
-describe('the erased-account latch, which spares a sign-out its push deregistration', () => {
-  it('reads true once the deletion was answered, and false again with a new credential', () => {
-    setToken(liveToken());
-    expect(isAccountErasedOnServer()).toBe(false);
-
-    noteAccountErasedOnServer();
-    expect(isAccountErasedOnServer()).toBe(true);
-
-    // A new credential is a new account (or a restored one): the verdict is about the old one.
-    setToken(liveToken());
-    expect(isAccountErasedOnServer()).toBe(false);
-  });
-});
-
 describe('the fetch a refresh is made with', () => {
   it("uses the caller's fetch when one is handed over - the root load's `event.fetch`", async () => {
     // Runs after the latch was lifted above. SvelteKit warns on every navigation when a `load`
@@ -459,31 +442,25 @@ describe('the sign-out handler', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for the handlers own work (the push deregistration) before it revokes the session', async () => {
+  it('sends the revocation as the only request of a sign-out: the server ends the push rows with the session', async () => {
     const { setSignOutHandler } = await import('$lib/stores/auth');
     setToken(liveToken());
     const order: string[] = [];
-    let release!: () => void;
-    const deregistration = new Promise<void>((resolve) => {
-      release = resolve;
-    }).then(() => {
-      order.push('push deregistered');
-    });
     fetchMock.mockImplementation(async (url: unknown) => {
       order.push(`fetch ${String(url)}`);
       return new Response('', { status: 200 });
     });
-    setSignOutHandler(() => deregistration);
+    setSignOutHandler(() => {
+      order.push('handler');
+    });
 
-    const signingOut = clearAuth('chosen');
-    // The revocation must not have been sent while the deregistration is still pending.
-    await flushMacrotask();
-    expect(order).toEqual([]);
-    release();
-    await signingOut;
+    await clearAuth('chosen');
     setSignOutHandler(null);
 
-    expect(order).toEqual(['push deregistered', expect.stringContaining('/api/auth/logout')]);
+    // Handler first (the live session stops), then ONE request - the revocation. No push
+    // deregistration travels with a credential that can have gone stale: the revocation owns it.
+    expect(order).toEqual(['handler', expect.stringContaining('/api/auth/logout')]);
+    expect(order.some((line) => line.includes('/push/'))).toBe(false);
   });
 
   it('does not stop the sign-out when the handler throws', async () => {

@@ -1,5 +1,6 @@
 import { fromBase64, toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
+import { IdbConnection } from './idbConnection';
 import { appendLog } from '$lib/utils/sessionLog';
 import { OutboxPayloadUnreadableError } from './outboxCodec';
 import type { OutboxBlobRef, OutboxEntry } from './types';
@@ -20,10 +21,14 @@ import type { OutboxBlobRef, OutboxEntry } from './types';
 // prefix is what the device wipe enumerates, so this one is swept by the existing wipe, and
 // `closeOutboxBlobStores` is its own step there because a delete BLOCKS on an open connection.
 //
-// ENCRYPTION. Each blob is AES-256-GCM under a RANDOM per-entry key that lives only in the row's
-// encrypted payload (`media.blob.keyB64`). So the blob is unreadable without the device key (which
-// opens the row), a row and its blob die together, and a PIN change - which does not re-encrypt
-// outbox rows - changes nothing about this store that it had not already done to the row.
+// ENCRYPTION. Each blob is AES-256-GCM under a RANDOM per-entry key. For an outbox row that key lives
+// only in the row's encrypted payload (`media.blob.keyB64`): the blob is unreadable without the device
+// key (which opens the row), a row and its blob die together, and a PIN change - which does not
+// re-encrypt outbox rows - changes nothing about this store that it had not already done to the row.
+// EXCEPTION: a SALON attachment kept for a restart (`utils/chat/salonAttachmentBlob.ts`) has no outbox
+// row; its key sits in the salon unsent FILE ledger in `localStorage`, in the clear, exactly where the
+// unsent salon texts already sit. There the encryption only keeps the bytes apart from the key; the
+// ledger is the one guarded thing, swept by the account deletion.
 //
 // ORDER (the storage layers enforce it): blob FIRST, row SECOND. A blob with no row is invisible
 // garbage the boot sweep deletes; a row with no blob is a typed, visible failure
@@ -117,6 +122,8 @@ interface BlobRecord {
 }
 
 const openStores = new Set<OutboxBlobStore>();
+/** The in-flight write ids of each account, shared by its store instances (see `writing`). */
+const writingByUser = new Map<string, Set<string>>();
 
 /** Close every open blob connection so the wipe's `deleteDatabase` can complete (it BLOCKS otherwise). */
 export async function closeOutboxBlobStores(): Promise<number> {
@@ -168,49 +175,45 @@ export function idbCommitted(tx: IDBTransaction): Promise<void> {
 
 /** The per-user store of queued attachment bytes. Connection opened lazily, closed by `close()`. */
 export class OutboxBlobStore {
-  private readonly dbName: string;
-  private dbPromise: Promise<IDBDatabase> | null = null;
-  /** Ids between their blob write and the end of their row write, in THIS document. */
-  private readonly writing = new Set<string>();
+  /**
+   * The connection to `CanariDBOutbox_<userId>`, reopened when the system closes it. A delete by
+   * another document (the wipe) ENDS it, the default: this store never re-creates the wiped
+   * database, and the next storage layer opened for the account builds a new store.
+   */
+  private readonly connection: IdbConnection;
+  /**
+   * Ids between their blob write and the end of their row (or ledger entry) write, in THIS document.
+   * SHARED by every store instance of the account: the writer (a salon attachment's own short-lived
+   * instance) and the sweep (the storage layer's) are different instances, and the sweep must see the
+   * window by state, not only by the grace.
+   */
+  private readonly writing: Set<string>;
 
   constructor(userId: string) {
-    this.dbName = DB_PREFIX + userId;
+    let shared = writingByUser.get(userId);
+    if (!shared) writingByUser.set(userId, (shared = new Set()));
+    this.writing = shared;
+    this.connection = new IdbConnection({
+      name: DB_PREFIX + userId,
+      version: 1,
+      upgrade: (db) => {
+        const store = db.createObjectStore(STORE, { keyPath: 'id' });
+        store.createIndex(BY_CREATED, 'createdAt', { unique: false });
+      },
+      // Registered while it holds a connection, so the wipe can close it before its delete.
+      onOpen: () => openStores.add(this),
+    });
   }
 
-  private open(): Promise<IDBDatabase> {
-    if (!this.dbPromise) {
-      this.dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-        const req = indexedDB.open(this.dbName, 1);
-        req.onupgradeneeded = () => {
-          const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-          store.createIndex(BY_CREATED, 'createdAt', { unique: false });
-        };
-        req.onsuccess = () => {
-          const db = req.result;
-          // A delete from another tab (the wipe) must not be blocked by this connection.
-          db.onversionchange = () => {
-            db.close();
-            this.dbPromise = null;
-          };
-          openStores.add(this);
-          resolve(db);
-        };
-        req.onerror = () => {
-          this.dbPromise = null;
-          reject(req.error);
-        };
-      });
-    }
-    return this.dbPromise;
+  /** A transaction on this store's database (see {@link IdbConnection.transaction}). */
+  private transaction(mode: IDBTransactionMode): Promise<IDBTransaction> {
+    return this.connection.transaction(STORE, mode);
   }
 
   /** Release the connection; a later call reopens it. */
   async close(): Promise<void> {
     openStores.delete(this);
-    const pending = this.dbPromise;
-    this.dbPromise = null;
-    if (!pending) return;
-    await pending.then((db) => db.close()).catch(() => undefined);
+    await this.connection.close();
   }
 
   /**
@@ -244,8 +247,7 @@ export class OutboxBlobStore {
         key,
         bytes as BufferSource
       );
-      const db = await this.open();
-      const tx = db.transaction(STORE, 'readwrite');
+      const tx = await this.transaction('readwrite');
       const done = idbCommitted(tx);
       const record: BlobRecord = { id, iv, cipher, createdAt: Date.now() };
       tx.objectStore(STORE).put(record);
@@ -265,10 +267,8 @@ export class OutboxBlobStore {
    */
   async get(id: string, keyB64: string): Promise<Uint8Array> {
     Log.d('outboxBlob.get', { id });
-    const db = await this.open();
-    const record = (await idbRequest(
-      db.transaction(STORE, 'readonly').objectStore(STORE).get(id)
-    )) as BlobRecord | undefined;
+    const tx = await this.transaction('readonly');
+    const record = (await idbRequest(tx.objectStore(STORE).get(id))) as BlobRecord | undefined;
     if (!record) {
       Log.d('outboxBlob.get.missing', { id });
       throw new OutboxBlobMissingError(id);
@@ -295,8 +295,7 @@ export class OutboxBlobStore {
 
   /** Remove `id`'s blob. Absent is success. */
   async delete(id: string): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(STORE, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).delete(id);
     await done;
@@ -305,8 +304,7 @@ export class OutboxBlobStore {
   /** Remove every blob (account reset). Storage layers call it through {@link clearOutboxBlobsLast}. */
   async clear(): Promise<void> {
     Log.d('outboxBlob.clear');
-    const db = await this.open();
-    const tx = db.transaction(STORE, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(STORE).clear();
     await done;
@@ -314,14 +312,10 @@ export class OutboxBlobStore {
 
   /** Every stored id with its write time, read from the index KEYS only - no blob is loaded. */
   async list(): Promise<Array<{ id: string; createdAt: number }>> {
-    const db = await this.open();
+    const tx = await this.transaction('readonly');
     const out: Array<{ id: string; createdAt: number }> = [];
     await new Promise<void>((resolve, reject) => {
-      const req = db
-        .transaction(STORE, 'readonly')
-        .objectStore(STORE)
-        .index(BY_CREATED)
-        .openKeyCursor();
+      const req = tx.objectStore(STORE).index(BY_CREATED).openKeyCursor();
       req.onsuccess = () => {
         const cursor = req.result;
         if (!cursor) return resolve();
@@ -343,9 +337,19 @@ export class OutboxBlobStore {
    * another tab. Both cases are blobs written seconds ago, and only the age test excludes them; the
    * set and the read order narrow the window, they do not close it.
    */
-  async sweep(listRowIds: () => Promise<Iterable<string>>, now = Date.now()): Promise<string[]> {
+  async sweep(
+    listRowIds: () => Promise<Iterable<string>>,
+    now = Date.now(),
+    /**
+     * Owners that are not outbox rows but hold bytes here all the same: the salon attachments the
+     * unsent ledger keeps across a kill (`salonAttachmentBlob.ts`). Without them the sweep would
+     * delete a file the next start is about to send.
+     */
+    otherOwners: () => Iterable<string> = () => []
+  ): Promise<string[]> {
     const stored = await this.list();
     const rowIds = new Set(await listRowIds());
+    for (const id of otherOwners()) rowIds.add(id);
     const garbage = stored.filter((b) => {
       const owner = outboxBlobOwner(b.id);
       return (

@@ -61,7 +61,7 @@ export async function dismissBiometricPromptImpl(): Promise<void> {
 
 /**
  * Enables biometric unlock.  The device key is already in the platform keystore, stored by
- * `store_push_context` during PIN login — no additional keystore write is needed.  We just
+ * `store_push_context` during PIN login - no additional keystore write is needed.  We just
  * mark the flag and clear the session device key so future logins go through the biometric
  * path (`retrieve_device_key` behind a single BiometricPrompt).
  */
@@ -78,11 +78,11 @@ export async function enrollBiometricImpl(): Promise<void> {
       biometricPrompt.close();
     }
     if (!result.enrolled) {
-      appendLog('[BIOMETRIC] No biometric enrolled on device — falling back to PIN.');
+      appendLog('[BIOMETRIC] No biometric enrolled on device - falling back to PIN.');
       showToast(m.auth_biometric_no_biometric_enrolled(), 'info');
       return;
     }
-    // Biometric is now enabled — wipe the session device key so the next launch
+    // Biometric is now enabled - wipe the session device key so the next launch
     // uses the keystore path (getKeyBytes → BiometricPrompt).
     clearDeviceKeyAndWrapKey();
     // Also clear the "stay signed in" persistence flag so the device key is

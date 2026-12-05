@@ -46,6 +46,7 @@ import { MutedError } from '$lib/moderation/muteCheck';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { localizedMessage } from '$lib/utils/localizedError';
 import { overDailyLimitSentence } from '$lib/utils/mediaErrors';
+import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { videoPrepareFailureMessage } from '$lib/video/videoPrepareMessages';
 
@@ -136,6 +137,8 @@ export function publishFailureMessage(
   if (error instanceof ApiRefusalError && error.code === COMMENT_POST_NOT_PUBLISHED) {
     return m.post_comment_not_published_refusal();
   }
+  const refusedPicture = imageNotCleanableMessage(error);
+  if (refusedPicture) return refusedPicture;
   if (isVideoPrepareError(error)) return videoPrepareFailureMessage(error) ?? fallback;
   // A file the media service refused because the member reached the daily bound: its own sentence,
   // the one the chat thread shows (`overDailyLimitSentence`).

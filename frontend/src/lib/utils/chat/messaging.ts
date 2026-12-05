@@ -60,6 +60,7 @@ import {
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { forgetOwedSalonWrite, isSalonWriteOwed, oweSalonWrite } from './salonOwed';
+import { livingSalonAttachmentIds } from './salonAttachmentSend';
 import {
   clearSalonLanes,
   joinSalonLane,
@@ -209,9 +210,9 @@ const serverHolds = new Map<
 
 /**
  * Counts one more "not now" on a salon send and returns the run, DURABLE for a text: its unsent
- * ledger entry carries it, so a reload resumes the same run. An attachment has no ledger entry, and
- * its run is this page life's hold (`serverHolds`); so is a text whose ledger write failed, which
- * that write already reported.
+ * ledger entry carries it, so a reload resumes the same run. An attachment's run stays this page
+ * life's hold (`serverHolds`): its entry (in the file ledger) does not carry the count. So is a
+ * text whose ledger write failed, which that write already reported.
  */
 function countSalonUnavailable(messageId: string, send: SalonSend): number {
   const inMemory = (serverHolds.get(messageId)?.attempts ?? 0) + 1;
@@ -269,7 +270,7 @@ const resumingSalonSends = new Set<string>();
 
 /** The message ids this page life is still sending or can retry - what is NOT an orphan of a past life. */
 export function liveSalonSendIds(): ReadonlySet<string> {
-  return new Set([...salonSends.keys(), ...resumingSalonSends]);
+  return new Set([...salonSends.keys(), ...resumingSalonSends, ...livingSalonAttachmentIds()]);
 }
 
 /**
@@ -716,9 +717,10 @@ async function takeSalonTurn(
 /**
  * Posts a salon ATTACHMENT whose file is uploaded and whose echo already shows the real envelope
  * (`salonAttachmentSend.ts`), through the same machinery as a text ({@link deliverSalonSend}): the
- * gate, the offline hold, `unconfirmed`, Retry and Discard. Not written to the unsent ledger, which
- * rebuilds a text and could not rebuild this payload: a reload before the answer loses the row, as it
- * loses the upload before it.
+ * gate, the offline hold, `unconfirmed`, Retry and Discard. Its LEDGER ENTRY (a file, not a text) was
+ * written when the file was kept (`salonAttachmentSend.ts`) and is cleared here with a text's, when
+ * the server answers or the member discards it: a kill before the answer resumes it from the kept
+ * file, which uploads again under the same client id.
  *
  * @returns the refusal sentence, or `null` when sent or held for the reconnect.
  */
@@ -950,19 +952,32 @@ let resumeTail: Promise<unknown> = Promise.resolve();
 export function resumeUnsentSalonSends(
   userId: string,
   depsFor: (conversationKey: string) => SendMessageDeps | null,
-  conversationKey: string | null
+  conversationKey: string | null,
+  resumeAttachment?: ResumeSalonAttachment
 ): Promise<UnsentSalonText[]> {
   // ONE TAKE AT A TIME: the session's resume and a salon opened at the same instant would both read
   // the ledger before either marked an entry live, and draw it twice.
-  const run = resumeTail.then(() => resumeOrphans(userId, depsFor, conversationKey));
+  const run = resumeTail.then(() =>
+    resumeOrphans(userId, depsFor, conversationKey, resumeAttachment)
+  );
   resumeTail = run.catch(() => undefined);
   return run;
 }
 
+/**
+ * Draws a kept salon attachment again and uploads it from the file kept on the device. True when the
+ * entry is handled (started, or dropped because its file is gone); false to keep it for the salon's
+ * next opening.
+ */
+export type ResumeSalonAttachment = (
+  entry: QueuedSalonText & { attachment: NonNullable<UnsentSalonText['attachment']> }
+) => Promise<boolean>;
+
 async function resumeOrphans(
   userId: string,
   depsFor: (conversationKey: string) => SendMessageDeps | null,
-  conversationKey: string | null
+  conversationKey: string | null,
+  resumeAttachment?: ResumeSalonAttachment
 ): Promise<UnsentSalonText[]> {
   const session = currentSalonSession();
   const orphans = await takeOrphanedSalonTexts(userId, conversationKey, liveSalonSendIds());
@@ -981,10 +996,12 @@ async function resumeOrphans(
   // THEIR PLACES IN EACH SALON'S ORDER ARE RESERVED NOW, in the ledger's order (the order they were
   // written in), before any of them waits for its salon: the gates and the echo writes below resolve
   // in whatever order they do, and none of that may decide which one the server receives first.
+  // A kept attachment takes its place when its upload ends and it is handed to the send machinery,
+  // as a fresh one does: nothing is reserved for it here.
   for (const key of new Set(resumable.map((o) => o.conversationKey))) {
     reserveSalonLaneTurns(
       key,
-      resumable.filter((o) => o.conversationKey === key).map((o) => o.messageId)
+      resumable.filter((o) => o.conversationKey === key && !o.attachment).map((o) => o.messageId)
     );
   }
   void Promise.all(
@@ -1010,6 +1027,17 @@ async function resumeOrphans(
         deps.log(
           `[SEND] unanswered salon message ${entry.messageId.slice(0, 8)}... of a past page life drawn again under its client id`
         );
+        if (entry.attachment) {
+          const handled = resumeAttachment
+            ? await resumeAttachment({ ...entry, attachment: entry.attachment })
+            : false;
+          if (!handled) {
+            console.warn(
+              `[SEND] kept salon attachment ${entry.messageId.slice(0, 8)}... not resumed: kept in the ledger for its salon's next opening`
+            );
+          }
+          return;
+        }
         const queued = await queueSalonSend(entry, deps);
         if (!queued.echoed) {
           console.error(
@@ -1020,7 +1048,7 @@ async function resumeOrphans(
         // Registered in `salonSends` by now, or left in the ledger for the salon's next opening -
         // and then its reserved place must not hold the salon: the next opening reserves it again.
         resumingSalonSends.delete(entry.messageId);
-        if (!salonSends.has(entry.messageId)) {
+        if (!entry.attachment && !salonSends.has(entry.messageId)) {
           releaseSalonTurn(entry.messageId, { log: appendLog }, 'not resumed in this opening');
         }
       }

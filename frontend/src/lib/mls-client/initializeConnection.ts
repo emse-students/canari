@@ -7,7 +7,9 @@ import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isAppInForeground, onAppForegroundChange } from '$lib/utils/appForeground';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { onPageDeparture } from '$lib/utils/pageUnload';
 import { getIsTabLeader } from './tabLeader';
 import { adminQueuesChanged } from '$lib/admin/adminQueueCounts.svelte';
 import { isGroupInCreation } from '$lib/utils/chat/groupsInCreation';
@@ -246,7 +248,13 @@ export async function openGatewayConnection(
       // of production traffic - while the browser fills the page's own `CloseEvent` with `1006`
       // regardless, because a closing handshake cannot complete inside an unload. Do not re-add it:
       // this frame already tells the gateway everything a close code would, and earlier.
-      window.addEventListener('beforeunload', () => mlsService.sendDisconnect(), { once: true });
+      //
+      // SAID AT THE DEPARTURE, NEVER AT `beforeunload` (review of #4251): an unsaved-changes prompt
+      // answered "Stay", or a `mailto:` link, fires `beforeunload` and the page stays - and the frame
+      // made the gateway drop a socket the page then kept for good. `utils/pageUnload.ts` decides the
+      // departure (the `pagehide` after a `beforeunload`); listened once per service, so a page that
+      // stays and leaves later still says it, and a reconnect does not register a second listener.
+      sayDisconnectAtDeparture(mlsService);
     }
     return true;
   } catch (wsErr: unknown) {
@@ -362,6 +370,11 @@ export async function syncConnectionAfterWsOpen(
       // messages arriving, which a device with no published KeyPackage never receives. So a
       // refusal no longer has rows claiming a repair is in progress behind it.
       showToast(m.chat_device_limit_reached({ max: e.max ?? '' }), 'error', 12_000);
+    } else if (isSuspendedFailure(e)) {
+      // The OS stopped the request (`suspensionEpoch.ts`); nothing failed on the server.
+      log(
+        "[KP] Publication cut by the app's suspension - welcome_request deferred to next connection"
+      );
     } else {
       log(`[KP] Publication failed (${e}) - welcome_request deferred to next connection`);
     }
@@ -744,4 +757,17 @@ export async function initializeConnection(
   if (!connected) return undefined;
 
   return syncConnectionAfterWsOpen(deps);
+}
+
+/** The services whose `disconnect` is already said at the page's departure. */
+const disconnectSaidAtDeparture = new WeakSet<IMlsService>();
+
+/**
+ * Sends the gateway's `disconnect` control frame when the page LEAVES - the departure
+ * `utils/pageUnload.ts` decides, never a `beforeunload` that may be cancelled. Once per service.
+ */
+function sayDisconnectAtDeparture(mlsService: IMlsService): void {
+  if (disconnectSaidAtDeparture.has(mlsService)) return;
+  disconnectSaidAtDeparture.add(mlsService);
+  onPageDeparture({ left: () => mlsService.sendDisconnect() });
 }

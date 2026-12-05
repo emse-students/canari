@@ -224,7 +224,7 @@ Internet
                  `- /*              -> SvelteKit static (build/)
 ```
 
-Backend services use `expose:` (not `ports:`) in production — only accessible within the Docker internal network.
+Backend services use `expose:` (not `ports:`) in production - only accessible within the Docker internal network.
 
 ## Sequence diagrams
 

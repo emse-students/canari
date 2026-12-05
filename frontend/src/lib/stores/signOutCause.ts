@@ -27,5 +27,10 @@ export type SignOutCause =
   | 'session-expired'
   /** This device was revoked by its owner from another device, and is being wiped. */
   | 'device-revoked'
+  /**
+   * A passing-computer session ended (signed out, revoked or expired), and this browser's copy of
+   * the account is being erased (docs/wiki/visitor-sign-in.md).
+   */
+  | 'visitor-ended'
   /** Another tab of this origin deleted the account; nothing shared is revoked from here. */
   | 'account-deleted-in-another-tab';

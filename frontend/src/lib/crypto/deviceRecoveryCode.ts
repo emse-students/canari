@@ -23,6 +23,7 @@ import { liveDeviceKey, withDeviceKeyHeld } from '$lib/db/deviceKeyGate';
 import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { generateRecoveryCodeBytes, RECOVERY_CODE_BYTES } from './backupRecoveryCode';
+import { fromB64, toB64 } from '$lib/utils/sealedEntry';
 
 /** Where the code an export uses came from. */
 export type RecoveryCodeOrigin =
@@ -52,16 +53,6 @@ interface SealedCode {
   v: 1;
   iv: string;
   ct: string;
-}
-
-function toB64(bytes: Uint8Array): string {
-  let binary = '';
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary);
-}
-
-function fromB64(b64: string): Uint8Array {
-  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
 /** The stored entry, or `null` when there is none or it is not one this module wrote. */

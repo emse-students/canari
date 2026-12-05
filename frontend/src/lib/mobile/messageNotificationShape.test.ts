@@ -108,17 +108,18 @@ describe('an unreadable direct message does not repeat its sender (owner, 2026-1
     expect(nse).toContain(
       'senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale'
     );
-    // The decrypted banner's title is the push's name, or an unnamed group's members' label.
+    // The decrypted banner's title is the name the device holds, the push's, or the members' label.
     expect(nse.match(/groupName: groupName, declaredGroup: isGroup,/g)).toHaveLength(1);
     expect(nse.match(/groupName: titleName, declaredGroup: isGroup,/g)).toHaveLength(1);
-    // Both iOS paths title an unnamed group through the ONE Rust rule, declared in both headers
-    // (`mobile/unnamed_group_label.rs`), only when the push declares a group and names none.
-    expect(nse).toContain('canari_native_unnamed_group_title(dir.path, ctx.userId, groupId');
-    expect(nse).toContain('groupName.isEmpty && isGroup == true');
+    // Both iOS paths title EVERY group push through the ONE Rust rule, declared in both headers
+    // (`mobile/unnamed_group_label.rs`; sealed names slice B: an empty push name no longer means
+    // unnamed).
+    expect(nse).toMatch(/canari_native_unnamed_group_title\(\s*dir\.path, ctx\.userId, groupId/);
+    expect(nse).not.toContain('groupName.isEmpty && isGroup == true');
     expect(app).toContain(
       'canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String'
     );
-    expect(app).toContain('groupName.length == 0 && isGroup != nil && isGroup.boolValue');
+    expect(app).not.toContain('groupName.length == 0 && isGroup != nil');
     expect(app).toContain('CanariShowMessageNotification(shownName, titleName, body,');
     for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
       expect(read(header), header).toContain('char *canari_native_unnamed_group_title(');
@@ -254,7 +255,7 @@ describe('an unnamed group with no label says why, at the level it deserves', ()
   const APPLE = resolve(here, '../../../src-tauri/gen/apple');
   const nse = readFileSync(join(APPLE, 'canari_NSE/NotificationService.swift'), 'utf8');
   const app = readFileSync(join(APPLE, 'Sources/canari/canari_push.mm'), 'utf8');
-  const ORDINARY = '"alone", "name-unknown", "no-name-file", "other-account"';
+  const ORDINARY = '"alone", "name-unknown", "no-name-file", "other-account", "no-tree"';
 
   it('Android: the ordinary reasons at info, any other reason at error', () => {
     expect(kotlin).toContain(`${ORDINARY} ->\n                Log.i(TAG, "[GROUP_LABEL]`);
@@ -268,11 +269,81 @@ describe('an unnamed group with no label says why, at the level it deserves', ()
     expect(nse).toMatch(
       /default:\s*NseLog\.log\.error\("\[CanariNSE\] \[GROUP_LABEL\][^"]*ERROR no label/
     );
-    expect(app).toContain(
-      '[@[ @"alone", @"name-unknown", @"no-name-file", @"other-account" ] containsObject:reason]'
+    expect(app).toMatch(
+      /\[@\[ @"alone", @"name-unknown", @"no-name-file", @"other-account", @"no-tree" \]\s*containsObject:reason\]/
     );
     expect(app).toMatch(
       /\} else \{\s*NSLog\(@"\[CanariPush\] \[GROUP_LABEL\] group=%@ ERROR no label/
     );
+  });
+});
+
+describe('sealed names slice B: every group push asks the device for its name first', () => {
+  const APPLE = resolve(here, '../../../src-tauri/gen/apple');
+  const nse = readFileSync(join(APPLE, 'canari_NSE/NotificationService.swift'), 'utf8');
+  const app = readFileSync(join(APPLE, 'Sources/canari/canari_push.mm'), 'utf8');
+
+  it('the title is asked for EVERY group push, never only when the push names none', () => {
+    expect(kotlin).toMatch(
+      /val titleName = if \(isGroup == true\) \{\s*groupTitle\(groupId, decrypted, groupName, cacheKey\)/
+    );
+    expect(nse).toMatch(/isGroup == true\s*\? \(Self\.groupTitle\(/);
+    expect(app).toMatch(
+      /if \(isGroup != nil && isGroup\.boolValue\) \{\s*titleName = CanariGroupTitle\(groupId, decrypted, groupName, cacheKey\)/
+    );
+  });
+
+  it('every reader hands the install cache key, read ONCE per push for the cache and the title', () => {
+    expect(kotlin).toMatch(/ctx\.locale,\s*cacheKey,\s*\)\)/);
+    expect(kotlin).toMatch(/val cacheKey = NativeCacheKey\.retrieve\(this\)/);
+    expect(kotlin).toContain('pushServerAt, cacheKey)');
+    expect(kotlin).toContain('groupTitle(groupId, decrypted, groupName, cacheKey)');
+    expect(nse).toContain('ctx.locale, cacheKey)');
+    expect(nse).toContain('let cacheKey = Self.retrieveNativeCacheKey()');
+    expect(nse).toContain('isGroup: isGroup, result: msg, cacheKey: cacheKey)');
+    expect(nse).toContain('canari_native_seal_cache_line(cacheKey, plainLine)');
+    expect(app).toMatch(/\(ctx\.locale \?: @""\)\.UTF8String,\s*cacheKey\.UTF8String\);/);
+    expect(app).toContain('NSString *cacheKey = CanariRetrieveNativeCacheKey();');
+    expect(app).toContain('isGroup, decrypted, cacheKey);');
+    expect(app).toContain('CanariGroupTitle(groupId, decrypted, groupName, cacheKey)');
+    for (const header of ['canari_NSE/canari_mls_ffi.h', 'Sources/canari/canari_rust_bridge.h']) {
+      expect(readFileSync(join(APPLE, header), 'utf8'), header).toContain(
+        'const char *locale, const char *cache_key_b64);'
+      );
+    }
+  });
+
+  it('the [LEGACY] line is said once per process per group, in all three', () => {
+    expect(kotlin).toContain('if (legacyTitledGroups.add(groupId)) Log.i(TAG,');
+    expect(nse).toContain('Self.legacyTitledGroups.insert(groupId).inserted');
+    expect(app).toMatch(
+      /if \(firstTime\)\s*NSLog\(@"\[CanariPush\] \[GROUP_LABEL\] group=%@ \[LEGACY\]/
+    );
+  });
+
+  it('the device copy wins, then a name the push still carries, then the members', () => {
+    for (const [source, sealed, legacy, members] of [
+      [kotlin, 'source == "sealed"', 'serverName.isNotEmpty()', 'titled by its members'],
+      [
+        nse,
+        'answer["source"] as? String == "sealed"',
+        '!serverName.isEmpty',
+        'titled by its members',
+      ],
+      [
+        app,
+        '[answer[@"source"] isEqual:@"sealed"]',
+        'serverName.length > 0',
+        'titled by its members',
+      ],
+    ]) {
+      const at = (needle: string) => {
+        const i = source.indexOf(needle);
+        expect(i, needle).toBeGreaterThan(-1);
+        return i;
+      };
+      expect(at(sealed)).toBeLessThan(at(legacy));
+      expect(at(legacy)).toBeLessThan(at(members));
+    }
   });
 });

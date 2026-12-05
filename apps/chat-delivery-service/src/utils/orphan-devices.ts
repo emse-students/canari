@@ -64,13 +64,24 @@ export const ORPHAN_LIFE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * The daily count. `$3` is the GC's cutoff (now - 90 days): `insideGcWindow` counts the orphans
  * whose key package is younger than it - the ones nothing else will ever collect.
+ *
+ * `web` and `ownerLiveElsewhere` are the CAUSE's evidence, not a second predicate (read on production
+ * 2026-12-03: 216 of 233 orphans were browsers, 198 of those belonged to an account alive on another
+ * device). `web` counts the browser installs (the id's `web-` prefix, `generateDeviceId`);
+ * `ownerLiveElsewhere` counts the orphans whose account published a key package from ANOTHER device
+ * inside the life window - the account is not gone, only this install is. Neither proves a device is
+ * closed (the owner may return to the browser), so neither selects anything to delete.
  */
 export const ORPHAN_DEVICES_SQL = `${orphanCte('')}
 SELECT count(*)::int AS "devices",
        COALESCE(sum(o."rows"), 0)::int AS "rows",
        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM key_package k
                                        WHERE k."userId" = o."userId" AND k."deviceId" = o."deviceId"
-                                         AND k."createdAt" >= $3))::int AS "insideGcWindow"
+                                         AND k."createdAt" >= $3))::int AS "insideGcWindow",
+       count(*) FILTER (WHERE o."deviceId" LIKE 'web-%')::int AS "web",
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM key_package k
+                                       WHERE k."userId" = o."userId" AND k."deviceId" <> o."deviceId"
+                                         AND k."createdAt" > $2))::int AS "ownerLiveElsewhere"
   FROM orphan o`;
 
 /** The hand procedure's allowlist (step 1): one row per orphan device. Parameters `$1`, `$2`. */
@@ -96,6 +107,10 @@ export interface OrphanDeviceCount {
   devices: number;
   rows: number;
   insideGcWindow: number;
+  /** Of `devices`: the browser installs. */
+  web: number;
+  /** Of `devices`: those whose account is alive on another device. */
+  ownerLiveElsewhere: number;
 }
 
 /**
@@ -116,9 +131,12 @@ export async function reportOrphanDevices(
     devices: rows[0]?.devices ?? 0,
     rows: rows[0]?.rows ?? 0,
     insideGcWindow: rows[0]?.insideGcWindow ?? 0,
+    web: rows[0]?.web ?? 0,
+    ownerLiveElsewhere: rows[0]?.ownerLiveElsewhere ?? 0,
   };
   logger.log(
     `[ORPHAN_DEVICES] devices=${count.devices} rows=${count.rows} insideGcWindow=${count.insideGcWindow} ` +
+      `web=${count.web} ownerLiveElsewhere=${count.ownerLiveElsewhere} ` +
       `- queued rows, no session, no push token, not revoked, no life in 7 days`
   );
   return count;

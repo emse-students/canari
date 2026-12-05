@@ -13,19 +13,25 @@ export class PushDeliveryDaily {
   @PrimaryColumn({ type: 'date' })
   day: string;
 
-  /** The send path: `PushDeliveryKind`. */
+  /** The send path, or `wake_fetch` for the answers of `GET /mls/push/wake`: `PushDeliveryKind`. */
   @PrimaryColumn({ type: 'varchar', length: 16 })
   kind: string;
 
-  /** `android` or `ios`. */
+  /** `android` or `ios`; `unknown` for a wake fetch by a device with no registration left. */
   @PrimaryColumn({ type: 'varchar', length: 16 })
   platform: string;
 
-  /** `attempted`, `accepted`, `failed` or `pruned` (`PushDeliveryOutcome`). */
+  /**
+   * `attempted`, `accepted`, `failed`, `pruned` or `woken`; for `wake_fetch`, `served`,
+   * `served_again` or `gone` (`PushDeliveryOutcome`).
+   */
   @PrimaryColumn({ type: 'varchar', length: 16 })
   outcome: string;
 
-  /** The provider's code of a `failed` row; empty for every other outcome. */
+  /**
+   * The provider's code of a `failed` row; the `WakeCode` of a `woken` or `wake_fetch` row
+   * (`message/visible`, `message/silent`, `envelope`); empty for every other outcome.
+   */
   @PrimaryColumn({ type: 'varchar', length: 96, default: '' })
   code: string;
 

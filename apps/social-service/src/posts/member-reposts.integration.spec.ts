@@ -229,6 +229,7 @@ maybe('member reposts against PostgreSQL (migrations 121, 123)', () => {
     // A replay is a no-op (the deploy ledger may run it twice).
     await q(migration('121_member_reposts.sql'));
     await q(migration('123_member_repost_notices.sql'));
+    await q(migration('196_post_told.sql'));
     await q(`INSERT INTO associations (id, name, slug) VALUES ($1, 'A2', 'a2'), ($2, 'A3', 'a3')`, [
       A2,
       A3,

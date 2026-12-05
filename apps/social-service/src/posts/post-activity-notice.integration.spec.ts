@@ -9,6 +9,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- post-activity-notice.integration
  */
+import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
 import { Logger } from '@nestjs/common';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -80,7 +81,10 @@ maybe('one live notification per post (owner, 2026-11-14) against PostgreSQL', (
   }
 
   beforeAll(async () => {
-    admin = new Client({ connectionString: URL });
+    // The service's own session settings (`PG_SESSION_OPTIONS`, JIT off) on every connection, as
+    // `AppModule` opens its pool: with JIT on, the bell's one statement compiled for tens of seconds
+    // once the report gate grew (2026-12-01).
+    admin = new Client({ connectionString: URL, options: PG_SESSION_OPTIONS });
     await admin.connect();
     await q(`CREATE SCHEMA ${schema}`);
     await q(`SET search_path TO ${schema}, public`);
@@ -120,7 +124,11 @@ maybe('one live notification per post (owner, 2026-11-14) against PostgreSQL', (
     }
     // The bell's one statement reads what its target gates name (`bell-row-gates.ts`).
     await createBellTargetTables((sql) => q(sql));
-    pool = new Pool({ connectionString: URL, max: 16, options: `-c search_path=${schema},public` });
+    pool = new Pool({
+      connectionString: URL,
+      max: 16,
+      options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public`,
+    });
   });
 
   afterAll(async () => {

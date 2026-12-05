@@ -71,4 +71,14 @@ describe('ChannelService - the distribution group-info transport reads who answe
       stored: false,
     });
   });
+
+  it("maps the forwarded refusal of a base ahead of the group into the client's word, typed", async () => {
+    const svc = serviceAnswering(() =>
+      Response.json({ stored: false, refused: 'base_ahead_of_group', publisherActive: true })
+    );
+    await expect(svc.publishDistributionGroupInfo(scope, 'AAAA', 3, 'd1')).resolves.toEqual({
+      stored: false,
+      refused: 'base-ahead-of-group',
+    });
+  });
 });

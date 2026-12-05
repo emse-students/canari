@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { compressImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
+import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { SocialApiError } from '$lib/associations/api';
 import { Log } from '$lib/utils/Log';
 
@@ -55,6 +56,8 @@ export async function prepareQuestionImage(file: File): Promise<File> {
 
 /** The sentence the editor shows for a failed question image upload, from the error's TYPE. */
 export function questionImageUploadError(err: unknown): string {
+  const refusedPicture = imageNotCleanableMessage(err);
+  if (refusedPicture) return refusedPicture;
   if (err instanceof QuestionImageTypeError) return m.form_builder_image_type_refused();
   if (err instanceof QuestionImageTooLargeError) return m.form_builder_image_too_large();
   if (err instanceof SocialApiError && err.status === 413) return m.form_builder_image_too_large();

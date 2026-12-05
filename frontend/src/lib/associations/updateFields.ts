@@ -40,6 +40,13 @@ export const UPDATE_FIELD_RIGHTS: Record<UpdateField, UpdateFieldRight> = {
   parentAssociationId: PLATFORM_ADMIN_ONLY,
 };
 
+/**
+ * The fields the platform administrator ALONE writes on an INSTITUTION - the mirror of the server's
+ * `INSTITUTION_PLATFORM_ADMIN_FIELDS` (lead, 2026-12-02): its managers run its roster, not its
+ * archive.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FIELDS: readonly UpdateField[] = ['archived'];
+
 /** The fields the profile form sends: what `editRights().profile` is computed from. */
 export const PROFILE_FORM_FIELDS: readonly UpdateField[] = [
   'name',
@@ -53,14 +60,19 @@ export const PROFILE_FORM_FIELDS: readonly UpdateField[] = [
 
 /**
  * Whether a reader in `ctx` may write EVERY field of `fields` - the server refuses the whole body
- * on one missing right, so a form is editable only when all of its fields are.
+ * on one missing right, so a form is editable only when all of its fields are. `ctx.assoType`
+ * narrows `INSTITUTION_PLATFORM_ADMIN_FIELDS` to the platform admin on an institution.
  */
 export function mayWriteFields(
   fields: readonly UpdateField[],
   ctx: Parameters<typeof mayActOnAssociation>[1]
 ): boolean {
   return fields.every((field) => {
+    const adminOnly =
+      ctx.assoType === 'institution' && INSTITUTION_PLATFORM_ADMIN_FIELDS.includes(field);
     const right = UPDATE_FIELD_RIGHTS[field];
-    return right === PLATFORM_ADMIN_ONLY ? ctx.isGlobalAdmin : mayActOnAssociation(right, ctx);
+    return right === PLATFORM_ADMIN_ONLY || adminOnly
+      ? ctx.isGlobalAdmin
+      : mayActOnAssociation(right, ctx);
   });
 }

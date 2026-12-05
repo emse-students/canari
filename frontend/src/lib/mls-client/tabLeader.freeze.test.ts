@@ -12,7 +12,13 @@
  * browser can freeze ONE of them. Nothing is stubbed inside the module.
  */
 
-import { fakeLockManager, openDocument, settle, type Doc } from './tabLeaderDocuments.test-helper';
+import {
+  fakeLockManager,
+  leavePage,
+  openDocument,
+  settle,
+  type Doc,
+} from './tabLeaderDocuments.test-helper';
 
 describe('tabLeader - a document the browser suspends gives up the lead', () => {
   let manager: ReturnType<typeof fakeLockManager>;
@@ -75,7 +81,7 @@ describe('tabLeader - a document the browser suspends gives up the lead', () => 
     expect(manager.queued()).toBe(0);
 
     // The leader closes while the follower is frozen: nobody is handed a lock it cannot use.
-    leader.fire('beforeunload');
+    leavePage(leader);
     await settle();
     expect(frozen.mod.getTabLeadership()).toBe('follower');
     expect(manager.isHeld()).toBe(false);
@@ -87,18 +93,44 @@ describe('tabLeader - a document the browser suspends gives up the lead', () => 
     expect(frozen.promoted).toBe(1);
   });
 
-  it('a leader going into the back/forward cache releases as a freeze does; a plain pagehide does not', async () => {
+  it('a leader going into the back/forward cache releases as a freeze does', async () => {
     const leader = await openDocument();
     const waiting = await openDocument();
-
-    leader.fire('pagehide', { persisted: false });
-    await settle();
-    expect(leader.mod.getTabLeadership()).toBe('leader');
 
     leader.fire('pagehide', { persisted: true });
     await settle();
     expect(waiting.mod.getTabLeadership()).toBe('leader');
     expect(leader.mod.getTabLeadership()).toBe('follower');
+    // Into the cache, it is suspended, not leaving: it will be restored.
+    expect(leader.mod.leaderLockReleasedForUnload()).toBe(false);
+  });
+
+  it('a non-persisted pagehide in a Tauri WebView keeps the lead, and says so', async () => {
+    const leader = await openDocument();
+    const waiting = await openDocument();
+    // The runtime is read at the event: a WebView whose backgrounding may fire `pagehide`.
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {} });
+    try {
+      leader.fire('pagehide', { persisted: false });
+      await settle();
+      expect(leader.mod.getTabLeadership()).toBe('leader');
+      expect(leader.mod.leaderLockReleasedForUnload()).toBe(false);
+      expect(waiting.mod.getTabLeadership()).toBe('follower');
+      expect(leader.logs.some((l) => l.includes('the lead is kept'))).toBe(true);
+    } finally {
+      delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    }
+  });
+
+  it('a non-persisted pagehide releases even with no beforeunload before it: the document is going', async () => {
+    const leader = await openDocument();
+    const waiting = await openDocument();
+
+    leader.fire('pagehide', { persisted: false });
+    await settle();
+    expect(leader.mod.getTabLeadership()).toBe('follower');
+    expect(leader.mod.leaderLockReleasedForUnload()).toBe(true);
+    expect(waiting.mod.getTabLeadership()).toBe('leader');
   });
 
   it('a second freeze of a former leader demotes nothing again', async () => {
@@ -385,7 +417,7 @@ describe('tabLeader - a freeze that lands between the grant and its callback', (
     const follower = await openDocument();
 
     freezeAtGrant = () => follower.fire('freeze');
-    leader.fire('beforeunload');
+    leavePage(leader);
     await settle();
 
     expect(follower.mod.getTabLeadership()).toBe('follower');

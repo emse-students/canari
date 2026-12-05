@@ -22,11 +22,20 @@ export class SessionPushEnding {
   deviceId!: string | null;
 
   /**
-   * Why the session ended (`logout`, `revoked-by-owner`, `revoked-others`, `replay`, `restored`),
+   * Why the session ended (`logout`, `revoked-by-owner`, `revoked-others`, `replay`, `restored`,
+   * `expired` - a visitor session the sweep deleted),
    * for the log.
    */
   @Column({ type: 'varchar', length: 32 })
   cause!: string;
+
+  /**
+   * The ended session was a passing-computer sign-in bound to {@link deviceId} (migration 037): the
+   * pass also retires that device on chat-delivery-service before ending its push registration
+   * (docs/wiki/visitor-sign-in.md). False for every other ending.
+   */
+  @Column({ type: 'boolean', default: false })
+  retireDevice!: boolean;
 
   /**
    * When the session ended. A token minted before it may still register for one access-token TTL,

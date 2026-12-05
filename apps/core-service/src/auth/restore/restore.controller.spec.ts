@@ -55,7 +55,6 @@ describe('AuthController restore routes', () => {
     registrationOptions: jest.Mock;
     registeredKeyOf: jest.Mock;
     allowedOrigins: jest.Mock;
-    allowedOriginsDigest: jest.Mock;
     register: jest.Mock;
     assertionOptions: jest.Mock;
     verifyAssertion: jest.Mock;
@@ -89,7 +88,6 @@ describe('AuthController restore routes', () => {
       registrationOptions: jest.fn().mockResolvedValue({ challenge: 'c' }),
       registeredKeyOf: jest.fn().mockResolvedValue(null),
       allowedOrigins: jest.fn().mockReturnValue(['android:apk-key-hash:play']),
-      allowedOriginsDigest: jest.fn().mockReturnValue('0123456789abcdef'),
       register: jest
         .fn()
         .mockResolvedValue({ status: 'registered', credentialId: 'cred', replaced: null }),
@@ -157,7 +155,6 @@ describe('AuthController restore routes', () => {
         // What the client compares its own signing origin with, before it mints any key.
         origins: ['android:apk-key-hash:play'],
         // Legacy, for builds before 1.8.0 that record an origin refusal against it.
-        originsDigest: '0123456789abcdef',
       });
       // The refresh id is passed down: only the session's CURRENT credential may register a key.
       expect(restore.isLiveSessionOf).toHaveBeenCalledWith(

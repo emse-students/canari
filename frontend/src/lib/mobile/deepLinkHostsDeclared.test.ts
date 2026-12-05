@@ -36,6 +36,8 @@ const SERVER_HOSTS = [
   'admin-profile-corrections',
   'admin-moderation',
   'admin-alumni-duplicates',
+  // A new mail (lot 4): `MailWatchBridge.kt` posts fr.emse.canari://mail/<conversation>.
+  'mail',
 ];
 
 /** The checkout return. */

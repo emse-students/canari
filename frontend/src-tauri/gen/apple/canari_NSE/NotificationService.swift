@@ -103,6 +103,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// process from the app, so it does not need to share the app's lock, but its own
   /// concurrent invocations must serialize writes to avoid torn NDJSON.
   private static let fcmCacheLock = NSLock()
+  /// The groups whose push was titled by the name the push carried, said once per process each
+  /// (`groupTitle`), under `legacyTitledLock`.
+  private static var legacyTitledGroups = Set<String>()
+  private static let legacyTitledLock = NSLock()
 
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
@@ -142,7 +146,11 @@ class NotificationService: UNNotificationServiceExtension {
 
     let userInfo = request.content.userInfo
     let type = Self.string(userInfo["type"]) ?? "message"
-    NseLog.log.notice("[CanariNSE] didReceive type=\(type, privacy: .public)")
+    // The footprint the run STARTS from (the process may be reused across pushes), so every
+    // `stage=` line below reads against it.
+    let entry = NseOutcomeLog.footprintMB()
+    NseLog.log.notice(
+      "[CanariNSE] didReceive type=\(type, privacy: .public) footprintMB=\(entry.now, privacy: .public) processPeakMB=\(entry.processPeak, privacy: .public)")  // log-safe: a push type label and two MiB counts
     // Every run first erases what this extension donated for an account no longer signed in -
     // the one process that can (`settleMessageDonations`).
     Self.settleMessageDonations {
@@ -401,7 +409,7 @@ class NotificationService: UNNotificationServiceExtension {
     // shape: fixed sentences, nothing variable (the content-free rule).
     case "social_live_cut", "social_live_suspended", "social_live_withdrawn",
       "social_live_reinstated", "social_admin_profile_correction", "social_admin_report",
-      "social_admin_alumni_duplicate":
+      "social_admin_alumni_duplicate", "social_community_nickname_report":
       let stem = String(key.dropFirst("social_".count))
       composed = (
         Self.localized("notif.social.\(stem).title", locale: locale),
@@ -605,8 +613,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// origin and nowhere else. The server enforces the same at the other end (`publicMediaIconId`);
   /// both halves are needed, and this is the one that holds wherever a payload is composed.
   ///
-  /// Does nothing when the push names no picture, which is the FORM REMINDER's case: it has no
-  /// actor, and an initials disc would put a letter where nobody's name is.
+  /// Does nothing when the push names no picture - an association with no logo, an anonymous actor -
+  /// and nothing either for `iconSystem` = "1" (the SYSTEM actor, owner 2026-12-01): an iOS
+  /// notification with no attachment shows the APP ICON, which IS the Canari mark, so the platform's
+  /// notice already wears it. An initials disc would put "CA" where the mark belongs.
   private func attachSocialIcon(
     userInfo: [AnyHashable: Any],
     content: UNMutableNotificationContent
@@ -821,8 +831,13 @@ class NotificationService: UNNotificationServiceExtension {
     private static let sequenceLock = NSLock()
     private static var sequence = 0
 
-    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit.
-    static func footprintMB() -> Int {
+    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit -
+    /// now, and the PROCESS's peak since it started (the kernel's own ledger, so an allocation that
+    /// came and went between two samples is still counted). The process peak is NOT a run's: the
+    /// system reuses an extension process across pushes, so it can carry an earlier run's peak - it
+    /// is logged as its own field (`processPeakMB`) and never written into a run's record.
+    /// `(-1, -1)` when the task refuses the read.
+    static func footprintMB() -> (now: Int, processPeak: Int) {
       var info = task_vm_info_data_t()
       var count = mach_msg_type_number_t(
         MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -831,7 +846,9 @@ class NotificationService: UNNotificationServiceExtension {
           task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
         }
       }
-      return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+      guard kr == KERN_SUCCESS else { return (-1, -1) }
+      let now = Int(info.phys_footprint / 1_048_576)
+      return (now, max(now, Int(info.ledger_phys_footprint_peak / 1_048_576)))
     }
 
     /// The device's continuous uptime (`mach_continuous_time`, ticks, sleep included), stamped into
@@ -890,7 +907,7 @@ class NotificationService: UNNotificationServiceExtension {
       init(kind: String) {
         kindValue = kind
         startedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        peakValue = NseOutcomeLog.footprintMB()
+        peakValue = NseOutcomeLog.footprintMB().now
         NseOutcomeLog.sequenceLock.lock()
         NseOutcomeLog.sequence += 1
         let n = NseOutcomeLog.sequence
@@ -926,13 +943,19 @@ class NotificationService: UNNotificationServiceExtension {
         }
       }
 
-      /// Enters a stage: samples the footprint and rewrites the in-flight marker, so a kill in this
-      /// stage is reported with it. A no-op once the run has ended.
+      /// Enters a stage: samples the footprint, SAYS it, and rewrites the in-flight marker, so a kill
+      /// in this stage is reported with it. The line is what a syslog reading compares across builds
+      /// - the footprint entering each stage and the peak so far - so a stage that starts costing
+      /// memory is seen before jetsam is the one to say it. A no-op once the run has ended.
       func mark(_ stage: String) {
         locked {
           guard !written else { return }
           stageValue = stage
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          let footprint = NseOutcomeLog.footprintMB()
+          peakValue = max(peakValue, footprint.now)
+          let (now, peak, processPeak) = (footprint.now, peakValue, footprint.processPeak)
+          NseLog.log.notice(
+            "[CanariNSE] stage=\(stage, privacy: .public) footprintMB=\(now, privacy: .public) peakMB=\(peak, privacy: .public) processPeakMB=\(processPeak, privacy: .public)")  // log-safe: a fixed stage label and three MiB counts
           writeMarkerLocked()
         }
       }
@@ -946,7 +969,7 @@ class NotificationService: UNNotificationServiceExtension {
         locked {
           guard !written else { return }
           written = true
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          peakValue = max(peakValue, NseOutcomeLog.footprintMB().now)
           let why: String?
           switch result {
           case "expired": why = stageValue
@@ -1333,13 +1356,16 @@ class NotificationService: UNNotificationServiceExtension {
       ?? Self.fallbackText(
         senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale)
 
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    let cacheKey = Self.retrieveNativeCacheKey()
     // Cache decrypted messages so the app can pre-inject them at boot. Do not cache
     // call signaling or empty fallback bodies. Android twin: writeFcmCache after the
     // call branches.
     if let msg = decrypted, msg.type != "call_invite", msg.type != "call_control" {
       writeFcmCache(
         groupId: groupId, senderId: senderId, senderName: senderName, groupName: groupName,
-        isGroup: isGroup, result: msg)
+        isGroup: isGroup, result: msg, cacheKey: cacheKey)
     }
 
     // ONE NOTIFICATION PER MESSAGE: this banner is claimed in the ledger the app shares, keyed by
@@ -1348,13 +1374,14 @@ class NotificationService: UNNotificationServiceExtension {
     if let msg = decrypted {
       noteAnnouncement(conversation: groupId, senderId: senderId, at: msg.sentAt)
     }
-    // AN UNNAMED GROUP IS TITLED BY ITS MEMBERS' FIRST NAMES, as the app's list draws it (owner,
-    // 2026-11-17) - composed here, on the phone, from the group's current tree after the push catch-up; nothing
-    // about it rode the push. The cache row above keeps the push's empty name. Android twin:
-    // `titleName` in `presentFrame`.
+    // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
+    // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
+    // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
     let titleName =
-      groupName.isEmpty && isGroup == true
-      ? (Self.unnamedGroupTitle(groupId: groupId, decrypted: decrypted, ctx: ctx) ?? groupName)
+      isGroup == true
+      ? (Self.groupTitle(
+        groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
+        cacheKey: cacheKey) ?? groupName)
       : groupName
     applyMessageContent(
       content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
@@ -1365,30 +1392,37 @@ class NotificationService: UNNotificationServiceExtension {
         groupId: groupId))
   }
 
-  /// The title of a push for an UNNAMED group - its other members' first names, the app's label - or
-  /// nil, when the banner keeps "Conversation de groupe".
+  /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
+  /// name the device holds for it, else `serverName` when the push still carries one (a server
+  /// before sealed names slice C), else its other members' first names.
   ///
   /// Composed by Rust (`canari_native_unnamed_group_title`, the one native copy of the app's rule)
-  /// from the current tree the decrypt of `decrypted` caught up to and the App Group's name copies; nothing about it rode the
-  /// push. A message this extension could not open has no tree to read. Every reason there is none is
+  /// from the App Group's copies - `group_names.json`, and for the members the current tree the
+  /// decrypt of `decrypted` caught up to; nothing about it rode the push. A message this extension
+  /// could not open has no tree, but its group's name is still read. Every reason there is none is
   /// said here: Rust's own log reaches no logger in the extension. Android twin:
-  /// `CanariFirebaseMessagingService.unnamedGroupTitle`.
-  private static func unnamedGroupTitle(
-    groupId: String, decrypted: DecryptResult?, ctx: PushContext
+  /// `CanariFirebaseMessagingService.groupTitle`.
+  private static func groupTitle(
+    groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
+    cacheKey: String
   ) -> String? {
-    guard let decrypted = decrypted else {
-      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) unreadable message - no tree to name, the generic title")
-      return nil
-    }
-    guard let members = decrypted.treeMembersJson else {
-      NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the decrypt answer named no tree members (\(decrypted.treeMembersError ?? "absent", privacy: .public)) - the generic title")  // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
-      return nil
+    var members = ""
+    if let decrypted = decrypted {
+      if let tree = decrypted.treeMembersJson {
+        members = tree
+      } else {
+        NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the decrypt answer named no tree members (\(decrypted.treeMembersError ?? "absent", privacy: .public)) - only a name the device holds")  // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+      }
+    } else {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) unreadable message - no tree to name, only a name the device holds")
     }
     guard let dir = appGroupDir() else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the generic title")
       return nil
     }
-    guard let raw = canari_native_unnamed_group_title(dir.path, ctx.userId, groupId, members, ctx.locale)
+    guard
+      let raw = canari_native_unnamed_group_title(
+        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey)
     else {
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
       return nil
@@ -1396,16 +1430,32 @@ class NotificationService: UNNotificationServiceExtension {
     let json = String(cString: raw)
     canari_free_string(raw)
     let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
-    if let label = answer["label"] as? String, !label.isEmpty {
+    let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let nameReason = answer["nameReason"] as? String ?? ""
+    if let label = label, answer["source"] as? String == "sealed" {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by the name the device holds (chars=\(label.count, privacy: .public))")
+      return label
+    }
+    if !serverName.isEmpty {
+      // Said ONCE per process per group: the line measures the drain until slice C.
+      Self.legacyTitledLock.lock()
+      let firstTime = Self.legacyTitledGroups.insert(groupId).inserted
+      Self.legacyTitledLock.unlock()
+      if firstTime {
+        NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) [LEGACY] titled by the name the push carried - the device holds none (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+      }
+      return serverName
+    }
+    if let label = label {
       NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by its members' first names (chars=\(label.count, privacy: .public))")
       return label
     }
     let reason = answer["reason"] as? String ?? "unreadable-answer"
     let unknown = answer["unknown"] as? Int ?? 0
     switch reason {
-    // A group of one, a member the phone has never named (added while the app was away), or a phone
-    // that never resolved a name: ordinary states.
-    case "alone", "name-unknown", "no-name-file", "other-account":
+    // A group of one, a member the phone has never named (added while the app was away), a phone
+    // that never resolved a name, or a message with no tree to read: ordinary states.
+    case "alone", "name-unknown", "no-name-file", "other-account", "no-tree":
       NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) no label (\(reason, privacy: .public) unknown=\(unknown, privacy: .public)) - the generic title")
     default:
       NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no label (\(reason, privacy: .public)) - the generic title")
@@ -1544,7 +1594,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     trace?.mark("locality")
-    let locality = groupLocality(groupId: groupId, ctx: ctx)
+    let locality = groupLocality(groupId: groupId, ctx: ctx, state: state)
     // AHEAD OF THE STORED STATE IS NOT A FAILURE: Rust read the frame's epoch from its cleartext
     // header (`kind: EpochAhead`, `background.rs` `decrypt_loaded`, #3042) - this extension never
     // writes mls.bin, so after any commit every push of the group is ahead of it until the app
@@ -1566,7 +1616,8 @@ class NotificationService: UNNotificationServiceExtension {
 
     if locality == .local {
       trace?.mark("catchup")
-      decrypted = decryptWithCommitCatchup(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64)
+      decrypted = decryptWithCommitCatchup(
+        ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state)
       if decrypted == nil { noteCause("catchup-failed;direct=\(direct)") }
       return decrypted
     }
@@ -1761,7 +1812,7 @@ class NotificationService: UNNotificationServiceExtension {
     let mentionedUserIds: Set<String>
     /// The people in the group's current tree after the push catch-up, as Rust read them after its
     /// commit catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED
-    /// group's banner is titled by (`unnamedGroupTitle`). nil when the answer carried none, with
+    /// group's banner is titled by (`groupTitle`). nil when the answer carried none, with
     /// Rust's reason in `treeMembersError` when it could not read the tree.
     let treeMembersJson: String?
     let treeMembersError: String?
@@ -1867,18 +1918,18 @@ class NotificationService: UNNotificationServiceExtension {
   /// Reads the current epoch, fetches the missing ordered commits, and applies them in
   /// memory to decrypt a push that is ahead of the persisted state. Never persists mls.bin.
   private func decryptWithCommitCatchup(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> DecryptResult? {
     Self.parseDecrypted(
-      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64))
+      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state))
   }
 
   /// The raw JSON of a commit catch-up, as `decryptProtoJson` is to a direct decrypt.
+  /// `state` is the run's one mapping of `mls.bin` (`loadMlsState`), never read again here.
   private func catchupJson(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> String? {
     guard !ctx.deviceKeyB64.isEmpty else { return nil }
-    guard let state = loadMlsState() else { return nil }
 
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
       canari_native_group_epoch(
@@ -1929,16 +1980,12 @@ class NotificationService: UNNotificationServiceExtension {
   /// turning a push backlog into a process the OS killed for CPU.
   private enum GroupLocality { case local, absent, unknown }
 
-  /// Loads `mls.bin` read-only, never persists state, and asks for the group's epoch;
-  /// epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
-  private func groupLocality(groupId: String, ctx: PushContext) -> GroupLocality {
+  /// Asks the run's mapping of `mls.bin` (`state`, read-only, never persisted) for the group's
+  /// epoch; epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
+  private func groupLocality(groupId: String, ctx: PushContext, state: Data) -> GroupLocality {
     guard !groupId.isEmpty else { return .absent }
     guard !ctx.deviceKeyB64.isEmpty else {
       NseLog.log.notice("[CanariNSE] groupLocality: device key absent group=\(groupId.prefix(8), privacy: .public) -> unknown")
-      return .unknown
-    }
-    guard let state = loadMlsState() else {
-      NseLog.log.notice("[CanariNSE] groupLocality: mls.bin unreadable group=\(groupId.prefix(8), privacy: .public) -> unknown")
       return .unknown
     }
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
@@ -1956,7 +2003,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// it at boot. Android twin: `CanariFirebaseMessagingService.writeFcmCache`.
   private func writeFcmCache(
     groupId: String, senderId: String, senderName: String, groupName: String, isGroup: Bool?,
-    result: DecryptResult
+    result: DecryptResult, cacheKey: String
   ) {
     guard !result.messageId.isEmpty else {
       NseLog.log.notice("[CanariNSE] writeFcmCache: messageId empty -> entry ignored")
@@ -2000,7 +2047,7 @@ class NotificationService: UNNotificationServiceExtension {
     // SEALED BEFORE IT TOUCHES THE DISK, under the install's native cache key (Rust
     // `native_cache`). With no key the entry is NOT written - never in the clear: the message is
     // still on the server, and the app's sync fetches it.
-    guard let sealedRaw = canari_native_seal_cache_line(Self.retrieveNativeCacheKey(), plainLine)
+    guard let sealedRaw = canari_native_seal_cache_line(cacheKey, plainLine)
     else {
       NseLog.log.error("[CanariNSE] writeFcmCache: ERROR no cache key - entry NOT written messageId=\(result.messageId.prefix(8), privacy: .public)")
       return
@@ -2873,10 +2920,12 @@ class NotificationService: UNNotificationServiceExtension {
     var json = decryptProtoJson(
       ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
     if Self.refusalReason(json) == "mls-refused" {
-      switch groupLocality(groupId: groupId, ctx: ctx) {
+      switch groupLocality(groupId: groupId, ctx: ctx, state: state) {
       case .local:
         NseLog.log.notice("[CanariNSE] openSeedFrame: refused group=\(groupId.prefix(8), privacy: .public) locality=local -> commit catch-up")
-        json = catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame) ?? json
+        json =
+          catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
+          ?? json
       case .absent:
         // Channel-encryption section 26: Android joins the key group from this push; the extension
         // reads a MIRROR of the app's MLS state and never writes it, so it cannot. The banner stays
@@ -3422,9 +3471,25 @@ class NotificationService: UNNotificationServiceExtension {
     }
   }()
 
+  /// The app's mirror of `mls.bin`, MEMORY-MAPPED rather than read: a mapped file's pages are clean
+  /// and file-backed, so they are not in the physical footprint jetsam holds this extension to
+  /// (65 MB on an iPhone 12), where a read put the whole state there before Rust even opened it -
+  /// `[NSE_OUTCOME] killed stage=decrypt stateKB=31593 peakMB=33` on every push (2026-12-01). The
+  /// app replaces the file by tmp + rename (`sync_extension_copy`), so a mapping never sees it
+  /// change underneath. Read ONCE per run and handed to every step that needs it.
   private func loadMlsState() -> Data? {
     guard let dir = Self.appGroupDir() else { return nil }
-    return try? Data(contentsOf: dir.appendingPathComponent(Self.mlsBinFile))
+    let url = dir.appendingPathComponent(Self.mlsBinFile)
+    do {
+      return try Data(contentsOf: url, options: .alwaysMapped)
+    } catch {
+      // Absent is the ordinary state of a device with no MLS state yet; anything else is said.
+      let ns = error as NSError
+      if !(ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError) {
+        NseLog.log.error("[CanariNSE] mls.bin could not be mapped: \(errorReason(error), privacy: .public)")
+      }
+      return nil
+    }
   }
 
   private func loadPushContext() -> PushContext? {
@@ -3439,7 +3504,7 @@ class NotificationService: UNNotificationServiceExtension {
     // WP-SEC-1: the device key is no longer in the JSON; source it from the Keychain.
     // Ordering constraint: the account name needs userId + deviceId from the JSON, so
     // parse the JSON first, then hit the Keychain. An empty key means the Keychain is
-    // unavailable — the push falls back to the generic text (acceptable one-push cost).
+    // unavailable - the push falls back to the generic text (acceptable one-push cost).
     let deviceKeyB64 = Self.retrieveDeviceKey(userId: userId, deviceId: deviceId) ?? ""
     let locale = json["locale"] as? String ?? ""
     return PushContext(

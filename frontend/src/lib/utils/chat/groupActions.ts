@@ -216,8 +216,32 @@ export async function fetchGroupRoster(
   groupId: string,
   opts?: { fresh?: boolean }
 ): Promise<string[]> {
-  const rows = await mlsService.getGroupUserMembers(groupId, opts);
-  return [...new Set(rows.filter((r) => r.awaitingAdmission !== true).map((r) => r.userId))];
+  return (await fetchGroupRosterView(mlsService, groupId, opts)).members;
+}
+
+/**
+ * {@link fetchGroupRoster}'s people, and what the server said of their devices (`deviceState`):
+ * `withoutDevice` holds the members with NO device in the group (the panel mutes them, never hides
+ * them - owner, 2026-11-19, principle 2), `joining` those whose Add landed and whose Welcome is not
+ * opened yet (labelled, not muted). Both are subsets of `members`. A server that predates the field
+ * says neither, so nobody is muted by its silence.
+ */
+export async function fetchGroupRosterView(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  opts?: { fresh?: boolean }
+): Promise<{ members: string[]; withoutDevice: string[]; joining: string[] }> {
+  const rows = (await mlsService.getGroupUserMembers(groupId, opts)).filter(
+    (r) => r.awaitingAdmission !== true
+  );
+  const named = (state: 'none' | 'joining') => [
+    ...new Set(rows.filter((r) => r.deviceState === state).map((r) => r.userId)),
+  ];
+  return {
+    members: [...new Set(rows.map((r) => r.userId))],
+    withoutDevice: named('none'),
+    joining: named('joining'),
+  };
 }
 
 /**
@@ -301,13 +325,13 @@ export async function deleteGroupAndBroadcast(params: {
 /**
  * What a rename's `groupRenamed` frame came to:
  * - `delivered`: the server answered it - `nameAt` is its acceptance time (`null` when the answer
- *   named none), `serverCopyOwed` whether the server's copy of the name is still to be written;
+ *   named none);
  * - `unanswered`: the send got NO ANSWER, so the server may hold the frame or not. Its fate is
  *   UNKNOWN - never a failure, never a rename - and the frame is kept, under the id and `sentAt` it
  *   was minted with, to be re-sent as the SAME frame at the next connection (`PendingRename`).
  */
 export type RenameResult =
-  | { delivered: { nameAt: number | null; serverCopyOwed: boolean } }
+  | { delivered: { nameAt: number | null } }
   | { unanswered: { messageId: string; sentAt: number; serverSeenAt?: number } };
 
 /**
@@ -324,7 +348,7 @@ export type RenameResult =
  *
  * THE SENDER RUNS THE RECEIVERS' CHECK ON ITS OWN FRAME (`readRenameFrame`): a server time further
  * from the `sentAt` this device signed than every receiver believes - a clock off by more than a day -
- * means no member takes the name, so neither does this device nor the server's copy: thrown as a
+ * means no member takes the name, so neither does this device: thrown as a
  * {@link GroupRenameRefusedError}. The NOTICE has gone out by then and is drawn everywhere, this
  * device included ("X renamed the group to Y") while the name stays the same everywhere: the frame
  * cannot be checked before the server has dated it, and every device agrees on what it shows.
@@ -357,7 +381,7 @@ async function sendRenameFrame(params: {
       return 'unanswered';
     }
     console.error(
-      `[GROUP_NAME] groupRenamed frame for ${groupId.slice(0, 8)}… refused - nothing was renamed, neither for the members nor on the server: ${String(e).slice(0, 120)}`
+      `[GROUP_NAME] groupRenamed frame for ${groupId.slice(0, 8)}… refused - nothing was renamed for the members: ${String(e).slice(0, 120)}`
     );
     throw e;
   } finally {
@@ -370,7 +394,7 @@ async function sendRenameFrame(params: {
     const own = readRenameFrame(newName, sent.receivedAt, sent.sentAt);
     if ('refused' in own) {
       console.error(
-        `[GROUP_NAME] own rename of ${groupId.slice(0, 8)}… refused by the receivers' own check - ${GROUP_NAME_REFUSAL_TEXT[own.refused]} (sentAt ${sent.sentAt}, server ${sent.receivedAt}): no member takes it, so neither this device nor the server's copy does (the notice is drawn everywhere all the same)`
+        `[GROUP_NAME] own rename of ${groupId.slice(0, 8)}… refused by the receivers' own check - ${GROUP_NAME_REFUSAL_TEXT[own.refused]} (sentAt ${sent.sentAt}, server ${sent.receivedAt}): no member takes it, so neither does this device (the notice is drawn everywhere all the same)`
       );
       throw new GroupRenameRefusedError(own.refused);
     }
@@ -379,40 +403,18 @@ async function sendRenameFrame(params: {
 }
 
 /**
- * Writes the server's copy of a name the members hold. `false` when the write failed: the copy is
- * then OWED, recorded on the row by the caller and written by the next connection's sweep.
- */
-async function writeServerCopy(
-  mlsService: IMlsService,
-  groupId: string,
-  newName: string
-): Promise<boolean> {
-  try {
-    await mlsService.renameGroup(groupId, newName);
-    return true;
-  } catch (e) {
-    console.error(
-      `[GROUP_NAME] ${groupId.slice(0, 8)}… renamed for the members, but the server's copy was not written - owed, written at the next connection: ${String(e).slice(0, 120)}`
-    );
-    return false;
-  }
-}
-
-/**
- * Renames the group: states the new name to every member in a `groupRenamed` frame FIRST, writes this
- * device's own notice under the frame's id (`sendVisibleNotice`), and only then writes the server's
- * copy.
+ * Renames the group: states the new name to every member in a `groupRenamed` frame, and writes this
+ * device's own notice under the frame's id (`sendVisibleNotice`).
  *
- * THE FRAME IS THE RENAME, AND IT GOES FIRST. A member's device dates a group's name by the frame that
- * stated it and no longer lets the server's undated list override that (`groupName.ts`). Writing the
- * server first meant a frame that then failed left the two disagreeing for good. Now a frame the
+ * THE FRAME IS THE RENAME. A member's device dates a group's name by the frame that stated it and
+ * never lets the server's undated list override that (`groupName.ts`). A frame the
  * server REFUSED is a failed rename that changed nothing anywhere, thrown to the caller; a frame that
  * got NO ANSWER is `unanswered`, its fate unknown, and kept pending ({@link sendRenameFrame}).
  *
- * The server's copy serves only the builds that read nothing else. A failed write there, once the
- * frame is out, is not a failed rename - the members have the name - so it is not thrown: it is
- * returned as `serverCopyOwed`, which the caller records on the row (`NameSync.serverCopy`) and the
- * next connection's sweep writes, compare-and-set (`settleNameSync`).
+ * THE SERVER NEVER LEARNS THE NAME (sealed names, step 3; principle 1 of docs/principes.md): it used
+ * to keep a plaintext copy for builds that read nothing else. Every build above the floor (`1.8.3`)
+ * dates its name by the members' frames, so the copy is no longer written - an older build's undated
+ * row keeps the name the server last held until a frame reaches it.
  */
 export async function renameGroupAndBroadcast(params: {
   mlsService: IMlsService;
@@ -423,7 +425,7 @@ export async function renameGroupAndBroadcast(params: {
   /** Where this device writes its own copy of the notice. */
   ownNotice: Omit<OwnNotice, 'actor'>;
 }): Promise<RenameResult> {
-  const { mlsService, groupId, newName, userId, ownNotice } = params;
+  const { userId, ownNotice } = params;
   // Read BEFORE the frame is minted: a server time no later than its acceptance (`PendingRename`).
   const seen = serverTimeSeen(userId);
   const minted = { messageId: crypto.randomUUID(), sentAt: Date.now() };
@@ -435,8 +437,7 @@ export async function renameGroupAndBroadcast(params: {
   if (sent === 'unanswered') {
     return { unanswered: { ...minted, ...(seen > 0 ? { serverSeenAt: seen } : {}) } };
   }
-  const written = await writeServerCopy(mlsService, groupId, newName);
-  return { delivered: { nameAt: sent.receivedAt, serverCopyOwed: !written } };
+  return { delivered: { nameAt: sent.receivedAt } };
 }
 
 /**

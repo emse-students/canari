@@ -1,6 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { socialUrl } from '$lib/utils/apiUrl';
+import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
 
@@ -63,24 +63,28 @@ export class ModerationApiError extends ApiRefusalError {
   }
 }
 
+/** Throws the typed {@link ModerationApiError} of a refused response; returns on an ok one. */
+async function throwIfRefused(res: Response): Promise<void> {
+  if (res.ok) return;
+  const details = await res.text().catch(() => '');
+  let code: string | null = null;
+  try {
+    code = (JSON.parse(details) as { code?: string }).code ?? null;
+  } catch {
+    // Not a JSON body - nginx and the framework both answer in plain text on some paths. The
+    // status still classifies, so this is a missing discriminator, not a failure to report.
+    code = null;
+  }
+  throw new ModerationApiError(
+    res.status,
+    code,
+    `moderation ${res.status}: ${details || res.statusText}`
+  );
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await apiFetch(`${socialUrl()}${path}`, init as any);
-  if (!res.ok) {
-    const details = await res.text().catch(() => '');
-    let code: string | null = null;
-    try {
-      code = (JSON.parse(details) as { code?: string }).code ?? null;
-    } catch {
-      // Not a JSON body - nginx and the framework both answer in plain text on some paths. The
-      // status still classifies, so this is a missing discriminator, not a failure to report.
-      code = null;
-    }
-    throw new ModerationApiError(
-      res.status,
-      code,
-      `moderation ${res.status}: ${details || res.statusText}`
-    );
-  }
+  await throwIfRefused(res);
   return (await res.json()) as T;
 }
 
@@ -258,6 +262,20 @@ export async function muteUser(userId: string, reason?: string): Promise<MutedUs
   });
 }
 
+/**
+ * Erases a person's bio (owner, 2026-11-15, decision 16): emptied, never rewritten - the request
+ * carries a REQUIRED reason (recorded with the erased text) and no text. The platform admin, or a
+ * BDE moderator of one of the person's spaces (the same reach as the mute). The route is
+ * core-service's, which asks social-service for the scope. Throws {@link ModerationApiError}; `describeModerationRefusal` words its code.
+ */
+export async function eraseUserBio(userId: string, reason: string): Promise<void> {
+  const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(userId)}/bio/erase`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  } as any);
+  await throwIfRefused(res);
+}
+
 /** Unmutes a user. Requires MODERATE flag or global admin. */
 export async function unmuteUser(userId: string): Promise<MutedUser> {
   return request<MutedUser>(`/api/moderation/${userId}/unmute`, { method: 'POST' });
@@ -266,6 +284,69 @@ export async function unmuteUser(userId: string): Promise<MutedUser> {
 /** Returns all currently muted users. Requires MODERATE flag or global admin. */
 export async function listMutedUsers(): Promise<MutedUser[]> {
   return request<MutedUser[]>('/api/moderation/muted');
+}
+
+/** Every act the moderation journal records (`moderation/moderation-journal.ts`, migration 195). */
+export type ModerationJournalAct =
+  | 'report_reviewed'
+  | 'report_dismissed'
+  | 'user_muted'
+  | 'user_unmuted'
+  | 'post_hidden'
+  | 'post_unhidden'
+  | 'post_unmasked'
+  | 'post_deleted'
+  | 'comment_removed'
+  | 'comment_hidden'
+  | 'comment_restored'
+  | 'live_cut'
+  | 'live_ended'
+  | 'live_viewer_removed'
+  | 'live_chat_line_hidden'
+  | 'broadcaster_withdrawn'
+  | 'broadcaster_reinstated'
+  | 'game_score_removed'
+  | 'game_banned'
+  | 'game_unbanned'
+  | 'nickname_cleared'
+  | 'moderation_read'
+  | 'bio_erased';
+
+/** The authority an act was taken with: a platform admin, a `MODERATE` member, a bureau, an author. */
+export type ModerationJournalActedAs = 'platform' | 'moderator' | 'bureau' | 'author';
+
+/**
+ * One row of the moderation journal, as the server scoped it to the caller's peers (decision 13).
+ * The person behind a post or a comment is never named: only a person who was the act's TARGET.
+ */
+export interface ModerationJournalRow {
+  id: string;
+  act: ModerationJournalAct;
+  actedAs: ModerationJournalActedAs;
+  targetKind: 'post' | 'comment' | 'live' | 'live_chat' | 'user' | 'report' | 'game_score';
+  targetId: string;
+  parentId: string | null;
+  placeAssociationId: string | null;
+  placeName: string | null;
+  actorId: string;
+  actorName: string | null;
+  targetUserId: string | null;
+  targetUserName: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+/** How many journal rows one read asks for; a full page means there may be more. */
+export const MODERATION_JOURNAL_PAGE = 50;
+
+/**
+ * One page of the moderation journal, newest first. No moderation flag is required: the server
+ * returns only the rows the caller may read - their own acts and their peers'.
+ */
+export async function listModerationJournal(offset = 0): Promise<ModerationJournalRow[]> {
+  return request<ModerationJournalRow[]>(
+    `/api/moderation/journal?limit=${MODERATION_JOURNAL_PAGE}&offset=${offset}`
+  );
 }
 
 /** Mute status returned to the restricted user (banner in the app). */
@@ -278,6 +359,20 @@ export interface UserMuteStatus {
 /** Returns whether the authenticated user is currently muted and the visible reason. */
 export async function getMyMuteStatus(): Promise<UserMuteStatus> {
   return request<UserMuteStatus>('/api/moderation/me/mute-status');
+}
+
+/**
+ * The platform admin clears a reported community nickname from the global queue (recourse, owner
+ * 2026-11-15, decision 6): the version the report names is emptied if it is still shown, and the
+ * report is reviewed. `cleared: false` when that version had already changed.
+ */
+export async function clearReportedNickname(reportId: string): Promise<{ cleared: boolean }> {
+  const answer = await request<{ cleared: boolean }>(
+    `/api/channels/nickname-reports/${encodeURIComponent(reportId)}/clear`,
+    { method: 'POST' }
+  );
+  void loadAdminQueueCounts();
+  return answer;
 }
 
 /** Deletes a reported comment by id (moderator). */

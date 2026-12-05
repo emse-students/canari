@@ -29,6 +29,12 @@ export interface ReactionFrame {
 export interface ReactionFrameOutcome {
   /** Whether the frame changed the reactions held - false for a replay or an older state. */
   changed: boolean;
+  /**
+   * Whether the frame was PARKED for a message this device holds nowhere yet (`[PENDING] ... arrived
+   * before its message`). It changed nothing held, yet it is no replay: it settles when its message
+   * lands, so the notification trigger says so instead of "a replay".
+   */
+  parked: boolean;
   /** The reacted-to message's author as this device holds it, null when it holds no copy. */
   messageAuthorId: string | null;
   /**
@@ -67,7 +73,7 @@ export async function applyReactionFrame(
     log(
       `[REACTION] A reaction frame from ${sender.slice(0, 8)} names no message or no emoji - ignored`
     );
-    return { changed: false, messageAuthorId: null, storeFailed: false };
+    return { changed: false, parked: false, messageAuthorId: null, storeFailed: false };
   }
   // `at` is the sender's clock; an undated frame reads as 0 and loses to anything dated. A frame
   // from before `removed` existed carries false, which is what it meant.
@@ -89,7 +95,8 @@ export async function applyReactionFrame(
         console.warn(
           `[REACTION] ${msgId.slice(0, 8)} is stored under a key this device cannot open - left as it is`
         );
-        if (!shown) return { changed: false, messageAuthorId: null, storeFailed: true };
+        if (!shown)
+          return { changed: false, parked: false, messageAuthorId: null, storeFailed: true };
         sealedElsewhere = true;
       }
       stored = found.rows.get(msgId) ?? null;
@@ -119,7 +126,7 @@ export async function applyReactionFrame(
 
   if (!shown && !stored) {
     await keep();
-    return { changed: false, messageAuthorId: null, storeFailed };
+    return { changed: false, parked: true, messageAuthorId: null, storeFailed };
   }
   const messageAuthorId = shownMessage?.senderId ?? stored?.senderId ?? null;
 
@@ -131,7 +138,7 @@ export async function applyReactionFrame(
     removed,
     authorship
   );
-  if (!updated) return { changed: false, messageAuthorId, storeFailed };
+  if (!updated) return { changed: false, parked: false, messageAuthorId, storeFailed };
   messageReactions.set(convoKey, msgId, updated);
   const c = conversations.get(convoKey);
   const idx = c ? c.messages.findIndex((m) => m.id === msgId) : -1;
@@ -142,7 +149,7 @@ export async function applyReactionFrame(
   } else {
     log(`[REACTION] ${msgId.slice(0, 8)} is stored, not shown - merged into its row`);
   }
-  const outcome = { changed: true, messageAuthorId, storeFailed };
+  const outcome = { changed: true, parked: false, messageAuthorId, storeFailed };
   if (!storage || sealedElsewhere) return outcome;
   if (!stored) {
     log(

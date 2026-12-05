@@ -343,6 +343,10 @@ jobs:
       # Neither checks the root disk's ceiling: that is asked at the release, just before the pull.
       - name: Check what the next pre-release would refuse on the test MiConnect
         if: ${{ !cancelled() }}
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.DEV_MICONNECT_BASE_URL }}
         run: |
           set -euo pipefail
           status=0
@@ -370,6 +374,21 @@ jobs:
         run: |
           set -euo pipefail
           bash infrastructure/authentik/blueprint-drift.sh released-prod/infrastructure/authentik/apply-blueprints.sh
+
+      # NO CACHED DECISION ON PRODUCTION MICONNECT (2026-11-30): server and worker run with
+      # AUTHENTIK_CACHE__TIMEOUT_FLOWS/POLICIES=0, read from each container (deploy-stack.sh caches,
+      # read-only). RED once the released tree carries the stable's step that writes them (its compose
+      # file names them): a missing value then means someone took it off. Before that release, a
+      # warning saying the next stable will write them - the morning preflight warns the same way.
+      - name: Check production MiConnect plans from no cache
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if grep -q '^      AUTHENTIK_CACHE__TIMEOUT_FLOWS: "0"$' released-prod/infrastructure/authentik/compose.yml; then
+            bash infrastructure/authentik/deploy-stack.sh caches --project miconnect
+          else
+            bash infrastructure/authentik/deploy-stack.sh caches --project miconnect --warn
+          fi
 
       # THE PROFILE EDITOR'S REACH: the account Canari writes MiConnect profiles with holds nothing
       # beyond the RELEASED blueprint's grant, and every write it authored went through its one write
@@ -413,12 +432,17 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Would a stable's MiConnect step pass on production
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.MICONNECT_BASE_URL }}
         run: |
           set -euo pipefail
           bash infrastructure/authentik/deploy-stack.sh preflight --project miconnect --newer keep
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
-  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER?
+  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER? (Le Cercle too since 2026-12-03: its
+  # health body, its schema and its latency; same issues, same cadence)
   #
   # 2026-11-05: two outages, 25 minutes and five hours, were a public name whose tunnel had no live
   # connector, and nothing reported either. One reader (`upstream-reachability-report.sh`) asks every

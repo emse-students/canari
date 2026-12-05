@@ -11,6 +11,9 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
+import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -23,6 +26,7 @@ import { AlumniMergeService } from './alumni-merge.service';
 import { cursusEntryFilter } from './cursus-filter';
 import { earliestCursus, type UserSearchRow } from './user-search-row';
 import { UserBlocksService } from './user-blocks.service';
+import { isMailClass, NO_SCHOOL_MAIL } from './mail-class';
 import {
   EMPTY_PROFILE,
   legacyColumns,
@@ -158,6 +162,58 @@ export class UsersService implements OnModuleInit {
       this.logger.debug(`[users.update] user=${id.slice(0, 8)} nothing to write`);
     }
     return this.findOne(id);
+  }
+
+  /**
+   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16) and RECORDS it: the
+   * `bio_erasures` row - the erased text, the actor, their role, the reason - and `bio = NULL` are ONE
+   * transaction, so there is never an erasure without its recoverable text nor a record of one that did
+   * not happen. The row is read `FOR UPDATE`, so two erasures cannot both record the same text. The
+   * column goes to NULL, never to a text, as one column-scoped update like every user write; a deleted
+   * row is the typed `UserRowGoneError` (404). A bio already empty writes nothing and answers `false`.
+   */
+  async eraseBio(
+    id: string,
+    record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      // The SAME per-subject lock `requestErasure` takes, before anything is read: an erasure of the
+      // account either committed before this (the row is gone: 404) or waits for it. Without it, one
+      // could run between the read and the insert and leave the erased text of a deleted account here.
+      await lockSubject(manager, id);
+      if ((await erasureStateIn(manager, id)) !== 'none') {
+        this.logger.log(`[users.eraseBio] user=${id} account being erased - nothing recorded`);
+        throw new BioErasureAccountBeingErasedError();
+      }
+      const rows: { bio: string | null }[] = await manager.query(
+        'SELECT bio FROM users WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (rows.length === 0) throw new UserRowGoneError(id);
+      const bio = rows[0].bio;
+      if (bio === null || bio.trim() === '') {
+        this.logger.debug(`[users.eraseBio] user=${id.slice(0, 8)} bio already empty`);
+        return false;
+      }
+      await manager.save(
+        BioErasure,
+        manager.create(BioErasure, {
+          targetUserId: id,
+          actorUserId: record.actorId,
+          actorRole: record.actorRole,
+          erasedBio: bio,
+          reason: record.reason,
+        })
+      );
+      await updateUserColumns(
+        manager.getRepository(User),
+        id,
+        { bio: null },
+        'users.eraseBio',
+        this.logger
+      );
+      return true;
+    });
   }
 
   /**
@@ -351,6 +407,22 @@ export class UsersService implements OnModuleInit {
       (u.promo ?? null) === promo &&
       (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
+    if (
+      user &&
+      profile.mailClass === NO_SCHOOL_MAIL &&
+      user.mailClass &&
+      isMailClass(user.mailClass)
+    ) {
+      // A KNOWN CLASS IS NEVER TAKEN AWAY BY ONE SIGN-IN WITHOUT THE CLAIM (mail-client D10). `none`
+      // means "can NEVER have a school address", and the CAS creating the account is permanent: a
+      // claim that vanishes for a student (an edited e-mail in MiConnect, a mapping that throws) is
+      // the mapping's fault, never a fact - so the class stays, and the line accuses.
+      this.logger.warn(
+        `[MAIL_CLASS_KEPT] ${id.slice(0, 8)} signed in granted school_mail with no school address while its class is ${user.mailClass}: the class is kept, never downgraded to ${NO_SCHOOL_MAIL}`
+      );
+      const { mailClass: _vanished, ...withoutClass } = profile;
+      profile = withoutClass;
+    }
     if (user) {
       const changes: QueryDeepPartialEntity<User> = {};
       if (displayName && user.displayName !== displayName) changes.displayName = displayName;

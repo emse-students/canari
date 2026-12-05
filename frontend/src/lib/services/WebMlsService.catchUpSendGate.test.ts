@@ -86,12 +86,13 @@ function makeService(): { svc: WebMlsService; raw: Record<string, unknown> } {
 async function runCatchUp(
   opening: Promise<{
     decryptPage: (m: Uint8Array[]) => Promise<unknown>;
-    finish: () => Promise<void>;
+    finish: () => Promise<boolean>;
   }>
-) {
+): Promise<boolean> {
   const session = await opening;
   await session.decryptPage([new Uint8Array([5])]);
-  await session.finish();
+  // The verdict the walk publishes its seen marks on: was the advance installed?
+  return session.finish();
 }
 
 describe('WebMlsService.createDecryptSession - the sends around a catch-up', () => {
@@ -130,7 +131,7 @@ describe('WebMlsService.createDecryptSession - the sends around a catch-up', () 
 
     burn.resolve(2);
     await send;
-    await runCatchUp(opening);
+    expect(await runCatchUp(opening)).toBe(true);
 
     expect(trace).toEqual(['burn', 'encrypt', 'post', 'snapshot', 'install']);
     expect(discarded()).toEqual([]);

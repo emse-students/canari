@@ -367,6 +367,12 @@ maybe("an institution's event reach against PostgreSQL (migration 165)", () => {
     await setReach({ spaces: [ICM_SE], public: 'students' });
     expect(anonymousClauses({ signedEvent: true })).toEqual([]);
     expect(anonymousClauses({ viewer: { userId: 'si' } })).toEqual([]);
+    // A SPACE'S OWN MONTH SHEET (review of #4342): what a student of the space is shown, whoever
+    // edits it - a students event it ticked is on it, a staff event is not (the selection withholds it).
+    const sheet = { selection: { campus: SE, formation: 'ICM' }, spaceReader: true };
+    expect(await inSelectionFeed(sheet)).toBe(true);
+    await setReach({ spaces: [ICM_SE], public: 'staff' });
+    expect(await inSelectionFeed(sheet)).toBe(false);
   });
 
   it('the event card on a post: unchanged without a reach, the event predicate with one', async () => {

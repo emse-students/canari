@@ -246,6 +246,13 @@ export async function attemptReconnectImpl(
  * until {@link resumeConnectionImpl}.
  */
 export function pauseConnectionImpl(ctx: SessionContext): void {
+  // A LEAVE AFTER A RETURN THAT NEVER LIFTED THE PAUSE (superseded by this very leave, or stopped on
+  // a failed step): everything below already stopped, and nothing re-armed it - only
+  // `resumeConnectionImpl` does. Said as what it is, not as a second pause (review of #4249).
+  if (ctx.isConnectionPaused()) {
+    appendLog('[LIFECYCLE] App in background again - the connection is still paused.');
+    return;
+  }
   ctx.setConnectionPaused(true);
   if (ctx.timers.reconnect !== null) {
     clearTimeout(ctx.timers.reconnect);

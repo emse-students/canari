@@ -5,7 +5,7 @@
     addMember,
     updateMemberRole,
     reorderMembers,
-    ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY,
+    INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
     LEAVE_REFUSAL,
     MEMBER_FLAGS_BEYOND_GRANTER,
     PUBLISHER_PRESET,
@@ -13,7 +13,11 @@
     type Association,
     type AssociationMember,
   } from '$lib/associations/api';
-  import { adminPresetFor, bdePresetFor, memberGrantable } from '$lib/associations/editSections';
+  import {
+    adminPresetFor,
+    bdePresetFor,
+    newMemberDefaultFor,
+  } from '$lib/associations/editSections';
   import { resolveUserDisplayName, rosterDisplayName } from '$lib/utils/users/displayName';
   import { exportTrombinoscope } from '$lib/utils/trombinoscope';
   import { Download, GripVertical, UserPlus } from '@lucide/svelte';
@@ -49,12 +53,8 @@
 
   let newMemberUserId = $state('');
   let newMemberRole = $state('Membre');
-  /**
-   * What a new member is given. An institution's members are added to PUBLISH in its name (being
-   * personnel gives no such right, D34-D36), so that is its default; elsewhere 0 is a simple member.
-   * ASSOCIATION_ADMIN_PRESET is a full association admin.
-   */
-  const defaultPermissions = () => (asso.type === 'institution' ? PUBLISHER_PRESET : 0);
+  /** What a new member is given by default (`newMemberDefaultFor`, one rule with its test). */
+  const defaultPermissions = () => newMemberDefaultFor(asso.type, grantable);
   // svelte-ignore state_referenced_locally
   let newMemberPermissions = $state(defaultPermissions());
   /**
@@ -65,19 +65,17 @@
    * its own row.
    */
   const permissionOptions = $derived.by<PickerOption[]>(() => {
-    // A new member holds nothing yet: an institution's is never handed MANAGE_MEMBERS.
-    const forNew = memberGrantable(asso.type, grantable, 0);
     const options: PickerOption[] = [{ value: '0', label: m.asso_members_role_member() }];
-    if ((PUBLISHER_PRESET & ~forNew) === 0) {
+    if ((PUBLISHER_PRESET & ~grantable) === 0) {
       options.push({ value: String(PUBLISHER_PRESET), label: m.asso_members_role_publisher() });
     }
-    const admin = adminPresetFor(asso.type) & forNew;
+    const admin = adminPresetFor(asso.type) & grantable;
     if (admin !== 0 && admin !== PUBLISHER_PRESET) {
       options.push({ value: String(admin), label: m.asso_members_role_admin() });
     }
     // A BDE's officers also validate its spaces' agenda, manage its associations and moderate (F9).
     const bdePreset = bdePresetFor(asso);
-    const bde = bdePreset === null ? 0 : bdePreset & forNew;
+    const bde = bdePreset === null ? 0 : bdePreset & grantable;
     if (bde !== 0 && bde !== admin) {
       options.push({ value: String(bde), label: m.asso_members_role_bde() });
     }
@@ -90,14 +88,14 @@
   function memberWriteError(err: unknown, fallback: string): string {
     const code = err instanceof SocialApiError ? err.code : null;
     if (code === MEMBER_FLAGS_BEYOND_GRANTER) return m.asso_member_flags_beyond_granter_error();
+    if (code === INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY) {
+      return m.asso_institution_flag_platform_admin_error();
+    }
     // Removing or demoting the last holder of "manage members", from the roster editor.
     if (code === LEAVE_REFUSAL.LAST_MEMBER_MANAGER) return m.asso_member_last_manager_error();
     // Removing the association's Lydia Responsable: they hand the role over first.
     if (code === LEAVE_REFUSAL.RESPONSABLE_MUST_HAND_OVER) {
       return m.asso_member_lydia_responsable_error();
-    }
-    if (code === ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY) {
-      return m.asso_institution_members_admin_only_error();
     }
     console.error('[ASSO] member write failed', err);
     return fallback;
@@ -276,7 +274,7 @@
             manage={true}
             isBDE={asso.isBDE}
             kind={asso.type}
-            grantable={memberGrantable(asso.type, grantable, member.permissions ?? 0)}
+            {grantable}
             onRoleChange={handleChangeRole}
             onRemove={handleRemoveMember}
           />

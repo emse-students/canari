@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import axios from 'axios';
 import { HttpService } from '@nestjs/axios';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -16,6 +17,23 @@ export const QUESTION_IMAGE_URL_RE =
 
 /** The longest text alternative a question's image takes. */
 export const QUESTION_IMAGE_ALT_MAX_LENGTH = 300;
+
+/**
+ * The most a duplicate reads of one question image: what `AssociationsService.uploadLogoToMedia`
+ * takes back (its 2 MiB logo cap plus the multipart envelope), so an image read is always one the
+ * re-upload accepts.
+ */
+export const QUESTION_IMAGE_COPY_MAX_BYTES = 2 * 1024 * 1024 + 65_536;
+
+/** A question image that cannot be copied because of the image itself: gone, not an image, too large. */
+export class QuestionImageUnavailableError extends Error {
+  constructor(
+    readonly mediaId: string,
+    readonly why: string
+  ) {
+    super(`question image ${mediaId.slice(0, 8)} cannot be copied: ${why}`);
+  }
+}
 
 /** How long an upload no form cites is kept for the save that will cite it. */
 export const UNCITED_IMAGE_GRACE_HOURS = 24;
@@ -108,6 +126,45 @@ export class FormItemImagesService {
     this.logger.log(
       `[FORM_IMAGE] recorded media=${mediaId.slice(0, 8)} form=${formId?.slice(0, 8) ?? 'unbound'} by=${uploaderId.slice(0, 8)}`
     );
+  }
+
+  /**
+   * The bytes and type of a public question image, read from the media service as a visitor would -
+   * what a duplicate re-uploads as an image of its own. An image the media service no longer holds
+   * (404, 410), that is not an image, or is larger than the re-upload takes throws
+   * {@link QuestionImageUnavailableError} - a fact about THAT image, which retrying never changes;
+   * any other failure (the media service down) is thrown as it is, and is worth a retry.
+   */
+  async fetchPublic(mediaId: string): Promise<{ buffer: Buffer; mimetype: string }> {
+    let res;
+    try {
+      res = await firstValueFrom(
+        this.http.get<ArrayBuffer>(mediaUrl(`media/public/${mediaId}`), {
+          responseType: 'arraybuffer',
+          maxContentLength: QUESTION_IMAGE_COPY_MAX_BYTES,
+        })
+      );
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      // axios refuses a body over `maxContentLength` as an ERR_BAD_RESPONSE that carries no response.
+      const tooLarge =
+        axios.isAxiosError(err) && err.code === 'ERR_BAD_RESPONSE' && err.response === undefined;
+      if (status === 404 || status === 410 || tooLarge) {
+        throw new QuestionImageUnavailableError(mediaId, tooLarge ? 'too large' : 'gone');
+      }
+      throw err;
+    }
+    const mimetype = String(res.headers?.['content-type'] ?? '')
+      .split(';')[0]
+      .trim();
+    if (!mimetype.startsWith('image/')) {
+      throw new QuestionImageUnavailableError(mediaId, `answered "${mimetype || 'no type'}"`);
+    }
+    const buffer = Buffer.from(res.data);
+    if (buffer.length > QUESTION_IMAGE_COPY_MAX_BYTES) {
+      throw new QuestionImageUnavailableError(mediaId, 'too large');
+    }
+    return { buffer, mimetype };
   }
 
   /**

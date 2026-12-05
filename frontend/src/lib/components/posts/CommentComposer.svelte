@@ -3,6 +3,7 @@
   import { ChevronDown, CornerDownRight, ImageIcon, ImagePlus, Send, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { getToken } from '$lib/stores/auth';
+  import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
   import GifPickerModal from '$lib/components/chat/GifPickerModal.svelte';
   import MentionComposerInput from '$lib/components/shared/MentionComposerInput.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
@@ -16,12 +17,7 @@
     pickGridRendition,
     type GifResult,
   } from '$lib/utils/chat/gifSearch';
-  import {
-    MediaService,
-    compressImage,
-    IMAGE_COMPRESS_PRESETS,
-    readImageDimensions,
-  } from '$lib/media';
+  import { MediaService, compressImage, looksLikeImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
   import { mediaAspectStyle } from '$lib/utils/mediaLayout';
   import { isCoarsePointerDevice } from '$lib/utils/pointerDevice';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
@@ -97,11 +93,20 @@
     onKeyDown,
   }: Props = $props();
 
-  let inputRef = $state<{ focusEditor: () => void } | null>(null);
+  let inputRef = $state<{
+    focusEditor: () => void;
+    setSelectionRange: (start: number, end?: number) => void;
+  } | null>(null);
 
-  /** Puts the caret in the box - on a tap on "Répondre", which used to leave the reader to find it. */
+  /**
+   * Puts the caret in the box, AFTER what it holds - on a tap on "Répondre", which used to leave the
+   * reader to find it. A focused contenteditable starts at offset 0, so a reply pre-filled with
+   * `@[id] ` took the typing BEFORE the token (`text@[id] `), glued to it.
+   */
   export function focus(): void {
+    Log.d('CommentComposer', `focus: caret to the end of ${value.length} chars`);
     inputRef?.focusEditor();
+    inputRef?.setSelectionRange(value.length);
   }
 
   // --- Attached media --------------------------------------------------------------------------
@@ -133,16 +138,13 @@
     try {
       let uploadFile = file;
       let dims: { width: number; height: number } | undefined;
-      if (file.type.startsWith('image/') && file.type !== 'image/gif') {
+      if (await looksLikeImage(file)) {
+        // A GIF comes back as it is (sniffed from its bytes, not its label) with its size read.
         const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.comment;
         const compressed = await compressImage(file, maxWidth, maxHeight, quality);
         uploadFile = compressed.file;
-        dims = { width: compressed.width, height: compressed.height };
-      } else if (file.type === 'image/gif') {
-        // A GIF is never re-encoded, so its size is read here: without it the comment drew it in a
-        // 4:3 fallback box and cropped it (2026-11-13).
-        dims = (await readImageDimensions(file)) ?? undefined;
-        if (!dims) console.warn('[comment-media] GIF dimensions unreadable, sent without a size');
+        dims =
+          compressed.width > 0 ? { width: compressed.width, height: compressed.height } : undefined;
       }
       // Read at upload time: a token held since the card was drawn expires after 15 min.
       const ref = await mediaService.encryptAndUpload(
@@ -157,7 +159,7 @@
       pendingPreviewUrl = URL.createObjectURL(uploadFile);
     } catch (err) {
       console.error('Failed to upload comment media', err);
-      showToast(m.post_comment_media_error());
+      showToast(imageNotCleanableMessage(err) ?? m.post_comment_media_error());
       // Kept, so the chip beside the box can offer a retry without picking the file again.
       mediaFailure = file;
     } finally {

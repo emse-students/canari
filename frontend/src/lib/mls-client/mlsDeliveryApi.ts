@@ -11,6 +11,7 @@ import type {
   DismissedGroupsRead,
   DistributionSeat,
   GroupMeta,
+  InvitationReportOutcome,
   UserGroupRow,
 } from './IMlsService';
 import { parseSeat } from '$lib/utils/chat/noHolder.svelte';
@@ -28,6 +29,12 @@ import {
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
+import {
+  guardFetchAcrossSuspension,
+  isSuspendedFailure,
+  markDeadlineIfSuspended,
+  suspensionStamp,
+} from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -39,10 +46,12 @@ import {
 } from '$lib/utils/apiJson';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { readServerInstant, type ServerInstant } from './serverInstant';
+import { canonicalIdentity } from './leafIdentity';
 import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/renewOn401';
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
  * What the server did with a member's Decline of a person who holds no leaf
@@ -100,6 +109,12 @@ export type GroupUserMemberRow = {
   userId: string;
   /** As {@link PendingInvitationRow.awaitingAdmission}, for the roster read. */
   awaitingAdmission?: boolean;
+  /**
+   * What the user's devices are in the group (`SeatDeviceState` of the delivery service): `none` is a
+   * seat nobody can receive on (the panel mutes it), `joining` an Add whose Welcome is not opened yet
+   * (labelled, not muted). Absent from a server older than the field: unknown, nobody is muted.
+   */
+  deviceState?: 'active' | 'joining' | 'none';
   /** As {@link PendingInvitationRow.askId}. */
   askId?: string | null;
 };
@@ -545,6 +560,7 @@ export function raceDeadline<T>(
   ms: number,
   onLate: (outcome: { ok: true } | { ok: false; error: unknown }) => void
 ): Promise<T> {
+  const stamp = suspensionStamp();
   return new Promise<T>((resolve, reject) => {
     let abandoned = false;
     const timer = setTimeout(() => {
@@ -552,7 +568,10 @@ export function raceDeadline<T>(
       console.error(
         `[DELIVERY] ${operation} abandoned after ${ms} ms - the work may still finish in the background`
       );
-      reject(new DeliveryDeadlineError(operation, ms));
+      const deadline = new DeliveryDeadlineError(operation, ms);
+      // A round the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+      markDeadlineIfSuspended(stamp, deadline);
+      reject(deadline);
     }, ms);
     work.then(
       (value) => {
@@ -1022,8 +1041,9 @@ export interface RefusedAdmit {
  * the stale leaf as it adds the new one. Until then the stray sweep may collect the seatless leaf.
  *
  * NOT `not_enrolled`: a re-invite the commit could not enrol is enrolled by the sender's own
- * `registerMember` before its Welcome, which then lands. NOT `already_active`: the device is routed
- * already and the Welcome stores and lands (a re-Add). NOT `committer`: never a Welcome target. Any
+ * `registerMember` before its Welcome, which then lands. NOT `already_active`, which a current
+ * server no longer answers: an Add of a routed device refuses the whole commit (`admit_redundant`,
+ * `CommitRefusedError.ts`). NOT `committer`: never a Welcome target. Any
  * reason added later leaves the Welcome to be sent and answered as before.
  */
 const UNDELIVERABLE_WELCOME_BECAUSE: Readonly<Partial<Record<AdmitRefusalReason, string>>> = {
@@ -1188,6 +1208,57 @@ export function serverDateOf(res: Pick<Response, 'headers'>): number | undefined
   return Number.isFinite(at) && at > 0 ? at : undefined;
 }
 
+/**
+ * Every field of {@link GroupMeta}, none of them optional: the mapper below must SAY each one - a
+ * value or `undefined` - so a field added to `GroupMeta` does not compile until it is mapped.
+ */
+type EveryGroupMetaField = { [K in keyof Required<GroupMeta>]: GroupMeta[K] };
+
+/**
+ * THE ONE MAPPING OF A `GET /api/mls/groups/:id` ROW (`groups.controller.ts` `getGroup`: the
+ * `dm_groups` row, `groupId`, `baseEpoch`) into a {@link GroupMeta}, for both readers of it
+ * ({@link MlsDeliveryApi.getGroupMeta}, {@link MlsDeliveryApi.getGroupServerStatus}).
+ *
+ * There were two, and they drifted: the status reader dropped the epochs, so the call wait that
+ * reads it (`callGroupCurrent.ts`) took every real server for one that sends no epoch, and its
+ * `epoch-reached` proof never ran (backlog, 2026-12-04).
+ *
+ * THE EPOCHS ARE READ AS NUMBERS OR NOT AT ALL. A server too old to send them leaves both
+ * `undefined`, the only honest reading: a missing `activeEpoch` coerced to 0 calls every published
+ * base stale, a missing `baseEpoch` coerced to 0 calls an unpublished group stale. `baseEpoch: null`
+ * is the server's own "no base published".
+ *
+ * @param row the parsed body, already known to be an object.
+ * @param groupId the row's id, already read and checked by the caller.
+ * @param serverNow the server's clock, given only from the API's own answer (a portal's `Date` is
+ *   the portal's).
+ */
+function groupMetaOfRow(
+  row: object,
+  groupId: string,
+  serverNow: number | undefined
+): EveryGroupMetaField {
+  const g = row as Record<string, unknown>;
+  const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+  const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  return {
+    groupId,
+    name: str(g.name),
+    isGroup: typeof g.isGroup === 'boolean' ? g.isGroup : undefined,
+    deletedAt: strOrNull(g.deletedAt),
+    serverNow,
+    // THE DISCRIMINATOR A DESTRUCTIVE SWEEP NEEDS (`decideAbsentLocalGroupFate`), and what the
+    // Welcome handler tells a seed carrier from a conversation by (channel-encryption section 20).
+    distributionWorkspaceId: strOrNull(g.distributionWorkspaceId),
+    distributionChannelId: strOrNull(g.distributionChannelId),
+    // "Mes notes" (migration 056): the Welcome handler builds that row with no peer to resolve.
+    kind: str(g.kind),
+    activeEpoch: typeof g.activeEpoch === 'number' ? g.activeEpoch : undefined,
+    baseEpoch:
+      typeof g.baseEpoch === 'number' ? g.baseEpoch : g.baseEpoch === null ? null : undefined,
+  };
+}
+
 export type MlsDeliveryApiOptions = {
   historyUrl: string;
   getToken: () => Promise<string>;
@@ -1228,11 +1299,21 @@ export class MlsDeliveryApi {
   } | null;
   /** Key-package 404 reasons this build did not know and has already warned about (once each). */
   private readonly unknownKeyPackageReasonsWarned = new Set<string>();
+  /**
+   * Whether the server this client talks to has no `GET .../revoked-leaves` (an older build): set
+   * once, by a `POST` that ANSWERED after the `GET` was a `404` - the proof that the route and not
+   * the group was missing - so the rest of the session asks the `POST` straight away.
+   */
+  private revokedLeavesGetMissing = false;
+  /** Groups whose `GET .../revoked-leaves` answered `413` this session - said once each. */
+  private readonly revokedLeavesTooLargeWarned = new Set<string>();
 
   constructor(opts: MlsDeliveryApiOptions) {
     this.historyUrl = opts.historyUrl;
     this.getToken = opts.getToken;
-    const f = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    // Every route through `this.f` and the pending pull's `rawF` classifies a transport failure cut by
+    // the app's suspension at the throw (`suspensionEpoch.ts`): none of them passes `trackedFetch`.
+    const f = guardFetchAcrossSuspension(opts.fetchImpl ?? globalThis.fetch.bind(globalThis));
     // A 401 on `/api/mls` is the auth guard's answer about the BEARER, given before any handler
     // runs (no handler there answers 401 today), so the request did nothing and the same bytes may go
     // again: a commit answered 401 used to end an Add with the group left at its old epoch (TOK-1).
@@ -1262,6 +1343,7 @@ export class MlsDeliveryApi {
     operation: string,
     run: (signal: AbortSignal) => Promise<T>
   ): Promise<T> {
+    const stamp = suspensionStamp();
     const abort = new AbortController();
     let expired = false;
     const timer = setTimeout(() => {
@@ -1275,7 +1357,10 @@ export class MlsDeliveryApi {
         console.warn(
           `[DELIVERY] ${operation} abandoned after ${KEY_PACKAGE_REQUEST_DEADLINE_MS} ms - a hang is reported as a failure, never healed`
         );
-        throw new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        const deadline = new DeliveryDeadlineError(operation, KEY_PACKAGE_REQUEST_DEADLINE_MS);
+        // A request the app's suspension cut is not a deadline of the server (`suspensionEpoch.ts`).
+        markDeadlineIfSuspended(stamp, deadline);
+        throw deadline;
       }
       throw e;
     } finally {
@@ -2146,6 +2231,8 @@ export class MlsDeliveryApi {
     refusedAdmits?: RefusedAdmit[];
     /** A refusal `admit_refused` only: the people the gate may not admit (`refusedAdmits`). */
     userIds?: string[];
+    /** A refusal `admit_redundant` only: the devices whose seat already holds the Add's answer. */
+    devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
   }> {
     // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`: 30 s plus the time the body needs to
     // leave), because a commit transaction awaits this while it HOLDS THE MLS MUTEX, from its stage to
@@ -2194,6 +2281,7 @@ export class MlsDeliveryApi {
       duplicate?: boolean;
       refusedAdmits?: RefusedAdmit[];
       userIds?: string[];
+      devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
     };
   }
 
@@ -2327,13 +2415,15 @@ export class MlsDeliveryApi {
    *
    * `stored: false` is the monotonic rule declining a base that is not newer, or an insert lost to
    * a concurrent first publish - both legitimate outcomes, neither a failure. A refresh may ignore
-   * it; the caller initialising a group must not.
+   * it; the caller initialising a group must not. `refused: 'base-ahead-of-group'` is the one
+   * refusal that names its cause: the base's epoch is above the group's, and the stored base never
+   * runs ahead of the group - read from the server's typed field, never from a message.
    */
   async storeGroupInfo(
     groupId: string,
     groupInfoBase64: string,
     baseEpoch: number
-  ): Promise<{ stored: boolean }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.f(
       `${this.historyUrl}/api/mls/group-info/${encodeURIComponent(groupId)}`,
       {
@@ -2347,11 +2437,9 @@ export class MlsDeliveryApi {
     }
     // A 2xx that is not the API's JSON is no answer (`NotFromApiError`), never `stored: false`: the
     // monotonic rule did not decline anything, the request never reached it.
-    const data = (await readApiJson(
-      res,
-      `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`
-    )) as { stored?: unknown } | null;
-    return { stored: data?.stored === true };
+    return readBaseStoreAnswer(
+      await readApiJson(res, `POST /api/mls/group-info (group ${groupId.slice(0, 8)})`)
+    );
   }
 
   /**
@@ -2675,7 +2763,15 @@ export class MlsDeliveryApi {
       );
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;
-      console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      if (isSuspendedFailure(e)) {
+        // Cut by the app's suspension (`suspensionEpoch.ts`): kept for a retry like any no-answer, said
+        // at info - the OS stopped it, the service did not fail it.
+        console.info(
+          `[DELIVERY] send to ${groupId.slice(0, 8)} cut by the app's suspension - kept for a retry`
+        );
+      } else {
+        console.warn(`[DELIVERY] send to ${groupId.slice(0, 8)} could not be reached:`, e);
+      }
       throw new DeliveryUnreachableError(e);
     }
     if (!res.ok) {
@@ -2904,25 +3000,12 @@ export class MlsDeliveryApi {
       // the whole batch rather than one per chunk. NO ANSWER is told to the connectivity store, which
       // the caller reads to decide whether the link is known down; a deadline is not - one expiry
       // is a slow moment (`STALLS_BEFORE_UNREACHABLE` counts those where they are tracked).
-      if (e instanceof TransportFailureError)
+      // NOT a request the app's suspension cut: the OS stopped it, the server did not fail it.
+      if (e instanceof TransportFailureError && !isSuspendedFailure(e))
         connectivity.notifyServerUnreachable(transportFailureEvidence(e));
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
     }
-  }
-
-  /**
-   * Renames a group on the server. Throws on non-2xx, and `NotFromApiError` on a 2xx that is not the
-   * API's (`{ status: 'renamed' }`): a portal's `200` renamed nothing.
-   */
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    const res = await this.f(`${this.historyUrl}/api/mls/groups/${groupId}`, {
-      method: 'PATCH',
-      headers: await this.auth({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) throw await refusalFromResponse(res, 'Rename failed');
-    assertAnsweredByApi(res, `PATCH /api/mls/groups (group ${groupId.slice(0, 8)})`);
   }
 
   /**
@@ -3176,23 +3259,148 @@ export class MlsDeliveryApi {
 
   /**
    * Which of `identities` - leaves of `groupId`'s tree, as `userId:deviceId` - belong to a revoked
-   * device, `REVOKED_LEAVES_MAX_IDENTITIES` per `POST /api/mls/groups/:groupId/revoked-leaves`. The
-   * one revocation read a KEY group has: `group-rosters` never answers one.
+   * device. The one revocation read a KEY group has: `group-rosters` never answers one.
    *
-   * THROWS on any answer that is not one (a refusal, a 404 from a server that predates the route, a
-   * transport failure): the caller then removes nobody, and an unanswered question must not reach
-   * it looking like "none revoked". AN ALLOWLIST: only an identity this call SENT can come back.
+   * ASKED WITHOUT THE TREE WHEREVER THE SERVER CAN ANSWER WITHOUT IT (weak-network audit 4.3):
+   * `GET /api/mls/groups/:groupId/revoked-leaves` answers `held`, the device keys the group has rows
+   * for, and `revoked`, the revoked devices among them (and among those recorded as having held it
+   * when their revocation purged their rows). A leaf whose key is in either is answered by
+   * `revoked`. A leaf in neither - a pending row cleaned up before a revocation, a Welcome never
+   * delivered, a purge that recorded nothing, an old client's commit - is asked through the chunked
+   * `POST` ({@link postRevokedLeaves}), which binds its whole user as it always did; those leaves
+   * only, so the ordinary pass, whose leaves all have rows, sends no `POST` at all. GET plus POST of
+   * the remainder answers exactly what the `POST` of the whole tree answered.
    *
-   * Under the `read` head deadline (`DEADLINE_MS.read`, `requestDeadline.ts`), though it is a POST:
-   * it changes nothing, and it runs inside a scope's serialised roster pass, whose termination rests
-   * on every read in it ending - a hang is a `RequestDeadlineError`, which the pass reports and ends
+   * The whole tree goes by `POST` when the `GET` is absent (`404`, an older server - then for the
+   * session) or refuses a group too large to list (`413`). A `404` from an old instance during a
+   * rolling deploy also switches the session to the `POST`: still correct, it costs bandwidth only.
+   *
+   * THROWS on any answer that is not one (a refusal, a transport failure): the caller then removes
+   * nobody, and an unanswered question must not reach it looking like "none revoked". AN ALLOWLIST:
+   * only an identity this call SENT can come back.
+   *
+   * Under the `read` head deadline (`DEADLINE_MS.read`, `requestDeadline.ts`), the POST too: it
+   * changes nothing, and it runs inside a scope's serialised roster pass, whose termination rests on
+   * every read in it ending - a hang is a `RequestDeadlineError`, which the pass reports and ends
    * on, releasing the lane.
    */
   async fetchRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
-    const sent = new Set(identities);
+    if (identities.length === 0) return [];
+    if (this.revokedLeavesGetMissing) return this.postRevokedLeaves(groupId, identities);
+    const listed = await this.listRevokedDevices(groupId);
+    if (listed === 'route-missing') {
+      const revoked = await this.postRevokedLeaves(groupId, identities);
+      // The POST ANSWERED after the GET's 404: the route, not the group, is what is missing.
+      this.revokedLeavesGetMissing = true;
+      console.warn(
+        '[LEGACY] revoked-leaves: the server has no GET - the tree is sent in a POST body (older server)'
+      );
+      return revoked;
+    }
+    if (listed === 'too-large') return this.postRevokedLeaves(groupId, identities);
+
+    // THE INTERSECTION IS HERE: only a leaf this call SENT can come back.
+    const named = new Set<string>();
+    const outside: string[] = [];
+    for (const id of identities) {
+      const key = canonicalIdentity(id);
+      // A leaf that names no device equals nothing - the POST would only skip it.
+      if (key === null) continue;
+      if (listed.revoked.has(key)) named.add(id);
+      else if (!listed.held.has(key)) outside.push(id);
+    }
+    if (outside.length > 0) {
+      console.debug(
+        `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${outside.length} of ${identities.length} leaf/leaves have no device row in the group - asked by POST`
+      );
+      for (const id of await this.postRevokedLeaves(groupId, outside)) named.add(id);
+    }
+    return identities.filter((id) => named.has(id));
+  }
+
+  /**
+   * `GET .../revoked-leaves`: the group's device keys (`held`) and the revoked devices it names
+   * (`revoked`), both as canonical identities; `'route-missing'` on a `404` (an older server, see
+   * {@link revokedLeavesGetMissing}), `'too-large'` on a `413` (a group past the server's list bound,
+   * said once per group). THROWS on any other answer that is not one, like the POST.
+   */
+  private async listRevokedDevices(
+    groupId: string
+  ): Promise<{ revoked: Set<string>; held: Set<string> } | 'route-missing' | 'too-large'> {
+    const res = await trackedFetch(
+      this.f,
+      `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
+      { method: 'GET', headers: await this.auth() },
+      { requestClass: 'read' }
+    );
+    if (res.status === 404) {
+      // The guard answers a non-member 403 NOT_A_MEMBER, never 404: a 404 here is the ROUTE missing.
+      console.debug(
+        `[MLS] revoked-leaves GET answered 404 for ${groupId.slice(0, 8)}... - older server, asking the POST`
+      );
+      return 'route-missing';
+    }
+    if (res.status === 413) {
+      // An answer, not a failure: the group has more rows than the server lists. Asked by POST.
+      if (!this.revokedLeavesTooLargeWarned.has(groupId)) {
+        this.revokedLeavesTooLargeWarned.add(groupId);
+        console.warn(
+          `[MLS] revoked-leaves GET answered 413 for ${groupId.slice(0, 8)}... - too many device rows to list, the tree is asked by POST`
+        );
+      }
+      return 'too-large';
+    }
+    if (!res.ok) {
+      throw new Error(
+        `revoked-leaves of ${groupId.slice(0, 8)}... not answered: ${res.status} body=${(await res.text()).slice(0, 200)}`
+      );
+    }
+    const data = (await res.json()) as { revoked?: unknown; held?: unknown };
+    if (!Array.isArray(data.revoked) || !Array.isArray(data.held)) {
+      throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
+    }
+    // A `revoked` entry that names no device is NOT skipped: skipping it would read as "not revoked"
+    // for a leaf the server meant to name, so the whole answer is refused (the pass removes nobody).
+    const revoked = new Set<string>();
+    for (const entry of data.revoked as Array<{ userId?: unknown; deviceId?: unknown } | null>) {
+      const key =
+        typeof entry?.userId === 'string' && typeof entry.deviceId === 'string'
+          ? canonicalIdentity(`${entry.userId}:${entry.deviceId}`)
+          : null;
+      if (key === null) {
+        throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered a malformed entry`);
+      }
+      revoked.add(key);
+    }
+    // A `held` entry that names no device only sends its leaf to the POST (never a wrong answer),
+    // so it is skipped - and said, since a server that writes one is broken.
+    const held = new Set<string>();
+    let malformedHeld = 0;
+    for (const entry of data.held) {
+      const key = typeof entry === 'string' ? canonicalIdentity(entry) : null;
+      if (key === null) malformedHeld++;
+      else held.add(key);
+    }
+    if (malformedHeld > 0) {
+      console.warn(
+        `[MLS] revoked-leaves of ${groupId.slice(0, 8)}...: ${malformedHeld} malformed held entr(y/ies) skipped - those leaves are asked by POST`
+      );
+    }
+    return { revoked, held };
+  }
+
+  /**
+   * `POST .../revoked-leaves`: the question asked with the leaves in the body,
+   * `REVOKED_LEAVES_MAX_IDENTITIES` per request - for the leaves the `GET` does not cover, for a
+   * group the `GET` refuses as too large, and (LEGACY SHIM, docs/wiki/legacy-compatibility.md, "The
+   * revoked-leaves read by `POST`") for the whole tree when the server has no `GET`.
+   */
+  private async postRevokedLeaves(groupId: string, identities: string[]): Promise<string[]> {
     const revoked: string[] = [];
     for (let i = 0; i < identities.length; i += REVOKED_LEAVES_MAX_IDENTITIES) {
       const chunk = identities.slice(i, i + REVOKED_LEAVES_MAX_IDENTITIES);
+      // AN ALLOWLIST PER REQUEST: only an identity THIS chunk sent can come back, once.
+      const sent = new Set(chunk);
       const res = await trackedFetch(
         this.f,
         `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
@@ -3213,7 +3421,7 @@ export class MlsDeliveryApi {
         throw new Error(`revoked-leaves of ${groupId.slice(0, 8)}... answered no list`);
       }
       for (const id of data.revoked) {
-        if (typeof id === 'string' && sent.has(id)) revoked.push(id);
+        if (typeof id === 'string' && sent.delete(id)) revoked.push(id);
       }
     }
     return revoked;
@@ -3283,10 +3491,18 @@ export class MlsDeliveryApi {
           if (named.length > 0) out.awaiting.set(groupId, named);
         }
       } catch (e) {
-        console.warn(
-          `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
-          e
-        );
+        if (isSuspendedFailure(e)) {
+          // Cut by the app's suspension (`suspensionEpoch.ts`): the same nothing-decided outcome, and no
+          // accusation - the next sweep after the return asks again.
+          console.info(
+            `[ROSTER] batch of ${chunk.length} group(s) cut by the app's suspension - nothing is decided for these groups`
+          );
+        } else {
+          console.warn(
+            `[ROSTER] batch of ${chunk.length} group(s) could not be sent - nothing is decided for these groups:`,
+            e
+          );
+        }
       }
     }
     return out;
@@ -3430,29 +3646,9 @@ export class MlsDeliveryApi {
       );
       return 'error';
     }
-    return {
-      groupId: id,
-      name:
-        typeof (g as { name?: string }).name === 'string'
-          ? (g as { name: string }).name
-          : undefined,
-      isGroup:
-        typeof (g as { isGroup?: boolean }).isGroup === 'boolean'
-          ? (g as { isGroup: boolean }).isGroup
-          : undefined,
-      deletedAt: (g as { deletedAt?: string | null }).deletedAt ?? null,
-      // The server's clock, from its own answer (`fromApi` is established above).
-      ...(res.serverNow !== undefined ? { serverNow: res.serverNow } : {}),
-      // CARRIED, and they were not. `GroupMeta` has documented these as "the discriminator a
-      // destructive sweep needs" since WP-22, `decideAbsentLocalGroupFate` reads them, and this
-      // mapper dropped them on the floor - so the only thing that ever kept a distribution group
-      // alive was having been registered earlier in the same session. A sweep that ran first
-      // forgot it, and the seeds stopped arriving until the next boot re-registered it.
-      distributionWorkspaceId:
-        (g as { distributionWorkspaceId?: string | null }).distributionWorkspaceId ?? null,
-      distributionChannelId:
-        (g as { distributionChannelId?: string | null }).distributionChannelId ?? null,
-    };
+    // The one mapping, every field said - the epochs included, which the call wait proves by. The
+    // server's clock is the API's own (`fromApi` is established above).
+    return groupMetaOfRow(g as object, id, res.serverNow);
   }
 
   /**
@@ -3517,12 +3713,8 @@ export class MlsDeliveryApi {
 
   /**
    * Fetches group metadata - name, `deletedAt`, and the two epochs. Returns `null` on 404 or error.
-   *
-   * THE EPOCHS ARE READ AS NUMBERS OR NOT AT ALL. A server too old to send them leaves both
-   * `undefined`, and `undefined` is the only honest reading: coercing a missing `activeEpoch` to 0
-   * would call every published base stale, and coercing a missing `baseEpoch` to 0 would call an
-   * unpublished group stale. Both mistakes are silent and one line, which is why `classifyBase`
-   * separates them explicitly too.
+   * Mapped by `groupMetaOfRow`, the one mapping {@link getGroupServerStatus} shares (the epochs read
+   * as numbers or not at all - see there).
    */
   async getGroupMeta(groupId: string): Promise<GroupMeta | null> {
     try {
@@ -3532,39 +3724,9 @@ export class MlsDeliveryApi {
       if (!g || typeof g !== 'object') return null;
       const id = (g as { id?: string; groupId?: string }).groupId ?? (g as { id?: string }).id;
       if (typeof id !== 'string' || !id) return null;
-      return {
-        groupId: id,
-        name:
-          typeof (g as { name?: string }).name === 'string'
-            ? (g as { name: string }).name
-            : undefined,
-        isGroup:
-          typeof (g as { isGroup?: boolean }).isGroup === 'boolean'
-            ? (g as { isGroup: boolean }).isGroup
-            : undefined,
-        deletedAt: (g as { deletedAt?: string | null }).deletedAt ?? null,
-        // The server's clock only from the server's own answer: a portal's `Date` is the portal's.
-        ...(res.fromApi && res.serverNow !== undefined ? { serverNow: res.serverNow } : {}),
-        // THE WELCOME HANDLER READS THESE since channel-encryption section 20 made an admitter
-        // Welcome a newcomer into a key group: without them it cannot tell a seed carrier from a
-        // conversation and builds a sidebar row for it. Same mapping as `getGroupServerStatus`.
-        distributionWorkspaceId:
-          (g as { distributionWorkspaceId?: string | null }).distributionWorkspaceId ?? null,
-        distributionChannelId:
-          (g as { distributionChannelId?: string | null }).distributionChannelId ?? null,
-        // "Mes notes" (migration 056): the Welcome handler builds that row with no peer to resolve.
-        ...(typeof (g as { kind?: unknown }).kind === 'string'
-          ? { kind: (g as { kind: string }).kind }
-          : {}),
-        activeEpoch:
-          typeof (g as { activeEpoch?: number }).activeEpoch === 'number'
-            ? (g as { activeEpoch: number }).activeEpoch
-            : undefined,
-        baseEpoch:
-          typeof (g as { baseEpoch?: number | null }).baseEpoch === 'number'
-            ? (g as { baseEpoch: number }).baseEpoch
-            : ((g as { baseEpoch?: number | null }).baseEpoch ?? undefined),
-      };
+      // The one mapping (`groupMetaOfRow`), the server's clock only from the server's own answer:
+      // a portal's `Date` is the portal's.
+      return groupMetaOfRow(g, id, res.fromApi ? res.serverNow : undefined);
     } catch {
       return null;
     }
@@ -3608,35 +3770,80 @@ export class MlsDeliveryApi {
   }
 
   /**
-   * Marks a device's group invitation as `pending` or `active`. Best-effort, non-throwing.
+   * Marks a device's group invitation as `pending` or `active`, and says what became of it
+   * ({@link InvitationReportOutcome}). Never throws.
    *
-   * A REFUSAL IS SAID HERE, because no caller reads it. A report of `active` promotes an existing
-   * seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`, `kicked` or
-   * `not_on_roster`) otherwise - a device whose pending row was purged before it processed its
-   * Welcome then stays unrouted, and without this line its own log never said so.
+   * A REFUSAL IS SAID HERE, because it is an answer no retry changes. A report of `active` promotes
+   * an existing seat only, and the server refuses it (`403 NOT_A_MEMBER`, `reason` `no_seat`,
+   * `kicked` or `not_on_roster`) otherwise - a device whose pending row was purged before it
+   * processed its Welcome then stays unrouted, and without this line its own log never said so.
+   *
+   * NO ANSWER IS NOT A REFUSAL, and it is returned as its own kind: a transport failure, a 5xx, or
+   * a 4xx without the server's typed `code` (a proxy or a firewall speaking) leaves the seat unknown,
+   * and the Welcome handler holds its ACK on exactly that (`setupMessageHandler`,
+   * `reportOwnSeatActive`).
+   *
+   * `seatStamp`: a demotion of this device's own `active` seat at the stamp its ask was answered
+   * with - refused `SEAT_CHANGED` when the seat was written since.
    */
   async updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
+    let res: Response;
     try {
-      const res = await this.f(`${this.historyUrl}/api/mls/invitations/status`, {
-        method: 'POST',
-        headers: await this.auth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ deviceId, userId, groupId, status }),
-      });
-      if (!res.ok) {
-        const refusal = await refusalFromResponse(res, 'invitation status report');
-        console.warn(
-          `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
-            `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
-        );
-      }
+      // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`): a self-demotion awaits this while it
+      // HOLDS THE MLS MUTEX for its group (`answeredBySeat`, `runUnderGroupHold`), so a hang would
+      // hold that group's Welcome with it. The expiry is a transport failure - `unanswered` below.
+      res = await trackedFetch(
+        this.f,
+        `${this.historyUrl}/api/mls/invitations/status`,
+        {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            deviceId,
+            userId,
+            groupId,
+            status,
+            ...(opts?.seatStamp ? { seatStamp: opts.seatStamp } : {}),
+          }),
+        },
+        { requestClass: 'write' }
+      );
     } catch (e) {
-      console.error('Failed to update invitation status', e);
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: no response (${e instanceof Error ? e.name : typeof e}) - the seat is unknown: ${String(e)}`
+      );
+      return { kind: 'unanswered', status: null };
     }
+    if (res.ok) return { kind: 'reported' };
+    const refusal = await refusalFromResponse(res, 'invitation status report');
+    // ONLY THE SERVER'S TYPED CODE IS ITS ANSWER: a 5xx, or a 4xx with no code - written by a proxy,
+    // a firewall, a timeout - says nothing of the seat.
+    if (refusal.status >= 500 || refusal.code === null) {
+      console.warn(
+        `[MEMBERSHIP] report of ${status} UNANSWERED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+          `status=${refusal.status} code=${refusal.code ?? 'none'} - the server did not say what became of the seat`
+      );
+      return { kind: 'unanswered', status: refusal.status };
+    }
+    // `SEAT_CHANGED` is the conditional demotion's expected race answer (a join reported since the
+    // seat was read), said at LOG; any other refusal accuses.
+    const say = refusal.code === 'SEAT_CHANGED' ? console.log : console.warn;
+    say(
+      `[MEMBERSHIP] report of ${status} REFUSED for group ${groupId.slice(0, 8)}... device ${deviceId}: ` +
+        `status=${refusal.status} code=${refusal.code ?? 'none'} reason=${refusal.reason ?? 'none'}`
+    );
+    return {
+      kind: 'refused',
+      status: refusal.status,
+      code: refusal.code,
+      reason: refusal.reason,
+    };
   }
 
   /** Notifies the server to remove a stale leaf from the MLS tree (device lost its local state). Used alongside `removeMemberDevice` when a `DuplicateSignature` error is detected. */

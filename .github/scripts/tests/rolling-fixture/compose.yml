@@ -17,6 +17,8 @@ services:
     image: rolltest/api:${TAG:?TAG is required}
     environment:
       VERSION: ${TAG}
+      # How long a new replica waits before it listens (api.mjs says why); 0 unless a case sets it.
+      LISTEN_DELAY_MS: ${API_LISTEN_DELAY_MS:-0}
     expose:
       - "3000"
     healthcheck:

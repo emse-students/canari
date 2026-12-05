@@ -34,6 +34,7 @@ import {
   sanitizeOptionalQueryValue,
   sanitizeQueryValue,
 } from '../utils/sanitize';
+import { entrantEntryKey } from '../utils/uninvited-entries';
 import { RouteParams } from '../common/route-params';
 import { reactionCollapseId } from '../services/push-payload';
 
@@ -51,10 +52,14 @@ export const REACTION_AT_MAX_AHEAD_MS = 24 * 60 * 60 * 1000;
  *
  * SIZED ABOVE THE LARGEST LEGITIMATE BURST, NOT AT THE AVERAGE. Key-group external joins run at
  * ~77 a day across the whole estate (2026-10-22), but one device that restores, or rejoins after a
- * lost state, commits once per group in quick succession - and a client submits its commits one at
- * a time, each under its MLS mutex and after its own round-trip. 600 a minute is ten a second per
- * user, which that serial path does not reach on any network a phone sits on, while still bounding
- * what a crafted stream costs (a key group's external commit asks social-service once per commit).
+ * lost state, commits once per group in quick succession - and so does the member device answering
+ * a new device's restore, one Add per group. A client submits its commits under its MLS mutex; the
+ * one-device Adds share holds of at most 16 groups each, their first requests together
+ * (`frontend/src/lib/mls-client/commitBatch.ts`, 2026-11-29), so a 153-group restore is ~10 holds and
+ * ~153 commits in seconds, not a minute. 600 a minute is ten a second per user, above that burst
+ * on any network a phone sits on, while still bounding what a crafted stream costs (a key group's
+ * external commit asks social-service once per commit). Past it, the client reads the 429 as a
+ * refusal of that commit and stages nothing more until the limit lifts (`commitRateLimit.ts`).
  * The production maximum per user and minute is owed (`mls_commit_log`, grouped by sender device
  * and minute) and is what this number is checked against: see the channel-encryption protocol,
  * "WP-21, and the gate it had nowhere to live".
@@ -246,9 +251,10 @@ export class MessagingController {
   }
 
   /**
-   * Refreshes the stored GroupInfo for a group (the committer calls this after each accepted commit;
-   * a new group's first member-add is itself a commit). Membership-gated; monotonic (a lower
-   * baseEpoch is ignored).
+   * Refreshes the stored GroupInfo for a group - the holder repair of a base behind the group (every
+   * commit carries its own base since COMM-22). Membership-gated; never ahead of the group (a base
+   * above `activeEpoch` is answered `{ stored: false, refused: 'base_ahead_of_group' }`); then
+   * strictly monotonic (a base not above the stored one is `stored: false`).
    */
   @UseGuards(HeaderAuthGuard)
   @Post('mls/group-info/:groupId')
@@ -298,6 +304,9 @@ export class MessagingController {
       requesterUserId: string;
       requesterDeviceId: string;
       selfJoinIfNobody?: boolean;
+      asANewPerson?: boolean;
+      spentWelcomeId?: string;
+      seatAnswers?: boolean;
     }
   ) {
     return this.messagingService.notifyWelcomeRequest(authUserId, {
@@ -305,6 +314,11 @@ export class MessagingController {
       requesterUserId: body.requesterUserId,
       requesterDeviceId: body.requesterDeviceId,
       selfJoinIfNobody: body.selfJoinIfNobody === true,
+      asANewPerson: body.asANewPerson === true,
+      ...(typeof body.spentWelcomeId === 'string' && body.spentWelcomeId
+        ? { spentWelcomeId: body.spentWelcomeId }
+        : {}),
+      ...(body.seatAnswers === true ? { seatAnswers: true } : {}),
     });
   }
 
@@ -431,7 +445,7 @@ export class MessagingController {
           ? (body.kind as string)
           : 'invalid';
     // An entrant's own word names the caller, whatever the body says. BOTH sides are keyed in the
-    // canonical form (`canonicalDeviceKey`: the user half trimmed and lowercased) before the cut, so
+    // canonical form (`canonicalDeviceKey`: the user half ASCII-lowercased, the device half exact) before the cut, so
     // an entrant's row and a member's report of the same entry pair whatever case either carried -
     // never on the client's own canonicalisation.
     const memberSaid =
@@ -439,7 +453,7 @@ export class MessagingController {
         ? (canonicalLeafIdentity(body.entrant.trim()) ?? body.entrant)
         : body.entrant;
     const entrant = ENTRANT_UNINVITED_ENTRY_KINDS.includes(kind)
-      ? sanitizeDevicePairLogValue(authUserId.trim().toLowerCase(), reporterDeviceId)
+      ? entrantEntryKey(authUserId, reporterDeviceId)
       : sanitizeLeafLogValue(memberSaid);
     // `none` is the device's own answer (it holds no record of the group); `unstated` is a build
     // that does not send it; `-` is a kind the device decides without its record.
@@ -474,6 +488,55 @@ export class MessagingController {
       return { recorded: true };
     }
     this.logger.warn(`[UNINVITED_ENTRY] ${evidence}`);
+    return { recorded: true };
+  }
+
+  /**
+   * A client stating an event of its rows-before-ratchet order (`rowHealthReport.ts` in the frontend,
+   * review of #3851): an EPISODE of application acks withheld because their rows are shown and not
+   * stored (`acks-withheld`, reported when it opens and when it closes, with its count), or a row its
+   * store refused for what it is and dropped (`poison-row`, with the refusal's DOMException name).
+   *
+   * A MEASUREMENT, like `mls/sender-mismatch`: stores nothing, one line per report (WARN, INFO for an
+   * episode that closed), so the RATE against the population - how many devices, how often, which
+   * `errorName`, an episode opened and never closed - is one query of this service's log, not a
+   * support ticket. Every field is an
+   * allowlist, a bounded integer or goes through `sanitizeLogValue`, so no body writes a line of its
+   * own. The reporter is the authenticated user and device, never a field of the body.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Post('mls/row-health')
+  reportRowHealth(
+    @Headers('x-user-id') authUserId: string | undefined,
+    @Headers('x-canari-device') reporterDeviceId: string | undefined,
+    @Body()
+    body: {
+      kind?: unknown;
+      phase?: unknown;
+      count?: unknown;
+      errorName?: unknown;
+      platform?: unknown;
+    }
+  ): { recorded: true } {
+    const kind =
+      body.kind === 'acks-withheld' || body.kind === 'poison-row' ? body.kind : 'invalid';
+    const platform =
+      body.platform === 'web' || body.platform === 'tauri' ? body.platform : 'invalid';
+    const count =
+      Number.isSafeInteger(body.count) && (body.count as number) >= 0
+        ? String(body.count)
+        : 'invalid';
+    const detail =
+      kind === 'acks-withheld'
+        ? `phase=${body.phase === 'opened' || body.phase === 'closed' ? body.phase : 'invalid'}`
+        : `errorName=${sanitizeLogValue(body.errorName)}`;
+    const line =
+      `[ROW_HEALTH] kind=${kind} reporter=${sanitizeDevicePairLogValue(authUserId, reporterDeviceId)} ` +
+      `platform=${platform} count=${count} ${detail}`;
+    // AN EPISODE THAT CLOSED IS THE GOOD NEWS: said at INFO, so a WARN count is the episodes opened
+    // and the rows dropped, never the recoveries.
+    if (kind === 'acks-withheld' && body.phase === 'closed') this.logger.log(line);
+    else this.logger.warn(line);
     return { recorded: true };
   }
 

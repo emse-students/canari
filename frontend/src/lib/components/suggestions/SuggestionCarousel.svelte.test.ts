@@ -5,8 +5,14 @@
  * keeps its card showing "Demande envoyee", and a row that disappears once every card is followed
  * or dismissed. "Suivez aussi..." reads the READER's suggestions minus the account just followed.
  */
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount, tick } from 'svelte';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+
+// A leaving card cancels its animation, and happy-dom rejects `finished` on cancel: adopt that
+// rejection (as the other component tests do) so it is not an unhandled error; the svelte 5.59.2
+// bump surfaced it.
+afterAll(adoptTransitionAnimations());
 
 const api = vi.hoisted(() => ({
   askToFollow: vi.fn(),

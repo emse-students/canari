@@ -423,6 +423,7 @@
     broadcaster: endedByBroadcasterText,
     server: m.live_ended_server,
     'server-while-away': m.live_ended_server_away,
+    association: m.live_ended_association,
     failed: m.live_ended_failed,
     'connection-lost': m.live_ended_connection_lost,
     'upload-too-slow': m.live_ended_upload_too_slow,

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Mock $lib/paraglide/messages — m.user_unknown_label() returns a known label
+// Mock $lib/paraglide/messages - m.user_unknown_label() returns a known label
 // so we can assert on it without depending on locale runtime.
 // ---------------------------------------------------------------------------
 vi.mock('$lib/paraglide/messages', () => ({
@@ -10,7 +10,7 @@ vi.mock('$lib/paraglide/messages', () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Mock $lib/stores/user — only the functions used by displayName.ts.
+// Mock $lib/stores/user - only the functions used by displayName.ts.
 // ---------------------------------------------------------------------------
 // `UserProfileFetchError` and `isAbsentUserError` are taken from the REAL module rather than
 // restated here. They are the seam this file's newest case turns on - "the server answered: no such
@@ -81,7 +81,7 @@ describe('getUserDisplayNameSync', () => {
     expect(mod.getUserDisplayNameSync('usr_unknown', 'Invité')).toBe('Invité');
   });
 
-  it('should NEVER return userId raw (anti-leak) — no cache, no fallback', async () => {
+  it('should NEVER return userId raw (anti-leak) - no cache, no fallback', async () => {
     const mod = await import('./displayName');
     const result = mod.getUserDisplayNameSync('usr_abc123');
     expect(result).not.toBe('usr_abc123');
@@ -94,7 +94,7 @@ describe('getUserDisplayNameSync', () => {
     const result = mod.getUserDisplayNameSync('usr_abc123', 'usr_abc123');
     // The fallback is the ID itself, but since we trim it and it's not empty,
     // the function returns the fallback. This is technically still the old
-    // pattern but the function itself is safe — the caller must not pass the
+    // pattern but the function itself is safe - the caller must not pass the
     // ID as fallback. The lint script catches this pattern at the call site.
     expect(result).toBe('usr_abc123');
   });

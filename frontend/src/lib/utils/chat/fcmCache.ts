@@ -130,10 +130,10 @@ export function placeholderNameForPushEntry(
  *   about the group, so neither does this: no type, and the builder's default stands. Learning
  *   nothing is the honest answer, and it is NOT the same as learning `group`.
  * - **present and non-empty** - a named group. The name is the label and the type is `group`.
- * - **present and empty** - a DM, and the peer is the sender, because a DM has exactly one other
- *   member and the push came from them.
+ * - **present and empty** - a DM OR a group nobody named: typed only by `isGroup` below, and left
+ *   UNTYPED without it (2026-12-03), labelled by its id.
  *
- * For that last case the row is named with the canonical `self::peer` key rather than with the
+ * For a 1:1 (`isGroup === false`) the row is named with the canonical `self::peer` key rather than with the
  * sender's display name. That is what every other DM row on disk carries, and it is the only form
  * `deriveConversationIdentity` can read back: `ConversationMeta` has no type column, so a persisted
  * DM named "Firstname LASTNAME" comes back from storage as a group on the NEXT boot too. The label
@@ -155,19 +155,23 @@ export function placeholderIdentityForPushEntry(
     return { conversationType: 'group', name: named, contactName: named };
   }
 
-  // AN UNNAMED GROUP IS STILL A GROUP. There is nothing to label it with, so it keeps the last
-  // resort below - but it must not be typed `direct`, which would give it a peer it does not have.
+  // A GROUP THE PUSH NAMES NOT IS STILL A GROUP, and it must not be typed `direct`, which would give
+  // it a peer it does not have. Its label is its ID, never the sender's name: an unnamed group, and
+  // every named one once the server stops knowing group names (sealed names, step 3), would sit in
+  // the list under one member's name - the 2026-09-08 defect - and a sender's name is no placeholder
+  // the label repair can recognise. The id is (`isRawId`): the list draws it by its members' first
+  // names until the members' own statement names it (the join push, or a frame).
   if (entry.isGroup === true) {
-    const fallbackLabel = placeholderNameForPushEntry(entry);
-    return { conversationType: 'group', name: fallbackLabel, contactName: fallbackLabel };
+    return { conversationType: 'group', name: entry.groupId, contactName: entry.groupId };
   }
 
   const self = userId.trim().toLowerCase();
   const peer = entry.senderId.trim().toLowerCase();
-  // `isGroup === false` says it outright; `groupName === ''` is the older build's way of saying the
-  // same thing, and it stays readable because the cache file outlives an app update.
-  const saysDirect = entry.isGroup === false || entry.groupName !== undefined;
-  if (saysDirect && self && peer && peer !== self) {
+  // ONLY `isGroup === false` says "1:1". An empty `groupName` with no `isGroup` is a build of
+  // 2026-09-15..21, or a push whose group row the server could not read: it was read as a DM, and an
+  // unnamed group stored that way stayed a 1:1 under its first sender's name for good (owner, iOS
+  // `1.8.5`, 2026-12-03). Unknown stays unknown until the server answers (discovery, the boot repair).
+  if (entry.isGroup === false && self && peer && peer !== self) {
     return {
       conversationType: 'direct',
       name: `${self}::${peer}`,
@@ -176,11 +180,11 @@ export function placeholderIdentityForPushEntry(
     };
   }
 
-  // The legacy entry, and the only case left with nothing to go on. No type: see the docblock.
-  return {
-    name: placeholderNameForPushEntry(entry),
-    contactName: placeholderNameForPushEntry(entry),
-  };
+  // Nothing to go on: no type (see the docblock). An entry that carries an empty name is labelled by
+  // its id, a placeholder the list recognises (`isRawId`), never by a sender who may be one member of
+  // a group; the oldest entry, with no name field at all, keeps its label as before.
+  const label = entry.groupName === undefined ? placeholderNameForPushEntry(entry) : entry.groupId;
+  return { name: label, contactName: label };
 }
 
 /**

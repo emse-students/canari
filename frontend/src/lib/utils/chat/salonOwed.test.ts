@@ -131,3 +131,49 @@ describe('nothingLeftTheDevice', () => {
     );
   });
 });
+
+describe('a salon write owed DURABLY (an edit, a reaction)', () => {
+  const USER = 'durable-user';
+  const spec = {
+    kind: 'salon-edit',
+    target: 'm1',
+    clientId: 'row-1',
+    payload: { channelId: 'channel_c', messageId: 'm1', text: 'x', editedAt: 5 },
+  };
+
+  beforeEach(() => localStorage.clear());
+
+  it('offline: kept on the device under its client id, told as owed, and nothing attempted', async () => {
+    const { listOwedWrites, resetOwedWritesForTest } = await import('./owedWrites');
+    resetOwedWritesForTest();
+    connectivity.notifyServerUnreachable('test');
+    const attempt = vi.fn().mockResolvedValue(undefined);
+    const outcomes: SalonWriteOutcome[] = [];
+    await deliverSalonWrite('edit:m1', attempt, (o) => outcomes.push(o), { userId: USER, spec });
+    expect(attempt).not.toHaveBeenCalled();
+    expect(outcomes).toEqual([{ kind: 'owed' }]);
+    // The memory map holds nothing: the durable base is the only owner, so a reconnect cannot send it twice.
+    expect(isSalonWriteOwed('edit:m1')).toBe(false);
+    expect(listOwedWrites(USER)).toMatchObject([{ key: 'salon-edit:m1', clientId: 'row-1' }]);
+  });
+
+  it('a later gesture that goes straight through supersedes the owed one', async () => {
+    const { listOwedWrites, oweWrite, resetOwedWritesForTest } = await import('./owedWrites');
+    resetOwedWritesForTest();
+    oweWrite(USER, spec);
+    await deliverSalonWrite('edit:m1', vi.fn().mockResolvedValue(undefined), () => {}, {
+      userId: USER,
+      spec: { ...spec, clientId: 'row-2' },
+    });
+    expect(listOwedWrites(USER)).toEqual([]);
+  });
+
+  it('a pin or a vote (no durable argument) stays in memory only', async () => {
+    const { listOwedWrites } = await import('./owedWrites');
+    connectivity.notifyServerUnreachable('test');
+    await deliverSalonWrite('pin:m1', vi.fn(), () => {});
+    expect(isSalonWriteOwed('pin:m1')).toBe(true);
+    expect(listOwedWrites(USER)).toEqual([]);
+    expect(localStorage.length).toBe(0);
+  });
+});

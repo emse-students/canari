@@ -81,7 +81,9 @@ export type NativeMessageNotification = {
    * frame, each of the flush's for a catch-up: the sender's for an MLS message, the server's
    * `createdAt` for a salon, the instant the push carries too. On iOS these are the keys the page
    * claims in the ledger it shares with the notification extension (`announcedMessages.ts`), so a
-   * message the extension already showed is not announced again. Not sent to the Android builder.
+   * message the extension already showed is not announced again. On Android the builder asks its
+   * announced set for every one of them, and alerts when any is unannounced (review of #4340,
+   * 2026-12-01): a catch-up banner's last message says nothing about the ones before it.
    */
   announced: readonly AnnouncedMessage[];
   /**
@@ -130,6 +132,7 @@ export async function postNativeMessageNotification(
       authorProven: notification.authorProven,
       isGroup: notification.isGroup,
       reaction: false,
+      announced: notification.announced,
     });
   } catch (e) {
     // NOT a fallback to the plain builder: reaching here means the one path failed, and the fix
@@ -195,6 +198,7 @@ export async function postNativeReactionNotification(
       authorProven: false,
       isGroup: null,
       reaction: true,
+      announced: [],
     });
   } catch (e) {
     // NOT a fallback: in the foreground this is the only path to the reaction's notification.

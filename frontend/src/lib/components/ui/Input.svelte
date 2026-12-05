@@ -1,5 +1,6 @@
 <script lang="ts">
   /** THE ONE TEXT FIELD: shares its box with `Button` and `Select` (docs/wiki/frontend/controls.md). */
+  import { Eye, EyeOff } from '@lucide/svelte';
   import { CONTROL_LABEL_CLASS, controlClass, type ControlDensity } from './controlClasses';
 
   interface Props {
@@ -25,6 +26,12 @@
     invalid?: boolean;
     /** `compact` (2rem) is for a dense toolbar only; the default is the row height, 2.5rem. */
     density?: ControlDensity;
+    /**
+     * The fixed name (Paraglide, from the caller) of the show / hide button of a `password` field:
+     * given, an eye at the field's right end reveals what was typed, and its state is
+     * `aria-pressed`, never a changing label. Omit it where the secret must never be shown.
+     */
+    reveal?: string;
     /** Called on every input event. */
     oninput?: (e: Event & { currentTarget: HTMLInputElement }) => void;
     /** Called on every keydown event. */
@@ -43,6 +50,7 @@
     error,
     invalid = false,
     density = 'default',
+    reveal,
     class: className = '',
     oninput,
     onkeydown,
@@ -53,6 +61,17 @@
 
   const generatedId = `input-${Math.random().toString(36).slice(2)}`;
   const uniqueId = $derived(id || generatedId);
+
+  /** Whether a revealable password is shown in clear. */
+  let revealed = $state(false);
+  const revealable = $derived(type === 'password' && reveal !== undefined);
+  const shownType = $derived(revealable && revealed ? 'text' : type);
+  /** A revealed password is plain text to the keyboard: it must not be learned, corrected or capitalised. */
+  const noLearning = $derived(
+    revealable
+      ? { spellcheck: false, autocapitalize: 'none' as const, autocorrect: 'off' as const }
+      : {}
+  );
 </script>
 
 <div class={className}>
@@ -62,20 +81,39 @@
       {#if required}<span class="text-red-500">*</span>{/if}
     </label>
   {/if}
-  <input
-    id={uniqueId}
-    {type}
-    {placeholder}
-    bind:value
-    {disabled}
-    {required}
-    aria-invalid={isInvalid || undefined}
-    aria-errormessage={error ? `${uniqueId}-error` : undefined}
-    class={controlClass(isInvalid, density)}
-    {oninput}
-    {onkeydown}
-    {...rest}
-  />
+  <div class="relative">
+    <input
+      id={uniqueId}
+      type={shownType}
+      {placeholder}
+      bind:value
+      {disabled}
+      {required}
+      aria-invalid={isInvalid || undefined}
+      aria-errormessage={error ? `${uniqueId}-error` : undefined}
+      class="{controlClass(isInvalid, density)} {revealable ? 'pr-12' : ''}"
+      {oninput}
+      {onkeydown}
+      {...noLearning}
+      {...rest}
+    />
+    {#if reveal && revealable}
+      <button
+        type="button"
+        class="text-text-muted hover:text-text-main focus-visible:ring-accent/50 ui-icon-button absolute top-1/2 right-1 -translate-y-1/2 rounded-full focus-visible:ring-2"
+        aria-label={reveal}
+        aria-pressed={revealed}
+        {disabled}
+        onclick={() => (revealed = !revealed)}
+        data-input-reveal
+      >
+        {#if revealed}<EyeOff size={20} aria-hidden="true" />{:else}<Eye
+            size={20}
+            aria-hidden="true"
+          />{/if}
+      </button>
+    {/if}
+  </div>
   {#if error}
     <p id="{uniqueId}-error" role="alert" class="text-red-err mt-1.5 ml-1 text-xs font-medium">
       {error}

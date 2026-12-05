@@ -19,6 +19,7 @@ import '../spaces/review-cohort.it-fixture';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
+import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
 import type { EntityManager } from 'typeorm';
 import { postVisibleToViewerSql } from '../spaces/reader-spaces';
 import { readPostOpenVerdict, type OpenablePost } from './post-openable';
@@ -98,7 +99,9 @@ maybe("an entity's post: the author's door follows the membership, against Postg
     q(`INSERT INTO association_members ("associationId", "userId") VALUES ($1, $2)`, [ASSO, who]);
 
   beforeAll(async () => {
-    client = new Client({ connectionString: URL });
+    // The service's own session settings (`PG_SESSION_OPTIONS`, JIT off), as `AppModule` opens its
+    // pool: with JIT on, the bell's one statement compiled for tens of seconds here (2026-12-01).
+    client = new Client({ connectionString: URL, options: PG_SESSION_OPTIONS });
     await client.connect();
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);

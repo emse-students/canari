@@ -61,6 +61,7 @@ import {
 } from '$lib/utils/chat/groupName';
 import {
   fetchGroupRoster,
+  fetchGroupRosterView,
   fetchUniqueGroupMembers,
   removeMemberAndBroadcast,
   renameGroupAndBroadcast,
@@ -169,10 +170,13 @@ import {
   closeHistoryOverlayFromUi,
   abandonHistoryOverlay,
   isMobileOverlayLayout,
+  type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { mergeReactions } from '$lib/utils/chat/messageReactions';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
+import { sectionOf } from '$lib/navigation/backToOrigin';
 import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
@@ -255,6 +259,10 @@ export function useConversations() {
     isMobileOverlayLayout() ? null : 'members'
   );
   let groupMembers = $state<string[]>([]);
+  /** The people of `groupMembers` with no active device in the group: the panel mutes them. */
+  let groupMembersWithoutDevice = $state<string[]>([]);
+  /** The people of `groupMembers` whose Add landed and whose Welcome is not opened yet. */
+  let groupMembersJoining = $state<string[]>([]);
   /** The conversation `groupMembers` belongs to, so a switch can drop the previous one's list. */
   let groupMembersFor = '';
   // Optimistic invite feedback: user IDs with an add-member operation in flight,
@@ -333,6 +341,26 @@ export function useConversations() {
    * the frame can select another salon: the skeleton is shown only on the salon it was raised for.
    */
   let skeletonSalon: string | null = null;
+  /**
+   * THE SKELETON HAS ONE OWNER MODEL, KEYED BY THE CONVERSATION IT IS FOR: a salon load owns
+   * `isLoadingHistory` + `skeletonSalon` (the last raiser lowers it, `salonSkeletonOwner`), and a
+   * discussion load - owner or joiner - holds ONE entry naming its conversation in this list. The
+   * getter shows a skeleton only for the selected conversation: the salon's flag when it is the
+   * selected salon, a hold when its conversation is the selected one. So neither kind can lower or
+   * raise the other's, and a hold of a conversation the reader has left is never shown on the next.
+   */
+  let heldDiscussions = $state<string[]>([]);
+  /** Raises the skeleton of `contactName` for one discussion load; returns the one-shot release. */
+  function holdDiscussionSkeleton(contactName: string): () => void {
+    heldDiscussions = [...heldDiscussions, contactName];
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const at = heldDiscussions.indexOf(contactName);
+      if (at >= 0) heldDiscussions = heldDiscussions.filter((_, i) => i !== at);
+    };
+  }
   /**
    * How many times a salon copy was declared stale ({@link invalidateChannelHistoryCache}): the
    * declarations made for EVERY salon (a stream transition) plus the ones made for this salon alone
@@ -435,7 +463,7 @@ export function useConversations() {
     await loadChannelHistory(open, ctx);
   }
 
-  let mobileConvoHistoryClose: (() => void) | null = null;
+  let mobileConvoHistoryClose: OverlayClose | null = null;
   let drawerHistoryClose: (() => void) | null = null;
   /** What the app owns OUTSIDE this composable that leaving a thread ends (the salon selection). */
   let threadLeftListener: (() => void) | null = null;
@@ -459,10 +487,29 @@ export function useConversations() {
   }
   let sidePanelHistoryClose: (() => void) | null = null;
 
+  /** Records the open conversation against the history entry a navigation is leaving. */
+  function rememberConversationOnEntry(name: string) {
+    const key = currentEntryKey();
+    if (key === undefined) {
+      Log.w('conversations', 'no history entry key: the open conversation is not carried');
+      return;
+    }
+    const memory = memoryFor(key);
+    memory.conversation = name;
+    memory.conversationSection =
+      typeof window === 'undefined' ? undefined : sectionOf(window.location.pathname);
+    Log.d('conversations', `entry ${key} left on conversation ${name.slice(0, 8)}...`);
+  }
+
   function ensureMobileConvoHistory() {
     if (!isMobileOverlayLayout() || !selectedContact || mobileConvoHistoryClose) return;
-    mobileConvoHistoryClose = () => {
+    mobileConvoHistoryClose = (reason) => {
       mobileConvoHistoryClose = null;
+      // A NAVIGATION OUT OF THE THREAD (a shared post opened from it) drains this overlay, and the
+      // thread closes with it. The conversation is carried on the entry being left, explicitly, so
+      // the Back that returns to this entry reopens it instead of the list (owner report,
+      // 2026-12-03). Only a navigation: the reader's own Back is meant to land on the list.
+      if (reason === 'navigation' && selectedContact) rememberConversationOnEntry(selectedContact);
       // IT ENDS THE LANDING, FOR THE REASON `goBackToMenu` ALREADY SPELLS OUT: "or the target would
       // be re-selected instantly". There are two ways out of a thread - the in-app back control,
       // which goes through `goBackToMenu`, and the HARDWARE Back press, which arrives here - and
@@ -678,6 +725,85 @@ export function useConversations() {
       return;
     }
 
+    // ONE OPEN IS ONE LOAD, FOR A DISCUSSION TOO. The press, a notification landing and the
+    // reconnect catch-up each start this load, and only the salon path used to join one in flight:
+    // every opener of a discussion ran its own probe and replay of the same stream.
+    //
+    // A LOAD IN FLIGHT ANSWERS A SECOND NON-FORCED ONE ONLY WHEN IT IS THE SAME QUESTION ON THE SAME
+    // LINK: same account, same row key, no stream change since it started (`staleEverywhere`) and
+    // no reachability return since (`connectivity.reconnectCount`, bumped BEFORE any reconnect
+    // listener runs, so the owed-archive replay never joins a request that left into the dead link).
+    //
+    // TERMINATION, STATED AT ITS REAL SIZE: the NETWORK part of a load ends with the link - it
+    // answers, it rejects, or the link is declared offline (`connectivity.isOffline`), and from that
+    // moment nothing joins it; the return then bumps the count, so the first open after it runs its
+    // own load. What a join does NOT escape is a stuck storage or WASM step after the answer: that
+    // holds the entry, and a fresh load would wait on the same lock, so joining loses nothing. No
+    // clock decides any of it.
+    const running = discussionLoadsInFlight.get(id);
+    if (
+      !options?.force &&
+      running &&
+      running.userId === ctx.userId &&
+      running.contactName === contactName &&
+      running.staleAt === staleEverywhere &&
+      running.reconnects === connectivity.reconnectCount &&
+      !connectivity.isOffline
+    ) {
+      ctx.log(
+        `[HISTORY] ${id.slice(0, 8)}... load joins the one in flight (same account, no stream change or reconnect since it started)`
+      );
+      // A press joining a load started elsewhere still shows the skeleton until that load settles,
+      // and lowers ONLY its own hold (see `holdDiscussionSkeleton`).
+      const release =
+        options?.atTap || selectedContact === contactName
+          ? holdDiscussionSkeleton(contactName)
+          : null;
+      try {
+        await running.done;
+      } finally {
+        release?.();
+      }
+      return;
+    }
+    const entry = {
+      userId: ctx.userId,
+      contactName,
+      staleAt: staleEverywhere,
+      reconnects: connectivity.reconnectCount,
+      done: Promise.resolve(),
+    };
+    discussionLoadsInFlight.set(id, entry);
+    entry.done = loadDiscussionHistory(contactName, id, ctx, options).finally(() => {
+      if (discussionLoadsInFlight.get(id) === entry) discussionLoadsInFlight.delete(id);
+    });
+    await entry.done;
+  }
+
+  /**
+   * The load of each discussion (by group id) still in flight, and the account, row key, stream
+   * state and link it started in. A plain `Map`: nothing renders it, and a reactive one would make
+   * the `$effect` of any caller re-run on every `set`.
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry, never read by a screen
+  const discussionLoadsInFlight = new Map<
+    string,
+    {
+      userId: string;
+      contactName: string;
+      staleAt: number;
+      reconnects: number;
+      done: Promise<void>;
+    }
+  >();
+
+  /** The probe, replay and redraw of one discussion; the single owner behind `loadHistoryForConversation`. */
+  async function loadDiscussionHistory(
+    contactName: string,
+    id: string,
+    ctx: ConversationContext,
+    options?: { force?: boolean; atTap?: boolean }
+  ) {
     // A CONVERSATION WHOSE GROUP IS GONE HAS NO SERVER HISTORY, AND ASKING FOR IT COSTS A 403.
     //
     // The row is kept at `lifecycle: 'removed'` on purpose, so the UI can explain the absence
@@ -707,11 +833,8 @@ export function useConversations() {
       return;
     }
 
-    const isSelected = selectedContact === contactName;
-    if (isSelected) {
-      isLoadingHistory = true;
-      skeletonSalon = null;
-    }
+    const releaseSkeleton =
+      selectedContact === contactName ? holdDiscussionSkeleton(contactName) : null;
     // The rows the fast path drew before the probe, which the reload after a replay supersedes.
     let drawnFirst: ChatMessage[] = [];
     try {
@@ -791,7 +914,7 @@ export function useConversations() {
         ctx.log(`[HISTORY] History load failed (${id.slice(0, 8)}…): ${String(e)}`);
       }
     } finally {
-      if (isSelected) isLoadingHistory = false;
+      releaseSkeleton?.();
     }
   }
 
@@ -1590,6 +1713,8 @@ export function useConversations() {
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedArchives.clear();
+    // The ending account's loads in flight are never joined by the next login's opens.
+    discussionLoadsInFlight.clear();
     restoreGeneration = newRestoreGeneration(retired.id + 1);
     // The re-planner re-plans into THIS session's map: the next account must not inherit it. Its
     // entries stay in the leaving account's own record.
@@ -2241,23 +2366,36 @@ export function useConversations() {
     if (!ctx) return;
     if (isChannelConversationId(id)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       return;
     }
     const key = findConversationKeyByGroupId(conversations, id);
     if (membershipIsDurablyLost(key ? conversations.get(key) : undefined)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       ctx.log(`[VERIFY] Roster of ${id.slice(0, 8)}… not requested - conversation retired`);
       return;
     }
     // Another conversation's members are never shown while this one's are fetched: the @mention
     // picker would offer group A's people in group B. The same group's refresh keeps its list.
-    if (groupMembersFor !== id) groupMembers = [];
+    if (groupMembersFor !== id) {
+      groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
+    }
     groupMembersFor = id;
     try {
-      groupMembers = await fetchGroupRoster(ctx.ensureMls(), id, opts);
+      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+      groupMembers = view.members;
+      groupMembersWithoutDevice = view.withoutDevice;
+      groupMembersJoining = view.joining;
     } catch (e) {
       console.warn('[GroupMembers]', e);
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
     }
   }
 
@@ -2505,6 +2643,8 @@ export function useConversations() {
     isConversationDrawerOpen = false;
     sendError = '';
     groupMembers = [];
+    groupMembersWithoutDevice = [];
+    groupMembersJoining = [];
     ctx.log(`[${label}] ${convo.id.slice(0, 8)}… retired locally before the server action`);
     // THE SERVER CALL IS OWED BEFORE IT IS ATTEMPTED, and that row is what DEL-10 was missing. The
     // purge below is unconditional by design - the user has left, and a conversation they cannot
@@ -3186,14 +3326,7 @@ export function useConversations() {
         const outcome =
           'unanswered' in result
             ? pendingRenameOutcome(current, { name, ...result.unanswered, over })
-            : ownRenameOutcome(
-                current,
-                name,
-                result.delivered.nameAt,
-                result.delivered.serverCopyOwed,
-                over,
-                ctx.userId
-              );
+            : ownRenameOutcome(current, name, result.delivered.nameAt, ctx.userId);
         if ('row' in outcome) {
           conversations.set(key, outcome.row);
           await saveConversation(key, ctx);
@@ -3592,6 +3725,14 @@ export function useConversations() {
     },
     /** Whether the channel settings modal is open. */
     /** Deduplicated list of userIds currently in the selected group. */
+    /** The members of `groupMembers` holding no active device in the group (shown muted). */
+    get groupMembersWithoutDevice() {
+      return groupMembersWithoutDevice;
+    },
+    /** The members of `groupMembers` whose device has not opened its Welcome yet. */
+    get groupMembersJoining() {
+      return groupMembersJoining;
+    },
     get groupMembers() {
       return groupMembers;
     },
@@ -3606,7 +3747,11 @@ export function useConversations() {
     },
     /** True while history is being fetched and decrypted for the selected conversation. */
     get isLoadingHistory() {
-      return isLoadingHistory && (skeletonSalon === null || skeletonSalon === selectedContact);
+      if (selectedContact === null) return false;
+      return (
+        (isLoadingHistory && skeletonSalon === selectedContact) ||
+        heldDiscussions.includes(selectedContact)
+      );
     },
     /** Last send or membership error message to display to the user. */
     get sendError() {

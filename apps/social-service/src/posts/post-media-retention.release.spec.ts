@@ -31,7 +31,11 @@ describe('PostsService.deletePost', () => {
     const release = jest.fn(() => Promise.resolve());
     const postRepo = {
       findOne: jest.fn(() => Promise.resolve(post)),
-      remove: jest.fn(() => Promise.resolve(post)),
+      remove: jest.fn(() => Promise.resolve(post)), // The delete's transaction, on the same repository (a publisher's delete journals nothing).
+      manager: {
+        transaction: (fn: (m: unknown) => unknown) =>
+          fn({ query: () => Promise.resolve([]), withRepository: () => postRepo }),
+      },
     };
     const service = new PostsService(
       postRepo as unknown as Repository<Post>,
@@ -87,7 +91,11 @@ describe('PostsService.deletePost', () => {
       remove: jest.fn(() => {
         order.push('remove');
         return Promise.resolve(post);
-      }),
+      }), // The delete's transaction, on the same repository (a publisher's delete journals nothing).
+      manager: {
+        transaction: (fn: (m: unknown) => unknown) =>
+          fn({ query: () => Promise.resolve([]), withRepository: () => postRepo }),
+      },
     };
     const service = new PostsService(
       postRepo as unknown as Repository<Post>,

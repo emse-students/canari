@@ -1,18 +1,8 @@
 import { Logger, Module, type INestApplication } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
-import { NestFactory, Reflector } from '@nestjs/core';
-import { routeParamKindsOf } from '../common/route-params';
-import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
-import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
+import { NestFactory } from '@nestjs/core';
 import { SECRET_BOX_ENV } from '../common/secret-box';
 import { InternalLydiaKeyController } from '../internal/internal-lydia-key.controller';
-import { AssociationsController, LYDIA_KEY_PASTE_RETIRED } from './associations.controller';
 import { AssociationsService, LYDIA_ACCOUNT_ALREADY_LINKED } from './associations.service';
-import type { ProductsService } from './products.service';
-import type { PartnershipsService } from './partnerships.service';
-import type { FollowsService } from '../follows/follows.service';
-import type { UserTagService } from '../users/user-tag.service';
-import type { UserProfileService } from './user-profile.service';
 
 /**
  * THE LYDIA BUSINESS KEY IS WRITE-ONLY, ENCRYPTED AT REST, AND LEAVES DECRYPTED TO CORE ALONE.
@@ -214,9 +204,8 @@ describe('AssociationsService.setLydiaAccountId - the key captured at business/c
     expect(table[0].sealed).not.toContain(KEY_A);
     expect(logs).toContain('[AUDIT] Lydia Business linked');
     expect(logs).not.toContain(KEY_A);
-    // The column the callback lookup opens, and the status the old screens read.
+    // The column the callback lookup opens.
     await loggedDuring(async () => expect(await service.lydiaCallbackKey('vendor-a')).toBe(KEY_A));
-    await expect(service.isLydiaBusinessKeySet(ASSO_A)).resolves.toBe(true);
   });
 
   it('refuses a re-run with the TYPED 409 and leaves the linked Business and its key untouched', async () => {
@@ -284,102 +273,6 @@ describe('AssociationsService.lydiaBusinessOfVendorToken - a read for the unsign
       expect(await service.lydiaBusinessOfVendorToken('vendor-x')).toBeNull()
     );
     for (const [sql] of repo.query.mock.calls) expect(String(sql)).toMatch(/^SELECT /);
-  });
-});
-
-/**
- * THE PASTE ROUTE IS A SHIM FOR OLD STORE BUILDS (legacy-compatibility.md): they still show the
- * paste field, so `PUT :id/lydia-business-key` answers a typed 410 and writes nothing. The GET
- * status route stays for those same screens.
- */
-describe('AssociationsController - the retired paste route and the status route', () => {
-  function makeController(allowed: boolean) {
-    const service = {
-      canManagePayoutAccount: jest.fn(() => Promise.resolve(allowed)),
-      isLydiaBusinessKeySet: jest.fn(() => Promise.resolve(true)),
-      setLydiaAccountId: jest.fn(() => Promise.resolve()),
-    };
-    const controller = new AssociationsController(
-      service as unknown as AssociationsService,
-      {} as ProductsService,
-      {} as PartnershipsService,
-      {} as FollowsService,
-      {} as UserTagService,
-      {} as UserProfileService,
-      {} as never,
-      {} as never
-    );
-    return { controller, service };
-  }
-
-  it.each(['retiredLydiaBusinessKeyPaste', 'lydiaBusinessKeyStatus'] as const)(
-    '%s is behind the sign-in guard and declares :id as a uuid',
-    (handler) => {
-      const guards = Reflect.getMetadata(
-        GUARDS_METADATA,
-        AssociationsController.prototype[handler]
-      ) as unknown[];
-      expect(guards).toContain(NginxAuthGuard);
-      const fn = Reflect.get(AssociationsController.prototype, handler) as object;
-      expect(routeParamKindsOf(new Reflector(), AssociationsController, fn).id).toBe('uuid');
-    }
-  );
-
-  it('the paste shim keeps the old route throttle', () => {
-    const guards = Reflect.getMetadata(
-      GUARDS_METADATA,
-      Object.getOwnPropertyDescriptor(
-        AssociationsController.prototype,
-        'retiredLydiaBusinessKeyPaste'
-      )?.value as object
-    ) as unknown[];
-    expect(guards).toContain(UserResourceThrottlerGuard);
-  });
-
-  it('answers a manager the typed 410 LYDIA_KEY_PASTE_RETIRED, writes nothing, and logs no key', async () => {
-    const { controller, service } = makeController(true);
-    let thrown: unknown;
-    const logs = await loggedDuring(async () => {
-      try {
-        await controller.retiredLydiaBusinessKeyPaste('treasurer', undefined, ASSO_A);
-      } catch (e: unknown) {
-        thrown = e;
-      }
-    });
-    expect(thrown).toMatchObject({ status: 410, response: { code: LYDIA_KEY_PASTE_RETIRED } });
-    expect(JSON.stringify((thrown as { getResponse(): unknown }).getResponse())).not.toContain(
-      KEY_A
-    );
-    expect(logs).toContain('old client');
-    expect(logs).not.toContain(KEY_A);
-    expect(service.isLydiaBusinessKeySet).not.toHaveBeenCalled();
-    expect(service.setLydiaAccountId).not.toHaveBeenCalled();
-  });
-
-  it('answers anyone but a manager the 403 they always got, and no old-client WARN', async () => {
-    const { controller } = makeController(false);
-    let thrown: unknown;
-    const logs = await loggedDuring(async () => {
-      try {
-        await controller.retiredLydiaBusinessKeyPaste('member', undefined, ASSO_A);
-      } catch (e: unknown) {
-        thrown = e;
-      }
-    });
-    expect(thrown).toMatchObject({ status: 403 });
-    expect(logs).not.toContain('old client');
-  });
-
-  it('the status route still answers a manager `{ set }` and refuses anyone else', async () => {
-    const allowed = makeController(true);
-    await expect(
-      allowed.controller.lydiaBusinessKeyStatus('treasurer', undefined, ASSO_A)
-    ).resolves.toEqual({ set: true });
-    const refused = makeController(false);
-    await expect(
-      refused.controller.lydiaBusinessKeyStatus('member', undefined, ASSO_A)
-    ).rejects.toMatchObject({ status: 403 });
-    expect(refused.service.isLydiaBusinessKeySet).not.toHaveBeenCalled();
   });
 });
 

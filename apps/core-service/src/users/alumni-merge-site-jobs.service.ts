@@ -9,6 +9,7 @@ import {
   signAlumniMergeCallToken,
 } from '../auth/handoff/handoff-token';
 import { DurableQueueRunner } from '../common/durable-queue';
+import type { AlumniMergeMode } from './alumni-merge.service';
 
 /** How often the worker looks for due jobs. `complete` also starts a drain at once. */
 const DRAIN_INTERVAL_MS = 60_000;
@@ -17,6 +18,7 @@ const REPORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FIRST_REPORT_DELAY_MS = 5 * 60 * 1000;
 /** A job pending longer than this is ACCUSED by the report. */
 const OVERDUE_AFTER_HOURS = 24;
+
 /** How long a site not ready (a 404, or a 503 `not_configured`) waits before it is asked again. */
 const UNREADY_RETRY_HOURS = 24;
 /**
@@ -92,6 +94,32 @@ export interface AlumniMergeSiteState {
   outcome: AlumniMergeSiteOutcome | null;
   attempts: number;
   lastError: string | null;
+}
+
+/** A closed merge (completed, not cancelled), with what each sibling site did with it (D54). */
+export interface AlumniClosedMerge {
+  id: string;
+  duplicateUsername: string;
+  targetUuid: string;
+  mode: AlumniMergeMode;
+  reason: string | null;
+  completedAt: string;
+  completedBy: 'push' | 'reconciler' | null;
+  sites: AlumniMergeSiteState[];
+}
+
+/**
+ * Whether a closed merge has NO job toward the sibling sites - the ONE predicate the admin page's
+ * warning ("aucune tâche vers les autres sites ... signalée dans les journaux du serveur") and the
+ * daily report's `NO JOBS` line both read, over the ONE population {@link
+ * AlumniMergeSiteJobsService.closedMerges} returns. The close writes the jobs in the transaction
+ * that closes the row, and a job is deleted only once its merge row is gone, so a closed merge with
+ * none is either a merge closed before `1.8.3` (no job table yet, repaired by hand) or a close that
+ * was not a merge (the duplicate left MiConnect without the target holding its link, already said
+ * at error when it closed).
+ */
+export function isJobless(merge: Pick<AlumniClosedMerge, 'sites'>): boolean {
+  return merge.sites.length === 0;
 }
 
 interface ClaimedJob {
@@ -249,6 +277,32 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
     this.logger.log(
       `[ALUMNI_MERGE_SITE] jobs written merge=${mergeId.slice(0, 8)} kind=${kind} sites=${ALUMNI_MERGE_SITES.join(',')}`
     );
+  }
+
+  /**
+   * THE closed merges (completed, not cancelled), newest first, each with its site states - what the
+   * admin page lists (`limit`: its display bound) and what the daily report reads whole. ONE query, so
+   * the page and the report can never disagree on which merges exist.
+   */
+  async closedMerges(limit?: number): Promise<AlumniClosedMerge[]> {
+    const rows = (await this.dataSource.query(
+      `SELECT id, "duplicateUsername", "targetUuid", mode, reason, "completedAt", "completedBy"
+         FROM alumni_merges
+        WHERE "completedAt" IS NOT NULL AND "cancelledAt" IS NULL
+        ORDER BY "completedAt" DESC${limit === undefined ? '' : ' LIMIT $1'}`,
+      limit === undefined ? [] : [limit]
+    )) as Array<Omit<AlumniClosedMerge, 'completedAt' | 'sites'> & { completedAt: Date }>;
+    const sites = await this.statesOf(rows.map((r) => r.id));
+    return rows.map((r) => ({
+      id: r.id,
+      duplicateUsername: r.duplicateUsername,
+      targetUuid: r.targetUuid,
+      mode: r.mode,
+      reason: r.reason,
+      completedAt: new Date(r.completedAt).toISOString(),
+      completedBy: r.completedBy,
+      sites: sites.get(r.id) ?? [],
+    }));
   }
 
   /** The site states of each merge, for the admin page. */
@@ -557,14 +611,16 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
   /**
    * The daily report: one ERROR line per job pending longer than {@link OVERDUE_AFTER_HOURS} hours
    * and per blocked job, naming the merge and the site (never a person); one WARN line per site that
-   * does not serve its endpoint yet, with how many jobs wait for it (never one per job); and one
-   * summary line - an error while any is overdue or blocked.
+   * does not serve its endpoint yet, with how many jobs wait for it (never one per job); one ERROR
+   * line per closed merge that has NO job at all ({@link isJobless}); and one summary line -
+   * an error while any is overdue, blocked or jobless.
    */
   async report(): Promise<{
     pending: number;
     unready: number;
     blocked: number;
     overdue: number;
+    jobless: number;
   } | null> {
     try {
       const rows = (await this.dataSource.query(
@@ -615,17 +671,25 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
             `created=${new Date(r.createdAt).toISOString()} attempts=${r.attempts} lastError=${r.lastError ?? 'none'}`
         );
       }
+      const jobless = (await this.closedMerges()).filter(isJobless);
+      for (const m of jobless) {
+        this.logger.error(
+          `[ALUMNI_MERGE_SITE] NO JOBS merge=${m.id.slice(0, 8)} completed=${m.completedAt} - a ` +
+            'closed merge with no job toward the sibling sites, as the admin page shows it'
+        );
+      }
       const overdue = rows.filter((r) => !r.blockedAt).length;
       const line =
         `[ALUMNI_MERGE_SITE] daily report: pending=${summary.pending} unready=${summary.unready} ` +
-        `blocked=${summary.blocked} overdue=${overdue}`;
-      if (rows.length > 0) this.logger.error(line);
+        `blocked=${summary.blocked} overdue=${overdue} jobless=${jobless.length}`;
+      if (rows.length > 0 || jobless.length > 0) this.logger.error(line);
       else this.logger.log(line);
       return {
         pending: summary.pending,
         unready: summary.unready,
         blocked: summary.blocked,
         overdue,
+        jobless: jobless.length,
       };
     } catch (err) {
       this.logger.error(

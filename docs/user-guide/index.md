@@ -1,4 +1,4 @@
-# Canari — Documentation utilisateur
+# Canari - Documentation utilisateur
 
 > Documentation en francais, orientee "comment faire", par role.
 > Pour la documentation technique (anglais, developpeurs), voir `docs/wiki/`.

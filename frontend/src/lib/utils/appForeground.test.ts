@@ -123,6 +123,52 @@ describe('onAppScreenChange - one edge per transition', () => {
       hidden.mockRestore();
     }
   });
+
+  it('the ANDROID return order: `foreground:true` while the page is still hidden is no edge, the visible one is the one edge', async () => {
+    // Measured on the Mi 9T (1.8.4-alpha.1, 2026-11-29): `onResume`'s `canari:foreground` arrived
+    // ~85 ms BEFORE the page's `visibilitychange` to visible. The return is reported once, at the later.
+    const { onAppScreenChange } = await import('./appForeground');
+    set(true);
+    const edges: boolean[] = [];
+    const off = onAppScreenChange((onScreen) => edges.push(onScreen));
+    const hidden = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      hidden.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      set(false);
+      window.dispatchEvent(
+        new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: false } })
+      );
+      expect(edges).toEqual([false]);
+      set(true);
+      window.dispatchEvent(new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: true } }));
+      expect(edges).toEqual([false]);
+      hidden.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(edges).toEqual([false, true]);
+    } finally {
+      off();
+      hidden.mockRestore();
+    }
+  });
+
+  it('an `onPause` whose page stays visible is an edge on its own (the 1.8.4-alpha.1 spells)', async () => {
+    const { onAppScreenChange } = await import('./appForeground');
+    set(true);
+    const edges: boolean[] = [];
+    const off = onAppScreenChange((onScreen) => edges.push(onScreen));
+    try {
+      set(false);
+      window.dispatchEvent(
+        new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: false } })
+      );
+      set(true);
+      window.dispatchEvent(new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: true } }));
+      expect(edges).toEqual([false, true]);
+    } finally {
+      off();
+    }
+  });
 });
 
 describe('the ACTIVE fact (iOS willResignActive / didBecomeActive)', () => {

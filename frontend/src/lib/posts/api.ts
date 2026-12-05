@@ -13,6 +13,8 @@ import {
   serverRankedFeeds,
 } from '$lib/stores/appVersionCheck.svelte';
 import { Log } from '$lib/utils/Log';
+import { noteServedFollows } from '$lib/follows/servedFollows';
+import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
 import type { InstitutionReach, ReachSpace } from '$lib/posts/institutionReach';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 
@@ -124,6 +126,17 @@ export interface PostComment {
    * may not remove still answer it, so its row stays with no text, author or media.
    */
   removedByModeration?: boolean;
+  /**
+   * A comment HIDDEN, never deleted (owner, 2026-11-15, decisions 5 and 17): by the post's publisher
+   * (`hiddenBy: 'author'`) or after five reports (`'reports'`). Served with no text, writer or media
+   * to a reader who may not restore it (a trace, like a tombstone); with the words to one who may
+   * (`canRestore`), who sees the mark. Its writer reads it as any comment and is told nothing.
+   */
+  hidden?: boolean;
+  hiddenBy?: 'author' | 'reports';
+  /** Whether THIS reader may hide it (the post's publisher, on another's comment) / show it again. */
+  canHide?: boolean;
+  canRestore?: boolean;
 }
 
 /** The longest comment, in characters. The server copy is `COMMENT_MAX_LENGTH` in `apps/social-service/src/posts/comment-page.ts`. */
@@ -293,6 +306,13 @@ export interface PostEntity {
   authorDisplayName?: string | null;
   authorFirstName?: string | null;
   authorLastName?: string | null;
+  /**
+   * Where the READER stands with the author, as the server stated it when it served the page:
+   * `accepted`, `pending` or `none`. Absent from an older server, from a post with no person
+   * author and from the reader's own. Never read from a stored copy of a page (a copy kept on the device may carry it and is never read for it) - it is handed to the
+   * follow ledger at the live answer (`follows/servedFollows.ts`).
+   */
+  authorFollow?: 'accepted' | 'pending' | 'none';
   markdown: string;
   mentions: string[];
   links: Array<{ url: string }>;
@@ -714,6 +734,9 @@ async function rankedFeedsKnown(opts: ListPostsOptions): Promise<boolean> {
 export async function listPosts(
   limitOrOptions: number | ListPostsOptions = 30
 ): Promise<PostEntity[]> {
+  // The reader the page is asked FOR, taken before anything is awaited: an answer landing after an
+  // account switch states another reader's follows (`follows/servedFollows.ts`).
+  const reader = signedInUserId();
   const opts: ListPostsOptions =
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
   const withReplays = opts.withReplays ?? serverLiveReplaysMode() === 'on';
@@ -722,7 +745,9 @@ export async function listPosts(
     Log.d('POSTS', `this estate serves no ranked list - ${opts.feed} asked in its older shape`);
   }
   const q = buildListPostsSearchParams({ ...opts, withReplays, rankedFeeds });
-  return readPosts<PostEntity[]>(`/api/posts${q}`);
+  const rows = await readPosts<PostEntity[]>(`/api/posts${q}`);
+  noteServedFollows(rows, reader);
+  return rows;
 }
 
 /**
@@ -833,6 +858,25 @@ export async function editComment(
     method: 'PATCH',
     body: JSON.stringify({ text }),
   });
+}
+
+/**
+ * Hides a comment under a post the reader publishes: never a delete, and its writer is not told.
+ * A refusal is the typed 403 `COMMENT_HIDE_FORBIDDEN`.
+ */
+export async function hideComment(
+  postId: string,
+  commentId: string
+): Promise<{ ok: boolean; comment: PostComment }> {
+  return request(`/api/posts/${postId}/comments/${commentId}/hide`, { method: 'POST' });
+}
+
+/** Shows a hidden comment again: the post's publisher, or a moderator of the comment. */
+export async function restoreComment(
+  postId: string,
+  commentId: string
+): Promise<{ ok: boolean; comment: PostComment }> {
+  return request(`/api/posts/${postId}/comments/${commentId}/restore`, { method: 'POST' });
 }
 
 /** The server's answer to a comment's delete: what it dropped, and what it kept as a tombstone. */
@@ -1081,6 +1125,17 @@ export async function getPostNotifications(limit = 30): Promise<PostNotification
 
 export async function markPostNotificationsRead(): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>('/api/posts/notifications/read-all', { method: 'POST' });
+}
+
+/**
+ * Marks the named notification rows as read (the reader's own only; the server ignores any other id).
+ * The one call every "the target was seen" event ends in, whatever the kind (`postNotifStore.seeRoute`).
+ */
+export async function markPostNotificationsReadByIds(ids: string[]): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/posts/notifications/read', {
+    method: 'POST',
+    body: JSON.stringify({ ids }),
+  });
 }
 
 /** Marks notifications about one post as read. */

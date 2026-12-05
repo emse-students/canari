@@ -30,7 +30,7 @@ function drainStub(opts: { drainedNow?: boolean; groupId?: string | null } = {})
   );
   const mlsService = {
     distributionGroupFor: vi.fn(() => (opts.groupId === undefined ? KEY_GROUP : opts.groupId)),
-    isGroupDrained: vi.fn(() => opts.drainedNow ?? false),
+    groupDrainedNow: vi.fn(() => opts.drainedNow ?? false),
     whenGroupDrained,
   } as unknown as IMlsService;
   return { mlsService, whenGroupDrained, settle: () => settle };

@@ -62,6 +62,11 @@ pub enum MlsError {
     GroupNotFound(String),
     #[error("Invalid data")]
     InvalidData,
+    /// A manager loaded as a partial view of the keystore (`state::StorageView`, the push paths'
+    /// read-only load) was asked to write itself. Refused, because the bytes would erase what the
+    /// view left out. Reaching it is a caller defect, never a device condition.
+    #[error("PARTIAL_STATE_NOT_WRITABLE: {0}")]
+    PartialStateNotWritable(String),
     /// Unrecoverable MLS state: storage corruption, inconsistent state, or
     /// persistent failure after several recovery attempts.
     /// The frontend must trigger a full re-bootstrap of the group.

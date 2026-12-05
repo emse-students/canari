@@ -37,6 +37,7 @@ import { refusalCode } from '$lib/utils/apiRefusal';
 import { Log } from '$lib/utils/Log';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { clearServedFollows, takeServedFollow } from './servedFollows';
 import { describeFollowRefusal, followActionOf, optimisticStatusAfter } from './followButton';
 import {
   FOLLOW_REQUEST_ANSWERED,
@@ -112,6 +113,7 @@ function voidReads(): void {
   epoch++;
   clock.epoch = epoch;
   persons.clear();
+  clearServedFollows();
   requested.clear();
   failedPersons.clear();
   // A tap still out belongs to the reader who made it; the next one is not blocked by it.
@@ -283,6 +285,13 @@ export function ensurePersonStatus(userId: string): void {
   watch();
   if (requested.has(userId)) return;
   requested.add(userId);
+  // THE PAGE THAT NAMED THIS PERSON MAY HAVE SAID WHERE THE READER STANDS (the feed's rows carry it,
+  // weak-network audit C2): then there is nothing to ask. A write that landed first still wins.
+  const stated = takeServedFollow(userId, currentUserId());
+  if (stated !== undefined) {
+    if (!persons.has(userId)) persons.set(userId, stated);
+    return;
+  }
   queue.push(userId);
   scheduleFlush();
 }

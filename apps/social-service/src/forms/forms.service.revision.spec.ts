@@ -272,7 +272,10 @@ describe('FormsService - unpublished revisions', () => {
     it('marks the forms holding unpublished changes in the managers list', async () => {
       const { service } = makeService();
       await service.saveDraft('f1', 0, doc(), null, OWNER, false);
-      const [listed] = (await (service as any).withAssociationNames([baseForm()])) as Array<{
+      const [listed] = (await (service as any).withAssociationNames(
+        [baseForm()],
+        () => true
+      )) as Array<{
         hasUnpublishedChanges: boolean;
       }>;
       expect(listed.hasUnpublishedChanges).toBe(true);

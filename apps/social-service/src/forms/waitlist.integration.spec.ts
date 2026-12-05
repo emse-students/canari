@@ -646,10 +646,13 @@ maybe('the waiting list of a limited form, against PostgreSQL (migration 183)', 
     const bob: any = await send(formId, BOB, { payerEmail: 'b@example.org' });
     const carol: any = await send(formId, CAROL);
     expect(carol).toMatchObject({ waiting: true });
-    // Bob's request is settled as never issued, so a manager may delete his answer outright.
+    // Bob's request is settled as never issued, so a manager may delete his answer outright. Never
+    // issued drops the order_ref and Business with the request ids (`releaseUnissuedRow`'s rule): a
+    // row still holding them would be read at Lydia first, and the delete refused before the seat.
     await ds.query(
       `UPDATE submissions SET "paymentStatus" = 'payment_due', "paymentRequestId" = NULL,
-              "stripeSessionId" = NULL WHERE id = $1`,
+              "stripeSessionId" = NULL, "lydiaOrderRef" = NULL, "lydiaVendorToken" = NULL
+        WHERE id = $1`,
       [bob.submissionId]
     );
     await withPromotionRefused(async () => {

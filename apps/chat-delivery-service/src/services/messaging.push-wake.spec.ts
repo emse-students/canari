@@ -14,6 +14,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { PUSH_DELIVERY_RECORDER } from '../utils/push-delivery-records';
 
 const fcmSend = jest.fn();
 const G1 = '0b9f3d7e-1111-4222-8333-444455556666';
@@ -34,7 +35,9 @@ describe('MessagingService - the wake-up push', () => {
   let errorLog: jest.SpyInstance;
   const manager = {
     findOne: jest.fn().mockResolvedValue(null),
-    query: jest.fn(async (sql: string) => (/push_mode/.test(sql) ? modeRows : [])),
+    query: jest.fn(async (sql: string, _params?: unknown[]) =>
+      /push_mode/.test(sql) ? modeRows : []
+    ),
   };
   const pushTokenRepo = { find: jest.fn(), delete: jest.fn(), manager };
   const groupRepo = {
@@ -136,6 +139,45 @@ describe('MessagingService - the wake-up push', () => {
       silent: 'true',
     });
     expect(sent().apns!.headers['apns-push-type']).toBe('background');
+  });
+
+  /** The counter rows the send handed to the record (`push_delivery_daily`), once it has written. */
+  const countedRows = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await PUSH_DELIVERY_RECORDER.settled();
+    return manager.query.mock.calls
+      .filter(([sql]) => /push_delivery_daily/.test(sql as string))
+      .map(([, params]) => {
+        const [kind, platforms, outcomes, codes, counts] = params as unknown as [
+          string,
+          string[],
+          string[],
+          string[],
+          number[],
+        ];
+        return platforms.map((p, i) => `${kind}/${p}/${outcomes[i]}/${codes[i]}=${counts[i]}`);
+      })
+      .flat();
+  };
+
+  it('counts a wake the provider accepted as woken ON TOP of accepted, split visible and silent (reading 4)', async () => {
+    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
+    await send();
+    expect(await countedRows()).toEqual([
+      'message/android/accepted/=1',
+      'message/android/attempted/=1',
+      'message/android/woken/message/visible=1',
+    ]);
+    manager.query.mockClear();
+    await send(true);
+    expect(await countedRows()).toContain('message/android/woken/message/silent=1');
+  });
+
+  it('never counts a full push as woken', async () => {
+    modeRows = [{ push_mode: 'full' }];
+    pushTokenRepo.find.mockResolvedValue([token('android', true)]);
+    await send();
+    expect((await countedRows()).some((row) => row.includes('/woken/'))).toBe(false);
   });
 
   it('sends the full push to a token that never declared a wake, and does not read the switch', async () => {

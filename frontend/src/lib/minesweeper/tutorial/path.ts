@@ -112,3 +112,18 @@ export function shortName(title: string): string {
   const cut = title.indexOf(' · ');
   return cut > 0 ? title.slice(0, cut) : title;
 }
+
+/**
+ * Where the end of a lesson leads (owner, 2026-12-01: learning continues before a real game): the next lesson
+ * of its tab, and after the last "basics" lesson the first "patterns" one not done yet (the catalogue's first
+ * when all are done). The place (so its tab is known) of that lesson; null only at the very end of the path, where playing a game is the next step. The one
+ * order is `tabLessons`; nothing here invents another.
+ */
+export function continueAfter(place: LessonPlace, done: ReadonlySet<string>): LessonPlace | null {
+  const lesson =
+    place.next ??
+    (place.tab === 'basics'
+      ? (firstUndone('patterns', done) ?? tabLessons('patterns')[0] ?? null)
+      : null);
+  return lesson ? locateLesson(lesson.id) : null;
+}

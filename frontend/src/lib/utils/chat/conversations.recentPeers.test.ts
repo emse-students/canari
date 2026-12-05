@@ -38,6 +38,12 @@ describe('recentDirectPeers', () => {
     expect(peers.map((p) => p.peerId)).toEqual(['newest', 'middle', 'older']);
   });
 
+  it('ranks a person whose conversation has no activity after every one that has some', () => {
+    const quiet = { ...row('quiet', 'Zoe', 9000), hasActivity: false };
+    const peers = recentDirectPeers([quiet, row('older', 'Alice', 1000)]);
+    expect(peers.map((p) => p.peerId)).toEqual(['older', 'quiet']);
+  });
+
   it('offers only people, never a group', () => {
     // A group has no peer to start a DM with, and this tab's action is "start a conversation with".
     const peers = recentDirectPeers([

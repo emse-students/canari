@@ -97,9 +97,9 @@ describe("FormsService - a question's image", () => {
 
   it('claims on edit for this form, and releases the image a replace dropped', async () => {
     const { service, images, tx } = makeService({ items: [item('q1', A)] });
-    await service.update('f1', { items: [item('q1', B)] } as any, 'bob', true);
-    // A global admin here; a co-manager's right is `assertFormManager`'s own spec.
-    expect(images.claimForSave).toHaveBeenCalledWith(tx, expect.any(Array), 'f1', 'bob');
+    await service.update('f1', { items: [item('q1', B)] } as any, 'alice', false);
+    // The personal form's owner here; the organiser's members' right is `assertFormRewriter`'s own spec.
+    expect(images.claimForSave).toHaveBeenCalledWith(tx, expect.any(Array), 'f1', 'alice');
     expect(images.releaseUncited).toHaveBeenCalledWith([A], 'question edited');
   });
 

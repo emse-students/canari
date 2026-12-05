@@ -257,7 +257,7 @@ describe('createMlsStatePersister', () => {
     const log = vi.fn();
     const persistCheckpoint = vi
       .fn()
-      .mockRejectedValueOnce(new MlsStateWriteRefusedError('collision'))
+      .mockRejectedValueOnce(new MlsStateWriteRefusedError('stale'))
       .mockRejectedValueOnce(new Error('disk full'))
       .mockResolvedValue(undefined);
     const persister = createMlsStatePersister({ mlsService: { persistCheckpoint } as any, log });
@@ -682,6 +682,13 @@ describe('createMlsStatePersister - the checkpoint line names who asked for it',
     persister.persistNow();
     await flushMacrotask();
     expect(persisted()).toEqual([expect.stringContaining('Asked by: applied x2.')]);
+  });
+
+  it('a consumption taken back asks as a retraction, not as an applied frame', async () => {
+    const { persisted, persister } = make();
+    persister.persistNow('retraction');
+    await flushMacrotask();
+    expect(persisted()).toEqual([expect.stringContaining('Asked by: retraction x1.')]);
   });
 
   it('a replay window closing is told apart from a live drain closing', async () => {

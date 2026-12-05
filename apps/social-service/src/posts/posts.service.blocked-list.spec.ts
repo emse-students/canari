@@ -94,6 +94,7 @@ describe('PostsService hides a blocked account, and only where the author was vi
     const follows = {
       getFollowedAssociationIdsForUser: jest.fn(() => Promise.resolve([])),
       getFollowedUserIdsForUser: jest.fn(() => Promise.resolve([BLOCKED])),
+      userFollowStatuses: jest.fn(() => Promise.resolve({})),
     };
     return new PostsService(
       postRepo as unknown as Repository<Post>,

@@ -40,8 +40,8 @@ describe('UserResourceThrottlerGuard', () => {
     const tracker = (id: string) =>
       guard.getTracker({
         ip: '172.25.0.1',
-        method: 'PUT',
-        url: `/api/associations/${id}/lydia-business-key`,
+        method: 'GET',
+        url: `/api/associations/${id}/payout-account`,
         headers: { 'x-user-id': 'user-a' },
         params: { id },
       });

@@ -310,8 +310,9 @@ describe('channel push payload contract (social-service writer vs the three nati
     expect(rustCommand).toMatch(
       /covers: i32,\s*author_proven: bool,\s*is_group: Option<bool>,\s*reaction: bool,/
     );
-    // The trailing `Z` is the reaction flag (2026-11-17), the last parameter on both sides.
-    expect(rustCommand).toContain('ZJJIZLjava/lang/Boolean;Z)Z');
+    // The `Z` after the Boolean is the reaction flag (2026-11-17); the String after it is the
+    // banner's announced messages (review of #4340, 2026-12-01), the last parameter on both sides.
+    expect(rustCommand).toContain('ZJJIZLjava/lang/Boolean;ZLjava/lang/String;)Z');
     expect(channelHandler).toContain('authorProven = opening.authorProven;');
     expect(channelSeal).toContain("authorProven: prepared.kind === 'v2',");
     // THE NAME IS ON DISK BEFORE THE NATIVE BUILDER READS IT (review of #2888, LOW-1): the socket

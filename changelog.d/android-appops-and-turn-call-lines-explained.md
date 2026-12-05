@@ -1,0 +1,3 @@
+### Documented - the Android `AppOps: attributionTag not declared` line and a call's TURN `CreatePermission` errors are named
+
+The first is the system's audio service starting its audio-control ops with an empty tag for every app that plays sound, so there is no tag for Canari to declare ([mobile](docs/wiki/frontend/mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)); the second is the October CALL-TURN cause at its October rate, with nothing to change on the server ([calls](docs/wiki/frontend/modules/calls.md#the-native-lines-of-a-call-on-the-mi-9t-re-read-2026-12-05)).

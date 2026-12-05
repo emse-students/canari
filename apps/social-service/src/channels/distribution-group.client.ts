@@ -209,7 +209,8 @@ export async function readDistributionGroup(
  * delivery roster, and that half can be refused on its own - a revoked device, or one with no key
  * package, is not routed to. It used to be refused silently: delivery dropped the outcome and this
  * returned `stored` alone, so a publisher that was the group's ONLY possible Welcome server could
- * be excluded from it with nothing said anywhere a reader would look.
+ * be excluded from it with nothing said anywhere a reader would look. A third, `refused`, is carried
+ * when delivery refused the base for a cause it names (`base_ahead_of_group`).
  *
  * `publisherActive` defaults to TRUE when the field is absent, for the same reason `activeEpoch`
  * above falls back to the base: an older delivery build that does not send it must read as "nothing
@@ -221,15 +222,24 @@ export async function publishDistributionGroupInfo(
   groupInfo: string,
   baseEpoch: number,
   publisher: { userId: string; deviceId: string }
-): Promise<{ stored: boolean; publisherActive: boolean }> {
+): Promise<{ stored: boolean; refused?: 'base_ahead_of_group'; publisherActive: boolean }> {
   const payload = (await callDelivery(
     secret,
     'DISTRIBUTION_GROUP',
     `internal/mls/distribution-groups/${seg(scope)}/group-info`,
     { method: 'POST', body: { groupInfo, baseEpoch, ...publisher } }
-  )) as { stored?: unknown; publisherActive?: unknown } | null;
+  )) as { stored?: unknown; refused?: unknown; publisherActive?: unknown } | null;
 
-  return { stored: payload?.stored === true, publisherActive: payload?.publisherActive !== false };
+  const stored = payload?.stored === true;
+  return {
+    stored,
+    // FORWARDED, TYPED: delivery's refusal of a base ahead of the group is the one `stored: false`
+    // that names its cause, and the client reads it from this field - never a word it does not know.
+    ...(!stored && payload?.refused === 'base_ahead_of_group'
+      ? { refused: 'base_ahead_of_group' as const }
+      : {}),
+    publisherActive: payload?.publisherActive !== false,
+  };
 }
 
 /**

@@ -259,6 +259,11 @@ export interface Form extends CreateFormPayload {
    * answers.
    */
   staleOpenAsk?: boolean;
+  /**
+   * Whether the reader may REWRITE this form (decision 8): the organiser's own members and a
+   * personal form's owner. The pencil follows it; the bin and the close do not (a regulator keeps them).
+   */
+  canRewrite: boolean;
 }
 
 /**
@@ -517,6 +522,26 @@ export async function uploadFormItemImage(
     body: fd,
   });
   if (!res.ok) throw await refusal(res, 'Upload failed');
+  return res.json();
+}
+
+/**
+ * "Dupliquer": a DRAFT copy of the form's questions and settings (never its answers or its dates),
+ * titled `title`. `clientCreateId` is minted per click, so a duplicate whose answer was lost and
+ * sent again answers the copy already made. Returns the copy's id.
+ */
+export async function duplicateForm(
+  id: string,
+  title: string,
+  clientCreateId: string
+): Promise<{ id: string }> {
+  Log.d('FORMS', `duplicating form ${id.slice(0, 8)}`);
+  const res = await apiFetch(`${socialUrl()}/api/forms/${id}/duplicate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, clientCreateId }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to duplicate form');
   return res.json();
 }
 

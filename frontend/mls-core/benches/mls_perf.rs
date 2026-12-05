@@ -88,7 +88,7 @@ fn bench_save_state_cold_rebuild(c: &mut Criterion) {
     group.finish();
 }
 
-/// Repeated `save_state` with no intervening mutations — exercises CBOR cache hit path.
+/// Repeated `save_state` with no intervening mutations - exercises CBOR cache hit path.
 fn bench_save_state_cached_hit(c: &mut Criterion) {
     let fixture = build_persistence_fixture(20, KEY_PACKAGE_POOL);
     fixture

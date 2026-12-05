@@ -157,6 +157,18 @@ than its run, does it hold garage_data files and `node_key`, is it in the offsit
 is the report. Its verdict is tested against the shapes above (`backup-report.test.sh`). The
 configuration the four scripts share is `backup-config.sh`, three copies until then.
 
+**Le Cercle's archive is read by the same report (2026-12-03)**, because its 04:15 line lives in the
+same crontab. From 2026-10-30 that line inherited the crontab-wide `BACKUP_SSH_HOST`, set for Canari
+when the script default was removed, without a `BACKUP_SSH_PATH`: Le Cercle's `backup.sh` wrote its
+local archive, then stopped on `BACKUP_SSH_HOST is set but BACKUP_SSH_PATH is empty`, 36 nights in a
+row, and nothing read its log. The line now carries its own `BACKUP_SSH_PATH` (a `le-cercle`
+subdirectory of Canari's offsite directory, on the same offsite host and account; Canari's purge is
+`-maxdepth 1` by name and the restic mirror's `--delete` is confined to `restic-objects/`, so neither
+touches it). The report reads the variables cron hands THAT line (crontab-wide, then the line's own
+`VAR=value` prefix, never Canari's `backup-config.sh` or `.env`) and judges: a line and a daily run,
+an archive later than the run, `le_cercle.db.gz` in it, and the same size offsite - with a finding of
+its own for a host without a path, the shape of those 36 nights.
+
 ## Why the archive went from 80 MB to 700 MB (2026-10-13)
 
 **Measured 2026-10-24**, read-only (`backup.log`, `tar tzvf` of the newest archive, `SELECT`s of
@@ -203,13 +215,13 @@ See `infrastructure/backup/README.md` for the full restore procedure.
 ## Important notes
 
 - The backup dumps are **logical** (not physical), so they are portable across PostgreSQL minor versions.
-- media_meta is backed up as a volume tar (and again into restic) — a restore replaces the entire volume.
+- media_meta is backed up as a volume tar (and again into restic) - a restore replaces the entire volume.
 - **An EMPTY value is a decision, an UNSET one takes the default** (`BACKUP_SSH_HOST` has none since 2026-10-29: the address is private, so an unset value stops the script and the crontab must carry it: `infrastructure/.env` is read after the config, too late). The three variables whose empty value means something - `BACKUP_SSH_HOST`, `MICONNECT_PG_CONTAINER`, `MICONNECT_SSH_HOST` - are read with `${VAR-default}`, never `${VAR:-default}`: `:-` treats empty as unset and puts the default back, so until 2026-09-25 none of the three "empty to ..." rows above was true, and the escape hatch `restore.sh` itself names (`MICONNECT_PG_CONTAINER=`) did not exist. Found by the same construction failing a live test of Sky's backup.
 - **The Authentik backup is NOT skipped when its container is absent - the backup FAILS.** Only an empty `MICONNECT_PG_CONTAINER` excludes it, because a value that is set and unreachable is a backup that would succeed without the identities.
 - No S3 offsite in the current setup (the `BACKUP_S3_*` variables exist in the script but are not actively used).
 - **The restic password is not in `infrastructure/.env` and not a GitHub secret**, because the CD
   rewrites that file on every deploy and a repository whose password changes is unreadable forever.
-  It lives at `/home/canari/.config/canari/restic-password` and **must be copied off the machine** —
+  It lives at `/home/canari/.config/canari/restic-password` and **must be copied off the machine** -
   the offsite mirror is a copy of an encrypted repository, not a second chance.
 - The 15 archives predating the cutover were rewritten in place to drop their media member. They were
   **not deleted**: each one also carries the only backup of the databases for its night.

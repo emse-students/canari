@@ -354,6 +354,7 @@ describe('a heavy file sent in a salon', () => {
       file: heavy,
       media: { kind: 0, mimeType: 'video/mp4', size: 1 } as never,
       deps,
+      userId: 'u1',
     });
     expect(withdraw).toHaveBeenCalledTimes(1);
     expect(deps.gate).not.toHaveBeenCalled();

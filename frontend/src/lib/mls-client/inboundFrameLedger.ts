@@ -75,12 +75,50 @@ export function hasFrameBeenProcessed(groupId: string, fingerprint: string): boo
   return processed.get(groupId)?.seen.has(fingerprint) ?? false;
 }
 
+/**
+ * Frames whose dispatch THREW after they decrypted, this session: their generation is spent but
+ * their effect (a reaction, a system event, a call signal) never landed. A redelivery of one is a
+ * LOSS to repair, never a duplicate - the caller reads it before the ring (review of #3851).
+ */
+const dispatchFailed = new Map<string, Set<string>>();
+
+/**
+ * Takes back a frame noted processed because its dispatch threw: removes it from the ring and
+ * records it as a failed dispatch, so the next copy's `SecretReuseError` is judged a loss.
+ */
+export function noteFrameDispatchFailed(groupId: string, fingerprint: string): void {
+  const entry = processed.get(groupId);
+  if (entry?.seen.delete(fingerprint)) {
+    const at = entry.order.indexOf(fingerprint);
+    if (at >= 0) entry.order.splice(at, 1);
+  }
+  let failed = dispatchFailed.get(groupId);
+  if (!failed) {
+    failed = new Set();
+    dispatchFailed.set(groupId, failed);
+  }
+  failed.add(fingerprint);
+}
+
+/**
+ * Whether this frame decrypted earlier in this session and its dispatch threw. Read ONCE per copy:
+ * answering consumes the record, so one failure raises one repair.
+ */
+export function takeFrameDispatchFailed(groupId: string, fingerprint: string): boolean {
+  const failed = dispatchFailed.get(groupId);
+  if (!failed?.delete(fingerprint)) return false;
+  if (failed.size === 0) dispatchFailed.delete(groupId);
+  return true;
+}
+
 /** Drops everything for a group (leaving it, or forgetting its state). */
 export function forgetFrameLedger(groupId: string): void {
   processed.delete(groupId);
+  dispatchFailed.delete(groupId);
 }
 
 /** @internal Resets module state between Vitest cases. */
 export function resetFrameLedgerForTests(): void {
   processed.clear();
+  dispatchFailed.clear();
 }

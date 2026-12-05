@@ -11,42 +11,129 @@ import { EndedSession, SessionEndCause, SessionPushEndService } from './session-
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
- * How long the previous `jti` stays acceptable after a rotation.
- *
- * Two tabs (or a retried request whose response was lost) can present the same
- * refresh cookie within milliseconds of each other. Exactly one wins the
- * rotation; without this window the loser looks like a thief and the honest
- * user is signed out. A minute is far shorter than the 7-day token it protects.
+ * Lifetime of a PASSING-COMPUTER session ({@link AuthSession.visitor}, owner decision of 2026-12-03),
+ * ABSOLUTE: counted from the sign-in, and no refresh moves it (review of #4427). An idle window alone
+ * let an open tab, or a browser that restores its session cookies at restart, keep the session for
+ * ever by refreshing hourly. Past it the session is ended by the hourly sweep - and with it, its device
+ * (docs/wiki/visitor-sign-in.md). The ending is the credential's own deadline: every refresh token of
+ * the session carries the SAME `exp` ({@link AuthSessionsService.rotate}), so past it no refresh can
+ * succeed and nothing this device holds can act again - a proof, not a guess. Twelve hours covers a
+ * day of classes on a borrowed laptop.
  */
-export const ROTATION_GRACE_SECONDS = 60;
+export const VISITOR_SESSION_TTL_SECONDS = 12 * 60 * 60;
 
 /**
- * Whether `presented` is the `jti` the session's last rotation replaced, still inside
- * {@link ROTATION_GRACE_SECONDS}. ONE predicate for every caller that accepts that token: the
- * refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ * The window a session is opened with, by its one distinguishing fact: idle for an ordinary session
+ * (every refresh moves it), absolute for a passing one (nothing moves it).
  */
-export function isPreviousTokenInGrace(
-  row: Pick<AuthSession, 'previousTokenId' | 'rotatedAt'>,
+export function sessionTtlSeconds(visitor: boolean): number {
+  return visitor ? VISITOR_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS;
+}
+
+/**
+ * Which rule answers the previous token, decided by what the CLIENT declares on its refresh - never by
+ * a version it is guessed to run (docs/wiki/sessions.md, "A client that does not declare the receipt
+ * keeps the 60 s clock").
+ *
+ * - `receipt`: the client publishes its access token only once the rotated refresh token is durable,
+ *   and its web tabs refresh one at a time under a Web Lock, so the use of that access token PROVES
+ *   the receipt, and the previous token is answered until then, and never for less than the clock
+ *   ({@link isPreviousTokenAnswerable}).
+ * - `clock`: a client that does not declare it - a web tab still running the bundle loaded before the
+ *   deploy, which is never reloaded on its own, or a native build older than the protocol. It neither
+ *   holds the lock nor waits for its write, so a receipt proven by a sibling tab says nothing about
+ *   it: it keeps the rule it was built against, EXACTLY - the previous token answered for
+ *   {@link LEGACY_ROTATION_GRACE_SECONDS} after the rotation, whatever the receipt, and never longer.
+ */
+export type RefreshProtocol = 'receipt' | 'clock';
+
+/**
+ * The window a `clock` client's previous token is answered for after the rotation: the rule every
+ * release before the receipt protocol applied to every client, kept for those that do not declare it.
+ * Not a timer on the receipt path - the receipt rule never reads it.
+ */
+export const LEGACY_ROTATION_GRACE_SECONDS = 60;
+
+/**
+ * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered under
+ * the rule the client declared ({@link RefreshProtocol}). ONE predicate for every caller that accepts
+ * that token: the refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
+ *
+ * NEVER WIDER THAN EITHER RULE, so dropping or adding the declaration buys a holder of a stolen
+ * previous token nothing beyond what that rule gives the legitimate client: without it, at most the
+ * 60 s every release gave; with it, until the current token is used (which the owner's next request
+ * does) and never less than those same 60 s - the union of two rules anyone may already pick.
+ *
+ * THE GRACE ENDS ON A FACT, NEVER ON A CLOCK (docs/wiki/sessions.md, "The previous token is answered
+ * until the current one is proven received"). A rotation's answer can be lost - a phone suspended with
+ * the request in flight, a deadline that abandoned it - and the client then comes back, minutes or days
+ * later, with the token it sent. Until the token that rotation issued has been USED
+ * ({@link AuthSession.tokenReceivedAt}, written by {@link AuthSessionsService.isLive} from the access
+ * token minted beside it), nobody is known to hold it, and the previous token's holder is answered with
+ * it. From that use on - and once the 60 s every release answered have passed - a second holder of
+ * the previous token is a fork, and a replay as before.
+ */
+export function isPreviousTokenAnswerable(
+  row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
   presented: string,
+  protocol: RefreshProtocol,
   now: Date
 ): boolean {
-  return (
-    row.previousTokenId === presented &&
+  if (row.previousTokenId === null || row.previousTokenId === undefined) return false;
+  if (row.previousTokenId !== presented) return false;
+  const insideClock =
     row.rotatedAt !== null &&
     row.rotatedAt !== undefined &&
-    now.getTime() - row.rotatedAt.getTime() <= ROTATION_GRACE_SECONDS * 1000
-  );
+    now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000;
+  // NEVER SHORTER THAN THE CLOCK, the mirror of the old-bundle race: an undeclared tab (no lock) may
+  // rotate and USE its answer while a declaring tab, inside its own lock, presents the same previous
+  // token. The receipt alone would call that a replay where every release answered it; a thief gains
+  // nothing, since anyone may choose either rule.
+  if (protocol === 'receipt') return !isCurrentTokenReceived(row) || insideClock;
+  return insideClock;
+}
+
+/**
+ * Whether the receipt on the row speaks for its CURRENT token: one is recorded, and it is not older
+ * than the last rotation. A receipt counts only for the rotation it FOLLOWS - an order of events,
+ * not a duration. This release clears the receipt in the rotating statement, but a release that
+ * predates the column rotates without touching it: the old core-service still serving between the
+ * deploy's migrations and its `up -d`, or after a rollback. Without the order, a row backfilled by
+ * migration 039 and then rotated by that code would carry a stale receipt, and its previous token -
+ * a client whose answer was lost - would be an immediate replay.
+ */
+export function isCurrentTokenReceived(
+  row: Pick<AuthSession, 'tokenReceivedAt' | 'rotatedAt'>
+): boolean {
+  if (row.tokenReceivedAt === null || row.tokenReceivedAt === undefined) return false;
+  if (row.rotatedAt === null || row.rotatedAt === undefined) return true;
+  return row.tokenReceivedAt.getTime() >= row.rotatedAt.getTime();
 }
 
 /**
  * How often expired rows are swept. An expired row is already refused, so for AUTHENTICATION this is
  * housekeeping - but the sweep is also what deletes `lastIp` and `userAgent`, and the privacy
- * policy promises IP logs are kept 90 days at most. Every write of `lastIp` moves `expiresAt` to
- * `SESSION_TTL_SECONDS` later in the same statement, so a stored IP is never older than the TTL
- * plus this interval: 7 days and 1 hour, with no job of its own
- * (docs/wiki/infrastructure/logging.md, "the 90-day ceiling").
+ * policy promises IP logs are kept 90 days at most. Every write of `lastIp` on an ordinary session
+ * moves `expiresAt` to `SESSION_TTL_SECONDS` later in the same statement, so a stored IP is never
+ * older than the TTL plus this interval: 7 days and 1 hour, with no job of its own
+ * (docs/wiki/infrastructure/logging.md, "the 90-day ceiling"). A PASSING session's `lastIp` write
+ * does not move its `expiresAt`, which is at most `VISITOR_SESSION_TTL_SECONDS` after the sign-in,
+ * so its IP is kept 12 hours and 1 hour at most - the 90-day bound holds there too.
  */
 export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * The one WHERE of the receipt write: the token named is still current, and no receipt recorded since
+ * its rotation ({@link isCurrentTokenReceived}).
+ * Exported so the in-memory spec can recognise it.
+ */
+export const RECEIPT_WHERE =
+  'id = :id AND "tokenId" = :tokenId AND ("tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt")';
+
+/** Whole seconds from `then` to `now`, as the replay and reissue lines print it; `never` when unset. */
+function secondsSince(then: Date | null | undefined, now: Date): string {
+  return then ? `${Math.round((now.getTime() - then.getTime()) / 1000)}s` : 'never';
+}
 
 /** Client facts recorded on the session, refreshed on every rotation. */
 export interface SessionClientInfo {
@@ -57,9 +144,12 @@ export interface SessionClientInfo {
 /** Outcome of {@link AuthSessionsService.rotate}, which the caller turns into a cookie or a 401. */
 export type RotateResult =
   /** The presented `jti` was current: the session now expects `tokenId`. */
-  | { status: 'rotated'; tokenId: string; expiresAt: Date }
-  /** The presented `jti` was the previous one, inside the grace window: hand back the current token unchanged. */
-  | { status: 'reissued'; tokenId: string; expiresAt: Date }
+  | { status: 'rotated'; tokenId: string; expiresAt: Date; visitor: boolean }
+  /**
+   * The presented `jti` was the previous one and the current token has not been proven received: hand
+   * back the current token unchanged (the SAME `jti`, never a new one).
+   */
+  | { status: 'reissued'; tokenId: string; expiresAt: Date; visitor: boolean }
   /** The presented `jti` is neither: two holders share one cookie, so the session was destroyed. */
   | { status: 'replayed' }
   /**
@@ -82,7 +172,32 @@ export interface SessionSummary {
   lastIp: string | null;
   /** The MLS device this login belongs to, or null when the client never said. */
   deviceId: string | null;
+  /** A passing-computer sign-in: its device ends with it (docs/wiki/visitor-sign-in.md). */
+  visitor: boolean;
 }
+
+/** What a fresh login says about itself beyond the client facts. */
+export interface SessionOptions {
+  /** The person ticked "ordinateur de passage" at sign-in ({@link AuthSession.visitor}). */
+  visitor?: boolean;
+}
+
+/**
+ * What a device binding answers ({@link AuthSessionsService.bindDevice}), classified where it is
+ * decided so the client acts on the reason, never on a status alone (review of #4427):
+ * - `bound`: the session names the device.
+ * - `no-session` / `unusable-device-id`: nothing to bind (the 404 the client reads as "session gone").
+ * - `device-retiring`: a retirement of this device is queued - the client resets it, enrols a new one.
+ * - `device-held-durably`: a passing session asked for a device an ordinary live session holds.
+ * - `passing-device-fixed`: a passing session already names another device, for its whole life.
+ */
+export type BindOutcome =
+  | 'bound'
+  | 'no-session'
+  | 'unusable-device-id'
+  | 'device-retiring'
+  | 'device-held-durably'
+  | 'passing-device-fixed';
 
 /**
  * The device ids a session may name: what chat-delivery-service accepts on every route that names a
@@ -154,9 +269,11 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   /** Opens a session for a fresh login and returns the `sid`/`jti` pair the refresh JWT must carry. */
   async create(
     userId: string,
-    client: SessionClientInfo = {}
+    client: SessionClientInfo = {},
+    options: SessionOptions = {}
   ): Promise<{ sessionId: string; tokenId: string; expiresAt: Date }> {
     const now = new Date();
+    const visitor = options.visitor === true;
     const row = this.sessions.create({
       id: randomUUID(),
       userId,
@@ -165,12 +282,21 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       rotatedAt: null,
       createdAt: now,
       lastUsedAt: now,
-      expiresAt: expiryFrom(now),
+      // A passing deadline is signed into every refresh token's `exp`, which is in seconds.
+      expiresAt: visitor ? toWholeSeconds(expiryFrom(now, true)) : expiryFrom(now, false),
       userAgent: truncateUserAgent(client.userAgent),
       lastIp: client.ip ?? null,
+      visitor,
     });
     const saved = await this.sessions.save(row);
-    this.logger.debug(`Session opened sid=${saved.id} user=${userId}`);
+    if (visitor) {
+      this.logger.log(
+        `[VISITOR] session opened sid=${saved.id} user=${userId.slice(0, 8)} - a passing computer: ` +
+          `lifetime ${VISITOR_SESSION_TTL_SECONDS}s from now, its device ends with it`
+      );
+    } else {
+      this.logger.debug(`Session opened sid=${saved.id} user=${userId}`);
+    }
     return {
       sessionId: saved.id,
       tokenId: saved.tokenId,
@@ -183,16 +309,28 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    *
    * The rotation is a single conditional UPDATE, so two concurrent refreshes
    * cannot both win: the second finds `tokenId` already changed, falls through
-   * to the classification below, and lands in the grace window rather than in
-   * the replay branch.
+   * to the classification below, and is answered with the current token rather
+   * than read as a replay - as long as that token has not been proven received
+   * ({@link isPreviousTokenAnswerable}).
+   *
+   * The rotation clears {@link AuthSession.tokenReceivedAt} in the SAME statement that changes
+   * `tokenId`, so a receipt can only ever be recorded against the token it names: the receipt write
+   * is conditional on `tokenId` too ({@link isLive}).
+   *
+   * A PASSING-COMPUTER row keeps its deadline, and THE ROW DECIDES IT, never the presented token
+   * (review of #4427): the rotating UPDATE itself leaves `expiresAt` alone when `visitor` is set, and
+   * RETURNS the deadline and the flag, so the caller signs the next token from durable state at no
+   * extra read. A token signed by an older release carries no `vis` claim - a rolling deploy, a
+   * rollback - and trusting the claim would have moved a passing row to the ordinary idle window.
    */
   async rotate(
     sessionId: string,
     presentedTokenId: string,
+    protocol: RefreshProtocol,
     client: SessionClientInfo = {}
   ): Promise<RotateResult> {
     const now = new Date();
-    const expiresAt = expiryFrom(now);
+    const nextExpiresAt = expiryFrom(now, false);
     const nextTokenId = randomUUID();
 
     const updated = await this.sessions
@@ -202,8 +340,10 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         tokenId: nextTokenId,
         previousTokenId: presentedTokenId,
         rotatedAt: now,
+        tokenReceivedAt: null,
         lastUsedAt: now,
-        expiresAt,
+        // An ordinary session's idle window moves; a passing one's absolute deadline does not.
+        expiresAt: () => ROTATED_EXPIRES_AT,
         userAgent: truncateUserAgent(client.userAgent),
         lastIp: client.ip ?? null,
       })
@@ -211,11 +351,19 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         id: sessionId,
         presented: presentedTokenId,
         now,
+        nextExpiresAt,
       })
+      .returning(['expiresAt', 'visitor'])
       .execute();
 
     if (updated.affected === 1) {
-      return { status: 'rotated', tokenId: nextTokenId, expiresAt };
+      const [kept] = (updated.raw ?? []) as Array<{ expiresAt: Date | string; visitor: boolean }>;
+      return {
+        status: 'rotated',
+        tokenId: nextTokenId,
+        expiresAt: kept ? new Date(kept.expiresAt) : nextExpiresAt,
+        visitor: kept?.visitor === true,
+      };
     }
 
     const row = await this.sessions.findOne({ where: { id: sessionId } });
@@ -242,12 +390,32 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       return { status: 'unknown' };
     }
 
-    if (isPreviousTokenInGrace(row, presentedTokenId, now)) {
-      this.logger.debug(`Concurrent refresh accepted sid=${sessionId} (grace window)`);
+    // AN ANSWER, NOT A WRITE: the row is not touched, so the classification above and a receipt
+    // recorded at the same instant serialize either way - this answer is then the one that came first.
+    if (isPreviousTokenAnswerable(row, presentedTokenId, protocol, now)) {
+      if (protocol === 'clock') {
+        // The rule every release applied before the receipt: a concurrent refresh inside the window.
+        this.logger.debug(
+          `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s window) rotatedAgo=${secondsSince(row.rotatedAt, now)}`
+        );
+        return {
+          status: 'reissued',
+          tokenId: row.tokenId,
+          expiresAt: row.expiresAt,
+          visitor: row.visitor === true,
+        };
+      }
+      // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
+      // the answer of its last rotation and would have been signed out by the 60 s clock this replaced -
+      // the count of these lines is what the fix is measured by.
+      this.logger.log(
+        `Refresh answered from the previous token sid=${sessionId} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current one was never used, so its answer was lost or is still in flight`
+      );
       return {
         status: 'reissued',
         tokenId: row.tokenId,
         expiresAt: row.expiresAt,
+        visitor: row.visitor === true,
       };
     }
 
@@ -260,15 +428,13 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       return { ended: (res.affected ?? 0) > 0 ? [row] : [], result: undefined };
     });
     // Two causes end here and look identical from outside: the previous token presented AFTER the
-    // window (a client that lost the response of its last rotation, e.g. a suspended phone) and a
-    // token spent two or more rotations ago (the credential genuinely forked). Say which, and how
-    // long ago the last rotation was, because nothing else on the server can separate them.
+    // current one was used (its holder is not the one who received the rotation - a fork, or a
+    // client whose credential reverted on disk AFTER it used the new one) and a token spent two or more
+    // rotations ago. Say which, how long ago the last rotation was and how long ago the current token
+    // was first used, because nothing else on the server can separate them.
     const kind = row.previousTokenId === presentedTokenId ? 'previous' : 'older';
-    const ago = row.rotatedAt
-      ? `${Math.round((now.getTime() - row.rotatedAt.getTime()) / 1000)}s`
-      : 'never';
     this.logger.warn(
-      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} rotatedAgo=${ago} - session revoked`
+      `Refresh token replay detected sid=${sessionId} user=${row.userId} presented=${kind} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - session revoked`
     );
     return { status: 'replayed' };
   }
@@ -281,9 +447,59 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * compared too because an idle-expired row may not have been swept yet. A restore-key registration
    * asks a stricter question of the same row (also the presented refresh `jti`) -
    * `RestoreCredentialsService.isLiveSessionOf`.
+   *
+   * With `receivedTokenId` - the refresh `jti` the access token was minted beside (its `rti` claim) -
+   * a live answer is also the PROOF that the session's current refresh token reached its holder,
+   * since the two travelled in one response and the client publishes the access token only once the
+   * refresh token is durable: the first such use is recorded ({@link recordReceipt}), and the
+   * previous token stops being answerable ({@link isPreviousTokenAnswerable}). Same read, one more
+   * write per rotation.
    */
-  async isLive(sessionId: string, userId: string, now: Date = new Date()): Promise<boolean> {
-    return this.liveRow({ id: sessionId, userId }, now);
+  async isLive(
+    sessionId: string,
+    userId: string,
+    now: Date = new Date(),
+    receivedTokenId?: string
+  ): Promise<boolean> {
+    if (receivedTokenId === undefined) return this.liveRow({ id: sessionId, userId }, now);
+    const row = await this.sessions.findOne({
+      where: { id: sessionId, userId },
+      select: { id: true, expiresAt: true, tokenId: true, tokenReceivedAt: true, rotatedAt: true },
+    });
+    if (row === null || row.expiresAt.getTime() <= now.getTime()) return false;
+    if (row.tokenId === receivedTokenId && !isCurrentTokenReceived(row)) {
+      await this.recordReceipt(sessionId, receivedTokenId, now);
+    }
+    return true;
+  }
+
+  /**
+   * Records that the session's CURRENT refresh token has reached its holder - the fact that ends the
+   * previous token's acceptance ({@link isPreviousTokenAnswerable}). Once per rotation: conditional on
+   * the token still being current and on no receipt being recorded since its rotation, so a receipt for a token a
+   * concurrent rotation has replaced writes nothing, and a second request carrying the same access
+   * token writes nothing either.
+   *
+   * A failure is LOGGED AND SWALLOWED, because its only consequence is the safe one: the previous
+   * token stays answerable until the next use records it. Failing the request instead would turn a
+   * bookkeeping write into a refused API call.
+   */
+  private async recordReceipt(sessionId: string, tokenId: string, now: Date): Promise<void> {
+    try {
+      const res = await this.sessions
+        .createQueryBuilder()
+        .update(AuthSession)
+        .set({ tokenReceivedAt: now })
+        .where(RECEIPT_WHERE, { id: sessionId, tokenId })
+        .execute();
+      this.logger.debug(
+        `Refresh token received sid=${sessionId} recorded=${(res.affected ?? 0) > 0 ? 'yes' : 'no (rotated or recorded since)'} - its previous token is a replay from now on`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Refresh token receipt NOT recorded sid=${sessionId} - the previous token stays answerable until the next use: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
   }
 
   /**
@@ -353,50 +569,118 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
    * an app restarting against a session that already names its device, with no
    * stray beside it - performs no write at all.
    *
-   * Returns false when no live session of that user has that id, which the
-   * caller reports rather than retries: the session is gone and the next
-   * request will be answered with a 401 anyway.
+   * Answers a {@link BindOutcome}: `no-session` when no live session of that user has that id, which
+   * the caller reports rather than retries (the session is gone and the next request will be answered
+   * with a 401 anyway), and a typed refusal for each binding a passing computer forbids.
    */
-  async bindDevice(userId: string, sessionId: string, deviceId: string): Promise<boolean> {
+  async bindDevice(userId: string, sessionId: string, deviceId: string): Promise<BindOutcome> {
     const trimmed = deviceId.trim();
     if (!DEVICE_ID_PATTERN.test(trimmed)) {
       this.logger.warn(
         `Device binding refused sid=${sessionId} user=${userId}: unusable device id ` +
           `(${trimmed.length} chars, outside libs/contracts/device-id.json)`
       );
-      return false;
+      return 'unusable-device-id';
     }
-    // Our own row and every session already claiming this device, in one query.
-    const rows = await this.sessions.find({
+    // THE ORDINARY RESTART WRITES NOTHING AND LOCKS NOTHING: a session that already names this device
+    // with no other session claiming it. One read; the drain's re-read sees this session as the
+    // device's holder, so no lock is owed for a binding that does not change.
+    const settled = await this.sessions.find({
       where: [
         { id: sessionId, userId },
         { userId, deviceId: trimmed },
       ],
       select: { id: true, deviceId: true },
     });
-    const own = rows.find((row) => row.id === sessionId);
-    if (!own) {
-      this.logger.warn(`Device binding refused sid=${sessionId} user=${userId}: no such session`);
-      return false;
+    if (settled.length === 1 && settled[0].id === sessionId && settled[0].deviceId === trimmed) {
+      return 'bound';
     }
 
-    // Deleted by explicit id rather than by `deviceId`, so the statement cannot
-    // reach the session we are about to stamp with that very value.
-    // The ONE revocation that does not end a push registration: every stray names the device this
-    // very session is being bound to, so the device's registration is the live session's.
-    const strays = rows.filter((row) => row.id !== sessionId).map((row) => row.id);
-    if (strays.length > 0) {
-      await this.sessions.delete({ id: In(strays) });
+    // EVERYTHING ELSE IN ONE TRANSACTION, UNDER THE DEVICE'S LOCK (review of #4427). The outbox's
+    // retirement takes the same lock for its re-read and its call (`SessionPushEndService.lockDevice`),
+    // so a binding and a retirement of one device are serialised: the binding either commits before the
+    // re-read (which then sees its holder and skips) or reads the queued retirement after it (and is
+    // refused). A race that would heal is not left to heal.
+    let ended = 0;
+    let passingEnded = 0;
+    const outcome = await this.endSessions<BindOutcome>('device-rebound', async (repo, manager) => {
+      await this.pushEnd.lockDevice(manager, userId, trimmed);
+      // Our own row and every session already claiming this device, in one query.
+      const rows = await repo.find({
+        where: [
+          { id: sessionId, userId },
+          { userId, deviceId: trimmed },
+        ],
+        select: { id: true, userId: true, deviceId: true, visitor: true, expiresAt: true },
+      });
+      const own = rows.find((row) => row.id === sessionId);
+      if (!own) {
+        this.logger.warn(`Device binding refused sid=${sessionId} user=${userId}: no such session`);
+        return { ended: [], result: 'no-session' };
+      }
+      // A PASSING SESSION NAMES ONE DEVICE FOR ITS WHOLE LIFE: its ending retires the device it names,
+      // so a re-bind would leave the first device - already published - to nobody.
+      if (own.visitor === true && own.deviceId && own.deviceId !== trimmed) {
+        this.logger.warn(
+          `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: the passing ` +
+            `session already names device ${own.deviceId}, never another (${trimmed})`
+        );
+        return { ended: [], result: 'passing-device-fixed' };
+      }
+      const strays = rows.filter((row) => row.id !== sessionId);
+      // A PASSING SESSION NEVER TAKES A DURABLE DEVICE: an ordinary live session of the account holding
+      // it means this browser keeps the account durably. Binding it would end the durable session as
+      // a stray, and the passing deadline would then retire the durable device.
+      if (own.visitor === true) {
+        const now = Date.now();
+        const durable = strays.find((row) => row.visitor !== true && row.expiresAt.getTime() > now);
+        if (durable) {
+          this.logger.warn(
+            `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
+              `${trimmed} is held by ordinary session ${durable.id.slice(0, 8)} - a passing session ` +
+              `never takes a durable device`
+          );
+          return { ended: [], result: 'device-held-durably' };
+        }
+      }
+      // A DEVICE WHOSE RETIREMENT IS QUEUED IS NOT BOUND AGAIN: the ban is coming. Read under the lock.
+      if (
+        own.deviceId !== trimmed &&
+        (await this.pushEnd.retirementPending(manager, userId, trimmed))
+      ) {
+        this.logger.warn(
+          `[VISITOR] Device binding refused sid=${sessionId} user=${userId.slice(0, 8)}: device ` +
+            `${trimmed} has a retirement queued - the client resets it and enrols a fresh device`
+        );
+        return { ended: [], result: 'device-retiring' };
+      }
+      // Deleted by explicit id rather than by `deviceId`, so the statement cannot reach the session we
+      // are about to stamp with that very value.
+      //
+      // An ORDINARY stray is the one revocation that does not end a push registration: it names the
+      // device this very session is being bound to, so the device's registration is the live session's.
+      // A PASSING stray is ENDED: its ending is the one the outbox must hear of, and the bound-device
+      // check keeps the device itself alive (`SessionPushEndService.deviceStillBound`).
+      const passing = strays.filter((row) => row.visitor === true);
+      if (strays.length > 0) {
+        await repo.delete({ id: In(strays.map((row) => row.id)) });
+      }
+      if (own.deviceId !== trimmed) {
+        await repo.update({ id: sessionId, userId }, { deviceId: trimmed });
+      }
+      ended = strays.length;
+      passingEnded = passing.length;
+      return { ended: passing, result: 'bound' };
+    });
+    if (ended > 0) {
       this.logger.warn(
-        `Revoked ${strays.length} unreachable session(s) claiming device ${trimmed} for user=${userId} - kept sid=${sessionId}`
+        `Revoked ${ended} unreachable session(s) claiming device ${trimmed} for user=${userId} ` +
+          `(${passingEnded} passing, ended) - kept sid=${sessionId}`
       );
     }
-
-    if (own.deviceId !== trimmed) {
-      await this.sessions.update({ id: sessionId, userId }, { deviceId: trimmed });
+    if (outcome === 'bound')
       this.logger.debug(`Session sid=${sessionId} bound to device ${trimmed}`);
-    }
-    return true;
+    return outcome;
   }
 
   /**
@@ -415,7 +699,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         .where('"userId" = :userId', {
           userId,
         })
-        .returning(['id', 'userId', 'deviceId']);
+        .returning(['id', 'userId', 'deviceId', 'visitor']);
       if (keepSessionId) qb.andWhere('id != :keep', { keep: keepSessionId });
       const res = await qb.execute();
       // Each ending is by session, so the kept session's registration is never reached.
@@ -451,7 +735,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         .delete()
         .from(AuthSession)
         .where('"userId" = :userId AND "deviceId" = :deviceId', { userId, deviceId })
-        .returning(['id', 'userId', 'deviceId']);
+        .returning(['id', 'userId', 'deviceId', 'visitor']);
       if (exceptSessionId) qb.andWhere('id != :except', { except: exceptSessionId });
       const res = await qb.execute();
       const ended = (res.raw ?? []) as EndedSession[];
@@ -494,12 +778,20 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         userAgent: row.userAgent ?? null,
         lastIp: row.lastIp ?? null,
         deviceId: row.deviceId ?? null,
+        visitor: row.visitor === true,
       }));
   }
 
   /**
    * Drops rows past their idle deadline, and the device-revocation records no refresh token can ask
    * about any more. Idempotent, so concurrent replicas may both run it.
+   *
+   * A PASSING-COMPUTER SESSION PAST ITS DEADLINE IS ENDED, NOT ONLY DROPPED: it goes through
+   * {@link endSessions} with cause `expired`, so the device it was bound to is retired in the same
+   * transaction's outbox row (docs/wiki/visitor-sign-in.md). The deadline is the credential's own:
+   * past it no refresh succeeds, so the device can never act again - the proof the retirement rests
+   * on. An ordinary session's expiry still ends nothing on chat-delivery (sessions.md: a member who
+   * only reads previews for a week keeps their push).
    *
    * A record is read only by a refresh whose token VERIFIED, and a token naming the session expires
    * at most `SESSION_TTL_SECONDS` after its last rotation, which preceded `endedAt`. Past that (plus
@@ -509,6 +801,23 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
   async deleteExpired(): Promise<number> {
     try {
       const now = Date.now();
+      const visitorsEnded = await this.endSessions('expired', async (repo) => {
+        const qb = repo
+          .createQueryBuilder()
+          .delete()
+          .from(AuthSession)
+          .where('"expiresAt" < :now AND visitor = true', { now: new Date(now) })
+          .returning(['id', 'userId', 'deviceId', 'visitor']);
+        const res = await qb.execute();
+        const ended = (res.raw ?? []) as EndedSession[];
+        return { ended, result: ended.length };
+      });
+      if (visitorsEnded > 0) {
+        this.logger.log(
+          `[VISITOR] ${visitorsEnded} passing-computer session(s) reached their deadline - ended, ` +
+            `their devices queued for retirement`
+        );
+      }
       const res = await this.sessions.delete({
         expiresAt: LessThan(new Date(now)),
       });
@@ -533,9 +842,22 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 }
 
 /** Idle deadline for a session touched at `from`. */
-function expiryFrom(from: Date): Date {
-  return new Date(from.getTime() + SESSION_TTL_SECONDS * 1000);
+function expiryFrom(from: Date, visitor: boolean): Date {
+  return new Date(from.getTime() + sessionTtlSeconds(visitor) * 1000);
 }
+
+/**
+ * `date` ROUNDED DOWN TO THE SECOND, for a PASSING session's deadline at its creation: a refresh
+ * token's `exp` is in seconds, and every next token is signed from the row's deadline - a millisecond
+ * remainder would make the two differ, and the first rotation would read as moving it (review of
+ * #4427). An ordinary session keeps the exact idle window, which the IP bound is stated in.
+ */
+function toWholeSeconds(date: Date): Date {
+  return new Date(date.getTime() - (date.getTime() % 1000));
+}
+
+/** The rotating UPDATE's `expiresAt`: moved for an ordinary row, kept for a passing one. */
+const ROTATED_EXPIRES_AT = 'CASE WHEN visitor THEN "expiresAt" ELSE :nextExpiresAt END';
 
 /** Keeps the stored User-Agent inside the column, and normalises "absent" to null. */
 function truncateUserAgent(value: string | null | undefined): string | null {

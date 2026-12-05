@@ -18,8 +18,8 @@ puts every release's outage back. A service added later states its mode on the d
              one is healthy. For a service whose every piece of shared state is in Postgres or Redis,
              so that two copies running at once is the same as one.
   exclusive  stopped, then started: a gap. For a service that keeps state in its own process and
-             would lose or split it if two ran at once (media-service's metadata index, call-service's
-             rooms).
+             would lose or split it if two ran at once (media-service's metadata index; call-service's
+             rooms were one until 2026-12-02, see docs/wiki/services/call-service.md).
   pinned     brought up as it is; recreated only when its own definition changes (the datastores,
              whose image is pinned by digest, and the edge that holds the host port).
 

@@ -20,8 +20,7 @@ reclaimable by the plainest possible prune, and reconstructible by the next `doc
 
 | Deleted | Command | Why it is safe |
 | --- | --- | --- |
-| Dangling images | `docker image prune -f` (never `-a`) | an untagged layer set no container runs; `compose pull` rebuilds it |
-| Build cache | `docker builder prune -f` | cache, by definition |
+| Canari's dangling images | `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/emse-students/canari` (never `-a`) | an untagged layer set OF OURS no container runs; `compose pull` rebuilds it |
 
 | Unused release images (**opt-in**, `--remove-releases`) | `docker image rm <repo>:v<semver>`, by NAME, never `-f` | see below |
 
@@ -30,8 +29,12 @@ removed container or may be data whose container is simply not running; `docker 
 tell those apart and neither can a name. An exited container is frequently the only surviving record
 of what a volume belonged to, so removing it turns a decidable question into an undecidable one.
 
-The allowlist is a real check in the code - `reclaim()` raises on any kind but `image` and `builder`,
-so widening it is an edit somebody has to make on purpose.
+The allowlist is a real check in the code - `reclaim()` raises on any kind but `image`, and the
+label filter keeps every other tenant's layers out of reach - so widening it is an edit somebody has
+to make on purpose. **The build cache is not pruned** (2026-12-03): Canari builds in CI, never on a
+host, so the cache there is not ours, and `docker builder prune` has no filter that names an owner.
+`canari-prune-scope.test.mjs` fails on any unscoped prune; the deploy follows the same allowlist
+([cicd](../../docs/wiki/cicd.md#housekeeping-only-what-canari-owns-2026-12-03)).
 
 ## Release images - an allowlist by name, and three guards
 
@@ -43,8 +46,10 @@ OFF unless `--remove-releases` is given; otherwise the plan is only written into
 - **Candidates are matched by name**: `ghcr.io/emse-students/canari/<repository>:v<semver>` only.
   `dev`, `latest`, untagged layers and every other project's images (Authentik, Cercle, Sky) are not
   listed at all.
-- **Per repository, the newest `--keep` (default 3) are kept** - semver order, a pre-release below
-  its stable - as the rollback margin.
+- **Per repository, the newest `--keep` (default 3) STABLES and, ranked apart, the newest
+  `--keep-prereleases` (default 3) PRE-RELEASES are kept** as the rollback margin, each in semver
+  order. Dev and production share the daemon, so one ranking would let dev's alphas evict every
+  stable rollback; the deploy keeps the same two counts.
 - **Never removed, whatever the rank**: an image any container references, running OR stopped (by
   image id, so every tag sharing that id is protected), and an image a compose file passed with
   `--compose FILE...` names literally.
@@ -104,7 +109,7 @@ the ledger stop being a slope and become the next question.
 On `canari`, where `/home/canari/canari` is a checkout CD keeps current:
 
 ```cron
-# Docker hygiene (05:30) - reclaims images and build cache, reports volumes
+# Docker hygiene (05:30) - reclaims Canari's dangling images, reports volumes
 30 5 * * * cd /home/canari/canari && ./infrastructure/docker-prune/prune.py >> /home/canari/docker-prune/prune.log 2>&1
 ```
 
@@ -172,12 +177,13 @@ prints nothing on success. Then the cron entry, installed with `ssh <production-
 30 5 * * * CANARI_PRUNE_DIR=$HOME/docker-prune python3 $HOME/docker-prune/prune.py --remove-releases --keep 3 --compose /srv/canari/infrastructure/docker-compose.prod.yml /srv/canari-dev/infrastructure/docker-compose.dev.yml >> $HOME/docker-prune/prune.log 2>&1
 ```
 
-**Expected after the first pass** (from the 2026-10-08 census): about 6.5 GB of dangling images and
-about 7 GB of build cache reclaimed, no release image removed (24 kept under `--keep 3`), `/` back
-near 70 %. Read the slope with `tail -3 ~/docker-prune/passes.ndjson` on the host.
+**Expected after the first pass** (from the 2026-10-08 census): Canari's share of the 6.5 GB of
+dangling images reclaimed, the build cache untouched, no release image removed (24 kept under
+`--keep 3`), `/` lower by that share. Read the slope with `tail -3 ~/docker-prune/passes.ndjson` on the host.
 
-The dangling-image and build-cache prune run unfiltered by project on a shared daemon: they only
-reach untagged layers and cache, never a tagged image of another estate.
+The dangling-image prune is filtered by Canari's image source label, because the daemon is shared:
+another tenant's layers and build cache are theirs (2026-12-03). The census numbers above predate
+that scope, so the build cache they counted is NOT reclaimed by this script.
 
 ## Reading the slope
 

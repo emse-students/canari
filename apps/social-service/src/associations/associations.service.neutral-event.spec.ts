@@ -309,7 +309,7 @@ describe('reading a neutral event', () => {
 });
 
 describe('a MANAGE_ASSO-only member of the BDE may write the neutral event they are shown', () => {
-  it('passes `assertMayWriteEvent` through the super-admin tier', async () => {
+  it('passes `assertMayRegulateEvent` through the super-admin tier', async () => {
     const service = construct({
       calendarRepo: { findOne: jest.fn(async () => ({ id: 'ev-1', associationId: BDE })) },
     });
@@ -321,9 +321,9 @@ describe('a MANAGE_ASSO-only member of the BDE may write the neutral event they 
       ),
       callerHasFlag: jest.fn(async () => false),
     });
-    await expect(service.assertMayWriteEvent('bde-president', false, BDE, 'ev-1')).resolves.toEqual(
-      { isGlobalAdmin: false, isBde: false, side: 'organiser' }
-    );
+    await expect(
+      service.assertMayRegulateEvent('bde-president', false, BDE, 'ev-1')
+    ).resolves.toEqual({ isGlobalAdmin: false, isBde: false, side: 'organiser' });
   });
 });
 

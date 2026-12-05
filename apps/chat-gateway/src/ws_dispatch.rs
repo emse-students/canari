@@ -6,9 +6,9 @@
 // here are control/signalling messages only.
 //
 // Remaining inbound frame types:
-//   • disconnect        - retires this connection's session
-//   • typing            - relayed to the group's other online members, sender's seat checked
-//   • welcome_request   - RETIRED 2026-11-01: ignored and logged (`RETIRED_FRAMES`)
+//   - disconnect        - retires this connection's session
+//   - typing            - relayed to the group's other online members, sender's seat checked
+//   - welcome_request   - RETIRED 2026-11-01: ignored and logged (`RETIRED_FRAMES`)
 
 use std::sync::{Arc, LazyLock};
 use tokio::sync::mpsc;

@@ -4,6 +4,7 @@ import { decryptVaultNote } from '$lib/associations/vaultCrypto';
 import type { OutboxSettlement } from '$lib/utils/chat/outbox';
 import { m } from '$lib/paraglide/messages';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { sha256HexOfText } from '$lib/utils/sha256Hex';
 
 /**
  * THE PERSONAL NOTEPAD MOVES INTO "MES NOTES" (owner, 2026-11-22, item 12; `1.8.2`, decided
@@ -74,11 +75,7 @@ export interface NotepadMigrationDeps {
   log(line: string): void;
 }
 
-/** SHA-256 of a UTF-8 string, as lowercase hex. */
-export async function sha256HexOfText(text: string): Promise<string> {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+export { sha256HexOfText } from '$lib/utils/sha256Hex';
 
 /**
  * The id of the message carrying notepad `digest` of account `userId`: the same on every device and

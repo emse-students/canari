@@ -15,7 +15,7 @@ import tauriMlsService from '$lib/services/TauriMlsService.ts?raw';
  * answers off for every device it runs on - so both openers build their URL through ONE function.
  */
 describe('the gateway socket URL', () => {
-  it('declares the addressed-history, join-ask and admin-queues capabilities, with or without a token', () => {
+  it('declares the addressed-history, join-ask and (legacy, until floor 1.8.4) admin-queues capabilities, with or without a token', () => {
     for (const token of [undefined, 'tok']) {
       const { url } = gatewaySocketUrl('wss://example.test', 'device 1', token);
       const query = new URL(url).searchParams;

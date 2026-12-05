@@ -6,7 +6,7 @@ Thank you for contributing to Canari! This document outlines our workflow, codin
 
 Canari uses a **trunk-based development** model:
 
-- Work directly on `main` — no feature branches, no pull requests.
+- Work directly on `main` - no feature branches, no pull requests.
 - Commit small, incremental changes.
 - Push frequently to avoid large merge conflicts.
 - Use [conventional commits](https://www.conventionalcommits.org/) for clear history.
@@ -78,9 +78,9 @@ Aim for tests on new features and bug fixes. No strict coverage threshold, but c
 
 Every push to `main` triggers:
 
-1. **CI** — lint, type-check, test (Rust + NestJS + frontend)
-2. **Build** — WASM + SvelteKit + 6 Docker images → `ghcr.io/emse-students/canari/*`
-3. **Deploy** — pull images on the production server via self-hosted runner, restart Docker Compose
+1. **CI** - lint, type-check, test (Rust + NestJS + frontend)
+2. **Build** - WASM + SvelteKit + 6 Docker images → `ghcr.io/emse-students/canari/*`
+3. **Deploy** - pull images on the production server via self-hosted runner, restart Docker Compose
 
 The pipeline must be green before deploying. See [`docs/wiki/cicd.md`](docs/wiki/cicd.md) for details.
 
@@ -96,21 +96,21 @@ The pipeline must be green before deploying. See [`docs/wiki/cicd.md`](docs/wiki
 
 Before contributing, read the architecture overview:
 
-- [Architecture](docs/wiki/architecture.md) — service topology, Nginx routing, auth flow
-- [MLS protocol](docs/wiki/protocols/mls-protocol.md) — RFC 9420 integration
-- [Development workflow](docs/wiki/development.md) — local setup, Docker Compose
+- [Architecture](docs/wiki/architecture.md) - service topology, Nginx routing, auth flow
+- [MLS protocol](docs/wiki/protocols/mls-protocol.md) - RFC 9420 integration
+- [Development workflow](docs/wiki/development.md) - local setup, Docker Compose
 
 Key rules:
 
-- **No direct database access across services** — each service owns its database. Use HTTP APIs or Redis pub/sub for cross-service communication.
-- **Nginx is the single entry point** — all client traffic goes through Nginx. Do not expose service ports directly in production.
-- **Auth via `auth_request`** — Nginx validates every request through `core-service` before it reaches backend services.
-- **MLS state is client-owned** — the server never decrypts MLS messages. It only routes opaque ciphertexts.
+- **No direct database access across services** - each service owns its database. Use HTTP APIs or Redis pub/sub for cross-service communication.
+- **Nginx is the single entry point** - all client traffic goes through Nginx. Do not expose service ports directly in production.
+- **Auth via `auth_request`** - Nginx validates every request through `core-service` before it reaches backend services.
+- **MLS state is client-owned** - the server never decrypts MLS messages. It only routes opaque ciphertexts.
 
 ## Documentation
 
-- **Technical documentation** lives in [`docs/wiki/`](docs/wiki/index.md) — English, LLM-oriented, organized by feature and module.
-- **User-facing documentation** lives in [`docs/user-guide/`](docs/user-guide/index.md) — French, role-based (member, association manager, admin).
+- **Technical documentation** lives in [`docs/wiki/`](docs/wiki/index.md) - English, LLM-oriented, organized by feature and module.
+- **User-facing documentation** lives in [`docs/user-guide/`](docs/user-guide/index.md) - French, role-based (member, association manager, admin).
 - Update the relevant wiki page when changing a service's behavior or adding a feature.
 
 ## Questions?

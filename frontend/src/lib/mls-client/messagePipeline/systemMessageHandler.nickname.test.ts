@@ -392,9 +392,7 @@ describe('handleSystemEvent - history_bundle restates the dated group name (grou
       ctx as any
     );
     expect(ctx.conversations.get('g1')).toMatchObject({ name: 'A', nameAt: 900_000 });
-    expect(ctx.conversations.get('g1').nameSync).toEqual({
-      serverCopy: { name: 'A', from: 'Groupe' },
-    });
+    expect(ctx.conversations.get('g1').nameSync).toBeUndefined();
   });
 
   it('a broadcast bundle names nothing - only the join push restates the name', async () => {
@@ -479,6 +477,57 @@ describe('handleSystemEvent - the answer to OUR register ask', () => {
       verified: false,
     });
     expect(isRegisterOwed('me', 'g1')).toBe(false);
+  });
+
+  // Sealed names, step 3: the server's list names no group this build created or renamed, so a
+  // newcomer whose join push never came learns the name ONLY here - by the join push's rule.
+  it('names the group from the register answer, bounded, only onto an undated row', async () => {
+    const seal = await ask(true);
+    const ctx = makeCtx(RESPONDER);
+    ctx.conversations.set('g1', {
+      ...ctx.conversations.get('g1'),
+      name: 'g1',
+      conversationType: 'group',
+    });
+    await handleSystemEvent(
+      'history_bundle',
+      {
+        to: TO_ME,
+        requestId: REQ,
+        sealed: await seal({
+          messages: [],
+          register: true,
+          groupName: { name: 'Les ROOTz', at: 900_000 },
+        }),
+      },
+      ctx as any
+    );
+    expect(ctx.conversations.get('g1')).toMatchObject({ name: 'Les ROOTz', nameAt: 900_000 });
+  });
+
+  it('a register answer never beats a name a frame already dated here', async () => {
+    const seal = await ask(true);
+    const ctx = makeCtx(RESPONDER);
+    ctx.conversations.set('g1', {
+      ...ctx.conversations.get('g1'),
+      name: 'Mine',
+      nameAt: 950_000,
+      conversationType: 'group',
+    });
+    await handleSystemEvent(
+      'history_bundle',
+      {
+        to: TO_ME,
+        requestId: REQ,
+        sealed: await seal({
+          messages: [],
+          register: true,
+          groupName: { name: 'Forged', at: 999_000 },
+        }),
+      },
+      ctx as any
+    );
+    expect(ctx.conversations.get('g1')).toMatchObject({ name: 'Mine', nameAt: 950_000 });
   });
 
   it('a DECLINE gives its ask back, takes nothing, and leaves the register owed (P2-b)', async () => {

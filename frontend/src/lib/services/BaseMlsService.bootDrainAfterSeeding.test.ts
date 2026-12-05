@@ -102,6 +102,7 @@ function restore(conversations: SvelteMap<string, Conversation>, svc: BaseMlsSer
     },
     mlsService: {
       getLocalGroups: vi.fn(() => []),
+      heldGroupsKnown: vi.fn(() => true),
       getUserGroups: vi.fn(async () => []),
       notifyConversationsRestored: () => svc.notifyConversationsRestored(),
       notifyConversationRowsSeeded: () => svc.notifyConversationRowsSeeded(),

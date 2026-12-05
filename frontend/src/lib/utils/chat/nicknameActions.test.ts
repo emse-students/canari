@@ -183,6 +183,7 @@ describe('saveNickname in a community', () => {
     const cases: [string, string][] = [
       ['NICKNAME_REQUIRES_MODERATION', 'not_allowed'],
       ['USER_BLOCKED', 'blocked'],
+      ['NICKNAME_ACTOR_MUTED', 'muted'],
       ['NICKNAME_TARGET_NOT_MEMBER', 'not_member'],
       ['nickname_too_long', 'too_long'],
       ['SOMETHING_ELSE', 'failed'],

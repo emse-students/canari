@@ -86,7 +86,7 @@ describe('showMessageNotification records exactly one outcome per return', () =>
     expect(show).toContain('var endedChannel: String? = channel');
     expect(show).toMatch(/endedShortcut = conversationShortcutId\s*endedChannel = postChannel/);
     expect(show).toContain(
-      'ended = PushShowOutcome.posted(alreadyPosted, supersedes != 0L, callHolds)'
+      'ended = PushShowOutcome.posted(alreadyPosted, replaces != 0L, callHolds)'
     );
     // The post is decided after the notify, and recorded before the badge summary.
     const notify = show.indexOf('manager.notify(notifId, notif)');

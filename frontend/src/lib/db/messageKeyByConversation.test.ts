@@ -1014,7 +1014,7 @@ describe('IndexedDB v14 -> v15: the messages store re-keyed by its conversation'
       new Set(['m0'])
     );
     expect(await storage.findMessageConversations('m0')).toEqual([A, B]);
-    const db = (storage as unknown as { ensureDb(): IDBDatabase }).ensureDb();
+    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
     expect(db.version).toBe(16);
     // The re-key carries every row, so the store's first incarnation is minted once and kept.
     const incarnation = await storage.messageStoreIncarnation();

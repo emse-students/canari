@@ -94,6 +94,20 @@ describe('inboundReactionVerdict - the frame alone', () => {
   });
 });
 
+describe('a PARKED reaction is refused with its own verdict, not as a replay', () => {
+  it('says it arrived before its message, and never calls it a replay', () => {
+    const v = inboundReactionVerdict({ ...FRESH, changed: false, parked: true }, ME);
+    expect(v.kind).toBe('refused');
+    expect(v).toMatchObject({ why: expect.stringContaining('arrived before its message') });
+    expect(JSON.stringify(v)).not.toContain('replay');
+  });
+
+  it('keeps the replay wording for an unparked unchanged frame', () => {
+    const v = inboundReactionVerdict({ ...FRESH, changed: false }, ME);
+    expect(v).toMatchObject({ why: expect.stringContaining('replay') });
+  });
+});
+
 describe('isLiveDelivery', () => {
   it('is live only for a socket frame that neither overtook the mailbox nor answers a history ask', () => {
     expect(isLiveDelivery({ channel: 'live' })).toBe(true);

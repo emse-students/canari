@@ -143,10 +143,11 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/users/:userId/dismissed-groups` | Mark group dismissed |
 | DELETE | `/api/mls/users/:userId/dismissed-groups/:groupId` | Un-dismiss group |
 | POST | `/api/mls/groups/:groupId/members` | Write an ADMITTED person's device rows (`409 MEMBER_NOT_ADMITTED` otherwise); enrols only the group's recorded creator (`createdBy`), into an empty roster |
-| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
+| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members, each with `deviceState` (`active` / `joining` = only `pending` unkicked device rows / `none`; the panel mutes `none` only) (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
 | GET | `/api/mls/groups/:groupId/exclusions` | Exclusion windows of every current member (current members only) |
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read |
-| POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) |
+| GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked, held }`: the group's own device keys and the revoked devices among them (and among those recorded as held when revoked); the client intersects it with its tree, no tree sent |
+| POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) - asked for the leaves the `GET` does not cover, for a group the `GET` refuses (`413`), and by clients of `1.8.3` or before with the whole tree ([legacy-compatibility](../legacy-compatibility.md)) |
 | GET | `/api/mls/groups/:groupId/members` | Get active device members |
 | DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove user from group |
 
@@ -191,8 +192,9 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/api/mls/push/register` | JWT | Register FCM push token |
+| POST | `/api/mls/push/register` | JWT | Register FCM push token; answers `{status, pushSecret, mailCheck}` (`mailCheck`: what the row holds for the iPhone's mail check) |
 | DELETE | `/api/mls/push/unregister/:deviceId` | JWT | Unregister push token |
+| POST | `/api/mls/push/mail-check` | JWT, `UserThrottlerGuard` | `{deviceId, subscribed}`: this iPhone's periodic mail-check push on or off - one boolean on its own iOS registration (`push_token."mailCheck"`). 400 `MAIL_CHECK_UNREADABLE`, 404 `MAIL_CHECK_NOT_REGISTERED` (register first), [lot 4c](../mail-client-transport.md#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a) |
 | POST | `/api/mls/push/broadcast-test` | JWT | Test push to all devices |
 | GET | `/api/mls/push/fetch-proto` | PushSecret | Fetch proto for background service |
 | GET | `/api/mls/push/wake` | PushSecret (`PushSecretGuard` on the query, then 600/min per user) | The data map a content-free wake-up push left on the server (`{status: frame, fields}` or `{status: gone}`), [design](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md) |

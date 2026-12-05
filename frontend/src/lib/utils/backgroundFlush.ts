@@ -54,3 +54,41 @@ export async function holdWhileLeaving(
     }
   }
 }
+
+/** The page's deliveries owed when the app leaves the screen, by name (`registerLeavingFlush`). */
+const leavingFlushes = new Map<string, () => Promise<void>>();
+
+/**
+ * Registers a delivery the app owes when it LEAVES THE SCREEN (a read mark), run by the leave
+ * sequence (`screenLifecycle.ts`) BEFORE the outbox is handed off and the MLS state checkpointed.
+ *
+ * WHY THE LEAVE RUNS IT, AND NOT ITS OWN SCREEN LISTENER (review of #4249). A DM read mark is an
+ * encrypted send through the outbox. Run from a listener of its own, it raced the leave: it could
+ * encrypt AFTER the checkpoint had exported the state and the guard was released, while the native
+ * drain sent from that export - both at the same generation, refused by the peer as
+ * `SecretReuseError`. Ordered inside the leave, it is in the export.
+ *
+ * @returns the unregistration.
+ */
+export function registerLeavingFlush(name: string, work: () => Promise<void>): () => void {
+  leavingFlushes.set(name, work);
+  return () => {
+    if (leavingFlushes.get(name) === work) leavingFlushes.delete(name);
+  };
+}
+
+/**
+ * Runs every registered leaving delivery and resolves when all have settled. ISOLATED PER DELIVERY:
+ * one that throws is said with its name and the others still run.
+ */
+export async function runLeavingFlushes(): Promise<void> {
+  await Promise.all(
+    [...leavingFlushes].map(async ([name, work]) => {
+      try {
+        await work();
+      } catch (e) {
+        console.error(`[LEAVE_FLUSH] ${name} failed: ${String(e)}`);
+      }
+    })
+  );
+}

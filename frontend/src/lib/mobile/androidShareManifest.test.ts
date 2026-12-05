@@ -98,3 +98,109 @@ describe('the shared inbox is the directory take_picked_file allows', () => {
     expect(kotlin).toMatch(/File\(MlsContextLoader\.tauriDataDir\(context\), EPOCH_FILE\)/);
   });
 });
+
+/**
+ * A message shared OUT of Canari and picked back INTO Canari in the system sheet arrives as a
+ * `content://` URI of Canari's OWN FileProvider, which the capture refuses as a confused deputy -
+ * every one, until 2026-12-03, when "Partager" -> a Canari conversation lost every attachment
+ * ("1 élément partagé n'a pas pu être repris", read on the Mi 9T). The capture now takes back
+ * exactly `<package>.fileprovider/share_out/<token>/<name>` (`ShareRules.sharedOutToken`), and only
+ * under the token `share_staged` recorded for the share it is making, consumed on use
+ * (`claimSharedOut`). So the directory the gallery plugin stages into, the FileProvider root
+ * exposing it and the root the rule names must be one name, and the token file the plugin writes
+ * the one the capture reads - under the one authority the manifest declares.
+ */
+describe('a file Canari shared out is the one own URI the capture takes back', () => {
+  const rules = readFileSync(
+    resolve(
+      here,
+      '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/share/ShareRules.kt'
+    ),
+    'utf8'
+  );
+  const capture = readFileSync(
+    resolve(
+      here,
+      '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/IncomingShare.kt'
+    ),
+    'utf8'
+  );
+  const staged = readFileSync(
+    resolve(here, '../../../src-tauri/plugins/tauri-plugin-gallery/src/commands.rs'),
+    'utf8'
+  );
+  const paths = withoutComments(
+    readFileSync(resolve(MANIFEST, '../res/xml/file_paths.xml'), 'utf8')
+  );
+
+  it('names the same root as the staging directory and the FileProvider path', () => {
+    const root = /const val SHARE_OUT_ROOT = "([^"]+)"/.exec(rules)?.[1];
+    expect(root).toBeDefined();
+    expect(/const SHARE_OUT_DIR: &str = "([^"]+)";/.exec(staged)?.[1]).toBe(root);
+    expect(paths).toContain(`<cache-path name="${root}" path="${root}/" />`);
+  });
+
+  it('reads the token from the file share_staged writes, outside every FileProvider path', () => {
+    const read = /const val SHARE_OUT_TOKEN_FILE = "([^"]+)"/.exec(rules)?.[1];
+    expect(read).toBeDefined();
+    expect(/const SHARE_OUT_TOKEN_FILE: &str = "([^"]+)";/.exec(staged)?.[1]).toBe(read);
+    expect(capture).toMatch(/File\(context\.cacheDir, ShareRules\.SHARE_OUT_TOKEN_FILE\)/);
+    // No `cache-path` exposes the cache root, where the token lives.
+    for (const m of paths.matchAll(/<cache-path[^>]*path="([^"]*)"/g)) {
+      expect(m[1], 'a FileProvider path exposes the whole cache').not.toMatch(/^\.?\/?$/);
+    }
+  });
+
+  it('allows it under the one authority the manifest declares, and asks before refusing an own URI', () => {
+    expect(manifest).toMatch(/android:authorities="\$\{applicationId\}\.fileprovider"/);
+    expect(rules).toMatch(/authority != "\$packageName\.fileprovider"/);
+    expect(capture).toMatch(
+      /isOwnAuthority\(uri\.authority, context\.packageName\)\) \{\s*val token = ShareRules\.sharedOutToken\(/
+    );
+    expect(capture).toMatch(/if \(!claimSharedOut\(context, token, index\)\) return null/);
+  });
+
+  /*
+   * A COLD START BY THE SHARE INTENT MUST NOT LOSE THE TOKEN (reviews of #4413). The gallery
+   * plugin's setup runs on tao's `main` thread, spawned from `super.onCreate` and unordered against
+   * the capture, so on Android it must not empty `share_out/`. The activity does, at its FIRST
+   * resume: a task recreated from recents runs `onCreate` with its OLD intent and receives the share
+   * through `onNewIntent`, which Android delivers before `onResume`, so by then every door a share
+   * comes in by has told the gate (`SharedOutGateTest` plays both lifecycles).
+   */
+  it('empties the last share out at the first resume, after both share doors, never from the plugin setup', () => {
+    expect(staged).toMatch(
+      /const SWEEP_SHARE_OUT_AT_LAUNCH: bool = !cfg!\(target_os = "android"\);/
+    );
+    expect(staged).toMatch(/sweep_cache\(&dir, SWEEP_SHARE_OUT_AT_LAUNCH\);/);
+    const activity = readFileSync(
+      resolve(
+        here,
+        '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/MainActivity.kt'
+      ),
+      'utf8'
+    );
+    const body = (name: string): string => {
+      const start = activity.indexOf(`override fun ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      const end = activity.indexOf('\n    override fun ', start + 1);
+      return activity.slice(start, end === -1 ? undefined : end);
+    };
+    // Both doors capture; neither empties `share_out/`.
+    for (const door of ['onCreate', 'onNewIntent']) {
+      expect(body(door), door).toMatch(/IncomingShare\.capture\(this, intent\)/);
+      expect(body(door), door).not.toMatch(/sweepSharedOutOnce|emptySharedOut/);
+    }
+    expect(body('onResume')).toMatch(/IncomingShare\.sweepSharedOutOnce\(this\)/);
+    // The capture tells the gate on the caller's thread, before its copy thread starts.
+    const captureStart = capture.indexOf('fun capture(');
+    expect(captureStart).toBeGreaterThan(-1);
+    const captureFn = capture.slice(captureStart, capture.indexOf('Thread {', captureStart));
+    expect(captureFn).toMatch(/sharedOutGate\.captureBegan\(\)/);
+    // The gate's EMPTY alone reaches the deletion.
+    expect(capture).toMatch(
+      /SharedOutGate\.Decision\.EMPTY -> \{\}\s*\}\s*val kept = ShareRules\.emptySharedOut\(context\.cacheDir\)/
+    );
+    expect(capture.match(/ShareRules\.emptySharedOut\(/g)).toHaveLength(1);
+  });
+});

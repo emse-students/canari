@@ -318,7 +318,7 @@ describe('FormReminderScheduler.checkReminders - the push carries the facts of t
     }
   );
 
-  it('a personal form pushes no picture, never a member face', async () => {
+  it('a personal form pushes the Canari mark (the platform asks), never a member face', async () => {
     const { notifyContent } = await run({
       openings: [
         {
@@ -332,7 +332,7 @@ describe('FormReminderScheduler.checkReminders - the push carries the facts of t
     });
     const content = notifyContent.mock.calls[0][1] as Record<string, unknown>;
     expect(content.actorName).toBe('');
-    expect(content).not.toHaveProperty('icon');
+    expect(content.icon).toEqual({ kind: 'system' });
   });
 });
 

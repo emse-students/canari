@@ -91,7 +91,7 @@ expect "a timeout with no status is silence, not a finding" 2 1 \
 
 expect "and the nightly pass calls that same timeout a failure" 1 1 \
   'Timeout: audit request failed' REGISTRY_OUTAGE_IS_FAILURE=true
-# THE SAME OUTAGE, WORDED BY A DIFFERENT BUN. The portal runs bun 1.3.8 and Canari runs 1.4.0, and on
+# THE SAME OUTAGE, WORDED BY A DIFFERENT BUN. The portal runs bun 1.3.8 and Canari ran 1.4.0 (1.4.5 since 2026-12-03), and on
 # the evening of 2026-09-03 the same npm 503 produced two different lines. The classifier knew only
 # the first and correctly reported the second as a finding - loudly, which is how it got fixed. Both
 # shapes are asserted here so a repository's bun version stops being able to decide the verdict.

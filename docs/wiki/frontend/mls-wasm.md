@@ -4,7 +4,7 @@
 
 ## Overview
 
-The MLS WASM client is the cryptographic core of Canari. It is a Rust library (OpenMLS) compiled to WebAssembly via `wasm-bindgen` and `wasm-pack`. All MLS group operations — key generation, message encryption/decryption, commit processing, group membership changes — execute inside the WASM sandbox. The server never touches plaintext or private keys.
+The MLS WASM client is the cryptographic core of Canari. It is a Rust library (OpenMLS) compiled to WebAssembly via `wasm-bindgen` and `wasm-pack`. All MLS group operations - key generation, message encryption/decryption, commit processing, group membership changes - execute inside the WASM sandbox. The server never touches plaintext or private keys.
 
 In the Tauri desktop app the same Rust code runs natively (not WASM); the TypeScript side calls it via `invoke()` commands instead of WASM bindings.
 

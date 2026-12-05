@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { resolve } from '$app/paths';
@@ -52,12 +53,15 @@
   } from '$lib/calendar/agendaSelection';
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
   import Card from '$lib/components/ui/Card.svelte';
   import MonthCalendarGridRich from '$lib/components/calendar/MonthCalendarGridRich.svelte';
   import CalendarDayEventsPanel from '$lib/components/calendar/CalendarDayEventsPanel.svelte';
   import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
   import CalendarEventDetailModal from '$lib/components/calendar/CalendarEventDetailModal.svelte';
   import CalendarSubscribeModal from '$lib/components/calendar/CalendarSubscribeModal.svelte';
+  import PublishedMonthDownloads from '$lib/components/calendar/PublishedMonthDownloads.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
@@ -329,10 +333,10 @@
   let pendingCount = $state(0);
 
   // ── Editing from the global agenda ────────────────────────────────────────
-  // Mirrors the server rule on PATCH/DELETE `/associations/:id/events/:eventId`: a global admin
-  // may touch any association's event, a BDE VALIDATE_EVENTS holder the events of the associations
-  // its spaces reach (WP6c step 2), anyone else needs PROPOSE_EVENT in the association that owns
-  // it. Without this the buttons only existed on the owning association's page, so touching an
+  // Mirrors the server rules on `/associations/:id/events/:eventId`: PATCH (rewrite) needs
+  // PROPOSE_EVENT held as a member of the association that owns it; DELETE (regulate) is also open to a
+  // global admin and to a BDE VALIDATE_EVENTS holder of the associations its spaces reach
+  // (WP6c step 2). Without this the buttons only existed on the owning association's page, so touching an
   // event meant first finding who filed it.
 
   /** Associations where the user holds PROPOSE_EVENT (empty for a global admin - they bypass it). */
@@ -345,12 +349,24 @@
     return isGlobalAdmin() || validatedAssocIds.has(associationId);
   }
 
+  /**
+   * The pencil is the organiser's own (decision 8, `moderation-authority.md`): PROPOSE_EVENT held as
+   * a member. A validator and the platform admin regulate - the bin below - and never rewrite.
+   */
   function canEditEvent(ev: AssociationCalendarFeedEvent): boolean {
+    return rewriteRouteOf(ev, proposeAssocIds) !== null;
+  }
+
+  /** The bin: the rewriting member, a validator of its space, the platform admin (recourse). */
+  function canDeleteEvent(ev: AssociationCalendarFeedEvent): boolean {
     return mayValidateFor(ev.associationId) || proposeAssocIds.has(ev.associationId);
   }
 
   const canEditDetailEvent = $derived(
     agenda.detailEvent ? canEditEvent(agenda.detailEvent) : false
+  );
+  const canDeleteDetailEvent = $derived(
+    agenda.detailEvent ? canDeleteEvent(agenda.detailEvent) : false
   );
 
   function handleDetailEdit(ev: AssociationCalendarFeedEvent) {
@@ -374,8 +390,19 @@
     try {
       await deleteAssociationCalendarEvent(target.associationId, id);
       await agenda.reload();
-    } catch {
-      agenda.loadError = m.common_generic_error_label();
+    } catch (e) {
+      // SAID AND LOGGED, never swallowed: a delete needs the server's verdict (permissions and
+      // co-organisers), so it is not queued - the event is still in the agenda and the admin knows.
+      console.error(`[CALENDAR] delete of event ${id.slice(0, 8)} failed:`, e);
+      // THE SENTENCE FOLLOWS THE ANSWER: a refusal (403 ...) is not cured by a connection.
+      const status = refusalStatus(e);
+      showToast(
+        status === null
+          ? m.asso_calendar_delete_failed()
+          : (describeApiRefusal(status, m.asso_calendar_action_delete()) ??
+              m.asso_calendar_delete_failed_server()),
+        'warning'
+      );
     }
   }
 
@@ -540,15 +567,17 @@
   async function openEditEvent(ev: AssociationCalendarFeedEvent) {
     editingEventId = ev.id;
     editingOwnerName = ev.associationName;
-    depositValues = eventFormValuesFrom(ev);
+    // Routed through the association that holds the right (`rewriteRouteOf`): the saving and the poster read it.
+    const via = rewriteRouteOf(ev, proposeAssocIds) ?? ev.associationId;
+    depositValues = { ...eventFormValuesFrom(ev), targetAssociationId: via };
     poster.set(ev.imageUrl ?? null);
     depositModalOpen = true;
     // D39: the co-organisers' states arrive after the form opens; the list stays unsent until they
     // do. Through the owning association - the route `submitEvent` saves through.
     const fields = await loadCoOrganiserFields(
       depositValues,
-      () => listEventCoOrganisers(ev.associationId, ev.id),
-      () => getEventWriteSide(ev.associationId, ev.id)
+      () => listEventCoOrganisers(via, ev.id),
+      () => getEventWriteSide(via, ev.id)
     );
     if (editingEventId === ev.id) depositValues = { ...depositValues, ...fields };
   }
@@ -705,6 +734,9 @@
          edge (Mi 9T, 2026-10-13). `max-w-full min-w-0` keep each action inside its row, and the
          label breaks onto a second line instead. -->
     {#snippet exportActions()}
+      <!-- The month's sheet as its BDE published it: nothing at all until it is published (owner,
+           2026-12-01). On a phone the list keeps `focusDate` on the month scrolled to. -->
+      <PublishedMonthDownloads focusDate={agenda.focusDate} />
       {#if canExportPdf}
         <a
           href={resolve(internalPath(exportHref))}
@@ -849,6 +881,7 @@
       open={agenda.detailModalOpen}
       event={agenda.detailEvent}
       canEdit={canEditDetailEvent}
+      canDelete={canDeleteDetailEvent}
       onClose={() => {
         agenda.detailModalOpen = false;
         agenda.detailEvent = null;

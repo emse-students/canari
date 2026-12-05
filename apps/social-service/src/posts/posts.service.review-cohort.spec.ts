@@ -37,6 +37,7 @@ describe('PostsService feed and search and the review cohort', () => {
       {
         getFollowedAssociationIdsForUser: jest.fn(() => Promise.resolve([])),
         getFollowedUserIdsForUser: jest.fn(() => Promise.resolve([])),
+        userFollowStatuses: jest.fn(() => Promise.resolve({})),
       } as unknown as FollowsService,
       {
         mayActOnAny: jest.fn(() => Promise.resolve(new Set<string>())),

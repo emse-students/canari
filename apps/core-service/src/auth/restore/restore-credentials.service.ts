@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, LessThan, QueryFailedError, Repository } from 'typeorm';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -13,7 +13,7 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { AuthSession } from '../entities/auth-session.entity';
-import { isPreviousTokenInGrace, SWEEP_INTERVAL_MS } from '../auth-sessions.service';
+import { isPreviousTokenAnswerable, SWEEP_INTERVAL_MS } from '../auth-sessions.service';
 import { EndedSession, SessionPushEndService } from '../session-push-end.service';
 import { RestoreChallengeSpent, RestoreCredential } from './restore-credential.entity';
 import {
@@ -86,20 +86,6 @@ const LOGGED_ORIGIN_MAX = 100;
 export function loggableOrigin(origin: string): string {
   const quoted = JSON.stringify(origin);
   return quoted.length > LOGGED_ORIGIN_MAX ? `${quoted.slice(0, LOGGED_ORIGIN_MAX)}...` : quoted;
-}
-
-/**
- * A digest of the origins an estate accepts - ORDER-FREE, so the same set always reads the same.
- * Builds before `1.8.0` keep it beside a `RESTORE_ORIGIN_NOT_ALLOWED` they were given (the refusal
- * was a verdict on the PAIR: their signer, these origins); `1.8.0` compares the origins themselves.
- * Kept for those builds only (docs/wiki/legacy-compatibility.md).
- * Not a secret: the same fingerprints are published in `/.well-known/assetlinks.json`.
- */
-export function originsDigest(origins: readonly string[]): string {
-  return createHash('sha256')
-    .update([...new Set(origins)].sort().join(' '))
-    .digest('hex')
-    .slice(0, 16);
 }
 
 /** Outcome of {@link RestoreCredentialsService.verifyAssertion}: a verdict, and NOTHING written. */
@@ -218,11 +204,6 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
     return [...this.requireConfig().origins];
   }
 
-  /** The {@link originsDigest} of the origins this estate accepts now. */
-  allowedOriginsDigest(): string {
-    return originsDigest(this.requireConfig().origins);
-  }
-
   private requireConfig(): { rpId: string; origins: string[] } {
     if (!this.config.available) throw new Error(`restore unavailable: ${this.config.reason}`);
     return this.config;
@@ -233,7 +214,7 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
    * (exists, belongs to the caller, not past `expiresAt`), because a key is worth no more than it.
    *
    * With `tokenId`, also that it is the session's CURRENT refresh id - or the one its last rotation
-   * replaced, inside the SAME grace window a refresh grants ({@link isPreviousTokenInGrace}). A
+   * replaced, for as long as a refresh still answers it ({@link isPreviousTokenAnswerable}). A
    * registration demands it: a refresh credential the rotation has moved past is one somebody else
    * may hold, and accepting it would let a thief plant a key without ever rotating - so the fork
    * detection never fires. The grace token is accepted because a start runs its refresh and this
@@ -248,13 +229,23 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
   ): Promise<boolean> {
     const row = await this.sessions.findOne({
       where: { id: sessionId, userId },
-      select: { id: true, expiresAt: true, tokenId: true, previousTokenId: true, rotatedAt: true },
+      select: {
+        id: true,
+        expiresAt: true,
+        tokenId: true,
+        previousTokenId: true,
+        tokenReceivedAt: true,
+        rotatedAt: true,
+      },
     });
     if (!row || row.expiresAt.getTime() <= now.getTime()) return false;
     if (
       tokenId !== undefined &&
       row.tokenId !== tokenId &&
-      !isPreviousTokenInGrace(row, tokenId, now)
+      // The RECEIPT rule, whatever the registering client runs: a refresh that declares the receipt
+      // already hands this token's holder the current one until it is used, and anyone may declare
+      // it, so accepting the registration as long grants nothing a refresh does not.
+      !isPreviousTokenAnswerable(row, tokenId, 'receipt', now)
     ) {
       this.logger.warn(
         `[RESTORE] sid=${sessionId} presented a refresh credential that is not its current one`
@@ -521,7 +512,7 @@ export class RestoreCredentialsService implements OnModuleInit, OnModuleDestroy 
       // ending names exactly the row THIS delete removed: a concurrent revocation that won the
       // delete has recorded the ending itself.
       const [ended] = (await manager.query(
-        `DELETE FROM auth_sessions WHERE id = $1 RETURNING id, "userId", "deviceId"`,
+        `DELETE FROM auth_sessions WHERE id = $1 RETURNING id, "userId", "deviceId", visitor`,
         [sessionId]
       )) as [EndedSession[], number];
       const queued = await this.pushEnd.enqueue(manager, ended, 'restored');

@@ -1,6 +1,12 @@
 ## Reading owed - P2 - "Synchronisation en attente" is no longer raised with the app open, on the Mi 9T
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -27,3 +33,5 @@ WorkManager's `runAttemptCount`. No test runs WorkManager, the shade or the JNI 
 **Read on the Mi 9T, 1.8.2-alpha.7 (2026-11-26):** across background and foreground cycles no false "Synchronisation en attente" appeared. Still owed: the sweep path with a frame the MLS layer refuses (item 1's undecryptable DM), which the bench did not produce.
 
 **Read on the Mi 9T, `1.8.2-alpha.8` (2026-11-26, [sitting](../device-verification.md#the-readings-of-2026-11-26-182-alpha8-mi-9t-the-v22-store-upgraded-a-picked-file-sent-the-person-filter-tous-in-a-salon)):** across an upgrade, two cold starts and seven trips to the system pickers no "Synchronisation en attente" appeared (none of the app's notifications in `dumpsys notification`). The refused-frame sweep path is still not produced.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): items 2 and 3 PASS, item 1 PASS without its refused frame.** Sent from a dev peer seat: with the app sent to the background by Home, one message posted its banner (`[PUSH_SHOW] outcome=posted`) and no "Synchronisation en attente"; tapping it opened the app, two more messages arrived over about a minute and the app stayed open for two minutes with the log reading only `CanariWorker: resetFailureFlag: flag and failure streak reset`, no `giving up` line, and no notification of the sync kind in `dumpsys notification`. The refused-frame sweep path (the DM one commit behind) is still not produced: entry stays for that one clause.

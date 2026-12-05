@@ -85,4 +85,19 @@ export class LiveChatReportedLine {
 
   @Column({ type: 'varchar', length: 64 })
   reporterSignature: string;
+
+  /**
+   * The association the live spoke for, or NULL for a member's own live (migration 194): copied from
+   * the live at report time, so the line names its regulator after the live's purge.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  liveAssociationId: string | null;
+
+  /**
+   * The live's broadcaster - a 64-char hex user id, copied with the association (migration 194);
+   * NULL only on a line kept before 194 whose live was already purged. Anonymised by that account's
+   * erasure.
+   */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  liveBroadcasterId: string | null;
 }

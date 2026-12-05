@@ -14,6 +14,7 @@ vi.mock('$lib/stores/confirm.svelte', () => ({
 }));
 
 const { guardUnsavedChanges } = await import('./unsavedChanges');
+const { resetUnloadPromptsForTests, suppressUnloadPrompts } = await import('./unloadPrompt');
 
 function navigate(type: string, path: string | null) {
   const nav = {
@@ -30,6 +31,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 describe('guardUnsavedChanges', () => {
   beforeEach(() => {
     hooks.length = 0;
+    resetUnloadPromptsForTests();
     goto.mockClear();
     confirm.mockClear();
     confirm.mockResolvedValue(true);
@@ -51,6 +53,15 @@ describe('guardUnsavedChanges', () => {
     );
     expect(navigate('leave', null).cancel).toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('raises no prompt while a passing computer is signing out (the one gate, `unloadPrompt.ts`)', () => {
+    guardUnsavedChanges(
+      () => true,
+      () => 'unsaved'
+    );
+    suppressUnloadPrompts('a passing hop');
+    expect(navigate('leave', null).cancel).not.toHaveBeenCalled();
   });
 
   it('holds an in-app navigation, asks, and replays it once confirmed', async () => {

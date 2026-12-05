@@ -307,12 +307,13 @@ pub(crate) enum AtSignOut {
 /// it after a dot (`mls` covers `mls.bin` and `mls.bin.tmp`, `nse_outcomes` its `.ndjson`,
 /// `.1.ndjson` and `.lock`). Mirrored by the share extension (`ShareCapture.rootStems`); a source
 /// test holds the two equal, every column included.
-pub(crate) const OURS_STEMS: [(&str, Holding, AtSignOut); 17] = [
+pub(crate) const OURS_STEMS: [(&str, Holding, AtSignOut); 18] = [
     ("mls", Holding::Mirror, AtSignOut::Kept),
     ("push_context", Holding::Mirror, AtSignOut::Kept),
     ("push_secret", Holding::Mirror, AtSignOut::Removed),
     ("display_names", Holding::Mirror, AtSignOut::Kept),
     ("conversation_nicknames", Holding::Mirror, AtSignOut::Kept),
+    ("group_names", Holding::Mirror, AtSignOut::Kept),
     ("seen_posts", Holding::Mirror, AtSignOut::Kept),
     ("share_epoch", Holding::Mirror, AtSignOut::Kept),
     ("app_in_foreground", Holding::Mirror, AtSignOut::Kept),

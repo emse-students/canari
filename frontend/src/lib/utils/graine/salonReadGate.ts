@@ -5,6 +5,7 @@ import {
 } from '$lib/mls-client/IMlsService';
 import { getTabLeadership, onLeaderTabChanged } from '$lib/mls-client/tabLeader';
 import { isGraineReady, rawChannelId, requireGraineRuntime, scopeForChannel } from './runtime';
+import { GraineSessionUnavailableError } from './channelSeal';
 
 /**
  * Why a salon page is decoded WHOLE without waiting for its key group: each one is a state in which
@@ -46,7 +47,8 @@ export type SalonReadGate =
 export interface SalonKeysDraining {
   kind: 'draining';
   groupId: string;
-  drained: () => Promise<SalonReadGate>;
+  /** @param who What waits, for the log lines (what {@link salonKeysNow} was told, by default). */
+  drained: (who?: string) => Promise<SalonReadGate>;
 }
 
 /**
@@ -74,10 +76,16 @@ export interface SalonKeysDraining {
  *
  * @param channelId Raw uuid or `channel_`-prefixed. Read after `whenSalonEntryDecided`, so a salon
  *   being entered has its scope registered by then.
+ * @param who What reads, for the log lines (`page of <salon>` by default). `null` reads SILENTLY:
+ *   the live path asks before every open, when nothing is known missing yet, so a line there would
+ *   be one per message - it asks again, aloud, only once a seed is found missing.
  */
-export function salonKeysNow(channelId: string): SalonReadGate | SalonKeysDraining {
+export function salonKeysNow(
+  channelId: string,
+  who?: string | null
+): SalonReadGate | SalonKeysDraining {
   const channel = rawChannelId(channelId);
-  const tag = channel.slice(0, 8);
+  const tag = who === undefined ? `page of ${channel.slice(0, 8)}` : who;
   if (!isGraineReady()) return unwaited(tag, 'no-runtime');
   if (getTabLeadership() === 'follower') return unwaited(tag, 'follower');
   const scope = scopeForChannel(channel);
@@ -85,8 +93,16 @@ export function salonKeysNow(channelId: string): SalonReadGate | SalonKeysDraini
   const { mlsService } = requireGraineRuntime('cannot order a salon read after its key group');
   const groupId = mlsService.distributionGroupFor(scope);
   if (!groupId) return unwaited(tag, 'key-group-unregistered');
-  if (mlsService.isGroupDrained(groupId)) return { kind: 'drained', groupId, waited: false };
-  return { kind: 'draining', groupId, drained: () => waitForDrain(mlsService, tag, groupId) };
+  // READ SILENTLY (`groupDrainedNow`, not `isGroupDrained`): this is asked for every live salon
+  // message too, and a `not known drained` line per message is noise - a wait that does happen says
+  // so itself, with its outcome.
+  if (mlsService.groupDrainedNow(groupId)) return { kind: 'drained', groupId, waited: false };
+  return {
+    kind: 'draining',
+    groupId,
+    drained: (whoWaits = tag ?? `page of ${channel.slice(0, 8)}`) =>
+      waitForDrain(mlsService, whoWaits, groupId),
+  };
 }
 
 /**
@@ -104,7 +120,7 @@ async function waitForDrain(
 ): Promise<SalonReadGate> {
   if (getTabLeadership() === 'follower') return unwaited(tag, 'follower');
   console.debug(
-    `[CHANNEL] page of ${tag} holds its rows with no seed until key group ${groupId.slice(0, 8)}... drains`
+    `[CHANNEL] ${tag} waits, for what has no seed yet, until key group ${groupId.slice(0, 8)}... drains`
   );
   let stopWatching: () => void = () => {};
   const demoted = new Promise<'demoted'>((resolve) => {
@@ -128,14 +144,60 @@ async function waitForDrain(
   }
 }
 
-/** Says why the page of `tag` is decoded without the drain, and answers it. */
-function unwaited(tag: string, reason: SalonReadUnwaited): SalonReadGate {
+/** Says why `tag` (a page, a live message; `null`: silently) is read without the drain, and answers it. */
+function unwaited(tag: string | null, reason: SalonReadUnwaited): SalonReadGate {
+  if (tag === null) return { kind: 'unwaited', reason };
   // `follower` and `no-runtime` are routine (a second tab, a test or a signed-out shell); the others
   // mean a row missing its seed now may be unreadable for a reason the drain could not settle.
   if (reason === 'follower' || reason === 'no-runtime') {
-    console.debug(`[CHANNEL] page of ${tag} decoded without its key-group drain - ${reason}`);
+    console.debug(`[CHANNEL] ${tag} decoded without its key-group drain - ${reason}`);
   } else {
-    console.info(`[CHANNEL] page of ${tag} decoded without its key-group drain - ${reason}`);
+    console.info(`[CHANNEL] ${tag} decoded without its key-group drain - ${reason}`);
   }
   return { kind: 'unwaited', reason };
+}
+
+/**
+ * Opens ONE live salon frame, and calls a missing seed missing only once its key group has drained.
+ *
+ * THE LIVE TWIN OF THE PAGE RULE ABOVE (owner's web log 1.8.3, 2026-11-28). A salon message pushed
+ * on the socket was opened the moment it arrived, while the key group's queue was still applying the
+ * frame that carried its seed: it read `no seed for session ... (repairable)`, was declared unread-
+ * able, its badge decided, and it was drawn only by the re-read the seed's landing announced half a
+ * second later. The two paths overlapped because the live verdict was taken with no regard for the
+ * queue, though the queue's state was known (`salonKeysNow`). The verdict now follows the drain:
+ * a frame whose seed is held opens at once, and a frame whose seed is missing while the key group
+ * drains is opened again after the same drain proof the page waits on - an event, never a clock.
+ *
+ * The key group's state is read BEFORE the open and again after it fails, and either answering
+ * `draining` waits: a seed frame that began applying during the open's own await is still the queue
+ * holding the seed. A frame whose seed is missing with the key group drained throws at once, as
+ * before - its seed is one this device was never sent, and the caller's report is true.
+ *
+ * Never call it from a frame of the key group itself (see {@link salonKeysNow}): the live socket
+ * dispatcher is not one, it runs beside the MLS queue (`void handleChannelEvent`).
+ *
+ * @param open Opens the frame; throws {@link GraineSessionUnavailableError} for a seed not held.
+ * @returns What `open` answers, on the first try or after the drain. Throws what the LAST try threw.
+ */
+export async function openSalonFrameAfterItsKeys<T>(
+  channelId: string,
+  messageId: string,
+  open: () => Promise<T>
+): Promise<T> {
+  const who = `live message ${messageId.slice(0, 8)} of ${rawChannelId(channelId).slice(0, 8)}`;
+  const before = salonKeysNow(channelId, null);
+  try {
+    return await open();
+  } catch (e) {
+    if (!(e instanceof GraineSessionUnavailableError)) throw e;
+    const now = salonKeysNow(channelId, who);
+    const keys = now.kind === 'draining' ? now : before.kind === 'draining' ? before : null;
+    if (!keys) throw e;
+    const gate = await keys.drained(who);
+    console.debug(
+      `[CHANNEL] ${who} opened again after its key group - ${gate.kind === 'drained' ? 'drained' : gate.reason}`
+    );
+    return open();
+  }
 }

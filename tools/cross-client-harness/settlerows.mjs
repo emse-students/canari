@@ -23,6 +23,10 @@ import { atLevels, stripStamp } from './watch.mjs';
  * the row's group. `setup` are seats W1 Adds first, unfaulted. `side` mints a SECOND group holding W2,
  * for the rows whose question is about another conversation. `cut` means the row takes W1 off the
  * network (`net.mjs` `armCut` at the start, `cutHard` in the row).
+ *
+ * EVERY ROW'S GROUP STARTS WITH THE TWO STANDING BYSTANDERS (`mlsrow.mjs` `BYSTANDER_ACCOUNTS`), because
+ * the creation panel wants two people chosen. No judge here counts seats: each reads the roster by user
+ * and the epoch relative to `fromEpoch`, so the two extra seats change nothing a verdict asserts.
  */
 export const SETTLE_ROWS = {
   'DUP-1': {

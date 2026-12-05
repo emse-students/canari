@@ -85,7 +85,8 @@ describe('the tutorial path page', () => {
       h.textContent?.replace(/\s+/g, ' ').trim()
     );
     expect(headings).toHaveLength(6);
-    expect(headings[0]).toBe('Motifs de base 0 / 10');
+    // A banner names the family and nothing else: the progress lives in the bottom sheet only.
+    expect(headings[0]).toBe('Motifs de base');
   });
 
   it('keeps EVERYTHING OPEN: every tile is a link to its lesson, done or not, advised order or not', () => {
@@ -179,5 +180,149 @@ describe('the tutorial path page', () => {
     nav.url = new URL('http://localhost/games/tutorial?tab=patterns');
     open();
     expect(tab('Motifs').getAttribute('aria-selected')).toBe('true');
+  });
+});
+
+describe('the path follows the design (owner, 2026-11-28)', () => {
+  it('has the short header, and the path runs upward without moving the DOM order', () => {
+    store([]);
+    open();
+    expect(document.querySelector('h1')?.textContent?.trim()).toBe('Apprendre');
+    expect(document.querySelector('[data-testid="path-stack"]')?.className).toContain(
+      'flex-col-reverse'
+    );
+    expect(document.querySelector('[data-testid="path-family"] ol')?.className).toContain(
+      'flex-col-reverse'
+    );
+    // The first lesson is still the first tile in the DOM and in the tab order.
+    expect(tiles()[0].dataset.lesson).toBe(LESSONS[0].id);
+  });
+
+  it('draws the scenery as decoration only', () => {
+    open();
+    const scenery = document.querySelectorAll('[data-testid="path-stack"] svg[data-scenery]');
+    // Spread along the path: one per family, not two fixed ones.
+    expect(scenery).toHaveLength(document.querySelectorAll('[data-testid="path-family"]').length);
+    for (const svg of scenery) expect(svg.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('puts a catalogue button beside a GREEN "Continuer", and the catalogue opens the Motifs tab', () => {
+    store([]);
+    open();
+    expect(continueButton().className).toContain('bg-green-solid');
+    const catalogue = document.querySelector<HTMLButtonElement>(
+      '[data-testid="tutorial-catalogue"]'
+    )!;
+    expect(catalogue.getAttribute('aria-label')).toBe('Catalogue des motifs');
+    catalogue.click();
+    flushSync();
+    expect(tab('Motifs').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('marks a complete "Les bases" tab with a check, and only then', () => {
+    store([]);
+    open();
+    expect(tab('Les bases').querySelector('svg')).toBeNull();
+    document.body.innerHTML = '';
+    store(LESSONS.map((l) => l.id));
+    open();
+    expect(tab('Les bases').querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('the path is a picture, not a text list (owner, 2026-11-28)', () => {
+  it('writes no label beside a tile: a tile is named by its accessible name, the current one by the sheet', () => {
+    store([]);
+    open();
+    tab('Motifs').click();
+    flushSync();
+    for (const li of document.querySelectorAll('[data-testid="path-family"] ol > li')) {
+      // The tile and, for the current one, Le Pic: no text node of its own.
+      expect(li.querySelector(':scope > span:not([class*="pointer-events-none"])')).toBeNull();
+    }
+    expect(tile(PATTERNS[0].id).getAttribute('aria-label')).toContain(PATTERNS[0].title());
+  });
+
+  it('keeps the progress in the bottom sheet only, rested on the tab bar by sticky bottom-0', () => {
+    store([]);
+    open();
+    const sheet = document.querySelector('[data-testid="tutorial-continue"]')!;
+    expect(sheet.textContent).toContain('0 / 5');
+    for (const h of document.querySelectorAll('[data-testid="path-family"] h2'))
+      expect(h.textContent).not.toMatch(/\d+ \/ \d+/);
+    // The wrapper's padding edge is the tab bar's top: no second reserve, no fixed.
+    expect(sheet.className).toContain('sticky');
+    expect(sheet.className).toContain('bottom-0');
+    expect(sheet.className).not.toContain('bottom-(--bottom-nav-reserve)');
+  });
+});
+
+describe('where the path scrolls (review of #4222)', () => {
+  let scrolled: Array<{ id: string | undefined; options: ScrollIntoViewOptions }>;
+  let reduced = false;
+  beforeEach(() => {
+    scrolled = [];
+    reduced = false;
+    Element.prototype.scrollIntoView = function (this: Element, options?: ScrollIntoViewOptions) {
+      scrolled.push({ id: (this as HTMLElement).dataset.lesson, options: options ?? {} });
+    };
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: reduced && q.includes('reduce') }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens on the current tile', () => {
+    store([LESSONS[0].id]);
+    open();
+    expect(scrolled.at(-1)?.id).toBe(LESSONS[1].id);
+    expect(scrolled.at(-1)?.options.block).toBe('center');
+  });
+
+  it('falls back to the bottom of the stack, the first lesson, when the open tab is complete', async () => {
+    store([...LESSONS, ...PATTERNS].map((l) => l.id));
+    open();
+    expect(scrolled.at(-1)?.id).toBe(PATTERNS[0].id);
+    tab('Les bases').click();
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    // Re-run on a tab change, on the tab that is now open.
+    expect(scrolled.at(-1)?.id).toBe(LESSONS[0].id);
+  });
+
+  it('re-runs on a tab change, once the new stack is drawn', async () => {
+    store([]);
+    open();
+    tab('Motifs').click();
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scrolled.at(-1)?.id).toBe(PATTERNS[0].id);
+  });
+
+  it('the catalogue button opens Motifs and scrolls to its target, smoothly unless motion is reduced', async () => {
+    store([]);
+    open();
+    document.querySelector<HTMLButtonElement>('[data-testid="tutorial-catalogue"]')!.click();
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scrolled.at(-1)?.id).toBe(PATTERNS[0].id);
+    expect(scrolled.at(-1)?.options.behavior).toBe('smooth');
+    reduced = true;
+    document.querySelector<HTMLButtonElement>('[data-testid="tutorial-catalogue"]')!.click();
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scrolled.at(-1)?.options.behavior).toBe('auto');
+  });
+
+  it('logs where it went and why', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    store([]);
+    open();
+    expect(debug).toHaveBeenCalledWith(
+      '[minesweeper] path scroll target',
+      expect.objectContaining({ reason: 'mount', found: true, kind: 'current' })
+    );
   });
 });

@@ -46,6 +46,10 @@ describe('PostsService post management rights', () => {
       // WP-PIN: the governed spaces where the post is visible - one, for a platform admin and for a
       // BDE moderator here (`moderators` doubles as the governors of the post's space).
       manager: {
+        // The delete's transaction (its moderator journals itself in it), on the same repository.
+        transaction: jest.fn((fn: (m: unknown) => unknown) =>
+          fn({ query: postRepo.manager.query, withRepository: () => postRepo })
+        ),
         query: jest.fn((sql: string, params: unknown[] = []) => {
           if (sql === PIN_SPACES_FOR_VIEWER_SQL) {
             const governs = params[2] === true || moderators.includes(params[1] as string);

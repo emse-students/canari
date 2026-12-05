@@ -26,6 +26,7 @@
 
 import { isSessionQuestionOpen, TransientAnswerError } from '$lib/utils/transportFailure';
 import { isSignedOutPath } from '$lib/utils/internalPath';
+import type { SessionRecovery } from '$lib/stores/auth';
 
 /** `settled`: the question is answered (or was never asked). */
 export type BootSessionPhase = 'settled' | 'resolving' | 'unreachable';
@@ -50,8 +51,11 @@ function unreachableCauseOf(error: unknown): BootUnreachableCause {
 
 /** What the boot needs from the outside - injected so the decision is testable without the stores. */
 export interface BootSessionDeps {
-  /** The silent refresh (it restores the user id from the token on success). */
-  refresh: () => Promise<unknown>;
+  /**
+   * The silent refresh (it restores the user id from the token on success), or nothing when its
+   * answer is already known - which it says, so the boot's log names what happened.
+   */
+  refresh: () => Promise<SessionRecovery>;
   /** The locally known user id, or null. */
   currentUserId: () => string | null;
   /** Sends the user to the login screen, carrying the page they were going to. */
@@ -115,10 +119,15 @@ async function run(): Promise<void> {
     let userId = deps().currentUserId();
     if (!userId) {
       blog(
-        'no stored user - asking the server for the session; the screen shows the boot state meanwhile'
+        'no stored user - the session question is open; the screen shows the boot state meanwhile'
       );
       try {
-        await deps().refresh();
+        const recovery = await deps().refresh();
+        blog(
+          recovery === 'sent'
+            ? 'the refresh restored a session'
+            : `no refresh sent (${recovery}) - its answer is known: no session`
+        );
       } catch (e) {
         // A sign-in may have completed while the request was in flight: it answers the question.
         if (!deps().currentUserId() && isSessionQuestionOpen(e)) {

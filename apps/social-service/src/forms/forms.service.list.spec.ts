@@ -20,6 +20,8 @@ describe('FormsService.list', () => {
     names?: [string, string][];
     /** The associations outside `managed` where `mayActOnAny` still grants MANAGE_FORMS. */
     mayStill?: string[];
+    /** The associations where the member-only `mayAct` (the rewrite gate) holds MANAGE_FORMS. */
+    rewritable?: string[];
   }) {
     const queries: Record<string, unknown>[][] = [];
     const formRepo: any = {
@@ -42,7 +44,13 @@ describe('FormsService.list', () => {
     const associationsService: any = {
       associationsWhereUserHasFlag: jest.fn(() => Promise.resolve(opts.managed ?? [])),
       namesByIds: jest.fn(() => Promise.resolve(new Map(opts.names ?? []))),
-      mayActOnAny: jest.fn(() => Promise.resolve(new Set(opts.mayStill ?? []))),
+      // The super-admin question (`mayStill`) and the gate's own, member-only one (`rewritable`).
+      mayActOnAny: jest.fn(
+        (_u: unknown, _ids: unknown, _f: unknown, o?: { withoutGoverningBde?: boolean }) =>
+          Promise.resolve(
+            new Set(o?.withoutGoverningBde ? (opts.rewritable ?? []) : (opts.mayStill ?? []))
+          )
+      ),
     };
     const service = new FormsService(
       formRepo,
@@ -166,5 +174,36 @@ describe('FormsService.list', () => {
   it('runs no association query when the caller manages no association', async () => {
     const { service } = makeService({ owned: [form('f01')], managed: [] });
     await expect(service.list('user1')).resolves.toHaveLength(1);
+  });
+
+  // Decision 8 (owner, 2026-11-15): the pencil is the organiser's own, served per row apart from the bin.
+  it('serves canRewrite: a MEMBER with MANAGE_FORMS and a personal owner, never the super-admin tier', async () => {
+    const { service } = makeService({
+      owned: [form('personal'), form('super', { associationId: 'governed' })],
+      viaAssociation: [form('member', { associationId: 'asso1', ownerId: 'someone' })],
+      managed: [{ id: 'asso1', name: 'A1' }],
+      mayStill: ['governed'],
+      rewritable: ['asso1'],
+    });
+    const rows = await service.list('user1');
+    expect(Object.fromEntries(rows.map((f) => [f.id, f.canRewrite]))).toEqual({
+      personal: true,
+      super: false,
+      member: true,
+    });
+  });
+
+  it('serves canRewrite false where the gate refuses a member (the kind excludes the flag): the pencil never lies', async () => {
+    const { service } = makeService({
+      viaAssociation: [form('member', { associationId: 'asso1', ownerId: 'someone' })],
+      managed: [{ id: 'asso1', name: 'A1' }],
+      rewritable: [],
+    });
+    expect((await service.list('user1')).map((f) => f.canRewrite)).toEqual([false]);
+  });
+
+  it('serves canRewrite false on the platform admin unscoped list', async () => {
+    const { service } = makeService({ owned: [form('f01')] });
+    expect((await service.list()).every((f) => f.canRewrite === false)).toBe(true);
   });
 });

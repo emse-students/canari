@@ -19,6 +19,7 @@ vi.mock('$lib/utils/chat/history', () => ({
   noteFrameConsumed: vi.fn(),
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { closeMlsDb } from '$lib/utils/hex';
@@ -56,6 +57,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     userId: U,
     currentDeviceKeyB64: 'k',
     writeCheckpoint: vi.fn().mockResolvedValue(undefined),
+    // The re-seal a device-key change runs (`changeDeviceKey`).
+    changeDeviceKeyImpl: vi.fn().mockResolvedValue(undefined),
     // The real exclusion of the ratchets whose repair is still owed (none here).
     owedSendBurns: new Map(),
     unprovenSendRatchets: new Set(),
@@ -64,6 +67,8 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     // No bulk-ingest observer holds rows here (`BaseMlsService.rowsBeforeRatchet.test.ts` owns the hold).
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     ...overrides,
@@ -244,5 +249,89 @@ describe('BaseMlsService.persistCheckpoint', () => {
     await expect(persist(demoted)).rejects.toMatchObject({ name: 'MlsStateWriteRefusedError' });
     expect(demoted.writeCheckpoint).not.toHaveBeenCalled();
     expect(stagePendingHistoryMarks).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * THE RE-SEAL IS A CHECKPOINT UNDER THE NEW KEY (review of #4375): the same body, so the same
+ * ledgers in the same write - and an exclusive turn, so no checkpoint that read the OLD key lands
+ * after it and leaves the state sealed under a key the vault no longer holds.
+ */
+describe('BaseMlsService.changeDeviceKey', () => {
+  const changeKey = (ctx: unknown, key: string): Promise<void> =>
+    (
+      BaseMlsService.prototype as unknown as { changeDeviceKey(k: string): Promise<void> }
+    ).changeDeviceKey.call(ctx, key);
+
+  beforeEach(async () => {
+    await closeMlsDb();
+    globalThis.indexedDB = new IDBFactory();
+    resetStateLedgersForTests();
+    hydrateStateLedgers(U, {});
+    tab.leads = true;
+    vi.clearAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    stagePendingHistoryMarks.mockImplementation((userId: string) => {
+      stageStateLedger(userId, SEEN, JSON.stringify(['fp-read']));
+      return 1;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('hands the staged ledgers to the re-seal, and restages them when it fails', async () => {
+    const ctx = makeCtx({ changeDeviceKeyImpl: vi.fn().mockRejectedValue(new Error('refused')) });
+    await expect(changeKey(ctx, 'new-key')).rejects.toThrow('refused');
+    expect(ctx.changeDeviceKeyImpl.mock.calls[0][0]).toBe('new-key');
+    expect(ctx.changeDeviceKeyImpl.mock.calls[0][2]).toEqual({
+      [SEEN]: JSON.stringify(['fp-read']),
+    });
+    // The re-seal did not land: what it carried waits for the next write, the key did not move.
+    expect(takeStagedStateLedgers(U)).toEqual({ [SEEN]: JSON.stringify(['fp-read']) });
+    expect(ctx.currentDeviceKeyB64).toBe('k');
+  });
+
+  it('a checkpoint in flight settles BEFORE the re-seal, and one asked during it writes under the NEW key after it', async () => {
+    const order: string[] = [];
+    let landFirst!: () => void;
+    let landReseal!: () => void;
+    const ctx = makeCtx({
+      writeCheckpoint: vi.fn(async (key: string) => {
+        order.push(`checkpoint export under ${key}`);
+        if (key === 'k') await new Promise<void>((r) => (landFirst = r));
+        order.push(`checkpoint landed under ${key}`);
+      }),
+      changeDeviceKeyImpl: vi.fn(async (key: string) => {
+        order.push(`re-seal under ${key}`);
+        await new Promise<void>((r) => (landReseal = r));
+        order.push('re-seal landed');
+      }),
+    });
+
+    // P: a checkpoint holding the old key, its write in flight.
+    const first = persist(ctx);
+    await vi.waitFor(() => expect(order).toEqual(['checkpoint export under k']));
+    // C: the re-seal waits for P.
+    const reseal = changeKey(ctx, 'new-key');
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(ctx.changeDeviceKeyImpl).not.toHaveBeenCalled();
+    landFirst();
+    await first;
+    await vi.waitFor(() => expect(ctx.changeDeviceKeyImpl).toHaveBeenCalledTimes(1));
+    // P2: asked while C writes - it waits, then reads the key C left.
+    const second = persist(ctx);
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(ctx.writeCheckpoint).toHaveBeenCalledTimes(1);
+    landReseal();
+    await reseal;
+    await second;
+
+    expect(order).toEqual([
+      'checkpoint export under k',
+      'checkpoint landed under k',
+      're-seal under new-key',
+      're-seal landed',
+      'checkpoint export under new-key',
+      'checkpoint landed under new-key',
+    ]);
   });
 });

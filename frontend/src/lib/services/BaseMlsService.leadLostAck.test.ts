@@ -21,6 +21,7 @@ vi.mock('$lib/mls-client/tabLeader', () => ({
 }));
 
 import { BaseMlsService } from '$lib/services/BaseMlsService';
+import { setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
 import {
   registerMlsStatePersister,
@@ -227,6 +228,9 @@ describe('a drain ack and the checkpoint that covers it', () => {
   it('ROWS BEFORE RATCHET: withheld acks are said ONCE per episode, counted, and the episode end says the count', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    // The episode reaches the server too (`[ROW_HEALTH]`): its opening and its count at the close.
+    const reported = vi.fn().mockResolvedValue(null);
+    setRowHealthReporter(reported);
     inner(svc).inboundApplied = 3;
     const left = { now: ['a', 'b', 'c'] };
     svc.addBulkIngestObserver(rowObserver(left));
@@ -252,6 +256,10 @@ describe('a drain ack and the checkpoint that covers it', () => {
     expect(released).toHaveLength(1);
     expect(String(released[0][0])).toContain('3 ack(s) had been withheld');
     expect(ackMessages).toHaveBeenCalledExactlyOnceWith(['a']);
+    expect(reported.mock.calls.map((c) => c[0])).toEqual([
+      { kind: 'acks-withheld', phase: 'opened', count: 1 },
+      { kind: 'acks-withheld', phase: 'closed', count: 3 },
+    ]);
 
     // A new episode is said again.
     left.now = ['b'];

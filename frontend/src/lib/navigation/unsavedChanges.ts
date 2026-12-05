@@ -9,6 +9,7 @@
  */
 import { beforeNavigate } from '$app/navigation';
 import { gotoAppPath } from './gotoAppPath';
+import { unloadPromptAllowed } from './unloadPrompt';
 import { showConfirm } from '$lib/stores/confirm.svelte';
 import { appPathFromPathname } from '$lib/utils/internalPath';
 import { Log } from '$lib/utils/Log';
@@ -23,6 +24,8 @@ export function guardUnsavedChanges(
     // A shallow navigation stays on the page (a tab, a query), so it leaves nothing unsaved behind.
     if (nav.shallow && nav.type === 'goto') return;
     if (nav.type === 'leave') {
+      // The browser's own prompt, through the one gate that may withhold it (`unloadPrompt.ts`).
+      if (!unloadPromptAllowed()) return;
       Log.d('NAV', 'unsaved changes: the browser asks before the tab closes');
       nav.cancel();
       return;

@@ -443,5 +443,5 @@ jobs:
           # command, so a cached layer could hold an OLD package while the image scan builds fresh -
           # the gate would measure an image production does not run. Every Dockerfile whose shipped
           # stage upgrades is named here (`image-scan-targets.test.sh`). Each build is seconds.
-          no-cache: ${{ matrix.name == 'adminer' || matrix.name == 'frontend' || matrix.name == 'call-service' || matrix.name == 'chat-gateway' }}
+          no-cache: ${{ matrix.name == 'adminer' || matrix.name == 'frontend' || matrix.name == 'frontend-ssr' || matrix.name == 'call-service' || matrix.name == 'chat-gateway' }}
 

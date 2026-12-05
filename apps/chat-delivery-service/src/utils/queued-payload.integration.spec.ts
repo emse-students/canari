@@ -568,6 +568,10 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
       proto: 'T0xE',
       senderId: SENDER.userId,
       senderDeviceId: SENDER.deviceId,
+      // Older than the send below, as a pre-034 row always is: the shared record's createdAt is a JS
+      // instant cut to the millisecond, the default here is the database's microsecond now(), so two
+      // writes in one millisecond would order the shared record FIRST.
+      createdAt: new Date(Date.now() - 60_000),
     });
     await send(KEY_GROUP);
 

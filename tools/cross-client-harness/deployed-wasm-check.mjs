@@ -45,12 +45,42 @@ const base = (process.argv[2] ?? (await import('./site.mjs')).SITE).replace(/\/+
 // content-hashed and need no such care.
 const LANDING = `${base}/?deployed-wasm-check=${Date.now()}`;
 
+// ONE ATTEMPT, NO RETRY, AND A TIMEOUT THAT NAMES WHAT IT WAITS FOR (2026-11-29). The landing page
+// is read through the PUBLIC path (Cloudflare, the tunnel, the host proxy, the edge relay, the
+// frontend), which no deploy step proves: the deploy's own health checks go straight to the
+// containers. A read that stalls there is a finding about that path, and a clock-driven retry
+// would only hide it, so the check asks once and prints where the answer stopped. 30 s is the
+// longest an uncached SSR render of `/` plus the tunnel round trip is allowed to take before the
+// estate counts as not serving (measured 0.2-0.6 s on 2026-11-29, so 30 s is 50x the norm); a
+// chunk is static and gets 10 s.
+const LANDING_TIMEOUT_MS = 30_000;
+const CHUNK_TIMEOUT_MS = 10_000;
+
+/** What the last failed read of each URL actually returned, so the failure branch can NAME it. */
+const received = new Map();
+
+/** Describes a response in one line: status, content-type and the first bytes (or the HTML title). */
+function describe(res, body) {
+  const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim();
+  const head = body.slice(0, 120).replace(/\s+/g, ' ');
+  const hops = ['server', 'cf-ray', 'cf-cache-status'].map((h) => `${h}=${res.headers.get(h) ?? '-'}`).join(' ');
+  return `${hops}; HTTP ${res.status}, content-type ${res.headers.get('content-type') ?? 'none'}, ${title ? `title "${title}"` : `first bytes "${head}"`}`;
+}
+
 /** Fetches `url` as text, or `null` when it cannot be read - a chunk that 404s is not fatal. */
-async function text(url) {
+async function text(url, timeoutMs = CHUNK_TIMEOUT_MS) {
+  const t0 = Date.now();
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    return res.ok ? await res.text() : null;
-  } catch {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const body = await res.text();
+    if (!res.ok) {
+      received.set(url, describe(res, body));
+      return null;
+    }
+    received.set(url, describe(res, body));
+    return body;
+  } catch (e) {
+    received.set(url, `no answer: ${e.name}: ${e.message} (after ${Date.now() - t0} ms, limit ${timeoutMs} ms)`);
     return null;
   }
 }
@@ -70,7 +100,7 @@ async function findWasmPath() {
       if (seen.has(url)) continue;
       seen.add(url);
 
-      const body = await text(url);
+      const body = await text(url, url === LANDING ? LANDING_TIMEOUT_MS : CHUNK_TIMEOUT_MS);
       if (body === null) continue;
 
       const wasm = body.match(/[A-Za-z0-9/_.-]*mls_wasm_bg\.[A-Za-z0-9_-]+\.wasm/)?.[0];
@@ -93,6 +123,7 @@ async function findWasmPath() {
 const path = await findWasmPath();
 if (!path) {
   console.error(`[deployed-wasm] could not find the wasm reference under ${base} within ${MAX_DEPTH} hops.`);
+  for (const [u, what] of received) console.error(`[deployed-wasm]   received from ${u}: ${what}`);
   console.error('[deployed-wasm] NOT a pass: the check could not run, which is a different thing from clean.');
   process.exit(2);
 }

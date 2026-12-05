@@ -170,6 +170,28 @@ describe('a named group dates its name at creation', () => {
     expect(d.conversations.get('g-new')?.nameAt).toBeUndefined();
   });
 
+  // Sealed names, step 3: the server is never told a NAMED group's name either.
+  it('a NAMED group tells the server no name', async () => {
+    const d = withSend(() => new Promise(() => {}));
+    await createNewGroup('Les ROOTz', d.args);
+    expect(d.mlsService.createRemoteGroup).toHaveBeenCalledWith(null, true);
+  });
+
+  // The server's list never names it, so the statement is RECORDED before the row's first save: a
+  // crash before the send, or a send that never lands, is re-sent by the next sweep from the record
+  // (`nameStatementDue` reads it whatever the list says).
+  it("records the statement on the row before its first save, under the frame's own id", async () => {
+    const d = withSend(() => new Promise(() => {}));
+    let atFirstSave: Conversation | undefined;
+    d.args.saveConversation = vi.fn(async () => {
+      atFirstSave ??= structuredClone(d.conversations.get('g-new'));
+    });
+    await createNewGroup('Les ROOTz', d.args);
+    expect(atFirstSave?.nameSync?.statement).toMatchObject({ name: 'Les ROOTz' });
+    const frame = d.sent[0]?.frame;
+    expect(frame?.messageId).toBe(atFirstSave?.nameSync?.statement?.messageId);
+  });
+
   it('an unnamed group states nothing', async () => {
     const d = withSend(async () => ({ receivedAt: 1 }));
     await createNewGroup('', d.args);

@@ -512,7 +512,8 @@ impl WasmMlsClient {
 
     /// The last-resort package this device already holds and can still publish, if any.
     ///
-    /// `None` means the device must mint: nothing valid is left. The clock is a parameter because
+    /// `None` means the device must mint: no held package has half its lifetime left (see
+    /// `MlsManager::existing_last_resort_key_package`). The clock is a parameter because
     /// this crate must never read one - `SystemTime::now()` panics on wasm and took every web
     /// login down in v0.16.4.
     #[wasm_bindgen]

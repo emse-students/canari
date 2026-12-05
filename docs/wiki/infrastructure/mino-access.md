@@ -79,7 +79,14 @@ deletion and the rename on an instance that had them.
 1. **The stable applies these blueprints** (`apply-blueprints.sh apply`, no hand step on MiConnect):
    MinoWiki's sign-out returns to the wiki, the application `archives` and its provider are absent.
 2. **Then** the operators remove the `301` container and the tunnel route of `archives.canari-emse.fr`
-   (private notes). Not before: until the stable, MinoWiki's sign-out still lands on that name.
+   (private notes). Not before: until the stable, MinoWiki's sign-out still lands on that name. In
+   order (owner, 2026-11-27, *"Tout, avec sauvegarde"*; the backup was taken and checksummed that day,
+   kept privately): save the compose file, stop and remove the redirect container, drop its service
+   block and its nginx file, remove its image if nothing else uses it, and purge the Omeka-only dumps
+   and `.env` lines - KEEPING the two archives of the old wiki host, which also hold Wiki.js 2.
+3. **Last, the edge**: the tunnel route is deleted from the Cloudflare dashboard (the API token cannot
+   manage tunnels), then the DNS record if one is left. Verified when the name no longer answers and a
+   MinoWiki sign-in and sign-out land on `mino.emse.fr`.
 
 The MiConnect terms (`/legal/miconnect`) were revised the same day: the archives are gone from them and
 the cotisant rule names the wiki. A minor revision, so nobody is asked to accept again (owner,

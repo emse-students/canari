@@ -54,7 +54,7 @@ export function createMlsServiceStub(
     oweRow: vi.fn().mockResolvedValue(() => {}),
     createDecryptSession: vi.fn().mockResolvedValue({
       decryptPage: vi.fn().mockResolvedValue([]),
-      finish: vi.fn().mockResolvedValue(undefined),
+      finish: vi.fn().mockResolvedValue(true),
     }),
     runUnderMlsLock: vi.fn((fn: () => Promise<unknown>) => fn()),
     exportSecret: vi.fn().mockResolvedValue(new Uint8Array(32)),
@@ -140,7 +140,6 @@ export function createMlsServiceStub(
     // classifies as an install failure.
     undismissGroup: vi.fn().mockResolvedValue(undefined),
     forceLeaveGroup: vi.fn().mockResolvedValue(undefined),
-    renameGroup: vi.fn().mockResolvedValue(undefined),
     setGroupImage: vi.fn().mockResolvedValue(undefined),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
     removeMemberFromServer: vi.fn().mockResolvedValue(undefined),
@@ -172,7 +171,7 @@ export function createMlsServiceStub(
     getGroupMeta: vi.fn().mockResolvedValue(null),
     getPendingInvitations: vi.fn().mockResolvedValue([]),
     getDeviceMemberships: vi.fn().mockResolvedValue([]),
-    updateInvitationStatus: vi.fn().mockResolvedValue(undefined),
+    updateInvitationStatus: vi.fn().mockResolvedValue({ kind: 'reported' }),
     kickStaleDevice: vi.fn().mockResolvedValue(undefined),
     deleteDeviceMembership: vi.fn().mockResolvedValue({ status: 'ok', affected: 0 }),
     deleteAllDeviceMemberships: vi.fn().mockResolvedValue({ status: 'ok', affected: 0 }),

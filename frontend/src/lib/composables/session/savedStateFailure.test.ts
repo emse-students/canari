@@ -76,7 +76,7 @@ describe('savedStateFailure', () => {
     // that the login reaches it by TYPE rather than by the retired message marker is one statement.
     const auth = readFileSync(join(import.meta.dirname, 'sessionAuth.ts'), 'utf8');
     expect(auth).toMatch(
-      /reason instanceof SavedStateUnopenedError \|\|\s+reason instanceof SavedStateOfAnotherAccountError \|\|\s+reason instanceof MlsStateWriteRefusedError\s+\) \{\s+throw savedStateFailure\(reason\);/
+      /reason instanceof SavedStateUnopenedError \|\|\s+reason instanceof SavedStateOfAnotherAccountError \|\|\s+reason instanceof MlsStateWriteRefusedError\s+\) \{\s+const failure = savedStateFailure\(reason\);/
     );
     expect(auth).not.toContain('MLS_LOCAL_STATE_UNDECRYPTABLE');
   });

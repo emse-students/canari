@@ -10,6 +10,7 @@ import { InternalChannelReadController } from './internal-channel-read.controlle
 import { InternalDistributionEntitlementController } from './internal-distribution-entitlement.controller';
 import { InternalPaymentsController } from './internal-payments.controller';
 import { InternalPresenceController } from './internal-presence.controller';
+import { InternalModerationController } from './internal-moderation.controller';
 import { InternalLydiaKeyController } from './internal-lydia-key.controller';
 import { InternalLydiaEnrolmentController } from './internal-lydia-enrolment.controller';
 import { InternalLydiaCashiersController } from './internal-lydia-cashiers.controller';
@@ -69,6 +70,7 @@ import { RetentionBootNotice } from './retention-boot-notice';
     InternalChannelReadController,
     InternalDistributionEntitlementController,
     InternalPresenceController,
+    InternalModerationController,
     InternalLydiaKeyController,
     InternalLydiaEnrolmentController,
     InternalLydiaCashiersController,

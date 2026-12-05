@@ -8,9 +8,15 @@ import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
+// The synthetic events of a test are never the browser's, and a ranked dig with no trusted input behind it is a script's.
+vi.mock('$lib/minesweeper/trust', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/minesweeper/trust')>()),
+  isTrustedEvent: () => true,
+}));
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: vi.fn().mockRejectedValue(new Error('no server in this test')),
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
@@ -18,14 +24,18 @@ vi.mock('$lib/minesweeper/api', () => ({
 
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { startMinesweeperChallenge, submitMinesweeperChallenge } from '$lib/minesweeper/api';
+import { analyse } from '$lib/minesweeper/cheat';
 import { CHALLENGE, createBoard, revealCell } from '$lib/minesweeper/game';
 import { flushMacrotask } from '../../../test/flush';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 
 afterAll(adoptTransitionAnimations());
 
 const mounted: (() => void)[] = [];
 beforeEach(() => {
   localStorage.clear();
+  setCurrentUserId('alice');
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -210,7 +220,8 @@ describe('the timed move log of a ranked game', () => {
   const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
   const first = 16 * CHALLENGE.width + 9;
 
-  it('stamps every move from the first dig, and submits the winning move as the game length', async () => {
+  /** Plays the ranked game `c-1` to a win. */
+  async function winRankedGame() {
     // A newcomer plays unranked; this game is the ranked one, chosen as a player chooses it.
     localStorage.setItem('canari.minesweeper.unranked', '0');
     vi.mocked(startMinesweeperChallenge).mockResolvedValueOnce({
@@ -232,9 +243,19 @@ describe('the timed move log of a ranked game', () => {
       previousRank: null,
       ranksGained: 0,
     });
+    // An HONEST win: the cells the numbers tell safe, one at a time, 150 ms apart on average. Opening every safe cell in
+    // reading order, instantly, is what a cheat does (`cheat.ts`), and the trap would lose that game.
     const reference = createBoard(CHALLENGE, seed, 2);
     revealCell(reference, 9, 16);
-    const safe = reference.cells.flatMap((c, i) => (c.mine ? [] : [i]));
+    const safe: number[] = [];
+    while (reference.status === 'playing') {
+      const told = analyse(reference);
+      const next = reference.cells.findIndex((c, i) => c.state === 'hidden' && told.toldSafe(i));
+      safe.push(next);
+      revealCell(reference, next % reference.width, Math.floor(next / reference.width));
+    }
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
 
     await open();
     const cell = (i: number) => document.querySelector<HTMLButtonElement>(`[data-cell="${i}"]`)!;
@@ -245,12 +266,17 @@ describe('the timed move log of a ranked game', () => {
     }
     for (const i of safe) {
       if (cell(i).className.includes('ms-hidden')) {
+        // 150 ms on average, never evenly: a metronome is a cheat (`cheat.ts`).
+        now += 75 + Math.floor(((Math.imul(safe.indexOf(i), 2654435761) >>> 0) / 4294967296) * 150);
         cell(i).click();
         flushSync();
       }
     }
     await settle();
+  }
 
+  it('stamps every move from the first dig, and submits the winning move as the game length', async () => {
+    await winRankedGame();
     expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(1);
     const [, moves, claimed] = vi.mocked(submitMinesweeperChallenge).mock.calls[0];
     expect(moves[0]).toMatchObject({ type: 'reveal', x: 9, y: 16, t: 0 });
@@ -258,5 +284,86 @@ describe('the timed move log of a ranked game', () => {
     expect(moves.every((m, i) => i === 0 || m.t >= moves[i - 1].t)).toBe(true);
     // The server refuses a log that does not end where the game did.
     expect(claimed).toBe(moves[moves.length - 1].t);
+    // Answered: nothing is owed.
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
   }, 60_000);
+
+  it('keeps a win whose submit got no answer, and sends it again when the page is opened', async () => {
+    vi.mocked(submitMinesweeperChallenge).mockReset();
+    vi.mocked(submitMinesweeperChallenge).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await winRankedGame();
+    expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(1);
+    const kept = localStorage.getItem('canari_minesweeper_pending_submits:v1:alice');
+    expect(kept).toContain('c-1');
+    document.body.innerHTML = '';
+
+    vi.mocked(submitMinesweeperChallenge).mockResolvedValueOnce({
+      accepted: true,
+      durationMs: 1,
+      moveCount: 1,
+      personalBestMs: 1,
+      isPersonalBest: true,
+      rank: 1,
+      previousRank: null,
+      ranksGained: 0,
+    });
+    await open();
+    await settle();
+    expect(submitMinesweeperChallenge).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(submitMinesweeperChallenge).mock.calls[1][0]).toBe('c-1');
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
+  }, 60_000);
+
+  it('drops a win the server refused for good, instead of sending it for ever', async () => {
+    vi.mocked(submitMinesweeperChallenge).mockReset();
+    vi.mocked(submitMinesweeperChallenge).mockRejectedValueOnce(
+      new ApiRefusalError(400, null, 'Submit failed (400)')
+    );
+    await winRankedGame();
+    expect(localStorage.getItem('canari_minesweeper_pending_submits:v1:alice')).toBeNull();
+  }, 60_000);
+});
+
+describe('a ranked start with no network', () => {
+  it('plays ranked on the spare challenge held in advance, and says nothing is wrong', async () => {
+    localStorage.setItem('canari.minesweeper.unranked', '0');
+    localStorage.setItem(
+      'canari_minesweeper_spare_challenge:v1:alice',
+      JSON.stringify({
+        challengeId: 'spare-1',
+        seed: '8601e326fcef5ef936a1c69d6ab6ac41',
+        generatorVersion: 2,
+        config: CHALLENGE,
+        startedAt: '2026-11-30T10:00:00Z',
+        expiresAt: '2026-11-30T12:00:00Z',
+        serverNow: '2026-11-30T10:00:00Z',
+      })
+    );
+    vi.mocked(startMinesweeperChallenge).mockRejectedValue(new TypeError('Failed to fetch'));
+    await open();
+    const cell = document.querySelector<HTMLButtonElement>('[data-cell="0"]')!;
+    cell.click();
+    for (let i = 0; i < 12; i++) {
+      await flushMacrotask();
+      flushSync();
+    }
+    expect(document.body.textContent).not.toContain('Impossible de lancer');
+    // The spare was taken (played once), and the ask for the next one failed quietly.
+    expect(localStorage.getItem('canari_minesweeper_spare_challenge:v1:alice')).toBeNull();
+  });
+});
+
+describe('a ranked start that fails', () => {
+  it('says the game is not ranked instead of falling back in silence', async () => {
+    localStorage.setItem('canari.minesweeper.unranked', '0');
+    vi.mocked(startMinesweeperChallenge).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await open();
+    const cell = document.querySelector<HTMLButtonElement>('[data-cell="0"]')!;
+    cell.click();
+    for (let i = 0; i < 12; i++) {
+      await flushMacrotask();
+      flushSync();
+    }
+    expect(document.body.textContent).toContain('Impossible de lancer une partie classée');
+  });
 });

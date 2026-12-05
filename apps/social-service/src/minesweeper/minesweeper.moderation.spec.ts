@@ -15,7 +15,7 @@
 import { BadRequestException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { MinesweeperService } from './minesweeper.service';
-import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
+import { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
 import type { MinesweeperScore } from './entities/minesweeper-score.entity';
@@ -36,6 +36,21 @@ function build() {
       affected: banRows.delete(userId) ? 1 : 0,
     }),
     find: async () => [...banRows.values()],
+    // The act and its journal row share one transaction (decision 13): the same rows, and each
+    // journal INSERT recorded with its act.
+    manager: { transaction: async (fn: (m: unknown) => unknown) => fn(tx) },
+  };
+  const journaled: unknown[][] = [];
+  const tx = {
+    save: async (row: MinesweeperBan) => bans.save(row),
+    delete: async (entity: unknown, where: { id?: string; userId?: string }) =>
+      entity === MinesweeperBan
+        ? bans.delete({ userId: where.userId! })
+        : scores.delete({ id: where.id! }),
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('INSERT INTO moderation_journal')) journaled.push(params);
+      return [];
+    },
   };
   const scores = {
     findOne: async ({ where }: { where: { id?: string; userId?: string } }) =>
@@ -47,11 +62,12 @@ function build() {
       queries.push(sql);
       return [];
     },
+    manager: { transaction: async (fn: (m: unknown) => unknown) => fn(tx) },
   };
   const challengeFindOne = jest.fn();
   const challenges = {
     findOne: challengeFindOne,
-    createQueryBuilder: jest.fn(),
+    query: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
   };
@@ -62,7 +78,7 @@ function build() {
     bans as unknown as Repository<MinesweeperBan>,
     {} as unknown as Repository<MinesweeperReplay>
   );
-  return { service, banRows, scoreRows, queries, challenges };
+  return { service, banRows, scoreRows, queries, challenges, journaled };
 }
 
 const score = (id: string, userId: string, durationMs: number): MinesweeperScore =>
@@ -144,7 +160,7 @@ describe('MinesweeperService moderation', () => {
       const { service, banRows, challenges } = build();
       banRows.set('mallory', { userId: 'mallory' } as MinesweeperBan);
       await expect(service.startChallenge('mallory')).rejects.toBeInstanceOf(ForbiddenException);
-      expect(challenges.createQueryBuilder).not.toHaveBeenCalled();
+      expect(challenges.query).not.toHaveBeenCalled();
     });
 
     it('cannot submit a challenge opened before the ban', async () => {

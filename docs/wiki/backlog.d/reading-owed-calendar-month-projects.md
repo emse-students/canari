@@ -1,0 +1,30 @@
+## Reading owed - The month's calendar as a saved project: migration 190 on dev, then publish and download on both phones
+
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+Built (owner, 2026-12-01): a space's BDE saves one project per month (photo and every setting,
+pre-filled from the previous month) and publishes it; readers whose agenda reaches the space get a
+PDF and a PNG button on the agenda only once it is published. The photo and both files are
+encrypted objects of the media service, claimed for the space. Design, storage and decisions:
+[calendar](../frontend/modules/calendar.md#a-month-is-a-saved-project-and-publishing-it-freezes-two-files);
+register row C35.
+
+What closes it:
+
+- migration 190 passes on dev (adversarial review first), and the SQL of `calendar-months.service.ts`
+  and `calendar-month-media.ts` runs against the real schema - the specs use an in-memory fake;
+- on dev, a BDE officer saves a month with a real photograph, reopens it, saves the next month
+  (pre-filled, the photo shared), publishes, edits an event and sees "older", republishes - and the
+  media service's stats show the replaced files released (`calendarSheetCount` does not grow);
+- a busy month's PNG and PDF upload through the chunked path when they pass 8 MiB;
+- a reader of that space sees the buttons and downloads both files in the Android and the iOS app
+  (the OS save dialog), a reader of another space sees nothing, a signed-out `/calendar` asks
+  nothing, and unpublish removes the buttons.
+
+**2026-12-02, `1.8.5-alpha.5` on dev (web, database only):** migration 190 is applied on dev (`schema_migrations`, 2026-12-01 13:09 UTC, with 191) and `calendar_month_projects` and `calendar_month_publications` exist; the publish and download readings on the two phones are untouched.

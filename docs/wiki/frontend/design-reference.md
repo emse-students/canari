@@ -190,6 +190,8 @@ large part of *"pas assez ergonomique"*.
 Line-heights therefore come from whatever Tailwind or the browser supplies, which is where `13.75px`
 comes from.
 
+> **Exception, 2026-12-01:** a Minesweeper CELL's corner is proportional, `calc(var(--ms-cell) * 0.2)`, outside the `--radius-*` scale on purpose: one tile has to look the same at a 28 px game size, a 60 px lesson size and any zoom ([minesweeper](modules/minesweeper.md#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01)).
+
 ### 6.2 There is no type token, and there is no radius token
 
 `app.css` defines colour tokens (`--text-main`, `--text-muted`, `--cn-*`) and nothing else about
@@ -3259,11 +3261,11 @@ the new layout. With a 1.6 s open frozen in the handler, the browser's click arr
 on every click, script ones included, so the browser's click found no press to be judged against.
 Two fixes, each proven by reverting it:
 
-- **The cause, in the library**: `frontend/patches/svelte-dnd-action@0.9.80.patch` (bun
+- **The cause, in the library**: `frontend/patches/svelte-dnd-action@0.9.81.patch` (bun
   `patchedDependencies`) dispatches that click only when the library prevented the `touchstart`. The
   community rail (no delay) keeps it. `Sidebar.tapClickCount.svelte.test.ts` pins one tap = one
   activation against the REAL library (2 calls without the patch; 0 on the rail's avatar if a patch
-  dropped the library's click everywhere). Upstream still has it in 0.9.80, the latest on 2026-10-13.
+  dropped the library's click everywhere). Upstream still has it in 0.9.81, the latest on 2026-12-05.
 - **A version bump drops the patch WITHOUT A WORD**: bun keys the patch to `0.9.80`, applies nothing
   to any other version, removes the entry from `bun.lock` and `--frozen-lockfile` passes (measured
   with 0.9.79). `frontend/src/lib/patchedDependencies.test.ts` therefore asserts that every

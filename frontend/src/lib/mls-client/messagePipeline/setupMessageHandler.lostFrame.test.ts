@@ -52,7 +52,12 @@ import { setupMessageHandler } from './setupMessageHandler';
 import { raiseReconcile as reconcileGroup } from '$lib/utils/chat/historyReconcile';
 import { requestReAdd } from '$lib/utils/chat/recovery';
 import { frameFingerprint } from '../inboundFrameLedger';
-import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
+import {
+  hasHistoryFrameBeenConsumed,
+  markHistoryFrameConsumed,
+  resetSeenCipherCacheForTests,
+} from '$lib/utils/chat/history';
+import { encodeAppMessage, mkCallHangup, mkText } from '$lib/proto/codec';
 import { createMlsServiceStub } from '../test/fixtures/mlsServiceStub';
 import {
   createTestConversations,
@@ -291,5 +296,91 @@ describe('a frame refused for its sender', () => {
     expect(deps.addMessageToChat).not.toHaveBeenCalled();
     expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
     expect(vi.mocked(requestReAdd)).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A FRAME WHOSE DISPATCH THREW (review of #3851): it decrypted, so its generation is spent, and its
+ * effect never landed. The server keeps it (not acknowledged), and its next copy fails
+ * `SecretReuseError` - which must read as a LOSS and raise the reconcile, never as a duplicate.
+ */
+describe('a frame redelivered after its dispatch threw', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    resetSeenCipherCacheForTests();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const opened = (msg: Parameters<typeof encodeAppMessage>[0]) => ({
+    plaintext: encodeAppMessage(msg),
+    author: 'unsigned',
+  });
+
+  it('a frame carrying no message: its copy is a LOSS, reconciled once, and its durable mark is gone', async () => {
+    const body = [8, 1, 4];
+    const deps = baseDeps({
+      onCallSignal: () => {
+        throw new Error('call service torn down');
+      },
+    });
+    vi.mocked(deps.mlsService.processIncomingMessage)
+      .mockResolvedValueOnce(opened(mkCallHangup('call-1')) as never)
+      .mockRejectedValue(new Error(SECRET_REUSE));
+
+    // Withheld: the server keeps the frame.
+    expect(await deliver(deps, body)).toBe(false);
+    // The durable mark is taken back: a reload's copy is judged a loss too.
+    expect(
+      hasHistoryFrameBeenConsumed('user-a', groupId, frameFingerprint(new Uint8Array(body)))
+    ).toBe(false);
+
+    expect(await deliver(deps, body)).toBe(true);
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.log).mock.calls.map(String).join(' | ')).toContain('its dispatch threw');
+  });
+
+  // THE CHECKPOINT-BEFORE-RETRACTION RACE (review of #4382): a checkpoint taken during the dispatch
+  // made the mark durable; the retraction must be followed by one that writes it away, or a kill
+  // before the next checkpoint brings the mark back and the copy is acked as a duplicate.
+  it('a checkpoint taken during the dispatch is followed by one written after the retraction', async () => {
+    const body = [8, 1, 6];
+    const fp = frameFingerprint(new Uint8Array(body));
+    const markAtCheckpoint: boolean[] = [];
+    const deps = baseDeps({
+      onCallSignal: () => {
+        void deps.mlsService.persistCheckpoint();
+        throw new Error('call service torn down');
+      },
+    });
+    vi.mocked(deps.mlsService.persistCheckpoint).mockImplementation(async () => {
+      markAtCheckpoint.push(hasHistoryFrameBeenConsumed('user-a', groupId, fp));
+    });
+    vi.mocked(deps.mlsService.processIncomingMessage).mockResolvedValueOnce(
+      opened(mkCallHangup('call-2')) as never
+    );
+
+    expect(await deliver(deps, body)).toBe(false);
+    await vi.waitFor(() => expect(markAtCheckpoint.length).toBeGreaterThanOrEqual(2));
+    // The first saw the mark (the race); the last was taken after the retraction.
+    expect(markAtCheckpoint[0]).toBe(true);
+    expect(markAtCheckpoint.at(-1)).toBe(false);
+  });
+
+  it('a MESSAGE whose add threw keeps its marks - the messaging layer keeps its row, so its copy is a duplicate', async () => {
+    const body = [8, 1, 5];
+    const deps = baseDeps({
+      addMessageToChat: vi.fn().mockRejectedValue(new Error('store closed')),
+    });
+    vi.mocked(deps.mlsService.processIncomingMessage)
+      .mockResolvedValueOnce(opened(mkText('hello')) as never)
+      .mockRejectedValue(new Error(SECRET_REUSE));
+
+    expect(await deliver(deps, body)).toBe(false);
+    expect(await deliver(deps, body)).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
   });
 });

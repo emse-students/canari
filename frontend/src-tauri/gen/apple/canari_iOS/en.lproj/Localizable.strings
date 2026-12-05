@@ -89,6 +89,8 @@
 "notif.social.admin_report.body" = "Some content or a person was reported.";
 "notif.social.admin_alumni_duplicate.title" = "Alumni duplicate to merge";
 "notif.social.admin_alumni_duplicate.body" = "An account created through Alumni looks like an existing one.";
+"notif.social.community_nickname_report.title" = "Nickname reported";
+"notif.social.community_nickname_report.body" = "A nickname was reported in one of your communities.";
 "notif.social.booking_cancelled.title" = "%@ cancelled a booking";
 "notif.social.booking_cancelled.body" = "It will not take place";
 "notif.social.booking_withdrawn.title" = "%@ left your booking";

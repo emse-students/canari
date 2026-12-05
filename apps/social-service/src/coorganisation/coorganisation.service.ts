@@ -130,7 +130,7 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
     actorId: string,
     isGlobalAdmin: boolean
   ): Promise<CoOrganiserView[]> {
-    const tier = await this.associations.assertMayWriteEvent(
+    const tier = await this.associations.assertMayRegulateEvent(
       actorId,
       isGlobalAdmin,
       associationId,
@@ -157,7 +157,7 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
     actorId: string,
     isGlobalAdmin: boolean
   ): Promise<{ side: EventWriteSide }> {
-    const tier = await this.associations.assertMayWriteEvent(
+    const tier = await this.associations.assertMayRegulateEvent(
       actorId,
       isGlobalAdmin,
       associationId,

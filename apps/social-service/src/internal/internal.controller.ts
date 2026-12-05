@@ -1,6 +1,7 @@
 import { severMemberRepostsBetween } from '../posts/member-reposts.service';
 import { LydiaCashiersService } from '../associations/lydia-cashiers.service';
 import {
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -9,6 +10,7 @@ import {
   Headers,
   Logger,
   Post as HttpPost,
+  Query,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FOLLOW_REQUEST_NOTIFICATION } from '../follows/follow-requests.service';
@@ -23,9 +25,15 @@ import { UserFollow } from '../follows/entities/user-follow.entity';
 import { short } from '../follows/follows.service';
 import { ChannelService } from '../channels/channel.service';
 import { RedisService } from '../common/redis/redis.service';
-import { invalidatePostListCache } from '../posts/post-list-cache';
+import { invalidatePostListCache, invalidatePostListCacheFor } from '../posts/post-list-cache';
 import { PostMediaRetentionService } from '../posts/post-media-retention.service';
-import { type ErasureDb, eraseSocialRows, keptPostMediaIds } from './account-erasure';
+import {
+  type ErasureDb,
+  ERASURE_SUCCESSOR_PARAM,
+  eraseSocialRows,
+  erasureSuccessor,
+  keptPostMediaIds,
+} from './account-erasure';
 import type { EntityManager } from 'typeorm';
 import { RouteParams } from '../common/route-params';
 
@@ -95,6 +103,31 @@ export class InternalController {
     assertInternalSecret(headerSecret);
     const dropped = await invalidatePostListCache(this.redis);
     this.logger.log(`[INTERNAL_FEED_CACHE_DROP] keys=${dropped}`);
+    return { ok: true, dropped };
+  }
+
+  /**
+   * Throws away the cached feed pages of ONE reader, nobody else's.
+   *
+   * Called by core-service when an administrator corrects that person's profile
+   * (`ProfileEditService`): the campus and the cursus decide which spaces the person reads
+   * (`reader-spaces.ts`), so a feed cached under the previous profile answers a question that has
+   * changed - the audit of 2026-11-14 left it served for up to the 30 s TTL. What a profile says
+   * decides its own reader's pages only, so the per-reader generation moves
+   * (`invalidatePostListCacheFor`, as a follow's does) and every other reader keeps their cache.
+   * Idempotent; the count is logged either way, because a drop that reports nothing is one nobody
+   * can tell ran.
+   */
+  @HttpPost('users/:userId/feed-pages/invalidate')
+  async invalidateReaderFeedPages(
+    @Param('userId') userId: string,
+    @Headers('x-internal-secret') headerSecret: string
+  ) {
+    assertInternalSecret(headerSecret);
+    const dropped = await invalidatePostListCacheFor(this.redis, [userId]);
+    this.logger.log(
+      `[INTERNAL_FEED_PAGES_DROP] reader=${sanitizeLog(userId.slice(0, 8))} keys=${dropped}`
+    );
     return { ok: true, dropped };
   }
 
@@ -310,11 +343,20 @@ export class InternalController {
   @Delete('users/:userId')
   async deleteUserData(
     @Param('userId') userId: string,
-    @Headers('x-internal-secret') headerSecret: string
+    @Headers('x-internal-secret') headerSecret: string,
+    @Query(ERASURE_SUCCESSOR_PARAM) successorParam?: unknown
   ) {
     assertInternalSecret(headerSecret);
     const who = userId.slice(0, 8);
-    this.logger.log(`[INTERNAL_DELETE] starting social data for user=${who}`);
+    const successor = erasureSuccessor(userId, successorParam);
+    if (successor === undefined) {
+      this.logger.warn(`[INTERNAL_DELETE] refused for user=${who}: a malformed successor`);
+      throw new BadRequestException('successor must be another live account id');
+    }
+    this.logger.log(
+      `[INTERNAL_DELETE] starting social data for user=${who}` +
+        (successor ? ` - owed Cercle top-ups follow ${successor.slice(0, 8)}` : '')
+    );
 
     const workspaces = await this.channelService.removeAccountFromWorkspaces(userId);
 
@@ -329,7 +371,7 @@ export class InternalController {
     const removedAtLydia = await this.lydiaCashiers.revokeBeforeErasure(userId);
 
     const result = await this.postRepo.manager.transaction((manager) =>
-      eraseSocialRows(erasureDb(manager), userId)
+      eraseSocialRows(erasureDb(manager), userId, successor)
     );
 
     for (const cashier of result.liveCashiersErased) {
@@ -365,7 +407,13 @@ export class InternalController {
         `postsScrubbed=${result.postsScrubbed} feedKeysDropped=${dropped} ` +
         `rows=${JSON.stringify(result.counts)}`
     );
-    return { ok: true };
+    // The successor APPLIED, echoed: core fails the job when it sent one and reads none back, so a
+    // drift of the parameter is loud rather than a 200 that anonymised the money (D52).
+    return {
+      ok: true,
+      successor,
+      webhookDeliveriesMoved: result.counts.webhook_deliveries_moved ?? 0,
+    };
   }
 }
 

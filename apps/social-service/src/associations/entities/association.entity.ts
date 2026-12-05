@@ -125,6 +125,15 @@ export class Association {
   paymentDelegationStatus: 'pending' | 'approved' | null;
 
   /**
+   * WHICH request a pending delegation is (migration 191): written by `requestPaymentDelegation` in
+   * the transaction that writes the receiver's `delegation_requested` bell rows, which name it. NULL
+   * on a request made before it existed - not told yet, claimed by the backfill
+   * (`delegation-request-notice.ts`). `select: false`: only the notice reads it.
+   */
+  @Column({ type: 'timestamptz', nullable: true, select: false })
+  paymentDelegationRequestedAt: Date | null;
+
+  /**
    * True when this association is the BDE of at least one space, so its members may use the BDE-only
    * flags (VALIDATE_EVENTS, MANAGE_ASSO, MODERATE). READ-ONLY and derived from `spaces`
    * ("bdeAssociationId"): it is designated on the spaces page, never stored here (WP6c).

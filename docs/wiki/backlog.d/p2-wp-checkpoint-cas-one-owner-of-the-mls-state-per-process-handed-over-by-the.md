@@ -1,6 +1,8 @@
 ## P2 - WP-CHECKPOINT-CAS: one owner of the MLS state per process, handed over by the platform (2026-10-27, design reviewed four times, nothing built)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 **What it changes.** On a phone, the visible app and the background engines share one process and one
 state file. Today a heartbeat deadline decides who may write that file, and on Android the page's

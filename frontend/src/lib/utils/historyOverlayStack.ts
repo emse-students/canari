@@ -1,3 +1,4 @@
+import { entryKeyOf, OVERLAY_ENTRY_KEY } from '$lib/navigation/historyEntry';
 import { Log } from './Log';
 import { isOverlayLayout } from './viewport';
 /**
@@ -294,7 +295,16 @@ export function pushHistoryOverlay(close: OverlayClose): void {
     stackChanged();
     return;
   }
-  const state = { [STATE_KEY]: id, [LOAD_KEY]: LOAD_ID };
+  // The router entry this overlay sits above travels with it (`OVERLAY_ENTRY_KEY`), read from the
+  // state under the pointer - the router's own or a ghost's, which carries it already. Without it
+  // an arrival read after this push names no entry (a landing selects, and so opens the thread's
+  // overlay, before `afterNavigate` runs).
+  const routerEntry = entryKeyOf(history.state);
+  const state = {
+    [STATE_KEY]: id,
+    [LOAD_KEY]: LOAD_ID,
+    ...(routerEntry === undefined ? {} : { [OVERLAY_ENTRY_KEY]: routerEntry }),
+  };
   if (readArrival(history.state).ghost) {
     Log.d('historyOverlay', `overlay ${id} takes the ghost entry under the pointer (a hand-off)`);
     history.replaceState(state, '');

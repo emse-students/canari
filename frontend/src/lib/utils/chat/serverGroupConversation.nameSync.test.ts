@@ -13,7 +13,13 @@
  */
 import type { Conversation } from '$lib/types';
 import { MailboxListingIncompleteError, type IMlsService } from '$lib/mls-client/IMlsService';
-import { applyNameStatement, type NameStatementOutcome, type PendingRename } from './groupName';
+import {
+  applyNameStatement,
+  claimNameStatementSend,
+  releaseNameStatementSend,
+  type NameStatementOutcome,
+  type PendingRename,
+} from './groupName';
 import { restoredConversationRow, toConversationMeta } from './conversations';
 import { answerOutrankedStatement } from './nameStatementAnswer';
 import { SqliteStorage } from '$lib/db/sqlite';
@@ -64,9 +70,6 @@ async function sweep(
   serverName: string,
   opts: {
     nameSync?: NameSyncSettler | null;
-    renameGroup?: ReturnType<typeof vi.fn>;
-    /** The server's name read again before the write; the listed one when absent. */
-    freshName?: string;
     /** Whether this link's pull has drained the group. */
     drained?: boolean;
     /** The server's clock its answer states (`GroupMeta.serverNow`); `null` states none. */
@@ -76,11 +79,10 @@ async function sweep(
   } = {}
 ) {
   const conversations = new Map<string, Conversation>([[GROUP_ID, held]]);
-  const renameGroup = opts.renameGroup ?? vi.fn().mockResolvedValue(undefined);
   const serverNow = opts.serverNow === undefined ? T + 60_000 : opts.serverNow;
   const meta = {
     groupId: GROUP_ID,
-    name: opts.freshName ?? serverName,
+    name: serverName,
     isGroup: true,
     deletedAt: null as string | null,
     ...(serverNow === null ? {} : { serverNow }),
@@ -100,7 +102,6 @@ async function sweep(
   const nameSync = opts.nameSync === null ? undefined : (opts.nameSync ?? settler());
   await ensureConversationForServerGroup(listed(serverName), {
     mlsService: {
-      renameGroup,
       getGroupMeta,
       getGroupServerStatus,
       isGroupDrained: () => opts.drained ?? true,
@@ -112,94 +113,30 @@ async function sweep(
     log,
     ...(nameSync ? { nameSync } : {}),
   });
-  return { row: conversations.get(GROUP_ID)!, renameGroup, log, nameSync };
+  return { row: conversations.get(GROUP_ID)!, getGroupMeta, log, nameSync };
 }
 
 const said = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map((c) => String(c[0])).join('\n');
 
-describe('the owed server copy is written compare-and-set', () => {
-  const owing = (over: Partial<Conversation> = {}) =>
-    row({ name: 'X', nameAt: T, nameSync: { serverCopy: { name: 'X', from: 'Old' } }, ...over });
-
-  it('written while the server still holds the name the rename was made over', async () => {
-    const { row: after, renameGroup } = await sweep(owing(), 'Old');
-    expect(renameGroup).toHaveBeenCalledWith(GROUP_ID, 'X');
+// Sealed names, step 3: this build never writes a group's name to the server, so its list is the
+// name an OLDER build last wrote - stale from the first rename made since. It is never read again
+// before a write (there is none), and an undated name a member chose is not relabelled from it.
+describe('nothing is owed to the server, and its stale list relabels no name a member chose', () => {
+  it('an UNDATED own rename (no server time in its answer) is not relabelled back', async () => {
+    const { row: after, getGroupMeta } = await sweep(row({ name: 'X' }), 'Old');
     expect(after.name).toBe('X');
     expect(after.nameSync).toBeUndefined();
+    expect(getGroupMeta).not.toHaveBeenCalled();
   });
 
-  it('P2-a: a server naming something else was written by a LATER rename - dropped, never overwritten', async () => {
-    // A renamed to X, its write failed; B renamed to Y and its write landed; A's sweep runs before
-    // A has read B's frame. Writing X now would put an older name over a newer one.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { row: after, renameGroup } = await sweep(owing(), 'Y');
-    expect(renameGroup).not.toHaveBeenCalled();
-    expect(after.nameSync).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('DROPPED, not written'));
-    warn.mockRestore();
-  });
-
-  it("the compare reads the server's name AGAIN for this group, not the list the sweep began with", async () => {
-    // The list said "Old"; a member's rename landed while the sweep worked through earlier groups.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { row: after, renameGroup } = await sweep(owing(), 'Old', { freshName: 'Y' });
-    expect(renameGroup).not.toHaveBeenCalled();
-    expect(after.nameSync).toBeUndefined();
-    warn.mockRestore();
-  });
-
-  it('kept owed when the write fails again', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { row: after } = await sweep(owing(), 'Old', {
-      renameGroup: vi.fn().mockRejectedValue(new Error('503')),
-    });
-    expect(after.nameSync).toEqual({ serverCopy: { name: 'X', from: 'Old' } });
-  });
-
-  it('cleared without a write when the server already holds it', async () => {
-    const { row: after, renameGroup } = await sweep(owing(), 'X');
-    expect(renameGroup).not.toHaveBeenCalled();
-    expect(after.nameSync).toBeUndefined();
-  });
-
-  it('an UNDATED rename (no server time in its answer) is not relabelled back, and its copy is written', async () => {
-    const { row: after, renameGroup } = await sweep(owing({ nameAt: undefined }), 'Old');
+  it('the recovery path does not relabel it either', async () => {
+    const { row: after } = await sweep(row({ name: 'X' }), 'Old', { nameSync: null });
     expect(after.name).toBe('X');
-    expect(renameGroup).toHaveBeenCalledWith(GROUP_ID, 'X');
   });
 
-  it('an undated owed name whose write fails again is still not relabelled', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { row: after } = await sweep(owing({ nameAt: undefined }), 'Old', {
-      renameGroup: vi.fn().mockRejectedValue(new Error('503')),
-    });
-    expect(after.name).toBe('X');
-    expect(after.nameSync?.serverCopy).toEqual({ name: 'X', from: 'Old' });
-  });
-
-  it('P2-2 (ABA): not drained, nothing is written - the name may have come back to "Old" since', async () => {
-    // B renamed to Y and C back to Old: the server reads "Old" again, and only the frames this link
-    // has not read yet say the row's X is no longer the members' name.
-    const { row: after, renameGroup, log } = await sweep(owing(), 'Old', { drained: false });
-    expect(renameGroup).not.toHaveBeenCalled();
-    expect(after.nameSync).toEqual({ serverCopy: { name: 'X', from: 'Old' } });
-    expect(said(log)).toContain('left to the next sweep');
-  });
-
-  it('P2-2 (ABA): drained, the row moved back to "Old" with the members - dropped, never written', async () => {
-    const { row: after, renameGroup } = await sweep(owing({ name: 'Old', nameAt: T + 9 }), 'Old');
-    expect(renameGroup).not.toHaveBeenCalled();
+  it('a PLACEHOLDER - the raw id a Welcome or a push left - still takes the listed name', async () => {
+    const { row: after } = await sweep(row({ name: GROUP_ID }), 'Old', { nameSync: null });
     expect(after.name).toBe('Old');
-    expect(after.nameSync).toBeUndefined();
-  });
-
-  it('the recovery path neither settles nor relabels a row that owes something', async () => {
-    const { row: after, renameGroup } = await sweep(owing({ nameAt: undefined }), 'Old', {
-      nameSync: null,
-    });
-    expect(renameGroup).not.toHaveBeenCalled();
-    expect(after.name).toBe('X');
-    expect(after.nameSync).toEqual({ serverCopy: { name: 'X', from: 'Old' } });
   });
 });
 
@@ -244,11 +181,10 @@ describe('the pending frame (a send with no answer) is re-sent as the same frame
     expect(after.nameSync?.unconfirmed).toBeUndefined();
   });
 
-  it('re-sent while the row holds what it was made over; delivered, dated, then the copy written', async () => {
-    const { row: after, renameGroup, nameSync } = await sweep(pendingRow(), 'Old');
+  it('re-sent while the row holds what it was made over; delivered and dated, nothing owed', async () => {
+    const { row: after, nameSync } = await sweep(pendingRow(), 'Old');
     expect(nameSync!.resend).toHaveBeenCalledWith(PENDING, GROUP_ID, GROUP_ID);
     expect(after).toMatchObject({ name: 'X', nameAt: T + 60_000 });
-    expect(renameGroup).toHaveBeenCalledWith(GROUP_ID, 'X');
     expect(after.nameSync).toBeUndefined();
   });
 
@@ -295,10 +231,9 @@ describe('the pending frame (a send with no answer) is re-sent as the same frame
 
   it('no answer again: still pending, nothing else written', async () => {
     const s = settler({ resend: vi.fn().mockResolvedValue({ kept: 'unanswered' }) });
-    const { row: after, renameGroup } = await sweep(pendingRow(), 'Old', { nameSync: s });
+    const { row: after } = await sweep(pendingRow(), 'Old', { nameSync: s });
     expect(after.name).toBe('Old');
     expect(after.nameSync).toEqual({ pending: PENDING });
-    expect(renameGroup).not.toHaveBeenCalled();
   });
 
   it('P2-1: a re-send that was not made proves nothing about the first copy - still pending', async () => {
@@ -317,14 +252,9 @@ describe('the pending frame (a send with no answer) is re-sent as the same frame
     error.mockRestore();
   });
 
-  it('its own frame came back: not re-sent, only the server copy written', async () => {
-    const {
-      row: after,
-      nameSync,
-      renameGroup,
-    } = await sweep(pendingRow({ name: 'X', nameAt: T + 30 }), 'Old');
+  it('its own frame came back: not re-sent, nothing owed', async () => {
+    const { row: after, nameSync } = await sweep(pendingRow({ name: 'X', nameAt: T + 30 }), 'Old');
     expect(nameSync!.resend).not.toHaveBeenCalled();
-    expect(renameGroup).toHaveBeenCalledWith(GROUP_ID, 'X');
     expect(after.nameSync).toBeUndefined();
   });
 
@@ -477,6 +407,8 @@ describe('the one-time name statement of an undated group', () => {
       resend?: NameSyncSettler['resend'];
       /** What an owed answer's send comes to. */
       answer?: NameStatementOutcome;
+      /** Runs while the sweep reads the server's clock - what another path does in that await. */
+      duringClock?: () => void;
     } = {}
   ) {
     const state = vi.fn().mockResolvedValue(opts.state ?? STATED);
@@ -492,9 +424,11 @@ describe('the one-time name statement of an undated group', () => {
     const log = vi.fn();
     await ensureConversationForServerGroup(listed(serverName), {
       mlsService: {
-        renameGroup: vi.fn(),
         getGroupMeta: vi.fn().mockResolvedValue(meta),
-        getGroupServerStatus: vi.fn().mockResolvedValue(meta),
+        getGroupServerStatus: vi.fn(async () => {
+          opts.duringClock?.();
+          return meta;
+        }),
         isGroupDrained: () =>
           typeof opts.drained === 'function' ? opts.drained() : (opts.drained ?? true),
         whenGroupDrained: () =>
@@ -574,6 +508,62 @@ describe('the one-time name statement of an undated group', () => {
     expect(second.state.mock.calls[0][0]).toEqual(minted);
     expect(reopened.get(GROUP_ID)).toMatchObject({ nameFromStatement: true });
     expect(reopened.get(GROUP_ID)!.nameSync).toBeUndefined();
+  });
+
+  // Sealed names, step 3: a group this build created has NO name in the server's list. Its creation
+  // statement, recorded before the row's first save, is re-sent by the next connection all the same.
+  it("a creation's unanswered statement is re-sent by the next connection though the list names nothing", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-1', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    const first = await connect(phone, storage, '', { state: { kept: 'unanswered' } });
+    expect(first.state.mock.calls[0][0]).toEqual(minted);
+    const reopened = await restart(storage);
+    expect(reopened.get(GROUP_ID)!.nameSync?.statement).toEqual(minted);
+    const next = await connect(reopened, storage, '');
+    expect(next.state).toHaveBeenCalledTimes(1);
+    expect(next.state.mock.calls[0][0]).toEqual(minted);
+    expect(reopened.get(GROUP_ID)).toMatchObject({ nameFromStatement: true });
+  });
+
+  it("a sweep in the gap before the creation's own send leaves it: one send, one messageId", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-2', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    // The creation claimed its send before the row's first save, and has not sent yet.
+    expect(claimNameStatementSend(GROUP_ID)).toBe(true);
+    const during = await connect(phone, storage, '');
+    expect(during.state).not.toHaveBeenCalled();
+    releaseNameStatementSend(GROUP_ID);
+    // Released, an unanswered record is the next sweep's to re-send.
+    const after = await connect(phone, storage, '');
+    expect(after.state).toHaveBeenCalledTimes(1);
+  });
+
+  it("the creation's send answered and released during the sweep's clock read is not sent again", async () => {
+    const storage = await sqliteStore();
+    const minted = { name: 'Les ROOTz', messageId: 'created-3', sentAt: T };
+    const phone = new Map([
+      [GROUP_ID, row({ name: 'Les ROOTz', nameSync: { statement: minted } })],
+    ]);
+    expect(claimNameStatementSend(GROUP_ID)).toBe(true);
+    const swept = await connect(phone, storage, '', {
+      // The sweep read `resend` before the clock; meanwhile the creation's send is answered, its
+      // outcome is on the row, and its claim released.
+      duringClock: () => {
+        const current = phone.get(GROUP_ID)!;
+        phone.set(GROUP_ID, { ...current, nameSync: { statement: { ...minted, answered: true } } });
+        releaseNameStatementSend(GROUP_ID);
+      },
+    });
+    expect(swept.state).not.toHaveBeenCalled();
+    expect(swept.log).toHaveBeenCalledWith(
+      expect.stringContaining('settled while the clock was read')
+    );
   });
 
   it('A1: an answer owed when the app stopped - drain never reached - is sent by the next connection, once', async () => {

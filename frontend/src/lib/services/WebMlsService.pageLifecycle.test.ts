@@ -28,6 +28,7 @@ vi.mock('$lib/mls-client', async (importOriginal) => ({
 }));
 
 import { WebMlsService } from './WebMlsService';
+import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
 
 /**
  * The browser socket, replaced by a handle the test can close by hand.
@@ -65,6 +66,7 @@ async function connected() {
 
 describe('WebMlsService page lifecycle', () => {
   beforeEach(() => {
+    resetPageLeavingForTests();
     FakeSocket.last = null;
     vi.stubGlobal('WebSocket', FakeSocket);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -122,5 +124,43 @@ describe('WebMlsService page lifecycle', () => {
     window.dispatchEvent(new Event('pageshow'));
 
     expect(reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('reconnects a socket that closed after a beforeunload the page stayed after, at the proof it stayed', async () => {
+    const { reconnect, socket } = await connected();
+
+    // A prompt answered "Stay", a `mailto:` link: the page may be leaving, and a close is held...
+    window.dispatchEvent(new Event('beforeunload'));
+    socket.readyState = 3;
+    socket.onclose!({ code: 1006, reason: '' });
+    expect(reconnect).not.toHaveBeenCalled();
+
+    // ...until the member acts on the page: it stayed, and the socket it lost is asked back, once.
+    // THE DEFECT: a flag only a `pageshow` cleared kept every later close silent for good.
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(reconnect).toHaveBeenCalledTimes(1);
+
+    // And a later real drop is a lost connection again.
+    const next = await connected();
+    next.socket.readyState = 3;
+    next.socket.onclose!({ code: 1006, reason: '' });
+    expect(next.reconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks once when the proof it stayed is the page becoming visible - the visibility hook does not ask again', async () => {
+    const { reconnect, socket } = await connected();
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+
+    window.dispatchEvent(new Event('beforeunload'));
+    socket.readyState = 3;
+    socket.onclose!({ code: 1006, reason: '' });
+
+    // `visible` is both the departure model's proof and the service's own reconnect trigger.
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    debug.mockRestore();
   });
 });

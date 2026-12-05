@@ -5,6 +5,7 @@ import { UsersService } from './users.service';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
 import { UserRowGoneError } from './user-write';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import {
   HELD_NOTEPAD_SQL,
   NotepadChangedException,
@@ -312,6 +313,93 @@ describe('UsersService.update', () => {
   });
 });
 
+describe('UsersService.eraseBio', () => {
+  const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
+
+  /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
+  function make(bio: string | null | undefined, affected = 1, pendingErasure = 0) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('account_erasure_jobs')) return [{ pending: pendingErasure, blocked: 0 }];
+      return bio === undefined ? [] : [{ bio }];
+    });
+    const save = jest.fn(async (_e: unknown, row: unknown) => row);
+    const update = jest.fn().mockResolvedValue({ affected });
+    const manager = {
+      query,
+      save,
+      create: jest.fn((_e: unknown, row: unknown) => row),
+      getRepository: jest.fn(() => ({ update })),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    return {
+      service: new UsersService({} as Repository<User>, dataSource, makeBlocksStub()),
+      query,
+      save,
+      update,
+    };
+  }
+
+  it('records the erased text, actor, role and reason, and sets the bio to NULL, in ONE transaction', async () => {
+    const { service, save, update, query } = make('an offensive bio');
+    await expect(service.eraseBio('u1', record)).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    // THE RACE: the per-subject erasure lock comes FIRST, then the erasure state, then the row.
+    const order = query.mock.calls.map(([sql]) => sql);
+    expect(order[0]).toContain('pg_advisory_xact_lock');
+    expect(order[1]).toContain('account_erasure_jobs');
+    expect(order[2]).toContain('FOR UPDATE');
+    expect((query.mock.calls[0] as unknown[])[1]).toEqual(['account-erasure:u1']);
+    expect(save).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targetUserId: 'u1',
+        actorUserId: 'actor-1',
+        actorRole: 'bde-moderator',
+        erasedBio: 'an offensive bio',
+        reason: 'insult',
+      })
+    );
+    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+  });
+
+  it('records NOTHING while the account is being erased (409), and never reads the bio', async () => {
+    const { service, save, update, query } = make('text', 1, 1);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(
+      BioErasureAccountBeingErasedError
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('FOR UPDATE'))).toBe(false);
+    log.mockRestore();
+  });
+
+  it('writes nothing for a bio already empty', async () => {
+    for (const empty of [null, '', '  ']) {
+      const { service, save, update } = make(empty);
+      await expect(service.eraseBio('u1', record)).resolves.toBe(false);
+      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers 404 for a row that is gone, and records nothing', async () => {
+    const { service, save } = make(undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('fails as a whole when the update finds no row (the transaction rolls the record back)', async () => {
+    const { service } = make('text', 0);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
+    warn.mockRestore();
+  });
+});
+
 /**
  * The MiConnect profile is REPLACED at every sign-in (WP3): a claim that vanished at authentik must
  * clear the column, and `promo`/`formation` follow the first cursus entry.
@@ -338,7 +426,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     cursus: [{ formation: 'ISMIN', promo: 2025 }],
     posts: ['ALUMNI' as const],
     alumniLinked: null,
-    mailClass: null,
+    mailClass: 'none' as const,
   };
 
   function makeService(existing: Partial<User> | null, affected = 1) {
@@ -365,7 +453,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
         cursus: [],
         posts: [],
         alumniLinked: null,
-        mailClass: null,
+        mailClass: 'none',
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[OIDC_PROFILE_SHRANK]'));
       warn.mockClear();
@@ -406,7 +494,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       cursus: [],
       posts: ['EMSE'],
       alumniLinked: false,
-      mailClass: null,
+      mailClass: 'student',
     });
     // The changed claims as one column update; the row read is never saved back.
     expect(save).not.toHaveBeenCalled();
@@ -440,12 +528,46 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       { id: 's1' },
       expect.objectContaining({ mailClass: 'student' })
     );
-    // And a claim that vanished takes the class away: not offered, never a stale "student".
+    // And a claim for the OTHER class moves it: the mapping's answer, when there is one, is applied.
     const back = makeService({ ...stored, mailClass: 'student' });
-    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'staff',
+    });
     expect(back.update).toHaveBeenCalledWith(
       { id: 's1' },
-      expect.objectContaining({ mailClass: null })
+      expect.objectContaining({ mailClass: 'staff' })
+    );
+  });
+
+  it('never downgrades a known class to none on one sign-in without the claim, and accuses it', async () => {
+    // A CAS student whose claim vanished once (an edited e-mail, a mapping that threw) keeps the tab.
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { service, update } = makeService(stored);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+      expect(update).not.toHaveBeenCalled();
+      expect(user.mailClass).toBe('student');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[MAIL_CLASS_KEPT]'));
+    } finally {
+      warn.mockRestore();
+    }
+    // An account that never had a class (NULL) does get `none`: the one sign-in that can know it.
+    const fresh = makeService({ ...stored, mailClass: null });
+    await fresh.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    expect(fresh.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'none' })
     );
   });
 
@@ -485,7 +607,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       mailClass: 'student',
     });
     // The class is the one thing the answer must not claim unwritten (the relay reads the column).
-    expect(user.mailClass).toBeNull();
+    expect(user.mailClass).toBe('none');
     // Every other claim joins the answer whatever the write did, exactly as before the mail class.
     expect(user).toMatchObject({ campus: 'saint-etienne', displayName: 'A B 2' });
     warn.mockRestore();

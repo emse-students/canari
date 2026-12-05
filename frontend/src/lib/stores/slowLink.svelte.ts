@@ -1,6 +1,7 @@
 import { globalSession as session } from '$lib/stores/globalChatSingleton.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { leaderReportsNoSocket } from '$lib/mls-client/tabLeaderLink.svelte';
+import { resumeOwed } from '$lib/stores/resumeOwed.svelte';
 
 /**
  * The ONE connection indicator, drawn as a ring around the header avatar (owner, 2026-11-11):
@@ -8,7 +9,8 @@ import { leaderReportsNoSocket } from '$lib/mls-client/tabLeaderLink.svelte';
  * - `slow` (amber): answers are arriving, slowly (`connectivity.slow`, derived from observed
  *   latency, never a guess);
  * - `offline` (grey): the transport reaches nothing (`connectivity.isOffline`);
- * - `reconnecting` (grey too): the link is back but an offline unlock is not promoted yet.
+ * - `reconnecting` (grey too): the link is back but an offline unlock is not promoted yet, or a
+ *   return to the screen stopped on a failed step and is owed again (`resumeOwed`).
  * A leader tab's own dropped socket does NOT move the ring: the reconnect ladder owns it and has no
  * last rung (`scheduleReconnectImpl`), so there is no durable "gave up" fact to show; the ring is
  * green independently of that socket (a limit, written on the wiki). A follower tab with no leader
@@ -28,11 +30,15 @@ export function deriveConnectionState(input: {
    * this is the one durable socket fact the code holds (`isHeaderConnected`'s old second half).
    */
   followerWithoutLeaderSocket: boolean;
+  /** A return stopped on a failed step, owed again: socket paused, MLS work parked (`resumeOwed`). */
+  resumeOwed: boolean;
   slow: boolean;
 }): ConnectionState | null {
   if (!input.isLoggedIn) return null;
   if (input.isOffline) return 'offline';
-  if (input.isOfflineSession || input.followerWithoutLeaderSocket) return 'reconnecting';
+  if (input.isOfflineSession || input.followerWithoutLeaderSocket || input.resumeOwed) {
+    return 'reconnecting';
+  }
   return input.slow ? 'slow' : 'connected';
 }
 
@@ -48,6 +54,7 @@ export const connection = {
       isOffline: connectivity.isOffline,
       isOfflineSession: session.isOfflineSession,
       followerWithoutLeaderSocket: !session.isTabLeader && leaderReportsNoSocket(),
+      resumeOwed: resumeOwed.value,
       slow: connectivity.slow,
     });
   },

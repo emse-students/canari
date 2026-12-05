@@ -135,6 +135,7 @@ describe('categoryOfDataPush', () => {
     'social_admin_profile_correction',
     'social_admin_report',
     'social_admin_alumni_duplicate',
+    'social_community_nickname_report',
   ])('never files %s: an item waiting for the admins always goes out', (contentKey) => {
     expect(categoryOfDataPush({ type: 'social', contentKey })).toBeNull();
   });

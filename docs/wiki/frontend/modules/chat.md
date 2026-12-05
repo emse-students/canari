@@ -10,7 +10,7 @@
 - Real-time message delivery via WebSocket (chat-gateway).
 - Offline message delivery via pull on reconnect (`fetchPendingMessages`).
 - Message reactions, edits, deletes.
-- Media attachments (images, files — CEK in MLS ciphertext).
+- Media attachments (images, files - CEK in MLS ciphertext).
   A generic file is a COMPACT ROW (2026-11-09, design audit M6): bubble-tone fill, no border, 36 px tile, ~56 dp tall (was a 70 dp bordered card); the 44 dp download button sets the floor (`MessageMediaRenderer`).
 - Read receipts.
 - In-chat message search.
@@ -1755,6 +1755,91 @@ now share one promise, `theElection`, created by whichever flush arrives first: 
 deferral line, one decision line. It is never reset because the election does not reopen - once
 decided, the `undecided` guard returns before the promise is read at all. Nothing about correctness
 changed here; every waiter always resumed. What twenty lines cost is the reader.
+
+### The lead is released when the page leaves, never at `beforeunload` (2026-11-29)
+
+**Found in the review of #4223.** `tabLeader.ts` released the leader's Web Lock on `beforeunload`
+(`decide('follower')`, then the release), and the localStorage leader said `leader_closing`, cleared
+its keys and stopped its intervals there. `beforeunload` is not a departure: `navigation/unsavedChanges.ts`
+cancels it (SvelteKit's `nav.cancel`), the map and space editors prompt, and a `mailto:` or `tel:`
+link fires it while the page goes nowhere. After any of them the page that led ran on as a
+`follower` with no request for the lock. Another tab took the lead, or (a sole tab) none led, and
+nobody held the socket or the MLS state's write right until a reload. The leader tab holds the MLS
+state on the web, so this was MLS ownership.
+
+**Now (one model, not two).** `utils/pageUnload.ts` already decides the departure for the request
+holds ([offline](../offline-and-weak-network.md#a-request-the-page-cancelled-by-leaving-is-not-a-transport-failure-2026-11-28)):
+`beforeunload` is MAYBE LEAVING, the `pagehide` (not `persisted`) after it is LEFT, and any
+`pageshow` lifts LEFT. It tells the same transitions to `onPageDeparture` listeners, and the election
+is one (`leaveTheElection`, `rejoinAfterDeparture`):
+
+| Event | What the election does |
+| --- | --- |
+| `beforeunload`, then input or `visible` (the prompt answered "Stay", a `mailto:`) | nothing: the lead, the lock and the serving lock stay |
+| `pagehide` (not `persisted`) after `beforeunload` - or ANY non-persisted `pagehide` on the Web Locks path | a leader decides `follower` FIRST, then releases the lock (`leaderLockReleasedForUnload` becomes true, so a `pagehide` flush that settles after it is refused as the unload's); a follower withdraws its queued request; a lead handed over and not taken is released. The localStorage leader says `leader_closing` and clears its keys here |
+| `pageshow` after that (no engine should deliver one: said at warn) | a released lead is handed over as a lost one (`handOver`: the session hears `lead-moved` and reloads, or queues again); a withdrawn request is queued again |
+
+A prevented `beforeunload` followed by `pagehide` still releases: a prompt answered "Leave" leaves
+with the event prevented.
+
+**What the `beforeunload` release protected, and how it still holds.** It let a reload's page take
+the lead at once. A reload's page whose login runs after the old document's `pagehide` finds the lock
+free. One whose login runs BEFORE it - Chromium unloads the old document in its own process after the
+new one committed - found the lock held by its own predecessor, followed, was granted the lock from
+the queue, and reloaded once more as promoted in place. So, from facts and with no clock (review of
+#4251):
+- a document that wins the lock and serves reads its own Web Locks `clientId` from
+  `navigator.locks.query()` (the held `canari-tab-leader` entry is necessarily its own);
+- at `beforeunload` a serving leader writes it to `sessionStorage` (`canari_tab_leader_predecessor`),
+  and removes it when it stops leading (`decide('follower')`) - NOT when the page proves it stayed: a
+  click during a slow navigation is such a proof, and the page leaves all the same;
+- the next document of the tab reads and removes the mark AT ITS MODULE IMPORT, and its election uses
+  that read. A document that never runs an election (a login screen) still spends it - which is what
+  keeps a mark COPIED by "Duplicate tab" or `window.open` with an opener (both copy `sessionStorage`)
+  from reaching a later reload of that tab, where it would wait on a leader that is alive. And a
+  serving leader whose page stayed says `leader_serving` again, so any wait aimed at it ends on that
+  fact (review of #4251). When the
+  lock's holder is that client AND its navigation type is `reload`, it waits in the queue
+  (`waitForTheLead`), without `aTabServes()` (the predecessor still holds `canari-tab-serving`). It
+  terminates because the predecessor's navigation has committed: the browser releases its locks at its
+  `pagehide` or when it is destroyed. Another tab's follower queued first is the `leader_serving` case
+  `waitForTheLead` already covers. No mark, another holder or another navigation type takes the
+  ordinary path.
+
+**A non-persisted `pagehide` releases the lead even when the departure model did not read it as
+LEFT** (review of #4251): that model reads LEFT only after a `beforeunload` nothing lifted, and a click
+during a slow navigation lifts it - the page then left holding the lead, and its reload healed by
+reloading once more. The `pagehide` without `persisted` always means the document is discarded, so
+`watchPageLifecycle` releases on it as well (a second call is a no-op) - **except in a Tauri
+WebView**, where it keeps the lead and says so: one document and no other tab, so the release gains
+nothing, and a WebView `pagehide` on a backgrounding (unmeasured) would refuse the persister's
+`pagehide` checkpoint and reload every return to the app. A stayed page re-sends `leader_serving`
+only if this document wrote the mark. Of the two answers the review
+offered, this one was taken over writing the mark when the document starts serving: a mark present for
+a leader's whole life would be copied into EVERY duplicated tab, where today only a tab duplicated
+after a prompt answered "Stay" carries one. A document that dies with no `pagehide` at all (a crash)
+needs no release of its own: the browser's release is the same fact. **The socket follows the same model**: its `disconnect`
+frame is said at `left`, and a close after a `beforeunload` the page stayed after is reconnected, once, whichever of the proof
+and the service's own `visible` hook comes first
+([auth](auth.md#and-what-is-not-a-reconnect-the-page-leaving)).
+
+Tests: `tabLeader.departure.test.ts` (a cancelled `beforeunload` on a sole tab, then input, keeps
+the lead and the lock; a cancelled one promotes no other tab; a prevented `beforeunload` moves nothing
+and the `pagehide` after it hands over; a reload whose election runs BETWEEN the old page's
+`beforeunload` and its `pagehide` leads with no promotion; the mark survives a page that stays, goes
+with the lead, and is ignored for a navigation that is not a reload; a copied mark spent by a document
+that runs no election never makes a later reload wait on a live leader; a page waiting on a
+predecessor that stays follows it on its `leader_serving`; a click during a slow navigation still
+hands the lead to the reload at the `pagehide`; a leaving follower withdraws its request; a `pageshow`
+after leaving hands over and accuses), `tabLeader.freeze.test.ts` (any non-persisted `pagehide`
+releases), the localStorage case in `tabLeader.test.ts`, `pageUnload.test.ts` (the transitions told,
+and isolated), `WebMlsService.pageLifecycle.test.ts` (a close after a cancelled `beforeunload` is
+reconnected at input; at `visible`, asked once) and `initializeConnection.test.ts` (`disconnect` only
+at the departure). The election's documents can also import the module and run no election
+(`noElection`).
+The election's documents now record their listeners from before the module's import
+(`tabLeaderDocuments.test-helper.ts`), so each one's own `pageUnload` instance hears its own events;
+`leavePage` delivers a real unload (`beforeunload` then `pagehide`).
 
 ### The lead goes to a tab that can serve: a hidden leader hands it over (2026-11-10)
 
@@ -4141,7 +4226,7 @@ conversation, ~0.1-0.3 s by the per-operation cost above), so this catch-up goes
 ~5 s. **What remains is per frame and not batched here**: a reaction stores itself and a peer's read
 mark saves the conversation row before its handler returns (~4.2 s of this drain); batching them is
 batched since 2026-11-28 ([below](#the-reactions-and-read-marks-of-a-catch-up-are-written-once-2026-11-28)); the
-reading on the Mi 9T PASSED on `1.8.1-alpha.2` (2026-11-25: 136 frames drained in 2245 ms with the pane at the end; scrolled up, 67 frames in 1985 ms, `scrollTop` unchanged, banner gone with the drain). The unread pill showed no count after it: [backlog](../../backlog.d/reading-owed-the-scroll-to-bottom-arrow-counts-a-catch-up.md).
+reading on the Mi 9T PASSED on `1.8.1-alpha.2` (2026-11-25: 136 frames drained in 2245 ms with the pane at the end; scrolled up, 67 frames in 1985 ms, `scrollTop` unchanged, banner gone with the drain). The unread pill showed no count after it; fixed, and read on the Mi 9T on `1.8.4-alpha.6` (2026-11-30, below).
 
 #### The reactions and read marks of a catch-up are written once (2026-11-28)
 
@@ -4256,8 +4341,8 @@ asks for no history).
 frames: that no frame above the end is drawn at an open, and that the arrow and the stale pill are
 gone at rest. **Not proved from code:** the exact interleaving that left the flag down at rest (the
 two writers and the inflated overflow can produce it; the exported log's INFO line `left the bottom
-with no finger on the pane` would name it if it survives). The reading is
-[backlog](../../backlog.d/reading-owed-a-dm-opens-at-its-end-in-one-render.md).
+with no finger on the pane` would name it if it survives). The reading passed on both phones (2026-11-25 to 2026-11-30,
+[device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
 
 #### The trace of the passes inside a glide (2026-11-25)
 
@@ -4435,7 +4520,7 @@ window, the orphan buffer, by [the one after it](#rows-before-ratchet-the-orphan
 
 The step above stores what the BUFFERS hold. Its first follow-up, a poison row told from a
 transient failure, is built [below](#a-poison-row-is-dropped-not-kept-2026-11-19); the other, a metric
-for the withheld acks, is [a backlog entry](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md). Two windows of the same class were left (the
+for the withheld acks, is [built below](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02). Two windows of the same class were left (the
 backlog entry, raised by the review of #3786), each
 milliseconds long - and the [charter](../../../principes.md)'s second principle does not count in
 milliseconds.
@@ -4655,6 +4740,173 @@ while a hold's step runs is settled by that step without spending the failing-st
 a window's close; one key holding both kinds; a settle whose write fails or that throws keeps the row
 and refuses the hold; the cap does not refuse a framed orphan.
 
+#### Rows before ratchet: the redelivered dispatch, the walk's marks, and the rate (2026-12-02)
+
+Three follow-ups of the reviews of #3851, one pull request.
+
+**1. A frame whose dispatch threw is redelivered as a LOSS, not a duplicate.** A frame that decrypted
+and whose dispatch threw is not acknowledged ([below](#a-poison-row-is-dropped-not-kept-2026-11-19)).
+But its generation is spent and its fingerprint was noted consumed before the dispatch. So the next
+copy failed `SecretReuseError`, and `handleUnreadableFrame` acknowledged it as a duplicate: its effect
+was lost. A MESSAGE is safe, because its add keeps the row with its `frameId`. A frame carrying no
+message (a reaction, a system event, a call signal) had nothing keeping it.
+
+Now, for such a frame, the handler TAKES BACK its consumption (`retractFrameConsumed`,
+`utils/chat/history.ts`):
+
+- the ring entry becomes a failed dispatch (`noteFrameDispatchFailed`, `inboundFrameLedger.ts`);
+- the durable mark leaves the seen set, which is re-registered so the next checkpoint writes it
+  without the mark;
+- a checkpoint is asked AT ONCE (`persistNow`, review of #4382). One taken during the dispatch's
+  awaits may already have made the mark durable; without a checkpoint after the retraction, a kill
+  brought the mark back at the reload and the copy was acknowledged as a duplicate.
+
+**What this asks of a system handler.** The events of `SYSTEM_EVENTS_OWING_THEIR_ROW` carry no
+message, so their consumption is retracted when their dispatch throws, and the reconcile may deliver
+the same event again. A side effect such a handler applied BEFORE it threw then runs twice, so each
+of those handlers must be idempotent: deleting a deleted row, or removing a removed reaction, is a
+no-op.
+
+The next copy is then judged a loss and raises the id-addressed reconcile (`raiseReconcile`). In this
+session it is read once by `takeFrameDispatchFailed` and said `its dispatch threw`; after a reload no
+ledger holds it. Removing a mark is the survivable direction: at worst a re-accusation.
+
+**2. The archive walk's marks wait for its rows and its install.** The walk added its marks to the
+SHARED seen set as it decrypted. That was before the replay wrote the rows and, for the crypto-worker
+session, before `finish` installed the worker's state into the live client. A checkpoint taken
+mid-walk sealed marks ahead of both, and a kill then a reload SKIPPED those frames as read. A refused
+install (`installUnlessOvertaken`, `swapClientMonotonic`, a failed `finalize`) left them pending too.
+
+Now the walk keeps its marks in a set of its own (`markSeen`). `publishWalkMarks` adds them to the
+shared set at the end, and only when both hold:
+
+- every row write returned;
+- `MlsDecryptSession.finish()` resolved `true`, meaning the advance is the live client's. That is
+  always true for a sequential session, and the install's verdict for a worker one.
+
+Otherwise they are dropped, said once, and the next replay walks those rows again. **The stream
+cursor follows the same verdict** (review of #4382): a walk whose advance was not installed returns
+no commit, decided after `finish`. A cursor committed over a refused install skipped those frames for
+good, and the walk the drop line promised never ran. Within the walk, a row is "already read" when
+it is in the shared set OR in the walk's own marks (`alreadySeen`): a row met again on a later page
+is not decrypted twice. The live copy of a
+frame decrypted mid-walk still reads as already read, because the walk notes the in-memory ring at
+the decrypt (WP-FALSELOSS-2).
+
+**The ring entries are NOT taken back on a refused install** (review of #4382), and nothing is lost by
+it. A refused worker install discards the advance, so the frames are unspent in the live client: a
+live copy arriving in this session is acknowledged as already read, and its row was written by the
+walk. The ring lives only in memory, and the next walk, which commits no cursor past those frames,
+decrypts them again. A refused install logs once at WARN where it is decided
+(`installUnlessOvertaken`, a failed finalize). The walk then adds one INFO line for both of its
+consequences: the marks dropped and the cursor not committed.
+
+**The sequential session, decided (2026-12-02, reversible).** On Tauri and the web fallback the session
+decrypts IN PLACE: the live client's ratchet advances at `decryptPage`, before the rows are written.
+Two ways to cover that were refused:
+
+- **A row mark held for the whole session.** Between its first decrypt and its write, the walk awaits
+  network page fetches and HTTP lookups. A checkpoint waiting on it closes the decrypt gate, so one
+  hung request would stop every checkpoint and every live decrypt.
+- **Refusing checkpoints during the walk.** It would refuse commits and joins too.
+
+So a checkpoint mid-walk may still make that advance durable without its rows. With the marks
+deferred, a kill there costs a RE-ACCUSATION, not a silent loss. The next replay finds those frames
+spent and says `frame never read here and unreadable for good`. `escalateReconciliation` then asks a
+peer, which re-sends what this device lacks. If a reading shows it matters, the way to close it is to
+write the rows per PAGE ([backlog](../../backlog.d/p2-rows-before-ratchet-history-catch-up-decrypt.md)).
+
+**3. The rate, on the server.** The withheld-ack episodes and the poison rows used to show only in the
+device's console and in `logMlsMetric` (behind `canari_mls_debug`). Both now reach
+`POST mls/row-health` (`rowHealthReport.ts`, wired by `BaseMlsService` with its platform). The
+endpoint stores nothing and logs one line per report, at WARN except a closed episode, which is a
+recovery and goes to INFO:
+
+- `[ROW_HEALTH] kind=acks-withheld reporter=... platform=... count=N phase=opened|closed`: an episode
+  is reported when it opens, then with its count when it closes. An `opened` with no `closed` is a
+  failure that never clears.
+- `kind=poison-row ... count=N errorName=...`: one line per write BATCH and refusal name, counting
+  the rows it dropped, so a large refused batch is one request rather than one per row (review of
+  #4382). A report the server does not take (offline, throttled) is said at WARN once per page,
+  then at debug.
+
+The rate against the population is one query of the chat-delivery-service log.
+
+**Pinned by:**
+
+- `setupMessageHandler.lostFrame.test.ts`, "a frame redelivered after its dispatch threw": a call
+  signal's copy is a loss, reconciled once, with its durable mark gone; a checkpoint taken during the
+  dispatch is followed by one written after the retraction; a message's copy is a duplicate.
+- `history.checkpointBoundMarks.test.ts`: a checkpoint before `finish` carries none of the walk's
+  marks; a refused install drops them and commits no cursor; a row read on an earlier page is not
+  decrypted again.
+- `mlsDecryptSession.test.ts` and `rowHealthReport.test.ts`.
+- `BaseMlsService.leadLostAck.test.ts`: the episode is reported opened, then closed with its count.
+- `useMessaging.rowsBeforeRatchet.svelte.test.ts`: a poison drop is reported, and two in one batch
+  are one report counting two.
+- `messaging.controller.row-health.spec.ts`: the line, and no field forging one.
+
+#### Rows before ratchet: the re-seal and the resume write (2026-12-02)
+
+Two writes of the MLS state ran outside `persistCheckpoint`, so outside both holds above (reviews of
+#3851). Each could make durable a ratchet advance whose row was only in memory.
+
+- **The device-key change** (`BaseMlsService.changeDeviceKey`) re-seals the live state under the new
+  key, which is an export. It is now a CHECKPOINT UNDER ANOTHER KEY: it runs the same body as
+  `persistCheckpoint` (`checkpointBody`). The writer is the only difference: the re-seal instead of
+  the current key's write. The body does four things:
+  - it takes both holds, in their order;
+  - it stages the ledgers into the same write, and restages them if the write fails (review of #4375,
+    which caught the first build staging none);
+  - on the web, it reopens the decrypt gate at the capture;
+  - when a row cannot be stored, it REFUSES the change (`MlsCheckpointNotWrittenError` at `rows`).
+    Nothing is re-sealed, the key does not move, and the PIN change ends
+    `interrupted at the mls step`, which the recovery finishes.
+
+  **It runs in an EXCLUSIVE turn** (`CheckpointTurns`, review of #4375). A checkpoint that had read the
+  OLD key could otherwise land after the re-seal: native orders writes by the export lock, and the
+  web's version guard accepts a later capture. That left `mls.bin` sealed under a key the vault no
+  longer held, and a kill before the next checkpoint opened the recovery at the next launch. Now the
+  re-seal waits for every checkpoint in flight, every checkpoint asked meanwhile waits for it, and
+  the key moves inside the turn. Checkpoints still overlap one another.
+- **The Tauri resume's `live-ahead` write** (`TauriMlsService.reloadStateFromDisk`) was a bare
+  `persistState`. It is now `persistCheckpoint`: both holds, and the ledgers staged in the same
+  write. Before, that write left the seen marks for a later checkpoint, so a kill in between
+  re-accused frames already read
+  ([cold start](../../protocols/history-reconciliation.md#a-cold-start-re-accuses-frames-it-already-read-the-mark-must-be-one-write-with-the-advance-tab-3b-measured-2026-09-08)).
+  **The hand-off is released BEFORE the write.** A row mark could otherwise wait on an operation the
+  hand-off parks, while the write waits on that mark. The reload has answered, so the parked work
+  runs against the live state, and the write takes it too. A refusal is logged and the resume goes
+  on, as a failed persist did: the file stays behind frames the server still lists. A refusal at
+  `rows` is said once, at ERROR, where it is decided; the resume adds one info line. **The resume can
+  wait on a hung row write**: the write waits for its rows like any checkpoint, and a row write that
+  never settles holds it (no timeout, for the reason given above).
+
+**Two more writers stay outside both holds**: the native `oublier_key_packages` and
+`generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
+([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
+They DO take a shared turn now (`inSharedCheckpointTurn`, second review of #4375) and read the key
+inside it, so neither can seal under a key a re-seal is moving away from. The Tauri re-seal also
+moves its own key field (`_deviceKeyB64`) only once its write landed: set before it, a rejected
+write left the next forget sealing `mls.bin` under a key the vault never received.
+
+**Pinned by:**
+
+- `BaseMlsService.rowsBeforeRatchet.test.ts`, "changeDeviceKey - rows before ratchet": the owed row,
+  then the buffered rows, then the re-seal, then the release; a decrypt asked during the re-seal
+  waits; the change is refused while a row cannot be stored, and the key does not move; both holds
+  are released on a failed re-seal.
+- `BaseMlsService.checkpointLedgers.test.ts`, "changeDeviceKey": the ledgers ride the re-seal and are
+  restaged on failure; a checkpoint in flight settles before the re-seal, and one asked during it
+  writes under the NEW key, after it.
+- `TauriMlsService.resumeReload.test.ts`: a live-ahead write waits for an owed row, is taken only once
+  the hand-off is released, and carries the ledgers; the re-seal hands its new key and its ledgers to
+  the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
+  the re-seal runs after it under the new key.
+- `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
+  re-seal woken by the same release never overlap.
+
 #### A poison row is dropped, not kept (2026-11-19)
 
 **The defect (review of #3851).** A kept write is retried by every checkpoint's hold, and while it
@@ -4706,7 +4958,7 @@ history exchange for the conversation that names what this device holds would ca
 meet the same refusal. The alternative was the stall: no checkpoint (no commit, no join, no send's
 durable state) and a frame never acknowledged, for good, for one row nothing on this device can ever
 store. A poison row is a defect in the row's construction, so it is said where a reader sees it, and
-its rate is owed ([the metric](../../backlog.d/p2-rows-before-ratchet-withheld-ack-metric.md)).
+its rate is read on the server ([the metric](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
 
 **A frame that decrypted and whose DISPATCH threw is not a decrypt failure** (review of #3851).
 `handleKnownGroup`'s `catch` was written for decrypt failures; a throw from `addMessageToChat`,
@@ -4870,7 +5122,7 @@ campaign's SEARCH-5 was written to record exactly that, and PASSED by asserting 
 | --- | --- |
 | the in-conversation matcher (`ChatArea.svelte`), the local-store one (`MainChatPage.svelte`), the store search (`useConversations.svelte.ts`) | `foldForSearch` on BOTH sides |
 | the highlighter (`splitWithHighlight`, `chat/messageDisplay.ts`) | `foldWithIndex`, and slices the ORIGINAL |
-| the sidebar filter (`conversationMatchesQuery`, `chat/conversations.ts`) | `foldForSearch` on BOTH sides |
+| the universal search's ranking and message index (`search/rank.ts`, `search/localMessageIndex.ts`), which replaced the sidebar filter on 2026-11-26 ([universal-search](../universal-search.md)) | `foldForSearch` on BOTH sides |
 | the admin user filter (`routes/admin/users`) | `foldForSearch` |
 | five slug builders - workspaces, QR file names, `admin/carte`, `associations/new`, `lists/new` | `slugify` |
 | the native-string guardrail's own comparison (`nativeStrings.test.ts`) | `foldForSearch` |
@@ -6397,7 +6649,7 @@ sidebar order kept when they answer in reverse, and no retry while a sibling is 
   nodes inside a bubble are `select-text` for a mouse but `pointer-coarse:select-none` (a child's
   `select-text` beats the bubble's `select-none`, which let iOS select a word under the sheet);
   "Copier" is the touch way to copy. **The quick-reaction strip above the row is a `role="group"` named "React"** (`data-quick-reactions`), each emoji a 44 px button named "React with X" with `aria-pressed`, the glyph `aria-hidden` (S17, 2026-11-20: the iOS accessibility tree did not list the emojis; read again on the phone).
-- **Read receipts**: three states — sent / delivered / read — with distinct icons. In a DM the
+- **Read receipts**: three states - sent / delivered / read - with distinct icons. In a DM the
   reader's "Lu" marker sits under the NEWEST message of the conversation the peer has read, which must
   be the viewer's own (`dmReadAnchorId`, owner, 2026-11-13, the Messenger placement - it reuses
   `seenByAnchors`, so a DM and a group agree on "the last thing they saw"): everything read puts it
@@ -7782,6 +8034,23 @@ Now `conversationRecency(convo)` (`utils/chat/conversations.ts`) is the time (`m
 
 **The server's newest visible frame is a floor under the key (2026-11-24).** Owner report on a new web device (prod `1.7.3`): _"mes discussions ne sont pas dans l'ordre"_. A new device learns its 153 conversations from `GET /mls/users/:id/groups` at once, and their history over the next two minutes, oldest page first (`history_bundle` chunks of 200), from the members' devices that happen to be online; some never arrive (a group nobody online can answer for). So the list was ordered by group creation (`startedAt`) and then by whatever page had landed - and stayed wrong for every conversation whose history never came. The server already holds the fact every device of every member would agree on: the receive time of the newest frame it accepted into the group. `dm_group_last_message` (migration 057, one row per group) records it for every VISIBLE frame - `silent` false, durable, not addressed, never a Welcome or a Commit - upserted with GREATEST, so it only moves forward. **A table of its own, never a column of `dm_groups`:** an UPDATE of the group row takes FOR NO KEY UPDATE, which conflicts with the FOR SHARE every send into the group takes on that row (`enqueueForLiveGroup`), so the sends of one group would have queued behind each other's note (the first build did exactly that, and its comment claimed the opposite - review of #4064); the insert reads the group row FOR SHARE and only while it is live (`deletedAt IS NULL`), which conflicts with no send and, after a deletion that held the row, inserts nothing - so the post-commit note can never leave a row on a tombstone (`057_dm_group_last_message.integration.spec.ts` holds a FOR SHARE and writes under a 1 s lock timeout, with an UPDATE of the group row as the contrast that does time out). The row goes with its conversation (ON DELETE CASCADE, and `GROUP_OWNED_TABLES` for the soft delete that keeps the tombstone), and the hourly retention sweep deletes it once older than the queued copies it stands for (`MESSAGE_RETENTION_MS`, 90 days). A repeat that finishes an interrupted first send notes it at the first copy's instant (`finishFirstCopy`). The members' list returns it and is ordered by it - **except to a seat still awaiting admission** (someone who followed an invitation link and was never let in), which gets `null` and is sorted by the row's last update; the single-group read (`GET /mls/groups/:groupId`) never carries it. The client reads it on every connection's discovery sweep (`recordGroupStart`, forward only) into `Conversation.serverLastMessageAt`, PERSISTED on its own (`ConversationMeta.serverLastMessageAt`, SQLite column `server_last_message_at` added on every open), and `conversationRecency` is `max(local key, serverLastMessageAt)` - the local history takes over once it reaches the fact, and a reload keeps the floor whatever page is loaded (`updatedAt` alone was read back only while no message was). **Which notices move it:** every group event the members see travels as a visible frame, so the server cannot tell it from a message - a rename, `memberAdded`, `memberRemoved`, `memberLeft`, the photo change and `groupDeleted` all raise the row, where the local key, which skips notices, would not; the same on every device. The row's preview stays the newest LOADED message until the history arrives. **No backfill, and none is possible:** the history stream does not record which frames were silent, so a conversation already quiet when this shipped has no row and keeps the old order (its last update) until its next visible frame. The measurement that says when that residue is gone: `SELECT (l."groupId" IS NULL) AS unknown, count(*) FROM dm_groups g LEFT JOIN dm_group_last_message l ON l."groupId" = g.id WHERE g."deletedAt" IS NULL GROUP BY 1`, run N days after the deploy - the `unknown` share should fall to the conversations silent for N days. No content and no author: it is one more time per conversation of the kind every queued copy already carries, kept no longer than they are (register C3, and the privacy policy). Tests: `conversations.recency.test.ts`, `serverGroupConversation.groupStart.test.ts`, `sqliteConversationColumns.test.ts`, `members.controller.user-groups.spec.ts`, `messaging.durability.spec.ts`, `messaging.send-race.spec.ts`, `group-purge.spec.ts`, `queued-payload.integration.spec.ts`, `057_dm_group_last_message.integration.spec.ts`.
 
+**A row with no activity sorts after every row that has some (owner, 2026-12-01).** Report, just after adding a new device: conversations that were empty, or held only community invitations, sat at the TOP. Cause: the key of such a row is a seed (`lastMessageAt`: the creation moment, or the joiner's admission time `admissionSeed`) or the server floor, and both are recent by construction - the server also counts an invitation frame as a visible frame and cannot tell it from a message. `conversationHasActivity` (`utils/chat/conversations.ts`) is now the FIRST tier of `compareConversationRecency`, the one order of the sidebar, the home `ConversationsMiniPanel` (it used to sort on `meta.updatedAt`, a second copy), the share sheets and the other consumers: a real message (not a notice) is activity; messages loaded but ALL notices (a `channel_invitation` card is a system row, so an invitation alone never lifts a row - owner's decision) is NOT, whatever the server floor says; NOTHING loaded (a stub) is decided by the PERSISTED fact `hasRealMessage` (`ConversationMeta`, SQLite column `has_real_message` added on every open, written by `toConversationMeta` from the loaded messages), so a cold start never sinks a conversation with history for the 17-112 s its page takes to load - the server floor cannot do that job, `dm_group_last_message` has no backfill for a conversation quiet before 2026-11-24 (review of #4344). A legacy meta WITHOUT the field is restored as `true` and keeps its stored position; a page that comes back empty with no server floor settles it `false`. A row with no meta at all (a new device) is decided by `serverLastMessageAt > 0`, so a conversation with real history not restored yet is not sent to the bottom once the discovery sweep has run. `recentDirectPeers` ("Nouvelle discussion") applies the same tier. Rows without activity keep their seed order among themselves. Consequence accepted: a conversation you just created sorts below the active ones until its first message. Known residue: a long history whose only restored page holds notices ranks as empty until a real message lands. Test: `conversations.recency.test.ts`.
+
+### The home "Discussions" card lists recent salons beside the conversations (2026-12-05)
+
+Owner, 2026-12-05: _"ca pourrait etre bien aussi d'avoir les salons recents, pas que les discussions"_. Reversible lead decision, charter principle 3 (your attention is not for sale) deciding the muted case. `ConversationsMiniPanel.svelte` (the card with "Tout voir" and "Ouvrir la messagerie") draws ONE list, the same 20 rows as before, ordered by the ONE recency rule (`compareConversationRecency`), conversations and salons together.
+
+- **Which salons** (`utils/chat/recentSalonRows.ts`, pure and tested): a salon row of the conversations map (`channel_<uuid>`, which exists only for a community the account belongs to and a salon it may read), active, with ACTIVITY (`conversationHasActivity`: an empty salon is not news), and NOT muted (`isSalonMuted`, so a busy salon the member silenced never drowns the personal conversations). A community muted as a whole is every one of its salons muted, which is how the client holds it.
+- **Where the time comes from.** A salon's rows are not kept on the device, so before this the client knew a salon's last activity only from a live arrival of the session. `GET /api/channels/unread-counts` now also answers `lastAt: { [channelId]: ms }`, the newest NON-SILENT row's time per countable salon (one index probe per salon on `IDX_channel_messages_channel_created`; a muted salon is absent, like from `counts`). The existing `reconcileSalonUnreadFromServer` applies it (`applySalonLastActivity`) to the salon's `serverLastMessageAt`, raised only: no second request, and the time only is sent - nothing of a row. An older server sends no `lastAt` and the salons listed are the ones this device already holds rows for.
+- **A row** shows the community's avatar (`ConversationTile` `communityAvatar`; the sidebar keeps its `#`), the title `# <salon> · <community>` (`post_conversations_salon_title`), the relative time, the unread badge, and a preview ONLY when a row of the salon is already decrypted in memory (live arrival or a salon opened this session, `previewContentOf`). The salon list itself shows no preview, so nothing is decrypted or fetched for this card; with no row loaded the line reads "Ouvrir pour lire les messages" (`post_conversations_salon_preview_unloaded`) rather than the conversation's "E2E channel established".
+- **A tap** opens the salon: the same carried opening as a conversation (`requestConversationOpening`), navigating to `/communities` (`chatDeepLinkRoute`), where `MainChatPage` selects it as a salon.
+- **Offline**: as before for the conversations (the stored baseline). Salon rows need the live map, so a cold offline start shows none until the communities are listed (the community rail is snapshot-hydrated, but its conversation rows are not) - the card never invents one.
+- **A mute is reactive** (`mutedSalons` is a `SvelteSet`, replaced in place): a salon muted here, or named muted by an `unread-counts` answer (another device, or the first answer after a cold start), leaves the card at once. Before the first answer nothing is known to be muted, so a salon held in memory is drawn until then. Follower tabs receive the salons' times with the counts (`unread_counts.lastAt`).
+- **Same 20-row cap**: salons share it with the conversations, so a busy week of salons can push older conversations off the card (the card is a glance; "Tout voir" is the list).
+- **Old notices**: the server cannot tell a notice from a message (rows are opaque), so a salon whose newest visible row is a membership notice written before 2026-10-18 (when notices became `silent`) counts as active at that time; the client's `isNoticeRow` recency wins once the salon's rows are loaded. The `lastAt` probe is a second statement, not folded into the count: the count returns only salons with unread rows, and `lastAt` needs the quiet ones too. It re-joins `channel_members` on the caller, like the count.
+
+Tests: `recentSalonRows.test.ts` (the merged order, the muted, empty and unjoined exclusions), `salonUnread.test.ts` (`applySalonLastActivity`, `lastAt` parsing), `ConversationsMiniPanel.salons.svelte.test.ts` (the rendered row, the muted one absent, the tap), `channel-unread-counts.spec.ts` (`lastAt` on the server). Reading owed: [the dev reading](../../backlog.d/reading-owed-the-home-card-mixes-recent-salons-among-conversations.md).
+
 ### A reply belongs to ONE conversation (2026-10-06)
 
 `useMessaging` held a single `replyingTo`, so a reply armed in a DM stayed above the composer of the
@@ -8086,7 +8355,7 @@ Two consequences of the drafts outliving the page (review of #2614, 2026-10-27):
 
 The owner saw a yellow "1" on the floating arrow while scrolled up in a conversation with nothing new. The badge was `countUnreadForUser` over the WHOLE thread: any foreign row not covered by the read mark - above the viewport, in view, or held back by `serverMarkCeiling` or an unfocused window - raised it. Reactions, edits and pins are not rows and never counted. It is now `countUnreadBelow` (`readState.ts`): the unread rows after `lastVisibleMessageId`, measured by `ChatArea.measureScroll` next to `isNearBottom`; an unmeasured position counts nothing. `readState.test.ts`.
 
-**The count is taken against the marks held when the reader LEFT THE LIVE END (2026-11-25).** The open window marks every arrival read (the read-mark effect has no scroll position), so against the live marks a catch-up into a scrolled-up thread counted 0 and the arrow carried no number (Mi 9T, `1.8.1-alpha.2`). `ChatArea` freezes the reader's counting marks (`pillBaseline`) on the first run away from the end and drops them on the way back or on another conversation; `pillCountingPoint` (`readState.ts`) takes the lower of baseline and live. Reading owed: [backlog](../../backlog.d/reading-owed-the-scroll-to-bottom-arrow-counts-a-catch-up.md).
+**The count is taken against the marks held when the reader LEFT THE LIVE END (2026-11-25).** The open window marks every arrival read (the read-mark effect has no scroll position), so against the live marks a catch-up into a scrolled-up thread counted 0 and the arrow carried no number (Mi 9T, `1.8.1-alpha.2`). `ChatArea` freezes the reader's counting marks (`pillBaseline`) on the first run away from the end and drops them on the way back or on another conversation; `pillCountingPoint` (`readState.ts`) takes the lower of baseline and live. Read on the Mi 9T, `1.8.4-alpha.6`, 2026-11-30: 65 messages arrived with the app away, the pane stayed put and the arrow carried 65, the way down cleared it and the next departure counted from zero ([device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
 
 The position (`utils/chat/visibleRow.ts`) is the last row above the scroller's bottom MINUS its padding (the floating composer's height), found by binary search over the display-ordered `messageRows`; it is re-measured when the thread or conversation changes, not only on scroll, a vanished anchor resolves to the nearest surviving row (logged once), and nothing is counted while pinned to the live end.
 
@@ -8233,12 +8502,14 @@ choose, and the label is composed from what each device already holds.
   (`notificationGroupName` takes the resolved title for a group, `useMessaging`).
 - **A push raised while the app is DEAD** (2026-11-27, the owner's entry of 2026-11-17) is titled
   the same way, composed ON THE PHONE by the one native copy of the rule,
-  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls when the
-  push declares a group (`isGroup`) and names none: the Android FCM service
-  (`nativeUnnamedGroupTitle`), and on iOS both the extension (`unnamedGroupTitle`) and the app
-  process (`CanariUnnamedGroupTitle`, `canari_push.mm`, reading the copies in the app's data
-  directory) through `canari_native_unnamed_group_title`; `messageNotificationShape.test.ts` pins the
-  two iOS call sites and both headers:
+  `src-tauri/src/mobile/unnamed_group_label.rs`, which every native push composer calls for EVERY
+  push that declares a group (`isGroup`; since sealed names slice B the device's own copy of the
+  group's name, `group_names.json`, answers first, then a name the push still carries, then the
+  members - [sealed-names](../../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)):
+  the Android FCM service (`groupTitle`, through `nativeUnnamedGroupTitle`), and on iOS both the
+  extension (`groupTitle`) and the app process (`CanariGroupTitle`, `canari_push.mm`, reading the
+  copies in the app's data directory) through `canari_native_unnamed_group_title`;
+  `messageNotificationShape.test.ts` pins the call sites and both headers:
   - **who** is the group's current tree after the push catch-up: the push decrypt answers
     `treeMembers` (canonical user ids, sorted) from the state it just decrypted with, after its
     in-memory commit catch-up (`with_tree_members`, `background.rs`) - every commit it applied,
@@ -8280,6 +8551,53 @@ Tests: `unnamedGroupLabel.test.ts`, `unnamedGroupLabel.contract.test.ts`, `group
 `a_changed_name_without_a_first_name_drops_the_stale_one` (`display_names.rs`). Nothing here runs
 Kotlin or Swift: the native callers are plumbing around the one Rust call. **Owed on hardware**:
 [the reading](../../backlog.d/an-unnamed-group-s-push-names-its-members-by-first-name.md).
+
+#### A group held as a 1:1 is re-typed from the server's `isGroup` (2026-12-03)
+
+**What the owner saw** (iOS, production `1.8.5`): a list entry titled with ONE person's name on an
+initials tile, above the real 1:1 with that same person - but it was a group of several members, with
+no member list and no group panel.
+
+**Why.** The client keeps no type column for a conversation (`ConversationMeta` stores only
+`kind: 'self'`): a row's type is re-derived from its stored NAME at every boot
+(`deriveConversationIdentity`, `restoredConversationRow`), and `toConversationMeta` writes a `direct`
+row's name as `self::peer`. Before 2026-09-21 a push could not say "group" (`isGroup` did not travel),
+so a push placeholder for an UNNAMED group was typed `direct` with its first sender as the peer
+(`placeholderIdentityForPushEntry`, [the 2026-09-21 fix](#an-unnamed-group-no-name-stored-the-members-first-names-drawn)).
+Persisted as `self::sender`, that row read back as a 1:1 at every boot - and nothing ever asked the
+server again: the discovery sweep re-typed only "Mes notes" (`retaggedAsSelf`), the label repair skips
+a DM-typed row (`repairGroupLabel`), and the boot's DM repair works in one direction only (a row the
+server lists `isGroup: false`). The fix of 2026-09-21 stopped new rows being born that way and never
+reached the ones already stored.
+
+**The fix carries the server's fact to where the row is kept.**
+- **Discovery** (`ensureConversationForServerGroup`, the one pass that reaches every listed group on
+  every connection): a known row typed `direct` whose server row says `isGroup: true` (and not
+  `kind: 'self'`) is re-typed (`isGroupHeldAsDirect`, `retypedAsGroup`) - its peer dropped, its name
+  set to the group id, everything else kept - and saved, BEFORE the label repair, which then gives it
+  the server's name if an older build named it. An unnamed group is drawn by its members' first names
+  on a group tile (the section above); the header and the group panel follow the type. The stored
+  name is now the id, which never parses as a 1:1, so the next boot reads a group.
+- **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates
+  by the same stored name, so such a group and the real 1:1 with its first sender were a "pair" - and a
+  fold DELETES the other group on the server. A fold is now gated on the server's word, as an
+  ALLOWLIST: when a pair exists, the list is read once (`serverKindsOf`), only a row it lists as a 1:1
+  (`isGroup: false`, not "Mes notes") may fold, a row it lists as a group or does not name at all (an
+  empty answer may be transient) is no candidate, said once per row, and no answer folds nothing that
+  boot (a destructive repair gated on knowing the state is broken).
+- **The push placeholder stops guessing** (`placeholderIdentityForPushEntry`): only `isGroup: false`
+  types a row `direct`. An empty `groupName` with no `isGroup` (a native build of 2026-09-15..21, or a
+  push whose group row the server could not read) stays UNTYPED and is labelled by its id; the server
+  answers it later (the boot repair for a 1:1, discovery for a group).
+- **Measured on production before trusting `isGroup: true`** (read-only, 2026-12-03): of the live
+  non-key conversation groups, none flagged `isGroup = true` carries a 1:1's `self::peer` name (the
+  `isGroup: true` rows are named groups or unnamed ones; every `self::peer` row is `isGroup = false`).
+
+No new user-visible string: the group title and tile are the existing Paraglide ones. Tests:
+`serverGroupConversation.groupHeldAsDirect.test.ts` (the re-type, the named case, the reload, a real
+1:1 left alone, the merge refusing a listed group in both orders, a row the list does not name, no
+answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **Owed on
+the owner's phone**: [the reading](../../backlog.d/reading-owed-a-group-held-as-a-1-1-is-re-typed.md).
 
 ## Per-conversation nicknames ("Modifier les pseudos", 2026-11-08)
 
@@ -8755,7 +9073,7 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
   each group is asked; `initializeConnection` hands it "the app left the screen" and "the server is
   unreachable". A pass of 157 groups used to go on for 12 s after the app was paused, and its
   elections then failed in transport and were reported as the server being unreachable
-  ([the suspension entry](../../backlog.d/p3-a-suspension-is-logged-as-the-server-being-unreachable.md)).
+  ([the suspension](../offline-and-weak-network.md#a-request-the-suspension-cut-is-not-a-server-failure)).
   A group not asked is owed (the audit discharges only what was asked). `reconcileGroupOutcome`
   answers `asked` / `no-peer` / `unreachable` / `skipped`, and the pass counts those (never a
   stale deferral); `complete` is false when it stopped, or when an election never left the device.
@@ -8782,3 +9100,88 @@ A reply sent from a build before this fix stays a plain photo on both sides: the
 - **A skipped Graine roster pass is said once per key-group version** (`keyGroupConvergence.ts`,
   `skipSaid`; 961 identical lines before). A pass that RAN despite a record is always said, so a
   resume with no such line skipped.
+
+## Chat photos are sent at 1600 px, with an HD switch (2026-11-29)
+
+**Owner decision, 2026-11-29** ([decisions](../../decisions/owner-decisions-of-2026-11-29.md)): a chat photo is sent at about
+1600 px by default, like WhatsApp and Signal; an "HD" switch at send time keeps the large format.
+
+- **Presets** (`IMAGE_COMPRESS_PRESETS` in `media.ts`): `chat` is 1600 px / quality 0.85 (same as `post`); `chatHd` is
+  2560 px / 0.92, the former `chat`. `chatPhotoPreset(hd)` picks one.
+- **Where it runs**: `prepareMediaFiles` (`useMessaging.svelte.ts`) encodes at the PICK. A photo the default pass changed keeps
+  its picked bytes in `PendingMediaFile.source`. The switch (`photoHdFor` / `setPhotoHd`) is per conversation, off by default,
+  forgotten when the staging empties, and re-encodes the staged photos FROM `source`, so the tile shows the bytes that will be
+  sent. A photo is always re-encoded now (see the section on metadata below), so a staged photo keeps its `source`; the switch is
+  not offered when only GIFs are staged.
+- **UI**: a `role="switch"` pill (`photo-hd-toggle`, lucide `Sparkles`, accent tokens) at the head of the composer's attachment
+  panel; strings `chat_photo_hd_label` / `chat_photo_hd_hint`.
+- **Measured** (2026-11-29, libwebp through sharp, the same encoder family the WebView canvas uses; five real 24 MP camera
+  JPEGs, 6048x4024 or 4024x6048):
+
+| Original | Default (1600 / 0.85) | HD (2560 / 0.92) |
+| --- | --- | --- |
+| 4 051 099 B | 360 116 B | 1 124 784 B |
+| 4 028 060 B | 339 372 B | 1 084 082 B |
+| 2 728 890 B | 236 844 B | 678 814 B |
+| 4 732 005 B | 332 874 B | 1 260 460 B |
+| 4 029 576 B | 348 534 B | 1 122 342 B |
+
+  The default is about a third of HD (about 0.35 MB against about 1.1 MB). The WebView's own canvas encoder is read again on a
+  phone at the next pre-release.
+
+### A picture is always re-encoded, and one that cannot be is refused (2026-11-29)
+
+**Lead decision, reversible, charter principles 1 (your messages are yours: no location leaves with a photo) and 7
+(simple: no byte parser to keep right).** A photo that left as the picked ORIGINAL (`already-small`, `webp-not-smaller`,
+`decode-failed`, `threw`) went out with its EXIF/XMP: GPS position, device, time. A first fix stripped those bytes losslessly
+with a hand-written parser; its review showed that denylist could never be complete (APP3-12, C2PA manifests in APP11, MPF gain
+maps and motion-photo video appended after the image, PNG `tIME`/`caBX`) and that it fell back to the original on a parse
+failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, posts, comments and question images) now:
+
+- **re-encodes every decodable picture through the canvas, always.** The canvas is an allowlist: it keeps pixels and nothing
+  else, and the decode has applied the orientation. WebP at the preset's quality first; a JPEG or HEIC source whose WebP is not
+  at most 85% of the original is also encoded as JPEG at the same quality, and the SMALLER result is sent, never the original
+  (a re-encode can be larger than a small original: it is sent anyway). A PNG is encoded as WebP at quality 1 and as PNG, the
+  smaller wins. No `SKIP_REENCODE_UNDER_BYTES`, no "keep the original" branch is left.
+- **decides by the BYTES, never the label** (`utils/imageFormat.ts`, first 4 KB): a JPEG labelled empty,
+  `application/octet-stream` or `image/gif` is re-encoded; a file the sniff does not call a picture is returned as it is (a PDF,
+  and an MP4 whose `ftyp` brand is not an image brand). Callers gate on `looksLikeImage`, not on `file.type`.
+- **WebKit cannot encode WebP**: `toDataURL('image/webp')` silently answers a PNG. A candidate counts as WebP only if its blob
+  type says so; otherwise JPEG is also tried, and the smallest candidate wins. JPEG is skipped only for a picture that may have
+  transparency (PNG colour type 3/4/6, WebP alpha flag, AVIF), which it would paint black. Each decision logs one
+  `console.debug`: format, every candidate's type and size, the chosen one, a flag when it is larger than the original.
+- **a labelled picture the sniff does not know** (JPEG XL, ICO, JPEG 2000, PSD: `image/*` label, unknown bytes) goes to the
+  canvas like any picture and is refused when it does not decode; it is never sent as it is. A file with neither a picture
+  label nor picture bytes is not this function's to clean.
+- **PNG rules** (`scanPng`, a chunk-by-chunk walk to the first `IDAT`, however far): transparency is colour type 4 or 6, or
+  type 0, 2 or 3 with a `tRNS` chunk; an APNG is an `acTL` CHUNK before the image data (four letters inside another chunk's data
+  are not one). On an engine with no WebP (iOS) a PNG SCREENSHOT stays a PNG - a JPEG would soften its text - unless the PNG is
+  more than 3 times larger than its JPEG encode (a photograph saved as PNG), then the JPEG is sent. **AVIF** declares no
+  transparency, so the decoded canvas is scanned for a non-opaque pixel; a JPEG is tried only when there is none (an unreadable
+  canvas counts as transparent).
+- **only a RE-ENCODED picture keeps its `source`** (`CompressedImage.reencoded`), so the HD switch is offered for photos and
+  never for a GIF or an animated pass-through.
+- **cleans a GIF instead of re-encoding it** (`utils/gifClean.ts`): a canvas would keep one frame. It rewrites the file keeping
+  the header, palette, Graphic Control extensions, `NETSCAPE2.0` and the image blocks; XMP and any other application
+  extension, comments and trailing bytes are dropped, and any irregularity (a plain-text extension, a truncated block) REFUSES
+  the file. An animated WebP or an APNG is kept as it is, logged at warn level: its metadata is not stripped (a known,
+  measured-by-log residual). An SVG is kept as it is (not a photo).
+- **refuses what this engine cannot decode or encode** with `ImageNotCleanableError` (typed; HEIC on Android, AVIF on an old
+  engine, TIFF, BMP, a corrupt file, no canvas, an encoder that produces nothing). The notice is `image_not_cleanable`
+  (fr: "Ce format de photo ne peut pas etre nettoye de ses metadonnees (position, appareil) sur cet appareil : envoie-la en
+  JPEG."), shown by the chat pick (the file is not staged), the comment composer, the question-image editor and the publish
+  failure message. The refusal is logged at warn level (`[media] picture refused ... format=heic reason=undecodable`), so its
+  rate is measurable; nothing falls back to the original. A post that was queued with such a picture meets the same error in
+  `prepareForQueue`. HEIC on iOS decodes in the WebView and is re-encoded like a JPEG.
+- **Verified in headless Chrome** (2026-11-29): a 40x20 JPEG with EXIF orientation 6 and a GPS tag decodes as 20x40 (the
+  orientation is applied by the decode) and its canvas JPEG output contains no `Exif` and no `GPS` bytes.
+- **Cost on the old `already-small` path**, measured in the same Chrome on three real 1500 px camera JPEGs (canvas quality
+  0.85): original 278 320 B -> WebP 149 190 B (sent); original 306 495 B -> WebP 298 934 B (sent, JPEG 327 969 B was larger);
+  original 280 081 B -> WebP 345 536 B and JPEG 332 598 B (the JPEG is sent, +19%: the price of never sending the original).
+
+### The HD switch is serial (2026-11-29)
+
+Re-encodes of a conversation's staged photos run one at a time (`photoSyncByConversation`); each pass reads the switch when it
+RUNS and encodes only the entries whose `hd` marker differs from it, so the last requested state wins whatever order the encodes
+finish in. A pick that finished after the switch moved queues a pass as well. The flag is kept only while photos are staged (set
+only with something staged, deleted when the staging empties, cleared at sign-out).

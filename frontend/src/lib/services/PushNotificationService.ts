@@ -33,6 +33,7 @@ import { readApiJson } from '$lib/utils/apiJson';
 import { isTransportFailure, RefreshFailedError } from '$lib/utils/transportFailure';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
 import { tokenVerdictOf, type TokenVerdict } from '$lib/utils/tokenVerdict';
+import { mailCheckSubscription as mailCheck } from './mailCheckSubscription';
 
 /** Push gateway platform tag sent to the backend (mirrors the server's PushPlatform). */
 type PushPlatform = 'android' | 'ios';
@@ -599,9 +600,20 @@ export async function startPushService(
     return;
   }
 
+  /** Whether THIS attempt sent a registration the server answered (it may have written a new row). */
+  let wroteRow = false;
+  /** What that answer said the row holds for the iPhone's mail check; `null` when it did not say. */
+  let heldMailCheck: boolean | null = null;
   const registerOnce = async (): Promise<PushRegistrationOutcome> => {
+    wroteRow = false;
+    heldMailCheck = null;
     const outcome = await registerAttempt();
     recordPushOutcome(outcomeRecord(outcome), generation);
+    // The iPhone's mail-check want lives on the registration row: a row this attempt wrote may be
+    // new (unsubscribed), and a want still unacknowledged is stated again (`mailCheckSubscription.ts`).
+    if (outcome.ok && platform === 'ios' && !superseded()) {
+      void mailCheck.registered({ apiBaseUrl, deviceId, auth }, wroteRow, heldMailCheck);
+    }
     return outcome;
   };
 
@@ -689,6 +701,7 @@ export async function startPushService(
       // token was taken for registered and never sent again until it rotated.
       const data = (await readApiJson(response, 'POST /api/mls/push/register')) as {
         pushSecret?: string;
+        mailCheck?: unknown;
       } | null;
       const pushSecret: string | undefined = data?.pushSecret;
       // AWAITED, so the secret is stored before this registration counts as finished and the next
@@ -699,6 +712,8 @@ export async function startPushService(
       // otherwise store its secret after the next account's, and the native secret would then not
       // be the one the server holds for that account's row - the two stores in either order above.
       if (superseded()) throw new PushRegistrationSupersededError('its answer is dropped');
+      wroteRow = true;
+      heldMailCheck = typeof data?.mailCheck === 'boolean' ? data.mailCheck : null;
       if (pushSecret) {
         try {
           await invoke('store_push_secret', { secret: pushSecret });
@@ -966,6 +981,8 @@ export async function endPushRegistration(cause: SignOutCause): Promise<number |
     console.error('[Push] could not forget the registration outcome at sign-out', err);
   }
   startedWith = null;
+  // The session's end deletes its registration row on the server, and the mail-check want with it.
+  mailCheck.ended();
   // Every ladder of the session that ended stops recording and sending (`pushSessionGeneration`),
   // and the next account starts its own ladder - permission, attempts, report - not a re-check.
   pushSessionGeneration++;
@@ -1029,75 +1046,4 @@ function pushPlatform(): PushPlatform | null {
   if (!isTauriRuntime()) return null;
   const deviceOs = detectRuntimeDeviceOs('desktop');
   return deviceOs === 'android' ? 'android' : deviceOs === 'ios' ? 'ios' : null;
-}
-
-/**
- * How long a sign-out waits for the server's push deregistration. SHORT ON PURPOSE: it runs BEFORE
- * the revocation and blocks it, so on a stalled link it adds to the revocation's own deadline - the
- * server ends the device's token with the session anyway, so this call is not worth a long wait.
- */
-export const PUSH_DEREGISTRATION_DEADLINE_MS = 6_000;
-
-/**
- * Deregisters this device's push token on the SERVER while the session's credential is still valid.
- * A sign-out AWAITS this before it revokes the session (`clearAuth`): fired concurrently, the
- * revocation could land first and the call came back `HTTP 401` (Mi 9T, `1.6.7-alpha.3`). Never
- * rejects; every failure is logged here and none blocks the sign-out.
- */
-export async function stopPushService(
-  apiBaseUrl: string,
-  bearerToken: string,
-  deviceId: string
-): Promise<void> {
-  if (!isTauriRuntime()) {
-    console.info('[Push] stopPushService noop (non-Tauri environment)');
-    return;
-  }
-
-  // Presence only - the value is a token AND a locale since the language joined the registration,
-  // and this path never reads the token itself (the unregister route takes the deviceId).
-  const registered = sessionStorage.getItem(FCM_TOKEN_STORAGE_KEY);
-  if (!registered) {
-    console.info('[Push] stopPushService noop (no registered token)');
-    return;
-  }
-
-  console.info(`[Push] stopPushService device=${deviceId}`);
-
-  let response: Response;
-  try {
-    // A PLAIN `fetch` UNDER ITS OWN SIGNAL, not `trackedFetch`: that one reports a deadline expiry to the
-    // connectivity store, and two consecutive expiries mark the server unreachable - a sign-out's
-    // deregistration timing out is not evidence about the link (`trackedFetch` has no opt-out).
-    response = await fetch(
-      `${apiBaseUrl}/api/mls/push/unregister/${encodeURIComponent(deviceId)}`,
-      {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${bearerToken}`,
-          'x-user-logged-in': 'true',
-          // READ SYNCHRONOUSLY, AND IT RELIES ON CALL ORDER: at a sign-out this runs from the handler
-          // `clearAuth` calls FIRST, and nothing above awaits, so the identity is still saved here.
-          // `clearAuth` drops it on its next line - an `await` added above this read would send ''.
-          'x-user-id': currentUserId() ?? '',
-        },
-        signal: AbortSignal.timeout(PUSH_DEREGISTRATION_DEADLINE_MS),
-      }
-    );
-  } catch (err) {
-    // A TRANSPORT FAILURE OR THE DEADLINE, never a status (a status is an answer, handled below). It
-    // does not block the sign-out; it is said by what it leaves behind.
-    console.warn(
-      `[Push] FCM token deregistration got no answer - the server still lists device ${deviceId} as a push destination until the session's revocation ends it`,
-      err
-    );
-    return;
-  }
-  if (!response.ok) {
-    console.error(
-      `[Push] FCM token deregistration refused: HTTP ${response.status} - the server still lists device ${deviceId} as a push destination`
-    );
-    return;
-  }
-  sessionStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
 }

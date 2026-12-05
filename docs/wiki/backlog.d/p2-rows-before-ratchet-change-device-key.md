@@ -1,6 +1,8 @@
 ## P2 - rows before ratchet: a device-key change re-seals the state without the holds (review of #3851, 2026-11-19)
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Outside the ledger the decrypt half built
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19)):
@@ -12,3 +14,11 @@ drain can therefore make durable an advance whose row is only in memory.
 **What closing it needs.** Take both holds around the re-seal, in `persistCheckpoint`'s order, and
 refuse the change while a row stands unstored (as a checkpoint is refused); a test that a re-seal
 asked while a row is owed waits for it. **Size: half a day**, Opus review.
+
+
+**Built 2026-12-02 (#4375)** - `changeDeviceKey` runs the checkpoint body under the new key (both
+holds, ledgers in the same write, refused at `rows` while a row stands unstored), in an exclusive turn
+so no checkpoint holding the old key lands after it
+([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+**Owed: the reading** - a PIN change on the web and on the Mi 9T while a conversation is receiving, then
+a reload: every message of the burst is there, and the log shows no `interrupted at the mls step`.

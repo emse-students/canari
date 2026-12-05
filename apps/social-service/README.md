@@ -13,7 +13,7 @@ News feed with Markdown content, media attachments, polls, and reactions.
 - Comments with text, mentions, images, GIFs
 - Emoji reactions
 - Pin/unpin (admin)
-- Report (moderation) — one store, `content_reports`, written by `POST /api/moderation/reports`. Posts, comments and people can be reported; five pending reports auto-hide a post. See [moderation-and-blocking](../../docs/wiki/moderation-and-blocking.md).
+- Report (moderation) - one store, `content_reports`, written by `POST /api/moderation/reports`. Posts, comments and people can be reported; five pending reports auto-hide a post. See [moderation-and-blocking](../../docs/wiki/moderation-and-blocking.md).
 
 ### Channels & Workspaces
 
@@ -69,6 +69,6 @@ bun run start:dev
 
 ## See also
 
-- [Wiki: social-service](../../docs/wiki/services/social-service.md) — Full API, env vars, encryption model
-- [Wiki: Cotisations](../../docs/wiki/cotisations.md) — Membership dues model
-- [Wiki: Payments module](../../docs/wiki/frontend/modules/payments.md) — Payment delegation
+- [Wiki: social-service](../../docs/wiki/services/social-service.md) - Full API, env vars, encryption model
+- [Wiki: Cotisations](../../docs/wiki/cotisations.md) - Membership dues model
+- [Wiki: Payments module](../../docs/wiki/frontend/modules/payments.md) - Payment delegation

@@ -38,4 +38,26 @@ describe('ReactionsByConversation', () => {
     expect((store.get('new', 'm1') ?? []).map((x) => x.emoji).sort()).toEqual(['x', 'z']);
     expect(store.move('old', 'new', ['m1'])).toBe(0);
   });
+
+  it('an older copy never erases a reaction memory holds - set joins, pair by pair', () => {
+    // The 1.8.5 report: a catch-up applied Y's thumb in memory while its stored write was held, and
+    // the boot restore's reload then assigned the stored row (X's alone) - Y's thumb vanished.
+    const store = new ReactionsByConversation();
+    store.set('conv', 'm1', [r('x', '+1', 10), r('y', '+1', 20)]);
+    store.set('conv', 'm1', [r('x', '+1', 10)]);
+    expect(store.get('conv', 'm1')).toEqual([r('x', '+1', 10), r('y', '+1', 20)]);
+  });
+
+  it('a newer state of a pair still wins, a removal included', () => {
+    const store = new ReactionsByConversation();
+    store.set('conv', 'm1', [r('x', '+1', 10)]);
+    store.set('conv', 'm1', [{ ...r('x', '+1', 30), removed: true }, r('y', 'z', 5)]);
+    expect(store.get('conv', 'm1')).toEqual([
+      { ...r('x', '+1', 30), removed: true },
+      r('y', 'z', 5),
+    ]);
+    // An older placement does not bring the removed pair back.
+    store.set('conv', 'm1', [r('x', '+1', 20)]);
+    expect(store.get('conv', 'm1')?.[0]).toEqual({ ...r('x', '+1', 30), removed: true });
+  });
 });

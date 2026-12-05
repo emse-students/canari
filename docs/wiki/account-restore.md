@@ -92,8 +92,10 @@ thief later. Two rules close it:
 
 - **A registration needs the session's CURRENT refresh credential**: the refresh JWT's `jti` must
   equal the row's `tokenId` (`isLiveSessionOf(..., tokenId)`), the value `rotate` moves at every
-  refresh - or be the one the last rotation replaced, inside the SAME 60 s grace window a refresh
-  grants (`isPreviousTokenInGrace`, one predicate for both). The grace token is accepted because a
+  refresh - or be the one the last rotation replaced, for as long as a refresh still answers it
+  (until the current one is proven received, `isPreviousTokenAnswerable`, one predicate for both,
+  judged by the receipt rule here since a refresh that declares it already hands that holder the current token;
+  [sessions](sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)). The grace token is accepted because a
   start runs its refresh and this registration side by side, and a refresh already hands that
   token's holder the current one: the window grants nothing the refresh does not. A copy the
   rotation has moved past is answered `404 RESTORE_NO_SESSION` and logged at `warn`.
@@ -286,9 +288,8 @@ anyway too (never a reason to skip), and is not cached; an installer the platfor
 reads as unknown, which matters only for an origin the estate does not list. Nothing is refused, so nothing is recorded; an estate
 that starts naming the build is read at the next start. The session's own check (the key it holds)
 still runs first. A server older than `1.8.0` sends no `origins`: the client then registers as before.
-The legacy record `canari_restore_origin_refused` is dropped at the first check, and `originsDigest`
-stays in the options for builds before `1.8.0`
-([legacy-compatibility](legacy-compatibility.md#the-restore-options-originsdigest-for-builds-before-180-2026-11-23)).
+The legacy record `canari_restore_origin_refused` and the options' `originsDigest` (both for builds before
+`1.8.0`) were removed once the floor read `1.8.3` (2026-11-29); a stale record left on a device is read by nothing.
 
 **What proves the read matches Credential Manager's.** The server test pins that the options hand out
 exactly the origin the verifier accepts. The FORM is pinned on both sides by one vector,
@@ -398,9 +399,8 @@ shape then.
 **Nothing changes for an old client, so there is no floor and no shim.** The four routes are new;
 an old client never calls them and holds no key. Every existing route keeps its shape: `issueSession`
 is a refactor whose responses the existing `auth.controller.spec.ts` pins. `minClientVersion` is not
-touched. **One shim since `1.8.0`:** the options keep `originsDigest` for builds before `1.8.0`,
-which record an origin refusal against it
-([legacy-compatibility](legacy-compatibility.md#the-restore-options-originsdigest-for-builds-before-180-2026-11-23)).
+touched. The `originsDigest` the options kept for builds before `1.8.0` was removed with the floor
+raise to `1.8.3` (2026-11-29).
 
 ## GDPR
 

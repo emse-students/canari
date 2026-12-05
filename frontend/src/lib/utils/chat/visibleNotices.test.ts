@@ -282,9 +282,6 @@ describe('the other notices the acting device used to miss', () => {
       })
     ).rejects.toThrow('offline');
     expect(ownNotice.addMessageToChat).not.toHaveBeenCalled();
-    // THE FRAME GOES FIRST: a frame that did not leave renamed nothing on the server either, so
-    // undated devices and older builds never take a name the dated devices were never told.
-    expect(mlsService.renameGroup).not.toHaveBeenCalled();
   });
 
   // #3785 P2-b: A LOST ANSWER IS AN UNKNOWN OUTCOME, NEVER A REFUSAL - the server may hold the frame.
@@ -306,7 +303,6 @@ describe('the other notices the acting device used to miss', () => {
       unanswered: { messageId: frame.messageId, sentAt: Number(frame.sentAt) },
     });
     expect(ownNotice.addMessageToChat).not.toHaveBeenCalled();
-    expect(mlsService.renameGroup).not.toHaveBeenCalled();
   });
 
   // #3785 round 8, item 2: what dates the rename's undated base is a SERVER time, compared with the
@@ -346,7 +342,6 @@ describe('the other notices the acting device used to miss', () => {
         ownNotice: own(),
       });
       expect(out).toMatchObject({ unanswered: { messageId: expect.any(String) } });
-      expect(mlsService.renameGroup).not.toHaveBeenCalled();
     });
   }
 
@@ -434,25 +429,9 @@ describe('the other notices the acting device used to miss', () => {
     expect(sent).toMatchObject({ sent: { sentAt } });
   });
 
-  it('sends the frame BEFORE it writes the server copy', async () => {
+  // Sealed names, step 3: the frame IS the rename; the server is never handed the name.
+  it('a delivered rename is the frame alone, dated by its answer', async () => {
     const mlsService = answeringNow(createMlsServiceStub());
-    const out = await renameGroupAndBroadcast({
-      mlsService,
-      groupId: GROUP,
-      newName: 'Nouveau nom',
-      userId: ALICE,
-      deviceKeyB64: 'k',
-      ownNotice: own(),
-    });
-    const frameAt = vi.mocked(mlsService.sendMessage).mock.invocationCallOrder[0];
-    const patchAt = vi.mocked(mlsService.renameGroup).mock.invocationCallOrder[0];
-    expect(frameAt).toBeLessThan(patchAt);
-    expect(out).toEqual({ delivered: { nameAt: expect.any(Number), serverCopyOwed: false } });
-  });
-
-  it("a rename the members received stands when the server's copy then fails - not thrown, the copy owed", async () => {
-    const mlsService = answeringNow(createMlsServiceStub());
-    vi.mocked(mlsService.renameGroup).mockRejectedValue(new Error('503'));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const out = await renameGroupAndBroadcast({
       mlsService,
@@ -462,15 +441,14 @@ describe('the other notices the acting device used to miss', () => {
       deviceKeyB64: 'k',
       ownNotice: own(),
     });
-    expect(out).toEqual({ delivered: { nameAt: expect.any(Number), serverCopyOwed: true } });
+    expect(out).toEqual({ delivered: { nameAt: expect.any(Number) } });
+    expect(sentFrames(mlsService)).toHaveLength(1);
     expect(sentFrames(mlsService)[0]?.system?.event).toBe('groupRenamed');
-    expect(error.mock.calls.map((c) => String(c[0])).join(' ')).toContain(
-      "the server's copy was not written - owed"
-    );
+    expect(error).not.toHaveBeenCalled();
     error.mockRestore();
   });
 
-  it("a clock off by more than a day: the receivers refuse the frame, so the sender and the server's copy take nothing", async () => {
+  it('a clock off by more than a day: the receivers refuse the frame, so the sender takes nothing', async () => {
     const mlsService = answeringNow(createMlsServiceStub(), 2 * 24 * 60 * 60 * 1000);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(
@@ -486,7 +464,6 @@ describe('the other notices the acting device used to miss', () => {
       name: 'GroupRenameRefusedError',
       refusal: 'server-time-out-of-bound',
     });
-    expect(mlsService.renameGroup).not.toHaveBeenCalled();
   });
 
   it('a departure still sends its frame and writes no row: no device of the leaver draws it', async () => {

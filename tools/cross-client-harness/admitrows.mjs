@@ -563,7 +563,7 @@ export function noAskOwn(kinds) {
 export const ADMIT_CARD_ROWS = {
   'ADM-11': {
     devices: ['W6', 'W9'],
-    what: "the person's only device revoked and its leaf removed, a new device of theirs asks: W6 shows the card, Refuser removes the seat, and their external commit is then refused as a non-member",
+    what: "the person's only device revoked and its leaf removed, a new device of theirs asks by itself and builds no external commit (slice 3): W6 shows the card, and Refuser removes the seat",
   },
   'ADM-12': {
     devices: ['W6', 'W9'],
@@ -572,10 +572,33 @@ export const ADMIT_CARD_ROWS = {
 };
 
 /**
- * The fault that keeps the new device's external commit from the server: answered `503` at the REQUEST
- * stage (the server never sees it), every time - the client's next attempts are its fallback's.
+ * A WITNESS on the commit route, ONE RULE PER ROW GROUP: since slice 3 a device holding no leaf of its
+ * account in a group's tree builds no external commit and asks a member, so these rules catch NOTHING
+ * on a client at that build. Were one built, it is answered `503` at the REQUEST stage - the server
+ * never sees it, so the state the rows read is not changed by it - and counted, which fails both rows
+ * ({@link noOwnCommit}). Scoped by `bodyIncludes` to the two groups the rows created (the commit route
+ * carries the group in its body): a commit of the person's in any other conversation is neither held
+ * back nor counted.
+ *
+ * @param {string[]} groupIds the row groups
+ * @returns {object[]} the rules `armFault` takes
  */
-export const ADMIT_CARD_FAULT = { match: '/api/mls/commit', method: 'POST', fault: 'status-unsent 503' };
+export const admitCardFaults = (groupIds) => groupIds.map((id) => ({ match: '/api/mls/commit', method: 'POST', bodyIncludes: id, fault: 'status-unsent 503' }));
+
+/**
+ * The new device's OWN word that it read its tree and found no leaf of its account in this group -
+ * `requestReAdd`'s `[READD] <g8>... externalJoin -> no_leaf_of_user` (`recovery.ts`), the branch that
+ * asks a member as a new person instead of building a commit. A witness that caught nothing proves
+ * nothing by itself: this line is the positive control that the door was read, per group.
+ *
+ * @param {string[]} lines the new device's console, unstamped
+ * @param {string} groupId the group
+ * @returns {number}
+ */
+export function noLeafReadLines(lines, groupId) {
+  const line = `[READD] ${String(groupId).slice(0, 8)}... externalJoin -> no_leaf_of_user`;
+  return (lines ?? []).filter((l) => l === line || l === line.replace('...', '\u2026')).length;
+}
 
 /**
  * THE STATE THE CARD NEEDS, read before a new device enrols: the revocation answered 2xx, and in every
@@ -629,43 +652,42 @@ export function seatRemovedLines(lines, userId) {
   return (lines ?? []).filter((l) => l.startsWith(`[JOIN_REQUEST] ${user}`) && l.endsWith('declined - their seat, not an invitation-link ask, is removed')).length;
 }
 
-/**
- * How the server answered the kept external commit sent after the Decline: `refused` when it is the
- * non-member refusal (`403`, `NOT_A_MEMBER` / `committer_not_member`), else what it was.
- *
- * @param {{status?: number, body?: string, err?: string}|null} replay
- */
-export function replayRefusal(replay) {
-  if (!replay) return { refused: false, said: 'never sent - no external commit was kept for the group' };
-  if (replay.err) return { refused: false, said: `the replay threw: ${replay.err}` };
-  const body = String(replay.body ?? '');
-  const refused = replay.status === 403 && /NOT_A_MEMBER|committer_not_member/.test(body);
-  return { refused, said: `${replay.status} ${body.slice(0, 120)}` };
-}
-
 /** The card showed, and the member's store raised the ask for this group. Shared by both rows. */
 const cardRaised = (card, asks) => [
   { what: `W6 shows the card (${ms(card)})`, ok: card !== null },
   { what: `W6 raised the ask for the person in this group (${asks} line(s))`, ok: asks > 0 },
 ];
 
-/** ADM-11: the card, Refuser removed the seat, and the person's external commit is refused. */
-export function declinedCardOwn({ card, asks, seatLine, seat, replay, gate, external }) {
+/**
+ * Slice 3's door, read on the run: the new device read no leaf of its account in this group's tree
+ * (`noLeaf`, {@link noLeafReadLines}) and built NO external commit for it - it asked. `external` is
+ * what the witness ({@link admitCardFaults}) caught for THIS row's group.
+ */
+const noOwnCommit = (external, noLeaf) => [
+  { what: `the new device read no leaf of its account in the group's tree (${noLeaf} line(s))`, ok: noLeaf > 0 },
+  { what: `the new device built no external commit, it asked a member (${external} caught by the witness)`, ok: external === 0 },
+];
+
+/**
+ * ADM-11: the card, Refuser removed the seat. The server's refusal of a commit by the person once
+ * their seat is gone (`403 NOT_A_MEMBER`) was read on 2026-11-26 with a client that still built one;
+ * a client at slice 3 builds none, so there is nothing of the person's to send.
+ */
+export function declinedCardOwn({ card, asks, seatLine, seat, external, noLeaf }) {
   return [
     ...cardRaised(card, asks),
-    { what: `the new device tried its own door and was held back (${external} external commit(s))`, ok: external > 0 },
+    ...noOwnCommit(external, noLeaf),
     { what: `the member read its Decline as a seat removed, not a link ask withdrawn (${seatLine} line(s))`, ok: seatLine > 0 },
     { what: `Refuser removed the seat (${seat?.state ?? 'not answered'})`, ok: seat?.state === 'absent' },
     { what: `no device of the person is left (${seat?.active ?? '-'})`, ok: seat?.active === 0 },
-    { what: `the external commit sent after the Decline is refused as a non-member (${replay.said})`, ok: replay.refused },
-    { what: `the gate logged its REJECT (${gate} line(s))`, ok: gate > 0 },
   ];
 }
 
 /** ADM-12: the card, Accepter brought the person back, and their new device reads the conversation. */
-export function acceptedCardOwn({ card, asks, seat, listed, received }) {
+export function acceptedCardOwn({ card, asks, seat, listed, received, external, noLeaf }) {
   return [
     ...cardRaised(card, asks),
+    ...noOwnCommit(external, noLeaf),
     { what: `Accepter admitted the person (${seat?.state ?? 'not answered'}, ${seat?.active ?? 0} active seat(s))`, ok: seat?.state === 'admitted' && (seat?.active ?? 0) > 0 },
     { what: `the new device lists the conversation (${listed ? 'listed' : 'NOT listed'})`, ok: listed },
     { what: `the new device reads a message sent after the Accept (${received})`, ok: received === 1 },

@@ -29,10 +29,27 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(refs(plan["keep"]), [P + f"core-service:v1.1.{n}" for n in (3, 4, 5)])
         self.assertEqual(refs(plan["remove"]), [P + f"core-service:v1.1.{n}" for n in (0, 1, 2)])
 
-    def test_semver_order_is_numeric_and_prerelease_is_below_stable(self):
-        images = [img(P + "x", t) for t in ("v1.10.0", "v1.9.0", "v1.10.0-alpha.2", "v1.10.0-alpha.10")]
-        plan = prune.plan_release_removal(images, set(), set(), 2)
-        self.assertEqual(refs(plan["keep"]), [P + "x:v1.10.0", P + "x:v1.10.0-alpha.10"])
+    def test_semver_order_is_numeric_within_each_rank(self):
+        tags = ("v1.10.0", "v1.9.0", "v1.8.0", "v1.10.0-alpha.2", "v1.10.0-alpha.10", "v1.9.0-alpha.3")
+        plan = prune.plan_release_removal([img(P + "x", t) for t in tags], set(), set(), 2)
+        self.assertEqual(
+            refs(plan["remove"]), [P + "x:v1.8.0", P + "x:v1.9.0-alpha.3"]
+        )
+
+    def test_prereleases_are_ranked_apart_and_never_evict_a_stable(self):
+        # dev and production share a daemon: four alphas newer than every stable
+        tags = ["v1.7.0", "v1.8.0", "v1.9.0", "v1.10.0"]
+        tags += ["v1.10.1-alpha.1", "v1.10.1-alpha.2", "v1.11.0-alpha.1", "v1.11.0-alpha.2"]
+        plan = prune.plan_release_removal([img(P + "x", t) for t in tags], set(), set(), 3, 2)
+        self.assertEqual(
+            refs(plan["remove"]),
+            [P + "x:v1.10.1-alpha.1", P + "x:v1.10.1-alpha.2", P + "x:v1.7.0"],
+        )
+        with self.assertRaises(ValueError):
+            prune.plan_release_removal([], set(), set(), 3, 0)
+
+    def test_defaults_are_three_and_three(self):
+        self.assertEqual((prune.DEFAULT_KEEP, prune.DEFAULT_KEEP_PRERELEASES), (3, 3))
 
     def test_container_referenced_image_is_never_removed(self):
         old = img(P + "core-service", "v1.0.0", "sha256:inuse")

@@ -30,6 +30,7 @@ import { ChannelRole } from './entities/channel-role.entity';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
+import { ContentReport } from '../moderation/entities/content-report.entity';
 import type { RedisService } from '../common/redis';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
@@ -134,7 +135,15 @@ maybe('a member write against PostgreSQL', () => {
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [Workspace, Channel, ChannelRole, ChannelMember, ChannelMessage, WorkspaceInvite],
+      entities: [
+        Workspace,
+        Channel,
+        ChannelRole,
+        ChannelMember,
+        ChannelMessage,
+        WorkspaceInvite,
+        ContentReport,
+      ],
       synchronize: false,
       uuidExtension: 'pgcrypto',
       installExtensions: false,

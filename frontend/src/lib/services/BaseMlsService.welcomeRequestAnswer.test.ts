@@ -59,11 +59,32 @@ describe('sendWelcomeRequest - the stored answer carries the gate', () => {
       requesterUserId: 'u1',
       requesterDeviceId: 'd1',
       selfJoinIfNobody: true,
+      seatAnswers: true,
     });
     expect(s.deliveryPost).toHaveBeenNthCalledWith(2, 'welcome-request', {
       groupId: 'g1',
       requesterUserId: 'u1',
       requesterDeviceId: 'd1',
+      seatAnswers: true,
     });
+  });
+
+  // MF3 of the third review of #4392: the server answers from the seat ONLY an ask that says it
+  // reads such an answer - an older build's ask is relayed to a member as before.
+  it('reads an answer from the seat, with its stamp, and nothing it does not know', async () => {
+    const active = serviceAnswering({ status: 'answered', cause: 'active', seatStamp: '42' });
+    await expect(proto.sendWelcomeRequest.call(active.self, 'g1')).resolves.toEqual({
+      status: 'answered',
+      cause: 'active',
+      seatStamp: '42',
+    });
+    const queued = serviceAnswering({ status: 'answered', cause: 'welcome_queued' });
+    await expect(proto.sendWelcomeRequest.call(queued.self, 'g1')).resolves.toEqual({
+      status: 'answered',
+      cause: 'welcome_queued',
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const unknown = serviceAnswering({ status: 'answered', cause: 'something-else' });
+    await expect(proto.sendWelcomeRequest.call(unknown.self, 'g1')).resolves.toBeNull();
   });
 });

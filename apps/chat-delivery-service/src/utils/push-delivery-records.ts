@@ -37,14 +37,69 @@ export type PushDeliveryKind =
   /** A ring's end - a state signal, kept apart so it never inflates the rings. */
   | 'ring_end'
   /** `welcome_request_pending`, the admission nudge to the other members' Android devices. */
-  | 'welcome_request';
+  | 'welcome_request'
+  /** The iPhone's periodic silent mail check (`MailCheckPushService`, migration 061). */
+  | 'mail_check'
+  /**
+   * NOT A SEND PATH: a native handler fetching what a content-free WAKE pointed at
+   * (`GET /mls/push/wake`), counted by its answer ({@link WakeFetchOutcome}). Kept in this table so a
+   * day's wakes sent and wakes fetched are read side by side, across deploys - the measure the
+   * production switch is judged on (docs/wiki/protocols/content-free-push.md, reading 4).
+   */
+  | 'wake_fetch';
+
+/**
+ * The kinds whose acceptance does NOT stamp `lastPushSentAt`. That column answers "when was this
+ * device last sent something it shows or acts on" for the diagnosis of a notification that did not
+ * arrive; a mail check is sent to every subscribed iPhone every ten minutes whatever happens, so
+ * stamping it would overwrite that answer with a cadence. Its counts still go to
+ * `push_delivery_daily`.
+ */
+const KINDS_NOT_STAMPED: ReadonlySet<PushDeliveryKind> = new Set<PushDeliveryKind>(['mail_check']);
 
 /**
  * What became of one attempt at the provider: the column `outcome`. `attempted = accepted + failed`
  * on every (day, kind, platform); `pruned` is counted ON TOP of its `failed`, for the token the
  * failure proved gone (its row deleted, or an iOS VoIP token cleared).
  */
-export type PushDeliveryOutcome = 'attempted' | 'accepted' | 'failed' | 'pruned';
+export type PushDeliveryOutcome =
+  | 'attempted'
+  | 'accepted'
+  | 'failed'
+  | 'pruned'
+  /**
+   * The accepted push was a content-free WAKE: counted ON TOP of its `accepted`, under the code
+   * {@link WakeCode} - so `woken` against kind `wake_fetch` is the share of wakes a device acted on.
+   */
+  | 'woken'
+  | WakeFetchOutcome;
+
+/**
+ * What `GET /mls/push/wake` answered (kind `wake_fetch` only): `served` the content, `served_again`
+ * an envelope served before (a lost response asked again - not a new wake acted on), `gone` the
+ * row was drained, acknowledged or evicted since the push - an answer, not a failure.
+ *
+ * LIMITS, said rather than hidden: `served_again` exists for ENVELOPES only (their row keeps a
+ * `servedCount`). An MLS frame keeps no serve count, so a second fetch of one frame counts `served`
+ * twice - the Android handler sends ONE request per wake and never retries, so a repeat is only a
+ * wake the provider delivered twice, rare, and it makes `unfetched` read LOW by that much. A request
+ * the route refuses before answering is not counted at all: a `400`, a PushSecret `403`, and a
+ * `429` from `PushSecretThrottlerGuard` (the device then draws "could not be loaded", which the
+ * week's `unfetched` includes).
+ */
+export type WakeFetchOutcome = 'served' | 'served_again' | 'gone';
+
+/**
+ * The `code` of a `woken` send and of a `wake_fetch`: which wake it was. An MLS frame says whether
+ * it draws (`message/visible`) or not (`message/silent`) - the sender's bit, on the wake itself; an
+ * envelope (`envelope`) is not split, its kind is in the envelope the server keeps.
+ */
+export type WakeCode = 'message/visible' | 'message/silent' | 'envelope';
+
+/** The {@link WakeCode} of an MLS frame's wake, from the `silent` bit it carried. */
+export function messageWakeCode(silent: boolean): WakeCode {
+  return silent ? 'message/silent' : 'message/visible';
+}
 
 /** The `code` column's width: an FCM code is `messaging/<name>`, under 64 characters. */
 const CODE_MAX = 96;
@@ -91,10 +146,13 @@ export class PushDeliveryTally {
     this.bump(pt.platform, 'attempted', '');
   }
 
-  /** The provider accepted the push: counted, and the device's `lastPushSentAt` is owed. */
+  /**
+   * The provider accepted the push: counted, and the device's `lastPushSentAt` is owed - except for a
+   * kind in {@link KINDS_NOT_STAMPED}.
+   */
   accepted(pt: PushDestination): void {
     this.bump(pt.platform, 'accepted', '');
-    this.acceptedIds.add(pt.id);
+    if (!KINDS_NOT_STAMPED.has(this.kind)) this.acceptedIds.add(pt.id);
   }
 
   /** The provider refused it, under `code` ({@link pushFailureCode}, or an `APNS_VOIP_*`). */
@@ -105,6 +163,19 @@ export class PushDeliveryTally {
   /** The refusal proved the token gone, and it was removed. */
   pruned(pt: PushDestination): void {
     this.bump(pt.platform, 'pruned', '');
+  }
+
+  /** The push the provider accepted was a content-free wake ({@link WakeCode}); call after `accepted`. */
+  woken(pt: PushDestination, code: WakeCode): void {
+    this.bump(pt.platform, 'woken', code);
+  }
+
+  /**
+   * A device fetched what a wake pointed at, and this is what it was answered (a `wake_fetch` tally).
+   * `platform` is its registration's, `unknown` when it has none any more.
+   */
+  wakeFetched(platform: string, outcome: WakeFetchOutcome, code: WakeCode): void {
+    this.bump(platform, outcome, code);
   }
 
   /** Adds every count and accepted device of `other` to this tally (the caller keeps one kind). */
@@ -386,9 +457,12 @@ export class PushDeliveryRecorder {
    * waits for the writer. Says nothing when nothing is pending or in flight.
    */
   async drainForExit(): Promise<void> {
-    const kinds = [...this.pendingTallies.values()].map(
-      (t) =>
-        `${t.kind}:${t.rows().reduce((n, r) => n + (r.outcome === 'attempted' ? r.count : 0), 0)}`
+    // A send kind counts its `attempted` rows; `wake_fetch` attempts nothing at a provider, so its
+    // pending answers are counted whole and labelled as such.
+    const kinds = [...this.pendingTallies.values()].map((t) =>
+      t.kind === 'wake_fetch'
+        ? `wake_fetch(answers):${t.rows().reduce((n, r) => n + r.count, 0)}`
+        : `${t.kind}:${t.rows().reduce((n, r) => n + (r.outcome === 'attempted' ? r.count : 0), 0)}`
     );
     if (kinds.length > 0 || this.pendingFetches.size > 0 || this.running) {
       this.logger.log(

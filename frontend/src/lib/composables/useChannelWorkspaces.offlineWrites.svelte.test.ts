@@ -18,6 +18,9 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ChannelApiError } from '$lib/services/ChannelService';
 import { serializeEnvelope, mkTextEnvelope, envelopeBodyText } from '$lib/envelope';
 import { resetOwedSalonWrites } from '$lib/utils/chat/salonOwed';
+import { resetOwedWritesForTest, startOwedWrites } from '$lib/utils/chat/owedWrites';
+import { registerOwedWriteHandlers } from '$lib/utils/chat/owedWriteHandlers';
+import { openSalonSendGate, resetSalonSendGate } from '$lib/utils/graine/salonSendGate';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
 
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
@@ -87,7 +90,15 @@ beforeEach(() => {
   sendChannelEdit.mockReset();
   connectivity.reset();
   resetOwedSalonWrites();
+  // An edit and a reaction are owed to the DURABLE base, delivered once the session is up and the
+  // salon is sealable: the session's own start, as the root layout runs it.
+  localStorage.clear();
+  resetOwedWritesForTest({ handlers: true });
+  registerOwedWriteHandlers();
+  resetSalonSendGate();
+  openSalonSendGate(SALON);
   setCurrentUserId('u1');
+  startOwedWrites('u1');
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(1_700_000_000_000);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -95,12 +106,34 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetOwedWritesForTest({ handlers: true });
   connectivity.reset();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe('a salon edit', () => {
+  it('SURVIVES A KILL: owed offline, the page dies, the next session sends it under the same row id', async () => {
+    connectivity.notifyServerUnreachable('test');
+    sendChannelEdit.mockResolvedValue(undefined);
+    await useChannelWorkspaces().editChannelMessage(SALON, 'srv-mine', 'kept', makeContext());
+    expect(sendChannelEdit).not.toHaveBeenCalled();
+
+    // THE KILL: the page's memory is gone, the device's storage is not.
+    resetOwedWritesForTest({ handlers: true });
+    resetOwedSalonWrites();
+    connectivity.reset();
+    resetSalonSendGate();
+    openSalonSendGate(SALON);
+    registerOwedWriteHandlers();
+    startOwedWrites('u1');
+
+    await vi.waitFor(() => expect(sendChannelEdit).toHaveBeenCalledTimes(1));
+    const [channel, target, text, , rowId] = sendChannelEdit.mock.calls[0];
+    expect([channel, target, text]).toEqual([SALON, 'srv-mine', 'kept']);
+    expect(typeof rowId).toBe('string');
+  });
+
   it('is shown at once, owed while offline, and sent on the reconnect under one row id', async () => {
     connectivity.notifyServerUnreachable('test');
     sendChannelEdit.mockResolvedValue(undefined);

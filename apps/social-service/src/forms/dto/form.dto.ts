@@ -22,7 +22,7 @@ import {
   registerDecorator,
   ValidationOptions,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   FILE_RETENTION_MAX_DAYS,
   FILE_RETENTION_MIN_DAYS,
@@ -471,6 +471,24 @@ export class CreateFormDto {
 }
 
 export class UpdateFormDto extends CreateFormDto {}
+
+/**
+ * `POST forms/:id/duplicate`: the title of the copy, which the CLIENT writes (it alone knows the
+ * reader's language: "(copie)" or "(copy)"), and the create's idempotency key, minted per click so
+ * a duplicate whose answer was lost, sent again, answers the copy it already made.
+ */
+export class DuplicateFormDto {
+  /** Trimmed: a title of spaces is no title. */
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  title: string;
+
+  @IsUUID('4')
+  @IsOptional()
+  clientCreateId?: string;
+}
 
 /**
  * An autosave of the editor (owner, 2026-11-08; `form-draft-revision.ts`): the revision it was built

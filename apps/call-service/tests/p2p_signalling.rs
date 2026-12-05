@@ -436,9 +436,25 @@ async fn the_raw_one_to_one_wire_carries_exactly_the_known_fields() {
     let room = "room-raw";
 
     let mut alice = join(&svc, "alice", room).await;
-    joined(&mut alice, room).await;
+    let alice_joined = recv_raw(&mut alice).await;
     let mut bob = join(&svc, "bob", room).await;
-    joined(&mut bob, room).await;
+    let bob_joined = recv_raw(&mut bob).await;
+    // `Joined` adds the seat count (`others`) beside the resume token, nothing else.
+    for (frame, others) in [(&alice_joined, 0), (&bob_joined, 1)] {
+        let mut keys: Vec<&str> = frame
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["others", "resume_token", "room_id", "type"],
+            "{frame}"
+        );
+        assert_eq!(frame["others"], others, "{frame}");
+    }
     assert_eq!(
         recv_raw(&mut bob).await,
         json!({ "type": "PeerReady", "initiator": false, "peer": "alice" })
@@ -1356,6 +1372,55 @@ async fn a_mesh_refuses_the_user_past_its_cap() {
     }
 }
 
+/// Reads frames until one of type `kind` arrives, and returns it raw (the frames before it are the
+/// pairings this test does not look at).
+async fn until(ws: &mut Ws, kind: &str) -> Value {
+    loop {
+        let frame = recv_raw(ws).await;
+        if frame["type"] == kind {
+            return frame;
+        }
+    }
+}
+
+/// THE EMPTY-ROOM ANSWER (gate of the `group_calls_mode` flip, 2026-11-16): every p2p `Joined`
+/// states how many seats OTHER users hold - present or away, since an away seat may resume - so a
+/// member who answers a group call after everyone else left learns it from a fact, not a timer.
+#[tokio::test]
+async fn a_mesh_joined_counts_the_other_seats_away_included_and_an_emptied_room_says_zero() {
+    let svc = start().await;
+    let room = "room-others";
+    let mut alice = join_mesh(&svc, "alice", room, 4).await;
+    assert_eq!(until(&mut alice, "Joined").await["others"], 0);
+    let mut bob = join_mesh(&svc, "bob", room, 4).await;
+    assert_eq!(until(&mut bob, "Joined").await["others"], 1);
+    let mut carol = join_mesh(&svc, "carol", room, 4).await;
+    assert_eq!(until(&mut carol, "Joined").await["others"], 2);
+
+    // Bob's radio goes (no Close frame): his seat is held, away, and still counted.
+    drop(bob);
+    assert_eq!(until(&mut alice, "PeerAway").await["peer"], "bob");
+    let mut dave = join_mesh(&svc, "dave", room, 4).await;
+    assert_eq!(until(&mut dave, "Joined").await["others"], 3);
+    svc.logged(&["p2p joined", room, "others=3"]).await;
+
+    // Everyone hangs up: the room is gone, and a late answer is told it holds nobody.
+    let emptied = "room-emptied";
+    let mut caller = join_mesh(&svc, "alice", emptied, 4).await;
+    joined(&mut caller, emptied).await;
+    let mut member = join_mesh(&svc, "bob", emptied, 4).await;
+    joined(&mut member, emptied).await;
+    until(&mut caller, "PeerReady").await;
+    caller.close(None).await.unwrap();
+    assert_eq!(until(&mut member, "PeerLeft").await["peer"], "alice");
+    member.close(None).await.unwrap();
+    // The room ends with its last seat; the late answer may race that removal, and either way it
+    // finds no other seat.
+    let mut late = join_mesh(&svc, "carol", emptied, 4).await;
+    let frame = until(&mut late, "Joined").await;
+    assert_eq!(frame["others"], 0, "{frame}");
+}
+
 /// A token whose seat count no mesh may have, or another count than the room was opened with, is
 /// refused with its reason and seats nobody.
 #[tokio::test]
@@ -1523,4 +1588,51 @@ async fn a_token_signing_a_mode_refuses_a_join_in_the_other() {
             "token {signed}, join {asked}"
         );
     }
+}
+
+/// A replica told to stop by the deploy (SIGTERM) refuses what is new, keeps the call it carries, and
+/// exits once that call is over - `src/drain.rs`. UNIX ONLY: the signal does not exist elsewhere,
+/// and CI is Linux.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room() {
+    let mut svc = start().await;
+    let mut alice = join(&svc, "alice", "drain-room").await;
+    joined(&mut alice, "drain-room").await;
+
+    let status = Command::new("kill")
+        .args(["-TERM", &svc.child.id().to_string()])
+        .status()
+        .expect("send SIGTERM");
+    assert!(status.success());
+    svc.logged(&["Draining", "1 room(s) still open"]).await;
+
+    // Nothing new reaches it: the listener is closed.
+    let url = format!(
+        "ws://127.0.0.1:{}/ws?token={}",
+        svc.port,
+        session_token("bob")
+    );
+    assert!(
+        connect_async(url).await.is_err(),
+        "a new socket opened on a draining replica"
+    );
+    // The call it carries is still there, and so is the process.
+    assert!(
+        svc.child.try_wait().expect("poll").is_none(),
+        "the process left with a room still open"
+    );
+
+    // The last room ends with its last socket: the process exits.
+    alice.close(None).await.expect("close alice's socket");
+    svc.logged(&["Drained"]).await;
+    let mut child = std::mem::replace(
+        &mut svc.child,
+        Command::new("true").spawn().expect("a placeholder child"),
+    );
+    let exit = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .unwrap()
+        .expect("wait for the drained replica");
+    assert!(exit.success(), "a drained replica exits cleanly: {exit:?}");
 }

@@ -5,7 +5,14 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PostComment, PostEntity } from '$lib/posts/api';
-import { addComment, deleteComment, fetchComments, likeComment } from '$lib/posts/api';
+import {
+  addComment,
+  deleteComment,
+  fetchComments,
+  hideComment,
+  likeComment,
+  restoreComment,
+} from '$lib/posts/api';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { m } from '$lib/paraglide/messages';
 import { PostCommentThread } from './postCommentThread.svelte';
@@ -22,6 +29,8 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   addComment: vi.fn(),
   deleteComment: vi.fn(),
   likeComment: vi.fn(),
+  hideComment: vi.fn(),
+  restoreComment: vi.fn(),
 }));
 
 const c = (n: number): PostComment => ({
@@ -333,4 +342,43 @@ describe('paging', () => {
 
     expect((kept.comments ?? []).map((row) => row.id)).not.toContain('c22');
   });
+});
+
+it("a hide replaces the row with the server's answer and never moves the count; a restore does the same", async () => {
+  const hiddenRow = served({ id: 'c1', hidden: true, hiddenBy: 'author', canRestore: true });
+  vi.mocked(hideComment).mockResolvedValue({ ok: true, comment: hiddenRow });
+  const { thread, state } = threadOn({
+    id: 'p',
+    comments: [{ ...c(1), canHide: true }, c(2)],
+    commentCount: 2,
+  } as unknown as PostEntity);
+
+  await thread.setHidden('c1', true);
+
+  expect(hideComment).toHaveBeenLastCalledWith('p', 'c1');
+  expect(state.held.comments?.[0]).toEqual(hiddenRow);
+  expect(state.held.comments?.[1]).toEqual(c(2));
+  expect(state.held.commentCount).toBe(2);
+
+  const shown = { ...c(1), canHide: true };
+  vi.mocked(restoreComment).mockResolvedValue({ ok: true, comment: shown });
+  await thread.setHidden('c1', false);
+  expect(restoreComment).toHaveBeenLastCalledWith('p', 'c1');
+  expect(state.held.comments?.[0]).toEqual(shown);
+  expect(state.failures).toEqual([]);
+});
+
+it('a refused hide is said, and the row is left as it was', async () => {
+  vi.mocked(hideComment).mockRejectedValue(new Error('boom'));
+  const row = { ...c(1), canHide: true };
+  const { thread, state } = threadOn({
+    id: 'p',
+    comments: [row],
+    commentCount: 1,
+  } as unknown as PostEntity);
+
+  await thread.setHidden('c1', true);
+
+  expect(state.failures).toEqual([m.post_unable_to_hide_comment()]);
+  expect(state.held.comments?.[0]).toEqual(row);
 });

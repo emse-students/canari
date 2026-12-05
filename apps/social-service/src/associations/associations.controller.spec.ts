@@ -565,7 +565,7 @@ describe('AssociationsController delete tier', () => {
  */
 describe('AssociationsController calendar event writes', () => {
   function makeController(mayAct: boolean, isBde = false) {
-    // On the service's own prototype, so `assertMayWriteEvent` is the REAL rule (it moved into the
+    // On the service's own prototype, so `assertMayRegulateEvent` is the REAL rule (it moved into the
     // service so the co-organiser route shares it), run over the two answers mocked below - these
     // cases still pin the rule, not a stub of it.
     const service = Object.assign(Object.create(AssociationsService.prototype) as object, {
@@ -579,7 +579,7 @@ describe('AssociationsController calendar event writes', () => {
       calendarRepo: {
         findOne: jest.fn(() => Promise.resolve({ id: 'ev1', associationId: 'asso1' })),
       },
-      logger: { debug: jest.fn() },
+      logger: { debug: jest.fn(), log: jest.fn() },
     });
     const controller = new AssociationsController(
       service as unknown as AssociationsService,
@@ -622,15 +622,47 @@ describe('AssociationsController calendar event writes', () => {
     });
   });
 
-  it('lets a global admin through without consulting the association at all', async () => {
+  it('refuses the platform admin a poster change: a rewrite is the organiser own, typed', async () => {
     const { controller, service } = makeController(false);
-    await controller.deleteEventImage('user1', 'true', 'asso1', 'ev1', 'Bearer t');
-    expect(service.mayAct).not.toHaveBeenCalled();
-    expect(service.clearEventImage).toHaveBeenCalledWith('asso1', 'ev1', 'Bearer t', {
-      isGlobalAdmin: true,
-      isBde: false,
-      side: 'organiser',
+    await expect(
+      controller.deleteEventImage('admin1', 'true', 'asso1', 'ev1', 'Bearer t')
+    ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+    expect(service.clearEventImage).not.toHaveBeenCalled();
+    // Read through the member's own flags: neither the admin tier nor the governing BDE is offered.
+    expect(service.mayAct).toHaveBeenCalledWith('admin1', 'asso1', expect.any(Number), {
+      withoutGoverningBde: true,
     });
+  });
+
+  it('refuses a rewrite to a governing validator, a parent super-admin and the platform admin', async () => {
+    // mayAct answers false to the member-only question a super-admin is asked, whatever else holds.
+    const validator = makeController(false, true);
+    await expect(
+      validator.controller.updateCalendarEvent('bde1', undefined, 'other-asso', 'ev1', {
+        title: 'Reworded',
+      } as never)
+    ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+    const admin = makeController(false);
+    await expect(
+      admin.controller.updateCalendarEvent('admin1', 'true', 'asso1', 'ev1', {
+        title: 'Reworded',
+      } as never)
+    ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+    expect(validator.service.updateCalendarEvent).not.toHaveBeenCalled();
+    expect(admin.service.updateCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('lets the organiser own PROPOSE_EVENT member rewrite, from the organiser side', async () => {
+    const { controller, service } = makeController(true);
+    await controller.updateCalendarEvent('user1', undefined, 'asso1', 'ev1', {
+      title: 'Reworded',
+    } as never);
+    expect(service.updateCalendarEvent).toHaveBeenCalledWith(
+      'asso1',
+      'ev1',
+      { title: 'Reworded' },
+      { isGlobalAdmin: false, isBde: false, callerUserId: 'user1' }
+    );
   });
 
   it('holds the same rule on the update and delete routes beside them', async () => {
@@ -645,20 +677,63 @@ describe('AssociationsController calendar event writes', () => {
     expect(service.deleteCalendarEvent).not.toHaveBeenCalled();
   });
 
-  it('crosses associations for a BDE governing THE EVENT, judged on the event id', async () => {
+  it('still lets the platform admin and a governing BDE DELETE another body event (regulation)', async () => {
+    const admin = makeController(false);
+    await admin.controller.deleteCalendarEvent('admin1', 'true', 'asso1', 'ev1');
+    expect(admin.service.deleteCalendarEvent).toHaveBeenCalledWith('asso1', 'ev1', {
+      isGlobalAdmin: true,
+      isBde: false,
+      callerUserId: 'admin1',
+    });
+    const bde = makeController(false, true);
+    await bde.controller.deleteCalendarEvent('user1', undefined, 'other-asso', 'ev1');
+    expect(bde.service.mayValidateEvent).toHaveBeenCalledWith('user1', 'ev1');
+    expect(bde.service.deleteCalendarEvent).toHaveBeenCalledWith('other-asso', 'ev1', {
+      isGlobalAdmin: false,
+      isBde: true,
+      callerUserId: 'user1',
+    });
+  });
+
+  it('refuses an EMPTY update, and one whose only key is undefined, to a validator and the platform admin', async () => {
+    const validator = makeController(false, true);
+    const admin = makeController(false);
+    for (const dto of [{}, { kind: undefined }]) {
+      await expect(
+        validator.controller.updateCalendarEvent(
+          'bde1',
+          undefined,
+          'other-asso',
+          'ev1',
+          dto as never
+        )
+      ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+      await expect(
+        admin.controller.updateCalendarEvent('admin1', 'true', 'asso1', 'ev1', dto as never)
+      ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
+    }
+    expect(validator.service.updateCalendarEvent).not.toHaveBeenCalled();
+    expect(admin.service.updateCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('leaves the validator its own decision: an update carrying only the kind', async () => {
     const { controller, service } = makeController(false, true);
-    await controller.updateCalendarEvent('user1', undefined, 'other-asso', 'ev1', {} as never);
-    expect(service.mayValidateEvent).toHaveBeenCalledWith('user1', 'ev1');
+    await controller.updateCalendarEvent('user1', undefined, 'other-asso', 'ev1', {
+      kind: 'break',
+    } as never);
     expect(service.updateCalendarEvent).toHaveBeenCalledWith(
       'other-asso',
       'ev1',
-      {},
-      {
-        isGlobalAdmin: false,
-        isBde: true,
-        callerUserId: 'user1',
-      }
+      { kind: 'break' },
+      { isGlobalAdmin: false, isBde: true, callerUserId: 'user1' }
     );
+    // ...and the moment another field rides along, it is a rewrite.
+    await expect(
+      controller.updateCalendarEvent('user1', undefined, 'other-asso', 'ev1', {
+        kind: 'break',
+        title: 'Reworded',
+      } as never)
+    ).rejects.toMatchObject({ response: { code: 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY' } });
   });
 });
 

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
-import { describeCommunityRefusal } from './communityErrors';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CHANNEL_NOT_FOUND } from '$lib/services/ChannelService';
+import {
+  WORDED_COMMUNITY_REFUSAL_CODES,
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from './communityErrors';
 
 describe('describeCommunityRefusal', () => {
   it('names a departure that could not be completed, as a retry', () => {
@@ -61,5 +68,57 @@ describe('describeCommunityRefusal', () => {
     expect(describeCommunityRefusal('COMMUNITY_OWNED_LIMIT')).toBe(
       m.chat_community_owned_limit_error()
     );
+  });
+});
+
+describe('the shared community and salon refusals social-service codes', () => {
+  /** The code constants of `community-refusals.ts`, read from the source, as the drift test does. */
+  function serverCodes(): string[] {
+    const source = readFileSync(
+      join(process.cwd(), '..', 'apps/social-service/src/channels/community-refusals.ts'),
+      'utf8'
+    );
+    return [...source.matchAll(/^export const ([A-Z_]+) = '[A-Z_]+';$/gm)].map((hit) => hit[1]);
+  }
+
+  it('words every code the server registry names, so none falls back to a status', () => {
+    const served = serverCodes();
+    expect(served.length).toBeGreaterThan(0);
+    expect(served.filter((code) => !WORDED_COMMUNITY_REFUSAL_CODES.includes(code))).toEqual([]);
+  });
+
+  it('gives each a sentence of its own', () => {
+    const sentences = serverCodes().map((code) => describeCommunityRefusal(code));
+    expect(sentences.every((s) => typeof s === 'string' && s.length > 0)).toBe(true);
+    expect(new Set(sentences).size).toBe(sentences.length);
+  });
+
+  it('ties the client own CHANNEL_NOT_FOUND constant to the server registry', () => {
+    expect(serverCodes()).toContain(CHANNEL_NOT_FOUND);
+  });
+
+  it('names the missing permission when the body carries it, and stays generic otherwise', () => {
+    const named = describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING', ['channel.manage']);
+    expect(named).toBe(
+      m.chat_community_permission_missing_named_error({
+        permission: m.chat_permission_manage_channel_label(),
+      })
+    );
+    expect(describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING', ['unknown.key'])).toBe(
+      m.chat_community_permission_missing_error()
+    );
+    expect(describeCommunityRefusal('COMMUNITY_PERMISSION_MISSING')).toBe(
+      m.chat_community_permission_missing_error()
+    );
+  });
+
+  it('reads the permissions off a raw refusal body, and nothing off prose', () => {
+    expect(
+      permissionsOfRefusalBody(
+        '{"code":"COMMUNITY_PERMISSION_MISSING","permissions":["role.manage"],"message":"x"}'
+      )
+    ).toEqual(['role.manage']);
+    expect(permissionsOfRefusalBody('Missing MANAGE_ROLES permission')).toEqual([]);
+    expect(permissionsOfRefusalBody('{"code":"X"}')).toEqual([]);
   });
 });

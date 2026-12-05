@@ -1,6 +1,12 @@
 ## Reading owed - the Minesweeper pages, levels, bulb and tutorial read well on a phone (2026-11-25)
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -32,3 +38,12 @@ _The bulb and the levels ship in 1.8.2 (owner, 2026-11-25); moved to 1.8.2 when 
 14. ~~**The pattern catalogue reads** (`/games/tutorial/patterns`, from the tutorial's header): the jump list opens and groups the 29 entries by family; an open grid shows its dotted continuation and a "?" counter, and a tap on a dotted cell does nothing; the reduction entries draw their `-> n` pills on the right numbers; the tall ones (the dependency chain, ten rows; mine counting, ten rows with its counter) fit a phone height without hiding the hint, and the sentence under each grid matches what is outlined.~~ _Superseded 2026-11-27 by [the path reading](reading-owed-the-minesweeper-tutorial-path.md)._
 
 **What closes it**: items 1, 2, 4, 6, 7, 8, 9, 11, 13 and 14 pass on both phones, item 3 holds on at least five presses, and items 10 and 12 pass on at least one. A failure names the item.
+
+**2026-11-25, `1.8.2-alpha.1`, both phones (written down 2026-11-30): items 1, 2, 4, 7 and 8 PASS.**
+The levels, the bulb and the misplaced flag read as described. **Not taken:** item 5 (the counter near
+the end) and a Debutant game finished without guessing (item 7's last clause). That build drew no bulb
+before the first dig; the current one draws it dimmed until the first dig (`hintReady`,
+[minesweeper](../frontend/modules/minesweeper.md)), which is what item 2 says - so item 2 is read again
+on the next alpha.
+
+**2026-11-29, `1.8.4-alpha.1`:** read on both phones, see [device-verification](../device-verification.md): the tutorial path, lesson 1, the mode sheet, the lamp and a game on each level PASS on the Mi 9T and the iPhone 12 (items 1, 2, 4, 6 to 9, 11 and 13 as far as the sitting went); no game was played to its end, so item 3 (five presses) and the ranked path are not closed.

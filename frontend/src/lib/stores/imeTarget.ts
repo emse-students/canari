@@ -44,8 +44,11 @@ export type ImeTargetResolution = {
  *
  * A HAND-OFF lays the page out as it WILL be after the resize: the layout and visual viewports both
  * `baseline - px` tall, nothing panned. That is exactly what the resize then measures, so the resize
- * changes nothing on screen. It is spent - and the real measurement read - as soon as either viewport
- * has given up height of its own, or when the shell announces 0 (the keyboard fell).
+ * changes nothing on screen. It is spent - and the real measurement read - as soon as the LAYOUT
+ * viewport has given up height (the frame has shrunk), or when the shell announces 0 (the keyboard
+ * fell). Never by the visual viewport alone: in the iOS shell that is WebKit's own keyboard inset, a
+ * second source the page does not follow (`readShellFrame`), and spending the hand-off on it let the
+ * page read the keyboard twice (iPhone 12, 2026-11-24, `keyboard open 602px`).
  *
  * An OVERLAY is never spent by the viewport: the layout keeps the window's REAL height (`m.winH`,
  * `innerHeight`), the visual viewport is that height less `px`, and `overlayPx` tells
@@ -81,9 +84,7 @@ export function resolveImeTarget(
     };
   }
   if (!(target.px > 0)) return { measurement: m, drop: true };
-  const reached =
-    baselineHeight - m.winH > SAME_HEIGHT_PX || baselineHeight - m.vvHeight > SAME_HEIGHT_PX;
-  if (reached) return { measurement: m, drop: true };
+  if (baselineHeight - m.winH > SAME_HEIGHT_PX) return { measurement: m, drop: true };
   const height = Math.max(0, baselineHeight - target.px);
   return {
     measurement: { winH: height, vvHeight: height, offsetTop: 0, scale: m.scale },

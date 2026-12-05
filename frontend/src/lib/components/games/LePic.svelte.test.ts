@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import LePic from './LePic.svelte';
 import MinerLamp from './MinerLamp.svelte';
+import source from './MinerLamp.svelte?raw';
 
 const mounted: Array<() => void> = [];
 afterEach(() => {
@@ -69,6 +70,13 @@ describe('LePic', () => {
 });
 
 describe('MinerLamp', () => {
+  it('spells every theme token it reads out in full, so Tailwind emits them (the glass was black before)', () => {
+    // A name built by a template string is invisible to Tailwind's scan: the variable is never emitted.
+    expect(source).not.toContain('--color-pic-' + '${');
+    expect(source).toContain('--color-pic-glass-lit');
+    expect(source).toContain('--color-pic-glass)');
+  });
+
   it('burns a flame only when lit', () => {
     const flameOpacity = (svg: SVGElement) =>
       [...svg.querySelectorAll('path[style*="pic-flame"]')].map((p) => p.getAttribute('opacity'));

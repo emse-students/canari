@@ -1454,7 +1454,7 @@ const FORGIVE_CASES = [
       ['debug', '[2026-10-22T02:13:21.939Z] [CHAT_VIEW] channel_ messages 3 (hasNewMessage=true, response=repin-entry)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 32 },
+    { clean: true, unmatched: 52 },
   ],
   [
     // Read on the first live FLOOR draw on dev (2026-10-25), after the invariant's reload.
@@ -1465,14 +1465,14 @@ const FORGIVE_CASES = [
       ['log', '[02:42:30.637] [MLS] web checkpoint seal format: legacy (WASM ChaCha20)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 38 },
+    { clean: true, unmatched: 58 },
   ],
   [
     // CONTROL: a seal format other than the one this build writes is a reading, not narration.
     'another checkpoint seal format is not forgiven',
     [['log', '[02:42:30.637] [MLS] web checkpoint seal format: v2 (WebCrypto AES-GCM)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 41 },
+    { clean: false, unmatched: 61 },
   ],
   [
     // Read on GRAINE-AUTH-1, -2 and -6 against dev.78988dd (2026-11-15): the boot's own decisions.
@@ -1505,7 +1505,7 @@ const FORGIVE_CASES = [
       ['debug', '[05:07:47.047] [CHAT_VIEW] channel_ messages 0 (hasNewMessage=false, response=n/a)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 16 },
+    { clean: true, unmatched: 36 },
   ],
   [
     // CONTROL: the same tags saying something went wrong are not the boot narrating.
@@ -1516,7 +1516,7 @@ const FORGIVE_CASES = [
       ['info', '[birthdays] own birthday: the device copy could not be read: Error: x'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 41 },
+    { clean: false, unmatched: 61 },
   ],
   [
     // COMM-8 against dev.78988dd: what a check that creates a salon, posts and grants access says.
@@ -1590,14 +1590,14 @@ const FORGIVE_CASES = [
       ['debug', '[05:01:03.500] [seenHelps] server answered: 7 seen, 0 owed'],
     ],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: true, unmatched: 48 },
+    { clean: true, unmatched: 67 },
   ],
   [
     // CONTROL: an authorship that cannot be proven for ANOTHER reason is a finding.
     'an authorship unprovable for another reason is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 not provable here: the signature header is malformed']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 85 },
   ],
   [
     // CONTROL: a seed lost on the way (absorbed short of the bundle, none already held) is a finding.
@@ -1618,7 +1618,7 @@ const FORGIVE_CASES = [
     'a proof signed in another group is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 carries a proof signed in another group']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 65 },
+    { clean: false, unmatched: 85 },
   ],
   [
     // CONTROL: an echo that failed is a finding.
@@ -1639,7 +1639,7 @@ const FORGIVE_CASES = [
     'a stray-tree sweep that was refused is not forgiven',
     [['log', '[04:13:20.877] [STRAY] compared 1 tree(s): 1 roster(s) in one read, 1 refused, 0 not answered (nobody removed in them)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 41 },
+    { clean: false, unmatched: 61 },
   ],
   [
     'a console error beside a forgiven line still breaks clean',

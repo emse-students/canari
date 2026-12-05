@@ -17,11 +17,13 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
 }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -30,6 +32,7 @@ afterAll(adoptTransitionAnimations());
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  setCurrentUserId('alice');
   localStorage.clear();
   startChallenge.mockReset();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -52,7 +55,7 @@ const pill = () =>
 const cells = () => document.querySelectorAll('[data-cell]').length;
 /**
  * Picks a mode in the mode modal, as a player does: the pastille (unless the modal is already open, as it is
- * at a first game), the kind card, the level under Entrainement, then "Jouer".
+ * when the game was launched), the kind card, the level under Entrainement, then "Jouer".
  */
 async function pick(mode: string) {
   if (!document.querySelector('[data-testid="mode-modal"]')) {
@@ -173,7 +176,8 @@ describe('MinesweeperModal - unranked levels', () => {
     });
     await open();
     await digFirst();
-    expect(startChallenge).toHaveBeenCalledOnce();
+    // The spare is fetched in advance and again after the start: asked, never once-only.
+    expect(startChallenge).toHaveBeenCalled();
     expect(startChallenge).toHaveBeenCalledWith();
     expect(cells()).toBe(18 * 32);
     expect(generatedTarget()).toBe(60);

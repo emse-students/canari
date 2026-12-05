@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getSavedDisplayName, saveUserLocally } from './user';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { forgetTabCommitAccount, isTabCommitAccountWiped } from '$lib/utils/chat/tabCommitStore';
 
 /**
  * THE SAVED DISPLAY NAME IS ONE ACCOUNT'S. The token refresh and the session restore call
@@ -55,5 +57,32 @@ describe('saveUserLocally and the device copies of the notification settings', (
     localStorage.setItem(ACCOUNT_KEY.notificationPreferences('gamma'), '{}');
     saveUserLocally({ id: 'gamma' });
     expect(localStorage.getItem(ACCOUNT_KEY.notificationPreferences('gamma'))).toBe('{}');
+  });
+});
+
+/**
+ * A WIPED ACCOUNT'S TAB-COMMIT STORE IS READMITTED BY A SIGN-IN, NEVER BY BEING STILL NAMED. A stale
+ * tab still names the account another tab just wiped, and its token refresh calls `saveUserLocally`
+ * with that same account: readmitting then re-created the wiped database (review of #4288).
+ */
+describe('saveUserLocally and a wiped tab-commit account', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setCurrentUserId(null);
+  });
+
+  it('a refresh of the account this document already names does not readmit it', () => {
+    saveUserLocally({ id: 'gamma' });
+    forgetTabCommitAccount('gamma');
+    saveUserLocally({ id: 'gamma' });
+    expect(isTabCommitAccountWiped('gamma')).toBe(true);
+  });
+
+  it('a sign-in in this document readmits it', () => {
+    saveUserLocally({ id: 'gamma' });
+    forgetTabCommitAccount('gamma');
+    setCurrentUserId(null); // signed out here
+    saveUserLocally({ id: 'gamma' });
+    expect(isTabCommitAccountWiped('gamma')).toBe(false);
   });
 });

@@ -1,5 +1,4 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { COTISATION_TAG_COLLISION } from './cotisation-namespace';
 import { BDES_WHERE_USER_HOLDS_SQL } from '../spaces/bde';
 import {
   DEPENDENCY_INSTITUTION,
@@ -114,22 +113,18 @@ describe('AssociationsService.create - the default reach (campus, every formatio
     expect(manager.insert).not.toHaveBeenCalled();
   });
 
-  it("REFUSES a slug whose cotisation tags would coincide with another association's, writing nothing", async () => {
-    const { service, manager } = makeService(
+  it("walks past a derived slug whose cotisation tags would coincide with another association's", async () => {
+    const { service, assoRepo } = makeService(
       'saint-etienne',
       [],
       [{ slug: 'cercle', variantKey: 'club' }]
     );
 
-    const err = await service
-      .create({ name: 'Club', slug: 'cercle-club' } as never, 'creator-1', true)
-      .catch((e: unknown) => e);
+    await service.create({ name: 'Cercle Club' } as never, 'creator-1', true);
 
-    expect(err).toBeInstanceOf(ConflictException);
-    expect((err as ConflictException).getResponse()).toMatchObject({
-      code: COTISATION_TAG_COLLISION,
-    });
-    expect(manager.save).not.toHaveBeenCalled();
+    expect(assoRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: 'cercle-club-2' })
+    );
   });
 });
 
@@ -493,34 +488,10 @@ describe('AssociationsService.create - the slug is derived, never typed (user, 2
     expect((err as BadRequestException).getResponse()).toMatchObject({ code: SLUG_EXHAUSTED });
   });
 
-  it('suffixes a name deriving to a reserved route word, and refuses it as an explicit slug', async () => {
+  it('suffixes a name deriving to a reserved route word', async () => {
     const { service, assoRepo } = makeService('gardanne');
 
     await service.create({ name: 'New' } as never, 'u', true);
     expect(assoRepo.create).toHaveBeenCalledWith(expect.objectContaining({ slug: 'new-2' }));
-    await expect(
-      service.create({ name: 'X', slug: 'new' } as never, 'u', true)
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('still refuses an explicit slug that is taken, and validates its shape', async () => {
-    const { service, assoRepo } = makeService('gardanne');
-    assoRepo.findOne.mockResolvedValueOnce({ id: 'other' } as never);
-
-    await expect(
-      service.create({ name: 'Club', slug: 'club' } as never, 'u', true)
-    ).rejects.toThrow('already exists');
-    await expect(
-      service.create({ name: 'Club', slug: 'Bad Slug' } as never, 'u', true)
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('refuses an explicit slug that loses the race at the unique index', async () => {
-    const { service, manager } = makeService('gardanne');
-    manager.save.mockRejectedValueOnce(unique());
-
-    await expect(
-      service.create({ name: 'Club', slug: 'club' } as never, 'u', true)
-    ).rejects.toThrow('already exists');
   });
 });

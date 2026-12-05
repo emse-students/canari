@@ -148,6 +148,19 @@ describe('merging a peer set', () => {
     expect(standing(merged)).toEqual([]);
   });
 
+  it('two states of one instant converge on the removal, whatever order they met in', () => {
+    const placed: MessageReaction = { emoji: '👍', userId: 'alice', at: 100 };
+    const removed: MessageReaction = { ...placed, removed: true };
+    const viaPlacedFirst = mergeReactions([placed], [removed]) ?? [placed];
+    const viaRemovedFirst = mergeReactions([removed], [placed]) ?? [removed];
+    expect(viaPlacedFirst).toEqual(viaRemovedFirst);
+    expect(standing(viaPlacedFirst)).toEqual([]);
+    // The same through one frame at a time, and a replay of the same state is still a no-op.
+    expect(standing(applyReaction([placed], 'alice', '👍', 100, true)!)).toEqual([]);
+    expect(applyReaction([removed], 'alice', '👍', 100, false)).toBeNull();
+    expect(applyReaction([removed], 'alice', '👍', 100, true)).toBeNull();
+  });
+
   it('keeps ours when the peer is behind', () => {
     const local = applyReaction([], 'alice', '👍', 300)!;
     const peer: MessageReaction[] = [{ emoji: '👍', userId: 'alice', at: 100, removed: true }];

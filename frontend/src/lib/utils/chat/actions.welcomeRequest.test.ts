@@ -9,6 +9,7 @@ import {
   resetReportedDeviceTrustRefusals,
 } from '$lib/mls-client/deviceTrust';
 import { devicePackages } from '$lib/mls-client/test/fixtures/devicePackages';
+import { CommitRefusedError } from '$lib/mls-client/CommitRefusedError';
 
 vi.mock('$lib/utils/hex', () => ({
   saveMlsState: vi.fn().mockResolvedValue(undefined),
@@ -171,6 +172,24 @@ describe('handleWelcomeRequest - the kick decision reads the tree, not the routi
     );
     expect(mlsService.getGroupMembers).not.toHaveBeenCalled();
     expect(mlsService.replaceMember).toHaveBeenCalledTimes(1);
+  });
+
+  // THE ASK WAS ALREADY ANSWERED (`admit_redundant`, production 1.8.4, 2026-12-02): a stored ask
+  // drained minutes after the device joined. The gate refuses the replace whole; this device drops
+  // the ask - no Welcome, no second attempt, and it says so once, as an answer, not an error.
+  it('drops the ask when the gate answers that the seat already holds it', async () => {
+    const mlsService = admissible({
+      getGroupMemberIdentities: vi.fn().mockResolvedValue(['me:self', 'legit-user:dev-1']),
+      replaceMember: vi.fn().mockRejectedValue(new CommitRefusedError('admit_redundant', 4, 4)),
+    });
+    const log = vi.fn();
+
+    await run('g-redundant', mlsService, log);
+
+    expect(mlsService.replaceMember).toHaveBeenCalledTimes(1);
+    expect(mlsService.sendWelcome).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('already answered'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('ask dropped'));
   });
 
   // THE TREE IS READ UNDER THE ONE CANONICAL IDENTITY RUST USES: a leaf spelling the user half

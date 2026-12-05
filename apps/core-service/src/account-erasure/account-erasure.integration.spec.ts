@@ -11,8 +11,6 @@
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- account-erasure.integration
  */
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AlumniMergeService } from '../users/alumni-merge.service';
@@ -20,6 +18,7 @@ import { AlumniMergeSiteJobsService } from '../users/alumni-merge-site-jobs.serv
 import type { MiconnectEditorClient } from '../users/miconnect-editor.client';
 import { AccountErasureService } from './account-erasure.service';
 import { subjectDigest } from './erasure-policy';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
@@ -50,10 +49,35 @@ const INTERLEAVED = {
   },
 };
 
+/** The successor cases (D52): a duplicate's Canari id, its target's Canari id (= subject), uuids. */
+const SUCCESSION = {
+  live: {
+    dup: 'succ-dup-live',
+    target: 'succ-target-live',
+    mc: '4a4a4a4a-0000-4000-8000-00000000e1a5',
+  },
+  before: {
+    dup: 'succ-dup-before',
+    target: 'succ-target-before',
+    mc: '4b4b4b4b-0000-4000-8000-00000000e1a5',
+  },
+  mismatch: {
+    dup: 'succ-dup-mismatch',
+    target: 'succ-target-mismatch',
+    mc: '4d4d4d4d-0000-4000-8000-00000000e1a5',
+  },
+  after: {
+    dup: 'succ-dup-after',
+    target: 'succ-target-after',
+    mc: '4c4c4c4c-0000-4000-8000-00000000e1a5',
+  },
+};
+
 const CORE_TABLES = [
   'users',
   'user_blocks',
   'profile_changes',
+  'bio_erasures',
   'profile_correction_requests',
   'platform_announcement_seen',
   'platform_announcements',
@@ -84,18 +108,11 @@ maybe('account erasure queue against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    await ds.query(
-      readFileSync(join(__dirname, '..', 'migrations', '012_account_erasure_jobs.sql'), 'utf8')
-    );
-    // `alumni_merges` is not in CORE_TABLES' copy: its migrations build it here.
-    for (const file of [
-      '028_alumni_link_and_merges.sql',
-      '029_alumni_merge_marks.sql',
-      '030_alumni_merge_extension.sql',
-      '031_alumni_duplicate_flags.sql',
-    ]) {
-      await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
-    }
+    // The queue, and `alumni_merges` and its flags (not in CORE_TABLES' copy): each from EVERY
+    // migration that shapes it, never a file named here.
+    await applyMigrationsShaping(ds, 'account_erasure_jobs', 2);
+    await applyMigrationsShaping(ds, 'alumni_merges', 3);
+    await applyMigrationsShaping(ds, 'alumni_duplicate_flags', 1);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   }, 60_000);
@@ -193,6 +210,12 @@ maybe('account erasure queue against PostgreSQL', () => {
       [OTHER, SUBJECT]
     );
 
+    // Bios erased by a moderator (migration 035): the erased text goes with ITS person's account; where
+    // the erased account was the moderator, the row is the other person's history without the actor's id.
+    await ds.query(
+      `INSERT INTO bio_erasures ("targetUserId", "actorUserId", "actorRole", "erasedBio", "reason") VALUES ($1, $2, 'platform-admin', 'text', 'why'), ($2, $1, 'bde-moderator', 'text', 'why')`,
+      [SUBJECT, OTHER]
+    );
     // Social is down for the first attempt; the others answer.
     axios.delete = jest.fn(async (url: string) => {
       if (url.includes('social') && axios.delete.mock.calls.length <= 3) {
@@ -212,6 +235,10 @@ maybe('account erasure queue against PostgreSQL', () => {
     expect(await count(`restore_credentials WHERE "userId" = $1`, [OTHER])).toBe(1);
     expect(await count(`profile_changes WHERE "userId" = $1 OR "actorId" = $1`, [SUBJECT])).toBe(0);
     expect(await count(`user_blocks`)).toBe(0);
+    expect(await count(`bio_erasures WHERE "targetUserId" = $1`, [SUBJECT])).toBe(0);
+    expect(
+      await count(`bio_erasures WHERE "targetUserId" = $1 AND "actorUserId" = '[deleted]'`, [OTHER])
+    ).toBe(1);
     expect(await count(`help_seen WHERE user_id = $1`, [SUBJECT])).toBe(0);
     expect(await count(`help_seen WHERE user_id = $1`, [OTHER])).toBe(1);
     // The erased target's duplicate flag is gone with it; the other account's stays.
@@ -666,4 +693,85 @@ maybe('account erasure queue against PostgreSQL', () => {
       }))
     );
   }, 60_000);
+  /**
+   * THE SUCCESSOR OF A MERGED DUPLICATE (D52) against PostgreSQL: written on the social job while the
+   * merge's target is live, never written once the target's erasure committed first, and cleared by
+   * a target's erasure that commits after (a social call already in flight is the 1.8.5 entry's).
+   */
+  describe("an Alumni duplicate's successor", () => {
+    async function mergedPair(
+      c: { dup: string; target: string; mc: string },
+      subject = c.target
+    ): Promise<string> {
+      axios.delete = jest.fn(async () => ({ data: { ok: true } }));
+      await ds.query(
+        `INSERT INTO users (id, "displayName", "miconnectUuid") VALUES ($1, 'T', $2)`,
+        [c.target, c.mc]
+      );
+      const [merge] = await ds.query(
+        `INSERT INTO alumni_merges
+           ("actorId", "duplicateUuid", "duplicateUsername", "targetUuid", "targetUserId", held,
+            "duplicateSubject", "targetSubject", "markedAt", "completedAt")
+         VALUES ('admin', gen_random_uuid(), 'alumni-88', $1, $2, '{}'::jsonb, $3, $4, now(), now())
+         RETURNING id`,
+        [c.mc, c.target, c.dup, subject]
+      );
+      return merge.id;
+    }
+    const successorsOf = async (subject: string) =>
+      ds.query(
+        `SELECT service, "successorId" FROM account_erasure_jobs
+          WHERE "subjectId" = $1 AND "completedAt" IS NULL ORDER BY service`,
+        [subject]
+      );
+    const service = () => {
+      const erasure = new AccountErasureService(ds);
+      erasure.drain = async () => undefined;
+      return erasure;
+    };
+
+    it('the target live: the social job carries it, and no other job does', async () => {
+      const c = SUCCESSION.live;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      expect(await successorsOf(c.dup)).toEqual(
+        ['chat-delivery', 'core', 'media', 'social'].map((svc) => ({
+          service: svc,
+          successorId: svc === 'social' ? c.target : null,
+        }))
+      );
+    }, 60_000);
+
+    it('the target erased FIRST: its merge row is gone, no successor is written', async () => {
+      const c = SUCCESSION.before;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.target);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+
+    it('the target erased AFTER: its erasure clears the successor before anything moves', async () => {
+      const c = SUCCESSION.after;
+      const mergeId = await mergedPair(c);
+      await service().requestErasure(c.dup, { userId: c.target, mergeId });
+      await service().requestErasure(c.target);
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+    it('a target whose Canari id is NOT its subject (D54 broken): its erasure still clears it', async () => {
+      const c = SUCCESSION.mismatch;
+      const mergeId = await mergedPair(c, 'succ-subject-mismatch');
+      await service().requestErasure(c.dup, { userId: 'succ-subject-mismatch', mergeId });
+      expect(
+        (await successorsOf(c.dup)).some((j: { successorId: string | null }) => j.successorId)
+      ).toBe(true);
+      await service().requestErasure(c.target);
+      expect(
+        (await successorsOf(c.dup)).every((j: { successorId: string | null }) => !j.successorId)
+      ).toBe(true);
+    }, 60_000);
+  });
 });

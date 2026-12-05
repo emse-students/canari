@@ -403,7 +403,7 @@ export class PublicController {
     @Headers('x-api-key') apiKey: string
   ) {
     assertCercleApiKey(apiKey);
-    // Security: mitigates CodeQL alert #2478 — query params may arrive as arrays, bypassing sanitization
+    // Security: mitigates CodeQL alert #2478 - query params may arrive as arrays, bypassing sanitization
     if (Array.isArray(assoSlug)) {
       assoSlug = assoSlug[0];
     }

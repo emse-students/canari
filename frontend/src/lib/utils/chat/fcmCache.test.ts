@@ -286,8 +286,8 @@ describe('placeholderIdentityForPushEntry reads the type the push already carrie
     ...over,
   });
 
-  it('an empty groupName is a DM, and the sender is the peer', () => {
-    const id = placeholderIdentityForPushEntry(entry({ groupName: '' }), SELF);
+  it('an empty groupName with isGroup false is a DM, and the sender is the peer', () => {
+    const id = placeholderIdentityForPushEntry(entry({ groupName: '', isGroup: false }), SELF);
 
     expect(id.conversationType).toBe('direct');
     expect(id.directPeerId).toBe('peer-1');
@@ -349,9 +349,12 @@ describe('placeholderIdentityForPushEntry - the kind comes from the wire, not fr
     const id = placeholderIdentityForPushEntry(entry({ groupName: '', isGroup: true }), SELF);
 
     expect(id.conversationType).toBe('group');
-    // Nothing to label it with, so it keeps the last resort - but it is not given a peer.
+    // It is not given a peer, and it is labelled by its ID - never the sender's name, which would
+    // sit in the list as that person's DM and which the label repair cannot recognise (sealed
+    // names, step 3: every group push names no group once the server stops knowing the names).
     expect(id.directPeerId).toBeUndefined();
-    expect(id.name).toBe('Someone');
+    expect(id.name).toBe(GROUP_ID);
+    expect(id.contactName).toBe(GROUP_ID);
   });
 
   it('says group even when the push carried no name key at all', () => {
@@ -379,11 +382,14 @@ describe('placeholderIdentityForPushEntry - the kind comes from the wire, not fr
     expect(id.name).toBe('Les gourmands');
   });
 
-  it('an entry from an older native build behaves exactly as it did before', () => {
-    // No `isGroup` key: the pre-2026-09-21 readings must be untouched, both of them.
-    expect(placeholderIdentityForPushEntry(entry({ groupName: '' }), SELF).conversationType).toBe(
-      'direct'
-    );
+  it('an empty groupName without isGroup is NOT a DM: unknown, labelled by its id (2026-12-03)', () => {
+    // It was read as a DM with the sender as the peer, and an unnamed group stored that way stayed a
+    // 1:1 under one member's name for good (owner, iOS 1.8.5). The server answers it later.
+    const id = placeholderIdentityForPushEntry(entry({ groupName: '' }), SELF);
+    expect(id.conversationType).toBeUndefined();
+    expect(id.directPeerId).toBeUndefined();
+    expect(id.name).toBe(id.contactName);
+    expect(id.name).not.toContain('::');
     expect(placeholderIdentityForPushEntry(entry(), SELF).conversationType).toBeUndefined();
   });
 

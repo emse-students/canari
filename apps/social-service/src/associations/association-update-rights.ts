@@ -40,16 +40,32 @@ export const UPDATE_FIELD_RIGHTS: Record<keyof UpdateAssociationDto, UpdateField
   parentAssociationId: PLATFORM_ADMIN_ONLY,
 };
 
+/**
+ * The fields the platform administrator ALONE writes on an INSTITUTION, whatever the table above
+ * says for other kinds (the lead's decision, 2026-12-02, reversible): since an institution's own
+ * `MANAGE_MEMBERS` holders manage its roster, that right no longer stands for "the platform admin
+ * placed you", so ending its active life (`archived`) stays the platform admin's, as its creation,
+ * deletion and audience are. The client mirrors it in `updateFields.ts`.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FIELDS: readonly (keyof UpdateAssociationDto)[] = [
+  'archived',
+];
+
 /** The typed codes of a refused field, so a client tells them from each other and from a 404. */
 export const ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY = 'ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY';
 export const ASSOCIATION_FIELD_RIGHT_MISSING = 'ASSOCIATION_FIELD_RIGHT_MISSING';
 
 /**
- * The fields of `dto` grouped by the right each asks. A key the table does not know (none can
+ * The fields of `dto` grouped by the right each asks, on an entity of `kind` (an institution moves
+ * `INSTITUTION_PLATFORM_ADMIN_FIELDS` to the platform admin; `null`, the kind unread, never does -
+ * the caller reads it whenever such a field is in the body). A key the table does not know (none can
  * reach here past the whitelisting ValidationPipe) is returned under `unknown`, so the caller
  * refuses rather than writes it.
  */
-export function rightsAskedBy(dto: UpdateAssociationDto): {
+export function rightsAskedBy(
+  dto: UpdateAssociationDto,
+  kind: 'association' | 'list' | 'institution' | null = null
+): {
   flags: Map<AssociationPermissionFlag, string[]>;
   platformAdmin: string[];
   unknown: string[];
@@ -60,8 +76,11 @@ export function rightsAskedBy(dto: UpdateAssociationDto): {
   for (const [field, value] of Object.entries(dto)) {
     if (value === undefined) continue;
     const right = (UPDATE_FIELD_RIGHTS as Record<string, UpdateFieldRight | undefined>)[field];
+    const institutionAdminOnly =
+      kind === 'institution' &&
+      (INSTITUTION_PLATFORM_ADMIN_FIELDS as readonly string[]).includes(field);
     if (right === undefined) unknown.push(field);
-    else if (right === PLATFORM_ADMIN_ONLY) platformAdmin.push(field);
+    else if (right === PLATFORM_ADMIN_ONLY || institutionAdminOnly) platformAdmin.push(field);
     else flags.set(right, [...(flags.get(right) ?? []), field]);
   }
   return { flags, platformAdmin, unknown };

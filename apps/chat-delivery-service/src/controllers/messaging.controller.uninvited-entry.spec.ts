@@ -182,6 +182,25 @@ describe('MessagingController - POST mls/uninvited-entry', () => {
     expect(warn.mock.calls[4][0]).toContain('kind=unvouched-device');
   });
 
+  it("cannot be made to write the ordering point's own word: a client's `gate-*` kind is invalid", async () => {
+    // `gate-no-leaf` / `gate-unread` are written by the commit gate alone (slice 4 of the admission
+    // fix-forward), so the gate's measurement reads a word no client can inflate.
+    for (const [epoch, kind] of [
+      [20, 'gate-no-leaf'],
+      [21, 'gate-unread'],
+    ] as const) {
+      await controller.reportUninvitedEntry('alice', 'web-alice-1', {
+        groupId: 'g-1234',
+        entrant: 'erin:dev5',
+        epoch,
+        kind,
+      });
+    }
+
+    expect(warn.mock.calls[0][0]).toMatch(/^\[UNINVITED_ENTRY\] kind=invalid /);
+    expect(warn.mock.calls[1][0]).toMatch(/^\[UNINVITED_ENTRY\] kind=invalid /);
+  });
+
   it('refuses a reporter who is not a member of the group, and counts nothing', async () => {
     isGroupMember.mockResolvedValue(false);
 

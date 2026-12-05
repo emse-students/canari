@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
   mayWriteCommunityNickname,
+  mutedActorRefused,
   NICKNAME_MAX_LENGTH,
   NICKNAME_TOO_LONG,
   nicknameReportSubject,
@@ -81,5 +82,24 @@ describe('the report subject of one nickname version', () => {
     expect(parseNicknameReportSubject(`${row}@`)).toBeNull();
     expect(parseNicknameReportSubject(`${row}@12x`)).toBeNull();
     expect(parseNicknameReportSubject(`x@1`)).toBeNull();
+  });
+});
+
+describe('mutedActorRefused', () => {
+  it('refuses every write of a muted actor but the clearing of their own nickname', () => {
+    expect(mutedActorRefused({ actorMuted: true, actorIsTarget: false, isReset: false })).toBe(
+      true
+    );
+    expect(mutedActorRefused({ actorMuted: true, actorIsTarget: false, isReset: true })).toBe(true);
+    expect(mutedActorRefused({ actorMuted: true, actorIsTarget: true, isReset: false })).toBe(true);
+    expect(mutedActorRefused({ actorMuted: true, actorIsTarget: true, isReset: true })).toBe(false);
+  });
+
+  it('refuses nothing to an actor who is not muted', () => {
+    for (const actorIsTarget of [true, false]) {
+      for (const isReset of [true, false]) {
+        expect(mutedActorRefused({ actorMuted: false, actorIsTarget, isReset })).toBe(false);
+      }
+    }
   });
 });

@@ -66,24 +66,26 @@ describe('the native builder remembers what it has already announced', () => {
     // `apply()` is asynchronous. The whole point of the record is the app dying between the
     // notification and the next launch, which is exactly when an in-flight apply is lost.
     const remember = source.slice(source.indexOf('private fun Context.rememberAlerted'));
-    expect(remember.slice(0, 800)).toContain('.commit()');
+    expect(remember.slice(0, 1400)).toContain('.commit()');
   });
 
   it('bounds the record, so it cannot grow without end', () => {
     expect(source).toMatch(/MAX_ALERTED_KEYS\s*=\s*\d+/);
-    expect(source).toContain('while (kept.size > MAX_ALERTED_KEYS)');
+    expect(source).toContain('val evictedCount = kept.size - MAX_ALERTED_KEYS');
+    // An eviction is a message that may be announced again: it is said, never silent.
+    expect(source).toContain('set full - $evictedCount oldest key(s) evicted');
   });
 
   it('is a SET of messages, not a watermark over an unsynchronised sender clock', () => {
     // A `sentAt <= somethingStored` comparison is the shape being refused here: it would silence a
     // new message from a sender whose clock runs behind. Membership is the only safe predicate.
-    expect(source).toContain('hasAlreadyAlerted(alertedKey)');
+    expect(source).toContain('unannouncedOf(listOf(alertedKey)).isEmpty()');
     expect(source).not.toMatch(/sentAt\s*<=\s*\w*[Ww]atermark/);
   });
 
   it('identifies a message by the sender instant, never by text two renderers disagree on', () => {
     expect(source).toContain(
-      'private fun alertedKey(notifKey: String, senderId: String, sentAt: Long): String'
+      'private fun alertedKey(notifKey: String, senderId: String, sentAt: Long, serverAt: Long): String'
     );
     expect(source).not.toContain('body.hashCode()');
   });
@@ -93,7 +95,7 @@ describe('the native builder remembers what it has already announced', () => {
     expect(source).toContain(
       'it.timestamp == stamp && AlertedMessage.sameSender(it.extras.getString(LINE_SENDER_ID).orEmpty(), senderId)'
     );
-    expect(source).toContain('.any { AlertedMessage.matches(it, key) }');
+    expect(source).toContain('return AlertedMessage.unannounced(stored, keys)');
     // The line keeps its sender through every re-injection, like its two stamps.
     expect(source).toContain('newMessage.extras.putString(LINE_SENDER_ID, senderId)');
   });
@@ -104,10 +106,35 @@ describe('the native builder remembers what it has already announced', () => {
     expect(source).toContain('senderId = actorId,');
   });
 
-  it('asks the record only where a sender stamp exists, never guessing for a reaction or a salon', () => {
-    // Both of those reach the builder with `sentAt = 0` - a reaction has no message instant of its
-    // own to offer, and the channel push payload carries no timestamp field at all.
-    expect(source).toContain('if (sentAt > 0) alertedKey(notifKey, senderId, sentAt) else null');
+  it('asks the record wherever an instant identifies the message, never guessing without one', () => {
+    // A reaction from an old reactor reaches the builder with neither instant and asks nothing. A
+    // line the push could NOT decrypt has no sender instant but has the server's - and since
+    // 2026-12-01 it is recorded by it, so the drain that reads that message the next morning finds it
+    // announced instead of posting the evening's notice again (the identity rule is
+    // `AlertedMessageTest`, a JVM test).
+    expect(source).toContain(
+      'if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null'
+    );
+  });
+
+  it('replaces the generic line of the same message silently, at its place, rather than adding a second', () => {
+    // `SupersededLinesTest` runs the match; this pins that the builder asks it and treats the answer
+    // as a replacement - which is what makes the post silent (`RepostAlert`) and skips the ledger.
+    expect(source).toContain('SupersededLines.standInFor(');
+    expect(source).toContain('val replaces = standIn ?: supersedes');
+    expect(source).toContain('val takesPlace = keepsPlace || standIn != null');
+    expect(source).toContain(
+      'redraw = (alreadyPosted || replaces != 0L) && freshCount == 0 && !mentionTakesPlace,'
+    );
+  });
+
+  it('asks the set for EVERY message a catch-up banner stands for, and records them all', () => {
+    // Review of #4340 (2026-12-01): the flush draws one line for N messages, so asking for its last
+    // one only let N-1 unannounced messages go silent. `AlertedMessageTest` runs `unannounced`.
+    expect(source).toContain('alsoAnnounces: List<AlertedMessage.Identity> = emptyList(),');
+    expect(source).toContain('val freshCount = unannouncedOf(otherKeys).size');
+    expect(source).toContain('stamp to (listOfNotNull(alertedKey) + otherKeys)');
+    expect(source).toContain('alsoAnnounces = alsoAnnounces,');
   });
 
   it('records AFTER the post, so a builder that threw leaves nothing suppressing the retry', () => {
@@ -116,7 +143,7 @@ describe('the native builder remembers what it has already announced', () => {
     // as already read returns BEFORE the record, leaving nothing to suppress a later banner.
     const record = source.indexOf('// WRITTEN AFTER THE POST');
     expect(record).toBeGreaterThan(-1);
-    expect(source.slice(record, record + 400)).toContain('rememberAlerted(it)');
+    expect(source.slice(record, record + 400)).toContain('rememberAlerted(postedAlertedKeys)');
     // 2400: the post's outcome record (`finally`, #3914) sits between the two.
     const before = source.slice(record - 2400, record);
     expect(before).toContain('manager.notify(notifId, notif)');
@@ -220,7 +247,7 @@ describe('the builder records what it posted and keeps the stamps current', () =
   it('builds on the record under its lock and hands the posted banner to it', () => {
     const fn = source.slice(source.indexOf('fun Context.showMessageNotification('));
     const lock = fn.indexOf(
-      'val (postedStamp, postedAlertedKey) = try { synchronized(READ_ELSEWHERE.lock) {'
+      'val (postedStamp, postedAlertedKeys) = try { synchronized(READ_ELSEWHERE.lock) {'
     );
     expect(lock).toBeGreaterThan(-1);
     // The banner a post re-injects comes from the record (the shade only when there is none)...
@@ -687,9 +714,9 @@ describe('the builder records what it posted and keeps the stamps current', () =
 
   it('commits the announced-message record and rebuilds the summary after the lock', () => {
     const fn = source.slice(source.indexOf('fun Context.showMessageNotification('));
-    const end = fn.indexOf('stamp to alertedKey');
+    const end = fn.indexOf('stamp to (listOfNotNull(alertedKey) + otherKeys)');
     expect(end).toBeGreaterThan(-1);
-    expect(fn.indexOf('postedAlertedKey?.let { rememberAlerted(it) }')).toBeGreaterThan(end);
+    expect(fn.indexOf('rememberAlerted(postedAlertedKeys)')).toBeGreaterThan(end);
     expect(fn.indexOf('refreshBadgeSummary(this, justPosted')).toBeGreaterThan(end);
   });
 });

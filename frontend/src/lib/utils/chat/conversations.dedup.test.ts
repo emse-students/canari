@@ -9,6 +9,8 @@ const PRED_ID = 'pred0000-0000-0000-0000-000000000000';
 const SUCC_ID = 'succ0000-0000-0000-0000-000000000000';
 const IND_A = 'inda0000-0000-0000-0000-000000000000';
 const IND_B = 'indb0000-0000-0000-0000-000000000000';
+const TOMB_ID = 'tomb0000-0000-0000-0000-000000000000';
+const FRESH_ID = 'fres0000-0000-0000-0000-000000000000';
 const NAME = `${ME}::${PEER}`;
 
 function makeMeta(id: string, updatedAt = 1000): ConversationMeta {
@@ -37,6 +39,14 @@ function makeMlsService(getGroupMetaImpl: (id: string) => unknown): IMlsService 
   return {
     getGroupMeta: vi.fn().mockImplementation((id: string) => Promise.resolve(getGroupMetaImpl(id))),
     deleteGroupOnServer: vi.fn().mockResolvedValue(undefined),
+    // Every id of this file is a 1:1 on the server: a fold is allowed only on that word.
+    getUserGroups: vi.fn().mockResolvedValue(
+      [PRED_ID, SUCC_ID, IND_A, IND_B, TOMB_ID, FRESH_ID].map((groupId) => ({
+        groupId,
+        name: NAME,
+        isGroup: false,
+      }))
+    ),
   } as unknown as IMlsService;
 }
 
@@ -100,8 +110,6 @@ describe('mergeDirectConversationDuplicates', () => {
  * hold either order. Recency still picks the group kept; a fold happens only into the lowest id.
  */
 describe('mergeDirectConversationDuplicates - a record pending deletion', () => {
-  const TOMB_ID = 'tomb0000-0000-0000-0000-000000000000';
-  const FRESH_ID = 'fres0000-0000-0000-0000-000000000000';
   const tomb = (updatedAt: number): ConversationMeta => ({
     id: TOMB_ID,
     name: NAME,

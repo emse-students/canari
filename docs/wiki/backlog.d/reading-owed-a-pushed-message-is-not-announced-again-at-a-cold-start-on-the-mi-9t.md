@@ -1,0 +1,52 @@
+## Reading owed - P2 - a message the push already showed is not announced again at a COLD start, on the Mi 9T
+
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+**Built (2026-12-01), verified by the JVM, Rust and vitest suites and by COMPILING only**
+([mobile](../frontend/mobile.md#a-message-the-push-showed-is-not-announced-again-at-the-boot)). The
+cause was MEASURED from the owner's in-app log (Pixel, Play `1.8.3`): at a cold start the boot drain
+ran before the push cache was read, announced again the messages the push had already shown, and the
+cache's previews were then dropped. Fixed: the cache is written before the restore (so before the
+drain), a tapped banner's record is forgotten, an update that teaches the shade nothing is not
+posted, and a catch-up banner asks the announced set for every message it stands for.
+
+**The reading that closes it**, on the Mi 9T with the build that carries it. It must be a COLD
+start of the PAGE - the warm resume already injected first, and passed on `1.8.4-alpha.8`. Whether
+the native process survived in the owner's case is not in his log; the steps cover both, since a
+surviving process is what keeps the banner records (and so the tap case) alive:
+
+1. App in the background, two DMs sent from a web seat; each push draws its line
+   (`[PUSH_SHOW] outcome=posted` in the in-app log).
+2. Swipe Canari out of the recents, then open it from the launcher on `/posts` (`adb shell pidof`
+   before and after says whether the process survived). Expected, in the in-app log:
+   `[FCM_CACHE] Injection done: 2/2` BEFORE `[PENDING] boot pull issued`, the drain's batch logging
+   `0 added` (the bodies settle as upgrades), no `[NOTIF] ... asking`, and no sound, no heads-up, no
+   line moving to the top of the shade.
+3. Repeat, opening the app by TAPPING one banner instead, the second left in the shade. Expected:
+   `forgetTappedBanner: tapped by the user ... recordDropped=true`, and nothing re-posted for either
+   message.
+4. **A push the phone could not decrypt** (read from the code, the owner's log does not involve
+   it): app in the background, a DM sent from a web seat whose push the phone cannot decrypt - a
+   message too long to ride inline sent while the background fetch fails, or a peer commit in the
+   conversation just before the message with the commit fetch failing. The shade shows the generic
+   line. Open the app on `/posts`. Expected: the generic line becomes the real text with NO sound and
+   NO heads-up (`replaced silently at its place`), and `dumpsys notification --noredact` shows ONE
+   line for that message, not two.
+5. Step 4 with the generic line swiped away before opening. Expected: nothing is posted
+   (`already announced -> nothing posted`).
+6. Step 4 with TWO or more such pushes, so the drain flushes them as one catch-up banner. Expected:
+   no new alert, and the log line `the banner stands for N message(s), 0 earlier one(s) not
+   announced yet` (each is found by its server instant).
+7. Whenever a catch-up banner shows up in the log during these steps, its line `the banner stands
+   for N message(s), K earlier one(s) not announced yet` must match what alerted: an alert when K is
+   above 0, none otherwise. The decision itself is the JVM suite's (`AlertedMessageTest`).
+
+**2026-12-01, `1.8.5-alpha.1`, Mi 9T: steps 1 and 2 PASS** (a push to the killed app, then a page cold start: `[FCM_CACHE]` injected before the boot pull, nothing re-posted, [sitting](../device-verification.md)). **Still owed:** steps 3 to 7 (a tapped banner, the undecryptable push, the catch-up banner).
+
+**2026-12-02, `1.8.5-alpha.5` (Mi 9T): steps 1 and 2 PASS** ([readings](../device-verification.md#the-phone-readings-of-2026-12-02-morning-185-alpha5-video-metadata-the-admin-dot-the-solved-minesweeper-summary-the-iphone-push)): two pushed group texts, the recents card swiped (the process died), a launch: `[FCM_CACHE] Injection done: 2/2` before `[PENDING] boot pull issued`, the previews upgraded not added, no `[NOTIF] ... asking`, no notification enqueued by Canari at the start. **Owed**: step 3 (the banner tap), steps 4 to 6 (a push the phone cannot decrypt).

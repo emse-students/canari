@@ -15,7 +15,7 @@
       "origin": "https://cercle.emse.fr",
       "miconnect": true,
       "miconnectApplication": "cercle",
-      "handoff": false,
+      "handoff": true,
       "dests": ["/"],
       "signIn": { "path": "/auth/login", "returnParam": null }
     },
@@ -24,7 +24,7 @@
       "origin": "https://sky.emse.fr",
       "miconnect": true,
       "miconnectApplication": "sky",
-      "handoff": false,
+      "handoff": true,
       "dests": ["/"],
       "signIn": { "path": "/auth/login", "returnParam": null }
     },

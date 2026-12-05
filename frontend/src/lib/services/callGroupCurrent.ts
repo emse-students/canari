@@ -16,11 +16,14 @@
  * - "Drained" is NOT a proof - applied is not current. The one exception is a server that answers
  *   WITHOUT an epoch (a build predating the field): then a held group drained on this link is the
  *   only fact there is, and it is accepted, said.
- * - AN OWN COMMIT OF THE GROUP (`ownCommitState`) means "something is coming", and no pull and no
- *   verdict while it stands. One IN FLIGHT (holding the MLS mutex) settles by itself and wakes the
- *   wait. One UNRESOLVED (kept, its outcome unknown) is settled by nothing until the next send or
- *   reconnect, so the wait asks its settlement (`settleUnresolvedCommits([group])`) once per state of
- *   the facts; still unresolved after it, the wait ends ({@link CallGroupCommitUnresolvedError}).
+ * - AN OWN COMMIT OF THE GROUP (`ownCommitState`, an external join of ours included, held or not)
+ *   means "something is coming", and no pull and no verdict while it stands - the proof included.
+ *   One IN FLIGHT - holding the MLS mutex, or an external join awaiting the gate's answer without
+ *   it - settles by itself and wakes the wait. One UNRESOLVED (kept, its outcome unknown) is settled
+ *   by nothing until the next send or reconnect, so the wait asks its settlement
+ *   (`settleUnresolvedCommits([group])`) once per state of the facts; still unresolved after it, the
+ *   wait ends ({@link CallGroupCommitUnresolvedError}) - at equal epochs too, since a commit whose
+ *   outcome is unknown may still land and move the group.
  *
  * OFFLINE IS A WAIT, NEVER A FAILURE. While the gateway socket is down the wait asks nothing - no
  * pull, no settlement - says `network` to the call screen, and waits for the reconnect's catch-up.
@@ -45,6 +48,12 @@
  * ({@link CallGroupStuckError}); a log that could not be read is a wait offline and
  * {@link CallGroupLogUnreachableError} online, its mark taken back - never `behind`. The call path
  * itself marks nothing and repairs nothing destructively.
+ *
+ * ABOVE THE SERVER IS FIRST A STALE READ. Our own commits merge only once the gate accepted them, and
+ * an external join of ours in flight is a commit in flight (`ownCommitState`), so with nothing of ours
+ * coming a local epoch above the server's is a server epoch read before the frames moved the group:
+ * it is read again at once, once per state, and only a state that holds across that fresh read is
+ * said (WARN) and judged.
  *
  * ANY OTHER STATE THAT HELD ACROSS A COMPLETE PULL THIS WAIT ASKED FOR, WITH NOTHING OF OURS COMING,
  * IS AN ANSWER, typed ({@link CallGroupUnprovenError}): ahead of the server, not held, or its epoch
@@ -367,6 +376,8 @@ export function waitForCallGroupCurrent(
     /** The state the commit log was replayed for, and how many replays were held for it. */
     let replayedFor: string | null = null;
     let replaysHeld = 0;
+    /** The state above the server's that a fresh read of the server's epoch was asked for (one per state). */
+    let aheadRereadFor: string | null = null;
     for (;;) {
       throwIfStopped();
       // ARM, THEN CHECK: every fact below is read after this round's waiters exist.
@@ -393,8 +404,9 @@ export function waitForCallGroupCurrent(
             target = status.activeEpoch;
           }
         }
-        const heldBefore = mls.getLocalGroups().includes(groupId);
-        const own = heldBefore ? await mls.ownCommitState(groupId) : 'none';
+        // READ WHETHER OR NOT THE GROUP IS HELD: an external join of ours between two attempts (the
+        // first refused, its state dropped) holds nothing and is still coming.
+        const own = await mls.ownCommitState(groupId);
         throwIfStopped();
         // An unresolved commit gone, the next one is a new question: its settlement may be asked.
         if (own !== 'unresolved') settleAskedFor = null;
@@ -410,19 +422,33 @@ export function waitForCallGroupCurrent(
         const state = `${local}/${target}`;
         const server = typeof target === 'number' ? target : null;
         if (server !== null) {
+          // NO PROOF WHILE A COMMIT OF OURS STANDS: one staged at the server's epoch moves the group
+          // a moment later, and an external join built on an older base is held at a number the
+          // server may reach by ANOTHER member's commit - the gate then refuses the join, and keys
+          // taken there came from a fork.
+          if (local === server && own === 'none') return 'epoch-reached';
+          const ahead = local !== null && local > server;
+          if (ahead && own === 'none' && aheadRereadFor !== state) {
+            // ABOVE A SERVER EPOCH READ BEFORE THE LOCAL ONE MOVED IS A STALE READ, not a fork: the
+            // frames of the round's wait (two commits in one wake) carried the group past it. The
+            // server's epoch is read again at once - no line, no pull - and only a state that
+            // holds across that fresh read is said, and judged.
+            aheadRereadFor = state;
+            readTarget = true;
+            continue;
+          }
           if (state !== lastSaid) {
             lastSaid = state;
             log(
               `[Call] group ${short} ${held ? `at epoch ${local}` : 'not held here'}, the server's is ${server}`
             );
-            if (local !== null && local > server) {
+            if (ahead && own === 'none') {
               log(
-                `[Call] WARN group ${short} is AHEAD of the server (${local} > ${server}) - a commit of ours not accepted yet proves nothing; the server's epoch is read again at the next event`
+                `[Call] WARN group ${short} is AHEAD of the server (${local} > ${server}) across a fresh read, with no commit of ours in flight or unresolved - a state that holds across a complete pull is an answer`
               );
             }
           }
-          if (local === server) return 'epoch-reached';
-        } else if (target === 'none' && held && drained) {
+        } else if (target === 'none' && held && drained && own === 'none') {
           return 'drained-no-server-epoch';
         }
 

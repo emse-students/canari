@@ -18,7 +18,6 @@ vi.mock('$lib/services/authSessions', () => ({
 
 import { attemptRestore, ensureRestoreKey } from './restoreCredential';
 import {
-  LEGACY_RESTORE_ORIGIN_REFUSED_KEY,
   RESTORE_ATTEMPTED_KEY,
   RESTORE_REGISTERED_PREFIX,
   forgetRestoreKeyRegistrations,
@@ -109,7 +108,7 @@ const cleared = () =>
 describe('ensureRestoreKey', () => {
   /** The options answer: the WebAuthn options, the key the session holds now, the accepted origins. */
   const options = (registeredCredentialId: string | null, origins: string[] = [PLAY]) =>
-    json({ options: { challenge: 'c' }, registeredCredentialId, origins, originsDigest: 'legacy' });
+    json({ options: { challenge: 'c' }, registeredCredentialId, origins });
   const record = (held: string | null, registered: string | null) =>
     writeRestoreKeyRecord('user-1', { held, registered });
   /** How many keys the platform was asked to mint. */
@@ -335,17 +334,6 @@ describe('ensureRestoreKey', () => {
       refusal: { status: 403, code: 'RESTORE_ORIGIN_NOT_ALLOWED' },
     });
     expect(error).toHaveBeenCalledWith(expect.stringContaining('refused an origin it lists'));
-  });
-
-  it('drops the origin refusal an older build recorded', async () => {
-    localStorage.setItem(
-      LEGACY_RESTORE_ORIGIN_REFUSED_KEY,
-      JSON.stringify({ version: '1.8.0-alpha.2', originsDigest: '3703af67' })
-    );
-    record('k', 'k');
-    apiFetch.mockResolvedValueOnce(options('k'));
-    await ensureRestoreKey('user-1');
-    expect(localStorage.getItem(LEGACY_RESTORE_ORIGIN_REFUSED_KEY)).toBeNull();
   });
 
   it('does nothing off Android', async () => {

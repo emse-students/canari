@@ -23,7 +23,9 @@ import {
   deleteComment as deleteCommentApi,
   editComment as editCommentApi,
   fetchComments,
+  hideComment as hideCommentApi,
   likeComment as likeCommentApi,
+  restoreComment as restoreCommentApi,
   type PostComment,
   type PostEntity,
   type PostMediaRef,
@@ -278,6 +280,29 @@ export class PostCommentThread {
     } catch (err) {
       Log.d('PostCommentThread.edit failed', err);
       this.host.fail(m.post_unable_to_edit_comment());
+    }
+  }
+
+  /**
+   * Hides a comment under this reader's post, or shows it again: the server's answer replaces the
+   * row (served as this reader may see it) and is announced to the other surfaces like an edit.
+   * Neither changes the comment count: a hidden comment is still a comment.
+   */
+  async setHidden(commentId: string, hide: boolean): Promise<void> {
+    try {
+      const postId = this.host.read().id;
+      const result = hide
+        ? await hideCommentApi(postId, commentId)
+        : await restoreCommentApi(postId, commentId);
+      this.host.answered();
+      this.host.write(withComment(this.host.read(), commentId, result.comment));
+      this.announce({ kind: 'upsert', comment: result.comment });
+    } catch (err) {
+      Log.d('PostCommentThread.setHidden failed', err);
+      this.host.fail(
+        describeModerationRefusal(err) ??
+          (hide ? m.post_unable_to_hide_comment() : m.post_unable_to_restore_comment())
+      );
     }
   }
 

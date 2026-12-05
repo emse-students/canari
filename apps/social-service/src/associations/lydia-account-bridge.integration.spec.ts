@@ -299,8 +299,6 @@ maybe(
     });
 
     it('an enrolment while the historical account collects: the new Business is PENDING, the historical one still collects', async () => {
-      // The historical account's key is not the managers' to see, even as a flag.
-      await expect(associations.isLydiaBusinessKeySet(BDE)).resolves.toBe(false);
       await associations.claimLydiaEnrolment(BDE);
       await associations.recordLydiaEnrolmentVendorToken(BDE, ENROLLED);
       await associations.setLydiaAccountId(
@@ -318,7 +316,6 @@ maybe(
         vendorToken: string;
       }[];
       expect(ledger.map((r) => r.vendorToken)).toContain(ENROLLED);
-      await expect(associations.isLydiaBusinessKeySet(BDE)).resolves.toBe(true);
 
       // The managers see the new Business only, not validated; the historical one is invisible.
       const managers = await associations.getPayoutAccount(BDE);

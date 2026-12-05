@@ -40,6 +40,6 @@ export function truncateForMeta(text: string, max = 160): string {
   const endsOnWord = /\s/.test(chars[max - 1]);
   const lastSpace = hard.lastIndexOf(' ');
   const cut = (endsOnWord || lastSpace < max / 2 ? hard : hard.slice(0, lastSpace)).join('');
-  // – and — are the en and em dashes; … is the single-character ellipsis.
-  return `${cut.replace(/[\s,;:.!?–—-]+$/u, '')}…`;
+  // Every Unicode dash (\p{Pd}, the en and em dash included) is trimmed with the punctuation; … is the single-character ellipsis.
+  return `${cut.replace(/[\s,;:.!?\p{Pd}]+$/u, '')}…`;
 }

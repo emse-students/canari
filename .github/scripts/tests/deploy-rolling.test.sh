@@ -33,6 +33,8 @@
 #      then, after a roll-forward, to a release from before any list - the targets it finds name each
 #      service by DNS, so the estate answers on the rolled-back version without anybody rewriting them;
 #   5. a release whose new replica never starts: the deploy FAILS, and still no POST fails;
+#   5b. THE CONTROL OF THE PIN: a replica that listens late, started beside the running one with no pin,
+#      IS chosen before it listens (`connect() failed (111`) - so case 2's zero, with the pin, is the pin's;
 #   6. THE CONTROL - a release made the old way, one `up -d`: POSTs DO fail. Without it, a fixture too
 #      slow or too gentle to catch an outage would pass the cases above for nothing.
 #
@@ -146,6 +148,16 @@ with_release_1_6_2() {
     ROTATION_DIR="$EDGE/rotation"
     # shellcheck source-path=SCRIPTDIR source=rolling-fixture/rolling-upstream-lists.sh
     . "$FIX/rolling-upstream-lists.sh"
+    "$@"
+  )
+}
+
+# with_release_1_8_3 <function...> - runs it with the library 1.8.3 shipped, in a subshell, as a rollback
+# to it does. It writes the lists where the caller's ROTATION_DIR says (it knows the same `targets/`).
+with_release_1_8_3() {
+  (
+    # shellcheck source-path=SCRIPTDIR source=rolling-fixture/rolling-v1-8-3.sh
+    . "$FIX/rolling-v1-8-3.sh"
     "$@"
   )
 }
@@ -281,6 +293,64 @@ done < <(
   else
     echo fail "the library of 1.6.2 would REFUSE the real frontend - a rollback to it would stop (a /rotation/ path in nginx -T, or a service not named by DNS)"
   fi
+  # A ROLLBACK TO 1.8.3 RUNS ITS LIBRARY AGAINST THIS RELEASE'S RUNNING FRONTEND (2026-12-02, review of
+  # #4372). That library rewrites targets/frontend.conf from a plan that has no route for call-service,
+  # so the list loses every line this release added; the configuration must still load, or the
+  # rollback stops at its own `nginx -T` and the next frontend restart cannot start nginx. The seed
+  # runs over a directory this release had already written, with a take-out left in it, and over an
+  # empty one.
+  rb="$TMP/real/rollback-1-8-3"
+  mkdir -p "$rb/after-this-release" "$rb/fresh"
+  # shellcheck disable=SC2034 # read by the eval below
+  prod_plan_1_8_3="$(awk '$1 == "call-service" { $4 = "-" } { print }' <<<"$prod_plan")"
+  (
+    # shellcheck disable=SC2030,SC2031 # this subshell's own
+    ROTATION_DIR="$rb/after-this-release"
+    rotation_seed <<<"$prod_plan" >/dev/null &&
+      rotation_write frontend call-service "$(rotation_block call-service 3004 canari-call-service-2)"
+  ) || echo fail "this release writes its lists, call-service taken out, for the rollback case"
+  for where in after-this-release fresh; do
+    # shellcheck disable=SC2016 # evaluated in the subshell that loaded the older library
+    ROTATION_DIR="$rb/$where" PROJECT="canari-rolltest-render" with_release_1_8_3 eval \
+      'rotation_routes_set <<<"$prod_plan_1_8_3" && rotation_seed <<<"$prod_plan_1_8_3"' >/dev/null 2>&1 ||
+      echo fail "the library of 1.8.3 seeds the lists ($where)"
+    if dump_1_8_3="$(nopath docker run --rm -v "$(host_path "$rb/$where"):/etc/nginx/targets:ro" rolltest/frontend-real nginx -T -q 2>&1)"; then
+      echo ok "the real frontend loads the lists the library of 1.8.3 rewrites ($where), so a rollback to it does not stop"
+    else
+      echo fail "the real frontend REFUSES the lists the library of 1.8.3 rewrites ($where): $(tail -2 <<<"$dump_1_8_3" | tr '\n' ' ')"
+    fi
+    if [ "$where" = fresh ] && grep -q 'default call-service:3004;' <<<"$dump_1_8_3"; then
+      echo ok "with no side file, call-service is named by its DNS name"
+    elif [ "$where" = after-this-release ] && grep -q '"" canari-call-service-2:3004;' <<<"$dump_1_8_3"; then
+      # THE DOCUMENTED COST, STATED AS ONE (cicd.md): the older library does not touch the side file, so a
+      # take-out this release left behind is still named after the rollback's seed. It is not a pass of
+      # the side file; the next deploy of this release puts it at rest, which is asserted below.
+      echo ok "STALE TAKE-OUT, as documented: the older library leaves this release's take-out in the side file"
+      (
+        # shellcheck disable=SC2030,SC2031 # this subshell's own
+        ROTATION_DIR="$rb/$where"
+        # shellcheck disable=SC2030 # this subshell's own
+        PROJECT="canari-rolltest-render"
+        rotation_seed <<<"$prod_plan" >/dev/null 2>&1 && ! grep -q '^"" ' "$ROTATION_DIR/frontend-call-service.entries"
+      ) && echo ok "this release's rotation_seed puts the stale take-out back at rest (no entry)" ||
+        echo fail "this release's rotation_seed did not clear the stale take-out"
+    else
+      echo fail "the side file of call-service is not what the dump shows ($where)"
+    fi
+  done
+  # A TEMPORARY FILE LEFT BY A KILLED WRITE NEVER REACHES THE CONFIGURATION: the include names the side
+  # file exactly (`entrie[s]`) and the write goes through a dot-file the glob cannot match. A planted
+  # `frontend-call-service.entries.tmp` (a conflicting key) beside a real entry must not stop nginx.
+  mkdir -p "$rb/killed-write"
+  cp "$rb/after-this-release/frontend.conf" "$rb/killed-write/frontend.conf"
+  printf '"" canari-call-service-2:3004;\n' >"$rb/killed-write/frontend-call-service.entries"
+  printf '"" x:3004;\n' >"$rb/killed-write/frontend-call-service.entries.tmp"
+  if dump_tmp="$(nopath docker run --rm -v "$(host_path "$rb/killed-write"):/etc/nginx/targets:ro" rolltest/frontend-real nginx -T -q 2>&1)" &&
+    ! grep -q '"" x:3004;' <<<"$dump_tmp"; then
+    echo ok "a leftover frontend-call-service.entries.tmp is not read: nginx loads, and its entry is not in the configuration"
+  else
+    echo fail "a leftover temporary file reaches the frontend configuration: $(tail -2 <<<"$dump_tmp" | tr '\n' ' ')"
+  fi
   # NO `upstream` BLOCK, so no idle upstream connection is ever cached: the pairing check counts every
   # upstream connection of an old worker as a request that has chosen, which a cached one is not.
   if grep -qE '^[[:space:]]*upstream[[:space:]]' <<<"$rest"; then
@@ -344,6 +414,7 @@ done < <(
     echo fail "the real mesh refuses a list naming a container, or its nginx -T does not show it with its render id"
   fi
   # And a fresh host with no list at all: the reason rotation_seed runs before any `up`.
+  # shellcheck disable=SC2031 # the estate's list directory, not the rollback case's
   rm -f "$ROTATION_DIR"/*.conf
   if nopath docker run --rm -v "$rot:/etc/nginx/targets:ro" rolltest/frontend-real nginx -t -q >/dev/null 2>&1; then
     echo fail "the real frontend starts with an EMPTY targets mount - the seed would be unnecessary, or the include is not the list"
@@ -412,6 +483,7 @@ fi
 if [ "$(answered_by)" = v2 ] && lists_at_rest; then
   ok "v2 answers, and every list is back at rest"
 else
+  # shellcheck disable=SC2031 # the lists of the estate, not of the 1.8.3 rollback case
   fail "after the switch: answered by '$(answered_by)', lists: $(cat "$ROTATION_DIR"/*.conf 2>/dev/null | grep '^map' | tr -s ' ' | tr '\n' ' ')"
 fi
 
@@ -434,8 +506,14 @@ export ROLLING_LOG_SINCE
 ROLLING_LOG_SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 curl -s "http://127.0.0.1:${ROLLTEST_PORT}/api/s2s-reset" >/dev/null 2>&1
 start_client release
+# The new api listens four seconds after it starts (api.mjs, LISTEN_DELAY_MS): a proxy that could
+# choose it in that window WOULD be refused, every run - so the zero asserted below is decided, not a
+# lucky draw (the control of the pin, before case 6, shows the same window refused without the pin).
+export API_LISTEN_DELAY_MS=4000
 if deploy | tee "$TMP/release.log"; then ok "replace_services succeeded"; else fail "replace_services succeeded"; fi
+unset API_LISTEN_DELAY_MS
 kill "$HOLD_PID" 2>/dev/null || true
+release_since="$ROLLING_LOG_SINCE"
 unset ROLLING_LOG_SINCE
 # The EXACT set of lines: every replaced service's retired replica (read before removal), then every
 # running container of every service of the plan (the end-of-deploy sweep), then the total. api's
@@ -459,6 +537,27 @@ if [ "$got" = "$want" ] && grep -qE '^\[RETIRED_ERRORS\] api [0-9a-f]+: Error: s
   ok "each retired replica's error lines are printed before its removal, one inside the window and none outside"
 else
   fail "retired-error lines: got '$got', wanted '$want' (and api's 'Error: socket hang up' and the frontend's 'upstream prematurely closed' lines printed)"
+fi
+# NO REPLICA WAS CHOSEN BEFORE IT LISTENED (main CI run 46232910456 read a second frontend line, `connect()
+# failed (111: Connection refused)`, healed by nginx's retry): the new replica is in Docker's DNS from its
+# start, so `replace_overlap` pins the proxies to the running one before starting it. A refused connect is
+# that defect again, healed or not, in EVERY proxy of the release: the retired frontend (it chose the api,
+# read before its removal) and the two proxies that are never retired, so their own logs are read over
+# the window - the edge (it chose the frontend) and the mesh (it chose the api).
+if grep -qE '^api: pinning frontend mesh to [a-z0-9_-]+ \([0-9a-f]+\) before the new replica starts$' "$TMP/release.log" &&
+  grep -qE '^frontend: pinning edge to [a-z0-9_-]+ \([0-9a-f]+\) before the new replica starts$' "$TMP/release.log"; then
+  ok "each proxy of the api and of the frontend was pinned, and said so, before the new replica started"
+else
+  fail "a pin was not made or not said: $(grep -E 'pinning|NOT pinned' "$TMP/release.log" | tr '\n' ' ')"
+fi
+refused="$(grep -E '^\[RETIRED_ERRORS\] [a-z_-]+ [0-9a-f]+: .*connect\(\) failed \(111' "$TMP/release.log")"
+for proxy in edge mesh; do
+  refused="$refused$(docker logs --since "$release_since" "$(containers_of "$proxy")" 2>&1 | grep -F 'connect() failed (111' | sed "s/^/$proxy: /")"
+done
+if [ -z "$refused" ]; then
+  ok "no proxy was refused by a replica during the release (retired frontend, edge, mesh): the new replica is not chosen before it listens"
+else
+  fail "a proxy was refused by a replica during the release: $(printf '%s\n' "$refused" | sed -n 1,3p | tr '\n' ' ')"
 fi
 if grep -qxF '[TRANSPORT_RESETS] total=2 unknown=0' "$TMP/release.log"; then
   ok "the deploy-wide total counts the retired replica's line and the caller replaced before its peer"
@@ -895,6 +994,35 @@ if [ "$(running_versions)" = "rolltest/api:v5 " ] && lists_at_rest; then
 else
   fail "serving after the refused release: $(running_versions)"
 fi
+
+# ── 5b. THE CONTROL OF THE PIN: a replica started beside v5 WITHOUT it ───────
+# Case 2 asserts that no proxy is refused while a new replica that listens four seconds late boots. That
+# zero means something only if the same window, unpinned, IS refused: here a replica listening as late
+# is started beside v5 by hand, as `replace_overlap` did before the pin, under the same load. The
+# frontend running now (v5, from before the lists) names the api by DNS, exactly as a list at rest does
+# (`api:3000`, resolved per request, `valid=2s`), so it must log `connect() failed (111` for the new
+# replica. The replica is then removed with the client stopped; case 6 recreates everything anyway.
+printf '\ndeploy-rolling: the control of the pin - a late-listening replica started beside v5 with no pin\n'
+export TAG=v5
+start_client unpinned
+unpinned_since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+api_before="$(containers_of api)"
+API_LISTEN_DELAY_MS=4000 dc up -d --no-deps --no-recreate --scale api=2 api >/dev/null 2>&1
+late=""
+for cid in $(containers_of api); do grep -qx "$cid" <<<"$api_before" || late="$cid"; done
+if [ -n "$late" ] && wait_healthy "$late" api >/dev/null; then
+  stop_client unpinned
+  n="$(docker logs --since "$unpinned_since" "$(containers_of frontend)" 2>&1 | grep -cF 'connect() failed (111')"
+  if [ "${n:-0}" -gt 0 ]; then
+    ok "unpinned, the frontend chose the replica before it listened ($n refused connect(s)) - the zero of case 2 is the pin's"
+  else
+    fail "unpinned, the frontend was never refused by the late replica - case 2's zero proves nothing about the pin"
+  fi
+else
+  stop_client unpinned
+  fail "the late-listening replica of the control never became healthy"
+fi
+[ -z "$late" ] || docker rm -f "$late" >/dev/null 2>&1
 
 # ── 6. THE CONTROL: the same release, the old way ────────────────────────────
 printf '\ndeploy-rolling: v5 -> v6 the OLD way (one "up -d"), which must be seen to fail\n'

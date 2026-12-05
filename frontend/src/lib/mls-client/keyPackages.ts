@@ -74,7 +74,7 @@ export interface MintedKeyPackages {
 }
 
 /**
- * The last-resort package this device ALREADY HOLDS, if one is still valid at this instant.
+ * The last-resort package this device ALREADY HOLDS, if one still has half its lifetime left.
  *
  * Exported because two callers need the same answer for two different reasons, and reading it
  * twice is how they would drift. {@link mintKeyPackages} asks in order to republish rather than
@@ -117,8 +117,9 @@ export function mintKeyPackages(client: KeyPackageMinter, needed: number): Minte
   // the delivery service can serve one package to every peer that finds the pool empty. Measured on
   // a Mi 9T on 2026-09-09: 269 last-resort bundles, 9% of a 3051-bundle keystore.
   //
-  // Rotation becomes the package's own lifetime - the query returns nothing once none is valid -
-  // so every 84 days instead of every time the socket comes back. The read itself is
+  // Rotation becomes a property of the package - the query returns nothing once no held package has
+  // HALF its lifetime left, so every 42 days instead of every time the socket comes back, and before
+  // the row the server serves could elapse while the device is away (2026-12-03). The read itself is
   // {@link heldLastResortKeyPackage}, shared with the callers that ask the same question earlier
   // in order to decide whether this round is worth paying for at all.
   const fallback =

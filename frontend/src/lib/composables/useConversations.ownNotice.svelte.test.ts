@@ -99,15 +99,17 @@ describe('the acting device keeps the notice its own send wrote', () => {
     expect(convo.messages.map((m) => m.id)).toEqual([addMessageToChat.mock.calls[0][3]!.messageId]);
   });
 
-  it('a rename whose server copy failed keeps the name, dated, and records the copy as owed', async () => {
-    const { convs, ctx, mls } = setup();
-    vi.mocked(mls.renameGroup).mockRejectedValue(new Error('503'));
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Sealed names, step 3: the frame is the whole rename - the server is never told the name, so a
+  // delivered rename owes nothing afterwards.
+  it('a delivered rename keeps the name, dated, and owes nothing', async () => {
+    const { convs, ctx } = setup();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await convs.handleRenameGroup('Apres', ctx);
     const convo = convs.conversations.get(GROUP_ID)!;
     expect(convo.name).toBe('Apres');
     expect(convo.nameAt).toEqual(expect.any(Number));
-    expect(convo.nameSync).toEqual({ serverCopy: { name: 'Apres', from: 'Avant' } });
+    expect(convo.nameSync).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
   });
 
   // P2-b: A LOST ANSWER IS NOT A REFUSAL. The server may hold the frame and every member the name;
@@ -122,7 +124,6 @@ describe('the acting device keeps the notice its own send wrote', () => {
     expect(convo.name).toBe('Avant');
     expect(convo.nameSync?.pending).toMatchObject({ name: 'Apres', over: { name: 'Avant' } });
     expect(convo.nameSync?.pending?.messageId).toEqual(expect.any(String));
-    expect(mls.renameGroup).not.toHaveBeenCalled();
     expect(addMessageToChat).not.toHaveBeenCalled();
     expect(toasts.at(-1)).toMatchObject({ type: 'info' });
     expect(error).not.toHaveBeenCalled();
@@ -150,7 +151,7 @@ describe('the acting device keeps the notice its own send wrote', () => {
     expect(toasts.at(-1)).toMatchObject({ type: 'error' });
   });
 
-  it('a clock off by more than a day: no name taken, no server copy written', async () => {
+  it('a clock off by more than a day: no name taken', async () => {
     const { convs, ctx, mls } = setup();
     vi.mocked(mls.sendMessage).mockImplementation(
       async () =>
@@ -159,7 +160,7 @@ describe('the acting device keeps the notice its own send wrote', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await convs.handleRenameGroup('Apres', ctx);
     expect(convs.conversations.get(GROUP_ID)!.name).toBe('Avant');
-    expect(mls.renameGroup).not.toHaveBeenCalled();
+    expect(convs.conversations.get(GROUP_ID)!.nameSync).toBeUndefined();
   });
 
   it('after a photo change: the new photo AND the notice', async () => {

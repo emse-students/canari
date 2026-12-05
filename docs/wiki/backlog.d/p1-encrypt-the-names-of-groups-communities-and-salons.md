@@ -1,6 +1,10 @@
 ## P1 - encrypt the names of groups, communities and salons (raised 2026-10-21, tied to principle 1 of the charter on 2026-11-10)
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.6 - the owner: build it now, ship it in 1.8.6. Slices A and B built the same day, to merge together._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
@@ -50,23 +54,38 @@ acceptance of its frame, and the inviter's join push hands it to a newcomer.
   of the pasted link names the group. The link tapped from adb as a VIEW intent opens the phone's
   browser, not the app (dev's app link is not claimed by Canari): the join page was not read on the
   phone.
-- **Left, in order:**
-  1. The server stops knowing group names: create and rename, the push fields, the join-ask push, the
-     native naming, and the invite preview API's `groupName`. It ships behind the minimum version
-     decided below (`1.7.2`, the stable carrying step 2). About 1 week.
-     **The native unnamed-group discriminator breaks with it** (review of #4188, 2026-11-27): a
-     dead app's push titles a group by its members' first names when the push names no group AND
-     declares one (`groupName` empty and `isGroup` true). Once the server knows NO group's name,
-     every group push is "empty", so a NAMED group would be titled by its members. The test must
-     then become a fact the DEVICE holds - whether this group has a name it sealed (e.g. the name
-     copy the native side reads, keyed by group) - at the three call sites that make it:
-     `presentFrame` (`titleName`, `CanariFirebaseMessagingService.kt`), `handleMlsMessage`
-     (`titleName`, `canari_NSE/NotificationService.swift`) and `CanariHandleMlsMessage` (`titleName`,
-     `Sources/canari/canari_push.mm`).
-  2. A HELD migration nulls `dm_groups.name`, with a before and after count. About 1 day plus the
+- **Step 3, part 2 (slice A) - BUILT (2026-12-01):** this build never tells the server a group's
+  name - creation sends none (its statement recorded on the row before its first save, so an
+  unanswered one is re-sent), a rename is the frame alone (the server copy and its debt are gone),
+  a newcomer takes the name from the register answer too, the server's stale list relabels only a
+  placeholder, and a group push placeholder is labelled by its id. No server change, no migration
+  ([sealed-names](../protocols/sealed-names.md#step-3-part-2---built-2026-12-01-this-build-never-tells-the-server-a-groups-name)).
+  **A does not merge without B** (review of #4369): until a device holds the names, a killed app's
+  notification for a new named group carries no name on any build.
+- **Slice B - BUILT (2026-12-01), merged with A:** the dead-app push names a group from a native
+  copy of the names the device shows (`group_names.json`), through one Rust rule the three native
+  call sites call for EVERY group push - the fix for the native unnamed-group discriminator (review
+  of #4188): once the server knows no name, "`groupName` empty" no longer means "unnamed"
+  ([sealed-names](../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)).
+  Swift and Objective-C compile only on the release runner. **Accepted until a device updates**
+  ([legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01)):
+  a build below `1.8.6` titles a new named group's killed-app notification by its members and a
+  group renamed on `1.8.6` by its old server name; the join-request push ends in "la conversation"
+  until slice C; a `1.8.3`-`1.8.5` newcomer admitted through the register answer learns no name.
+- **Readings owed on the first `1.8.6` alpha, on the Mi 9T AND the iPhone:** a killed app's
+  notification for a NEW named group shows its name; after a rename made on a `1.8.6` device, a
+  killed app's notification shows the NEW name.
+- **Left, in order - the slicing, one draft pull request each, each safe alone** (the detail is on
+  [sealed-names](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01)):
+  1. **Slice C (behind the floor at the build carrying A and B):** the server stops knowing group
+     names - create refuses a group `name`, the rename route goes, the list, the group row, the
+     invite preview's `groupName`, the push `groupName` and the join-ask push's name go. About 1 week.
+  2. **Slice D:** a HELD migration nulls `dm_groups.name` for GROUPS only (`"isGroup" = true`; a DM's
+     row holds its `self::peer` key there), with a before and after count. About 1 day plus the
      owner's line.
-  3. The sealed community state: name, photo, salons, role labels and nicknames under a key-group key.
-     The slug goes, and the migration is held. 2 to 4 weeks.
+  3. **Slice E:** the sealed community state (E1 format and sealing beside the plaintext, E2 the
+     readers move to the device, E3 the server stops, E4 the held migration and the slug's index).
+     2 to 4 weeks.
 - **Owner decisions taken (2026-11-17)**, on the page:
   - A shared invite link carries the name in its `#fragment`, never sent to a server. The in-app card
     shows it, and a link unfurler shows a generic "Invitation Canari".

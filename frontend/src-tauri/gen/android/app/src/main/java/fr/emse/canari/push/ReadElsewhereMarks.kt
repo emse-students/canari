@@ -498,6 +498,21 @@ class ReadElsewhereMarks<M>(
     }
 
     /**
+     * The user TAPPED [conversationId]'s banner [notifId]: the platform took it out of the shade
+     * (`setAutoCancel`) without the delete intent a swipe sends, so the record goes and the shade is
+     * not asked either - whether it has caught up with the cancel or not, the banner is GONE. A record
+     * of another notification of the conversation stays, as in [forget].
+     *
+     * @return whether a record was dropped.
+     */
+    fun tapped(conversationId: String, notifId: Int): Boolean = synchronized(lock) {
+        val held = posted[conversationId]
+        if (held != null && held.notifId != notifId) return@synchronized false
+        withdrawnLocked(conversationId)
+        held != null
+    }
+
+    /**
      * The conversation ENDED (deleted, left, excluded, its salon or community gone): its banner goes
      * UNCONDITIONALLY - whatever it holds, a pending reply, a line with no server instant, a banner
      * the platform holds after an inline answer - and the record forgets the conversation, its mark

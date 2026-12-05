@@ -32,15 +32,15 @@ seed, the seeds are handed out through an MLS key group, and the server stores c
 communities are not encrypted yet.
 
 Key features:
-- **E2E encrypted messaging** — direct messages, group chats, communities, media sharing (AES-256-GCM key generated on the device; the server stores opaque blobs)
-- **Calls** — 1:1 audio and video over WebRTC (Cloudflare TURN relay), with a native ring on the phone
-- **Communities** — role-based workspaces and channels
-- **Associations** — club pages, membership dues (cotisations), boutique shop, bookings of rooms and slots
-- **Forms & payments** — dynamic form builder, online payment through Lydia (shown as "Paiement Canari") or cash, Excel export; Stripe was removed in October 2026 ([archive](docs/wiki/stripe-archive.md))
-- **News feed** — Markdown posts, polls, reactions, comments, follows
-- **CanaReels and lives** — short vertical videos, and live video broadcasts
-- **Agenda** — events, global calendar, ICS export
-- **Cross-platform** — Web (SvelteKit), Android & iOS (Tauri 2)
+- **E2E encrypted messaging** - direct messages, group chats, communities, media sharing (AES-256-GCM key generated on the device; the server stores opaque blobs)
+- **Calls** - 1:1 audio and video over WebRTC (Cloudflare TURN relay), with a native ring on the phone
+- **Communities** - role-based workspaces and channels
+- **Associations** - club pages, membership dues (cotisations), boutique shop, bookings of rooms and slots
+- **Forms & payments** - dynamic form builder, online payment through Lydia (shown as "Paiement Canari") or cash, Excel export; Stripe was removed in October 2026 ([archive](docs/wiki/stripe-archive.md))
+- **News feed** - Markdown posts, polls, reactions, comments, follows
+- **CanaReels and lives** - short vertical videos, and live video broadcasts
+- **Agenda** - events, global calendar, ICS export
+- **Cross-platform** - Web (SvelteKit), Android & iOS (Tauri 2)
 
 ## Architecture
 
@@ -145,7 +145,7 @@ cargo test
 
 ### Technical
 
-All technical documentation lives in [`docs/wiki/`](docs/wiki/index.md) — English, LLM-oriented, organized by feature and module.
+All technical documentation lives in [`docs/wiki/`](docs/wiki/index.md) - English, LLM-oriented, organized by feature and module.
 
 | Page | Contents |
 |---|---|

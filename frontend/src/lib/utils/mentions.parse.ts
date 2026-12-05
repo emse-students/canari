@@ -1,6 +1,6 @@
 import {
   MENTION_EVERYONE_PATTERN,
-  MENTION_USER_ID_PATTERN,
+  MENTION_TOKEN_IN_TEXT_SOURCE,
   normalizeMentionUserId,
 } from '$lib/utils/mentions';
 import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
@@ -17,7 +17,7 @@ export type TextMentionPart =
   | { type: 'everyone'; value: string };
 
 const MENTION_TOKEN_RE = new RegExp(
-  `@\\[(${MENTION_USER_ID_PATTERN})\\]|#([\\wÀ-ž]{2,50})|(${MENTION_EVERYONE_PATTERN})`,
+  `${MENTION_TOKEN_IN_TEXT_SOURCE}|#([\\wÀ-ž]{2,50})|(${MENTION_EVERYONE_PATTERN})`,
   'gi'
 );
 

@@ -59,7 +59,7 @@ export const ECOSYSTEM_SITES: readonly EcosystemSite[] = [
   },
   {
     id: 'le-cercle',
-    handoff: false,
+    handoff: true,
     href: 'https://cercle.emse.fr',
     dests: ['/'],
     signIn: { path: '/auth/login', returnParam: null },
@@ -68,7 +68,7 @@ export const ECOSYSTEM_SITES: readonly EcosystemSite[] = [
   },
   {
     id: 'sky',
-    handoff: false,
+    handoff: true,
     href: 'https://sky.emse.fr',
     dests: ['/'],
     signIn: { path: '/auth/login', returnParam: null },

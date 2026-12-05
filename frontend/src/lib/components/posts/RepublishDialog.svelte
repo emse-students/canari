@@ -9,6 +9,9 @@
    * - `request` (D38b) - a PERSONAL post: one association the reader publishes in the name of asks
    *   its AUTHOR, who accepts or refuses from `/notifications/requests`. Nothing shows before that.
    *   A refusal is read by its typed `code` (`personalRequestRefusalMessage`).
+   * - `own` (D38b amended, 2026-11-29) - the AUTHOR of a personal post republishes it as one of
+   *   their associations, at once: the request's route and picker, the author's ask being their
+   *   consent (`ownRepublishCandidates`).
    *
    * The lists are what is OFFERED (`$lib/posts/republication`); the server checks every choice again,
    * and its 409 (already carried, already proposed) is read by STATUS, never by message.
@@ -23,6 +26,7 @@
     type PostEntity,
   } from '$lib/posts/api';
   import {
+    ownRepublishCandidates,
     personalRequestCandidates,
     personalRequestRefusalMessage,
     proposalCandidates,
@@ -34,7 +38,7 @@
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
-  type RepublishMode = 'republish' | 'propose' | 'request';
+  type RepublishMode = 'republish' | 'propose' | 'request' | 'own';
 
   interface Props {
     /** Which dialog is open, or `null` for closed. */
@@ -80,7 +84,9 @@
         : opened === 'request'
           ? // The memberships, for an administrator too: asking an author needs a HELD flag.
             listMyAssociations().then((mine) => personalRequestCandidates(mine, post))
-          : listAssociations().then((all) => proposalCandidates(all, post));
+          : opened === 'own'
+            ? listMyAssociations().then((mine) => ownRepublishCandidates(mine, post))
+            : listAssociations().then((all) => proposalCandidates(all, post));
     load
       .then((list) => {
         if (!cancelled) candidates = list;
@@ -106,10 +112,11 @@
     Log.d('RepublishDialog', `${acting} post=${post.id.slice(0, 8)} as=${chosen.id.slice(0, 8)}`);
     try {
       if (acting === 'republish') await republishPost(post.id, chosen.id);
-      else if (acting === 'request') await requestPersonalRepublication(post.id, chosen.id);
-      else await proposeRepublication(post.id, chosen.id);
+      else if (acting === 'request' || acting === 'own') {
+        await requestPersonalRepublication(post.id, chosen.id);
+      } else await proposeRepublication(post.id, chosen.id);
       showToast(
-        acting === 'republish'
+        acting === 'republish' || acting === 'own'
           ? m.post_republish_done()
           : acting === 'request'
             ? m.post_request_done()
@@ -121,8 +128,9 @@
       const status = refusalStatus(e);
       const code = refusalCode(e);
       Log.d('RepublishDialog', `${acting} refused: status=${status} code=${code} ${String(e)}`);
-      if (acting === 'request') errorMessage = personalRequestRefusalMessage(code, status);
-      else errorMessage = status === 409 ? m.post_republish_conflict() : m.post_republish_error();
+      if (acting === 'request' || acting === 'own') {
+        errorMessage = personalRequestRefusalMessage(code, status);
+      } else errorMessage = status === 409 ? m.post_republish_conflict() : m.post_republish_error();
     } finally {
       submitting = false;
     }
@@ -146,7 +154,9 @@
         ? m.post_propose_dialog_hint()
         : mode === 'request'
           ? m.post_request_dialog_hint()
-          : m.post_republish_dialog_hint()}
+          : mode === 'own'
+            ? m.post_republish_own_dialog_hint()
+            : m.post_republish_dialog_hint()}
     </p>
 
     {#if candidates.length > 6}

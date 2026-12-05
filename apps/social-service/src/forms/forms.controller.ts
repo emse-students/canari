@@ -32,6 +32,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const CONFIRM_PAYMENT_PER_MINUTE = 12;
 import {
   CreateFormDto,
+  DuplicateFormDto,
   EditAnswerDto,
   FormRevisionDto,
   PublishFormRevisionDto,
@@ -257,6 +258,22 @@ export class FormsController {
       confirmedAskersOf(confirmOpeningNotify)
     );
     return saved;
+  }
+
+  /**
+   * "Dupliquer": a DRAFT copy of the form's questions, prices, grid and settings - no answer, no
+   * date, no banner. Requires the same rights as an edit. Returns `{ id }`, the copy's.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/duplicate')
+  duplicate(
+    @Param('id') id: string,
+    @Body() dto: DuplicateFormDto,
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') ga?: string,
+    @Headers('authorization') authorization?: string
+  ) {
+    return this.service.duplicate(id, dto, xUserId, ga === 'true', authorization);
   }
 
   /**

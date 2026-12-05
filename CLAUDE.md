@@ -153,7 +153,7 @@ and a kept one is what a later push RESURRECTS - pushed and UNSHIPPED), update S
 - Docs: JSDoc/Rustdoc required for exports. Explain WHAT and WHY, never restate types.
 - Factorization: extract and export reusable logic. Zero duplication.
 - Language: code, comments, docs and dev-facing strings MUST be English. **User-visible strings use Paraglide (`messages/fr.json`, `en.json`) on the FIRST draft** - no inline literals, ALWAYS, even in a plain `.ts` util, and even when a nearby call site already has raw strings. Nothing types a string as user-visible, so no compiler enforces it.
-- Punctuation: ASCII (`'`, `"`, `-`) everywhere; escape quotes in code. Keep French accents ONLY in localized strings and French comments.
+- Punctuation: ASCII (`'`, `"`, `-`) everywhere; escape quotes in code. Keep French accents ONLY in localized strings and French comments. **No long dash anywhere (en dash, em dash, bullet): `-` and the middle dot `·` only** (owner, 2026-11-30, [durable-rules](docs/wiki/durable-rules.md#ui-and-i18n---frontendarchitecture-auth-native-prompts)); `no-long-dashes.test.mjs` enforces it.
 - Tests: changing logic requires changing the associated test.
 - UI: `src/app.css` holds the tokens, and **COLOUR, TYPE AND RADIUS ARE ALL SCALED SINCE #447** - seven `--text-*` steps replacing 36 sizes, and `--radius-*` replacing 14 corners with FOUR meanings (8px card / 12px larger card / 18px bubble / 999px pill). **Read the scale before reaching for a number**: `rounded-2xl` is 12px here, not Tailwind's 16px. The measured target, and the Messenger/Facebook numbers it copies, are in [design-reference](docs/wiki/frontend/design-reference.md), the only copy. No raw hex/px. `@lucide/svelte` only (NOT `lucide-svelte`, the old name - both resolve).
 
@@ -194,8 +194,8 @@ escapes.
 
 ## **SESSION STATE (Active Memory)**
 
-**Five repos** on `main`: **Canari** (`emse-students/canari`, **PUBLIC**) is the only active one; **Sky**, **MiGallery**,
-**Portail-etu** (**PUBLIC**) and **Le Cercle** (`../Sky`, `../MiGallery`, `../refonte-portail-etu`, `../le-cercle`) are COMPLETE. **P1** security or a broken user-facing path,
+**Five repos** on `main`: **Canari** (`emse-students/canari`, **PUBLIC**) is the main active one; **Sky**, **MiGallery**,
+**Portail-etu** (**PUBLIC**) and **Le Cercle** (`../Sky`, `../MiGallery`, `../refonte-portail-etu`, `../le-cercle`) are COMPLETE chantiers; **Le Cercle is under active maintenance** (outage 2026-11-30, offsite backup fixed 2026-12-03: its state is its own `docs/wiki/status.md`). **P1** security or a broken user-facing path,
 **P2** correctness, **P3** hygiene. Nothing is parked (2026-08-18): a new item is a [backlog.d/](docs/wiki/backlog.d/README.md) file
 naming its version, deleted the day it ships. **What only
 the USER can do is ONE table** - [backlog](docs/wiki/backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks).
@@ -209,7 +209,7 @@ slowness ([report](docs/wiki/frontend/community-open-slowness-mi9t-2026-10-13.md
 
 **[plan](docs/wiki/plan.md) is the order** - every open entry under its version, P1 first then the oldest, generated
 (`bun tools/backlog-plan/plan.mjs`, run before reading it) from the `target:` line of each [backlog.d/](docs/wiki/backlog.d/README.md) file (owner, 2026-11-13). Nothing is
-listed here a second time. `1.8.4` is the next tier (`1.8.3` shipped 2026-11-28): every entry owed only a reading sits in it, as
+listed here a second time. `1.9.0` is the next tier (`1.8.6` shipped 2026-12-03, `1.8.7` 2026-12-05): every entry owed only a reading sits in it, as
 the [checklist](docs/wiki/plan.md#readings-owed), TAKEN the day its pre-release is installed; ONE STABLE A WEEK through
-`1.8.7`, `1.9.0`-`1.9.2`, `1.10.0` (~Jan 26), everything finished in January (owner, 2026-11-27, [roadmap](docs/wiki/roadmap.md)),
+`1.9.0`-`1.9.2`, `1.10.0` (~Jan 26), everything finished in January (owner, 2026-11-27, [roadmap](docs/wiki/roadmap.md)),
 reliability first (owner, 2026-11-19, [decisions](docs/wiki/decisions/owner-decisions-of-2026-11-19.md)).

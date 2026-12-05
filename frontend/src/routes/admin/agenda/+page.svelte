@@ -2,6 +2,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
+  import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
   import { onMount } from 'svelte';
   import {
     listPendingCalendarEvents,
@@ -66,6 +67,11 @@
         return;
       }
       events = res.events;
+      // Listed, so no longer news: the navigation bar's dot goes out (owner, 2026-12-01).
+      void markQueueSeen(
+        'agenda',
+        res.events.map((e) => e.id)
+      );
     } catch (e) {
       Log.d('admin.agenda.load failed', e);
       error = m.common_generic_error_label();

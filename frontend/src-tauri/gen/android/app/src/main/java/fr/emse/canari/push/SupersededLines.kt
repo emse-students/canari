@@ -58,4 +58,24 @@ object SupersededLines {
      */
     fun actionInstants(posted: Pair<Long, Long>, newest: Pair<Long, Long>?, insertedInPlace: Boolean): Pair<Long, Long> =
         if (insertedInPlace && newest != null && newest.first > 0L) newest else posted
+
+    /** One line of the shade as the builder re-reads it: its instant, who and when it names, and whether it is a stand-in. */
+    data class ShadeLine(val timestamp: Long, val identity: AlertedMessage.Identity, val placeholder: Boolean)
+
+    /**
+     * THE GENERIC LINE THAT ALREADY ANNOUNCED THIS MESSAGE (2026-12-01): the instant of a
+     * placeholder line in [lines] naming the same message as [probe] ([AlertedMessage.same], which
+     * falls back to the server's instant - all a line that could not be read knows), or null.
+     *
+     * The fourth caller of the replacement, and the only one that needs no memory: the push that
+     * could not decrypt posted "nouveau message" in the evening; the app reads the message in the
+     * morning and its post is the SAME message, spelt properly. It used to be a new line beside the
+     * stand-in, and it alerted - the reader was told twice. Naming the stand-in makes it a silent
+     * replacement at its place, like the replay of a held frame. Only a post that SHOWS the message
+     * replaces one: a second generic line for it would replace nothing with nothing.
+     */
+    fun standInFor(lines: List<ShadeLine>, probe: AlertedMessage.Identity, showsMessage: Boolean): Long? {
+        if (!showsMessage || !probe.known) return null
+        return lines.firstOrNull { it.placeholder && AlertedMessage.same(it.identity, probe) }?.timestamp
+    }
 }

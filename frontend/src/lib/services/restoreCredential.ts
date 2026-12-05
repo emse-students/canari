@@ -22,7 +22,6 @@ import { sessionScopedHeaders } from '$lib/services/authSessions';
 import {
   clearRestoreKey,
   createRestoreKey,
-  dropLegacyOriginRefusal,
   getRestoreKey,
   hasAttemptedRestore,
   markRestoreAttempted,
@@ -143,7 +142,6 @@ async function ensureRestoreKeyOnce(userId: string): Promise<void> {
     /** The origins this estate accepts. Absent from a server older than `1.8.0`: not compared. */
     origins?: string[];
   };
-  dropLegacyOriginRefusal();
   const record = restoreKeyRecord(userId);
   if (onServer !== null && onServer === record.held) {
     if (record.registered !== onServer) {

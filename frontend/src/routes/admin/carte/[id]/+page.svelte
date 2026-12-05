@@ -134,6 +134,7 @@
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { inertAppShell } from '$lib/actions/inertAppShell';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
+  import { promptBeforeUnload } from '$lib/navigation/unloadPrompt';
   import { appPathFromPathname } from '$lib/utils/internalPath';
 
   let ready = $state(false);
@@ -1144,15 +1145,10 @@
   });
 
   // Closing the tab or following an external link cannot wait on a request: the browser's own
-  // prompt, and only while something is unsaved.
+  // prompt, and only while something is unsaved - through the app's one gate (`unloadPrompt.ts`).
   $effect(() => {
     if (!workPending) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    return promptBeforeUnload();
   });
 
   // An `$effect` rather than `onMount`: this one is async, and Svelte honours a returned teardown

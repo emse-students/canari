@@ -89,6 +89,7 @@ import {
 import { closePosterKeyOutage, posterAgeMsSql, servedPoster } from './live-poster-key';
 import { readLiveReplaysMode } from './live-replays-mode';
 import { readPostOpenVerdict } from '../posts/post-openable';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import { RedisService } from '../common/redis';
 
@@ -119,7 +120,15 @@ export interface LiveView {
  * commentaires" off (owner, 2026-11-04, `liveChatWithheldFromViewerSql`) - the screen draws no chat
  * and no chat toggle from the first frame; every poll then says it again.
  */
-export type LiveViewerView = LiveView & { viewerModerates: boolean; chatWithheld: boolean };
+export type LiveViewerView = LiveView & {
+  viewerModerates: boolean;
+  /**
+   * The viewer speaks for this live ({@link LivesService.speaksFor}): a holder of its association
+   * watching it (decision 7) - the screen draws the end, the chat hide and the viewer removal.
+   */
+  viewerSpeaksFor: boolean;
+  chatWithheld: boolean;
+};
 
 /**
  * The manifest as the service hands it to the controller: the served manifest, and whether the chat
@@ -156,6 +165,8 @@ export interface LiveListItem {
    * decides theirs on the client; this answers the scoped half only.
    */
   viewerModerates: boolean;
+  /** The reader speaks for this live (a holder of its association, decision 7), as on `GET /lives/:id`. */
+  viewerSpeaksFor: boolean;
   /** The live's optional title, plain text, or null. */
   title: string | null;
   /**
@@ -249,6 +260,8 @@ function replayLongEnoughSql(param: string, alias = ''): string {
 /** A `live_cuts` row as the live's own answers read it once the live row may be gone. */
 export interface CutRecord {
   broadcasterId: string;
+  /** The association the live spoke for, or null - so its holders are answered the cut too. */
+  associationId: string | null;
   reason: LiveCutReason;
   cutAt: Date;
   /** How the live ended - `cut` when the cut ended it, else its earlier end (never `erased`). */
@@ -259,7 +272,16 @@ export interface CutRecord {
 }
 
 /** The {@link CutRecord} columns, ONE list for every read of a cut. */
-const CUT_COLUMNS = `"broadcasterId", reason, "cutAt", "liveEndedAt", "liveEndReason", strike`;
+const CUT_COLUMNS = `"broadcasterId", "associationId"::text, reason, "cutAt", "liveEndedAt", "liveEndReason", strike`;
+
+/** Whose a live is: what {@link LivesService.speaksFor} asks of a live row, a cut or a kept line. */
+export interface LiveOwners {
+  broadcasterId: string;
+  associationId: string | null;
+}
+
+/** The side that speaks for a live (decision 7): its broadcaster, or a holder of its association. */
+export type LiveSide = 'broadcaster' | 'association';
 
 export interface LiveCutResult {
   liveId: string;
@@ -737,8 +759,14 @@ export class LivesService implements OnModuleDestroy {
         LIMIT 50`,
         [viewerId, blocked]
       );
-    // ONE Redis read for every count of the list - never one per live.
+    // ONE Redis read for every count of the list - never one per live; ONE membership read for
+    // every association the list carries (`mayActOnAny`, the tiers of `speaksFor`).
     const counts = await this.seats.watchingMany(rows.map((r) => r.id));
+    const spokenFor = await this.associations.mayActOnAny(
+      viewerId,
+      rows.flatMap((r) => (r.associationId ? [r.associationId] : [])),
+      AssociationPermissionFlag.POST_AS_ASSO
+    );
     const items = rows.map((r): LiveListItem => {
       const { posterName, posterAgeMs, liveKey, liveKeyCiphertext, liveKeyVersion, ...rest } = r;
       // The DERIVED preview key, never the live key: it opens the picture and nothing else. A key
@@ -753,6 +781,9 @@ export class LivesService implements OnModuleDestroy {
       return {
         ...rest,
         viewerModerates: rest.viewerModerates === true,
+        viewerSpeaksFor:
+          r.broadcasterId === viewerId ||
+          (r.associationId !== null && spokenFor.has(r.associationId)),
         viewers: counts?.get(r.id) ?? null,
         poster,
         posterKey,
@@ -834,6 +865,7 @@ export class LivesService implements OnModuleDestroy {
     return {
       ...view,
       viewerModerates: scoped[0]?.moderates === true,
+      viewerSpeaksFor: (await this.speaksFor(viewerId, row)) !== null,
       chatWithheld: row.chatWithheld,
     };
   }
@@ -918,44 +950,50 @@ export class LivesService implements OnModuleDestroy {
     // replay's post (`mayReadToModeratePost`: a platform admin, a BDE `MODERATE` holder within its scope)
     // reads it to judge it, past the viewer's gate - a removal or a block by the broadcaster, the
     // "Entre etudiants" switch. It hands out the replay's key, so it is logged.
-    const moderates =
-      read.moderate === true &&
-      (await this.associations.mayReadToModeratePost(viewerId, found.postId, {
-        isGlobalAdmin: read.isGlobalAdmin === true,
-      }));
-    if (moderates) {
-      this.logger.log(
-        `[LIVE_REPLAY] ${liveId} (post ${short(found.postId)}) MODERATION READ by ${short(viewerId)}: moderates its post${read.isGlobalAdmin === true ? ' (platform admin)' : ' (BDE moderator in scope)'}`
-      );
-    } else {
-      if (read.moderate === true) {
+    // THE ORDINARY GATE first (the live's own, `WATCH_ONLY`): a platform admin is an ordinary viewer,
+    // but for a review account's replay - never wider than the live was.
+    const verdict = await readPostOpenVerdict(
+      this.db.manager,
+      {
+        id: found.postId,
+        authorId: found.authorId,
+        associationId: found.associationId,
+        anonymous: found.anonymous,
+        hiddenByModeration: found.hiddenByModeration,
+        scheduledAt: found.scheduledAt,
+        kind: 'replay',
+        expiresAt: found.expiresAt,
+      },
+      { viewerId, adminSeesCohort: true },
+      'READ_OR_REACT'
+    );
+    if (verdict.refusal !== null) {
+      // THE MODERATION READ has the post's own regulator (owner, 2026-11-15): whoever MODERATES the
+      // replay's post (`mayReadToModeratePost`: a platform admin, a BDE `MODERATE` holder within its
+      // scope) reads it to judge it, past the viewer's gate - a removal or a block by the
+      // broadcaster, the "Entre etudiants" switch. Only a read the gate would have refused is one:
+      // it hands out the replay's key, so it is logged and journaled (decision 13), once per
+      // moderator and replay post, before the key is served - as a post's moderation read is.
+      const moderates =
+        read.moderate === true &&
+        (await this.associations.mayReadToModeratePost(viewerId, found.postId, {
+          isGlobalAdmin: read.isGlobalAdmin === true,
+        }));
+      if (!moderates) {
         this.logger.debug(
-          `[LIVE_REPLAY] ${liveId}: ${short(viewerId)} asked a moderation read and does not moderate its post, the ordinary gate decides`
-        );
-      }
-      const verdict = await readPostOpenVerdict(
-        this.db.manager,
-        {
-          id: found.postId,
-          authorId: found.authorId,
-          associationId: found.associationId,
-          anonymous: found.anonymous,
-          hiddenByModeration: found.hiddenByModeration,
-          scheduledAt: found.scheduledAt,
-          kind: 'replay',
-          expiresAt: found.expiresAt,
-        },
-        // The live's own gate (`WATCH_ONLY`): a platform admin is an ordinary viewer, but for a
-        // review account's replay - never wider than the live was.
-        { viewerId, adminSeesCohort: true },
-        'READ_OR_REACT'
-      );
-      if (verdict.refusal !== null) {
-        this.logger.debug(
-          `[LIVE_REPLAY] ${liveId} withheld from ${short(viewerId)}: ${verdict.why}`
+          `[LIVE_REPLAY] ${liveId} withheld from ${short(viewerId)}: ${verdict.why}${read.moderate === true ? ' (asked a moderation read, does not moderate its post)' : ''}`
         );
         throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
       }
+      this.logger.log(
+        `[LIVE_REPLAY] ${liveId} (post ${short(found.postId)}) MODERATION READ by ${short(viewerId)} past ${verdict.why}${read.isGlobalAdmin === true ? ' (platform admin)' : ' (BDE moderator in scope)'}`
+      );
+      await journalModerationAct(this.db.manager, {
+        act: 'moderation_read',
+        capacity: staffCapacity(read.isGlobalAdmin === true),
+        actorId: viewerId,
+        target: { kind: 'post', id: found.postId },
+      });
     }
     const key = openLiveKeyOr503(liveId, found);
     const listed: { index: number; name: string; bytes: number; atMs: string }[] =
@@ -1785,25 +1823,91 @@ export class LivesService implements OnModuleDestroy {
   }
 
   /**
-   * Ends a live, by its broadcaster. Idempotent WHILE THE ROW EXISTS: an ended live answers its end
-   * again. The segments and the row are deleted at once (L3) - a viewer still seated (owed the
-   * segments its last manifest named), a store that refuses, or a segment still storing, leaves them
-   * to the sweep ({@link purgeEnded}) - and once the row is gone a repeated end is a
-   * 404 `LIVE_NOT_FOUND`, which the broadcaster's client reads as "ended and deleted": nothing keeps a
-   * deleted live's end (no replay, L3), so there is nothing to answer it with.
+   * "SPEAKS FOR THIS LIVE" - THE ONE PREDICATE of a live's own side (owner, 2026-11-15, decision 7;
+   * docs/wiki/moderation-authority.md): its broadcaster, or - for a live in an association's,
+   * list's or institution's name - a holder of `POST_AS_ASSO` there, the very rule a post's
+   * publisher is judged by (`PostsService.isPublisherOf`, through `mayAct`: no super-admin tier, no
+   * platform admin). The end, a viewer's removal and the chat hide ask it, and the viewer screen is
+   * served it (`viewerSpeaksFor`). It is the place's own act, NOT moderation: it records no cut and
+   * no strike - the ladder stays the staff's.
+   *
+   * @returns the side the caller speaks as - `broadcaster`, or `association` for a holder who is not
+   *   the broadcaster - or null.
    */
-  async end(broadcasterId: string, liveId: string): Promise<LiveEndResult> {
+  async speaksFor(callerId: string, live: LiveOwners): Promise<LiveSide | null> {
+    if (callerId && live.broadcasterId === callerId) return 'broadcaster';
+    return (await this.holdsAssociationOf(callerId, live)) ? 'association' : null;
+  }
+
+  /**
+   * Whether `callerId` holds `POST_AS_ASSO` in the association live `live` spoke for - "the bureau"
+   * of the moderation grid, its broadcaster included when they still hold it. False for a member's
+   * own live. The after-the-end hide asks it alone (decision 18 names the bureau, not the
+   * broadcaster of a personal live); everything else asks {@link speaksFor}.
+   */
+  async holdsAssociationOf(callerId: string, live: LiveOwners): Promise<boolean> {
+    if (!callerId || !live.associationId) return false;
+    const holds = await this.associations.mayAct(
+      callerId,
+      live.associationId,
+      AssociationPermissionFlag.POST_AS_ASSO
+    );
+    this.logger.debug(
+      `[LIVE] ${short(callerId)} ${holds ? 'holds' : 'does not hold'} POST_AS_ASSO in ${short(live.associationId)}`
+    );
+    return holds;
+  }
+
+  /** Reports a hide after the end closed (decision 18): whoever may act on them recounts. */
+  reportsClosed(reportIds: string[]): void {
+    if (reportIds.length > 0) void this.tellAdminQueues({ queue: 'moderation', reportIds });
+  }
+
+  /**
+   * Ends a live, by whoever speaks for it ({@link speaksFor}): its broadcaster (`endReason`
+   * `broadcaster`), or a holder of its association (`association`: the broadcaster's screen says the
+   * association ended it, never who). Both are the same ordinary end - the replay verdict included -
+   * and neither records a cut. Idempotent WHILE THE ROW EXISTS: an ended live answers its end again.
+   * The segments and the row are deleted at once (L3) - a viewer still seated (owed the segments its
+   * last manifest named), a store that refuses, or a segment still storing, leaves them to the sweep
+   * ({@link purgeEnded}) - and once the row is gone a repeated end is a 404 `LIVE_NOT_FOUND`, which
+   * the client reads as "ended and deleted": nothing keeps a deleted live's end (no replay, L3).
+   * Anyone who does not speak for the live gets the same 404: the route is no oracle.
+   */
+  async end(callerId: string, liveId: string): Promise<LiveEndResult> {
+    // The owners are read unlocked to decide WHO may end: `associationId` never changes, and
+    // `broadcasterId` changes only to the erased tombstone, whose live the UPDATE below finds ended.
+    const owners: LiveOwners[] = await this.db.query(
+      `SELECT "broadcasterId", "associationId"::text FROM lives WHERE id = $1`,
+      [liveId]
+    );
+    const side = owners[0] ? await this.speaksFor(callerId, owners[0]) : null;
+    type EndedRow = { id: string; endedAt: Date; endReason: LiveEndReason } & Parameters<
+      typeof endFacts
+    >[0];
     // An UPDATE ... RETURNING answers `[rows, affected]` through TypeORM's postgres driver.
-    const [rows] = (await this.db.query(
-      `UPDATE lives SET "endedAt" = now(), "endReason" = 'broadcaster',
-              "keepsReplay" = "keepsReplay" AND ${replayLongEnoughSql('$3')}
-        WHERE id = $1 AND "broadcasterId" = $2 AND "endedAt" IS NULL
-        RETURNING id, "endedAt", "endReason", ${END_FACTS_SQL}`,
-      [liveId, broadcasterId, LIVE_REPLAY_MIN_MS]
-    )) as [
-      ({ id: string; endedAt: Date; endReason: LiveEndReason } & Parameters<typeof endFacts>[0])[],
-      number,
-    ];
+    // A holder ending the live for its association is a place owner's act its bureau reads
+    // (decision 13), journaled in the end's transaction; the broadcaster ending their own is not.
+    const [rows] = side
+      ? await this.db.transaction(async (tx) => {
+          const answer = (await tx.query(
+            `UPDATE lives SET "endedAt" = now(), "endReason" = $2,
+                    "keepsReplay" = "keepsReplay" AND ${replayLongEnoughSql('$3')}
+              WHERE id = $1 AND "endedAt" IS NULL
+              RETURNING id, "endedAt", "endReason", ${END_FACTS_SQL}`,
+            [liveId, side, LIVE_REPLAY_MIN_MS]
+          )) as [EndedRow[], number];
+          if (side === 'association' && answer[0].length > 0) {
+            await journalModerationAct(tx, {
+              act: 'live_ended',
+              capacity: 'owner',
+              actorId: callerId,
+              target: { kind: 'live', id: liveId },
+            });
+          }
+          return answer;
+        })
+      : [[] as EndedRow[]];
     const first = rows[0];
     let ended: LiveEndResult | undefined = first && {
       id: first.id,
@@ -1818,10 +1922,10 @@ export class LivesService implements OnModuleDestroy {
       );
       const row = current[0];
       if (!row) {
-        // A live STAFF CUT and purged keeps its cut (`live_cuts`): its broadcaster's end is answered
-        // with it, so the screen says why rather than "ended and deleted".
+        // A live STAFF CUT and purged keeps its cut (`live_cuts`): an end by its own side is
+        // answered with it, so the screen says why rather than "ended and deleted".
         const cut = await this.cutOf(this.db.manager, liveId);
-        if (cut && cut.broadcasterId === broadcasterId) {
+        if (cut && (await this.speaksFor(callerId, cut))) {
           this.logger.debug(`[LIVE] end of ${liveId} answered from its cut (${cut.liveEndReason})`);
           return {
             id: liveId,
@@ -1832,8 +1936,8 @@ export class LivesService implements OnModuleDestroy {
         }
         throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
       }
-      if (row.broadcasterId !== broadcasterId) {
-        this.logger.debug(`[LIVE] end refused: ${short(broadcasterId)} is not ${liveId}'s`);
+      if (!side) {
+        this.logger.debug(`[LIVE] end refused: ${short(callerId)} does not speak for ${liveId}`);
         throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
       }
       // Ended already (by an earlier call, the sweep, a cut, an erasure): the same fact, answered
@@ -1846,19 +1950,25 @@ export class LivesService implements OnModuleDestroy {
         keepsReplay: row.keepsReplay,
       };
       this.logger.debug(`[LIVE] end of ${liveId} repeated (${row.endReason})`);
-    } else {
+    } else if (side === 'broadcaster') {
       this.logger.log(`[LIVE] ${liveId} ended by its broadcaster, ${endFacts(first)}`);
+    } else {
+      this.logger.log(
+        `[LIVE] ${liveId} ended by ${short(callerId)} for its association, ${endFacts(first)}`
+      );
     }
     await this.purgeBestEffort(liveId, 'at end');
     return ended;
   }
 
   /**
-   * Removes a viewer from a live, by its broadcaster (L6). Idempotent. The broadcaster cannot remove
-   * themselves, and an ended live has nobody left to remove.
+   * Removes a viewer from a live, by whoever speaks for it ({@link speaksFor}: its broadcaster, or a
+   * holder of its association - decision 7). Idempotent. Nobody removes themselves, nobody removes
+   * the broadcaster from their own live (400 `LIVE_VIEWER_IS_BROADCASTER`, asked once the caller is
+   * known to speak for it), and an ended live has nobody left to remove.
    */
   async removeViewer(
-    broadcasterId: string,
+    callerId: string,
     liveId: string,
     viewerId: unknown
   ): Promise<{ liveId: string; viewerId: string }> {
@@ -1866,7 +1976,14 @@ export class LivesService implements OnModuleDestroy {
       throw new BadRequestException({ code: 'LIVE_VIEWER_INVALID' });
     }
     const viewer = viewerId.trim().toLowerCase();
-    if (viewer === broadcasterId) throw new BadRequestException({ code: 'LIVE_VIEWER_IS_SELF' });
+    if (viewer === callerId) throw new BadRequestException({ code: 'LIVE_VIEWER_IS_SELF' });
+    // Who speaks for the live is asked BEFORE its row lock: `mayAct` reads memberships through its
+    // own connection, which must not run while this request holds the lock.
+    const owners: LiveOwners[] = await this.db.query(
+      `SELECT "broadcasterId", "associationId"::text FROM lives WHERE id = $1`,
+      [liveId]
+    );
+    const side = owners[0] ? await this.speaksFor(callerId, owners[0]) : null;
     await this.db.transaction(async (tx) => {
       const rows: LiveRow[] = await tx.query(
         `SELECT ${LIVE_COLUMNS} FROM lives WHERE id = $1 FOR UPDATE`,
@@ -1874,18 +1991,35 @@ export class LivesService implements OnModuleDestroy {
       );
       const row = rows[0];
       if (!row) throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
-      if (row.broadcasterId !== broadcasterId) {
-        this.logger.debug(`[LIVE] removal refused: ${short(broadcasterId)} is not ${liveId}'s`);
+      if (!side || (side === 'broadcaster' && row.broadcasterId !== callerId)) {
+        this.logger.debug(
+          `[LIVE] removal refused: ${short(callerId)} does not speak for ${liveId}`
+        );
         throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
       }
+      if (viewer === row.broadcasterId) {
+        this.logger.debug(`[LIVE] removal refused on ${liveId}: the broadcaster is not a viewer`);
+        throw new BadRequestException({ code: 'LIVE_VIEWER_IS_BROADCASTER' });
+      }
       if (row.endedAt) throw liveEnded(row.endedAt, row.endReason);
-      await tx.query(
+      const inserted: unknown[] = await tx.query(
         `INSERT INTO live_removed_viewers ("liveId", "viewerId") VALUES ($1, $2)
-         ON CONFLICT DO NOTHING`,
+         ON CONFLICT DO NOTHING RETURNING "viewerId"`,
         [liveId, viewer]
       );
+      // The place owner's act its bureau reads (decision 13); a repeat removal is no new act.
+      if (inserted.length > 0) {
+        await journalModerationAct(tx, {
+          act: 'live_viewer_removed',
+          capacity: 'owner',
+          actorId: callerId,
+          target: { kind: 'user', id: viewer, inLive: liveId },
+        });
+      }
     });
-    this.logger.log(`[LIVE] ${liveId}: viewer ${short(viewer)} removed by the broadcaster`);
+    this.logger.log(
+      `[LIVE] ${liveId}: viewer ${short(viewer)} removed by ${short(callerId)} (${side})`
+    );
     // The removal is the row above. Redis is told now, the bar and the seat's release in ONE script,
     // so a key read that passed the watch rule before the commit takes no seat after it. A failure
     // leaves the seat to its lease and the bar to the next segment's {@link openToSeats}; the removed
@@ -1931,7 +2065,8 @@ export class LivesService implements OnModuleDestroy {
   async cut(
     reviewerId: string,
     liveId: string,
-    input: { reason?: unknown; details?: unknown }
+    input: { reason?: unknown; details?: unknown },
+    isGlobalAdmin = false
   ): Promise<LiveCutResult> {
     this.logger.debug(`[LIVE_CUT] ${liveId} asked by ${short(reviewerId)}`);
     const { reason, details } = parseModerationNote(input);
@@ -2027,12 +2162,29 @@ export class LivesService implements OnModuleDestroy {
         ? { reason: reason as LiveCutReason, cutAt: inserted[0].cutAt, strike: inserted[0].strike }
         : (await this.cutOf(tx, liveId))!;
       if (newlyCut) {
+        // The act its peers read (decision 13), in the cut's transaction; a repeat is no new act.
+        await journalModerationAct(tx, {
+          act: 'live_cut',
+          capacity: staffCapacity(isGlobalAdmin),
+          actorId: reviewerId,
+          target: { kind: 'live', id: liveId },
+          reason: noteText(reason, details),
+        });
         // The report's own trail, as a moderator closing it by hand would leave it.
         const [closed] = (await tx.query(
           `UPDATE content_reports SET status = 'reviewed', "reviewedBy" = $2, "reviewedAt" = now()
             WHERE "contentType" = 'live' AND "contentId" = $1 AND status = 'pending' RETURNING id`,
           [liveId, reviewerId]
         )) as [{ id: string }[], number];
+        // Each report the cut closes is a review its peers read, as `closeReportsAsStaff` journals.
+        for (const r of closed) {
+          await journalModerationAct(tx, {
+            act: 'report_reviewed',
+            capacity: staffCapacity(isGlobalAdmin),
+            actorId: reviewerId,
+            target: { kind: 'report', id: r.id },
+          });
+        }
         closedReportIds = closed.map((r) => r.id);
       }
       return {
@@ -2275,7 +2427,8 @@ export class LivesService implements OnModuleDestroy {
   async withdraw(
     reviewerId: string,
     userId: string,
-    input: { reason?: unknown; details?: unknown }
+    input: { reason?: unknown; details?: unknown },
+    isGlobalAdmin = false
   ): Promise<{
     userId: string;
     reason: LiveCutReason;
@@ -2315,6 +2468,13 @@ export class LivesService implements OnModuleDestroy {
          VALUES ($1, $2, $3, $4) RETURNING "withdrawnAt"`,
         [target, reviewerId, reason, details]
       );
+      await journalModerationAct(tx, {
+        act: 'broadcaster_withdrawn',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: reviewerId,
+        target: { kind: 'user', id: target },
+        reason: noteText(reason, details),
+      });
       return {
         reason,
         withdrawnAt: rows[0].withdrawnAt,
@@ -2351,7 +2511,8 @@ export class LivesService implements OnModuleDestroy {
   /** Staff LIFT a withdrawal: the row goes, starts are allowed again. Idempotent (`lifted: false`). */
   async liftWithdrawal(
     reviewerId: string,
-    userId: string
+    userId: string,
+    isGlobalAdmin = false
   ): Promise<{ userId: string; lifted: boolean }> {
     const target = parseAccountId(userId);
     const lifted = await this.db.transaction(async (tx) => {
@@ -2360,7 +2521,14 @@ export class LivesService implements OnModuleDestroy {
         `DELETE FROM live_broadcast_withdrawals WHERE "userId" = $1`,
         [target]
       )) as [unknown, number];
-      return affected > 0;
+      if (affected === 0) return false;
+      await journalModerationAct(tx, {
+        act: 'broadcaster_reinstated',
+        capacity: staffCapacity(isGlobalAdmin),
+        actorId: reviewerId,
+        target: { kind: 'user', id: target },
+      });
+      return true;
     });
     if (lifted) {
       this.logger.log(`[LIVE_STRIKE] ${short(target)}'s withdrawal lifted by ${short(reviewerId)}`);
@@ -3413,6 +3581,11 @@ function parseModerationNote(input: { reason?: unknown; details?: unknown }): {
   }
   const details = typeof rawDetails === 'string' && rawDetails.trim() !== '' ? rawDetails : null;
   return { reason: reason as LiveCutReason, details };
+}
+
+/** A staff decision's note as the journal keeps it: the reason code, and the moderator's words after it. */
+function noteText(reason: LiveCutReason, details: string | null): string {
+  return details ? `${reason}: ${details}` : reason;
 }
 
 /**

@@ -37,8 +37,13 @@ vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => 'https://core.test' }));
 const apiFetch = vi.fn();
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: (...a: unknown[]) => apiFetch(...a) }));
 
-const { bindCurrentSessionDevice, fetchAuthSessions, revokeAuthSession, revokeOtherAuthSessions } =
-  await import('./authSessions');
+const {
+  bindCurrentSessionDevice,
+  DeviceBindingRefusedError,
+  fetchAuthSessions,
+  revokeAuthSession,
+  revokeOtherAuthSessions,
+} = await import('./authSessions');
 
 /** The headers of the single call made, whatever shape the caller passed them in. */
 function sentHeaders(): Record<string, string> {
@@ -98,5 +103,43 @@ describe('the same calls on a client whose engine keeps the cookie', () => {
     answers({ bound: true });
     await bindCurrentSessionDevice('tauri-abc');
     expect('X-Canari-Refresh' in sentHeaders()).toBe(false);
+  });
+});
+
+describe('a binding core-service refuses is TYPED, never a status the caller guesses at (review of #4427)', () => {
+  function refuses(status: number, body: unknown) {
+    apiFetch.mockResolvedValue({ ok: false, status, json: async () => body });
+  }
+
+  it.each(['device-retiring', 'device-held-durably', 'passing-device-fixed'] as const)(
+    'a 409 naming %s throws the refusal, reason attached',
+    async (code) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      refuses(409, { code, message: 'Device binding refused' });
+
+      const err = await bindCurrentSessionDevice('web-a').catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(DeviceBindingRefusedError);
+      expect((err as InstanceType<typeof DeviceBindingRefusedError>).refusal).toBe(code);
+    }
+  );
+
+  it('a 409 naming no refusal this client knows is a failure, accused - never a guessed refusal', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    refuses(409, { code: 'something-new' });
+
+    const err = await bindCurrentSessionDevice('web-a').catch((e: unknown) => e);
+
+    expect(err).not.toBeInstanceOf(DeviceBindingRefusedError);
+    expect(err).toBeInstanceOf(Error);
+    expect(error).toHaveBeenCalled();
+  });
+
+  it('a 404 (the session is gone) is not a refusal', async () => {
+    refuses(404, { message: 'No live session to bind' });
+
+    const err = await bindCurrentSessionDevice('web-a').catch((e: unknown) => e);
+
+    expect(err).not.toBeInstanceOf(DeviceBindingRefusedError);
   });
 });

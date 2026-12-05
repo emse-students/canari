@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { BanMinesweeperUserDto } from './dto/ban-minesweeper-user.dto';
@@ -18,7 +19,7 @@ import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
-/** Ranked Minesweeper API — challenges, verified submits, leaderboard. */
+/** Ranked Minesweeper API - challenges, verified submits, leaderboard. */
 @RouteParams({ id: 'uuid', scoreId: 'uuid', userId: 'opaque' })
 @Controller('minesweeper')
 @UseGuards(NginxAuthGuard)
@@ -27,11 +28,25 @@ export class MinesweeperController {
 
   /** Issues a seeded challenge; server clock starts here. */
   @Post('challenges')
-  start(@Headers('x-user-id') userId: string, @Body() dto?: StartMinesweeperDto) {
-    return this.minesweeperService.startChallenge(userId, dto?.maxGeneratorVersion);
+  start(
+    @Headers('x-user-id') userId: string,
+    @Headers(CLIENT_VERSION_HEADER) clientVersion: string | string[] | undefined,
+    @Body() dto?: StartMinesweeperDto
+  ) {
+    return this.minesweeperService.startChallenge(
+      userId,
+      dto?.maxGeneratorVersion,
+      clientVersionOf(clientVersion)
+    );
   }
 
-  /** Replays moves against the challenge seed; stores server-measured time if won. */
+  /** The client's first dig of a challenge: idempotent, a submit implies it (`played` in the stats). */
+  @Post('challenges/:id/started')
+  started(@Headers('x-user-id') userId: string, @Param('id') challengeId: string) {
+    return this.minesweeperService.markStarted(userId, challengeId);
+  }
+
+  /** Replays moves against the challenge seed; stores the claimed time of a verified win. */
   @Post('challenges/:id/submit')
   submit(
     @Headers('x-user-id') userId: string,
@@ -47,7 +62,8 @@ export class MinesweeperController {
     @Headers('x-user-id') userId: string,
     @Query('limit') limit?: string,
     @Query('offset') offset?: string,
-    @Query('promo') promo?: string
+    @Query('promo') promo?: string,
+    @Headers('x-global-admin') globalAdmin?: string
   ) {
     const n = limit ? Number.parseInt(limit, 10) : undefined;
     const o = offset ? Number.parseInt(offset, 10) : undefined;
@@ -63,7 +79,9 @@ export class MinesweeperController {
       Number.isFinite(n) ? n : undefined,
       userId,
       Number.isFinite(o) ? o : undefined,
-      promoYear
+      promoYear,
+      // A global admin's ranking says which places are worth a read; a member's says nothing of it.
+      globalAdmin === 'true'
     );
   }
 

@@ -325,14 +325,27 @@ describe('both PIN paths go through performPinChange', () => {
   };
 
   // The recovery's steps are `recoverPinSteps`; `recoverPinImpl` only tracks them as a flow in flight.
-  it.each(['async function recoverPinSteps(', 'export async function changePinImpl('])(
-    '%s re-seals through performPinChange and nothing else',
-    (head) => {
-      const fn = body(head);
-      expect(fn).toContain('await performPinChange(');
-      expect(fn).not.toMatch(/reencrypt|saveGraineSession|saveMessages|swapSealedPayloads/);
-    }
-  );
+  // The change and the re-seal after a reset elsewhere each run it through their own ending
+  // (`runSessionKeyChange`, `runResealKeyChange`), which differ in how an interruption ends.
+  it.each([
+    'async function recoverPinSteps(',
+    'async function runSessionKeyChange(',
+    'export async function runResealKeyChange(',
+  ])('%s re-seals through performPinChange and nothing else', (head) => {
+    const fn = body(head);
+    expect(fn).toContain('await performPinChange(');
+    expect(fn).not.toMatch(/reencrypt|saveGraineSession|saveMessages|swapSealedPayloads/);
+  });
+
+  it('the change and the re-seal reach performPinChange only through their endings', () => {
+    expect(body('export async function changePinImpl(')).toContain('await runSessionKeyChange(');
+    expect(body('export async function changePinImpl(')).not.toMatch(
+      /reencrypt|swapSealedPayloads/
+    );
+    expect(body('export async function resealAfterResetElsewhereImpl(')).toContain(
+      'runResealKeyChange('
+    );
+  });
 
   it('the change asks whether this tab may change the key BEFORE the server rotates the verifier', () => {
     // A follower's re-seal is refused by the version guard (`pinChange.followerTab.test.ts`): asked
@@ -341,7 +354,7 @@ describe('both PIN paths go through performPinChange', () => {
     const guard = fn.indexOf('thisTabMayChangeDeviceKey(');
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(fn.indexOf("route: 'pin-change'"));
-    expect(guard).toBeLessThan(fn.indexOf('await performPinChange('));
+    expect(guard).toBeLessThan(fn.indexOf('await runSessionKeyChange('));
   });
 
   it('the recovery hands performPinChange the STORED state, the change does not', () => {

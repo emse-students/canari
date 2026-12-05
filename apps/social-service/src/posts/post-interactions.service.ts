@@ -21,7 +21,10 @@ import { isAnonymousPoll, recordAnonymousVote } from './anonymous-poll';
 import {
   CommentIdentityService,
   commentIdentityOf,
+  mayHideComment,
+  mayRestoreComment,
   commentRights,
+  isHiddenComment,
   mayRemoveAsModerator,
   type StoredComment,
 } from './comment-identity';
@@ -35,7 +38,13 @@ import {
 import { forgetCommentNotices, writeComments } from './comment-write';
 import { announceCampusTrend } from './campus-trend';
 import { authorNoticeKind } from './post-activity-notice';
-import { COMMENT_DELETE_FORBIDDEN, COMMENT_EDIT_AUTHOR_ONLY } from '../spaces/bde-moderation';
+import {
+  COMMENT_DELETE_FORBIDDEN,
+  COMMENT_EDIT_AUTHOR_ONLY,
+  COMMENT_HIDE_FORBIDDEN,
+  COMMENT_RESTORE_FORBIDDEN,
+} from '../spaces/bde-moderation';
+import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { PostMediaRetentionService, commentMediaIds } from './post-media-retention.service';
 import { isExpiredPost } from './reel.constants';
 import {
@@ -569,6 +578,101 @@ export class PostInteractionsService {
   }
 
   /**
+   * HIDES a comment under a post the caller publishes (owner, 2026-11-15, decision 5): the author of
+   * a personal post, or a `POST_AS_ASSO` holder for an association's. Never a delete - the row, its
+   * likes, its replies and its media stay, only what is SERVED changes (`serveComment`: a trace for
+   * every reader but the writer, who reads their own words, and those who may restore it). Silent
+   * (decision 15): the writer is not told, and no moderation notice applies - this is the place
+   * owner's lighter act, not moderation. The rights are `mayHideComment`, asked under the lock.
+   *
+   * @throws ForbiddenException 403 `COMMENT_HIDE_FORBIDDEN` when the caller may not.
+   */
+  hideComment(postId: string, commentId: string, userId: string, isGlobalAdmin = false) {
+    return this.setCommentHidden(postId, commentId, userId, isGlobalAdmin, true);
+  }
+
+  /**
+   * Shows a hidden comment again - the publisher's own hide: the publisher or a moderator of the
+   * comment (the platform admin included); an auto-hide (five reports): a moderator only
+   * (`mayRestoreComment`). Silent either way.
+   * Pending reports on it stay for review.
+   *
+   * @throws ForbiddenException 403 `COMMENT_RESTORE_FORBIDDEN` when the caller may not.
+   */
+  restoreComment(postId: string, commentId: string, userId: string, isGlobalAdmin = false) {
+    return this.setCommentHidden(postId, commentId, userId, isGlobalAdmin, false);
+  }
+
+  /** The one write of the hidden mark, for both directions; idempotent (a repeat changes nothing). */
+  private async setCommentHidden(
+    postId: string,
+    commentId: string,
+    userId: string,
+    isGlobalAdmin: boolean,
+    hide: boolean
+  ) {
+    const post = await this.postRepo.findOne({ where: { id: postId } });
+    if (!post) throw new NotFoundException('Post not found');
+    const { comment, changed } = await writeComments(
+      this.postRepo.manager,
+      postId,
+      async (comments, m) => {
+        const found = comments.find((c) => c.id === commentId);
+        if (!found) throw new NotFoundException('Comment not found');
+        const viewer = await this.identity.viewerFor([found], {
+          viewerId: userId,
+          isGlobalAdmin,
+          postId,
+          post,
+        });
+        // Rights first, then the idempotent no-op: a caller who may not is refused (403) whatever
+        // the state, so the answer never tells them whether the comment is hidden.
+        if (hide ? !mayHideComment(found, viewer) : !mayRestoreComment(found, viewer)) {
+          this.logger.warn(
+            `[PERM] comment ${hide ? 'hide' : 'restore'} refused user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} comment=${commentId.slice(0, 12)}`
+          );
+          throw new ForbiddenException({
+            code: hide ? COMMENT_HIDE_FORBIDDEN : COMMENT_RESTORE_FORBIDDEN,
+            message: hide
+              ? "Only the post's publisher may hide a comment under it"
+              : 'You may not show this comment again',
+          });
+        }
+        // Already in the asked state: nothing to write, and nothing to say.
+        if (isHiddenComment(found) === hide) return { result: { comment: found, changed: false } };
+        const { hidden: _was, ...rest } = found;
+        const marked: StoredComment = hide
+          ? { ...found, hidden: { by: 'author', at: new Date().toISOString() } }
+          : rest;
+        // Journaled in this transaction (decision 13). The capacity: a hide is always the place
+        // owner's (`mayHideComment`); a restore is a moderator's for an auto-hide (`by: 'reports'`),
+        // else the owner's when the caller publishes the post, else the moderator's.
+        const asOwner = viewer.isPostPublisher === true && found.hidden?.by !== 'reports';
+        await journalModerationAct(m, {
+          act: hide ? 'comment_hidden' : 'comment_restored',
+          capacity: hide || asOwner ? 'owner' : staffCapacity(isGlobalAdmin),
+          actorId: userId,
+          target: { kind: 'comment', id: commentId, postId },
+        });
+        return {
+          next: comments.map((c) => (c === found ? marked : c)),
+          result: { comment: marked, changed: true },
+        };
+      }
+    );
+    if (changed) {
+      this.logger.log(
+        `[MODERATION] comment ${hide ? 'hidden' : 'restored'} by user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} comment=${commentId.slice(0, 12)}`
+      );
+    }
+    const [served] = await this.identity.serve([comment], post, {
+      viewerId: userId,
+      isGlobalAdmin,
+    });
+    return { ok: true, comment: served };
+  }
+
+  /**
    * Removes a comment and its descendants, for whoever `commentRights` lets: the writer (any
    * association holder for its own), a platform admin, or a moderator of this post whose publisher
    * it moderates (owner, 2026-11-03).
@@ -587,7 +691,7 @@ export class PostInteractionsService {
     const { plan, asWriter } = await writeComments(
       this.postRepo.manager,
       postId,
-      async (comments) => {
+      async (comments, m) => {
         const comment = comments.find((c) => c.id === commentId);
         if (!comment) throw new NotFoundException('Comment not found');
         // The moderator half is asked of THIS post, and of each publisher the delete meets - on the
@@ -623,6 +727,15 @@ export class PostInteractionsService {
           writer ? () => true : (c) => mayRemoveAsModerator(c, viewer),
           new Date().toISOString()
         );
+        // The writer's delete is not moderation; anyone else's is, journaled before the rewrite.
+        if (!writer) {
+          await journalModerationAct(m, {
+            act: 'comment_removed',
+            capacity: staffCapacity(isAdmin),
+            actorId: userId,
+            target: { kind: 'comment', id: commentId, postId },
+          });
+        }
         return { next: planned.comments, result: { plan: planned, asWriter: writer } };
       }
     );

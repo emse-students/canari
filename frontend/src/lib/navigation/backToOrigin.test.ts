@@ -30,11 +30,12 @@ import {
   BACK_LINK_ATTRIBUTE,
   ONE_SHOT_FORM_ROUTES,
   backDecision,
+  backOriginSection,
   backLinkTaken,
   recordArrival,
   sectionOf,
 } from './backToOrigin';
-import { HISTORY_METADATA_KEY, memoryOf, resetEntryMemory } from './historyEntry';
+import { HISTORY_METADATA_KEY, memoryFor, memoryOf, resetEntryMemory } from './historyEntry';
 
 afterEach(() => {
   resetEntryMemory();
@@ -59,6 +60,24 @@ function go(
     to: { url: new URL(`http://x${to}`) },
   });
 }
+
+describe('backOriginSection - the label names the place the arrow returns to', () => {
+  it('names the origin section when the arrow walks history', () => {
+    expect(backOriginSection('/posts/p1', '/chat', '/posts')).toBe('chat');
+    expect(backOriginSection('/posts/p1', '/notifications', '/posts')).toBe('notifications');
+    expect(backOriginSection('/posts/p1', '/posts', '/posts')).toBe('posts');
+  });
+
+  it('names the home page as an origin too (the arrow goes there), as the empty section', () => {
+    expect(backOriginSection('/posts/p1', '/', '/posts')).toBe('');
+  });
+
+  it('is null when the arrow follows the structural link (cold open, same section, one-shot form)', () => {
+    expect(backOriginSection('/posts/p1', undefined, '/posts')).toBeNull();
+    expect(backOriginSection('/posts/p1', '/posts/p2', '/posts')).toBeNull();
+    expect(backOriginSection('/posts/p1', '/forms/create', '/posts', '/forms/create')).toBeNull();
+  });
+});
 
 describe('sectionOf', () => {
   it('is the first path segment, query and fragment ignored', () => {
@@ -227,6 +246,18 @@ describe('what an entry records', () => {
       to: { url: new URL('http://x/b') },
     });
     expect(memoryOf(9)).toBeUndefined();
+  });
+});
+
+describe('a replace drops the conversation carried by the page it overwrote', () => {
+  it('forgets conversation and section on a replaced arrival', () => {
+    resetEntryMemory();
+    go('enter', 1, null, '/chat');
+    memoryFor(1).conversation = 'abc';
+    memoryFor(1).conversationSection = 'chat';
+    go('goto', 1, '/chat', '/chat?x=1');
+    expect(memoryOf(1)?.conversation).toBeUndefined();
+    expect(memoryOf(1)?.conversationSection).toBeUndefined();
   });
 });
 

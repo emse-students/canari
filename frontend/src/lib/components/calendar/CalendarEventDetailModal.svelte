@@ -29,7 +29,10 @@
   interface Props {
     open: boolean;
     event: AssociationCalendarFeedEvent | null;
+    /** The pencil: the right to REWRITE (the organiser's own members, decision 8). */
     canEdit?: boolean;
+    /** The bin: the right to REGULATE by deleting (a validator and the platform admin keep it). */
+    canDelete?: boolean;
     /**
      * Whether to name the owning association. False on that association's own page, where the
      * name is redundant; co-owners are listed either way, since they are never redundant.
@@ -44,6 +47,7 @@
     open,
     event,
     canEdit = false,
+    canDelete = false,
     showAssociation = true,
     onClose,
     onEdit,
@@ -274,7 +278,7 @@
             {m.common_edit_label()}
           </button>
         {/if}
-        {#if canEdit && onDelete}
+        {#if canDelete && onDelete}
           <button
             type="button"
             onclick={() => onDelete?.(event.id)}

@@ -19,6 +19,7 @@ import {
 } from '$lib/localCopies/localCopyStore.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { currentUserId } from '$lib/stores/userState.svelte';
+import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { onPeerNamesEnded } from '$lib/utils/users/peerNameDirectory';
 
@@ -381,8 +382,10 @@ export function resetSeenPostsForTest(): void {
 
 if (typeof document !== 'undefined') {
   const flushOnLeave = () => void flushSeenPosts();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushOnLeave();
+  // THE SCREEN FACT, NOT THE VISIBILITY API: an Android activity can be paused with its WebView still
+  // `visible` (1.8.4-alpha.1 reading), and `onAppScreenChange` reports that edge too.
+  onAppScreenChange((onScreen) => {
+    if (!onScreen) flushOnLeave();
   });
   window.addEventListener('pagehide', flushOnLeave);
 }

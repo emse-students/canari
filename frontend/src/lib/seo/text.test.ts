@@ -3,9 +3,9 @@ import { markdownToPlainText, truncateForMeta } from './text';
 
 describe('markdownToPlainText', () => {
   it('keeps intra-word hyphens and en/em dashes', () => {
-    expect(markdownToPlainText('Saint-Etienne – peut-etre — fini')).toBe(
-      'Saint-Etienne – peut-etre — fini'
-    );
+    // Built from code points: the en and em dash are the INPUT under test, never literal in the source.
+    const input = `Saint-Etienne ${String.fromCharCode(0x2013)} peut-etre ${String.fromCharCode(0x2014)} fini`;
+    expect(markdownToPlainText(input)).toBe(input);
   });
 
   it('strips list markers at the start of a line only', () => {

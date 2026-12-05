@@ -28,6 +28,7 @@ import {
   FORM_ASSOCIATION_FIXED,
   FORM_ASSOCIATION_NOT_YOURS,
   FORM_ASSOCIATION_UNKNOWN,
+  FORM_REWRITE_OWNER_ONLY,
   FormsService,
 } from './forms.service';
 import { FORM_DRAFT, FORM_PUBLISHED, type FormStatus } from './form-status';
@@ -43,6 +44,7 @@ const ASSO_A = '00000000-0000-4000-8000-0000000000a1';
 const ASSO_B = '00000000-0000-4000-8000-0000000000b2';
 const OWNER = 'u-owner';
 const CO_MANAGER = 'u-co-manager';
+const STRANGER = 'u-platform-admin';
 
 maybe('the association of a form, against PostgreSQL', () => {
   const schema = `form_assoc_move_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -204,14 +206,30 @@ maybe('the association of a form, against PostgreSQL', () => {
     expect((await stored(id)).associationId).toBe(ASSO_A);
   });
 
-  it('refuses moving a PUBLISHED form, even for a global admin, and writes nothing', async () => {
+  it('refuses moving a PUBLISHED form, and writes nothing', async () => {
     const id = await form(FORM_PUBLISHED);
-    for (const isGlobalAdmin of [false, true]) {
-      await expect(service.update(id, edit(ASSO_B), OWNER, isGlobalAdmin)).rejects.toMatchObject({
-        response: { code: FORM_ASSOCIATION_FIXED },
-      });
-    }
+    await expect(service.update(id, edit(ASSO_B), OWNER, false)).rejects.toMatchObject({
+      response: { code: FORM_ASSOCIATION_FIXED },
+    });
     expect(await stored(id)).toEqual({ associationId: ASSO_A, status: FORM_PUBLISHED });
+  });
+
+  it('refuses the platform admin any rewrite, typed (decision 8), and writes nothing', async () => {
+    const id = await form(FORM_DRAFT);
+    await expect(
+      service.update(id, { ...edit(undefined), title: 'Rewritten by an admin' }, STRANGER, true)
+    ).rejects.toMatchObject({ response: { code: FORM_REWRITE_OWNER_ONLY } });
+    await expect(
+      service.saveDraft(
+        id,
+        0,
+        { ...edit(undefined), title: 'Draft by an admin' },
+        null,
+        STRANGER,
+        true
+      )
+    ).rejects.toMatchObject({ response: { code: FORM_REWRITE_OWNER_ONLY } });
+    expect(await stored(id)).toEqual({ associationId: ASSO_A, status: FORM_DRAFT });
   });
 
   it('publishes a draft whose autosaved revision moved it: the form goes live under the new one', async () => {
@@ -265,11 +283,8 @@ maybe('the association of a form, against PostgreSQL', () => {
 
   it('refuses, typed, a move to an id that is no UUID or names no association, and writes nothing', async () => {
     const id = await form(FORM_DRAFT);
-    for (const [target, admin] of [
-      ['x', false],
-      ['00000000-0000-4000-8000-00000000dead', true],
-    ] as const) {
-      await expect(service.update(id, edit(target), OWNER, admin)).rejects.toMatchObject({
+    for (const target of ['x', '00000000-0000-4000-8000-00000000dead']) {
+      await expect(service.update(id, edit(target), OWNER, false)).rejects.toMatchObject({
         response: { code: FORM_ASSOCIATION_UNKNOWN },
       });
     }

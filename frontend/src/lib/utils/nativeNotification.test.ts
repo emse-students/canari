@@ -88,6 +88,9 @@ describe('postNativeMessageNotification', () => {
       isGroup: false,
       // A message, not a reaction: the builder picks the messages or mentions channel.
       reaction: false,
+      // EVERY message the banner stands for: the builder asks its announced set for all of them,
+      // so a catch-up banner alerts when any is unannounced, not only its last (review of #4340).
+      announced: [{ senderId: 'peer-1', at: 1_700_000_000_000 }],
     });
   });
 
@@ -184,6 +187,8 @@ describe('postNativeReactionNotification', () => {
       authorProven: false,
       isGroup: null,
       reaction: true,
+      // A reaction is one event and keys by its own stamp: no message set to ask.
+      announced: [],
     });
   });
 

@@ -554,6 +554,11 @@ describe('ChannelService security hardening', () => {
       { workspaceId: 'ws1', kickedUserId: 'u-bob', kickedBy: 'u1' },
       expect.arrayContaining(['u-bob'])
     );
+    // The pending nickname reports of the removed member are closed in the removing transaction.
+    expect(
+      (memberRepo as unknown as { manager: { nicknameClosures: unknown[] } }).manager
+        .nicknameClosures
+    ).toEqual([{ workspaceId: 'ws1', userId: 'u-bob' }]);
   });
 
   it('a kick names the committing device the actor sent, and drops a malformed one', async () => {

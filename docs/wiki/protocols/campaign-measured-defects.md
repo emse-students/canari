@@ -328,6 +328,11 @@ a phone because the pieces depend on each other:
 - The visibility guards in `ChatBackgroundService.svelte` and `MainChatPage.svelte`, and the version check
   on return in `routes/+layout.svelte`.
 
+**Moved together on 2026-11-29 (1.8.4-alpha.1 reading).** By then HOME, the power button and Back did
+hide the page on the Mi 9T, so the visibility half ran on those; what was left were `onPause` spells
+whose page stayed `visible`, and the pause and both intervals now take `onAppScreenChange`
+([offline-and-weak-network](../frontend/offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)).
+
 The run: on the Mi 9T, background the app with the WebSocket up, wait past the guard's 30 s, send it a
 message, bring it back, and read whether the background engine delivered, whether the warm engine
 reloaded and whether the socket paused. The switch also changes how a backgrounded phone is notified

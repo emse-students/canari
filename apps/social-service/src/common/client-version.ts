@@ -20,6 +20,11 @@ function core(raw: string | null | undefined): number[] | null {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
 
+/** `major.minor.patch` of a version as text (`1.8.4-alpha.9` -> `1.8.4`), or `null`: what a log may print of a header. */
+export function clientVersionCore(raw: string | null | undefined): string | null {
+  return core(raw)?.join('.') ?? null;
+}
+
 /** The header's value as one string: Node hands a repeated header as a list, the first one counts. */
 export function clientVersionOf(header: string | string[] | undefined): string | undefined {
   const raw = Array.isArray(header) ? header[0] : header;

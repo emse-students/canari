@@ -113,6 +113,8 @@ const USERS: Record<
   // nothing.
   st: { campus: 'saint-etienne', formation: null, name: 'Stan Staff', posts: ['EMSE'] },
   gt: { campus: 'saint-etienne', formation: null, name: 'Gwen Granted', posts: ['EMSE'] },
+  // An officer of AO (sees au's posts) who asks au before au republishes as AO herself.
+  oo: { campus: 'saint-etienne', formation: 'ICM', name: 'Omar Officer' },
 };
 
 const A = (n: number) => `00000000-0000-4000-8000-0000000b${String(n).padStart(4, '0')}`;
@@ -124,6 +126,7 @@ const ARCH = A(5); // archived association
 const A1 = A(6); // association of an association post
 const AG3 = A(7); // association, deleted while a request of it is being accepted
 const CLUB = A(8); // a kind nobody listed: what a future type is until someone decides
+const AO = A(9); // association, Gardanne, where the AUTHOR au holds POST_AS_ASSO (2026-11-29)
 
 const P = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const POSTS: {
@@ -155,6 +158,12 @@ const POSTS: {
   { id: P(19), authorId: 'au', announced: true }, // its association is deleted during acceptance
   { id: P(20), authorId: 'sa', announced: true }, // an institution and a list ask (2026-11-02)
   { id: P(21), authorId: 'pr', associationId: INST, announced: true }, // an institution's own post
+  { id: P(22), authorId: 'au', announced: true }, // its author republishes it as AO (2026-11-29)
+  { id: P(23), authorId: 'au', anonymous: true, announced: true }, // the author's anonymous one
+  { id: P(24), authorId: 'au', announced: true }, // AO asked, then its author republishes it
+  { id: P(25), authorId: 'mu', announced: true }, // a muted author republishes their own
+  { id: P(26), authorId: 'au', announced: true }, // its bell row goes when the author accepts
+  { id: P(27), authorId: 'au', announced: true }, // its bell row goes when the author refuses
 ];
 
 /** A refusal's stable code, read from the exception's body the way the client reads it. */
@@ -189,6 +198,13 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
   }[] = [];
 
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
+
+  /** An officer ASKS an author: the request row, never the author's own immediate republication. */
+  async function ask(postId: string, associationId: string, actorId: string) {
+    const answer = await personal.request(postId, associationId, actorId);
+    if (answer.status === 'applied') throw new Error(`${actorId} applied instead of asking`);
+    return answer;
+  }
 
   async function holds(userId: string, associationId: string, flag: number): Promise<boolean> {
     const rows: unknown[] = await q(
@@ -323,8 +339,9 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
          ($1, 'AG', 'ag', 'association', false), ($2, 'AG2', 'ag2', 'association', false),
          ($3, 'INST', 'inst', 'institution', false), ($4, 'LIST', 'list', 'list', false),
          ($5, 'ARCH', 'arch', 'association', true), ($6, 'A1', 'a1', 'association', false),
-         ($7, 'AG3', 'ag3', 'association', false), ($8, 'CLUB', 'club', 'club', false)`,
-      [AG, AG2, INST, LIST, ARCH, A1, AG3, CLUB]
+         ($7, 'AG3', 'ag3', 'association', false), ($8, 'CLUB', 'club', 'club', false),
+         ($9, 'AO', 'ao', 'association', false)`,
+      [AG, AG2, INST, LIST, ARCH, A1, AG3, CLUB, AO]
     );
     await q(migration('071_spaces.sql'));
     await q(migration('072_drop_is_bde.sql'));
@@ -337,7 +354,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     // The bell re-reads a birthday notice against its date (`birthdayRowShownSql`).
     await q(migration('148_profile_birthdays.sql'));
     // AG and AG2 reach the whole Gardanne campus, and nothing else.
-    for (const id of [AG, AG2]) {
+    for (const id of [AG, AG2, AO]) {
       await q(`DELETE FROM association_audiences WHERE "associationId" = $1`, [id]);
       await q(
         `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, NULL, 'gardanne')`,
@@ -373,6 +390,12 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     await q(
       `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, 'st', 0)`,
       [INST]
+    );
+    // AO: the author au and the muted mu speak for it, and so does oo, who asks au about P(24).
+    await q(
+      `INSERT INTO association_members ("associationId", "userId", permissions) VALUES
+         ($1, 'au', $2), ($1, 'mu', $2), ($1, 'oo', $2)`,
+      [AO, POST_AS]
     );
     await q(
       `INSERT INTO read_grants (user_id, campus, formation, granted_by) VALUES ('gt', 'saint-etienne', 'ICM', 'admin')`
@@ -482,12 +505,13 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       const offer = await offerFor('pr', [P(1), P(2), P(3), P(5), P(11), P(12)]);
       // Never the archived one, never a kind nobody listed.
       expect([...offer.personalRepublishAsIds].sort()).toEqual([AG, AG2, AG3, INST, LIST].sort());
-      // Anonymous (2), hidden (3), a block (5) and the proposer's own (11) are left out.
-      expect([...offer.requestablePersonalIds].sort()).toEqual([P(1), P(12)].sort());
+      // Anonymous (2), hidden (3) and a block (5) are left out. The proposer's own (11) is offered
+      // since 2026-11-29: its author republishes it at once (D38b amended).
+      expect([...offer.requestablePersonalIds].sort()).toEqual([P(1), P(11), P(12)].sort());
     });
 
     it('serves a standing request, named, and forgets it once the association withdraws it', async () => {
-      const asked = await personal.request(P(1), AG2, 'pr');
+      const asked = await ask(P(1), AG2, 'pr');
       const standing = await offerFor('pr', [P(1)]);
       expect(
         (standing as unknown as { personalRequests: Map<string, unknown[]> }).personalRequests.get(
@@ -517,7 +541,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       );
       const offer = await offerFor('pr', [P(15)]);
       expect(offer.requestablePersonalIds.size).toBe(0);
-      await expect(personal.request(P(15), AG, 'pr')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(ask(P(15), AG, 'pr')).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('offers nothing on a post the reader does not see', async () => {
@@ -536,9 +560,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
         expect(await sees(P(12), 'outsider')).toBe(true);
         const offer = await offerFor('outsider', [P(12)]);
         expect(offer.requestablePersonalIds.size).toBe(0);
-        expect(await refusedWith(personal.request(P(12), AG, 'outsider'))).toBeInstanceOf(
-          NotFoundException
-        );
+        expect(await refusedWith(ask(P(12), AG, 'outsider'))).toBeInstanceOf(NotFoundException);
       } finally {
         await q(
           `DELETE FROM user_follows WHERE "followerUserId" = 'outsider' AND "followedUserId" = 'pr'`
@@ -552,43 +574,38 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     it('a post the proposer cannot see is a 404, before anything about it is confirmed', async () => {
       expect(await sees(P(2), 'outsider')).toBe(false);
       // P(2) is ANONYMOUS: the outsider must not learn even that.
-      const err = await refusedWith(personal.request(P(2), AG, 'outsider'));
+      const err = await refusedWith(ask(P(2), AG, 'outsider'));
       expect(err).toBeInstanceOf(NotFoundException);
     });
 
     it('an anonymous post is refused with its code: an association beside it would unmask it', async () => {
-      const err = await refusedWith(personal.request(P(2), AG, 'pr'));
+      const err = await refusedWith(ask(P(2), AG, 'pr'));
       expect(err).toBeInstanceOf(BadRequestException);
       expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.anonymous);
     });
 
-    it('an association post, the proposer own post and a hidden post are refused', async () => {
+    it('an association post and a hidden post are refused', async () => {
       // pr sees A1's post through its default (ICM, saint-etienne) rule.
-      expect(codeOf(await refusedWith(personal.request(P(6), AG, 'pr')))).toBe(
+      expect(codeOf(await refusedWith(ask(P(6), AG, 'pr')))).toBe(
         PERSONAL_REPOST_CODES.notPersonal
       );
-      expect(codeOf(await refusedWith(personal.request(P(11), AG, 'pr')))).toBe(
-        PERSONAL_REPOST_CODES.ownPost
-      );
-      expect(await refusedWith(personal.request(P(3), AG, 'pr'))).toBeInstanceOf(NotFoundException);
+      expect(await refusedWith(ask(P(3), AG, 'pr'))).toBeInstanceOf(NotFoundException);
     });
 
     it('an archived association, and a kind nobody listed, may not ask', async () => {
       for (const asso of [ARCH, CLUB]) {
-        expect(codeOf(await refusedWith(personal.request(P(1), asso, 'pr')))).toBe(
+        expect(codeOf(await refusedWith(ask(P(1), asso, 'pr')))).toBe(
           PERSONAL_REPOST_CODES.associationType
         );
       }
     });
 
     it('the proposer must HOLD POST_AS_ASSO in the association (403)', async () => {
-      expect(await refusedWith(personal.request(P(1), AG, 'plain'))).toBeInstanceOf(
-        ForbiddenException
-      );
+      expect(await refusedWith(ask(P(1), AG, 'plain'))).toBeInstanceOf(ForbiddenException);
     });
 
     it('a block either way between the proposer and the author is a 403 with its code', async () => {
-      const err = await refusedWith(personal.request(P(5), AG, 'pr'));
+      const err = await refusedWith(ask(P(5), AG, 'pr'));
       expect(err).toBeInstanceOf(ForbiddenException);
       expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.blocked);
     });
@@ -601,7 +618,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
 
   describe('ask, see, accept, withdraw', () => {
     it('stores a pending request, tells the AUTHOR with a typed tap target, and shows nothing yet', async () => {
-      const proposal = await personal.request(P(1), AG, 'pr');
+      const proposal = await ask(P(1), AG, 'pr');
       expect(proposal).toMatchObject({
         kind: 'repost-personal',
         status: 'pending',
@@ -622,7 +639,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('a second request from the same association is a 409', async () => {
-      await expect(personal.request(P(1), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
+      await expect(ask(P(1), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
     });
 
     it("the author's inbox names who asks, for which association, and how many readers it would add", async () => {
@@ -714,24 +731,56 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       await republications.unrepublish(P(1), AG, 'au', false);
       expect(await sees(P(1), 'gr')).toBe(false);
       expect(await proposalOf(P(1), AG)).toMatchObject({ status: 'refused', decidedBy: 'au' });
-      await expect(personal.request(P(1), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
+      await expect(ask(P(1), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
     });
   });
 
   describe('refusal, the association withdrawing, and the first announce', () => {
     it('a refusal is recorded, tells the proposer, and stands', async () => {
-      const proposal = await personal.request(P(7), AG, 'pr');
+      const proposal = await ask(P(7), AG, 'pr');
       told.length = 0;
       await proposals.refuse(proposal.id, 'au', false);
       expect(told).toEqual([
         expect.objectContaining({ type: 'repost_personal_refused', recipientIds: ['pr'] }),
       ]);
       expect(await sees(P(7), 'gr')).toBe(false);
-      await expect(personal.request(P(7), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
+      await expect(ask(P(7), AG, 'pr')).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('an acceptance leaves no asked-you bell row behind', async () => {
+      const asked = await ask(P(26), AG, 'pr');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(26), AG]
+      );
+      await proposals.accept(asked.id, 'au', false);
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(26),
+          AG,
+        ])
+      ).toEqual([]);
+    });
+
+    it('a refusal leaves no asked-you bell row behind', async () => {
+      const asked = await ask(P(27), AG, 'pr');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(27), AG]
+      );
+      await proposals.refuse(asked.id, 'au', false);
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(27),
+          AG,
+        ])
+      ).toEqual([]);
     });
 
     it('the association withdrawing its own republication frees its place to ask again', async () => {
-      const first = await personal.request(P(8), AG, 'pr');
+      const first = await ask(P(8), AG, 'pr');
       await proposals.accept(first.id, 'au', false);
       // Somebody else may not withdraw it.
       await expect(republications.unrepublish(P(8), AG, 'plain', false)).rejects.toBeInstanceOf(
@@ -740,7 +789,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       await republications.unrepublish(P(8), AG, 'pr', false);
       expect(await proposalOf(P(8), AG)).toMatchObject({ status: 'withdrawn' });
       told.length = 0;
-      const second = await personal.request(P(8), AG, 'pr');
+      const second = await ask(P(8), AG, 'pr');
       expect(second.status).toBe('pending');
       // Asked before: in the inbox, but neither a bell row nor a push a second time.
       expect(told).toEqual([]);
@@ -770,14 +819,14 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     it('an ask -> withdraw loop announces once, however many times it runs', async () => {
       told.length = 0;
       for (let i = 0; i < 3; i++) {
-        const asked = await personal.request(P(8), AG, 'pr');
+        const asked = await ask(P(8), AG, 'pr');
         await proposals.withdraw(asked.id, 'pr', false);
       }
       expect(told.filter((t) => t.type === 'repost_personal_requested')).toEqual([]);
     });
 
     it('a request whose asker no longer holds the flag, or is muted, is voided at acceptance', async () => {
-      const lost = await personal.request(P(13), AG2, 'pr');
+      const lost = await ask(P(13), AG2, 'pr');
       await setFlag('pr', AG2, 0);
       try {
         const err = await refusedWith(proposals.accept(lost.id, 'au', false));
@@ -793,7 +842,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       });
       expect(await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(13)])).toEqual([]);
 
-      const mutedAsk = await personal.request(P(13), AG2, 'pr');
+      const mutedAsk = await ask(P(13), AG2, 'pr');
       await setMuted('pr', true);
       try {
         const err = await refusedWith(proposals.accept(mutedAsk.id, 'au', false));
@@ -805,7 +854,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('an acceptance takes the post before the proposal, as a hide does, so the two cannot deadlock', async () => {
-      const asked = await personal.request(P(14), AG, 'pr');
+      const asked = await ask(P(14), AG, 'pr');
       // A moderation hide in flight: it holds the post row.
       const hide = ds.createQueryRunner();
       await hide.connect();
@@ -839,7 +888,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('a request whose asker stopped speaking is hidden from the author, and voided when the association asks again', async () => {
-      const stale = await personal.request(P(17), AG2, 'pr');
+      const stale = await ask(P(17), AG2, 'pr');
       await q(
         `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
            VALUES ('au', 'repost_personal_requested', $1, $2)`,
@@ -852,7 +901,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
         expect(inbox.incoming.map((r) => r.id)).not.toContain(stale.id);
         expect((await personal.pendingCount('au')).pending).toBe(inbox.incoming.length);
         // Another officer of AG2 asks: the stale request held the pair's place, and is voided.
-        const fresh = await personal.request(P(17), AG2, 'pr2');
+        const fresh = await ask(P(17), AG2, 'pr2');
         expect(fresh).toMatchObject({ status: 'pending', proposedBy: 'pr2' });
       } finally {
         await setFlag('pr', AG2, POST_AS);
@@ -868,7 +917,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('an acceptance waits on an association being deleted before it takes the post', async () => {
-      const asked = await personal.request(P(19), AG3, 'pr');
+      const asked = await ask(P(19), AG3, 'pr');
       // The association delete in flight: it holds the association, and its cascade the request.
       const drop = ds.createQueryRunner();
       await drop.connect();
@@ -897,7 +946,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     }, 30_000);
 
     it('before the first announce, the followers are left to the sweep and the rest told here', async () => {
-      const proposal = await personal.request(P(4), AG, 'pr');
+      const proposal = await ask(P(4), AG, 'pr');
       told.length = 0;
       await proposals.accept(proposal.id, 'au', false);
       // gf follows au: they see the post already (WP-F5), and the sweep tells them. gb blocked au:
@@ -909,7 +958,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('a muted author cannot accept: it would widen what they published', async () => {
-      const proposal = await personal.request(P(10), AG, 'pr');
+      const proposal = await ask(P(10), AG, 'pr');
       const err = await refusedWith(proposals.accept(proposal.id, 'mu', false));
       expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.authorMuted);
       // The refusal rolled the decision back: still pending.
@@ -919,10 +968,10 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
 
   describe('moderation, deletion and erasure', () => {
     it('hiding the post removes its pending requests and its republications', async () => {
-      await personal.request(P(9), AG, 'pr');
+      await ask(P(9), AG, 'pr');
       const pending = await proposalOf(P(9), AG);
       await proposals.accept(pending.id, 'au', false);
-      await personal.request(P(9), AG2, 'pr');
+      await ask(P(9), AG2, 'pr');
       const dropped = await dropRepublicationsOf(ds.manager, P(9));
       expect(dropped).toEqual({ republications: 1, proposals: 1, memberReposts: 0 });
       expect(await sees(P(9), 'gr')).toBe(false);
@@ -935,8 +984,8 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
 
     it('an erasure and an acceptance racing on one post both complete, and the erased asker`s other request is voided', async () => {
       // er asks for two posts, and reacted to the first.
-      const raced = await personal.request(P(16), AG, 'er');
-      const other = await personal.request(P(17), AG, 'er');
+      const raced = await ask(P(16), AG, 'er');
+      const other = await ask(P(17), AG, 'er');
       await q(`UPDATE posts SET reactions = '{"er": "like"}' WHERE id = $1`, [P(16)]);
       // The bell row as `announce` writes it: its actor is the asker.
       await q(
@@ -1102,9 +1151,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
                   AND ${personal.senderSpeaksSql('p')}))`,
         [AG2, MAX_PENDING_REQUESTS_PER_AUTHOR]
       );
-      expect(codeOf(await refusedWith(personal.request(P(12), AG, 'pr')))).toBe(
-        PERSONAL_REPOST_CODES.authorCap
-      );
+      expect(codeOf(await refusedWith(ask(P(12), AG, 'pr')))).toBe(PERSONAL_REPOST_CODES.authorCap);
     });
 
     it(`an association holds at most ${MAX_PENDING_REQUESTS_PER_ASSOCIATION} pending requests`, async () => {
@@ -1116,11 +1163,11 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
                   AND ${personal.senderSpeaksSql('p')})) g`,
         [AG2, MAX_PENDING_REQUESTS_PER_ASSOCIATION]
       );
-      expect(codeOf(await refusedWith(personal.request(P(12), AG2, 'pr')))).toBe(
+      expect(codeOf(await refusedWith(ask(P(12), AG2, 'pr')))).toBe(
         PERSONAL_REPOST_CODES.associationCap
       );
       // Another association is not held by AG2's waiting requests.
-      await expect(personal.request(P(12), AG, 'pr')).resolves.toMatchObject({
+      await expect(ask(P(12), AG, 'pr')).resolves.toMatchObject({
         status: 'pending',
       });
     });
@@ -1134,7 +1181,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
         [AG2, MAX_PENDING_REQUESTS_PER_AUTHOR]
       );
       try {
-        await expect(personal.request(P(18), AG2, 'pr')).resolves.toMatchObject({
+        await expect(ask(P(18), AG2, 'pr')).resolves.toMatchObject({
           status: 'pending',
         });
       } finally {
@@ -1153,7 +1200,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
   describe('an institution and a list ask too, and the staff side reads only what the author accepted', () => {
     it('an institution asks; before the author accepts, its staff member reads nothing', async () => {
       expect(await sees(P(20), 'st')).toBe(false);
-      const proposal = await personal.request(P(20), INST, 'pr');
+      const proposal = await ask(P(20), INST, 'pr');
       expect(proposal).toMatchObject({
         kind: 'repost-personal',
         status: 'pending',
@@ -1369,7 +1416,7 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
     });
 
     it('a list asks too, and the author may refuse it', async () => {
-      const proposal = await personal.request(P(20), LIST, 'pr');
+      const proposal = await ask(P(20), LIST, 'pr');
       expect(proposal).toMatchObject({
         status: 'pending',
         fromAssociationId: LIST,
@@ -1381,6 +1428,103 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       await proposals.refuse(proposal.id, 'sa', false);
       expect(await proposalOf(P(20), LIST)).toMatchObject({ status: 'refused', decidedBy: 'sa' });
       expect(await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(20)])).toEqual([]);
+    });
+  });
+
+  /**
+   * THE AUTHOR REPUBLISHES THEIR OWN POST AS AN ASSOCIATION (D38b amended, 2026-11-29: "Je veux
+   * reposter en tant qu'asso"). The same route: no request row, `apply` at once, and every D38b
+   * check that is not about asking oneself still holds.
+   */
+  describe('the author republishes their own post as an association', () => {
+    it('applies at once: no request, the newly reached told, the author told nothing', async () => {
+      const answer = await personal.request(P(22), AO, 'au');
+      expect(answer).toEqual({
+        status: 'applied',
+        subjectId: P(22),
+        fromAssociationId: AO,
+        settledProposalId: null,
+      });
+      expect(await proposalOf(P(22), AO)).toBeUndefined();
+      expect(await sees(P(22), 'gr')).toBe(true);
+      const rows: { republishedBy: string }[] = await q(
+        `SELECT "republishedBy" FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
+        [P(22), AO]
+      );
+      expect(rows).toEqual([{ republishedBy: 'au' }]);
+      // AO reaches Gardanne: gr and outsider newly see it; gf already did (au's follower), gb
+      // blocked au. Nothing else is told: no request to the author, no answer to a proposer.
+      expect(told).toEqual([
+        expect.objectContaining({
+          type: 'association_repost',
+          postId: P(22),
+          recipientIds: ['gr', 'outsider'],
+        }),
+      ]);
+      expect(told.flatMap((t) => t.recipientIds)).not.toContain('au');
+    });
+
+    it('a post already carried by that association is a 409', async () => {
+      const err = await refusedWith(personal.request(P(22), AO, 'au'));
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.alreadyRepublished);
+    });
+
+    it('the author or the association withdraws it as before', async () => {
+      await republications.unrepublish(P(22), AO, 'au', false);
+      expect(await sees(P(22), 'gr')).toBe(false);
+      // No request made it, so none moves: the author may republish it again.
+      expect(await proposalOf(P(22), AO)).toBeUndefined();
+      const again = await personal.request(P(22), AO, 'au');
+      expect(again).toMatchObject({ status: 'applied' });
+      expect(
+        await q(`SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(22),
+          AO,
+        ])
+      ).toHaveLength(1);
+    });
+
+    it('an author who does not hold POST_AS_ASSO there is refused (403)', async () => {
+      expect(await refusedWith(personal.request(P(22), AG, 'au'))).toBeInstanceOf(
+        ForbiddenException
+      );
+    });
+
+    it('an anonymous post of their own is refused with its code', async () => {
+      const err = await refusedWith(personal.request(P(23), AO, 'au'));
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.anonymous);
+    });
+
+    it('a muted author cannot widen their audience (403)', async () => {
+      const err = await refusedWith(personal.request(P(25), AO, 'mu'));
+      expect(err).toBeInstanceOf(ForbiddenException);
+      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.authorMuted);
+      expect(await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(25)])).toEqual([]);
+    });
+
+    it('settles the request of that association still waiting on the author, and tells its asker', async () => {
+      const asked = await ask(P(24), AO, 'oo');
+      await q(
+        `INSERT INTO post_notifications ("recipientId", type, "postId", "associationId")
+           VALUES ('au', 'repost_personal_requested', $1, $2)`,
+        [P(24), AO]
+      );
+      told.length = 0;
+      const answer = await personal.request(P(24), AO, 'au');
+      expect(answer).toMatchObject({ status: 'applied', settledProposalId: asked.id });
+      expect(await proposalOf(P(24), AO)).toMatchObject({ status: 'accepted', decidedBy: 'au' });
+      expect(
+        await q(`SELECT 1 FROM post_notifications WHERE "postId" = $1 AND "associationId" = $2`, [
+          P(24),
+          AO,
+        ])
+      ).toEqual([]);
+      expect(told).toEqual([
+        expect.objectContaining({ type: 'association_repost', postId: P(24) }),
+        expect.objectContaining({ type: 'repost_personal_accepted', recipientIds: ['oo'] }),
+      ]);
     });
   });
 });

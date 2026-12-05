@@ -135,6 +135,35 @@ describe('FormDraftCopyStore', () => {
   });
 });
 
+describe('another document erased the copies', () => {
+  it('ends the captured store, and a sign-in here again gets a fresh one', async () => {
+    const account = user();
+    setCurrentUserId(account);
+    const captured = formDraftCopyStore(account);
+    await captured.put(copyOf('f1'));
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+
+    // Another tab's erase: a delete this document did not run (`eraseFormDraftCopies` is not called).
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase(formDraftCopiesDbName(account));
+      req.onblocked = () => reject(new Error('blocked by the cached store'));
+      req.onsuccess = () => resolve();
+    });
+
+    // The store captured before it never re-creates the database.
+    await expect(captured.put(copyOf('f1', { saveId: 'late' }))).rejects.toMatchObject({
+      name: 'IdbConnectionClosedError',
+      reason: 'deleted',
+    });
+    expect(await databaseNames()).not.toContain(formDraftCopiesDbName(account));
+
+    // The module forgot it: the account's next lookup is a fresh store, which opens.
+    const fresh = formDraftCopyStore(account);
+    expect(fresh).not.toBe(captured);
+    expect(await fresh.list()).toEqual([]);
+  });
+});
+
 describe('copyAgainst - what an opening editor does with a copy', () => {
   it('its own save wrote the revision: landed', () => {
     expect(copyAgainst(copyOf('f'), { revision: 3, saveId: 'f-save' }).verdict).toBe('landed');

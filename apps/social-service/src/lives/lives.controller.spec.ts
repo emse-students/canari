@@ -249,9 +249,9 @@ describe('LivesController', () => {
 
     it('lets a BDE moderator and a platform admin cut, the caller and the id in lower case', async () => {
       await controller.cut(LIVE.toUpperCase(), MODERATOR.toUpperCase(), undefined, body);
-      expect(cut).toHaveBeenLastCalledWith(MODERATOR, LIVE, body);
+      expect(cut).toHaveBeenLastCalledWith(MODERATOR, LIVE, body, false);
       await controller.cut(LIVE, 'd'.repeat(64), 'true', body);
-      expect(cut).toHaveBeenLastCalledWith('d'.repeat(64), LIVE, body);
+      expect(cut).toHaveBeenLastCalledWith('d'.repeat(64), LIVE, body, true);
       expect(isContentModerator).toHaveBeenLastCalledWith('d'.repeat(64), { isGlobalAdmin: true });
     });
 
@@ -263,7 +263,7 @@ describe('LivesController', () => {
       expect(cut).not.toHaveBeenCalled();
       // The platform admin is never scoped.
       await controller.cut(OTHER_LIVE, 'd'.repeat(64), 'true', body);
-      expect(cut).toHaveBeenLastCalledWith('d'.repeat(64), OTHER_LIVE, body);
+      expect(cut).toHaveBeenLastCalledWith('d'.repeat(64), OTHER_LIVE, body, true);
     });
   });
 

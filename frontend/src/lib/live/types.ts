@@ -13,7 +13,13 @@
  * longer written (the 60-minute cap is gone) but stays READABLE: rows ended before it was removed
  * still carry it until the retention purge deletes them.
  */
-export type LiveEndReason = 'broadcaster' | 'dropped' | 'erased' | 'cut' | 'max_duration';
+export type LiveEndReason =
+  | 'broadcaster'
+  | 'association'
+  | 'dropped'
+  | 'erased'
+  | 'cut'
+  | 'max_duration';
 
 /**
  * A live as `POST /api/lives` (201) and `GET /api/lives/:id` answer it: the KEY included (L2, Q4).
@@ -41,6 +47,12 @@ export interface LiveView {
    */
   viewerModerates?: boolean;
   /**
+   * On `GET /api/lives/:id` only: the reader speaks for this live - a holder of `POST_AS_ASSO` in the
+   * association it is in the name of (owner, 2026-11-15, decision 7) - so the viewer draws the end
+   * and the chat hide. Absent (an older server) reads as false.
+   */
+  viewerSpeaksFor?: boolean;
+  /**
    * On `GET /api/lives/:id` only: the chat is withheld from this reader - a named reader watching an
    * association's live through a read grant alone, "voit les commentaires" off (owner, 2026-11-04).
    * Absent (an older server) reads as false; every poll's chat block then says it again.
@@ -64,6 +76,8 @@ export interface LiveListItem {
    * staff hide button. Absent from an older server, read as false.
    */
   viewerModerates?: boolean;
+  /** The reader speaks for this live (decision 7), as on `GET /api/lives/:id`. Absent reads as false. */
+  viewerSpeaksFor?: boolean;
   /** The live's optional title (plain text), null or absent for none. */
   title?: string | null;
   /** How many watch; null when the count did not answer (no number shown). */
@@ -174,6 +188,8 @@ export interface LiveChatHidden {
   liveId: string;
   messageId: string;
   hidden: true;
+  /** How many reports this hide closed: staff's after-the-end hide closes them, nobody else's does. */
+  closedReports: number;
 }
 
 /** `PUT /api/lives/:id/segments/:index` - and its idempotent repeat with the same bytes. */

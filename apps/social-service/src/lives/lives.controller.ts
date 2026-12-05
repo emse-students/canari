@@ -105,7 +105,7 @@ export class LivesController {
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_WITHDRAWAL_FORBIDDEN');
     await this.assertModeratesBroadcaster(caller, globalAdmin, target);
-    return this.lives.withdraw(caller, target, body ?? {});
+    return this.lives.withdraw(caller, target, body ?? {}, globalAdmin === 'true');
   }
 
   /**
@@ -152,7 +152,7 @@ export class LivesController {
   ) {
     const caller = await this.assertStaff(userId, globalAdmin, 'LIVE_WITHDRAWAL_FORBIDDEN');
     await this.assertModeratesBroadcaster(caller, globalAdmin, target);
-    return this.lives.liftWithdrawal(caller, target);
+    return this.lives.liftWithdrawal(caller, target, globalAdmin === 'true');
   }
 
   /**
@@ -380,14 +380,18 @@ export class LivesController {
     await this.lives.leave(callerOf(userId), id);
   }
 
-  /** Ends the live, by its broadcaster: idempotent while the row exists, 404 once it is deleted. */
+  /**
+   * Ends the live, by whoever speaks for it (its broadcaster, or a holder of its association -
+   * decision 7, `LivesService.speaksFor`): idempotent while the row exists, 404 once it is deleted
+   * and to anyone who does not speak for it.
+   */
   @Post(':id/end')
   @HttpCode(200)
   end(@Param('id') id: string, @Headers('x-user-id') userId: string) {
     return this.lives.end(callerOf(userId), id);
   }
 
-  /** Removes a viewer from the live, by its broadcaster: `{ viewerId }`. Idempotent. */
+  /** Removes a viewer from the live, by whoever speaks for it (decision 7): `{ viewerId }`. Idempotent. */
   @Post(':id/removed-viewers')
   @HttpCode(200)
   removeViewer(
@@ -423,6 +427,6 @@ export class LivesController {
     if (!(await this.associations.mayModerateLive(caller, liveId, { isGlobalAdmin }))) {
       await this.associations.refuseModeration(caller, { kind: 'live', id: liveId });
     }
-    return this.lives.cut(caller, liveId, body ?? {});
+    return this.lives.cut(caller, liveId, body ?? {}, isGlobalAdmin);
   }
 }

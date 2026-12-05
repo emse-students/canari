@@ -57,9 +57,29 @@ describe('mailRelayUrl', () => {
     expect(withToken.url).toBe('ws://localhost:3000/api/mail/relay?token=a%20b');
     expect(withToken.redacted).toBe('ws://localhost:3000/api/mail/relay?token=***');
   });
+
+  it("declares a watcher's connection on the upgrade, and a screen's not at all", () => {
+    expect(mailRelayUrl('https://dev.example.test', undefined, 'watch').url).toBe(
+      'wss://dev.example.test/api/mail/relay?use=watch'
+    );
+    const watch = mailRelayUrl('https://dev.example.test', 't', 'watch');
+    expect(watch.url).toBe('wss://dev.example.test/api/mail/relay?token=t&use=watch');
+    expect(watch.redacted).toBe('wss://dev.example.test/api/mail/relay?token=***&use=watch');
+    expect(mailRelayUrl('https://dev.example.test', 't', 'screen').url).toBe(
+      'wss://dev.example.test/api/mail/relay?token=t'
+    );
+  });
 });
 
 describe('relayEnd', () => {
+  it("reads the watchers' share as a cap, named for the log", () => {
+    expect(relayEnd(RELAY_CLOSE.WATCH_SHARE, false)).toEqual({
+      kind: 'refused',
+      reason: 'cap',
+      cap: 'watch_share',
+    });
+  });
+
   it("reads the end from the relay's close code", () => {
     expect(relayEnd(RELAY_CLOSE.UPSTREAM_CLOSED, false)).toEqual({ kind: 'peer_closed' });
     expect(relayEnd(RELAY_CLOSE.IDLE, false)).toEqual({ kind: 'peer_closed' });

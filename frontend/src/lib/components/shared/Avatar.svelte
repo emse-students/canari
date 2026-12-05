@@ -1,6 +1,8 @@
 <script lang="ts">
   import { m } from '$lib/paraglide/messages';
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import CanariMarkAvatar from '$lib/components/shared/CanariMarkAvatar.svelte';
+  import { isSystemActorId } from '$lib/utils/systemActor';
   import { birthdaysToday } from '$lib/birthdays/birthdaysToday.svelte';
   import { confettiLayout } from '$lib/birthdays/confettiLayout';
   import { getInitials } from '$lib/utils/avatar';
@@ -37,7 +39,13 @@
    * initials placeholder below is the ANSWER for an absent user, not a fallback for a failed
    * request.
    */
-  const identified = $derived(userId.trim().length > 0);
+  /**
+   * THE SYSTEM ACTOR IS NOBODY TO ASK ABOUT EITHER, AND ITS FACE IS THE CANARI MARK, NEVER "CA"
+   * (owner, 2026-12-01): `system` is a sentinel, not a user, so it is neither requested nor given
+   * initials built from the word "Canari".
+   */
+  const system = $derived(isSystemActorId(userId));
+  const identified = $derived(!system && userId.trim().length > 0);
 
   let imageFailed = $state(false);
   let imageLoaded = $state(false);
@@ -165,7 +173,11 @@
 {#snippet face()}
   <!-- The ring and the confetti are POSITIONED, and a positioned element paints above a static one:
        the face must be positioned too (`relative`) or the ring disc would be drawn over it. -->
-  {#if imageFailed || display?.kind === 'none'}
+  {#if system}
+    <CanariMarkAvatar
+      class="{shapeClasses} relative h-full w-full shrink-0 overflow-hidden shadow-sm"
+    />
+  {:else if imageFailed || display?.kind === 'none'}
     <AvatarPlaceholder
       seed={userId}
       {initials}

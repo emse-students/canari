@@ -9,6 +9,7 @@
   import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';
   import { m } from '$lib/paraglide/messages';
   import { createReport, ModerationApiError } from '$lib/moderation/api';
+  import { channelService, type ReportedNicknameDto } from '$lib/services/ChannelService';
   import type { ReportReason } from '$lib/moderation/reasons';
   import { refusalCode } from '$lib/utils/apiRefusal';
   import {
@@ -116,6 +117,59 @@
     });
   });
 
+  // ── The reported nicknames of this community, for its moderators (decision 6) ─────────────────
+  let reported = $state<ReportedNicknameDto[]>([]);
+  let reportedFor = '';
+  async function loadReported(workspaceId: string) {
+    try {
+      reported = await channelService.listReportedNicknames(workspaceId);
+    } catch (err) {
+      console.warn(`[NICKNAME] reported nicknames unreadable: ${String(err)}`);
+      reported = [];
+    }
+  }
+  $effect(() => {
+    if (!open || place.kind !== 'community' || !place.canModerate) {
+      reportedFor = '';
+      reported = [];
+      return;
+    }
+    if (reportedFor === place.workspaceId) return;
+    reportedFor = place.workspaceId;
+    void loadReported(place.workspaceId);
+  });
+
+  /** Clears the reported version - the server reviews the reports on it - and reads the list again. */
+  async function clearReported(item: ReportedNicknameDto) {
+    if (place.kind !== 'community' || saving) return;
+    saving = true;
+    error = '';
+    notice = '';
+    try {
+      const outcome = await saveNickname(place, viewer, item.userId, '');
+      if (outcome !== 'saved') error = outcomeText(outcome);
+      await loadReported(place.workspaceId);
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function dismissReported(item: ReportedNicknameDto) {
+    if (place.kind !== 'community' || saving) return;
+    saving = true;
+    error = '';
+    notice = '';
+    try {
+      await channelService.dismissReportedNickname(place.workspaceId, item.reportId);
+      await loadReported(place.workspaceId);
+    } catch (err) {
+      console.warn(`[NICKNAME] report dismissal refused: ${String(err)}`);
+      error = m.chat_nicknames_reported_error();
+    } finally {
+      saving = false;
+    }
+  }
+
   function startEdit(userId: string, current: string | null) {
     editing = userId;
     draft = current ?? '';
@@ -132,6 +186,8 @@
         return m.chat_nicknames_error_not_allowed();
       case 'blocked':
         return m.chat_nicknames_error_blocked();
+      case 'muted':
+        return m.chat_nicknames_error_muted();
       case 'not_member':
         return m.chat_nicknames_error_not_member();
       case 'not_queued':
@@ -203,6 +259,65 @@
       <p class="text-accent-text text-xs font-medium">
         {m.chat_nicknames_list_unreadable()}
       </p>
+    {/if}
+
+    {#if reported.length > 0}
+      <section data-nickname-reported class="flex flex-col gap-2">
+        <h3 class="text-text-main text-sm font-bold">{m.chat_nicknames_reported_title()}</h3>
+        <ul
+          class="bg-cn-surface flex flex-col rounded-2xl border border-black/5 dark:border-white/10"
+        >
+          {#each reported as item, index (item.reportId)}
+            <li
+              data-nickname-reported-row={item.reportId}
+              class="flex items-center gap-3 px-4 py-3 {index !== reported.length - 1
+                ? 'border-b border-black/5 dark:border-white/5'
+                : ''}"
+            >
+              <div class="min-w-0 flex-1">
+                {#if item.nickname !== null}
+                  <div class="text-text-main truncate text-sm font-semibold">
+                    <EmojiText text={item.nickname} />
+                  </div>
+                {:else}
+                  <div class="text-text-muted truncate text-xs">
+                    {m.chat_nicknames_reported_gone()}
+                  </div>
+                {/if}
+                <div class="text-text-muted truncate text-xs">
+                  <UserName userId={item.userId} link={false} />
+                </div>
+              </div>
+              {#if item.nickname !== null}
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon
+                  data-nickname-reported-clear={item.reportId}
+                  onclick={() => void clearReported(item)}
+                  disabled={saving}
+                  aria-label={m.chat_nicknames_reported_clear()}
+                  title={m.chat_nicknames_reported_clear()}
+                >
+                  <RotateCcw size={16} />
+                </Button>
+              {/if}
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
+                data-nickname-reported-dismiss={item.reportId}
+                onclick={() => void dismissReported(item)}
+                disabled={saving}
+                aria-label={m.chat_nicknames_reported_dismiss()}
+                title={m.chat_nicknames_reported_dismiss()}
+              >
+                <X size={16} />
+              </Button>
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
 
     <ul

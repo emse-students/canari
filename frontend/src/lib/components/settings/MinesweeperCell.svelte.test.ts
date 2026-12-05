@@ -19,29 +19,25 @@ import { animationFactor } from '$lib/minesweeper/settings';
 const css = source.slice(source.indexOf('<style>'));
 
 describe('MinesweeperCell transition', () => {
-  it('takes the crossfade duration of its button from the animation factor', () => {
-    expect(css).toMatch(
-      /\bbutton\s*\{[^}]*transition-duration:\s*calc\(180ms \* var\(--ms-anim,\s*1\)\)/
-    );
+  it('takes NO transition: a dig, a flag and a chord paint their final state at once (owner, 2026-11-28)', () => {
+    expect(css).toMatch(/\bbutton\s*\{[^}]*transition:\s*none/);
+    expect(css).not.toContain('180ms');
   });
 
-  it("keeps the base layer's duration (180 ms) at the normal speed, so only the setting changes it", () => {
-    // 180ms * 1 = the 180 ms app.css gives every button: normal speed is unchanged.
-    expect(css).toContain('calc(180ms * var(--ms-anim, 1))');
-  });
-
-  it('carries no Tailwind transition utility that would answer for the duration instead', () => {
-    // A `transition-*` class on the cell would sit in the utilities layer and could fight the rule above.
+  it('carries no Tailwind transition utility, no hover or pressed state and no per-cell filter', () => {
     const markup = source.slice(0, source.indexOf('<style>'));
     expect(markup).not.toMatch(/\btransition(-[a-z]+)?\b/);
+    // The hint's glow is the one filter, and it belongs to the lit cell only (`.ms-hint`), never to every hidden one.
+    const hidden = css.slice(css.indexOf('.ms-hidden {'));
+    expect(hidden.slice(0, hidden.indexOf('}'))).not.toContain('filter');
+    expect(css).not.toContain('.ms-hidden:hover');
+    expect(css).not.toContain('.ms-hidden:active');
   });
 });
 
 /**
- * THE COMPUTED DURATION, NOT THE RULE (reading `1.7.3-alpha.6`: a 180 ms crossfade cannot be read
- * from a phone snapshot). The component's own `<style>` is injected the way the bundler ships it,
- * the cell is mounted under the element the modal sets `--ms-anim` on, and the browser engine's
- * computed value is asked - so "none" is instant and "fast" is half of 180 ms.
+ * THE COMPUTED DURATION, NOT THE RULE: the component's own `<style>` is injected the way the bundler ships it and the
+ * browser engine's computed value is asked - a cell is instant at EVERY animation speed.
  */
 describe('MinesweeperCell computed transition', () => {
   const cleanups: Array<() => void> = [];
@@ -51,19 +47,7 @@ describe('MinesweeperCell computed transition', () => {
     document.body.innerHTML = '';
   });
 
-  /**
-   * An engine may resolve the custom property and leave `calc()` standing (`calc(180ms * 0.5)`, as
-   * here) or return a plain length (`0.09s`); both are read, any other shape fails.
-   */
-  function milliseconds(computed: string): number {
-    const plain = /^([\d.]+)(m?)s$/.exec(computed);
-    if (plain) return Number(plain[1]) * (plain[2] ? 1 : 1000);
-    const m = /^calc\(([\d.]+)ms \* ([\d.]+)\)$/.exec(computed);
-    if (!m) throw new Error(`unexpected computed transition-duration: ${computed}`);
-    return Number(m[1]) * Number(m[2]);
-  }
-
-  function durationAt(speed: Parameters<typeof animationFactor>[0]): number {
+  function durationAt(speed: Parameters<typeof animationFactor>[0]): string {
     const style = document.createElement('style');
     style.textContent = css.replace(/<\/?style>/g, '');
     document.head.appendChild(style);
@@ -80,19 +64,61 @@ describe('MinesweeperCell computed transition', () => {
     });
     cleanups.push(() => void unmount(c));
     flushSync();
-    return milliseconds(getComputedStyle(stage.querySelector('button')!).transitionDuration);
+    return getComputedStyle(stage.querySelector('button')!).transitionDuration;
   }
 
-  it('is instant on "Aucune" (a dig is not a fade)', () => {
-    expect(animationFactor('off')).toBe(0);
-    expect(durationAt('off')).toBe(0);
+  /** The cell's computed style with its own CSS injected, on a stage that sets the cell size. */
+  function styleOf(state: 'hidden' | 'revealed'): CSSStyleDeclaration {
+    const style = document.createElement('style');
+    style.textContent = css.replace(/<\/?style>/g, '');
+    document.head.appendChild(style);
+    const stage = document.createElement('div');
+    stage.style.setProperty('--ms-cell', '40px');
+    document.body.appendChild(stage);
+    const c = mount(MinesweeperCell, {
+      target: stage,
+      props: { cell: { state, mine: false, adjacent: 1 } as never, index: 0, pending: false },
+    });
+    cleanups.push(() => void unmount(c));
+    flushSync();
+    return getComputedStyle(stage.querySelector('button')!);
+  }
+
+  it('derives its corner, its relief and its glyph from the cell size (one tile at every size, 2026-12-01)', () => {
+    const hidden = styleOf('hidden');
+    // Proportions of the stage's 40 px `--ms-cell`, resolved by the engine: 0.2 for the corner (the edge, 0.1, is pinned on the source below: the engine does not parse a calc in a border shorthand).
+    expect(hidden.borderTopLeftRadius || hidden.borderRadius).toBe('calc(40px * 0.2)');
+    expect(css).toMatch(/border-radius:\s*calc\(var\(--ms-cell\) \* 0\.2\)/);
+    expect(css).toMatch(/border-bottom:\s*calc\(var\(--ms-cell\) \* 0\.1\) solid/);
+    expect(css).toMatch(/--ms-glyph:\s*calc\(var\(--ms-cell\) \* var\(--ms-glyph-ratio, 0\.5\)\)/);
+    // The icons read the same glyph size, so a grid that raises the ratio raises its icons too.
+    expect(css).toMatch(/\.ms-icon[^}]*width:\s*var\(--ms-glyph\)/);
   });
 
-  it('is half as long on "fast", and the base 180 ms at the normal speed', () => {
-    expect(durationAt('fast')).toBeCloseTo(90);
-    document.head.innerHTML = '';
-    document.body.innerHTML = '';
-    expect(durationAt('normal')).toBe(180);
+  it('is instant at every speed (a dig is not a fade)', () => {
+    for (const speed of ['off', 'fast', 'normal'] as const) {
+      document.head.innerHTML = '';
+      document.body.innerHTML = '';
+      const d = durationAt(speed);
+      expect(['0s', '0ms', '0', ''], d).toContain(d);
+    }
+  });
+
+  it('keeps its box the size of the cell: the relief is a border INSIDE a border-box', () => {
+    const c = mount(MinesweeperCell, {
+      target: document.body,
+      props: {
+        cell: { state: 'hidden', mine: false, adjacent: 0 } as never,
+        index: 0,
+        pending: false,
+      },
+    });
+    cleanups.push(() => void unmount(c));
+    flushSync();
+    const cls = document.querySelector('button')!.className;
+    expect(cls).toContain('box-border');
+    expect(cls).toContain('h-[length:var(--ms-cell)]');
+    expect(cls).toContain('w-[length:var(--ms-cell)]');
   });
 });
 
@@ -150,7 +176,7 @@ describe('MinesweeperCell highlight', () => {
   it('draws a cell the picture only suggests dotted and faded, with no background', () => {
     const far = cellWith({ highlight: 'far', state: 'hidden' });
     expect(far.className).toContain('border-dashed');
-    expect(far.className).toContain('opacity-60');
+    expect(far.className).toContain('border-(--ms-dash)');
     expect(far.className).toContain('bg-transparent');
     expect(far.className).not.toContain('ms-hidden');
     expect(far.getAttribute('data-hint')).toBe('far');
@@ -158,7 +184,7 @@ describe('MinesweeperCell highlight', () => {
 
   it('rings the number a tutorial step reads in the text colour, so it is never taken for a yellow group', () => {
     const read = cellWith({ highlight: 'read' });
-    expect(read.className).toContain('ring-text-main');
+    expect(read.className).toContain('ring-(--ms-ring)');
     expect(read.className).not.toContain('ring-accent');
     expect(read.className).not.toContain('ms-hint');
     expect(read.getAttribute('data-hint')).toBe('read');

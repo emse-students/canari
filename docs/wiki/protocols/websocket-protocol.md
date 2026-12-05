@@ -37,7 +37,7 @@ message InboundMsg {
 
 ## Frame types
 
-### MlsFrame — application message or commit
+### MlsFrame - application message or commit
 
 ```protobuf
 message MlsFrame {
@@ -52,9 +52,9 @@ message Recipient {
 }
 ```
 
-Used for: text messages, media messages, reactions, edits, deletes, MLS commits (add/remove member). The `ciphertext` is the output of `WasmMlsClient.send_message()` — the `AppMessage` proto is serialized, encrypted by MLS, and the resulting ciphertext goes here.
+Used for: text messages, media messages, reactions, edits, deletes, MLS commits (add/remove member). The `ciphertext` is the output of `WasmMlsClient.send_message()` - the `AppMessage` proto is serialized, encrypted by MLS, and the resulting ciphertext goes here.
 
-### WelcomeFrame — group invite
+### WelcomeFrame - group invite
 
 ```protobuf
 message WelcomeFrame {
@@ -66,7 +66,7 @@ message WelcomeFrame {
 
 Used when inviting devices to a newly created or re-keyed group. The `ciphertext` is the MLS Welcome message (contains the group secrets encrypted to the new member's key package).
 
-### ReadAck — read receipt
+### ReadAck - read receipt
 
 ```protobuf
 message ReadAck {
@@ -130,6 +130,6 @@ The [`chat-gateway`](../services/chat-gateway.md) server processes `WsEnvelope` 
 
 ## See also
 
-- [`mls-protocol.md`](mls-protocol.md) — MLS encryption flow, how AppMessage becomes ciphertext
-- [`services/chat-gateway.md`](../services/chat-gateway.md) — Gateway WebSocket routing
-- [`services/chat-delivery.md`](../services/chat-delivery.md) — Message persistence and offline delivery
+- [`mls-protocol.md`](mls-protocol.md) - MLS encryption flow, how AppMessage becomes ciphertext
+- [`services/chat-gateway.md`](../services/chat-gateway.md) - Gateway WebSocket routing
+- [`services/chat-delivery.md`](../services/chat-delivery.md) - Message persistence and offline delivery

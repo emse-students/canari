@@ -355,4 +355,9 @@ export interface Conversation {
    * floor after a reload whatever page of the history is loaded.
    */
   serverLastMessageAt?: number;
+  /**
+   * Whether a real message was ever held, restored from `ConversationMeta.hasRealMessage`: the tier of
+   * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.
+   */
+  hasRealMessage?: boolean;
 }

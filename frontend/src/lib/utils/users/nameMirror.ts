@@ -1,4 +1,5 @@
 import { currentUserId } from '$lib/stores/user';
+import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 
@@ -161,8 +162,8 @@ export function pendingMirroredNames(): number {
   return pending.size;
 }
 
-if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void flushNameMirror();
-  });
-}
+// THE SCREEN FACT, NOT THE VISIBILITY API: an Android activity can be paused with its WebView still
+// `visible` (1.8.4-alpha.1 reading), and `onAppScreenChange` reports that edge too.
+onAppScreenChange((onScreen) => {
+  if (!onScreen) void flushNameMirror();
+});

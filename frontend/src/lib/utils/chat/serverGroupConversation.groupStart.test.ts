@@ -117,7 +117,7 @@ describe('the group start reaches a row that already exists', () => {
     // TWO REPAIRS OVER ONE ROW. The relabel replaces the row; a second repair spreading the copy it
     // held from the top of the pass would put the old name straight back, and the group would be
     // renamed and un-renamed on every connection for ever. Both must survive one pass.
-    const conversations = held({ name: 'Ancien nom', contactName: 'Ancien nom' });
+    const conversations = held({ name: GROUP_ID, contactName: GROUP_ID });
     await sweep(conversations, serverRow({ name: 'Nouveau nom' }));
 
     const row = conversations.get(GROUP_ID);
@@ -126,21 +126,25 @@ describe('the group start reaches a row that already exists', () => {
   });
 });
 
-describe('the unreadable-name warning of a label repair', () => {
+describe('the id placeholder a label repair replaces', () => {
+  const log = vi.fn();
   const deps = (conversations: Map<string, Conversation>) => ({
     mlsService: { getLocalGroups: () => [GROUP_ID] } as unknown as IMlsService,
     userId: 'me',
     conversations,
     owedExits: new Set<string>(),
-    log: () => {},
+    log,
   });
 
-  it('warns when the server holds a name and the row is a raw id', async () => {
+  // Sealed names, step 3: a group push's placeholder IS its id, so replacing it is the expected path
+  // - said in the sweep's log, never a warning.
+  it('says it in the log, never as a warning, when the server holds a name and the row is its id', async () => {
     const rowName = GROUP_ID;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const conversations = held({ name: rowName, contactName: rowName });
     await ensureConversationForServerGroup(serverRow({ name: 'Equipe' }), deps(conversations));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[GROUP_LABEL]'));
+    expect(warn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('[GROUP_LABEL]'));
     expect(conversations.get(GROUP_ID)!.name).toBe('Equipe');
     warn.mockRestore();
   });

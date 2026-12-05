@@ -8,7 +8,7 @@ and never committed ([why](../cicd.md#the-plan-page-is-generated-where-it-is-rea
 ```md
 ## P1 - what is wrong, or what is owed, in one line
 
-target: 1.8.0
+target: 1.9.0
 
 What is known, so that picking it up does not start with a rediscovery, and a LINK to the wiki page
 carrying the mechanism ([cicd](../cicd.md)).

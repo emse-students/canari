@@ -1,8 +1,13 @@
 import { isServerUnreachable } from '$lib/utils/fetchOrUnreachable';
 import {
+  fencePinResetAttempt,
+  namesSameSalt,
+  newPinResetAttempt,
   noServerPinBasis,
   oneSettlePerAccount,
+  PinResetFencedError,
   PinResetRefusedError,
+  pinResetAnswerOf,
   pinSaltFingerprint,
   runPinReset,
   serverPinSaltFingerprint,
@@ -23,11 +28,16 @@ function steps(overrides: Partial<PinResetSteps> = {}) {
   const order: string[] = [];
   const s: PinResetSteps = {
     serverSaltFingerprint: vi.fn(async () => BASIS),
+    fence: vi.fn(async () => {
+      order.push('fence');
+      return 'fenced' as const;
+    }),
     stage: vi.fn(async () => {
       order.push('stage');
     }),
     askServer: vi.fn(async () => {
       order.push('server');
+      return 'applied' as const;
     }),
     rollback: vi.fn(async () => {
       order.push('rollback');
@@ -51,11 +61,44 @@ const logged = (s: { log: unknown }) =>
   (s.log as ReturnType<typeof vi.fn>).mock.calls.flat().join('\n');
 
 describe('the "forgot PIN" reset', () => {
-  it('stages under the server salt, asks the server, enters first setup, then commits', async () => {
+  it('stages under an attempt minted from the server salt, asks the server with it, enters first setup, then commits', async () => {
     const { s, order } = steps();
     await runPinReset(s);
     expect(order).toEqual(['stage', 'server', 'first setup', 'commit']);
-    expect(s.stage).toHaveBeenCalledWith(BASIS);
+    const attempt = (s.stage as ReturnType<typeof vi.fn>).mock.calls[0][0] as string;
+    expect(attempt).toMatch(/^[0-9a-f]{64}$/);
+    expect(namesSameSalt(attempt, BASIS)).toBe(true);
+    expect(s.askServer).toHaveBeenCalledWith(attempt);
+  });
+
+  it('two resets asked against one salt are two attempts', () => {
+    const a = newPinResetAttempt(BASIS);
+    const b = newPinResetAttempt(BASIS);
+    expect(a).not.toBe(b);
+    expect(namesSameSalt(a, b)).toBe(true);
+    expect(namesSameSalt(a, 'b'.repeat(64))).toBe(false);
+  });
+
+  it('SUPERSEDED: another device reset the PIN first - the old PIN opens nothing, the reset goes on', async () => {
+    const { s, order } = steps();
+    s.askServer = vi.fn(async () => {
+      order.push('server');
+      return 'superseded' as const;
+    });
+    await runPinReset(s);
+    expect(order).toEqual(['stage', 'server', 'first setup', 'commit']);
+    expect(logged(s)).toContain('another device first');
+  });
+
+  it('FENCED on a live reset: nothing was reset - the state is put back, and it is accused', async () => {
+    const { s, order } = steps();
+    s.askServer = vi.fn(async () => {
+      order.push('server');
+      return 'fenced' as const;
+    });
+    await expect(runPinReset(s)).rejects.toBeInstanceOf(PinResetFencedError);
+    expect(order).toEqual(['stage', 'server', 'rollback']);
+    expect(logged(s)).toContain('ERROR');
   });
 
   it('a salt the server will not say moves nothing and asks the server nothing', async () => {
@@ -95,13 +138,45 @@ describe('the "forgot PIN" reset', () => {
     expect(s.commit).not.toHaveBeenCalled();
   });
 
-  it('NO ANSWER (a 5xx) with the salt unchanged rolls back: the server did not reset', async () => {
+  it('NO ANSWER (a 5xx) with the salt unchanged: the attempt is FENCED first, then rolled back', async () => {
     const failure = new Error('Server-side PIN reset answered 500.');
     const { s, order } = steps();
     s.askServer = vi.fn(async () => Promise.reject(failure));
     await expect(runPinReset(s)).rejects.toBe(failure);
-    expect(order).toEqual(['stage', 'rollback']);
+    expect(order).toEqual(['stage', 'fence', 'rollback']);
+    expect(s.fence).toHaveBeenCalledWith((s.stage as ReturnType<typeof vi.fn>).mock.calls[0][0]);
     expect(s.serverSaltFingerprint).toHaveBeenCalledTimes(2);
+  });
+
+  it('NO ANSWER, salt unchanged, but the fence finds the attempt APPLIED (it landed meanwhile): committed', async () => {
+    const { s, order } = steps();
+    s.fence = vi.fn(async () => {
+      order.push('fence');
+      return 'applied' as const;
+    });
+    s.askServer = vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')));
+    await runPinReset(s);
+    expect(order).toEqual(['stage', 'fence', 'first setup', 'commit']);
+    expect(s.rollback).not.toHaveBeenCalled();
+  });
+
+  it('NO ANSWER and the fence unanswered: the reset is handed over, never decided on the salt alone', async () => {
+    const failure = new TypeError('Failed to fetch');
+    const { s, order } = steps();
+    s.fence = vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')));
+    s.askServer = vi.fn(async () => Promise.reject(failure));
+    await expect(runPinReset(s)).rejects.toBe(failure);
+    expect(order).toEqual(['stage', 'hand over']);
+  });
+
+  it('NO ANSWER from an OLDER server (no fence): the salt alone decides, and the gap is said', async () => {
+    const failure = new Error('Server-side PIN reset answered 502.');
+    const { s, order } = steps();
+    s.fence = vi.fn(async () => 'unfenced' as const);
+    s.askServer = vi.fn(async () => Promise.reject(failure));
+    await expect(runPinReset(s)).rejects.toBe(failure);
+    expect(order).toEqual(['stage', 'rollback']);
+    expect(logged(s)).toContain('ERROR: the server does not fence');
   });
 
   it.each([
@@ -117,8 +192,9 @@ describe('the "forgot PIN" reset', () => {
         .mockResolvedValueOnce(now);
       s.askServer = vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')));
       await runPinReset(s);
-      expect(order).toEqual(['stage', 'first setup', 'commit']);
+      expect(order).toEqual(['stage', 'fence', 'first setup', 'commit']);
       expect(s.rollback).not.toHaveBeenCalled();
+      expect(logged(s)).toContain('another reset');
     }
   );
 
@@ -131,7 +207,7 @@ describe('the "forgot PIN" reset', () => {
       .mockRejectedValueOnce(new TypeError('Failed to fetch'));
     s.askServer = vi.fn(async () => Promise.reject(failure));
     await expect(runPinReset(s)).rejects.toBe(failure);
-    expect(order).toEqual(['stage', 'hand over']);
+    expect(order).toEqual(['stage', 'fence', 'hand over']);
     expect(s.rollback).not.toHaveBeenCalled();
     expect(s.commit).not.toHaveBeenCalled();
   });
@@ -168,6 +244,7 @@ describe('an unsettled "forgot PIN" reset', () => {
     const s: UnsettledPinResetSteps = {
       adopt: vi.fn(async () => BASIS),
       serverSaltFingerprint: vi.fn(async () => BASIS),
+      fence: vi.fn(async () => 'fenced' as const),
       commit: vi.fn(async () => {
         order.push('commit');
       }),
@@ -187,10 +264,42 @@ describe('an unsettled "forgot PIN" reset', () => {
     expect(order).toEqual([]);
   });
 
-  it('is rolled back when the server still holds the salt it was staged under', async () => {
+  it('is rolled back when the attempt is fenced and the server still holds the salt it was staged under', async () => {
     const { s, order } = settleSteps();
     expect(await settleUnsettledPinReset(s)).toBe('rolled_back');
     expect(order).toEqual(['rollback']);
+    expect(s.fence).toHaveBeenCalledWith(BASIS);
+  });
+
+  it('an attempt minted by this build is rolled back on its salt too (the nonce half is not the salt)', async () => {
+    const attempt = newPinResetAttempt(BASIS);
+    const { s, order } = settleSteps({ adopt: vi.fn(async () => attempt) });
+    expect(await settleUnsettledPinReset(s)).toBe('rolled_back');
+    expect(order).toEqual(['rollback']);
+  });
+
+  it('is committed when the fence says this attempt APPLIED', async () => {
+    const { s, order } = settleSteps({
+      fence: vi.fn(async () => 'applied' as const),
+      serverSaltFingerprint: vi.fn(async () => null),
+    });
+    expect(await settleUnsettledPinReset(s)).toBe('committed');
+    expect(order).toEqual(['commit']);
+  });
+
+  it('a no-PIN basis (a device restart) is committed and never fenced', async () => {
+    const { s, order } = settleSteps({ adopt: vi.fn(async () => noServerPinBasis()) });
+    expect(await settleUnsettledPinReset(s)).toBe('committed_pin_chosen');
+    expect(order).toEqual(['commit']);
+    expect(s.fence).not.toHaveBeenCalled();
+  });
+
+  it('is unanswered, nothing moved, when the fence does not answer', async () => {
+    const { s, order } = settleSteps({
+      fence: vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    });
+    expect(await settleUnsettledPinReset(s)).toBe('unanswered');
+    expect(order).toEqual([]);
   });
 
   it('is committed when the server holds no PIN any more', async () => {
@@ -309,5 +418,42 @@ describe('one settle per account', () => {
     const again = vi.fn(async () => 'none');
     await once('a', again);
     expect(again).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the attempt fence and the reset answer, on the wire', () => {
+  const server = (fetchFn: (url: string, init: RequestInit) => Promise<Response>) => ({
+    baseUrl: 'https://x',
+    token: 't',
+    fetchFn,
+  });
+
+  it('POSTs the attempt to pin-reset-fence and returns its fate', async () => {
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ state: 'applied' })));
+    expect(await fencePinResetAttempt('u1', BASIS, server(fetchFn))).toBe('applied');
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://x/api/mls/security/pin-reset-fence');
+    expect(JSON.parse(String(init.body))).toEqual({ userId: 'u1', attempt: BASIS });
+  });
+
+  it('a 404 is an older server with no fence; any other failure is no answer', async () => {
+    const missing = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ statusCode: 404, message: 'Cannot POST' }), { status: 404 })
+    );
+    expect(await fencePinResetAttempt('u1', BASIS, server(missing))).toBe('unfenced');
+    // A proxy's 404 page is not the service saying it has no fence.
+    const edge = vi.fn(async () => new Response('<html>404</html>', { status: 404 }));
+    await expect(fencePinResetAttempt('u1', BASIS, server(edge))).rejects.toThrow('404');
+    const down = vi.fn(async () => new Response('', { status: 503 }));
+    await expect(fencePinResetAttempt('u1', BASIS, server(down))).rejects.toThrow('503');
+  });
+
+  it('reads the reset outcome; none from an older server is applied; a 4xx refuses; a 5xx is no answer', async () => {
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    expect(await pinResetAnswerOf(json({ ok: true, outcome: 'superseded' }))).toBe('superseded');
+    expect(await pinResetAnswerOf(json({ ok: true, devicesPurged: 1 }))).toBe('applied');
+    await expect(pinResetAnswerOf(json({}, 403))).rejects.toBeInstanceOf(PinResetRefusedError);
+    await expect(pinResetAnswerOf(json({}, 500))).rejects.not.toBeInstanceOf(PinResetRefusedError);
   });
 });

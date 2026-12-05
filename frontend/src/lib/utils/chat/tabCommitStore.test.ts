@@ -11,6 +11,7 @@ import {
   IdbTabCommitStore,
   openTabCommitStoreCountForTests,
   readmitTabCommitAccount,
+  isTabCommitAccountWiped,
   TabCommitAccountWipedError,
   tabCommitDbName,
 } from './tabCommitStore';
@@ -72,6 +73,26 @@ describe('IdbTabCommitStore', () => {
     expect(openTabCommitStoreCountForTests()).toBe(before);
 
     // Signed in here again (a revoked device's account still exists): the store opens, empty.
+    readmitTabCommitAccount(id);
+    expect(await store.list()).toEqual([]);
+  });
+
+  it("another tab's wipe ends this tab's store, and staying signed in never re-creates the database", async () => {
+    const id = user();
+    const store = new IdbTabCommitStore<Row>(id);
+    await store.put({ id: 'r', state: 'pending' });
+
+    // Another document deletes it; this one ran no wipe and still names the account.
+    await deleteDatabase(tabCommitDbName(id));
+
+    expect(isTabCommitAccountWiped(id)).toBe(true);
+    await expect(store.list()).rejects.toBeInstanceOf(TabCommitAccountWipedError);
+    await expect(
+      new IdbTabCommitStore<Row>(id).put({ id: 'r', state: 'x' })
+    ).rejects.toBeInstanceOf(TabCommitAccountWipedError);
+    expect(await databaseNames()).not.toContain(tabCommitDbName(id));
+
+    // A sign-in here readmits it: the ended connection opens a fresh, empty database.
     readmitTabCommitAccount(id);
     expect(await store.list()).toEqual([]);
   });

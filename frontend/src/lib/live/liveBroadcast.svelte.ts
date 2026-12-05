@@ -37,6 +37,7 @@ import {
   fetchLiveRules,
   fetchLiveStanding,
   isLiveCut,
+  isLiveEndedByAssociation,
   isLiveRefusal,
   LiveRefusalError,
   LiveSegmentUploader,
@@ -104,6 +105,11 @@ export type LiveEndCause =
   | 'server'
   /** A moderator cut it (a `410` whose `endReason` is `cut`): its own sentence, never "the hour". */
   | 'cut'
+  /**
+   * Another holder of the association the live speaks for ended it (a `410` whose `endReason` is
+   * `association`, decision 7): the association is named, never the person.
+   */
+  | 'association'
   /** The server ended it while the camera was away: past the reconnect window, most often. */
   | 'server-while-away'
   /** A refusal the uploader cannot get past, or a recorder that would not start. */
@@ -338,7 +344,7 @@ export class LiveBroadcast {
   #lastStoredAt: number | null = null;
   /** The uploader heard the server's end (`410`) while the End was draining: the server ended it first. */
   /** The cause the server's own `410` gave while the End was draining, or null (the member's end). */
-  #serverEndedWhileEnding: 'server' | 'cut' | null = null;
+  #serverEndedWhileEnding: LiveEndCause | null = null;
   #firstRecordAt: number | null = null;
   #disposed = false;
 
@@ -830,11 +836,9 @@ export class LiveBroadcast {
     } catch (e) {
       if (attempt !== this.#reacquireGeneration || this.phase !== 'away') return;
       if (isLiveRefusal(e, 'ended') || isLiveRefusal(e, 'not-found')) {
-        const cut = isLiveCut(e);
-        console.warn(
-          `[LIVE-BROADCAST] ${liveId} ${cut ? 'was cut by moderation' : 'ended'} while the camera was away`
-        );
-        this.#finish(cut ? 'cut' : 'server-while-away', false);
+        const cause = serverEndCause(e, 'server-while-away');
+        console.warn(`[LIVE-BROADCAST] ${liveId} ended while the camera was away (${cause})`);
+        this.#finish(cause, false);
         return;
       }
       // No verdict (offline, a 5xx): the camera comes back, and the uploader's next answer decides.
@@ -1161,22 +1165,18 @@ export class LiveBroadcast {
     if (this.phase === 'ending') {
       // The End is draining and settles the screen, but must not call the server's end the member's.
       if (ended) {
-        const cut = isLiveCut(error);
+        const cause = serverEndCause(error, 'server');
         console.warn(
-          `[LIVE-BROADCAST] the server ${cut ? 'cut' : 'ended'} the live while the End was draining`
+          `[LIVE-BROADCAST] the server ended the live while the End was draining (${cause})`
         );
-        this.#serverEndedWhileEnding = cut ? 'cut' : 'server';
+        this.#serverEndedWhileEnding = cause;
       }
       return;
     }
     if (this.phase === 'ended') return;
-    const cause: LiveEndCause = isLiveCut(error)
-      ? 'cut'
-      : ended
-        ? this.phase === 'away'
-          ? 'server-while-away'
-          : 'server'
-        : 'failed';
+    const cause: LiveEndCause = ended
+      ? serverEndCause(error, this.phase === 'away' ? 'server-while-away' : 'server')
+      : 'failed';
     console.warn(`[LIVE-BROADCAST] the uploader stopped (${cause})`);
     this.#finish(cause, !ended);
   }
@@ -1276,4 +1276,15 @@ export class LiveBroadcast {
     };
     attempt();
   }
+}
+
+/**
+ * THE END SCREEN OF A SERVER VERDICT, one rule for every path that hears one (the uploader, the
+ * camera's return, the chat): a moderation cut, an end by the association's other holders
+ * (decision 7), or `otherwise` - the hour, a silence.
+ */
+function serverEndCause(error: unknown, otherwise: LiveEndCause): LiveEndCause {
+  if (isLiveCut(error)) return 'cut';
+  if (isLiveEndedByAssociation(error)) return 'association';
+  return otherwise;
 }

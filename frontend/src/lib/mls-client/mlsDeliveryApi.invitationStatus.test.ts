@@ -29,7 +29,7 @@ describe('updateInvitationStatus', () => {
 
     await expect(
       api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ kind: 'refused', status: 403, code: 'NOT_A_MEMBER', reason: 'no_seat' });
 
     expect(warn).toHaveBeenCalledTimes(1);
     const line = String(warn.mock.calls[0][0]);
@@ -43,7 +43,9 @@ describe('updateInvitationStatus', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const api = makeApi(async () => new Response('{"status":"active"}', { status: 201 }));
 
-    await api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active');
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
+    ).resolves.toEqual({ kind: 'reported' });
 
     expect(warn).not.toHaveBeenCalled();
   });
@@ -52,10 +54,53 @@ describe('updateInvitationStatus', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const api = makeApi(async () => new Response('<html>bad gateway</html>', { status: 502 }));
 
-    await api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'pending');
+    // A 5xx says nothing of the seat: returned as UNANSWERED, never as a refusal.
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'pending')
+    ).resolves.toEqual({ kind: 'unanswered', status: 502 });
 
     const line = String(warn.mock.calls[0][0]);
     expect(line).toContain('502');
     expect(line).toContain('code=none');
+  });
+
+  it('returns UNANSWERED on a transport failure, and does not throw', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = makeApi(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
+    ).resolves.toEqual({ kind: 'unanswered', status: null });
+  });
+
+  it('reads a 4xx WITHOUT the server code (a proxy, a firewall) as UNANSWERED, never as a refusal', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const api = makeApi(async () => new Response('<html>forbidden</html>', { status: 403 }));
+
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'active')
+    ).resolves.toEqual({ kind: 'unanswered', status: 403 });
+  });
+
+  it('carries the seat stamp of a demotion, and reads SEAT_CHANGED as the refusal it is - at LOG, an expected race answer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let sent: Record<string, unknown> = {};
+    const api = makeApi(async (_url, init) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ code: 'SEAT_CHANGED', message: 'changed' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await expect(
+      api.updateInvitationStatus('dev-1', 'user-1', 'group-123456', 'pending', { seatStamp: '42' })
+    ).resolves.toMatchObject({ kind: 'refused', status: 409, code: 'SEAT_CHANGED' });
+    expect(sent.seatStamp).toBe('42');
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('REFUSED'));
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('code=SEAT_CHANGED'));
   });
 });

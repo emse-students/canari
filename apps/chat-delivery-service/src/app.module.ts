@@ -21,6 +21,8 @@ import { TurnUsageMeter } from './services/turn-usage-meter.service';
 import { CallsController } from './controllers/calls.controller';
 import { CloudflareSfuController } from './controllers/cloudflare-sfu.controller';
 import { PushController } from './controllers/push.controller';
+import { MailCheckPushService } from './services/mail-check-push.service';
+import { MailCheckRound } from './entities/mail-check-round.entity';
 import { InternalController } from './controllers/internal.controller';
 import { AdminStorageController } from './controllers/admin-storage.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
@@ -31,6 +33,7 @@ import { GroupMember } from './entities/group-member.entity';
 import { UserDismissedGroup } from './entities/user-dismissed-group.entity';
 import { Group } from './entities/group.entity';
 import { PinVerifier } from './entities/pin-verifier.entity';
+import { PinResetAttempt } from './entities/pin-reset-attempt.entity';
 import { DeviceGroupMembership } from './entities/device-group-membership.entity';
 import { GroupInvite } from './entities/group-invite.entity';
 import { DeviceSignatureKey } from './entities/device-signature-key.entity';
@@ -106,6 +109,7 @@ class RedisShutdown implements OnModuleDestroy {
         UserDismissedGroup,
         Group,
         PinVerifier,
+        PinResetAttempt,
         DeviceGroupMembership,
         PushToken,
         RevokedDevice,
@@ -124,6 +128,7 @@ class RedisShutdown implements OnModuleDestroy {
         UninvitedEntry,
         GroupLastMessage,
         ReportAccusation,
+        MailCheckRound,
       ],
       synchronize: typeormSynchronize(),
       // The session zone is pinned: see `PG_SESSION_OPTIONS`.
@@ -179,6 +184,7 @@ class RedisShutdown implements OnModuleDestroy {
     CloudflareSfuService,
     ApnsVoipService,
     TurnUsageMeter,
+    MailCheckPushService,
   ],
 })
 export class AppModule {}

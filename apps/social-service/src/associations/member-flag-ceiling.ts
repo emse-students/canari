@@ -1,5 +1,4 @@
-import { BadRequestException, ForbiddenException, type Logger } from '@nestjs/common';
-import { ADMIN_ASSOCIATION_ERROR } from './admin-catalogue';
+import { ForbiddenException, type Logger } from '@nestjs/common';
 import {
   ALL_PERMISSION_FLAGS,
   AssociationPermissionFlag,
@@ -35,7 +34,35 @@ import {
  * a target above the remover's ceiling takes a super-admin or the platform admin; LEAVING (removing
  * oneself, the "Quitter" button, `DELETE :id/members/me`) is judged by neither, and only the
  * last-member-manager guard can refuse it.
+ *
+ * ONE RULE FOR EVERY KIND (owner, 2026-12-02: "les institutions devraient pouvoir se gerer elle-meme
+ * au niveau de leurs membres, commes les associations"): an institution's members are managed by its
+ * own `MANAGE_MEMBERS` holders under this same ceiling and the same last-manager guard. The kind
+ * changes only the TIERS above the member: no BDE is ever an institution's super-admin
+ * (`holdsBdeFlagOverSql` never holds over one), so its ceiling is the platform admin's or the
+ * granter's own row - an institution's member can pass on only what it holds, and never seat itself
+ * with a right (a moderation flag included) the platform admin did not first give it.
+ *
+ * ONE NARROWING ON AN INSTITUTION (the lead's decision, 2026-12-02, reversible): the three BDE-only
+ * flags (`INSTITUTION_PLATFORM_ADMIN_FLAGS`) are granted, revoked and removed with their holder by the
+ * platform administrator ALONE, even by a manager who holds them, and even on the holder's own row:
+ * a holder parts with one only by leaving the institution (or by erasing its account), never by a
+ * PATCH, which keeps ONE rule with no self-write exception. On an institution that governs a space
+ * they reach beyond the institution itself (the agenda of that space's associations), so they never
+ * spread by its own hand (`assertInstitutionReachFlagsByPlatformAdmin`).
  */
+
+/**
+ * The flags an institution's own managers never write: `VALIDATE_EVENTS`, `MANAGE_ASSO`, `MODERATE`.
+ * Granted, revoked, and removed with their holder, by the platform administrator only.
+ */
+export const INSTITUTION_PLATFORM_ADMIN_FLAGS =
+  AssociationPermissionFlag.VALIDATE_EVENTS |
+  AssociationPermissionFlag.MANAGE_ASSO |
+  AssociationPermissionFlag.MODERATE;
+
+/** The typed code of a non-admin write that changes one of `INSTITUTION_PLATFORM_ADMIN_FLAGS`. */
+export const INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY = 'INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY';
 
 /** The typed code of a write that changes a flag outside the granter's ceiling. */
 export const MEMBER_FLAGS_BEYOND_GRANTER = 'MEMBER_FLAGS_BEYOND_GRANTER';
@@ -106,6 +133,55 @@ export function assertWithinGrantCeiling(
 }
 
 /**
+ * Refuses (403, typed `INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY`) a write on an INSTITUTION's member, by
+ * anyone but the platform administrator, that changes one of `INSTITUTION_PLATFORM_ADMIN_FLAGS` -
+ * granted, revoked, or taken away by removing its holder (`after` = 0). Judged before the ceiling,
+ * so a manager holding the flag itself still meets this code, never the ceiling's. Logged at WARN:
+ * the current editor never offers such a box, an older installed client still can.
+ */
+export function assertInstitutionReachFlagsByPlatformAdmin(
+  logger: Logger,
+  kind: string | null,
+  isGlobalAdmin: boolean,
+  before: number,
+  after: number,
+  ctx: { associationId: string; what: string }
+): void {
+  if (kind !== 'institution' || isGlobalAdmin) return;
+  const touched = (before ^ after) & INSTITUTION_PLATFORM_ADMIN_FLAGS;
+  if (touched === 0) return;
+  logger.warn(
+    `[MEMBER-CEILING] ${ctx.what} refused: institution ${ctx.associationId} flags=${flagNames(touched).join('|')} are the platform admin's`
+  );
+  throw new ForbiddenException({
+    code: INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
+    message: "Only the platform administrator changes this right on an institution's member",
+  });
+}
+
+/**
+ * THE TRACE of a non-admin's write on an INSTITUTION's member (lead, 2026-12-02): at INFO, after
+ * the write landed, naming the association, the kind of write and the flags it added and removed,
+ * never a user. The institution's roster is its own managers' since 2026-12-02; this line is what
+ * lets a reader of the logs see it being used, until the moderation journal covers member writes.
+ */
+export function logInstitutionMemberWrite(
+  logger: Logger,
+  kind: string | null,
+  isGlobalAdmin: boolean,
+  before: number,
+  after: number,
+  ctx: { associationId: string; what: string }
+): void {
+  if (kind !== 'institution' || isGlobalAdmin) return;
+  const added = after & ~before;
+  const removed = before & ~after;
+  logger.log(
+    `[MEMBER-CEILING] ${ctx.what} on institution ${ctx.associationId}: added=${flagNames(added).join('|') || '-'} removed=${flagNames(removed).join('|') || '-'}`
+  );
+}
+
+/**
  * The rights whose grant BY A BDE SUPER-ADMIN is audited: the two the BDE role does not inherit
  * (`SUPER_ADMIN_EXCLUDED_FLAGS`), plus `MANAGE_PRODUCTS`. That one IS inherited, but holding it on an
  * explicit row is what makes its holder one of the association's OWN managers - the standing that
@@ -135,46 +211,4 @@ export function logSuperAdminExcludedGrant(
   logger.log(
     `[MEMBER-CEILING] ${ctx.what}: a BDE super-admin granted ${flagNames(granted).join('|')} on association ${ctx.associationId}`
   );
-}
-
-/**
- * THE ONE INSTITUTION RULE OF A MEMBER WRITE (D20, owner 2026-11-02): AN INSTITUTION'S MEMBERS ARE
- * THE PLATFORM ADMINISTRATOR'S ALONE - being personnel proves nothing, and its members speak as the
- * School. Two consequences, one code (`ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY`, the
- * code the admin create form already reads):
- * - anyone but the platform administrator writing an institution's member is a 403;
- * - a write that ADDS `MANAGE_MEMBERS` to an institution's member is a 400, the platform admin's
- *   included: the right would name a member manager the first branch refuses anyway. Refused, never
- *   silently narrowed - a mask the server rewrote is a member who believes they hold a right they
- *   do not. Revoking it (an older row) stays allowed.
- * Called from every member write (`insertMembership`, `updateMemberRole`, `removeMember`), so the
- * admin create's first admin and the roster editor obey the same rule.
- */
-export function assertInstitutionMemberWrite(
-  logger: Logger,
-  kind: string | null,
-  granter: MemberGranter,
-  before: number,
-  after: number,
-  ctx: { associationId: string; what: string }
-): void {
-  if (kind !== 'institution') return;
-  if (!granter.isGlobalAdmin) {
-    logger.warn(
-      `[MEMBER-CEILING] ${ctx.what} refused: institution ${ctx.associationId} members are the platform admin's`
-    );
-    throw new ForbiddenException({
-      code: ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY,
-      message: "Only the platform administrator manages an institution's members.",
-    });
-  }
-  const added = after & ~before & AssociationPermissionFlag.MANAGE_MEMBERS;
-  if (added === 0) return;
-  logger.warn(
-    `[MEMBER-CEILING] ${ctx.what} refused: institution ${ctx.associationId} member asked MANAGE_MEMBERS`
-  );
-  throw new BadRequestException({
-    code: ADMIN_ASSOCIATION_ERROR.INSTITUTION_MEMBERS_PLATFORM_ONLY,
-    message: "Only the platform administrator manages an institution's members.",
-  });
 }

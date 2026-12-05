@@ -12,14 +12,18 @@
  * answers with the row it holds (migration 090); a pin and a vote because they SET a state - so a
  * write that did land before its answer was lost costs nothing when it goes again.
  *
- * Memory only, on purpose: a pin or a vote replayed the next day would overwrite whatever the
- * community decided since, and a send's durable half is the unsent ledger (`salonUnsent.ts`).
+ * Memory only, on purpose, for a pin or a vote: replayed the next day they would overwrite whatever
+ * the community decided since, and a send's durable half is the unsent ledger (`salonUnsent.ts`).
+ * An EDIT and a REACTION are different: each is idempotent on its client row id, so they may outlive
+ * the page, and are owed to the durable base (`owedWrites.ts`) through the `durable` argument of
+ * {@link deliverSalonWrite}.
  */
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import { SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
+import { forgetOwedWrite, oweWrite, type OweSpec } from './owedWrites';
 
 /** One owed write: delivers it and classifies its own outcome (it may owe itself again). */
 export type OwedSalonWrite = () => Promise<void>;
@@ -81,6 +85,11 @@ export type SalonWriteOutcome =
  * by that very failure, `trackedFetch` reporting it before it rethrows). A write owed and delivered
  * later settles through the same `settle`, so its caller writes its outcome handling once.
  *
+ * `durable` makes the owed write survive a kill: it is owed to the durable base
+ * ({@link oweWrite}) instead of the memory map, under its own client id, and the base's handler of its
+ * kind delivers it - in this page life or the next - telling `settle` how it ended when the page is
+ * still there. Without it the write is memory only: a pin or a vote must not outlive its page.
+ *
  * Every other failure is `failed` and the caller decides, with {@link nothingLeftTheDevice}, whether
  * its optimistic local state must be taken back - never for a transport failure, whose outcome is
  * unknown.
@@ -88,11 +97,20 @@ export type SalonWriteOutcome =
 export async function deliverSalonWrite(
   key: string,
   attempt: () => Promise<void>,
-  settle: (outcome: SalonWriteOutcome) => void
+  settle: (outcome: SalonWriteOutcome) => void,
+  durable?: { userId: string; spec: OweSpec }
 ): Promise<void> {
   const owe = (why: string) => {
     console.log(`[SALON-OWED] ${key} owed to the reconnect: ${why}`);
-    oweSalonWrite(key, () => deliverSalonWrite(key, attempt, settle));
+    if (durable) {
+      oweWrite(durable.userId, durable.spec, (outcome) =>
+        settle(
+          outcome.kind === 'sent' ? { kind: 'sent' } : { kind: 'failed', error: outcome.error }
+        )
+      );
+    } else {
+      oweSalonWrite(key, () => deliverSalonWrite(key, attempt, settle));
+    }
     settle({ kind: 'owed' });
   };
   if (connectivity.isOffline) {
@@ -109,6 +127,8 @@ export async function deliverSalonWrite(
     settle({ kind: 'failed', error });
     return;
   }
+  // A later gesture that went straight through supersedes an older one still owed under the key.
+  if (durable) forgetOwedWrite(durable.userId, durable.spec.kind, durable.spec.target);
   settle({ kind: 'sent' });
 }
 

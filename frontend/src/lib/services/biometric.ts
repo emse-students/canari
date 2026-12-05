@@ -15,7 +15,7 @@ import { forgetPromptedBiometricUnlock } from './biometricCadence';
  * Flag persisted in localStorage (and mirrored to Tauri native store) that
  * indicates the user opted into biometric unlock.  The actual device key is
  * stored in the platform keystore during the normal PIN login flow
- * (`store_push_context` → `store_guarded`) — no separate keystore write is
+ * (`store_push_context` → `store_guarded`) - no separate keystore write is
  * needed at enrollment time.
  */
 const CONFIG_FLAG_KEY = 'canari_biometric_configured';
@@ -79,7 +79,7 @@ export function keystoreUnlockPrompt(): KeystorePromptText {
 export class BiometricService {
   /**
    * Marks biometric unlock as configured.  The device key is already stored in
-   * the platform keystore by `store_push_context` during the PIN login flow —
+   * the platform keystore by `store_push_context` during the PIN login flow -
    * no additional keystore write is performed here.
    *
    * @returns A {@link BiometricEnrollResult} describing the outcome.
@@ -120,7 +120,7 @@ export class BiometricService {
   /**
    * Returns `true` when the user previously opted into biometric unlock.
    *
-   * Does NOT verify that a key actually exists in the keystore — use
+   * Does NOT verify that a key actually exists in the keystore - use
    * {@link isKeyPresent} for that check (e.g. to decide whether to show
    * the biometric button on the PIN modal).
    */
@@ -154,7 +154,7 @@ export class BiometricService {
   /**
    * Lightweight check: does cipher data exist for the given alias?
    *
-   * Never triggers a biometric prompt — Android reads SharedPreferences only, iOS matches
+   * Never triggers a biometric prompt - Android reads SharedPreferences only, iOS matches
    * keychain attributes without decrypting. Safe to call before showing the biometric button,
    * and it gates whether the unlock flow offers biometrics at all: a false answer sends the
    * user to the PIN modal, so a broken call here silently disables the fingerprint.

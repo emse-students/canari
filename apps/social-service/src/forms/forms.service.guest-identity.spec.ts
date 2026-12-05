@@ -282,7 +282,7 @@ describe('guest identity on a public form', () => {
     it('refuses an edit of an anonymous form that asks guests, sent or kept', async () => {
       const anonymous = baseForm({ anonymous: true, isPublic: true, guestFields: null });
       const sent = makeService(anonymous);
-      jest.spyOn(sent.service, 'assertFormManager').mockResolvedValue(anonymous as any);
+      jest.spyOn(sent.service, 'assertFormRewriter').mockResolvedValue(anonymous as any);
       await expect(
         sent.service.update('f1', { guestFields: ['email'] } as any, 'u-owner', true)
       ).rejects.toThrow(/anonymous form cannot ask a guest/);
@@ -294,7 +294,7 @@ describe('guest identity on a public form', () => {
     it('refuses an edit making anonymous a form that keeps asking guests', async () => {
       const asks = baseForm({ anonymous: false, isPublic: true, guestFields: ['lastName'] });
       const { service, formRepo } = makeService(asks);
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(asks as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(asks as any);
       await expect(
         service.update('f1', { anonymous: true } as any, 'u-owner', true)
       ).rejects.toThrow(BadRequestException);
@@ -306,7 +306,7 @@ describe('guest identity on a public form', () => {
     it('keeps an already stored conflict editable, and refuses only what an edit adds', async () => {
       const stored = baseForm({ anonymous: true, isPublic: true, guestFields: ['lastName'] });
       const { service, formRepo } = makeService(stored);
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(stored as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(stored as any);
       await service.update('f1', { title: 'Sondage 2' } as any, 'u-owner', true);
       expect(formRepo.save).toHaveBeenCalled();
     });
@@ -314,7 +314,7 @@ describe('guest identity on a public form', () => {
     it('keeps the stored list when an edit leaves it out, and clears it when sent empty', async () => {
       const stored = baseForm({ guestFields: ['email'] });
       const { service, formRepo } = makeService(stored);
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(stored as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(stored as any);
       await service.update('f1', { title: 'Soiree 2' } as any, 'u-owner', true);
       expect(formRepo.save.mock.calls[0][0].guestFields).toEqual(['email']);
       await service.update('f1', { guestFields: [] } as any, 'u-owner', true);

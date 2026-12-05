@@ -29,7 +29,7 @@ export const LIVES_ONE_OPEN_PER_BROADCASTER = 'lives_one_open_per_broadcaster';
 @Check('lives_end_pair', `("endedAt" IS NULL) = ("endReason" IS NULL)`)
 @Check(
   'lives_end_reason',
-  `"endReason" IS NULL OR "endReason" IN ('broadcaster', 'dropped', 'max_duration', 'erased', 'cut')`
+  `"endReason" IS NULL OR "endReason" IN ('broadcaster', 'association', 'dropped', 'max_duration', 'erased', 'cut')`
 )
 @Check('lives_key_one_form', `("liveKey" IS NULL) <> ("liveKeyCiphertext" IS NULL)`)
 @Check('lives_key_version', `("liveKeyCiphertext" IS NULL) = ("liveKeyVersion" IS NULL)`)

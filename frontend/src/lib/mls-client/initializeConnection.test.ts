@@ -81,6 +81,7 @@ import {
 import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
 import { flushMacrotask } from '../../test/flush';
 import { TransportFailureError } from '$lib/utils/transportFailure';
+import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
 
 const BG = 'the app went to the background';
 
@@ -206,7 +207,7 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
     // method is called when the app is merely BACKGROUNDED, where the socket is deliberately kept.
     // A close code once sat next to it here, to stop a dying document reporting 1006; it was
     // measured inert (the gateway breaks its read loop on `disconnect`, so it never reads a close
-    // frame) and removed. This test pins what is left - once, and not before unload.
+    // frame) and removed. This test pins what is left - at the departure, never at a `beforeunload` the page stays after.
     const mls = {
       connect: vi.fn().mockResolvedValue(undefined),
       gatewaySocketSettled: vi.fn().mockResolvedValue(undefined),
@@ -240,12 +241,20 @@ describe('initializeConnection (realistic connect + membership sync)', () => {
 
     expect(mls.sendDisconnect).not.toHaveBeenCalled();
 
+    // A `beforeunload` the page stays after (a prompt answered "Stay", a `mailto:` link) says
+    // nothing: the socket is kept, and the gateway must keep it too.
+    resetPageLeavingForTests();
     window.dispatchEvent(new Event('beforeunload'));
-    expect(mls.sendDisconnect).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(mls.sendDisconnect).not.toHaveBeenCalled();
 
-    // `{ once: true }` - a second unload event must not announce a departure twice.
+    // The departure: `pagehide` (not `persisted`) after a `beforeunload`.
+    const hide = new Event('pagehide');
+    Object.defineProperty(hide, 'persisted', { value: false });
     window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(hide);
     expect(mls.sendDisconnect).toHaveBeenCalledTimes(1);
+    resetPageLeavingForTests();
   });
 
   /**

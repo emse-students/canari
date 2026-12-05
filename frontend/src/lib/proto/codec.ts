@@ -422,11 +422,35 @@ export function groupHangupEndsRecord(outcome: CallEndReason | undefined): boole
   return outcome !== undefined && outcome !== 'declined' && outcome !== 'not-connected';
 }
 
-/** Builds an MLS call hangup message; `reason` is set when the call ended unanswered. */
+/**
+ * Why a REMOTE hangup of a GROUP call stops a ring still sounding on this device, or `null` when it
+ * does not (WP-C11). Two facts end a ring, and nothing else does - one member's decline or one
+ * participant leaving leaves a room the rung member may still join:
+ * - `caller-ended`: the CALLER's unanswered end (cancelled, not answered) - nobody was ever in the
+ *   room, and the hangup's outcome closes the record ({@link groupHangupEndsRecord});
+ * - `room-empty`: the hangup of the LAST participant to leave an answered call (`roomEmpty`) - it
+ *   carries no outcome, so the rung member writes its own missed record.
+ */
+export function groupHangupStopsRing(
+  callMsg: canari.ICallMsg,
+  fromCaller: boolean
+): 'caller-ended' | 'room-empty' | null {
+  if (fromCaller && groupHangupEndsRecord(callEndReasonFromWire(callMsg.endReason))) {
+    return 'caller-ended';
+  }
+  return callMsg.roomEmpty ? 'room-empty' : null;
+}
+
+/**
+ * Builds an MLS call hangup message; `reason` is set when the call ended unanswered. `roomEmpty`
+ * (a GROUP call's hangup only): this device leaves no other participant in the room, so the call is
+ * over and a member still ringing for it stops ({@link groupHangupStopsRing}).
+ */
 export function mkCallHangup(
   callId: string,
   deviceId?: string,
-  reason?: CallEndReason
+  reason?: CallEndReason,
+  roomEmpty = false
 ): canari.AppMessage.$Properties {
   return {
     call: {
@@ -434,6 +458,7 @@ export function mkCallHangup(
       deviceId: deviceId ?? '',
       hangup: true,
       ...(reason ? { endReason: END_REASON_TO_WIRE[reason] } : {}),
+      ...(roomEmpty ? { roomEmpty: true } : {}),
     },
   };
 }

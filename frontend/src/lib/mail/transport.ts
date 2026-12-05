@@ -23,7 +23,16 @@ export type TransportEnd =
    * The relay REFUSED this account (it upgrades, then closes with a refusal code, because a browser
    * cannot read the HTTP status of a refused upgrade): see {@link RelayRefusal}.
    */
-  | { kind: 'refused'; reason: RelayRefusal }
+  | {
+      kind: 'refused';
+      reason: RelayRefusal;
+      /**
+       * Which cap, when the relay says so: `watch_share` is a new-mail watcher refused because the
+       * watchers hold their share of the relay (code 4008). For the log only - every caller acts
+       * on `reason`, and a `cap` is a cap whichever it is.
+       */
+      cap?: 'watch_share';
+    }
   /** It failed after it opened (a reset, an upstream error, a protocol fault). */
   | { kind: 'failed'; detail: string };
 

@@ -8,7 +8,7 @@
     isMaintenanceBlockingCurrentUser,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
-  import { clearAuth, leaveSignedOut } from '$lib/stores/auth';
+  import { endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
   import {
     openLatestAppUpdate,
     resolveUpdateTarget,
@@ -53,7 +53,8 @@
   async function handleMaintenanceLogout() {
     loggingOut = true;
     try {
-      await clearAuth('platform-gate');
+      // A passing computer erases its copy on the way out (`endSessionByChoice`, visitor-sign-in.md).
+      await endSessionByChoice('platform-gate');
       await leaveSignedOut();
     } finally {
       loggingOut = false;

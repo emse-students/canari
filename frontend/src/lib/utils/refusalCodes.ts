@@ -20,6 +20,12 @@ import { m } from '$lib/paraglide/messages';
  */
 export const REVIEW_COHORT_BOUNDARY_CODE = 'REVIEW_COHORT_BOUNDARY';
 
+/**
+ * Social-service's community and salon refusals (`NOT_A_COMMUNITY_MEMBER`, `CHANNEL_ACCESS_DENIED`...,
+ * `apps/social-service/src/channels/community-refusals.ts`) are worded by `describeCommunityRefusal`, not
+ * here. They are `{ code, message }` bodies with no `statusCode`, so `refusalOrigin` reads them as the
+ * edge's: fine for a refusal that is only WORDED, never for one that decides a destructive step.
+ */
 const REFUSAL_WORDING: Readonly<Record<string, () => string>> = {
   NOT_A_MEMBER: m.refusal_not_a_member,
   MEMBERSHIP_NOT_ALLOWED: m.refusal_membership_not_allowed,
@@ -119,6 +125,9 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // and is logged, never worded.
   'SELF_CONVERSATION_DEVICE_UNAWARE',
   'SELF_CONVERSATION_KIND_UNSTATED',
+  // A device's demotion of its own seat at a stamp the seat has since left (a join reported in
+  // between) - read by `answeredBySeat` (`recovery.ts`), which asks again on its cadence; never worded.
+  'SEAT_CHANGED',
 ];
 
 /** Every code {@link describeRefusalCode} words. */

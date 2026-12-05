@@ -19,6 +19,7 @@
     removeMinesweeperScore,
     unbanMinesweeperUser,
     type LeaderboardEntry,
+    type ReviewReason,
     type MinesweeperBan,
     type MinesweeperPromo,
     type MinesweeperStanding,
@@ -26,7 +27,7 @@
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
-  import { exactDate, shortDate } from '$lib/utils/time';
+  import { exactDate, shortDateTime } from '$lib/utils/time';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { globalAdminState } from '$lib/stores/userState.svelte';
 
@@ -70,9 +71,9 @@
     }))
   );
 
-  /** The visible date of a record; nothing for a date the server did not send. */
+  /** The visible day and time of a record; nothing for a date the server did not send. */
   function dateOf(iso: string): string {
-    return Number.isNaN(new Date(iso).getTime()) ? '' : shortDate(iso);
+    return Number.isNaN(new Date(iso).getTime()) ? '' : shortDateTime(iso);
   }
 
   async function loadBans() {
@@ -94,6 +95,13 @@
       moderationFailed = true;
     }
     await loadBoard();
+  }
+
+  /** What a moderator reads for one reason the server gave. */
+  function reviewLabel(reason: ReviewReason): string {
+    if (reason === 'unwitnessed') return m.minesweeper_review_unwitnessed();
+    if (reason === 'low_odds') return m.minesweeper_review_low_odds();
+    return m.minesweeper_review_repeated_rejections();
   }
 
   async function removeScore(entry: LeaderboardEntry) {
@@ -210,12 +218,12 @@
 
   <div class="space-y-5">
     <section
-      class="border-cn-border bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border p-4"
+      class="border-cn-border bg-cn-surface flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="flex min-w-0 items-center gap-3">
         <span class="text-text-muted shrink-0"><Gamepad2 size={22} /></span>
         <div class="min-w-0">
-          <h2 class="text-text-main truncate text-base font-bold">{m.minesweeper_title()}</h2>
+          <h2 class="text-text-main text-base font-bold">{m.minesweeper_title()}</h2>
           <p class="text-text-muted text-sm" data-testid="games-best">
             {#if hasBest}
               {m.games_best_value({
@@ -228,7 +236,8 @@
           </p>
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-2">
+      <!-- The buttons go UNDER the title on a narrow screen (production audit of 1.8.3, D5: at 360 the title was cut to "Démin..."). -->
+      <div class="flex shrink-0 items-center gap-2 *:flex-1 sm:*:flex-none">
         <Button href={resolve('/games/tutorial')} variant="ghost">
           {m.minesweeper_tutorial_open()}
         </Button>
@@ -295,6 +304,16 @@
                       title={exactDate(entry.verifiedAt)}
                     >
                       {dateOf(entry.verifiedAt)}
+                    </span>
+                  {/if}
+                  {#if isAdmin && entry.review && entry.review.length > 0}
+                    <span
+                      class="text-red-err block truncate text-xs font-semibold"
+                      data-testid="games-review"
+                    >
+                      {m.minesweeper_review_flag({
+                        reasons: entry.review.map((r) => reviewLabel(r)).join(', '),
+                      })}
                     </span>
                   {/if}
                 </span>

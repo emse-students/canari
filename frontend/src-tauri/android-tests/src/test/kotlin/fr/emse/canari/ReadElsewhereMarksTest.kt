@@ -251,6 +251,26 @@ class ReadElsewhereMarksTest {
         assertFalse(marks.forget("g1", notifId = 1001))
     }
 
+    // Review of #4340 (2026-12-01): a TAP takes the banner out of the shade with no delete intent.
+    // The record must go with it - else the next post of an announced message reads "still in the
+    // shade", skips the ledger, and re-posts an id the shade no longer shows, which alerts.
+    @Test
+    fun `a tapped banner is forgotten, and the shade is not asked about it`() {
+        val marks = marks()
+        val shade = AsyncShade()
+        marks.post(shade, "g1", 1001, m1)
+        shade.drain()
+        assertFalse(marks.tapped("g1", notifId = 4242))
+        assertEquals(listOf(m1), marks.bannerOf("g1") { null }?.messages)
+        assertTrue(marks.tapped("g1", notifId = 1001))
+        // The shade may not have caught up with the auto-cancel yet: it is not asked.
+        assertNull(marks.bannerOf("g1") { shade.read() })
+        // A fresh process (no record) is told just the same.
+        val fresh = marks()
+        assertFalse(fresh.tapped("g2", notifId = 1002))
+        assertNull(fresh.bannerOf("g2") { Banner(1002, "messages", listOf(m1)) })
+    }
+
     @Test
     fun `a post that resolves after the read is covered and touches nothing`() {
         val marks = marks()

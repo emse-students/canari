@@ -97,6 +97,11 @@ describe.each([
     '057_dm_group_last_message.sql',
     /^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+"?dm_group_last_message"?/im,
   ],
+  // `push_token` once more: the one-owner eviction's two indexes (a plain build holds SHARE on it).
+  [
+    '059_push_token_destination_indexes.sql',
+    /^\s*CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+"?\w+"?\s+ON\s+"?push_token"?/im,
+  ],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);

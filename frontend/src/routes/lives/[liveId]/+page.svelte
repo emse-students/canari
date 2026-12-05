@@ -53,6 +53,7 @@
             associationId: view.associationId,
             startedAt: view.startedAt,
             viewerModerates: view.viewerModerates === true,
+            viewerSpeaksFor: view.viewerSpeaksFor === true,
           },
         };
       },

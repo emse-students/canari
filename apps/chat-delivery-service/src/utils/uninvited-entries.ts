@@ -1,4 +1,5 @@
 import { cutUserId } from './log-repeat';
+import { asciiLowercase, sanitizeDevicePairLogValue } from './sanitize';
 import type { Queryable } from './report-accusations';
 
 /**
@@ -22,6 +23,16 @@ export interface UninvitedEntryRow {
   epoch: string;
   kind: string;
   watchedFrom: string;
+}
+
+/**
+ * The `entrantUserDevice` of a row an entrant's OWN identity keys - the entrant's word
+ * (`entrant-*`, its authenticated caller) and the commit gate's (`gate-*`, the committer): the user
+ * half trimmed and ASCII-lowercased (`mls-core`'s `canonical_user_of`), then cut like every row.
+ * ONE normaliser for both, so the two words of one entry land on the same key.
+ */
+export function entrantEntryKey(userId: string, deviceId: unknown): string {
+  return sanitizeDevicePairLogValue(asciiLowercase(userId.trim()), deviceId);
 }
 
 /**

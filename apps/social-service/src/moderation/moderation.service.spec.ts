@@ -3,7 +3,7 @@ import type { Repository } from 'typeorm';
 import { Logger } from '@nestjs/common';
 import * as signature from '../lives/live-report-signature';
 import { LIVE_KEY_ENCRYPTION_SECRET_ENV, sealLiveKey } from '../lives/live-key-at-rest';
-import { ModerationService } from './moderation.service';
+import { AUTO_HIDE_THRESHOLD, ModerationService } from './moderation.service';
 import { ModerationController } from './moderation.controller';
 import { CreateReportDto } from './dto/moderation.dto';
 import { reportInBdeScopeSql } from '../spaces/bde-moderation';
@@ -26,7 +26,7 @@ describe('ModerationService - reports', () => {
     create: jest.Mock;
     save: jest.Mock;
     count: jest.Mock;
-    manager: { query: jest.Mock; transaction: jest.Mock };
+    manager: { query: jest.Mock; transaction: jest.Mock; getRepository: jest.Mock };
     createQueryBuilder: jest.Mock;
   };
   /** The queue's query builder: `getMany` answers what `find` is mocked to, `where` is recorded. */
@@ -40,16 +40,23 @@ describe('ModerationService - reports', () => {
       create: jest.fn().mockImplementation((row) => row),
       save: jest.fn().mockImplementation((row) => Promise.resolve({ id: 'r1', ...row })),
       count: jest.fn().mockResolvedValue(1),
-      manager: { query: jest.fn().mockResolvedValue([]), transaction: jest.fn() },
+      manager: {
+        query: jest.fn().mockResolvedValue([]),
+        transaction: jest.fn(),
+        getRepository: jest.fn(),
+      },
       createQueryBuilder: jest.fn(() => reportQb),
     };
     reportQb = {};
-    for (const m of ['orderBy', 'take', 'skip', 'where']) reportQb[m] = jest.fn(() => reportQb);
+    for (const m of ['orderBy', 'addOrderBy', 'take', 'skip', 'where'])
+      reportQb[m] = jest.fn(() => reportQb);
     reportQb.getMany = jest.fn(() => reportRepo.find());
     // The hide and the republications it drops are one transaction, run on the same query mock.
     reportRepo.manager.transaction.mockImplementation((fn: (m: unknown) => unknown) =>
       fn(reportRepo.manager)
     );
+    // A transaction's own view of the report store is the same mock.
+    reportRepo.manager.getRepository.mockReturnValue(reportRepo);
     muteRepo = { findOne: jest.fn(), save: jest.fn(), create: jest.fn(), find: jest.fn() };
     service = new ModerationService(
       reportRepo as unknown as Repository<ContentReport>,
@@ -400,6 +407,61 @@ describe('ModerationService - reports', () => {
         expect.anything()
       );
       expect(reportRepo.manager.transaction).not.toHaveBeenCalled();
+    });
+
+    describe('a comment (decision 17: the post threshold, the same constant)', () => {
+      /** The comments the post row holds under its lock, and what the UPDATE stored. */
+      const stored = (comments: unknown[]) => {
+        const base = reportRepo.manager.query.getMockImplementation()!;
+        reportRepo.manager.query.mockImplementation((sql: string, params?: unknown[]) =>
+          sql.includes('FOR UPDATE')
+            ? Promise.resolve([{ comments, published: true }])
+            : base(sql, params)
+        );
+      };
+      const written = () =>
+        reportRepo.manager.query.mock.calls.find(([sql]) =>
+          String(sql).startsWith('UPDATE posts SET comments')
+        );
+
+      it('hides it on the fifth pending report, in its own transaction', async () => {
+        stored([{ id: 'c1', userId: 'real-writer', text: 'x' }]);
+        reportRepo.count.mockResolvedValue(AUTO_HIDE_THRESHOLD);
+        await report('comment', 'c1');
+        expect(reportRepo.count).toHaveBeenCalledWith({
+          where: { contentType: 'comment', contentId: 'c1', status: 'pending' },
+        });
+        const [, params] = written()!;
+        const next = JSON.parse(params[1] as string);
+        expect(next[0].hidden).toEqual({ by: 'reports', at: expect.any(String) });
+        // Nothing is erased: the words stay, to be restored.
+        expect(next[0].text).toBe('x');
+        expect(params[0]).toBe(POST_ID);
+      });
+
+      it('leaves it shown on the fourth report', async () => {
+        stored([{ id: 'c1', userId: 'real-writer', text: 'x' }]);
+        reportRepo.count.mockResolvedValue(AUTO_HIDE_THRESHOLD - 1);
+        await report('comment', 'c1');
+        expect(written()).toBeUndefined();
+      });
+
+      it('does not overwrite a hide that is already there', async () => {
+        stored([{ id: 'c1', hidden: { by: 'author', at: 'earlier' } }]);
+        reportRepo.count.mockResolvedValue(AUTO_HIDE_THRESHOLD + 3);
+        await report('comment', 'c1');
+        expect(written()).toBeUndefined();
+      });
+
+      it('never touches a post: a comment report is not a post report', async () => {
+        stored([{ id: 'c1' }]);
+        reportRepo.count.mockResolvedValue(AUTO_HIDE_THRESHOLD);
+        await report('comment', 'c1');
+        expect(reportRepo.manager.query).not.toHaveBeenCalledWith(
+          expect.stringContaining('hiddenByModeration" = true'),
+          expect.anything()
+        );
+      });
     });
 
     it('never auto-hides on a report that is not about a post', async () => {

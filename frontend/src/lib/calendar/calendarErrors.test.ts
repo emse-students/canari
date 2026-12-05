@@ -25,6 +25,15 @@ describe('calendarErrorMessage', () => {
     expect(out).toContain('3');
   });
 
+  it('translates the refused rewrite (decision 8) instead of printing the server English', () => {
+    const out = calendarErrorMessage(
+      new SocialApiError('server english', 'CALENDAR_EVENT_REWRITE_ORGANISER_ONLY', 403),
+      fallback
+    );
+    expect(out).not.toBe('FALLBACK');
+    expect(out).not.toContain('server english');
+  });
+
   it.each([['CALENDAR_INVALID_START'], ['CALENDAR_INVALID_END'], ['CALENDAR_END_BEFORE_START']])(
     'translates %s to a localized sentence',
     (code) => {

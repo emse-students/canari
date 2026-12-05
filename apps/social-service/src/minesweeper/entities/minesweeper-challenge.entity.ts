@@ -1,7 +1,12 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-/** Lifecycle of a ranked Minesweeper attempt. */
-export type MinesweeperChallengeStatus = 'open' | 'submitted' | 'rejected' | 'expired';
+/**
+ * Lifecycle of a ranked Minesweeper attempt. `open` is issued (possibly a spare held in advance),
+ * `played` is reported started by the client, `submitted` has its score, `rejected` failed
+ * verification. Nothing is ever voided or refused for its age (a win is never lost). `expired` is the
+ * label of builds before 2026-11-30 and is submittable like `open`. A free-text column: no migration.
+ */
+export type MinesweeperChallengeStatus = 'open' | 'played' | 'submitted' | 'rejected' | 'expired';
 
 /**
  * Server-issued ranked challenge. The client never invents the seed: anti-cheat
@@ -45,4 +50,12 @@ export class MinesweeperChallenge {
    */
   @Column({ type: 'smallint', default: 1 })
   generatorVersion!: number;
+
+  /**
+   * When the server first received the report of the first dig (`started`). NULL until then, and for
+   * a challenge that predates the column. The time since ISSUE (`startedAt`) bounds nothing, as a spare
+   * may be held for hours; this does: a game cannot be longer than the time since the server heard it begin.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  playedAt!: Date | null;
 }

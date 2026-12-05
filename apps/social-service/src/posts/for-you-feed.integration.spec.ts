@@ -270,6 +270,16 @@ maybe('Pour toi against PostgreSQL (feed=foryou)', () => {
             [viewer]
           )) as { followedUserId: string }[]
         ).map((r) => r.followedUserId),
+      // The batch behind the author chips: the same read as the real service, against the same table.
+      userFollowStatuses: async (viewer: string, ids: readonly string[]) =>
+        Object.fromEntries(
+          (
+            (await q(
+              `SELECT "followedUserId", status FROM user_follows WHERE "followerUserId" = $1 AND "followedUserId" = ANY($2::varchar[])`,
+              [viewer, [...ids]]
+            )) as { followedUserId: string; status: string }[]
+          ).map((r) => [r.followedUserId, r.status])
+        ),
     } as unknown as FollowsService;
     const redis: RedisService = fake.redis;
     service = new PostsService(

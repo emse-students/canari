@@ -174,3 +174,30 @@ describe('mentionEditor - the system emoji setting', () => {
     expect(needsEmojiRender(root)).toBe(false);
   });
 });
+
+describe('the caret and a mention chip (an atom, like an emoji)', () => {
+  const token = formatMentionToken(EXAMPLE_MENTION_USER_ID);
+  let root: HTMLDivElement;
+  beforeEach(() => {
+    root = document.createElement('div');
+    document.body.appendChild(root);
+  });
+  afterEach(() => root.remove());
+
+  it('lands AFTER a chip that ends the value, so a reply is typed after its prefilled mention', () => {
+    for (const text of [`hi ${token}`, token, `${token} `]) {
+      renderPlainTextToMentionEditor(root, text);
+      setPlainTextSelection(root, text.length);
+      expect(getPlainTextSelection(root).start).toBe(text.length);
+    }
+  });
+
+  it('still lands before a chip at its start, and on an empty value', () => {
+    renderPlainTextToMentionEditor(root, `${token} x`);
+    setPlainTextSelection(root, 0);
+    expect(getPlainTextSelection(root).start).toBe(0);
+    renderPlainTextToMentionEditor(root, '');
+    setPlainTextSelection(root, 0);
+    expect(getPlainTextSelection(root).start).toBe(0);
+  });
+});

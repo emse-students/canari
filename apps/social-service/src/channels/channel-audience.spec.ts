@@ -237,6 +237,15 @@ describe('channel audience', () => {
       );
     });
 
+    it('names that refusal by code, so the client never words it from the status', async () => {
+      const { service } = makeService(privateChannel);
+      const refusal = await service.getChannelAccess('ch-staff', OUTSIDER).catch((e: unknown) => e);
+      expect((refusal as { getResponse(): unknown }).getResponse()).toEqual({
+        code: 'CHANNEL_ACCESS_DENIED',
+        message: 'Not allowed to access this channel',
+      });
+    });
+
     it('serves them to someone who can', async () => {
       const { service } = makeService(privateChannel);
       await expect(service.getChannelAccess('ch-staff', INSIDER)).resolves.toMatchObject({

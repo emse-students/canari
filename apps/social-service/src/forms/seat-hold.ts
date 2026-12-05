@@ -36,6 +36,14 @@ export const PAYMENT_REQUEST_LIFETIME_SECONDS =
 export const PREVIOUS_PAYMENT_OPEN = 'PREVIOUS_PAYMENT_OPEN';
 
 /**
+ * The `code` of the 409 an EARLIER request read at Lydia by its order_ref gets when it is past its
+ * hold and still reads open, unknown or unreadable: no "at most 30 minutes" promise holds, and the
+ * way out is the form's organisers (who may delete the row). Worded by the client's Paraglide
+ * (`form_previous_payment_unverified`).
+ */
+export const PREVIOUS_PAYMENT_UNVERIFIED = 'PREVIOUS_PAYMENT_UNVERIFIED';
+
+/**
  * The `code` of the 409 a SECOND submit gets on a single-answer form once the person already has an
  * answer that counts (`answerHoldingWhere`): paid, free, waiting for cash, paid over capacity, or
  * an online one still within its hold. Read from the submissions table under the form lock, never

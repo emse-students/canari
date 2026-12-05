@@ -33,10 +33,13 @@ export function fakeDepartureManager(
   locks: string[];
   /** Every unread floor a grant raised (`floorUnreadAtGrant`), in order: the salon and its members. */
   floors: { channelId: string; memberIds: string[] }[];
+  /** Every closure of pending nickname reports, in order (`userId` null: the whole community). */
+  nicknameClosures: { workspaceId: string; userId: string | null }[];
 } {
   const decided: DecidedDepartures = new Map();
   const locks: string[] = [];
   const floors: { channelId: string; memberIds: string[] }[] = [];
+  const nicknameClosures: { workspaceId: string; userId: string | null }[] = [];
   const keyOf = (params: unknown[]) => params.slice(0, 3).map(String).join(':');
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
     const key = keyOf(params);
@@ -64,6 +67,15 @@ export function fakeDepartureManager(
       floors.push({ channelId: String(params[0]), memberIds: [...(params[1] as string[])] });
       return [];
     }
+    if (sql.includes('UPDATE content_reports') && sql.includes("'nickname'")) {
+      // The nickname reports of the members about to go are closed in the deleting transaction
+      // (`closeNicknameReportsOfLeaving`); its effect is proved on PostgreSQL.
+      nicknameClosures.push({
+        workspaceId: String(params[0]),
+        userId: (params[1] as string) ?? null,
+      });
+      return [];
+    }
     throw new Error(`fakeDepartureManager: unexpected query ${sql}`);
   });
   const getRepository = (entity: unknown) => {
@@ -88,5 +100,5 @@ export function fakeDepartureManager(
       throw e;
     }
   });
-  return { query, transaction, decided, locks, floors };
+  return { query, transaction, decided, locks, floors, nicknameClosures };
 }

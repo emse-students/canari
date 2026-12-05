@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { accountLocalStorageKeysIn } from '$lib/utils/accountLocalKeys';
+import { clearLocalDrafts } from '$lib/utils/localDraftErase';
+import { eraseMailLocalData } from './mailLocalData';
+import {
+  eraseMailLocalDrafts,
+  mailDraftSlot,
+  mailDraftStoreFor,
+  mailLocalDraftKeys,
+  resealMailLocalDrafts,
+  type MailLocalDraft,
+} from './mailLocalDraft';
+
+vi.mock('./mailWatchCursor', () => ({
+  eraseNativeMailPassword: async () => {},
+  forgetNativeMailWatch: async () => {},
+}));
+
+/** The mail being written is kept sealed and bound to its mailbox, restored after a reload, re-sealed and erased. */
+
+const KEY_A = btoa(String.fromCharCode(...new Uint8Array(32).fill(1)));
+const KEY_B = btoa(String.fromCharCode(...new Uint8Array(32).fill(2)));
+const USER = 'user-a';
+const BOX = 'ada@etu.emse.fr';
+const OTHER_BOX = 'shared@etu.emse.fr';
+const DRAFT: MailLocalDraft = {
+  to: [{ address: 'bde@etu.emse.fr', name: 'BDE' }],
+  cc: [],
+  bcc: [],
+  subject: 'Gala secret',
+  text: 'Rendez-vous samedi, a 20h.',
+  origin: null,
+  draftId: null,
+  suid: 'suid-1',
+};
+
+const storeFor = (key: string | null, mailbox = BOX, user = USER) =>
+  mailDraftStoreFor(user, () => key, mailbox);
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+describe('the mail kept on the device', () => {
+  it('is stored sealed, restored after a reload, and opens under its key only', async () => {
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    const [key] = mailLocalDraftKeys(USER);
+    const raw = localStorage.getItem(key)!;
+    expect(raw).not.toContain('Gala');
+    expect(raw).not.toContain('bde@');
+    // A reload keeps localStorage only: the read needs nothing else.
+    expect(await storeFor(KEY_A).load('new:new')).toEqual(DRAFT);
+    expect(await storeFor(KEY_B).load('new:new')).toBeNull();
+    // An entry no key opens is removed, not retried forever.
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('keeps nothing while the session is locked', async () => {
+    await storeFor(null).save('new:new', DRAFT);
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+    expect(await storeFor(null).load('new:new')).toBeNull();
+  });
+
+  it('is cleared when the server holds the mail, and is per slot', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', DRAFT);
+    await s.save('reply:m1', { ...DRAFT, subject: 'Re' });
+    s.clear('new:new');
+    expect(await s.load('new:new')).toBeNull();
+    expect((await s.load('reply:m1'))?.subject).toBe('Re');
+    const origin = { kind: 'reply', messageId: 'm1', messageIdHeader: null } as const;
+    expect(mailDraftSlot('reply', { origin })).toBe('reply:m1');
+    // A reply and a reply-all to one mail are two composers.
+    expect(mailDraftSlot('reply_all', { origin })).not.toBe(mailDraftSlot('reply', { origin }));
+    expect(mailDraftSlot('new', { origin: null })).toBe('new:new');
+  });
+
+  it('is never offered in another mailbox, even when its entry is copied there', async () => {
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    expect(await storeFor(KEY_A, OTHER_BOX).load('new:new')).toBeNull();
+    // The entry copied under the other mailbox's key: the sealed plaintext still names its own.
+    const [key] = mailLocalDraftKeys(USER);
+    const raw = localStorage.getItem(key)!;
+    localStorage.setItem(key.replace(BOX, OTHER_BOX), raw);
+    expect(await storeFor(KEY_A, OTHER_BOX).load('new:new')).toBeNull();
+    expect(mailLocalDraftKeys(USER)).toEqual([key]);
+  });
+
+  it('follows a device key change', async () => {
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    await resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    expect(await storeFor(KEY_B).load('new:new')).toEqual(DRAFT);
+    // Idempotent: a change resumed after a kill leaves an entry already under the new key.
+    await resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    expect(await storeFor(KEY_B).load('new:new')).toEqual(DRAFT);
+  });
+
+  it('is erased with the mailbox, at sign-out and by the account deletion', async () => {
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    await storeFor(KEY_A, BOX, 'user-b').save('new:new', DRAFT);
+    expect(accountLocalStorageKeysIn(localStorage, USER)).toEqual(mailLocalDraftKeys(USER));
+    expect(eraseMailLocalData(USER)).toHaveLength(1);
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+    expect(mailLocalDraftKeys('user-b')).toHaveLength(1);
+    await storeFor(KEY_A).save('new:new', DRAFT);
+    expect(clearLocalDrafts()).toBe(2);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('never lands after a mailbox sign-out that came while it was sealing', async () => {
+    const pending = storeFor(KEY_A).save('new:new', DRAFT);
+    eraseMailLocalDrafts(USER);
+    await pending;
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+  });
+
+  it('never lands after a Canari sign-out that came while it was sealing', async () => {
+    const pending = storeFor(KEY_A).save('new:new', DRAFT);
+    clearLocalDrafts();
+    await pending;
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('never lands after the draft was cleared while it was sealing', async () => {
+    const s = storeFor(KEY_A);
+    const pending = s.save('new:new', DRAFT);
+    s.clear('new:new');
+    await pending;
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+  });
+
+  it('a clear or a sign-out during a device key change leaves nothing written back', async () => {
+    const s = storeFor(KEY_A);
+    await s.save('new:new', DRAFT);
+    const resealing = resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    s.clear('new:new');
+    await resealing;
+    expect(mailLocalDraftKeys(USER)).toEqual([]);
+    await s.save('new:new', DRAFT);
+    const again = resealMailLocalDrafts(USER, KEY_A, KEY_B, () => {});
+    clearLocalDrafts();
+    await again;
+    expect(localStorage.length).toBe(0);
+  });
+});

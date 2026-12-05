@@ -2,17 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SYSTEM_ACTOR_NAME } from '../posts/post-notifications.service';
-import { PostNotification } from '../posts/entities/post-notification.entity';
-import { recipientsWithCategoryOn } from '../push/notification-category';
+import { writeSystemBellRows } from '../posts/system-bell-rows';
 import { Form } from './entities/form.entity';
-import { claimStaleOpenForm, dueStaleOpenFormIds, staleOpenRecipients } from './stale-open-forms';
+import { claimStaleOpenForm, dueStaleOpenFormIds, formManagerRecipients } from './stale-open-forms';
 
 /** The bell row's type (floor `1.8.0`, `notification-client-floor.ts`). */
 export const FORM_STALE_OPEN_TYPE = 'form_stale_open';
-
-/** Who the row names as its actor: nobody acted on the manager, the platform asks. */
-const SYSTEM_ACTOR_ID = 'system';
 
 /** The sweep's zone: the managers' morning, whatever the process's own clock reads. */
 export const STALE_OPEN_SWEEP_TIME_ZONE = 'Europe/Paris';
@@ -111,38 +106,24 @@ export class StaleOpenFormScheduler {
     return this.formRepo.manager.transaction(async (m) => {
       const form = await claimStaleOpenForm(m, formId, at);
       if (!form) return null;
-      const recipients = await recipientsWithCategoryOn(
-        m,
-        FORM_STALE_OPEN_TYPE,
-        await staleOpenRecipients(m, form)
-      );
-      if (recipients.length > 0) {
-        await m.save(
-          PostNotification,
-          recipients.map((recipientId) =>
-            m.create(PostNotification, {
-              recipientId,
-              type: FORM_STALE_OPEN_TYPE,
-              postId: form.id,
-              actorId: SYSTEM_ACTOR_ID,
-              actorName: SYSTEM_ACTOR_NAME,
-              text: form.title ?? '',
-              // The bell only (no push): a form nobody answers is never urgent enough to ring a phone.
-              meta: { askedAt: at.toISOString() },
-            })
-          )
-        );
-      }
+      const told = await writeSystemBellRows(m, {
+        type: FORM_STALE_OPEN_TYPE,
+        postId: form.id,
+        text: form.title ?? '',
+        // The bell only (no push): a form nobody answers is never urgent enough to ring a phone.
+        meta: { askedAt: at.toISOString() },
+        recipients: await formManagerRecipients(m, form),
+      });
       // A claimed form nobody hears about is a swallowed outcome: the question is stamped asked and no
       // bell row exists, so the form stays open and unasked-about until an answer re-arms it.
-      if (recipients.length === 0) {
+      if (told === 0) {
         this.logger.warn(
           `${TAG} form ${form.id.slice(0, 8)}: claimed but told 0 manager(s) (no MANAGE_FORMS holder left)`
         );
       } else {
-        this.logger.log(`${TAG} form ${form.id.slice(0, 8)}: told ${recipients.length} manager(s)`);
+        this.logger.log(`${TAG} form ${form.id.slice(0, 8)}: told ${told} manager(s)`);
       }
-      return recipients.length;
+      return told;
     });
   }
 

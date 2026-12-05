@@ -14,18 +14,20 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
+  import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
+  import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
   import { flushOwedDmReadMarks, runInSalonTurn } from '$lib/utils/chat/messaging';
   import { getOutbox } from '$lib/utils/chat/outbox';
-  import { holdWhileLeaving } from '$lib/utils/backgroundFlush';
+  import { registerLeavingFlush } from '$lib/utils/backgroundFlush';
   import { recordUnsentSalonText } from '$lib/utils/chat/salonUnsent';
   import { restoreFailedDraft } from '$lib/utils/chat/draftRestore';
   import { holdRestoredText } from '$lib/utils/chat/editSession.svelte';
   import { createHeldSendQueue } from '$lib/utils/chat/heldSends';
-  import { isAppActive, onAppActiveChange, onAppScreenChange } from '$lib/utils/appForeground';
+  import { isAppActive, onAppActiveChange } from '$lib/utils/appForeground';
   import { isMobileTauriRuntime } from '$lib/utils/appVersion';
   import { createResumeReadGate } from '$lib/utils/chat/resumeOpening.svelte';
   import {
@@ -569,8 +571,11 @@
       setSelectedContact: (v: string | null) => {
         convs.selectedContact = v;
       },
-      onLoadHistoryForConversation: (contactName: string, groupId: string) =>
-        convs.loadHistoryForConversation(contactName, groupId, convCtx()),
+      onLoadHistoryForConversation: (
+        contactName: string,
+        groupId: string,
+        options?: { force?: boolean }
+      ) => convs.loadHistoryForConversation(contactName, groupId, convCtx(), options),
     };
   }
 
@@ -794,6 +799,18 @@
     const convo = convs.conversations.get(contact);
     if (!convo?.id) return;
     void convs.loadGroupMembers(convo.id, convCtx());
+  });
+
+  // ─── Re-read the roster when a member panel opens ─────────────────────────
+  // A peer's device opening its Welcome is signalled to no other client (no frame carries it), so the
+  // one deterministic moment to show it fresh is the moment the panel is looked at.
+  $effect(() => {
+    const panel = convs.sidePanel;
+    const contact = convs.selectedContact;
+    if (!panel || !contact || !session.isLoggedIn) return;
+    const convo = convs.conversations.get(contact);
+    if (!convo?.id) return;
+    void convs.loadGroupMembers(convo.id, convCtx(), { fresh: true });
   });
 
   // ─── Load channel members when selected channel changes ───────────────────
@@ -1091,21 +1108,22 @@
     window.addEventListener('keydown', handleKeyDown);
     // The app leaving the screen ends the reading: the pending read mark is delivered now rather
     // than at a window expiry the OS may never let run (a backgrounded phone suspends timers).
-    const offScreenChange = onAppScreenChange((onScreen) => {
-      if (onScreen) return;
-      // ON iOS THE PROCESS IS HELD WHILE IT GOES (`holdWhileLeaving`): the mark handed on here is
-      // then SENT before the app is suspended, not at its next open. The delivery hands it to the
-      // outbox (a DM) or the owed queue (a salon); what is awaited is both drains and the outbox's
-      // flush, so the hold ends when the frame has left - or failed, or iOS's own deadline came.
+    // RUN BY THE LEAVE SEQUENCE, BEFORE ITS OUTBOX HAND-OFF AND CHECKPOINT (`registerLeavingFlush`):
+    // a DM mark is an encrypted send, and one encrypted after the export would share its generation
+    // with the native drain's (review of #4249).
+    const offScreenChange = registerLeavingFlush('read mark on leaving the screen', async () => {
+      // ON iOS THE PROCESS IS HELD WHILE IT GOES - by the leave sequence, from the edge
+      // (`ChatBackgroundService.handleScreenChange`): the mark handed on here is then SENT before the
+      // app is suspended, not at its next open. The delivery hands it to the outbox (a DM) or the
+      // owed queue (a salon); what is awaited is both drains and the outbox's flush, so the leave
+      // goes on once the frame has left - or failed.
       const reader = session.userId;
-      void holdWhileLeaving('read mark on leaving the screen', async () => {
-        readMarks.flush();
-        if (!reader) return;
-        await Promise.all([
-          flushOwedSalonMarks(reader),
-          flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
-        ]);
-      });
+      readMarks.flush();
+      if (!reader) return;
+      await Promise.all([
+        flushOwedSalonMarks(reader),
+        flushOwedDmReadMarks(reader).then(() => getOutbox()?.flush()),
+      ]);
     });
     return () => {
       offScreenChange();
@@ -1169,6 +1187,24 @@
       convs.closeSidePanel();
       convs.sendError = '';
     });
+  });
+
+  // A BACK THAT RETURNS TO THIS ENTRY REOPENS THE CONVERSATION a navigation closed on it (a shared
+  // post opened from the thread; owner report 2026-12-03: the phone landed on the list). The
+  // conversation was carried on the entry itself (`historyEntry.ts`), so only a popstate to THAT
+  // entry reads it: a tap on the Chat tab is a push to another entry and opens the list, as before.
+  // It runs after the layout's own `afterNavigate`, which sets the current entry. Consumed once.
+  afterNavigate((nav) => {
+    const name = takeConversationToReopen(
+      memoryOf(currentEntryKey()),
+      nav.type,
+      routeMode,
+      (n) => convs.conversations.has(n),
+      isChannelConversationId
+    );
+    if (!name) return;
+    Log.d('chatPage', `back to the conversation left open: ${name.slice(0, 8)}...`);
+    handleSelectConversation(name, 'history-back');
   });
 
   /** Opens a discussion and loads/decrypts its history (same as channel selection). */
@@ -1587,6 +1623,8 @@
         (outcome) => {
           if (outcome.kind === 'owed') {
             log(`[PIN] pinned=${next} of ${messageId.slice(0, 8)} kept, sent on reconnect`);
+            // Memory only, on purpose (a pin replayed tomorrow would overwrite the community's): said.
+            showToast(m.channel_owed_memory_only(), 'warning');
             return;
           }
           if (outcome.kind === 'sent') return;
@@ -1657,6 +1695,8 @@
       (outcome) => {
         if (outcome.kind === 'owed') {
           log(`[POLL] vote on ${messageId.slice(0, 8)} kept, sent on reconnect`);
+          // Memory only, on purpose (a vote replayed tomorrow may meet a closed poll): said.
+          showToast(m.channel_owed_memory_only(), 'warning');
           return;
         }
         if (outcome.kind === 'sent') return;
@@ -1916,6 +1956,11 @@
           pendingFiles={messaging.pendingMediaFilesFor(convs.selectedContact)}
           onRemovePendingFile={(index) =>
             messaging.removePendingMediaFile(convs.selectedContact, index)}
+          photoHd={messaging.photoHdFor(convs.selectedContact)}
+          onTogglePhotoHd={(hd) => {
+            if (convs.selectedContact)
+              void messaging.setPhotoHd(convs.selectedContact, hd, msgCtx());
+          }}
           videoPreparation={messaging.videoPreparation}
           onStartAudioCall={canStartAudioCall
             ? () => {
@@ -1975,6 +2020,8 @@
             imageMediaId={activeConversation?.imageMediaId ?? null}
             currentUserId={session.userId ?? ''}
             groupMembers={convs.groupMembers}
+            membersWithoutDevice={convs.groupMembersWithoutDevice}
+            membersJoining={convs.groupMembersJoining}
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}

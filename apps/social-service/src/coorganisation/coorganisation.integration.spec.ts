@@ -838,22 +838,28 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
       })
     );
 
-    it('assertMayWriteEvent names the side: the organiser, a partner, and a platform admin above both', async () => {
-      await expect(associations.assertMayWriteEvent('org', false, A1, P)).resolves.toMatchObject({
-        side: 'organiser',
-      });
-      await expect(associations.assertMayWriteEvent('coEd', false, A3, P)).resolves.toMatchObject({
+    it('assertMayRegulateEvent names the side: the organiser, a partner, and a platform admin above both', async () => {
+      await expect(associations.assertMayRegulateEvent('org', false, A1, P)).resolves.toMatchObject(
+        {
+          side: 'organiser',
+        }
+      );
+      await expect(
+        associations.assertMayRegulateEvent('coEd', false, A3, P)
+      ).resolves.toMatchObject({
         side: 'partner',
       });
       // A platform admin keeps the organiser's rights through ANY route, the partner's included.
-      await expect(associations.assertMayWriteEvent('root', true, A3, P)).resolves.toMatchObject({
-        side: 'organiser',
-        isGlobalAdmin: true,
-      });
-      // The poster routes ask this same rule: a partner passes it.
-      await expect(associations.assertMayWriteEvent('nobody', false, A3, P)).rejects.toBeInstanceOf(
-        ForbiddenException
+      await expect(associations.assertMayRegulateEvent('root', true, A3, P)).resolves.toMatchObject(
+        {
+          side: 'organiser',
+          isGlobalAdmin: true,
+        }
       );
+      // The poster routes ask this same rule: a partner passes it.
+      await expect(
+        associations.assertMayRegulateEvent('nobody', false, A3, P)
+      ).rejects.toBeInstanceOf(ForbiddenException);
     });
 
     it('the write-side route answers from that rule, and 404s an unreachable event', async () => {
@@ -976,7 +982,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
         .spyOn(media, 'deleteMediaBestEffort')
         .mockResolvedValue(undefined as never);
       try {
-        const tier = await associations.assertMayWriteEvent('coEd', false, A3, P);
+        const tier = await associations.assertMayRegulateEvent('coEd', false, A3, P);
         expect(tier.side).toBe('partner');
         const posterOf = async () =>
           (
@@ -1031,7 +1037,7 @@ maybe('event co-organisation against PostgreSQL (migrations 071-074)', () => {
           { startsAt: '2026-07-03T18:00:00.000Z' },
           { isGlobalAdmin: true }
         );
-        const tier = await associations.assertMayWriteEvent('bdeVal', false, A3, D);
+        const tier = await associations.assertMayRegulateEvent('bdeVal', false, A3, D);
         expect(tier).toEqual({ isGlobalAdmin: false, isBde: true, side: 'organiser' });
         await associations.updateCalendarEvent(
           A3,

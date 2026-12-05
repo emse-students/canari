@@ -39,7 +39,12 @@ entries:
       slug: "miconnect-authorization"
     attrs:
       name: "miconnect-authorization"
-      title: "Conditions d'utilisation de MiConnect"
+      # A TYPOGRAPHIC apostrophe (U+2019), never an ASCII one: authentik writes the title into a JS
+      # string through Django's HTML escape (flows/templates/if/flow.html, `"title": "{{ flow_title }}"`),
+      # and the loading card prints that string as text - an ASCII apostrophe reached the screen as
+      # `d&#x27;utilisation` (owner, 2026-11-29). miconnect-flow-shell.test.mjs refuses any flow title
+      # holding a character that escape rewrites; test-consent-flow.py reads the served page.
+      title: "Conditions d’utilisation de MiConnect"
       designation: "authorization"
       authentication: "require_authenticated"
       # No per-application consent screen (the terms stages below are the only ones); a denial shows the message and continues.
@@ -54,7 +59,7 @@ entries:
       order: 1
       # THE MINIMUM (owner, 2026-11-27): two sentences and the link. The detail lives in ONE place, the
       # page it links to; this notice changes with no version (the version is what asks again).
-      initial_value: "<p>MiConnect te connecte aux services des associations de l'École. Il enregistre ton <strong>nom</strong>, ton prénom, ton identifiant du CAS ou des Alumni et le profil que tu déclares, et, par les Alumni, ta qualité de cotisant et ton adresse e-mail ; il transmet ton nom et ton profil aux services auxquels tu te connectes, sans quoi la connexion est impossible.</p><p><a href=\"https://canari.emse.fr/legal/miconnect\" target=\"_blank\" rel=\"noopener\">Lire les conditions d'utilisation et la politique de données</a></p>"
+      initial_value: "<p>MiConnect te connecte aux services des associations de l'École. Il enregistre ton <strong>nom</strong>, ton prénom, ton identifiant du CAS ou des Alumni, ton adresse e-mail (celle du CAS ou des Alumni) et le profil que tu déclares, et, par les Alumni, ta qualité de cotisant. Il transmet aux services auxquels tu te connectes ton nom et ton profil, sans quoi la connexion est impossible ; à Canari, si ton compte vient du CAS, ton adresse de l'École ; au Jeu BDE, si tu t'y connectes, ton adresse e-mail.</p><p><a href=\"https://canari.emse.fr/legal/miconnect\" target=\"_blank\" rel=\"noopener\">Lire les conditions d'utilisation et la politique de données</a></p>"
   - model: authentik_stages_prompt.prompt
     identifiers:
       name: "miconnect-consent-prompt-accept"
@@ -72,7 +77,7 @@ entries:
       label: "Version des conditions"
       type: "hidden"
       order: 3
-      initial_value: "2026-11-29"
+      initial_value: "2026-11-30"
   - model: authentik_stages_prompt.prompt
     identifiers:
       name: "miconnect-consent-prompt-date"
@@ -103,7 +108,7 @@ entries:
         if "authentik/impersonate/user" in session:
             ak_logger.info("miconnect-consent: impersonated session, terms neither shown nor written")
             return False
-        return request.user.attributes.get("cgu_version") != "2026-11-29"
+        return request.user.attributes.get("cgu_version") != "2026-11-30"
   # THE TICK IS CHECKED HERE, because `required` on a checkbox is not: authentik builds a checkbox as
   # a BooleanField with required=False, so `required: true` above only reaches the browser's form,
   # and a POST without the tick was ACCEPTED and written (driven 2026-10-16 by test-consent-flow.py).
@@ -133,11 +138,34 @@ entries:
       name: "miconnect-consent-write"
     attrs:
       user_creation_mode: "never_create"
+  # EVERY BINDING OF THIS FLOW IS DECIDED WHEN THE AUTHORIZATION IS PLANNED (evaluate_on_plan), and a
+  # binding whose policy says nothing is owed is NOT IN THE PLAN (owner, 2026-11-29: the terms page's
+  # title flashed on every sign-in). authentik's authorize view skips the flow page entirely - its
+  # answer is the redirect to the client with the code - only when the plan holds nothing but its
+  # fulfilment stage and NO binding carries a re-evaluation marker (flows/planner.py,
+  # requires_flow_executor). Bound unconditionally and decided at execution (the shape until
+  # 2026-11-29), all four stages were in every plan, so every sign-in loaded the flow page, whose
+  # loading card shows this flow's title, then skipped the stages server-side and redirected.
+  # re_evaluate_policies stays: once a stage IS in the plan (something is owed), its policy is asked
+  # again at each request of it - the write after the tick, the reminder's "Continuer", the block once
+  # linked in another tab - exactly as before.
+  # A PLAN-TIME DECISION IS ONLY AS FRESH AS authentik's CACHES: a plan is cached per flow and account
+  # (not per session), and a policy result per session and account, for `cache.timeout_flows` /
+  # `cache.timeout_policies` seconds (300 by default) - and saving the account invalidates neither. A
+  # cached plan that OMITS a stage lets the person past it (an impersonation's plan replayed for the
+  # person, another session's plan without its reminder, a date boundary crossed), so both are 0
+  # (compose.yml; on production the stack's .env, which the stable writes and then GATES on before
+  # this file is applied - deploy-stack.sh set-caches / caches). Every authorization is then planned
+  # from the account as it is, and nothing here depends on a clock. test-consent-flow.py proves the
+  # authorize endpoint answers with the code at once right after an acceptance, in the same session.
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "miconnect-authorization"]]
       stage: !Find [authentik_stages_prompt.promptstage, [name, "miconnect-consent-ask"]]
       order: 10
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: true
   - model: authentik_policies.policybinding
     identifiers:
       target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-authorization"], [flowstagebinding__stage__name, "miconnect-consent-ask"], [flowstagebinding__order, 10]]
@@ -148,6 +176,9 @@ entries:
       target: !Find [authentik_flows.flow, [slug, "miconnect-authorization"]]
       stage: !Find [authentik_stages_user_write.userwritestage, [name, "miconnect-consent-write"]]
       order: 20
+    attrs:
+      evaluate_on_plan: true
+      re_evaluate_policies: true
   - model: authentik_policies.policybinding
     identifiers:
       target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-authorization"], [flowstagebinding__stage__name, "miconnect-consent-write"], [flowstagebinding__order, 20]]
@@ -223,9 +254,10 @@ entries:
         # ONCE PER MiConnect SESSION (owner, 2026-11-24): the reminder is shown at the first
         # authorization of a session and not at the next ones. The marker is the session's own, keyed
         # by the account (a sign-in as someone else in the same browser is reminded), set at the
-        # moment the stage is due - no clock, nothing written on the account. The executor re-evaluates
-        # this binding at EVERY request of the stage (its "Continuer" POST included), so the plan that
-        # set the marker carries it too and keeps its own reminder due to its end.
+        # moment the stage is due - no clock, nothing written on the account. The first answer is given
+        # when the authorization is PLANNED (`flow_plan` is the plan being built); the executor then
+        # re-evaluates this binding at EVERY request of the stage (its "Continuer" POST included), so
+        # the plan that set the marker carries it too and keeps its own reminder due to its end.
         plan = context.get("flow_plan")
         if plan is not None and plan.context.get(REMINDED) == user.pk:
             return True
@@ -369,7 +401,7 @@ entries:
       stage: !Find [authentik_stages_prompt.promptstage, [name, "miconnect-alumni-link-remind"]]
       order: 30
     attrs:
-      evaluate_on_plan: false
+      evaluate_on_plan: true
       re_evaluate_policies: true
   - model: authentik_policies.policybinding
     identifiers:
@@ -382,7 +414,7 @@ entries:
       stage: !Find [authentik_stages_prompt.promptstage, [name, "miconnect-alumni-link-require"]]
       order: 40
     attrs:
-      evaluate_on_plan: false
+      evaluate_on_plan: true
       re_evaluate_policies: true
   - model: authentik_policies.policybinding
     identifiers:

@@ -4,7 +4,9 @@
 #   2. applying them a SECOND time changes nothing (0 change(s)) - a blueprint that keeps rewriting
 #      a field would rewrite it on production at every release.
 # With PREVIOUS_REF=<git ref>, step 1 starts from that ref's blueprints instead of an empty instance,
-# so every RENAME entry actually runs, and the applier refuses one that leaves its old object.
+# so every RENAME entry actually runs, and the applier refuses one that leaves its old object; and
+# when that ref pins another authentik image, the instance boots on it and is UPGRADED to this tree's
+# image before these blueprints apply, so authentik's migrations run as production's will.
 #
 # Run by CI (job `test-miconnect-blueprints`) and runnable on any machine with Docker. It uses the
 # real compose.yml under a throwaway project name, so the file production runs is what boots here,
@@ -44,7 +46,31 @@ MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET=blueprint-test-alumni-merge-secret-0123456
 AUTHENTIK_PUBLISH=127.0.0.1:0
 EOF
 
-echo "starting a fresh MiConnect ($(grep -o 'AUTHENTIK_TAG:-[^}]*' "$work/compose.yml" | sed -n 1p))"
+# THE VERSION UPGRADE PRODUCTION TAKES (review of #4228, 2026-12-05). When PREVIOUS_REF pins another
+# authentik image, the instance boots on THAT image, is built from PREVIOUS_REF's blueprints by THIS
+# tree's applier (so the applier is proven on the version production runs), and is then re-pinned and
+# recreated on this tree's image - so authentik's own migrations run on a database the previous
+# version wrote, as deploy-stack.sh's upgrade makes them run, before these blueprints are applied and
+# every assertion below reads the result. Only the image line moves, as the release moves only it.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=release-lib.sh
+. "$here/release-lib.sh"
+current_image="$(ak_pin_image "$work/compose.yml")"
+previous_image=""
+if [ -n "${PREVIOUS_REF:-}" ]; then
+  git -C "$(git -C "$here" rev-parse --show-toplevel)" show "$PREVIOUS_REF:infrastructure/authentik/compose.yml" >"$work/previous-compose.yml"
+  previous_image="$(ak_pin_image "$work/previous-compose.yml")"
+  if [ "$previous_image" = "$current_image" ]; then
+    previous_image=""
+    echo "$PREVIOUS_REF pins the same authentik image: no version upgrade to run"
+  else
+    sed -i "s|image: $current_image\$|image: $previous_image|" "$work/compose.yml"
+    [ "$(ak_pin_image "$work/compose.yml")" = "$previous_image" ] ||
+      { echo "::error::the compose file could not be re-pinned on $previous_image"; exit 1; }
+  fi
+fi
+
+echo "starting a fresh MiConnect ($(ak_pin_image "$work/compose.yml"))"
 docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull
 
 worker="${project}-worker-1"
@@ -82,16 +108,72 @@ if [ -n "${PREVIOUS_REF:-}" ]; then
       exit 1
     fi
   fi
+  if [ -n "$previous_image" ]; then
+    # PRODUCTION'S SHAPE (read 2026-12-05): its embedded outpost names a public name that only
+    # redirects. Planted here, so the assertion after the upgrade MEASURES that the rendered variable
+    # wins over a stale outpost host, rather than filling an empty setting from the only source.
+    planted="$(docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+UPDATE authentik_outposts_outpost SET _config = jsonb_set(_config::jsonb, '{authentik_host}', '"https://stale.example.test"')
+WHERE managed = 'goauthentik.io/outposts/embedded';
+SQL
+)"
+    if [ "$planted" != "UPDATE 1" ]; then
+      echo "::error::the embedded outpost's authentik_host could not be planted on $previous_image's database: '$planted'"
+      exit 1
+    fi
+    # What deploy-stack.sh reads before an upgrade crosses 2026.11 (base-url-probe.sql), read here on
+    # a database the previous version wrote: the probe must parse against its real schema, and see the
+    # planted host as a valid outpost value.
+    url_probe="$(docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <"$here/base-url-probe.sql" | tr -d '[:space:]')"
+    if ! [[ "$url_probe" =~ ^empty::valid:[0-9a-f]{32}$ ]]; then
+      echo "::error::base-url-probe.sql does not read a database written by $previous_image: '${url_probe}'"
+      exit 1
+    fi
+    echo "base URL probe on $previous_image's database: $url_probe"
+    # The release writes the base URL with the version line, and recreates server and worker on it.
+    rendered="http://localhost:9000"
+    ak_env_set_base_url "$rendered" <"$work/.env" >"$work/.env.next" && mv "$work/.env.next" "$work/.env"
+    sed -i "s|image: $previous_image\$|image: $current_image|" "$work/compose.yml"
+    echo "version upgrade: $previous_image -> $current_image, server and worker recreated (postgres kept)"
+    docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull --no-deps --wait --wait-timeout 900 server worker
+    wait_for_default_blueprints "$worker"
+    # shellcheck source-path=SCRIPTDIR
+    # shellcheck source=ak-shell.sh
+    . "$here/ak-shell.sh"
+    if ! run_ak_shell "$worker" 2>&1 <<PY | tee >(cat >&2) | grep -x 'BASE-URL-OK' >/dev/null; then
+from authentik.admin.utils import get_system_settings
+got = get_system_settings().base_url
+assert got == "$rendered", f"the Base URL setting after the upgrade is {got!r}, not the rendered variable (the outpost names https://stale.example.test)"
+print("BASE-URL-OK")
+PY
+      echo "::error::the upgrade to $current_image did not fill the Base URL setting from AUTHENTIK_WEB__BASE_URL"
+      exit 1
+    fi
+    echo "the upgrade ran $current_image's migrations on $previous_image's database and filled the Base URL from the variable, not the stale outpost"
+  fi
   echo "first apply: upgrades it to these blueprints"
 else
   echo "first apply: builds everything"
 fi
 bash "$here/apply-blueprints.sh" apply "$worker"
 
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=ak-shell.sh
+. "$here/ak-shell.sh"
+# Every provider's client secret is set to one no apply could write, so the second apply also proves it
+# never rotates or blanks a live one (infrastructure/authentik/test-secrets-kept.py).
+if ! { echo 'MODE = "set"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'SECRETS-SET' >/dev/null; then
+  echo "::error::the providers' client secrets could not be set before the second apply"
+  exit 1
+fi
 echo "second apply: must change nothing"
 second="$(bash "$here/apply-blueprints.sh" apply "$worker" 2>&1 | tee >(cat >&2) | grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$')"
 if [ "$second" != "[miconnect-blueprints] 0 change(s)" ]; then
   echo "::error::the blueprints are not idempotent - a second apply reported: ${second:-no change count at all}"
+  exit 1
+fi
+if ! { echo 'MODE = "check"'; cat "$here/test-secrets-kept.py"; } | run_ak_shell "$worker" 2>&1 | tee >(cat >&2) | grep -x 'SECRETS-KEPT' >/dev/null; then
+  echo "::error::an apply rewrote a provider's client secret - a live client would be locked out"
   exit 1
 fi
 echo "blueprints apply to a fresh instance and are idempotent"
@@ -101,9 +183,6 @@ echo "blueprints apply to a fresh instance and are idempotent"
 # redirect, renamed in place, must point at the wiki and be the flow's ONE stage. Proven on the
 # UPGRADE leg, whose previous tree still built them (a fresh instance never had them, so there it only
 # shows nothing brings them back and the redirect is built under its new name).
-# shellcheck source-path=SCRIPTDIR
-# shellcheck source=ak-shell.sh
-. "$here/ak-shell.sh"
 echo "archives retired: the application and its provider are gone, MinoWiki's sign-out returns to the wiki"
 if ! run_ak_shell "$worker" 2>&1 <<'PY' | tee >(cat >&2) | grep -x 'ARCHIVES-RETIRED-OK' >/dev/null; then
 from authentik.core.models import Application
@@ -317,6 +396,18 @@ if ! run_ak_shell "$worker" <"$here/test-refresh-gate.py" 2>&1 | tee >(cat >&2) 
 fi
 echo "no gated provider refreshes a token, and the probe is seen red with the grant put back"
 
+# THE PASSING LEAVE'S TWO AUTHENTIK BEHAVIOURS. A passing-computer sign-out sends an id_token hint that
+# may be hours old and reads the `state` authentik appends to the return as the proof MiConnect's leg
+# ran (docs/wiki/visitor-sign-in.md): an expired hint must be accepted with the state appended, and a
+# forged one refused; and its no-return path, the `canari-passing-leave` flow, must sign out and go on
+# to the school CAS's logout with no interactive stage (infrastructure/authentik/test-end-session.py).
+echo "end-session: an expired hint comes back with its state, a forged one is refused, the passing-leave flow reaches the CAS"
+if ! run_ak_shell "$worker" <"$here/test-end-session.py" 2>&1 | tee >(cat >&2) | grep -x 'END-SESSION-OK' >/dev/null; then
+  echo "::error::authentik's end-session no longer answers a passing leave as the client expects - read the assertion above"
+  exit 1
+fi
+echo "end-session accepts an expired hint and appends the state; the passing-leave flow signs out and reaches the CAS"
+
 # THE TERMS OF USE, DRIVEN. 45-consent.yaml builds the flow on every instance; which providers ask
 # for it is declared in 50-providers.yaml: all of them since the hold on production was lifted
 # (2026-11-20), eight since Archives MINO was retired (2026-11-27). The driven test asserts that exact set, walks the page on a bound provider, and
@@ -428,7 +519,7 @@ def client_for(u):
     return c
 
 
-listing = client_for(person).get("/api/v3/core/applications/?page_size=200")
+listing = client_for(person).get("/api/v3/core/applications/@accessible/?page_size=200")
 assert listing.status_code == 200, listing.status_code
 listed = {a["slug"] for a in listing.json()["results"]}
 assert "canari" in listed, f"canari must stay listed: {sorted(listed)}"
@@ -456,13 +547,15 @@ echo "the CAS button reads CAS EMSE and the dev tiles are hidden, not gated"
 # THE RESEAU CONSOLE (owner, 2026-11-25): the Rootz association's supervision console of the MDE
 # network. The configuration as declared - a confidential client with the code grant only (the group
 # gate would be outlived by a refresh), one strict redirect, the name and identity scopes, the terms
-# flow, a pinned subject, its own `profile` mapping - and ONE binding, the group `acces-reseau`, under
-# engine mode `all`. Then BEHAVIOUR: a person outside the group is shown authentik's access-denied page
+# flow, a pinned subject, its own `profile` mapping - and TWO bindings, the groups `acces-reseau` (admin)
+# and `acces-reseau-lecture` (read-only, 2026-12-01), under engine mode `any`. Then BEHAVIOUR: a person
+# in neither group is shown authentik's access-denied page
 # and no tile; a member sees the tile, gets a code with an S256 challenge, and redeems it with the
 # secret and the verifier only, into an id_token whose issuer is the application's, whose subject is
-# the hashed user id, and whose `groups` is `acces-reseau` alone though the member holds another group.
+# the hashed user id, and whose `groups` is `acces-reseau` alone though the member holds another group;
+# a read-only member gets a code too, and `groups` is `acces-reseau-lecture` alone.
 # Last, the daily drift dry run is shown to SEE the binding deleted or disabled by hand.
-echo "reseau console: its provider, its one group binding, and who gets a code"
+echo "reseau console: its provider, its two group bindings, and who gets a code"
 if ! run_ak_shell "$worker" 2>&1 <<'PY' | tee >(cat >&2) | grep -x 'RESEAU-APP-OK' >/dev/null; then
 import base64, hashlib, json, secrets
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -495,10 +588,14 @@ assert mappings == ["goauthentik.io/providers/oauth2/scope-openid", "miconnect-c
 app = Application.objects.get(slug="reseau")
 assert app.provider_id == provider.pk and app.name == "Réseau MDE", (app.provider_id, app.name)
 assert app.meta_launch_url == "https://reseau.rootz-emse.fr/", app.meta_launch_url
-assert app.policy_engine_mode == "all", app.policy_engine_mode
-bindings = list(PolicyBinding.objects.including_expired().filter(target=app))
-assert [(b.group.name if b.group else None, b.policy_id, b.user_id, b.order, b.enabled, b.negate) for b in bindings] == [("acces-reseau", None, None, 0, True, False)], bindings
+assert app.policy_engine_mode == "any", app.policy_engine_mode
+bindings = list(PolicyBinding.objects.including_expired().filter(target=app).order_by("order"))
+assert [(b.group.name if b.group else None, b.policy_id, b.user_id, b.order, b.enabled, b.negate) for b in bindings] == [
+    ("acces-reseau", None, None, 0, True, False),
+    ("acces-reseau-lecture", None, None, 1, True, False),
+], bindings
 group = Group.objects.get(name="acces-reseau")
+reader_group = Group.objects.get(name="acces-reseau-lecture")
 
 
 def b64url(raw):
@@ -527,7 +624,7 @@ def authorize(u, challenge):
 
 
 def listed(u):
-    listing = client_for(u).get("/api/v3/core/applications/?page_size=200")
+    listing = client_for(u).get("/api/v3/core/applications/@accessible/?page_size=200")
     assert listing.status_code == 200, listing.status_code
     return {a["slug"] for a in listing.json()["results"]}
 
@@ -541,11 +638,13 @@ def probe(username):
     return u
 
 
-# TWO PEOPLE, never one moved into the group: authentik caches a person's application library, so a
+# THREE PEOPLE, never one moved into a group: authentik caches a person's application library, so a
 # listing taken before a membership change would be read back after it.
 outsider = probe("reseau-probe-outsider")
 member = probe("reseau-probe-member")
+reader = probe("reseau-probe-reader")
 member.groups.add(group)
+reader.groups.add(reader_group)
 member.groups.add(Group.objects.get(name="acces-migallery"))
 try:
     verifier = b64url(secrets.token_bytes(32))
@@ -590,15 +689,28 @@ try:
     assert claims.get("preferred_username") == member.username, claims.get("preferred_username")
     assert not {"promo", "formation", "profile", "school_status", "email"} & set(claims), sorted(claims)
     print(f"  a member: code redeemed with the verifier, iss {claims['iss']}, claims {sorted(claims)}")
+
+    # A read-only member: admitted by the second binding, and told apart by the claim alone.
+    assert "reseau" in listed(reader), "the tile is not listed to a read-only member"
+    target, body, _ = authorize(reader, challenge)
+    assert target.startswith(REDIRECT), f"a read-only member got no code: {json.dumps(body)[:400]}"
+    code = parse_qs(urlparse(target).query)["code"][0]
+    status, answer = redeem({"code_verifier": verifier})
+    assert status == 200 and answer.get("id_token"), f"the read-only member's code was refused: {status} {answer}"
+    payload = answer["id_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    assert claims.get("groups") == ["acces-reseau-lecture"], f"the read-only member's groups: {claims.get('groups')}"
+    print("  a read-only member: code redeemed, groups ['acces-reseau-lecture']")
 finally:
     outsider.delete()
     member.delete()
+    reader.delete()
 print("RESEAU-APP-OK")
 PY
   echo "::error::the Reseau console's provider or its group gate is wrong - read the assertion above"
   exit 1
 fi
-echo "the Reseau console admits acces-reseau only, by a confidential code grant with PKCE"
+echo "the Reseau console admits acces-reseau and acces-reseau-lecture only, by a confidential code grant with PKCE"
 
 # THE DAILY DRIFT JOB SEES THE GATE TAMPERED WITH. An application with no enabled binding admits every
 # account, so the binding deleted, or disabled, by hand must show in the dry run blueprint-drift.sh

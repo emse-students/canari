@@ -92,6 +92,7 @@ function mls(overrides: Record<string, unknown> = {}) {
     fetchUserDevices: vi.fn(async () => []),
     getDeviceId: vi.fn(() => 'dev-1'),
     getLocalGroups: vi.fn(() => [...local]),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     deleteGroupOnServer: vi.fn(async () => {}),
     notifyConversationAvailable: vi.fn(),
@@ -244,6 +245,7 @@ const sites: Site[] = [
               { groupId: 'g-srv', name: 'bob::u1', isGroup: false, status: 'active' },
             ]),
             getLocalGroups: vi.fn(() => ['g-srv']),
+            heldGroupsKnown: vi.fn(() => true),
           })
         )
       ),

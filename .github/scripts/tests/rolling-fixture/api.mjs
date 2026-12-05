@@ -66,4 +66,13 @@ process.once('SIGTERM', () => {
 // it, the replica being neither retired nor the last one replaced (deploy-rolling.test.sh, case 2).
 if (VERSION === 'v3') console.error('Error: socket hang up (ECONNRESET)');
 
-server.listen(3000, () => console.log(`api ${VERSION} listening`));
+// A REPLICA THAT LISTENS LATE (2026-11-29): Docker's DNS names a container from its start, so a proxy
+// resolving the service by name can choose a replica whose process is not listening yet - a refused
+// connect. LISTEN_DELAY_MS widens that window from a few milliseconds to seconds, so the release of
+// deploy-rolling.test.sh case 2 (pinned, must see none) and the control of the pin (unpinned, must see
+// some) each decide every run rather than once in many. Its health stays `starting` meanwhile: the
+// healthcheck asks the listener.
+const LISTEN_DELAY_MS = Number(process.env.LISTEN_DELAY_MS ?? '0');
+setTimeout(() => {
+  server.listen(3000, () => console.log(`api ${VERSION} listening`));
+}, LISTEN_DELAY_MS);

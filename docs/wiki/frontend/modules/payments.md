@@ -301,6 +301,32 @@ holds and refunds. The parent does **not** get the child's payment dashboard or 
   and expand an approved child to view its accounting table + export button (reuses the "Achats"
   purchase-row layout).
 
+### The receiver is told of a request (owner, 2026-12-01, migration 191)
+
+A request waited in the receiver's delegation tab with nobody told. The owner's answer, "Oui,
+sobrement" ([decisions](../../decisions/owner-decisions-of-2026-12-01.md)):
+
+- **One bell row per request** (`delegation_requested`), to the RECEIVER's members whose OWN rights
+  carry `MANAGE_PRODUCTS` (the right that answers it), actor `system` / `Canari`, the requester's name
+  as text, `meta {childId, requestedAt}`; a tap opens the receiver's delegation section. **No push.**
+- **A request's identity is `associations."paymentDelegationRequestedAt"`**, stamped by
+  `requestPaymentDelegation` in the same transaction as the request and its rows
+  (`delegation-request-notice.ts`): the same request sent again is not told twice, a request moved to
+  another receiver is a new one. Cancel and reject clear the stamp.
+- **It leaves when the request does**: the bell gate draws the row only while the child is still
+  pending to that receiver with the SAME stamp, and the reader still holds `MANAGE_PRODUCTS` there -
+  accepted, refused, cancelled or moved, it is gone.
+- **The requests pending before migration 191 are told once** by the daily 09:30 sweep
+  (`PaymentQueueNoticeScheduler`): it claims each pending request whose stamp is NULL
+  (`claimUntoldDelegationRequest`, `FOR UPDATE SKIP LOCKED`) and tells it; a request an older image
+  wrote during the rolling deploy is caught the same way. Idempotent from the stamp, never a clock.
+- **A receiver with nobody holding `MANAGE_PRODUCTS`** is said at WARN: the request is stamped, nobody
+  is told.
+- **Floor** `1.8.5`. **Tests**: `associations.service.delegation.spec.ts` (told once, a moved request is
+  new), `payment-delegation.integration.spec.ts` and `payment-queue-notices.integration.spec.ts` on
+  PostgreSQL (told and named; cleared by accept, replace and cancel; the backfill once over repeated and
+  concurrent sweeps; nothing for a told or approved request; the WARN).
+
 ### Endpoints (social-service, all `MANAGE_PRODUCTS`)
 
 | Method | Path | Purpose |
@@ -946,10 +972,8 @@ token fields) at ANY depth of a Lydia answer before logging it. The screen never
 is gone (its link answered 404 to anyone not signed in to Lydia's console).
 
 **The paste field is gone** (production has no linked Business without a stored key, counted
-2026-10-30). Old store builds still embed it, so `PUT lydia-business-key` stays as a shim: a typed
-`410 LYDIA_KEY_PASTE_RETIRED`, nothing written, a WARN per hit - behind the old route's throttle and
-`MANAGE_PAYOUT_ACCOUNT` check, so the WARN counts managers on an old build and not anonymous noise; the `GET` status those builds read stays
-too ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---the-lydia-key-paste-field-of-a-build-older-than-enrolment-lot-1)).
+2026-10-30). The `PUT lydia-business-key` shim (a typed `410 LYDIA_KEY_PASTE_RETIRED`) and the `GET` status
+old store builds read were removed with the `1.8.3` floor (2026-11-29); both routes now answer `404`.
 
 **No key: no longer a reachable state** for a Business linked by the onboarding (lot 1 links it with
 its key or not at all). Were one keyless anyway, every callback of that association is refused (400)

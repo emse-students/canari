@@ -1,6 +1,8 @@
 ## P3 - Nothing on screen says a community's keys are pending on this device (review of #4086, 2026-11-25)
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 A key-group frame whose handler keeps failing is kept in the MLS state and holds every later frame
 of its group in server order ([mls-desync-prevention section 11](../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)).

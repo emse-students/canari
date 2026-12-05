@@ -23,6 +23,8 @@ export {
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
   isMlsManagerAbsent,
+  isMlsReloadUnreadable,
+  MlsReloadFailedError,
   MlsSessionVacantError,
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,

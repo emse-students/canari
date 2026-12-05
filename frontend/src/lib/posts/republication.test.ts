@@ -4,6 +4,7 @@ import type { PostEntity } from './api';
 import {
   institutionAudienceWarning,
   pendingRequests,
+  ownRepublishCandidates,
   personalRequestCandidates,
   personalRequestRefusalMessage,
   proposalCandidates,
@@ -224,6 +225,15 @@ describe('asking the author of a personal post (D38b)', () => {
       'ok',
       'inst',
       'list',
+    ]);
+    // The AUTHOR republishing it themself (D38b amended, 2026-11-29): their act settles a waiting
+    // request and overrides their own refusal, so only the carrier stays out.
+    expect(ownRepublishCandidates(mine, personal).map((a) => a.id)).toEqual([
+      'ok',
+      'inst',
+      'list',
+      'waiting',
+      'refused',
     ]);
   });
 

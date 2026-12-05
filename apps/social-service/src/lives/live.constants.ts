@@ -181,8 +181,12 @@ export const LIVE_VIEWER_CAP = Math.floor(
  */
 export const LIVE_SEAT_LEASE_MS = 30_000;
 
-/** Why a live ended - the `endReason` column. `cut`: staff ended it (WP-L8, `POST /api/lives/:id/cut`). */
-export type LiveEndReason = 'broadcaster' | 'dropped' | 'erased' | 'cut';
+/**
+ * Why a live ended - the `endReason` column. `cut`: staff ended it (WP-L8, `POST /api/lives/:id/cut`).
+ * `association`: a holder of `POST_AS_ASSO` in the association the live spoke for, not its
+ * broadcaster, ended it (owner, 2026-11-15, decision 7) - the place's own act, no strike.
+ */
+export type LiveEndReason = 'broadcaster' | 'association' | 'dropped' | 'erased' | 'cut';
 
 /**
  * THE REASON CODES OF A STAFF CUT - the report reasons of `content_reports`

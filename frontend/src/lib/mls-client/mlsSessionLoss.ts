@@ -23,6 +23,8 @@
 /** Why the MLS session was lost - carried to the log line, never branched on. */
 export type MlsSessionLoss =
   | 'resume found no native session'
+  | 'resume found no device key'
+  | 'resume could not open the saved state'
   | 'identity rotation found no native session'
   | 'identity rotation failed';
 

@@ -7,6 +7,7 @@ import {
   decodeAppMessage,
   encodeAppMessage,
   groupHangupEndsRecord,
+  groupHangupStopsRing,
   mkCallAnswered,
   mkCallBusy,
   mkCallHangup,
@@ -117,5 +118,37 @@ describe('groupHangupEndsRecord', () => {
     expect(groupHangupEndsRecord('declined')).toBe(false);
     expect(groupHangupEndsRecord(undefined)).toBe(false);
     expect(groupHangupEndsRecord('cancelled')).toBe(true);
+  });
+});
+
+/**
+ * The hangup that leaves a group call's room empty (gate of the `group_calls_mode` flip,
+ * 2026-11-16): it says so on the wire, and a ring still sounding stops on it or on the caller's
+ * unanswered end - on nothing else.
+ */
+describe('a group hangup that empties the room', () => {
+  it('carries roomEmpty through the wire only when set', () => {
+    const empty = decodeAppMessage(
+      encodeAppMessage(asGroupCallSignal(mkCallHangup('room-1', 'd', undefined, true)))
+    );
+    expect(empty?.groupCall?.roomEmpty).toBe(true);
+    const occupied = decodeAppMessage(
+      encodeAppMessage(asGroupCallSignal(mkCallHangup('room-1', 'd')))
+    );
+    expect(occupied?.groupCall?.roomEmpty ?? false).toBe(false);
+  });
+
+  it("stops a ring on the caller's unanswered end, or on an empty room, and never on a member leaving or declining", () => {
+    const hangup = (reason?: 'cancelled' | 'declined' | 'not-answered', roomEmpty = false) =>
+      mkCallHangup('room-1', 'd', reason, roomEmpty).call!;
+    expect(groupHangupStopsRing(hangup('cancelled', true), true)).toBe('caller-ended');
+    expect(groupHangupStopsRing(hangup('not-answered'), true)).toBe('caller-ended');
+    expect(groupHangupStopsRing(hangup(undefined, true), false)).toBe('room-empty');
+    expect(groupHangupStopsRing(hangup(undefined, true), true)).toBe('room-empty');
+    expect(groupHangupStopsRing(hangup(), false)).toBeNull();
+    expect(groupHangupStopsRing(hangup(), true)).toBeNull();
+    expect(groupHangupStopsRing(hangup('declined'), false)).toBeNull();
+    // A member's outcome is not the caller's: only the caller's end closes the ring.
+    expect(groupHangupStopsRing(hangup('cancelled'), false)).toBeNull();
   });
 });
