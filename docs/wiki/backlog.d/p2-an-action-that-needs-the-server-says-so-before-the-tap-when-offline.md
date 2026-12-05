@@ -1,8 +1,8 @@
 ## P2 - a payment, a booking, a seat-capped form, an admin action, a call or an MLS member add fails after the tap offline; it must say "needs a connection" before it (2026-11-30)
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 7, 33, 34, 37, 53 and the
 seat-capped half of 31). Outside chat, posts and the forms builder no screen reads `connectivity` at
