@@ -28,6 +28,7 @@ vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
 vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
+vi.mock('$lib/services/mailCheckSubscription', () => ({ setMailCheckWanted: vi.fn() }));
 
 import type { MailClient } from './mailClient.svelte';
 import type { MailSessionState, PasswordAskReason } from './mailSession';
@@ -35,9 +36,13 @@ import { armAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import {
   armNativeCopyIfCurrent,
   backgroundRefresh,
+  abortBackgroundRefresh,
   backgroundRefreshWanted,
   CursorEraseOrder,
   eraseCursorOnceStopped,
+  askBackgroundRefresh,
+  joinBackgroundRefresh,
+  mailCheckPushWanted,
   mailTabOnScreen,
   nativeCopyLeftBecause,
   nativeOwnsWatch,
@@ -294,10 +299,156 @@ describe('backgroundRefresh', () => {
     expect(await backgroundRefresh(f as never)).toBe('not_ready');
   });
 
+  it('an abandon during the sign-in CUTS its connection: the frozen renewal fails, the next wake signs in afresh', async () => {
+    let fail: (err: unknown) => void = () => undefined;
+    const session = {
+      state: { kind: 'signed_out' },
+      // A sign-in frozen across the suspension: it ends only when its connection is cut.
+      resume: vi.fn(
+        () =>
+          new Promise<boolean>((_resolve, reject) => {
+            fail = reject;
+          })
+      ),
+      abandonConnection: vi.fn(() => fail(new Error('mail transport closed'))),
+    };
+    const f = { ...facts(), client: { userId: 'u1', session } };
+    const abort = new AbortController();
+    const answer = backgroundRefresh(f as never, abort.signal);
+    await vi.waitFor(() => expect(session.resume).toHaveBeenCalled());
+    abort.abort();
+    expect(session.abandonConnection).toHaveBeenCalledTimes(1);
+    expect(await answer).toBe('failed');
+    // Once settled, the listener is gone: a later abort of the same signal cuts nothing more.
+    abort.signal.dispatchEvent(new Event('abort'));
+    expect(session.abandonConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sign-in that ends before any abandon leaves the connection alone', async () => {
+    const session = {
+      state: { kind: 'signed_out' },
+      resume: vi.fn(async () => false),
+      abandonConnection: vi.fn(),
+    };
+    const f = { ...facts(), client: { userId: 'u1', session } };
+    const abort = new AbortController();
+    expect(await backgroundRefresh(f as never, abort.signal)).toBe('not_ready');
+    abort.abort();
+    expect(session.abandonConnection).not.toHaveBeenCalled();
+  });
+
   it('a mailbox that needs its password is "not_ready", and nothing is read', async () => {
     const session = { state: { kind: 'signed_out' }, resume: vi.fn(async () => false) };
     const f = { ...facts(), client: { userId: 'u1', session } };
     expect(await backgroundRefresh(f as never)).toBe('not_ready');
+  });
+});
+
+describe('joinBackgroundRefresh (one check at a time)', () => {
+  it('a second wake while a check runs joins it: the delta is read once', async () => {
+    let finish: (a: 'done') => void = () => undefined;
+    const run = vi.fn(() => new Promise<'done'>((r) => (finish = r)));
+    const first = joinBackgroundRefresh(null, run);
+    const second = joinBackgroundRefresh(null, run);
+    expect(run).toHaveBeenCalledTimes(1);
+    finish('done');
+    expect(await first).toBe('done');
+    expect(await second).toBe('done');
+  });
+
+  it('once a check ended, the next wake runs its own', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    await joinBackgroundRefresh(null, run);
+    await joinBackgroundRefresh(null, run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a check that never settles is ended by the native expiry: its wakes settle, the next runs its own', async () => {
+    let signal: AbortSignal | null = null;
+    const frozen = vi.fn((_f: unknown, s: AbortSignal) => {
+      signal = s;
+      return new Promise<'done'>(() => undefined);
+    });
+    const first = joinBackgroundRefresh(null, frozen);
+    const joined = joinBackgroundRefresh(null, frozen);
+    abortBackgroundRefresh('the native budget expired');
+    expect(signal!.aborted).toBe(true);
+    expect(await first).toBe('failed');
+    expect(await joined).toBe('failed');
+
+    const run = vi.fn(async () => 'done' as const);
+    expect(await joinBackgroundRefresh(null, run)).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('an expiry with no check in flight changes nothing', async () => {
+    abortBackgroundRefresh('the native budget expired');
+    const run = vi.fn(async () => 'done' as const);
+    expect(await joinBackgroundRefresh(null, run)).toBe('done');
+  });
+});
+
+describe('askBackgroundRefresh (the native ask, ordered against its expiry)', () => {
+  it('an ask whose budget ended BEFORE it began starts no check, and its token is consumed', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    // The cold launch: the expiry lands while the ask still awaits the hook's readiness.
+    abortBackgroundRefresh('the native budget expired', 41);
+    expect(await askBackgroundRefresh(41, null, false, run)).toBe('expired');
+    expect(run).not.toHaveBeenCalled();
+    // Consumed: the same token never refuses twice, and another ask runs.
+    expect(await askBackgroundRefresh(42, null, false, run)).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('a token the native side recorded itself, before this module loaded, is refused the same way', async () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    (g.__canariMailExpired as Set<number> | undefined)?.clear();
+    g.__canariMailExpired = new Set([51]);
+    const run = vi.fn(async () => 'done' as const);
+    expect(await askBackgroundRefresh(51, null, false, run)).toBe('expired');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('the expiry of an ask its check serves abandons that check; another ask expiring does not', async () => {
+    let signal: AbortSignal | null = null;
+    const frozen = vi.fn((_f: unknown, s: AbortSignal) => {
+      signal = s;
+      return new Promise<'done'>(() => undefined);
+    });
+    const first = askBackgroundRefresh(61, null, false, frozen);
+    const joined = askBackgroundRefresh(62, null, false, frozen);
+    expect(frozen).toHaveBeenCalledTimes(1);
+    // 63 has not begun: recorded, and the check in flight is left alone.
+    abortBackgroundRefresh('the native budget expired', 63);
+    expect(signal!.aborted).toBe(false);
+    // 62 joined it: its budget ending abandons the check (its signal closes the read).
+    abortBackgroundRefresh('the native budget expired', 62);
+    expect(signal!.aborted).toBe(true);
+    expect(await first).toBe('failed');
+    expect(await joined).toBe('failed');
+    expect(await askBackgroundRefresh(63, null, false, frozen)).toBe('expired');
+  });
+
+  it('while the waiting loop runs, a wake reads nothing and says so (never "done")', async () => {
+    const run = vi.fn(async () => 'done' as const);
+    expect(await askBackgroundRefresh(71, null, true, run)).toBe('watching');
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('mailCheckPushWanted (the iPhone asks to be woken only when a woken check can open the mailbox)', () => {
+  it('an open mailbox whose password is NOT remembered does not subscribe', () => {
+    expect(mailCheckPushWanted(facts({ remembered: false }), null)).toBe(false);
+  });
+
+  it('a remembered password, the switch on and every fact read: subscribed', () => {
+    expect(mailCheckPushWanted(facts({ remembered: true }), null)).toBe(true);
+  });
+
+  it('the switch off or the mail off server-side unsubscribes; an unread fact leaves it', () => {
+    expect(mailCheckPushWanted(facts({ wanted: false }), null)).toBe(false);
+    expect(mailCheckPushWanted(facts({ mailOn: false }), null)).toBe(false);
+    expect(mailCheckPushWanted(facts({ client: null }), null)).toBeNull();
   });
 });
 
