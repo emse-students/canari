@@ -24,8 +24,8 @@ if MODE == "set":
     for provider in providers:
         provider.client_secret = expected(provider)
         provider.save()
-    print("SECRETS-SET")
+    ak_marker("SECRETS-SET")
 else:
     changed = [p.name for p in providers if p.client_secret != expected(p)]
     assert not changed, f"an apply rewrote the client secret of: {', '.join(changed)}"
-    print("SECRETS-KEPT")
+    ak_marker("SECRETS-KEPT")

@@ -698,4 +698,4 @@ finally:
     User.objects.filter(username__startswith="alumni-900").delete()
     User.objects.filter(username__startswith="alumni-e2e-").delete()
     Group.objects.filter(name="e2e-merge-superusers").delete()
-print("ENROLLMENT-OK")
+ak_marker("ENROLLMENT-OK")

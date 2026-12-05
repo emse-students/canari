@@ -207,4 +207,4 @@ finally:
         policy.delete()
     probe.delete()
 
-print("HANDOFF-READER-OK")
+ak_marker("HANDOFF-READER-OK")
