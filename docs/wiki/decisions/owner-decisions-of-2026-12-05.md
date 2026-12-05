@@ -40,3 +40,11 @@ durability, is what the media decision answers to.
 9. **The lead takes the authentik `2026.8.6` -> `2026.11.0` bump** (Dependabot #4228): dev first, with
    sign-ins checked on Canari, Sky, MiGallery and Le Cercle, then production with the next stable,
    after the morning preflight. Another agent does the work.
+10. **A photo or video that is sent keeps its ORIGINAL file name, even a dated camera name
+    (`IMG_20261129_143012.jpg`). This SUPERSEDES the 2026-11-29 decision** that a re-encoded file leaves
+    as `photo.<ext>` / `video.<ext>` (#4365). Asked whether to keep only the names people chose and
+    still neutralise the dated camera names, the owner chose "toujours le nom d'origine". The
+    re-encoders keep the picked name's stem and set the extension of the new type (`reencodedMediaName`);
+    an empty name alone falls back to `photo` / `video`, logged. The GPS, device and date METADATA
+    inside the file is still stripped. No public text promised neutral names, so none changed
+    ([video-preparation](../frontend/video-preparation.md)).

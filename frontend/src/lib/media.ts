@@ -266,7 +266,7 @@ import {
 } from '$lib/utils/mediaRequestLimits';
 import { prepareVideoForUpload, type PrepareVideoOptions } from '$lib/video/prepareVideoForUpload';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
-import { neutralMediaName } from '$lib/utils/neutralMediaName';
+import { reencodedMediaName } from '$lib/utils/reencodedMediaName';
 import { acquireDecryptedMediaBlobUrl, acquireRawMediaBlobUrl } from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
 import {
@@ -619,7 +619,7 @@ export async function compressImage(
     } catch (error) {
       return refuse('undecodable', error);
     }
-    const out = new File([cleaned as BlobPart], neutralMediaName('image/gif'), {
+    const out = new File([cleaned as BlobPart], reencodedMediaName(file.name, 'image/gif'), {
       type: 'image/gif',
       lastModified: file.lastModified,
     });
@@ -716,9 +716,9 @@ export async function compressImage(
       `${candidates.map((c) => `${c.type}=${c.size}`).join(' ')} -> ${best.type}=${best.size}` +
       `${best.size > file.size ? ' (LARGER than the original)' : ''}`
   );
-  // Named by what it now is, never by the picked name - a gallery's is its capture time.
+  // Keeps the picked name's stem, the extension follows the new type (owner, 2026-12-05).
   return {
-    file: new File([best], neutralMediaName(best.type), {
+    file: new File([best], reencodedMediaName(file.name, best.type), {
       type: best.type,
       lastModified: Date.now(),
     }),

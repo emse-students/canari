@@ -97,11 +97,16 @@ it passes the tags, blanks a track name and sends the video, and refuses a movie
   header (WebM, Matroska), a RIFF `AVI `. Both the chat pick and `preparePostMedia` ask it;
 - a picture is `compressImage`, re-encoded through a canvas ([chat](modules/chat.md)).
 
-**The name leaves too.** A gallery names a file by its capture time (`VID_20261129_143012.mp4`,
-`IMG_20261129_143012.jpg`), and the name travels to every reader inside the encrypted message
-(`MediaRef.fileName`). A prepared video and a re-encoded or cleaned picture are named by what they
-now are (`neutralMediaName`: `video.mp4`, `photo.webp`, `photo.jpg`, `photo.gif`), nothing of the
-source. **Documents keep their names, deliberately**: a mail attachment and a file of an
+**The name STAYS (owner, 2026-12-05, reversing 2026-11-29).** A gallery names a file by its capture
+time (`VID_20261129_143012.mp4`), and the name travels inside the encrypted message
+(`MediaRef.fileName`). #4365 replaced it by `photo.webp` / `video.mp4`; the owner was then asked
+whether to keep only the names people chose and still neutralise dated camera names, and chose "the
+original name, always". A prepared video and a re-encoded or cleaned picture keep the picked file's
+name stem and take the extension of their new type (`reencodedMediaName`: `IMG_1234.HEIC` ->
+`IMG_1234.webp`, `soiree.mov` -> `soiree.mp4`); an empty name, or a recorder `Blob` that has none,
+falls back to `photo` / `video` and is logged. Only the NAME is kept: the GPS, device and date
+metadata inside the file is still stripped
+([decision](../decisions/owner-decisions-of-2026-12-05.md)). **Documents keep their names too**: a mail attachment and a file of an
 association's document vault are sent as the member chose them, and the name is part of what they
 are. A voice note keeps the recorder's own name (`vocal_<ts>`): its time is the message's.
 

@@ -248,10 +248,10 @@ describe('a picture is always re-encoded, never handed back', () => {
     expect(out.file.name.endsWith('.jpg')).toBe(true);
   });
 
-  it('leaves with a neutral name, never the gallery name that is its capture time', async () => {
+  it('keeps the picked name stem, with the extension of the new type (owner, 2026-12-05)', async () => {
     const camera = file(jpegWithGps(), 'image/jpeg', 'IMG_20261129_143012.jpg');
     const out = await compressImage(camera, 1600, 1600, 0.85);
-    expect(out.file.name).toBe('photo.webp');
+    expect(out.file.name).toBe('IMG_20261129_143012.webp');
   });
 
   it('both re-encodes larger than the original: the smaller re-encode is still sent', async () => {
