@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { InvalidUserIdError } from './user-id';
 import { UsersService } from './users.service';
@@ -14,6 +14,12 @@ import {
   notepadDigest,
 } from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
+import { schoolMailDigestOf } from './school-mail-digest';
+import {
+  MAIL_SENDER_DAILY_CAP,
+  MAIL_SENDER_DAILY_WARN,
+  MailSenderVolume,
+} from './mail-sender-volume';
 
 /**
  * Blocking is exercised by `user-blocks.service.spec.ts`; here it only has to be present. An
@@ -571,6 +577,61 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     );
   });
 
+  it('keeps the school-mail digest with a kept class: the claim vanished, the address did not', async () => {
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      schoolMailDigest: 'd'.repeat(64),
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { service, update } = makeService(stored);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+        ...profile,
+        schoolMailDigest: null,
+      });
+      expect(update).not.toHaveBeenCalled();
+      expect(user.schoolMailDigest).toBe('d'.repeat(64));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('writes the school-mail digest with the class, and leaves it when the sign-in has none', async () => {
+    const stored = { id: 's1', displayName: 'A B', ...profile, promo: 2025, formation: 'ISMIN' };
+    const { service, update } = makeService(stored);
+    await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'student',
+      schoolMailDigest: 'd'.repeat(64),
+    });
+    expect(update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'student', schoolMailDigest: 'd'.repeat(64) })
+    );
+    // A sign-in that could not compute it (no key) says nothing about it: never cleared.
+    const keyless = makeService({ ...stored, schoolMailDigest: 'd'.repeat(64) });
+    await keyless.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      campus: 'saint-etienne',
+    });
+    expect(keyless.update.mock.calls[0][1]).not.toHaveProperty('schoolMailDigest');
+    // An unchanged digest is no change at all.
+    const same = makeService({ ...stored, mailClass: 'student', schoolMailDigest: 'd'.repeat(64) });
+    await same.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'student',
+      schoolMailDigest: 'd'.repeat(64),
+    });
+    expect(same.update).not.toHaveBeenCalled();
+  });
+
   it('leaves the stored class alone when the sign-in carried none (scope not granted)', async () => {
     const stored = {
       id: 's1',
@@ -885,5 +946,259 @@ describe('UsersService review cohort', () => {
     const { service, where } = makeService(false);
     await service.directory({ campus: 'saint-etienne' }, 'aa01');
     expect(where.some(([sql]) => sql.includes('reviewCohort'))).toBe(false);
+  });
+});
+
+/**
+ * `mailSendersOf` - which school-mail senders are members (docs/wiki/mail-client.md, D13). The
+ * repository is played by hand: the caller's row, then the rows holding the asked digests (the query
+ * builder; it also answers `isUserAdmin` for the review cohort's batch rule).
+ */
+describe('UsersService.mailSendersOf', () => {
+  const savedKey = process.env.SCHOOL_MAIL_DIGEST_KEY;
+  const savedCohort = process.env.SERVICE_ACCOUNT_USER_ID;
+  beforeEach(() => {
+    process.env.SCHOOL_MAIL_DIGEST_KEY = 'k'.repeat(40);
+    delete process.env.SERVICE_ACCOUNT_USER_ID;
+  });
+  afterEach(() => {
+    if (savedKey === undefined) delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+    else process.env.SCHOOL_MAIL_DIGEST_KEY = savedKey;
+    if (savedCohort === undefined) delete process.env.SERVICE_ACCOUNT_USER_ID;
+    else process.env.SERVICE_ACCOUNT_USER_ID = savedCohort;
+  });
+
+  function makeService(
+    caller: Partial<User> | null,
+    holders: Array<{ id: string; address: string }>,
+    invisible: string[] = []
+  ) {
+    const where: Array<[string, unknown]> = [];
+    const qb: Record<string, jest.Mock> = {};
+    for (const m of ['select', 'where', 'andWhere']) {
+      qb[m] = jest.fn().mockImplementation((sql?: unknown, params?: unknown) => {
+        if (m !== 'select') where.push([sql as string, params]);
+        return qb;
+      });
+    }
+    qb.getMany = jest
+      .fn()
+      .mockImplementation(async () =>
+        holders.map((h) => ({ id: h.id, schoolMailDigest: schoolMailDigestOf(h.address) }))
+      );
+    qb.getRawOne = jest.fn().mockResolvedValue({ admin: false });
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue(caller),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    } as unknown as Repository<User>;
+    const blocks = {
+      invisibleUserIdsFor: jest.fn().mockResolvedValue(invisible),
+    } as unknown as UserBlocksService;
+    return {
+      service: new UsersService(userRepository, {} as DataSource, blocks),
+      find: qb.getMany,
+      where,
+    };
+  }
+
+  const student = { id: 'me', mailClass: 'student' as const };
+
+  it('answers the member a school address names, keyed by the normalised address', async () => {
+    const { service, where } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+    ]);
+    const senders = await service.mailSendersOf('me', [' Jane.Doe@ETU.emse.fr', 'x@example.org']);
+    expect(senders).toEqual({ 'jane.doe@etu.emse.fr': 'u1' });
+    // Only digests reach the database - never an address.
+    expect(JSON.stringify(where)).not.toContain('jane.doe');
+    expect(JSON.stringify(where)).toContain(schoolMailDigestOf('jane.doe@etu.emse.fr'));
+  });
+
+  it('builds its answer as own data properties: an address named `__proto__` pollutes nothing', async () => {
+    const { service } = makeService(student, [{ id: 'u1', address: '__proto__@etu.emse.fr' }]);
+    const senders = (await service.mailSendersOf('me', ['__proto__@etu.emse.fr']))!;
+    expect(Object.getPrototypeOf(senders)).toBe(Object.prototype);
+    expect(Object.hasOwn(senders, '__proto__@etu.emse.fr')).toBe(true);
+  });
+
+  it('refuses a caller with no mail class, asks the database nothing more, and says it ONCE per account', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, find } = makeService({ id: 'me', mailClass: null }, []);
+    for (let i = 0; i < 3; i++) {
+      await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+        'only a school mailbox user'
+      );
+    }
+    await expect(service.mailSendersOf('other', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+      'only a school mailbox user'
+    );
+    expect(find).not.toHaveBeenCalled();
+    const said = warn.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes('no mail class'));
+    expect(said).toHaveLength(2);
+    expect(said[0]).toContain('[MAIL_SENDER] me ');
+    expect(said[1]).toContain('[MAIL_SENDER] other ');
+    warn.mockRestore();
+  });
+
+  it('refuses a caller whose stored fact is "no school address" (none), like one with no class', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service, find } = makeService({ id: 'me', mailClass: 'none' }, []);
+    await expect(service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).rejects.toThrow(
+      'only a school mailbox user'
+    );
+    expect(find).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('never looks up an address outside the school domains', async () => {
+    const { service, find } = makeService(student, []);
+    expect(await service.mailSendersOf('me', ['a@gmail.com', 'b@sub.emse.fr'])).toEqual({});
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('hides an Alumni duplicate waiting for its merge, as the pickers do (D56)', async () => {
+    const { service, where } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+    ]);
+    await service.mailSendersOf('me', ['jane.doe@etu.emse.fr']);
+    expect(where.some(([sql]) => sql.includes('NOT EXISTS (SELECT 1 FROM alumni_merges'))).toBe(
+      true
+    );
+  });
+
+  it('matches NOBODY for a digest two accounts hold, and says so ONCE per process', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+      { id: 'u2', address: 'jane.doe@etu.emse.fr' },
+    ]);
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toEqual({});
+    const said = warn.mock.calls.filter(([line]) => String(line).includes('held by 2 accounts'));
+    expect(said).toHaveLength(1);
+    expect(String(said[0][0])).not.toContain('jane.doe');
+    // No piece of the digest either: a prefix is a handle on the address for whoever holds the key.
+    expect(String(said[0][0])).not.toContain(
+      schoolMailDigestOf('jane.doe@etu.emse.fr')!.slice(0, 8)
+    );
+    warn.mockRestore();
+  });
+
+  it('answers a blocked or blocking member as no member at all', async () => {
+    const { service } = makeService(
+      student,
+      [
+        { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+        { id: 'u2', address: 'john.roe@emse.fr' },
+      ],
+      ['u2']
+    );
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr', 'john.roe@emse.fr'])).toEqual(
+      { 'jane.doe@etu.emse.fr': 'u1' }
+    );
+  });
+
+  it('answers a member across the review cohort boundary as no member, both ways', async () => {
+    process.env.SERVICE_ACCOUNT_USER_ID = 'rev1,rev2';
+    const holders = [
+      { id: 'u1', address: 'jane.doe@etu.emse.fr' },
+      { id: 'rev1', address: 'reviewer@emse.fr' },
+    ];
+    const asked = ['jane.doe@etu.emse.fr', 'reviewer@emse.fr'];
+    const member = makeService(student, holders).service;
+    expect(await member.mailSendersOf('me', asked)).toEqual({ 'jane.doe@etu.emse.fr': 'u1' });
+    const reviewer = makeService({ id: 'rev2', mailClass: 'staff' }, holders).service;
+    expect(await reviewer.mailSendersOf('rev2', asked)).toEqual({ 'reviewer@emse.fr': 'rev1' });
+  });
+
+  it('says an account past the daily bound of distinct senders, once, with no address', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, []);
+    for (let page = 0; page * 50 <= MAIL_SENDER_DAILY_WARN; page++) {
+      const addresses = Array.from({ length: 50 }, (_, i) => `p${page * 50 + i}@etu.emse.fr`);
+      await service.mailSendersOf('me', addresses);
+    }
+    await service.mailSendersOf('me', ['late@etu.emse.fr']);
+    const said = warn.mock.calls.filter(([line]) =>
+      String(line).includes('distinct school senders')
+    );
+    expect(said).toHaveLength(1);
+    expect(String(said[0][0])).not.toContain('@');
+    warn.mockRestore();
+  });
+
+  it('refuses (429, coded) a request past the daily cap of distinct senders, and still answers those already asked', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { service } = makeService(student, [{ id: 'u1', address: 'p0@etu.emse.fr' }]);
+    for (let page = 0; page * 50 < MAIL_SENDER_DAILY_CAP; page++) {
+      const addresses = Array.from({ length: 50 }, (_, i) => `p${page * 50 + i}@etu.emse.fr`);
+      await service.mailSendersOf('me', addresses);
+    }
+    const refusal = await service
+      .mailSendersOf('me', ['p0@etu.emse.fr', 'new@etu.emse.fr'])
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(HttpException);
+    expect((refusal as HttpException).getStatus()).toBe(429);
+    expect((refusal as HttpException).getResponse()).toEqual(
+      expect.objectContaining({ code: 'MAIL_SENDERS_DAILY_CAP', max: MAIL_SENDER_DAILY_CAP })
+    );
+    expect(await service.mailSendersOf('me', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    // Another account has its own day.
+    expect(await service.mailSendersOf('you', ['p0@etu.emse.fr'])).toEqual({
+      'p0@etu.emse.fr': 'u1',
+    });
+    warn.mockRestore();
+  });
+
+  it('answers "cannot tell" (null), never "no member", on an estate with no digest key', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+    const { service, find } = makeService(student, []);
+    expect(await service.mailSendersOf('me', ['jane.doe@etu.emse.fr'])).toBeNull();
+    expect(find).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe('MailSenderVolume', () => {
+  const digestOf = (i: number) => i.toString(16).padStart(16, '0').padEnd(64, '0');
+  const day1 = new Date('2026-11-30T10:00:00Z');
+
+  it('counts distinct digests per account per UTC day, says each account once, and a new day starts over', () => {
+    const volume = new MailSenderVolume();
+    const digests = Array.from({ length: MAIL_SENDER_DAILY_WARN }, (_, i) => digestOf(i));
+    const quiet = { refused: false, warnAt: null };
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
+    // The same ones again are not new.
+    expect(volume.record('a', digests, day1)).toEqual(quiet);
+    // Another account has its own count.
+    expect(volume.record('b', ['f'.repeat(64)], day1)).toEqual(quiet);
+    expect(volume.record('a', ['e'.repeat(64)], day1)).toEqual({
+      refused: false,
+      warnAt: MAIL_SENDER_DAILY_WARN + 1,
+    });
+    expect(volume.record('a', ['d'.repeat(64)], day1)).toEqual(quiet);
+    const day2 = new Date('2026-12-01T00:00:01Z');
+    expect(volume.record('a', ['e'.repeat(64)], day2)).toEqual(quiet);
+  });
+
+  it('refuses, recording nothing, a request that would pass the cap; the senders already seen stay open', () => {
+    const volume = new MailSenderVolume();
+    const all = Array.from({ length: MAIL_SENDER_DAILY_CAP }, (_, i) => digestOf(i));
+    expect(volume.record('a', all, day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(0), digestOf(MAIL_SENDER_DAILY_CAP)], day1)).toEqual({
+      refused: true,
+      warnAt: null,
+    });
+    expect(volume.record('a', [digestOf(0)], day1).refused).toBe(false);
+    expect(volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], day1).refused).toBe(true);
+    expect(
+      volume.record('a', [digestOf(MAIL_SENDER_DAILY_CAP)], new Date('2026-12-01T00:00:00Z'))
+        .refused
+    ).toBe(false);
   });
 });

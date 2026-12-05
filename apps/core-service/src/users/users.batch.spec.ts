@@ -43,7 +43,8 @@ describe('GET /users/batch', () => {
       {} as AccountErasureService,
       {} as never, // AuthSessionsService: no admin flag route here
       {} as AlumniMergeService,
-      {} as never // AlumniDuplicateQueue: the duplicates route is not under test
+      {} as never, // AlumniDuplicateQueue: the duplicates route is not under test
+      {} as never // PlatformService: the mail-senders route is not under test
     );
     return { controller, find };
   }
