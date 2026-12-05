@@ -38,7 +38,7 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  */
 
 /** The code of core-service's refusal past the daily cap of distinct senders (`refusal-codes.ts`). */
-export const MAIL_SENDERS_DAILY_CAP = 'MAIL_SENDERS_DAILY_CAP';
+const MAIL_SENDERS_DAILY_CAP = 'MAIL_SENDERS_DAILY_CAP';
 
 /**
  * The most addresses one request names: `maxAddressesPerRequest` of
