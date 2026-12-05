@@ -95,6 +95,11 @@ export type TabMessageBody =
   | {
       type: 'unread_counts';
       counts: Record<string, { count: number; mark: number }>;
+      /**
+       * The newest-row time (ms) the same answer gave for the salons whose time moved, by
+       * conversation key: what the home card orders by. Absent from an older leader.
+       */
+      lastAt?: Record<string, number>;
     };
 
 /**
@@ -258,9 +263,16 @@ export function publishReadState(
 }
 
 /** From the leader tab: the salon counts a server answer just moved (see `unread_counts`). */
-export function publishUnreadCounts(counts: Record<string, { count: number; mark: number }>): void {
-  if (Object.keys(counts).length === 0) return;
-  publishTabMessageUpdate({ type: 'unread_counts', counts });
+export function publishUnreadCounts(
+  counts: Record<string, { count: number; mark: number }>,
+  lastAt: Record<string, number> = {}
+): void {
+  if (Object.keys(counts).length === 0 && Object.keys(lastAt).length === 0) return;
+  publishTabMessageUpdate({
+    type: 'unread_counts',
+    counts,
+    ...(Object.keys(lastAt).length > 0 ? { lastAt } : {}),
+  });
 }
 
 /** Subscribes follower tabs to leader-originated message updates. */
