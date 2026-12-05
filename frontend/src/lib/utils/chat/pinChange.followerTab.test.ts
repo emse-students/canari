@@ -70,9 +70,11 @@ describe('a PIN change from a follower tab', () => {
     const leader = await realm();
     const follower = await realm();
     await leader.state.saveMlsState(userId, new Uint8Array([1])); // untagged: the stored state
-    // Both tabs boot from that state (the read seeds each realm's snapshot counter)...
-    await leader.state.loadMlsState(userId);
-    await follower.state.loadMlsState(userId);
+    // Both tabs boot from that state: each reads it and installs its client over it (the read seeds
+    // each realm's snapshot counter, the install adopts the record the state was read with)...
+    for (const tab of [leader, follower]) {
+      tab.state.adoptLoadedMlsState(userId, (await tab.state.loadMlsState(userId))!);
+    }
     // ...and only the leader runs MLS, so only the leader checkpoints after.
     for (const b of [2, 3]) {
       const capture = leader.state.tagMlsSnapshot(new Uint8Array([b]), 'checkpoint');
