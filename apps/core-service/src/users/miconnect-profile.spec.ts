@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { cursusViewsOf, parseProfileClaims, PROFILE_CURSUS_BEHIND } from './miconnect-profile';
 
@@ -67,6 +68,44 @@ describe('parseProfileClaims', () => {
     }
     expect(warn.mock.calls.flat().join(' ')).not.toContain('example.org');
     warn.mockRestore();
+  });
+
+  describe('the keyed digest of the school address (D13)', () => {
+    const key = 'k'.repeat(40);
+    let saved: string | undefined;
+    beforeEach(() => {
+      saved = process.env.SCHOOL_MAIL_DIGEST_KEY;
+      process.env.SCHOOL_MAIL_DIGEST_KEY = key;
+    });
+    afterEach(() => {
+      if (saved === undefined) delete process.env.SCHOOL_MAIL_DIGEST_KEY;
+      else process.env.SCHOOL_MAIL_DIGEST_KEY = saved;
+    });
+    const granted = (claims: object) => parseProfileClaims(claims, 'abcd1234', true);
+
+    it('is the HMAC of the NORMALISED address, and the profile never holds the address', () => {
+      const profile = granted({ school_mail: ' Jane.Doe@ETU.emse.fr ' });
+      expect(profile.schoolMailDigest).toBe(
+        createHmac('sha256', key).update('canari-school-mail-v1|jane.doe@etu.emse.fr').digest('hex')
+      );
+      expect(JSON.stringify(profile).toLowerCase()).not.toContain('jane.doe');
+    });
+
+    it('is cleared by a granted sign-in with no school address, and absent when not granted', () => {
+      expect(granted({}).schoolMailDigest).toBeNull();
+      expect(parseProfileClaims({ school_mail: 'jane.doe@etu.emse.fr' })).not.toHaveProperty(
+        'schoolMailDigest'
+      );
+    });
+
+    it('is ABSENT, never null, when this process has no key: a lost key clears nothing', () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      process.env.SCHOOL_MAIL_DIGEST_KEY = 'short';
+      const profile = granted({ school_mail: 'jane.doe@etu.emse.fr' });
+      expect(profile.mailClass).toBe('student');
+      expect(profile).not.toHaveProperty('schoolMailDigest');
+      warn.mockRestore();
+    });
   });
 
   it('a sign-in NOT granted school_mail carries no class at all, so it cannot clear one', () => {
