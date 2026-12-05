@@ -130,6 +130,45 @@ describe('openSessionForAnsweredCall', () => {
     expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('phone-locked');
   });
 
+  it('a phone LOCKED WHILE THE SWITCH WAS CONFIRMED never opens: read again before the hold', async () => {
+    let locked = false;
+    const deviceUnlockedAndActive = vi.fn(async () => !locked);
+    const login = vi.fn(async () => true);
+    const outcome = await openSessionForAnsweredCall(
+      deps({
+        deviceUnlockedAndActive,
+        confirmModeLive: async () => {
+          locked = true; // the person pressed the side button during the probe
+          return 'on';
+        },
+        login,
+      })
+    );
+    expect(outcome).toBe('refused');
+    expect(deviceUnlockedAndActive).toHaveBeenCalledTimes(2);
+    expect(login).not.toHaveBeenCalled();
+    expect(appLockHeldForCall()).toBe(false);
+    expect(log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('phone-locked');
+  });
+
+  it('the second phone read is the last await: a lock during the key read is seen too', async () => {
+    let locked = false;
+    const login = vi.fn(async () => true);
+    const outcome = await openSessionForAnsweredCall(
+      deps({
+        deviceUnlockedAndActive: async () => !locked,
+        keyHardwareHeld: async () => {
+          locked = true;
+          return true;
+        },
+        login,
+      })
+    );
+    expect(outcome).toBe('refused');
+    expect(login).not.toHaveBeenCalled();
+    expect(appLockHeldForCall()).toBe(false);
+  });
+
   it('a PIN typed while the switch was confirmed wins: refused, nothing held, no login', async () => {
     let pinSubmitted = false;
     const login = vi.fn(async () => true);

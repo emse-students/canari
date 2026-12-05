@@ -550,33 +550,13 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new ForbiddenException('This call does not belong to this conversation');
     }
-    if (binding.maxSeats !== undefined) {
-      this.assertSpeaksTheMesh(
-        userId,
-        groupCallVersion,
-        `join-token room=${roomId}`,
-        binding.mode !== undefined ? GROUP_CALL_SFU_VERSION : GROUP_CALL_MESH_VERSION
-      );
-      // The review cohort's boundary, as at `initiate` and `ring`: every participant the joiner
-      // would be paired with, the caller included.
-      this.refuseAcrossReviewCohort(
-        userId,
-        [binding.callerId, ...(await this.otherMemberIds(groupId, userId))],
-        `join-token room=${roomId}`
-      );
-      // A GROUP call: a member in a block with any other member is DROPPED - never given a token,
-      // so never paired with anyone in the mesh, whose legs expose each address (D4).
-      await this.refuseDroppedMember(
-        userId,
-        groupId,
-        binding.callerId,
-        `join-token room=${roomId}`
-      );
-    } else {
-      // A block set WHILE the call rang: `initiate` refused every block that already stood, so
-      // this is the only one left, and it is answered before a token lets the two be connected.
-      await this.refuseIfBlocked(userId, [binding.callerId], `join-token room=${roomId}`);
-    }
+    await this.refuseJoinOf(
+      userId,
+      groupId,
+      binding,
+      groupCallVersion,
+      `join-token room=${roomId}`
+    );
     const answerByRaw = await this.redis.get(callAnswerByKey(roomId));
     const answerBy = answerByRaw === null ? null : Number(answerByRaw);
     if (answerBy === null || !Number.isFinite(answerBy)) {
@@ -628,20 +608,60 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * THE REFUSALS A JOIN OF `binding` MEETS, in ONE place: `room-token` gives no token past them, and
+   * `noteAnswerOnRing` holds no answer past them (a caller would otherwise wait for a join that can
+   * only be refused). A GROUP call: the joiner's group-call protocol, the review cohort's boundary
+   * with every participant, and the member a block drops; a 1:1 call: a block set while it rang.
+   */
+  private async refuseJoinOf(
+    userId: string,
+    groupId: string,
+    binding: CallRoomBinding,
+    groupCallVersion: unknown,
+    scope: string
+  ): Promise<void> {
+    if (binding.maxSeats !== undefined) {
+      this.assertSpeaksTheMesh(
+        userId,
+        groupCallVersion,
+        scope,
+        binding.mode !== undefined ? GROUP_CALL_SFU_VERSION : GROUP_CALL_MESH_VERSION
+      );
+      // The review cohort's boundary, as at `initiate` and `ring`: every participant the joiner
+      // would be paired with, the caller included.
+      this.refuseAcrossReviewCohort(
+        userId,
+        [binding.callerId, ...(await this.otherMemberIds(groupId, userId))],
+        scope
+      );
+      // A GROUP call: a member in a block with any other member is DROPPED - never given a token,
+      // so never paired with anyone in the mesh, whose legs expose each address (D4).
+      await this.refuseDroppedMember(userId, groupId, binding.callerId, scope);
+    } else {
+      // A block set WHILE the call rang: `initiate` refused every block that already stood, so
+      // this is the only one left, and it is answered before a token lets the two be connected.
+      await this.refuseIfBlocked(userId, [binding.callerId], scope);
+    }
+  }
+
+  /**
    * Records an answer given ON THE NATIVE RING of a phone (`POST mls/push/call-answered`, PushSecret:
    * the app may still be killed or locked). The answer reaches the server at the TAP, so a person who
    * answered in time keeps the call while they unlock the phone and the app opens: the room token is
    * then honoured past the ring window ({@link requestRoomToken}) and the caller's ring waits for the
    * join ({@link answeredOnRing}), both bounded by {@link CALL_ANSWER_JOIN_SEC}.
    *
-   * Refused like `room-token`: not a member (403), a room of another conversation (403), the caller
-   * itself (403), no such room, a closed window or an ended ring (410) - a tap after the window is
-   * not an answer.
+   * Refused like `room-token` ({@link refuseJoinOf}, the same function): not a member (403), a room
+   * of another conversation (403), a block, the review cohort, or - for a group call - a device whose
+   * REGISTERED group-call protocol (`push_tokens.groupCallVersion`, written by the build at its push
+   * registration) cannot join it; plus the caller itself (403), no such room, a closed window or an
+   * ended ring (410) - a tap after the window is not an answer.
    *
    * @returns The instant (epoch ms) until which this user may join.
    */
   async noteAnswerOnRing(
     userId: string,
+    deviceId: string,
     groupId: string,
     roomId: string
   ): Promise<{ joinBy: number }> {
@@ -664,18 +684,17 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
       );
       throw new ForbiddenException('The caller cannot answer its own call');
     }
-    // The blocks are answered as `room-token` answers them: an answer cannot hold a call the token
-    // would be refused for.
-    if (binding.maxSeats !== undefined) {
-      await this.refuseDroppedMember(
-        userId,
-        groupId,
-        binding.callerId,
-        `ring answer room=${roomId}`
-      );
-    } else {
-      await this.refuseIfBlocked(userId, [binding.callerId], `ring answer room=${roomId}`);
-    }
+    // Answered as `room-token` answers them: an answer cannot hold a call the token would be refused
+    // for. The device's protocol is the one its build registered with its push token - the native
+    // ring carries no version of its own.
+    const device = await this.pushTokenRepo.findOne({ where: { userId, deviceId } });
+    await this.refuseJoinOf(
+      userId,
+      groupId,
+      binding,
+      device?.groupCallVersion,
+      `ring answer room=${roomId}`
+    );
     const answerByRaw = await this.redis.get(callAnswerByKey(roomId));
     const answerBy = answerByRaw === null ? null : Number(answerByRaw);
     if (answerBy === null || !Number.isFinite(answerBy) || Date.now() > answerBy) {

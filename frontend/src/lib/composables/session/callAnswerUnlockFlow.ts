@@ -73,12 +73,16 @@ export async function openSessionForAnsweredCall(
   if (!deviceUnlockedAndActive) return refuse('phone-locked');
   const mode = await deps.confirmModeLive();
   const keyHardwareHeld = mode === 'on' ? await deps.keyHardwareHeld(deps.userId) : false;
+  // The phone is read AGAIN, as the LAST await before the hold: the confirmation can take seconds,
+  // and a phone locked meanwhile must not get a session. Nothing is awaited between this read and
+  // the hold below, so it is the state the hold is taken in.
+  const stillUnlockedAndActive = mode === 'on' ? await deps.deviceUnlockedAndActive() : false;
   const verdict = decideCallAnswerUnlock({
     // Read AGAIN after the awaits: an answer can expire or be taken while they ran.
     nativeAnswerHeld: deps.nativeAnswerHeld(),
     phone: deps.phone,
     mode,
-    deviceUnlockedAndActive,
+    deviceUnlockedAndActive: deviceUnlockedAndActive && stillUnlockedAndActive,
     keyHardwareHeld,
     // LAST, and synchronous up to the hold below: nothing can start between the read and the hold.
     sessionIdle: deps.sessionIdle(),

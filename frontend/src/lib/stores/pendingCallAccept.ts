@@ -26,6 +26,8 @@
  */
 import { appendLog } from '$lib/utils/sessionLog';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { isIosTauriRuntime } from '$lib/utils/appVersion';
+import { deviceUnlockedAndActive } from '$lib/mobile/deviceLock';
 import {
   getTabLeadership,
   isSingleWebviewRuntime,
@@ -297,6 +299,20 @@ async function drainOnce(): Promise<void> {
       : known;
   if (side === 'follower') {
     console.debug('[CallAccept] a follower tab leaves the native answer file for the leader');
+    return;
+  }
+  // ON THE IPHONE THE ANSWER IS THE PAGE'S ONLY ONCE THE APP IS ACTIVE ON AN UNLOCKED PHONE. Until
+  // then a CallKit End may still cancel it by removing the file (`CanariCancelPendingCallAccept`),
+  // and a page PushKit launched in the background must not already hold it in memory - nor decide
+  // the call-answer unlock on it while the phone is locked, which would spend the answer on a
+  // refusal. The file is LEFT where it is: the handover at `didBecomeActive` tells the page
+  // (`canari:call-accept`), which drains it then and decides again. The file stays single-use - the
+  // drain that reads it clears it - and its 2-minute bound runs from the native tap, not the drain.
+  // Android has no such handover (the answer intent IS the activation), so it drains as before.
+  if (isIosTauriRuntime() && !(await deviceUnlockedAndActive(appendLog))) {
+    appendLog(
+      '[CallAccept] the app is not active on an unlocked iPhone - any answer file is left for the handover'
+    );
     return;
   }
   let raw: string | null;

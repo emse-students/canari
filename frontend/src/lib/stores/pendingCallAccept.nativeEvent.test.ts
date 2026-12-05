@@ -11,6 +11,12 @@ const invoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: () => true }));
+/** The platform, and the native "unlocked and active" fact the iPhone's drain is gated on. */
+let ios = false;
+let unlockedAndActive = true;
+const deviceLockRead = vi.fn(async () => unlockedAndActive);
+vi.mock('$lib/utils/appVersion', () => ({ isIosTauriRuntime: () => ios }));
+vi.mock('$lib/mobile/deviceLock', () => ({ deviceUnlockedAndActive: () => deviceLockRead() }));
 /** The tab's side of the election, and the leader-change subscribers, driven by each test. */
 let leadership: 'undecided' | 'leader' | 'follower' = 'leader';
 /** Whether the page runs in a single-instance webview (the election's own rule for Tauri). */
@@ -64,6 +70,9 @@ afterEach(() => {
   leadership = 'leader';
   singleWebview = true;
   setPendingCallAcceptRecordedListener(null);
+  ios = false;
+  unlockedAndActive = true;
+  deviceLockRead.mockClear();
 });
 
 describe('canari:call-accept', () => {
@@ -175,5 +184,61 @@ describe('the drain a cold start decides on', () => {
     nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() - 10 * 60_000 });
     await drainNativePendingCallAccept();
     expect(hasFreshNativeCallAnswer()).toBe(false);
+  });
+});
+
+/**
+ * ON THE IPHONE, A DRAIN BEFORE THE APP IS ACTIVE ON AN UNLOCKED PHONE LEAVES THE FILE (GO re-review
+ * of #4470): a PushKit background launch, or a CallKit answer still on the lock screen, must not
+ * spend the answer - on a `phone-locked` refusal of the call-answer unlock, or in a memory a CallKit
+ * End can no longer cancel. The handover at activation tells the page, which drains it then.
+ */
+describe('the iPhone drains the answer only once the app is active on an unlocked phone', () => {
+  it('a background launch leaves the file; the handover drains it ONCE and decides again', async () => {
+    ios = true;
+    unlockedAndActive = false;
+    const recorded = vi.fn();
+    setPendingCallAcceptRecordedListener(recorded);
+    nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() });
+
+    // The mount and the cold start drain while the app is in the background: nothing is read.
+    await Promise.all([drainNativePendingCallAccept(), drainNativePendingCallAccept()]);
+    expect(deviceLockRead).toHaveBeenCalledTimes(1);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(hasFreshNativeCallAnswer()).toBe(false);
+    expect(recorded).not.toHaveBeenCalled();
+
+    // The person unlocks and the app becomes active: the handover's event drains it.
+    unlockedAndActive = true;
+    const stop = listenForNativeCallAccept();
+    window.dispatchEvent(new CustomEvent(NATIVE_CALL_ACCEPT_EVENT));
+    await settle();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(hasFreshNativeCallAnswer()).toBe(true);
+    expect(recorded).toHaveBeenCalledTimes(1);
+
+    // Single-use: a repeated handover finds the file gone and decides nothing a second time.
+    window.dispatchEvent(new CustomEvent(NATIVE_CALL_ACCEPT_EVENT));
+    await settle();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(recorded).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('an answer left past its bound is drained at the handover but is no fresh answer', async () => {
+    ios = true;
+    nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() - 10 * 60_000 });
+    await drainNativePendingCallAccept();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(hasFreshNativeCallAnswer()).toBe(false);
+  });
+
+  it('Android drains at once, unlocked or not - its answer intent is the activation', async () => {
+    unlockedAndActive = false;
+    nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() });
+    await drainNativePendingCallAccept();
+    expect(deviceLockRead).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(hasFreshNativeCallAnswer()).toBe(true);
   });
 });

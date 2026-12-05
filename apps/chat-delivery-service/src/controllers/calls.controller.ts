@@ -12,7 +12,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
-import { PUSH_SECRET_USER, PushSecretGuard } from '../guards/push-secret.guard';
+import { PUSH_SECRET_DEVICE, PUSH_SECRET_USER, PushSecretGuard } from '../guards/push-secret.guard';
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
 import { CallsService, type RingEndReason } from '../services/calls.service';
 import { sanitizeQueryValue } from '../utils/sanitize';
@@ -149,14 +149,18 @@ export class CallsController {
     // THE PROVEN USER, never the body's: `PushSecretGuard` wrote the user whose PushSecret it
     // verified (lowercased), first on this route.
     const proven = req[PUSH_SECRET_USER];
-    if (typeof proven !== 'string' || proven === '') {
-      this.logger.error('[call] ring answer: no proven user on a PushSecret route - refused');
+    const provenDevice = req[PUSH_SECRET_DEVICE];
+    if (typeof proven !== 'string' || proven === '' || typeof provenDevice !== 'string') {
+      this.logger.error(
+        '[call] ring answer: no proven user or device on a PushSecret route - refused'
+      );
       throw new BadRequestException('No proven user');
     }
     const userId = sanitizeQueryValue(proven, 'userId');
+    const deviceId = sanitizeQueryValue(provenDevice, 'deviceId');
     const safeGroupId = sanitizeQueryValue(String(body?.groupId ?? ''), 'groupId');
     const safeCallId = sanitizeQueryValue(String(body?.callId ?? ''), 'callId');
-    return this.callsService.noteAnswerOnRing(userId, safeGroupId, safeCallId);
+    return this.callsService.noteAnswerOnRing(userId, deviceId, safeGroupId, safeCallId);
   }
 
   /**

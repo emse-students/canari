@@ -192,6 +192,18 @@ describe('M1: nothing of the account leaves through the share host while held', 
  * the root layout and the shell mount more: each component either sits behind `!heldForCall`, reads
  * the hold itself, or is named here with why it shows nothing of the account. A new component in
  * either file fails this test until it is classified.
+ *
+ * WHAT THIS TEST DOES NOT SEE - a static read of two files, so its proof stops at their text:
+ * - a surface NESTED inside a classified component: only the root layout's and the shell's own
+ *   tags are read, so a child a "shows nothing" component mounts later is not classified here;
+ * - a component mounted from script (`mount()`) or through `<svelte:component>` / a dynamic tag:
+ *   no tag of the component's name appears, so the scan never meets it;
+ * - a component used TWICE in one file: it is classified by name, once, so a second use outside
+ *   the `!heldForCall` block passes on the first use's classification;
+ * - an account read other than `globalSession.isLoggedIn` (the user id, a store of conversations,
+ *   a notification count): only `isLoggedIn` readers are listed, so a surface gated on another
+ *   account fact is not asked whether it also reads the hold.
+ * Each of these needs a review of the change that introduces it; this test is the floor.
  */
 describe('S5: the surfaces outside the page render are each classified', () => {
   const layout = readSource('src/routes/+layout.svelte');

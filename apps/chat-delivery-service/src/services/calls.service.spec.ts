@@ -72,6 +72,7 @@ describe('CallsService', () => {
   };
   const pushTokenRepo = {
     find: jest.fn(),
+    findOne: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
     /** The push delivery record's writes (migration 054); answered empty. */
@@ -1324,7 +1325,9 @@ describe('CallsService', () => {
 
         const tappedAt = 1_000_000 + 13_000;
         now.mockReturnValue(tappedAt);
-        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).resolves.toEqual({
+        await expect(
+          service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId)
+        ).resolves.toEqual({
           joinBy: tappedAt + CALL_ANSWER_JOIN_SEC * 1000,
         });
 
@@ -1344,7 +1347,7 @@ describe('CallsService', () => {
         now.mockReturnValue(1_000_000);
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
-        await service.noteAnswerOnRing('callee', 'group-1', roomId);
+        await service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId);
 
         now.mockReturnValue(1_000_000 + CALL_RING_TIMEOUT_SEC * 1000 + 1);
         await expect(service.requestRoomToken('other', 'group-1', roomId)).rejects.toThrow(
@@ -1357,9 +1360,11 @@ describe('CallsService', () => {
         now.mockReturnValue(1_000_000);
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
-        await service.noteAnswerOnRing('callee', 'group-1', roomId);
+        await service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId);
         now.mockReturnValue(1_000_000 + 40_000);
-        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).resolves.toEqual({
+        await expect(
+          service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId)
+        ).resolves.toEqual({
           joinBy: 1_000_000 + CALL_ANSWER_JOIN_SEC * 1000,
         });
       });
@@ -1370,9 +1375,9 @@ describe('CallsService', () => {
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
         now.mockReturnValue(1_000_000 + CALL_RING_TIMEOUT_SEC * 1000 + 1);
-        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).rejects.toThrow(
-          GoneException
-        );
+        await expect(
+          service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId)
+        ).rejects.toThrow(GoneException);
         await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
           waitMs: null,
         });
@@ -1382,21 +1387,21 @@ describe('CallsService', () => {
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
         await service.endRing('caller', 'group-1', roomId, 'cancelled');
-        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).rejects.toThrow(
-          GoneException
-        );
+        await expect(
+          service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId)
+        ).rejects.toThrow(GoneException);
       });
 
       it('the caller cannot answer its own call, and a room of another group is refused', async () => {
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
-        await expect(service.noteAnswerOnRing('caller', 'group-1', roomId)).rejects.toThrow(
-          ForbiddenException
-        );
+        await expect(
+          service.noteAnswerOnRing('caller', 'caller-dev', 'group-1', roomId)
+        ).rejects.toThrow(ForbiddenException);
         groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-2', userId: 'mallory' });
-        await expect(service.noteAnswerOnRing('mallory', 'group-2', roomId)).rejects.toThrow(
-          ForbiddenException
-        );
+        await expect(
+          service.noteAnswerOnRing('mallory', 'mallory-dev', 'group-2', roomId)
+        ).rejects.toThrow(ForbiddenException);
       });
 
       it('the caller reads how long a callee who answered on the ring may still join', async () => {
@@ -1407,7 +1412,7 @@ describe('CallsService', () => {
         await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
           waitMs: null,
         });
-        await service.noteAnswerOnRing('callee', 'group-1', roomId);
+        await service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId);
 
         now.mockReturnValue(1_000_000 + CALL_RING_TIMEOUT_SEC * 1000);
         await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
@@ -1426,9 +1431,9 @@ describe('CallsService', () => {
         const refuse = jest
           .spyOn(service as unknown as { refuseIfBlocked: () => Promise<void> }, 'refuseIfBlocked')
           .mockRejectedValue(new ForbiddenException('blocked'));
-        await expect(service.noteAnswerOnRing('callee', 'group-1', roomId)).rejects.toThrow(
-          ForbiddenException
-        );
+        await expect(
+          service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId)
+        ).rejects.toThrow(ForbiddenException);
         refuse.mockRestore();
         await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
           waitMs: null,
@@ -1439,7 +1444,7 @@ describe('CallsService', () => {
         const { roomId } = await service.initiateCall('caller', 'group-1');
         await ring(roomId);
         redis.multi.mockClear();
-        await service.noteAnswerOnRing('callee', 'group-1', roomId);
+        await service.noteAnswerOnRing('callee', 'callee-dev', 'group-1', roomId);
         expect(redis.multi).toHaveBeenCalledTimes(1);
         expect(redis.hsetnx).toHaveBeenCalledTimes(1);
         expect(redis.pexpire).toHaveBeenCalledTimes(1);
@@ -1979,6 +1984,100 @@ describe('CallsService', () => {
         .catch((e: unknown) => e);
       expect((refusal as ForbiddenException).getResponse()).toMatchObject({
         code: 'GROUP_CALL_CLIENT_TOO_OLD',
+      });
+    });
+
+    /**
+     * An answer on the native ring meets the SAME refusals as the join it announces
+     * (`refuseJoinOf`): the caller must not wait out the join window for a join `room-token` would
+     * refuse. The native ring carries no version, so the protocol read is the answering DEVICE's
+     * registered `groupCallVersion`.
+     */
+    describe('an answer on the native ring of a group call', () => {
+      const openAndRing = async () => {
+        groupCallsMode = 'mesh';
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+        jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+        const { roomId } = await service.initiateCall('caller', 'group-1', false, 1);
+        groupMemberRepo.find.mockResolvedValue(members('caller'));
+        await service.ringGroup('caller', 'group-1', roomId, false);
+        groupMemberRepo.find.mockResolvedValue(members('caller', 'b', 'c', 'd'));
+        groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'c' });
+        return roomId;
+      };
+
+      it('a device whose registered build cannot join the mesh holds nothing', async () => {
+        const roomId = await openAndRing();
+        pushTokenRepo.findOne.mockResolvedValue({
+          userId: 'c',
+          deviceId: 'c1',
+          groupCallVersion: 0,
+        });
+
+        const refusal = await service
+          .noteAnswerOnRing('c', 'c1', 'group-1', roomId)
+          .catch((e: unknown) => e);
+
+        expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+          code: 'GROUP_CALL_CLIENT_TOO_OLD',
+        });
+        expect(pushTokenRepo.findOne).toHaveBeenCalledWith({
+          where: { userId: 'c', deviceId: 'c1' },
+        });
+        await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
+          waitMs: null,
+        });
+      });
+
+      it('a device with no registration at all is refused the same way', async () => {
+        const roomId = await openAndRing();
+        pushTokenRepo.findOne.mockResolvedValue(null);
+
+        const refusal = await service
+          .noteAnswerOnRing('c', 'c1', 'group-1', roomId)
+          .catch((e: unknown) => e);
+
+        expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+          code: 'GROUP_CALL_CLIENT_TOO_OLD',
+        });
+      });
+
+      it('an answer across the review cohort holds nothing', async () => {
+        const roomId = await openAndRing();
+        pushTokenRepo.findOne.mockResolvedValue({
+          userId: 'c',
+          deviceId: 'c1',
+          groupCallVersion: 1,
+        });
+        const saved = process.env.SERVICE_ACCOUNT_USER_ID;
+        process.env.SERVICE_ACCOUNT_USER_ID = 'c';
+        try {
+          const refusal = await service
+            .noteAnswerOnRing('c', 'c1', 'group-1', roomId)
+            .catch((e: unknown) => e);
+          expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+            code: 'REVIEW_COHORT_BOUNDARY',
+          });
+        } finally {
+          if (saved === undefined) delete process.env.SERVICE_ACCOUNT_USER_ID;
+          else process.env.SERVICE_ACCOUNT_USER_ID = saved;
+        }
+        await expect(service.answeredOnRing('caller', 'group-1', roomId)).resolves.toEqual({
+          waitMs: null,
+        });
+      });
+
+      it('a device whose build speaks the mesh holds the call', async () => {
+        const roomId = await openAndRing();
+        pushTokenRepo.findOne.mockResolvedValue({
+          userId: 'c',
+          deviceId: 'c1',
+          groupCallVersion: 1,
+        });
+
+        await expect(service.noteAnswerOnRing('c', 'c1', 'group-1', roomId)).resolves.toEqual({
+          joinBy: expect.any(Number),
+        });
       });
     });
 

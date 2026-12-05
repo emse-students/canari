@@ -2216,6 +2216,9 @@
         // A LAUNCH THAT IS AN ANSWER ON THE RING (owner decision of 2026-12-05): the drain is joined
         // first - the answer may be what launched the app - and, when the facts allow it, the session
         // opens for the call with the keypad held over everything else (`callAnswerUnlockFlow.ts`).
+        // An iPhone launched in the background drains nothing here: the file waits for the
+        // handover at activation, whose drain decides again through the recorded-answer listener
+        // (`drainOnce`, `setPendingCallAcceptRecordedListener`).
         await drainNativePendingCallAccept();
         if (
           await openSessionForAnsweredCallHere(savedUser, 'cold start', { ownsLoginFlag: true })

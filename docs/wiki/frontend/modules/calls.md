@@ -1449,7 +1449,9 @@ switch is `on`; **the PHONE is unlocked and the app active, read natively at tha
 owner's "téléphone déverrouillé", `mobile/deviceLock.ts`: Android `!KeyguardManager.isDeviceLocked`
 with the activity resumed, `MainActivity.DeviceLockBridge`; iOS `applicationState == Active` and
 `isProtectedDataAvailable`, the `canariDeviceLock` reply handler - a PushKit background launch or a
-CallKit answer still on the lock screen is neither, and a missing or failing read is "locked"); the
+CallKit answer still on the lock screen is neither, and a missing or failing read is "locked"; it is
+read TWICE, before the switch's probe and again as the last await before the hold, so a phone locked
+during the probe's seconds opens nothing); the
 account's at-rest key is hardware-held (its unattended copy exists); and no other unlock is under way
 (`sessionIdle`: no PIN submit in flight, no login the flow does not own, not logged in - read last,
 synchronously before the hold, so a PIN typed during the probe wins). Anything else is the ordinary
@@ -1466,6 +1468,16 @@ raise, and the keypad stays busy while the call-only login runs). The keypad is 
 await once the session is up. `startLoginFlow` drains the native answer first
 (single-flight; an undecided tab election in the one webview of a phone counts as leader), and an
 answer recorded while the keypad is already up runs the same flow.
+
+**The iPhone drains the answer only once the app is active on an unlocked phone** (`drainOnce` in
+`stores/pendingCallAccept.ts`). A page PushKit launched in the background, or a CallKit answer still
+on the lock screen, leaves `pending_call_accept.json` where it is: drained then, the answer would be
+spent on a `phone-locked` refusal, and held in a memory a CallKit End can no longer cancel (the End
+removes the FILE, `CanariCancelPendingCallAccept`). The handover at `didBecomeActive` tells the page
+(`canari:call-accept`); that drain records the answer, and the recorded-answer listener decides again.
+The file stays single-use (the drain that reads it clears it, so a repeated handover reads nothing)
+and its 2-minute bound runs from the native tap. Android drains at once: its answer intent IS the
+activation, and no handover follows to tell the page again.
 
 **The boundary** - the root layout reads `appLockHeldForCall()` alone, no path: while it holds, no page
 renders (`{@render children}` is behind `!heldForCall` in every branch), and no sidebar, top bar, web
@@ -1503,8 +1515,10 @@ the answer now reaches the server AT THE TAP. Android's `CallRingAnswer.takeAnsw
 once the pending accept is written, for the user the PushSecret PROVED (the guard's user, never the
 body's). The server (`CallsService.noteAnswerOnRing`) records it in
 `call:room:<id>:answered_on_ring` (`userId -> joinBy`, `HSETNX` and `PEXPIRE` in ONE transaction: the
-first tap stands, and the hash dies with the room's binding), refused like `room-token` - the blocks
-included - plus the caller itself and a tap after the window or an ended ring (410). `room-token` then honours that user past the ring window until `joinBy`
+first tap stands, and the hash dies with the room's binding), refused like `room-token` by the SAME function (`refuseJoinOf`: the blocks, the review cohort, and
+for a group call the device's group-call protocol, read from the answering device's registered
+`push_tokens.groupCallVersion` since the native POST carries none - so the caller never waits out the
+join window for a join that would be refused), plus the caller itself and a tap after the window or an ended ring (410). `room-token` then honours that user past the ring window until `joinBy`
 (`CALL_ANSWER_JOIN_SEC` = 90 s after the tap, never longer); and the CALLER, when its window closes
 with nobody in the room, asks `GET /api/calls/answered-on-ring` and re-arms its ring for exactly the
 `waitMs` the server answers, asking again when it runs out - the server's bound ends it. A failed

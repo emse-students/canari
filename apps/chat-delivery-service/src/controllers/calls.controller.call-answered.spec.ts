@@ -2,7 +2,7 @@
 
 import { BadRequestException, Logger } from '@nestjs/common';
 import { CallsController } from './calls.controller';
-import { PUSH_SECRET_USER } from '../guards/push-secret.guard';
+import { PUSH_SECRET_DEVICE, PUSH_SECRET_USER } from '../guards/push-secret.guard';
 import type { CallsService } from '../services/calls.service';
 
 /**
@@ -20,17 +20,31 @@ describe('CallsController - call-answered reads the proven user', () => {
   });
 
   it('answers for the guard-proven user, whatever the body says', async () => {
-    await controller.callAnsweredOnRing({ [PUSH_SECRET_USER]: 'alice' }, {
-      groupId: 'group-1',
-      callId: 'room-1',
-      userId: 'mallory',
-    } as never);
-    expect(noteAnswerOnRing).toHaveBeenCalledWith('alice', 'group-1', 'room-1');
+    await controller.callAnsweredOnRing(
+      { [PUSH_SECRET_USER]: 'alice', [PUSH_SECRET_DEVICE]: 'a1' },
+      {
+        groupId: 'group-1',
+        callId: 'room-1',
+        userId: 'mallory',
+        deviceId: 'm1',
+      } as never
+    );
+    expect(noteAnswerOnRing).toHaveBeenCalledWith('alice', 'a1', 'group-1', 'room-1');
   });
 
   it('refuses a request with no proven user', async () => {
     await expect(
       controller.callAnsweredOnRing({}, { groupId: 'group-1', callId: 'room-1' })
+    ).rejects.toThrow(BadRequestException);
+    expect(noteAnswerOnRing).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request with no proven device - its protocol is read from that device', async () => {
+    await expect(
+      controller.callAnsweredOnRing(
+        { [PUSH_SECRET_USER]: 'alice' },
+        { groupId: 'group-1', callId: 'room-1' }
+      )
     ).rejects.toThrow(BadRequestException);
     expect(noteAnswerOnRing).not.toHaveBeenCalled();
   });
