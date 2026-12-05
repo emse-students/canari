@@ -3,7 +3,9 @@ package fr.emse.canari
 import fr.emse.canari.mail.MailGroupSummary
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
+import fr.emse.canari.mail.NativeMailMode
 import fr.emse.canari.mail.NativeMailPorts
+import fr.emse.canari.mail.NativeMailUnreadable
 import fr.emse.canari.mail.NativeMailRun
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
@@ -28,6 +30,13 @@ class NativeMailRunTest {
         val notified = mutableListOf<List<NativeInboxItem>>()
         val pauses = mutableListOf<Long>()
         var vaultOpens = 0
+
+        /** The estate's mail switch, by the ask's number (1-based); every sign-in asks it first. */
+        var mode: (Int) -> NativeMailMode = { NativeMailMode.ON }
+        var modeAsks = 0
+
+        /** The sign-ins asked of the server (the switch is asked before each). */
+        val signIns get() = requests.count { it == "AuthRequest" }
 
         /** The sign-in's answer, by the sign-in's number (1-based). */
         var auth: (Int) -> JSONObject = { ok("AuthResponse", """{"authToken":[{"_content":"t"}]}""") }
@@ -95,6 +104,12 @@ class NativeMailRunTest {
         override fun releaseAllowed() = releaseAllowed
 
         override fun elapsedMs() = clock
+
+        override fun mailMode(): NativeMailMode {
+            checkStopped()
+            modeAsks++
+            return mode(modeAsks)
+        }
 
         override fun openVault(): NativeVaultRecord? {
             vaultOpens++
@@ -378,5 +393,59 @@ class NativeMailRunTest {
         // Before any wait: a failure that pauses, never a sign-in loop.
         assertEquals(1, fake.pauses.size)
         assertTrue(fake.cleared.isEmpty())
+    }
+    @Test
+    fun `the mail switch off at the estate erases every copy and ends the run with no sign-in`() {
+        // Re-review of #4213, P3-3: a phone rebooted after the mail was turned off, its app never opened.
+        val fake = Fake()
+        fake.mode = { NativeMailMode.OFF }
+        assertEquals(NativeRunEnd.MAIL_OFF, NativeMailRun(fake).watch())
+        assertEquals(0, fake.signIns)
+        assertTrue(fake.requests.isEmpty())
+        assertEquals(listOf(NativeEraseReason.MAIL_OFF), fake.erased)
+    }
+
+    @Test
+    fun `an unreachable estate makes no sign-in - a transport failure on the ladder`() {
+        val fake = Fake()
+        fake.mode = { throw java.io.IOException("unreachable") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        assertEquals(0, fake.signIns)
+        assertEquals(1, fake.pauses.size)
+        assertTrue(fake.erased.isEmpty())
+    }
+
+    @Test
+    fun `an answer that is not the version document makes no sign-in - retried, never read as on`() {
+        val fake = Fake()
+        fake.mode = { throw NativeMailUnreadable("version HTTP 503") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        assertEquals(0, fake.signIns)
+        assertEquals(1, fake.pauses.size)
+        assertTrue(fake.erased.isEmpty())
+    }
+
+    @Test
+    fun `a copy with no estate to ask ends the run with no sign-in and erases nothing`() {
+        val fake = Fake()
+        fake.mode = { NativeMailMode.NO_ESTATE }
+        assertEquals(NativeRunEnd.NO_ESTATE, NativeMailRun(fake).watch())
+        assertEquals(0, fake.signIns)
+        assertTrue(fake.erased.isEmpty())
+        assertTrue(fake.lines.any { it.startsWith("ERROR:") })
+    }
+
+    @Test
+    fun `the switch is asked again before every sign-in - off at the second ends a running watch`() {
+        // A watch nobody opened learns the switch at its next sign-in (the session lapsed), never later.
+        val fake = Fake()
+        fake.wait = { n ->
+            if (n == 1) ok("WaitSetResponse", """{"seq":"1"}""") else fault("service.AUTH_EXPIRED")
+        }
+        fake.mode = { n -> if (n == 1) NativeMailMode.ON else NativeMailMode.OFF }
+        assertEquals(NativeRunEnd.MAIL_OFF, NativeMailRun(fake).watch())
+        assertEquals(2, fake.modeAsks)
+        assertEquals(1, fake.signIns)
+        assertEquals(listOf(NativeEraseReason.MAIL_OFF), fake.erased)
     }
 }

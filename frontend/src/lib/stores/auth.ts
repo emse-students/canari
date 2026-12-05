@@ -119,6 +119,11 @@ const OIDC_VERIFIER_KEY = 'canari_oidc_verifier';
 const OIDC_CHALLENGED_KEY = 'canari_oidc_challenged';
 /** The account's SCHOOL address, for the mail sign-in's prefill - see {@link schoolMailAddress}. */
 const SCHOOL_MAIL_KEY = 'canari_school_mail';
+/**
+ * Set when the last MiConnect sign-in said this account can NEVER have a school address - see
+ * {@link accountHasNoSchoolMail}. Written and removed with {@link SCHOOL_MAIL_KEY}, by the same paths.
+ */
+const NO_SCHOOL_MAIL_KEY = 'canari_school_mail_none';
 const OIDC_STORE_FILE = 'oidc-state.json';
 
 /**
@@ -963,6 +968,12 @@ export interface SignedInSession {
    */
   school_mail?: string;
   /**
+   * `true` when MiConnect was asked for the school address and the account has none it can EVER
+   * have (not created by the CAS): the server stored that third state (mail-client D10), and the
+   * Mail tab is hidden - see {@link accountHasNoSchoolMail}.
+   */
+  no_school_mail?: true;
+  /**
    * Present only on a passing-computer sign-in (owner decision of 2026-12-03): nothing of this
    * account stays on this browser once the session ends (docs/wiki/visitor-sign-in.md).
    */
@@ -1033,32 +1044,49 @@ async function adoptSignedInSession(
   markRestoreAttempted();
   if (via === 'miconnect') {
     await rememberMiconnectIdToken(data.id_token);
-    await rememberSchoolMail(data.school_mail);
+    await rememberSchoolMail(data.school_mail, data.no_school_mail === true);
   } else {
     await removeOidcEntry(OIDC_ID_TOKEN_KEY);
-    await removeOidcEntry(SCHOOL_MAIL_KEY);
+    await forgetSchoolMail();
     alog(
       'restored session: no MiConnect id_token nor school address, by construction - the sign-out will not end MiConnect, and the mail sign-in will not be prefilled'
     );
   }
 }
 
+/** Forgets both facts of the school address on this device: the address, and "never one". */
+async function forgetSchoolMail(): Promise<void> {
+  await removeOidcEntry(SCHOOL_MAIL_KEY);
+  await removeOidcEntry(NO_SCHOOL_MAIL_KEY);
+}
+
 /**
- * Keeps the school address this sign-in carried, or forgets the previous one when it carried none.
+ * Keeps what this sign-in said of the school address: the address, or - `noSchoolMail` - that the
+ * account can never have one (the server's stored third state, mail-client D10), or neither, which
+ * forgets the previous answer: "not known".
  *
- * ABSENT IS AN ANSWER, NOT A FAULT: an Alumni-created account, an address off the school domains,
- * and - until the stable that applies the blueprint - every account, since MiConnect does not emit
- * the claim yet (the expected rollout state, docs/wiki/mail-client-transport.md#eligibility). The
- * line names the class, never the address.
+ * ABSENT IS AN ANSWER, NOT A FAULT: an address off the school domains, and - until the stable that
+ * applies the blueprint - every account, since MiConnect does not emit the claim yet (the expected
+ * rollout state, docs/wiki/mail-client-transport.md#eligibility). The line names the class, never
+ * the address.
  */
-async function rememberSchoolMail(address: string | undefined): Promise<void> {
+async function rememberSchoolMail(
+  address: string | undefined,
+  noSchoolMail: boolean
+): Promise<void> {
   const mailClass = mailClassOf(address);
   if (address && mailClass) {
     await setOidcEntry(SCHOOL_MAIL_KEY, address.trim().toLowerCase());
+    await removeOidcEntry(NO_SCHOOL_MAIL_KEY);
     alog(`login: school address kept for the mail sign-in (class ${mailClass})`);
     return;
   }
-  await removeOidcEntry(SCHOOL_MAIL_KEY);
+  await forgetSchoolMail();
+  if (noSchoolMail && !address) {
+    await setOidcEntry(NO_SCHOOL_MAIL_KEY, '1');
+    alog('login: this account can never have a school address - the Mail tab is not offered');
+    return;
+  }
   if (address) {
     // core-service validates the claim against the same contract: reaching this is a server that
     // disagrees with the client about the school domains.
@@ -1097,6 +1125,17 @@ export function startSchoolMailActivation(returnTo: string): Promise<OidcLoginSt
  */
 export async function schoolMailAddress(): Promise<string | null> {
   return getOidcEntry(SCHOOL_MAIL_KEY);
+}
+
+/**
+ * Whether the last MiConnect sign-in on this device said the account can NEVER have a school
+ * address (`no_school_mail`: granted the scope, no claim, stored as such by core-service - not a CAS
+ * account). Not the absence of {@link schoolMailAddress}, which is also "not known yet": the Mail
+ * tab is hidden on this fact only (mail-client D10, docs/wiki/mail-client-transport.md#eligibility).
+ * @public consumed by the mail client's eligibility (`mailContext.ts`)
+ */
+export async function accountHasNoSchoolMail(): Promise<boolean> {
+  return (await getOidcEntry(NO_SCHOOL_MAIL_KEY)) !== null;
 }
 
 /**
@@ -1965,7 +2004,7 @@ async function clearAuthUnderway(options: {
   // prefilled. Not in the local-only branch above: it is one per origin, like the cookie. A store
   // that cannot be written never holds the sign-out: it is accused, and the sign-out goes on.
   try {
-    await removeOidcEntry(SCHOOL_MAIL_KEY);
+    await forgetSchoolMail();
   } catch (err) {
     console.error(
       `[A] could not forget the school address at sign-out - it stays prefilled: ${err}`

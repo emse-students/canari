@@ -426,7 +426,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     cursus: [{ formation: 'ISMIN', promo: 2025 }],
     posts: ['ALUMNI' as const],
     alumniLinked: null,
-    mailClass: null,
+    mailClass: 'none' as const,
   };
 
   function makeService(existing: Partial<User> | null, affected = 1) {
@@ -453,7 +453,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
         cursus: [],
         posts: [],
         alumniLinked: null,
-        mailClass: null,
+        mailClass: 'none',
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[OIDC_PROFILE_SHRANK]'));
       warn.mockClear();
@@ -494,7 +494,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       cursus: [],
       posts: ['EMSE'],
       alumniLinked: false,
-      mailClass: null,
+      mailClass: 'student',
     });
     // The changed claims as one column update; the row read is never saved back.
     expect(save).not.toHaveBeenCalled();
@@ -528,12 +528,12 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       { id: 's1' },
       expect.objectContaining({ mailClass: 'student' })
     );
-    // And a claim that vanished takes the class away: not offered, never a stale "student".
+    // And a claim that vanished takes the class away: `none`, never a stale "student".
     const back = makeService({ ...stored, mailClass: 'student' });
     await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
     expect(back.update).toHaveBeenCalledWith(
       { id: 's1' },
-      expect.objectContaining({ mailClass: null })
+      expect.objectContaining({ mailClass: 'none' })
     );
   });
 
@@ -573,7 +573,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       mailClass: 'student',
     });
     // The class is the one thing the answer must not claim unwritten (the relay reads the column).
-    expect(user.mailClass).toBeNull();
+    expect(user.mailClass).toBe('none');
     // Every other claim joins the answer whatever the write did, exactly as before the mail class.
     expect(user).toMatchObject({ campus: 'saint-etienne', displayName: 'A B 2' });
     warn.mockRestore();

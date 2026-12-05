@@ -9,6 +9,8 @@ import fr.emse.canari.mail.pageFaultKind
 import fr.emse.canari.mail.NativeInboxItem
 import fr.emse.canari.mail.NativeInboxPage
 import fr.emse.canari.mail.NativeMailFault
+import fr.emse.canari.mail.NativeMailMode
+import fr.emse.canari.mail.nativeMailModeOf
 import fr.emse.canari.mail.NativeMailUnreadable
 import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeVaultRecord
@@ -326,4 +328,19 @@ class NativeMailWatchTest {
         assertEquals(1, threw.size)
     }
 
+    @Test
+    fun `the estate's mail switch is read from the version document, absent or unknown read as off`() {
+        assertEquals(NativeMailMode.ON, nativeMailModeOf("""{"version":"1.9.0","mail":{"mode":"on"}}"""))
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":{"mode":"off"}}"""))
+        // The contract (version.service.ts): an absent or unknown value is off - an older server has no mail.
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"version":"1.7.0"}"""))
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":{"mode":"ON"}}"""))
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":"on"}"""))
+        // Not a document at all (a proxy's HTML page): no answer, retried - never read as either.
+        try {
+            nativeMailModeOf("<html>502</html>")
+            throw AssertionError("an HTML body was read as a switch")
+        } catch (_: NativeMailUnreadable) {
+        }
+    }
 }

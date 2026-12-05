@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { assertInternalSecret } from './internal-secret.util';
 import { User } from '../users/entities/user.entity';
-import { MAIL_CLASSES, type MailClass } from '../users/mail-class';
+import { isMailClass, NO_SCHOOL_MAIL, type MailClass } from '../users/mail-class';
 import { RouteParams } from '../common/route-params';
 
 /** The typed `code` of the 404 for an id with no account row. */
@@ -21,8 +21,9 @@ export const MAIL_ACCOUNT_UNKNOWN = 'MAIL_ACCOUNT_UNKNOWN';
  * read anyway; and the token rides on every request to every service, while only the relay needs
  * the class - charter principle 1 keeps it where it is used.
  *
- * Answers: 200 `{ mailClass }` (`null` - not offered), 404 {@link MAIL_ACCOUNT_UNKNOWN} when there
- * is no row. A value in the column that is not a known class is answered `null` and accused.
+ * Answers: 200 `{ mailClass }` (`null` - not offered: not known yet, or {@link NO_SCHOOL_MAIL}, an
+ * account that can never have a school address), 404 {@link MAIL_ACCOUNT_UNKNOWN} when there is no
+ * row. A value in the column that is neither is answered `null` and accused.
  *
  * NOT reachable through nginx (`/api/internal` has no location), and gated on INTERNAL_SECRET.
  */
@@ -53,8 +54,8 @@ export class InternalMailController {
       throw new NotFoundException({ code: MAIL_ACCOUNT_UNKNOWN, message: 'No such account.' });
     }
     const stored = user.mailClass ?? null;
-    const mailClass = stored !== null && MAIL_CLASSES.includes(stored) ? stored : null;
-    if (stored !== null && mailClass === null) {
+    const mailClass = stored !== null && isMailClass(stored) ? stored : null;
+    if (stored !== null && stored !== NO_SCHOOL_MAIL && mailClass === null) {
       this.logger.error(
         `internal mail-class id=${short}: stored class ${JSON.stringify(stored)} is not a known class - answered null`
       );

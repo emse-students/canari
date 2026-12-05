@@ -44,6 +44,7 @@
       userId: 'preview',
       deviceKey: () => key,
       mailAddress: async () => (view === 'pending' ? null : DEMO_ADDRESS),
+      noSchoolAddress: async () => false,
     },
     storage
   );

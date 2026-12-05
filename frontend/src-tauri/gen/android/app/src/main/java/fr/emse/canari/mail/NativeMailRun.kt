@@ -34,6 +34,28 @@ enum class NativeRunEnd {
 
     /** The account is inactive (`account.ACCOUNT_INACTIVE`): nothing erased, the run ends. */
     UNAVAILABLE,
+
+    /** The estate's `mail_mode` answered OFF before a sign-in: every sealed copy erased, no sign-in. */
+    MAIL_OFF,
+
+    /** This device names no estate to ask the switch of (no push context): nothing erased, no sign-in. */
+    NO_ESTATE,
+}
+
+/**
+ * What the estate's `GET /api/version` says of the mail (`mail.mode`, D12), asked before EVERY sign-in
+ * to Partage - the switch is the server's, and a native run that signs in without its answer is the
+ * leftover of the re-review of #4213 (P3-3): a phone rebooted after the mail was turned off, its app
+ * never opened, resumed the watch from the sealed copy and signed in anyway.
+ */
+enum class NativeMailMode {
+    ON,
+
+    /** `off`, or an absent or unknown value (the contract: a client reads those as `off`). */
+    OFF,
+
+    /** The device names no estate (no `baseUrl` in its push context): nobody to ask. */
+    NO_ESTATE,
 }
 
 /** Why the run erases its sealed copy itself. */
@@ -43,6 +65,9 @@ enum class NativeEraseReason {
 
     /** The account is gone (D8): the copy AND the cursor go. */
     ACCOUNT_CLOSED,
+
+    /** The estate turned the mail off: EVERY copy goes, as the page's mail-off forget (no cursor). */
+    MAIL_OFF,
 }
 
 /** The run was stopped from outside: thrown by [NativeMailPorts] at its next step. */
@@ -64,6 +89,14 @@ interface NativeMailPorts {
 
     /** A MONOTONIC clock in ms: only to bound the rate of waits the server answers empty at once. */
     fun elapsedMs(): Long
+
+    /**
+     * The estate's mail switch, asked NOW - before every sign-in. [NativeMailMode.NO_ESTATE] when the
+     * device names no estate. Throws [IOException] on a transport failure and [NativeMailUnreadable] on
+     * an answer that is not the version document (a status other than 2xx included): both go on the
+     * run's ladder, and neither is ever read as "on".
+     */
+    fun mailMode(): NativeMailMode
 
     /** Opens the sealed copy NOW (at each sign-in: the password is never held for the run), or `null`. */
     fun openVault(): NativeVaultRecord?
@@ -233,6 +266,21 @@ class NativeMailRun(private val ports: NativeMailPorts) {
     private fun signIn() {
         if (token != null) return
         val record = ports.openVault() ?: throw NativeEnds(if (account == null) NativeRunEnd.NOTHING_SEALED else NativeRunEnd.DISARMED)
+        // THE SWITCH IS ASKED BEFORE EVERY SIGN-IN, never remembered: the copy was sealed while the
+        // mail was on, and the estate may have turned it off since - with no page to say so (a reboot,
+        // the process restarted, a session lapsed in a watch nobody opened). Its answer decides.
+        when (ports.mailMode()) {
+            NativeMailMode.OFF -> {
+                ports.log("the estate's mail switch is off - every sealed copy is erased, no sign-in")
+                ports.eraseVault(NativeEraseReason.MAIL_OFF)
+                throw NativeEnds(NativeRunEnd.MAIL_OFF)
+            }
+            NativeMailMode.NO_ESTATE -> {
+                ports.log("ERROR: a sealed copy with no estate to ask the mail switch of - no sign-in, nothing erased")
+                throw NativeEnds(NativeRunEnd.NO_ESTATE)
+            }
+            NativeMailMode.ON -> ports.debug("the estate's mail switch is on")
+        }
         ports.log("signing in from the sealed copy")
         val envelope = ports.call(nativeAuthRequest(record.account, record.password), null)
         val code = faultCodeOf(envelope)

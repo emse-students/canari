@@ -181,6 +181,7 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
     userId: USER,
     deviceKey: () => KEY,
     mailAddress: async () => ADDRESS,
+    noSchoolAddress: async () => false,
   });
   await session.signIn(ADDRESS, 'pw', false);
   const notified: NewMail[][] = [];

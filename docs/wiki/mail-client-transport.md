@@ -331,8 +331,19 @@ scope, the CAS link, the single `@`, the binding to exactly the two providers, a
 the server keeps what it needs to decide, and the address is not that). `parseProfileClaims` reads the
 claim into `mailClass` through `readSchoolMail` (`apps/core-service/src/users/mail-class.ts`), the
 upsert stores it on `users."mailClass"` (migration `032_users_mail_class.sql`, additive, nullable,
-`lock_timeout 5s` - not held), and a sign-in granted the scope whose claim vanished sets it back to
-NULL.
+`lock_timeout 5s` - not held), and a sign-in granted the scope whose claim is absent (or vanished)
+writes `none`.
+
+**The column's three states (2026-12-05, D10).** `student` / `staff`: a school address of that class.
+`none` (`NO_SCHOOL_MAIL`): a sign-in GRANTED the scope came back with no school address - the CAS did
+not create the account, so it can NEVER have one (the mapping refuses even an Alumni account linked
+to the CAS later). NULL: no granted sign-in has reached the account yet - "not known", which is every
+account before the blueprint applies, and an existing one until it signs in again. "Never" is never
+inferred from NULL: it is written by the one sign-in that can know it. The relay refuses `none` like
+NULL (4005; `InternalMailController` answers it `null` without the accusation an unknown value gets),
+and no migration was needed: the column is a `VARCHAR(16)` with no constraint. An image older than
+this one reads `none` as an unknown value and logs it at ERROR at each relay admission - a rollback's
+noise, never a wrong answer.
 
 **Only a sign-in GRANTED the scope writes the class.** An older client does not ask for
 `school_mail`; were its sign-in read as "no claim", it would clear the class, and the class would
@@ -341,6 +352,16 @@ the token answer's `scope` (RFC 6749 5.1; authentik 2026.8 always sends it, meas
 sign-in without `school_mail` in it carries no class at all (`MiconnectProfile.mailClass` absent):
 the stored one is left as it is. A token answer with no `scope` is accused at warn and treated the
 same way.
+
+**"Never" is handed out on the same rule.** The callback answers `no_school_mail: true` only when the
+sign-in was granted the scope, carried no address, and the upsert's returned row holds `none`; a
+refused write leaves "not known". The client keeps it in the OIDC store beside the address
+(`canari_school_mail_none`), set or removed by every MiConnect sign-in exactly as the address is,
+removed by a restore and by every sign-out (`forgetSchoolMail`); `accountHasNoSchoolMail()` reads it
+for `MailContext.noSchoolAddress`. `MailSession.eligibility()` then answers `not_eligible` with no
+address held and that fact set, `unknown` with neither - so `mailTabVisible` hides the tab on the
+fact, never on a refusal learnt by trying (the relay's 4005). A device that signed in before the
+fact existed shows the tab until its next MiConnect sign-in - the one the 4005 offers.
 
 **The address is handed out only for a STORED class.** The relay admits on the column, so an address
 the client prefilled for a class the database refused would open a mail tab that is then refused.
@@ -742,11 +763,19 @@ the copy**: the server push that would have (`mail-forget`, a plain FCM data pus
 to Partage) was built inside mail lot 5, which the owner refused as a whole on 2026-11-29
 ([D11](mail-client.md)), so **the copy outlives a remote revocation until the app is next opened** on
 that phone (its first fact read false erases it).
-**The kill switch has the same leftover (re-review of #4213, P3-3).** The `mail_mode` off reaches
-the copy through the PAGE: a phone that reboots after the server turned the mail off and whose user
-never opens Canari resumes the native watch from the copy at boot, and that watcher signs in to
-Partage until the app is next opened. The fix - a native run reads `/api/version`'s `mail.mode`
-before its first sign-in - is [planned with the rollout](backlog.d/p2-the-native-mail-watcher-reads-mail-mode-before-signing-in.md).
+**The kill switch reaches the native run without the page (2026-12-05; re-review of #4213, P3-3).**
+The `mail_mode` off used to reach the copy through the PAGE only, so a phone that rebooted after the
+server turned the mail off, its app never opened, resumed the native watch from the copy and signed
+in to Partage. Now the RUN asks the estate before EVERY sign-in (`NativeMailRun.signIn`, port
+`mailMode`): one `GET <baseUrl>/api/version` - the `baseUrl` of the push context, the estate every
+background call of the app talks to - read by `nativeMailModeOf`. `on` signs in; `off`, or an absent
+or unknown value (the contract of `version.service.ts`), erases EVERY copy as the page's mail-off
+forget does (`NativeEraseReason.MAIL_OFF`, no cursor) and ends the run (`MAIL_OFF`) with no sign-in.
+A transport failure, or an answer that is not the version document (a non-2xx status included), is a
+failure on the run's existing ladder and never a sign-in. No push context (`NO_ESTATE`: the copy
+names no estate to ask) ends the run with no sign-in, erases nothing, is said at ERROR and SUSPENDS
+the copy until the page arms again. Every sign-in, not only the first: a watch nobody opens signs in
+again when its Partage session lapses (about 48 h), and learns the switch then.
 A forget that finds nothing (the mail-off forget of EVERY launch on a phone that never armed a copy)
 is said at debug and starts no service; one that erased or stopped something tells the service only
 when it runs (`forgetTellsService`, re-review P2). The page's forget is sent BEFORE its `page`
@@ -924,7 +953,9 @@ and `/mail` says the mailbox is not open yet.
 `NativeTabBar`, `AppSidebar`) draw from them, so they cannot disagree. The gate is
 `mailTabVisible()` (`mail/mailClient.svelte.ts`): the switch is `on`, AND the account's eligibility
 has been READ (`MailClient.eligibilityRead`, so the tab is never drawn and then withdrawn), AND it is
-not `not_eligible` - an eligible address, or no address yet (see below). Its badge is
+not `not_eligible` - an eligible address, or no address yet (see below); an account whose last
+MiConnect sign-in said it can never have one is `not_eligible`
+([the three states](#eligibility)). Its badge is
 `MailStore.inboxUnread` (`placeBadge.svelte.ts`). `/mail` is not in `MOBILE_SWIPE_PLACES`, so the
 tab swipe never fights the row swipes, and it is a private prefix for robots
 (`seo/resolve.ts`). The [section navigation](frontend/section-navigation.md) is unchanged otherwise.
@@ -1950,7 +1981,9 @@ and in a debug build only the dev server's (`127.0.0.1:1420`, `localhost:1420`, 
 
 **What the native side never decides.** Whether the watch is wanted is the page's facts: the page
 arms the copy (`arm`) only while `nativeWatchWanted` (the iOS flag's rule plus "remember") is true,
-and erases it the moment a fact is READ false. A copy is the native side's only licence to run.
+and erases it the moment a fact is READ false. A copy is the native side's only licence to run -
+and the estate's switch, asked before every sign-in, can revoke it without the page
+([the kill switch](#d6---the-remembered-password-sealed-under-the-device-key)).
 
 **A five-minute wait, not one.** The page asks for 60 s only to stay under the web relay's 100 s idle
 close. The native watcher talks to the server directly, so it asks for **300 s**
@@ -1972,7 +2005,9 @@ while a foreground service holds it, and the battery cost. None of these is prov
 **Tests.** `NativeMailRunTest.kt` (the loop against a fake server: a copy erased during a wait ends
 the run after it with nothing more asked, refused / closed / inactive at sign-in, the lapsed-session
 rule, the copy reopened at each sign-in, a page that does not advance, the wait set released after a
-stop); `NativeMailWatchTest.kt` (the requests, the measured answers, the fault table equal to the
+stop, the estate's switch asked before every sign-in: off erases every copy with no sign-in, an
+unreachable or unreadable answer pauses on the ladder with no sign-in, no estate ends with nothing
+erased); `NativeMailWatchTest.kt` (`nativeMailModeOf`, the requests, the measured answers, the fault table equal to the
 contract with both origins, the one address normalisation, the cursor file byte for byte, the delta,
 the baseline, the notice, the ladder, the copy's file name and associated data); `MailWatchTest.kt`
 (the two-mode table with no PAGE mode, `Forgotten` and an earlier run's end, the nine bridge ops,

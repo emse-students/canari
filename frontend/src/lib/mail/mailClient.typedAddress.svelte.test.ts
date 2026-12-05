@@ -49,6 +49,7 @@ describe('the tab opening with no school address on this device', () => {
       userId: 'user-typed',
       deviceKey: () => KEY,
       mailAddress: async () => null,
+      noSchoolAddress: async () => false,
     });
     followMailSwitch('user-typed', true, () => client);
     await vi.waitFor(() => expect(client.session.state.kind).toBe('ready'));
@@ -66,6 +67,7 @@ describe('the tab opening with no school address on this device', () => {
       userId: 'user-none',
       deviceKey: () => KEY,
       mailAddress: async () => null,
+      noSchoolAddress: async () => false,
     });
     followMailSwitch('user-none', true, () => client);
     await vi.waitFor(() => expect(client.eligibilityRead).toBe(true));

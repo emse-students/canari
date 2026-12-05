@@ -44,6 +44,7 @@ const {
   leaveSignedOut,
   startOidcLogin,
   schoolMailAddress,
+  accountHasNoSchoolMail,
   startSchoolMailActivation,
   clearAuth,
   leaveAfterPassingEnding,
@@ -206,6 +207,46 @@ describe('from sign-in to sign-out', () => {
     expect(await schoolMailAddress()).toBeNull();
     log.mockRestore();
     warn.mockRestore();
+  });
+
+  it('keeps "this account can never have a school address" as its own fact, set and cleared by every sign-in (D10)', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      no_school_mail: true,
+      user: { id: 'user-1' },
+    });
+    expect(await accountHasNoSchoolMail()).toBe(true);
+    expect(await schoolMailAddress()).toBeNull();
+    // A sign-in that says nothing (an ungranted scope) is "not known" again - never a stale "never".
+    await signIn({ access_token: 'h.e30.s', id_token: idToken(), user: { id: 'user-1' } });
+    expect(await accountHasNoSchoolMail()).toBe(false);
+    // An address replaces it.
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      no_school_mail: true,
+      user: { id: 'user-1' },
+    });
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      school_mail: 'jane.doe@etu.emse.fr',
+      user: { id: 'user-1' },
+    });
+    expect(await accountHasNoSchoolMail()).toBe(false);
+    expect(await schoolMailAddress()).toBe('jane.doe@etu.emse.fr');
+    // And it goes with the account at sign-out, like the address.
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      no_school_mail: true,
+      user: { id: 'user-2' },
+    });
+    await clearAuth('session-expired');
+    expect(await accountHasNoSchoolMail()).toBe(false);
+    log.mockRestore();
   });
 
   it('asks MiConnect for the school_mail scope', async () => {

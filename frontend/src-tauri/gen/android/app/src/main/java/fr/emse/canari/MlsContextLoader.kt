@@ -1,6 +1,7 @@
 package fr.emse.canari
 
 import android.content.Context
+import android.util.Log
 import fr.emse.canari.push.PushContextVerdict
 import org.json.JSONObject
 import java.io.File
@@ -104,6 +105,23 @@ object MlsContextLoader {
         return try {
             JSONObject(file.readText()).optString("userId").takeIf { it.isNotEmpty() }
         } catch (_: Exception) { null }
+    }
+
+    /**
+     * Reads just the `baseUrl` field of push_context.json: the estate this app's session talks to,
+     * written at every sign-in and stripped by the sign-out. The native mail watcher asks it for the
+     * mail switch before every sign-in to Partage. Null when the file or the field is absent - the
+     * caller says so; the reason is never guessed at here.
+     */
+    fun loadBaseUrl(context: Context): String? {
+        val file = File(tauriDataDir(context), "push_context.json")
+        if (!file.exists()) return null
+        return try {
+            JSONObject(file.readText()).optString("baseUrl").takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            Log.e("MlsContextLoader", "loadBaseUrl: push_context.json unreadable (${e.javaClass.simpleName})")
+            null
+        }
     }
 
     /**

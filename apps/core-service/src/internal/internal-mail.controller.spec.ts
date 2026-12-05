@@ -47,6 +47,16 @@ describe('InternalMailController', () => {
     );
   });
 
+  it('answers an account that can never have a school address as not offered, with no accusation', async () => {
+    // `none` (mail-client D10): a known state, refused like NULL - never an ERROR line per socket.
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    await expect(
+      controller({ id: 'user-1', mailClass: 'none' }).mail.mailClass('user-1', SECRET)
+    ).resolves.toEqual({ mailClass: null });
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('answers an unknown stored value as not offered, and accuses it', async () => {
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(

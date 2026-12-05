@@ -10,10 +10,12 @@ import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.NATIVE_MAIL_SOAP_URL
+import fr.emse.canari.mail.NATIVE_VERSION_PATH
 import fr.emse.canari.mail.NATIVE_MAX_SINGLE_NOTICES
 import fr.emse.canari.mail.NATIVE_WAIT_TIMEOUT_SECONDS
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
+import fr.emse.canari.mail.NativeMailMode
 import fr.emse.canari.mail.NativeMailPorts
 import fr.emse.canari.mail.NativeMailRun
 import fr.emse.canari.mail.NativeMailUnreadable
@@ -30,11 +32,13 @@ import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.nativeNoticesPosted
 import fr.emse.canari.mail.NATIVE_END_CRASHED
 import fr.emse.canari.mail.nativeEndSuspendsCopy
+import fr.emse.canari.mail.nativeMailModeOf
 import fr.emse.canari.mail.soapEnvelope
 import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -75,6 +79,9 @@ object NativeMailWatcher {
     /** The wait set's release after a stop: a stop, a claim and a forget wait for it, so seconds only. */
     private const val RELEASE_TIMEOUT_MS = 5_000
 
+    /** The estate's version document is one small read: a silent server is a transport failure. */
+    private const val VERSION_READ_TIMEOUT_MS = 15_000
+
     /** Why a run ended by itself: [MailWatchService] leaves the foreground on it, for THAT run only. */
     fun interface Ended {
         fun onEnded(run: Long, reason: String)
@@ -91,7 +98,7 @@ object NativeMailWatcher {
 
         /** The Canari account of the copy this run opened (`null` until its first sign-in). */
         @Volatile var account: String? = null
-        var connection: HttpsURLConnection? = null
+        var connection: HttpURLConnection? = null
 
         /**
          * Stops this run: the flag set and the pause woken on the CALLER's thread, under the lock the
@@ -315,8 +322,55 @@ object NativeMailWatcher {
         override fun stillArmed(): Boolean = run.account?.let { MailWatchVault.stillArmed(context, it) } == true
 
         override fun eraseVault(reason: NativeEraseReason) {
+            if (reason == NativeEraseReason.MAIL_OFF) {
+                // The page's mail-off forget, from here: EVERY copy (`forget(null)`), no cursor - and not
+                // through [forget], which would join this very run.
+                MailWatchVault.erase(context, null, alsoCursor = false, seen = seenAtOpen)
+                return
+            }
             val account = run.account ?: return
             MailWatchVault.erase(context, account, alsoCursor = reason == NativeEraseReason.ACCOUNT_CLOSED, seen = seenAtOpen)
+        }
+
+        /**
+         * One GET of the estate's `/api/version` (the `baseUrl` of the push context, the estate every
+         * background call of this app talks to), published on the run like a SOAP call so a stop cuts
+         * it. No redirect followed, no cache.
+         */
+        override fun mailMode(): NativeMailMode {
+            checkStopped()
+            val base = MlsContextLoader.loadBaseUrl(context) ?: return NativeMailMode.NO_ESTATE
+            val conn = URL("${base.trimEnd('/')}$NATIVE_VERSION_PATH").openConnection() as HttpURLConnection
+            publishConnection(conn)
+            try {
+                conn.instanceFollowRedirects = false
+                conn.requestMethod = "GET"
+                conn.connectTimeout = CONNECT_TIMEOUT_MS
+                conn.readTimeout = VERSION_READ_TIMEOUT_MS
+                conn.useCaches = false
+                conn.setRequestProperty("Accept", "application/json")
+                val status = conn.responseCode
+                // A status is an answer, but not to this question: a 503 says nothing of the switch.
+                if (status !in 200..299) throw NativeMailUnreadable("version HTTP $status")
+                val text = conn.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+                return nativeMailModeOf(text)
+            } catch (e: IOException) {
+                if (run.stopping) throw NativeStopped()
+                throw e
+            } finally {
+                unpublishConnection(conn)
+                conn.disconnect()
+            }
+        }
+
+        /** Publishes [conn] on the run UNDER its lock, after re-reading the stop flag there. */
+        private fun publishConnection(conn: HttpURLConnection) = run.lock.withLock {
+            if (run.stopping) throw NativeStopped()
+            run.connection = conn
+        }
+
+        private fun unpublishConnection(conn: HttpURLConnection) = run.lock.withLock {
+            if (run.connection === conn) run.connection = null
         }
 
         private fun cursorFile(): File? = run.account?.let { MailWatchVault.cursorFile(context, it) }
@@ -371,12 +425,7 @@ object NativeMailWatcher {
          */
         private fun post(envelope: JSONObject, publish: Boolean, timeoutMs: Int?): JSONObject {
             val conn = URL(NATIVE_MAIL_SOAP_URL).openConnection() as HttpsURLConnection
-            if (publish) {
-                run.lock.withLock {
-                    if (run.stopping) throw NativeStopped()
-                    run.connection = conn
-                }
-            }
+            if (publish) publishConnection(conn)
             try {
                 conn.instanceFollowRedirects = false
                 conn.requestMethod = "POST"
@@ -400,7 +449,7 @@ object NativeMailWatcher {
                 if (publish && run.stopping) throw NativeStopped()
                 throw e
             } finally {
-                if (publish) run.lock.withLock { if (run.connection === conn) run.connection = null }
+                if (publish) unpublishConnection(conn)
                 conn.disconnect()
             }
         }

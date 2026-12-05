@@ -1,6 +1,6 @@
 import { Entity, Column, PrimaryColumn } from 'typeorm';
 import type { Campus, CursusEntry, Post } from '../miconnect-profile';
-import type { MailClass } from '../mail-class';
+import type { StoredMailClass } from '../mail-class';
 
 /** TypeORM entity representing a Canari user, keyed by their OIDC subject. */
 @Entity('users')
@@ -49,12 +49,13 @@ export class User {
 
   /**
    * The class of the school address MiConnect sent at the last sign-in GRANTED `school_mail`
-   * (migration 032; any other sign-in leaves it): `student`, `staff`, or `null` - the mail client
-   * is not offered. Never the address (charter principle 1). Read by the mail relay's admission
-   * (`InternalMailController`).
+   * (migration 032; any other sign-in leaves it): `student`, `staff`, `none` - that sign-in carried
+   * no school address, so the account can never have one (`NO_SCHOOL_MAIL`, mail-client D10) - or
+   * `null`: no granted sign-in has reached it yet. Never the address (charter principle 1). Read by
+   * the mail relay's admission (`InternalMailController`) and by the sign-in answer.
    */
   @Column({ type: 'varchar', length: 16, nullable: true })
-  mailClass?: MailClass | null;
+  mailClass?: StoredMailClass | null;
 
   @Column({ type: 'text', nullable: true })
   bio?: string | null;

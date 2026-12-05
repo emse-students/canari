@@ -91,6 +91,7 @@ function setup(options: { archiveExists?: boolean } = {}) {
     userId: 'u',
     deviceKey: () => KEY,
     mailAddress: async () => ADDRESS,
+    noSchoolAddress: async () => false,
   });
   const api = new MailApi(session);
   const store = new MailStore(api, session, 2);

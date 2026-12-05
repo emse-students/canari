@@ -34,6 +34,7 @@ function setup(other: (r: FakeZimbra['requests'][number]) => FakeZimbraAnswer | 
     userId: 'u',
     deviceKey: () => KEY,
     mailAddress: async () => ADDRESS,
+    noSchoolAddress: async () => false,
   });
   return { zimbra, session, api: new MailApi(session) };
 }

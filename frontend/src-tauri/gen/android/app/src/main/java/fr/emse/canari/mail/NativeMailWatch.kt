@@ -194,6 +194,28 @@ fun nativeAddress(address: String): String = address.trim().lowercase(java.util.
 /** An answer that is not what its request promises: retried, never guessed at. */
 class NativeMailUnreadable(what: String) : IllegalStateException("unreadable answer: $what")
 
+/** The estate's version document, asked for its mail switch (core-service `GET /api/version`). */
+const val NATIVE_VERSION_PATH = "/api/version"
+
+/** The one value of `mail.mode` that lets a sign-in happen: the page's `serverMailMode() === 'on'`. */
+const val NATIVE_MAIL_MODE_ON = "on"
+
+/**
+ * The mail switch of a 2xx `/api/version` answer [text]: [NativeMailMode.ON] for `mail.mode` `on`,
+ * [NativeMailMode.OFF] for anything else, absent included (the contract, `version.service.ts`: a
+ * client reads an absent or unknown value as `off`). A body that is not a JSON object is no answer at
+ * all: [NativeMailUnreadable], retried on the run's ladder, never read as either.
+ */
+fun nativeMailModeOf(text: String): NativeMailMode {
+    val document = try {
+        JSONObject(text)
+    } catch (_: Exception) {
+        throw NativeMailUnreadable("version document")
+    }
+    val mode = document.optJSONObject("mail")?.optString("mode")
+    return if (mode == NATIVE_MAIL_MODE_ON) NativeMailMode.ON else NativeMailMode.OFF
+}
+
 private fun responseOf(envelope: JSONObject, name: String): JSONObject =
     envelope.optJSONObject("Body")?.optJSONObject(name) ?: throw NativeMailUnreadable(name)
 
