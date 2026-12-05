@@ -318,17 +318,15 @@ describe('the boot', () => {
   it('refuses at ERROR a file that would revert rows committed after the last snapshot, and keeps it aside', async () => {
     const backend = new MemoryIndexBackend<Entry>();
     const file = tmpFile();
-    const running = await replica(backend, file);
+    // A replica with no snapshot file: its rows were never covered by a snapshot (seq 0), as when
+    // every snapshot write failed. No asynchronous snapshot write can move the mark under the test.
+    const running = await replica(backend);
     await running.section(() => {
       running.items[A] = { ownerId: 'alice' };
     });
-    await running.flushSnapshots();
-    // Rows committed after the last snapshot (here, its write never reached the mark).
-    backend.marks.snapshot = 0;
     await running.section(() => {
       running.items[B] = { ownerId: 'bob' };
     });
-    const markedBefore = backend.marks.snapshot;
     // A rollback started from an older file and wrote its own, unstamped.
     await fs.writeJson(file, { items: { [C]: { ownerId: 'carol' } }, erasedOwners: {} });
 
@@ -338,9 +336,7 @@ describe('the boot', () => {
       [B]: { ownerId: 'bob' },
     });
     const refusal = logged.error.find((e) => e.includes('NOT imported, Postgres stays the index'));
-    expect(refusal).toContain(
-      `row(s) committed after the last snapshot written (seq ${markedBefore}`
-    );
+    expect(refusal).toContain('2 row(s) committed after the last snapshot written (seq 0');
     const aside = `${file}.refused-${booted.watermark}`;
     expect(await fs.readJson(aside)).toEqual({
       items: { [C]: { ownerId: 'carol' } },
