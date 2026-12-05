@@ -257,7 +257,7 @@ describe('createMlsStatePersister', () => {
     const log = vi.fn();
     const persistCheckpoint = vi
       .fn()
-      .mockRejectedValueOnce(new MlsStateWriteRefusedError('collision'))
+      .mockRejectedValueOnce(new MlsStateWriteRefusedError('stale'))
       .mockRejectedValueOnce(new Error('disk full'))
       .mockResolvedValue(undefined);
     const persister = createMlsStatePersister({ mlsService: { persistCheckpoint } as any, log });

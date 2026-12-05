@@ -24,11 +24,15 @@ describe('ChannelService - unread counts', () => {
   function makeService(
     channels: object[],
     rows: { channelId: string; n: string }[],
-    members: object[] = [member]
+    members: object[] = [member],
+    lastRows: { channelId: string; at: string }[] = []
   ) {
     const memberRepo = { find: jest.fn().mockResolvedValue(members) };
     const channelRepo = { find: jest.fn().mockResolvedValue(channels) };
-    const messageRepo = { query: jest.fn().mockResolvedValue(rows) };
+    // The first query is the count, the second the newest row's time per salon.
+    const messageRepo = {
+      query: jest.fn().mockResolvedValueOnce(rows).mockResolvedValue(lastRows),
+    };
     const noop = { findOne: jest.fn(), find: jest.fn().mockResolvedValue([]) };
     const service = new ChannelService(
       noop as unknown as Repository<Workspace>,
@@ -48,10 +52,18 @@ describe('ChannelService - unread counts', () => {
       { id: 'mine', workspaceId: 'ws', isPrivate: true, allowedUsers: [ME] },
       { id: 'closed', workspaceId: 'ws', isPrivate: true, allowedUsers: ['someone'] },
     ];
-    const { service, messageRepo } = makeService(channels, [
-      { channelId: 'open', n: '3' },
-      { channelId: 'mine', n: '1' },
-    ]);
+    const { service, messageRepo } = makeService(
+      channels,
+      [
+        { channelId: 'open', n: '3' },
+        { channelId: 'mine', n: '1' },
+      ],
+      [member],
+      [
+        { channelId: 'open', at: '1790000000000' },
+        { channelId: 'mine', at: '1790000000001' },
+      ]
+    );
 
     const answer = await service.listUnreadCounts(ME);
 
@@ -60,6 +72,11 @@ describe('ChannelService - unread counts', () => {
     expect(params[0]).toBe(ME);
     expect(params[1]).toEqual(['open', 'mine']);
     expect(params[2]).toBe(UNREAD_TRACKED_SINCE_MS);
+    // The newest-row query names the same readable ids only, and `lastAt` has no key for `closed`.
+    const [, lastParams] = messageRepo.query.mock.calls[1] as [string, unknown[]];
+    expect(lastParams[1]).toEqual(['open', 'mine']);
+    expect(answer.lastAt).toEqual({ open: 1790000000000, mine: 1790000000001 });
+    expect(answer.lastAt).not.toHaveProperty('closed');
     expect(answer.asOf).toBeGreaterThan(UNREAD_TRACKED_SINCE_MS);
   });
 
@@ -121,6 +138,31 @@ describe('ChannelService - unread counts', () => {
     await service.listUnreadCounts(ME);
     const [sql] = messageRepo.query.mock.calls[0] as [string];
     expect(sql).toMatch(/m\.silent = false/);
+  });
+
+  // 2026-12-05: the home card orders salons by their newest visible row, which the device does not hold.
+  it('names the newest visible row time of each countable salon in `lastAt`, never a muted one', async () => {
+    const channels = [
+      { id: 'busy', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'quiet', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+    ];
+    const { service, messageRepo } = makeService(
+      channels,
+      [],
+      [{ ...member, notifLevels: { quiet: 'none' } }],
+      [{ channelId: 'busy', at: '1790000000000' }]
+    );
+
+    const answer = await service.listUnreadCounts(ME);
+
+    expect(answer.lastAt).toEqual({ busy: 1790000000000 });
+    const [sql, params] = messageRepo.query.mock.calls[1] as [string, unknown[]];
+    expect(params[1]).toEqual(['busy']);
+    expect(sql).toMatch(/m\.silent = false/);
+    expect(sql).toMatch(/LIMIT 1/);
+    // The caller's membership is joined again, so the ids alone never decide who may be named.
+    expect(sql).toMatch(/WHERE cm\."userId" = \$1/);
+    expect(params[0]).toBe(ME);
   });
 
   it('answers empty, without a query, for a caller in no community', async () => {
