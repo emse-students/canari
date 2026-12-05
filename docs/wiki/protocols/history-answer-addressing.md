@@ -162,8 +162,10 @@ a member of any age, and that push is filtered for its own reader like every oth
      sender with a device, and refuses a device that is not an active member of the group for that
      authenticated user. When a last chunk was entirely withheld, no frame
      carries `last` and the ask stays open until newer asks push it out. A page
-     reloaded between its ask and the answer refuses the answer, and the comparison runs again on
-     the next connection. *Changed from the review, which
+     reloaded between its ask and the answer refuses the answer (it holds no key to open it) - as
+     `ask-no-longer-held`, said apart from a forgery, and it TAKES the inviter's push, whose
+     admission is durable ([an answer outlives the page that asked](#an-answer-outlives-the-page-that-asked-2026-12-05))
+     - and the comparison runs again on the next connection. *Changed from the review, which
      dropped open asks "at the next connection": a Welcome processed in the drain of a connection
      races that edge. The open asks are instead a bounded FIFO, 32 per conversation - state, never a
      clock, and a restarted page has asked nothing.*
@@ -287,8 +289,8 @@ trust in the server.
    (`mintHistoryAnswerKey`, `$lib/crypto/historySeal.ts`), inside the asker's MLS-signed frame - so
    the key is authenticated as the asking device's by the signature that authenticates the ask. The
    secret is kept beside the open ask (`noteHistoryAsk`, `historyAddressing.ts`), in memory only:
-   there is nothing to store, rotate or back up, and a reloaded page, which accepts no answer anyway
-   (rule 5), holds none. See "The secret's lifetime" below for what overwrites it.
+   there is nothing to store, rotate or back up, and a reloaded page, which opens no answer to an
+   earlier page's ask (rule 5), holds none. See "The secret's lifetime" below for what overwrites it.
 2. **An engine that cannot mint a key sends no ask** (`askKeyOrNothing`, at error). An ask without a
    key would invite the unsealed answer this device asked not to receive; the next reconciliation
    asks again, nothing retries.
@@ -633,6 +635,47 @@ count decides when the `history-ask-without-answer-key` line can go.
   answer to a keyed ask is ingested and said once.
 - **Owed on the rig: GRP-ADDR-1**, now with the seal: A's new device logs its chunks `addressed to ...,
   sealed`, restores M1..Mn, and nothing logs a `REFUSED`.
+
+## An answer outlives the page that asked (2026-12-05)
+
+**What was seen.** A NEW device admitted to many groups at once (a mint, the rig's
+`becomeANewDeviceAndConfirm`, sittings S4 and S7 of 2026-11-18, and the readings of 2026-12-01, 12-04
+and 12-05) logged error-level `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... no-open-ask
+(0 message(s) not ingested)` lines, a few to two dozen per mint, the same line a forged frame earns.
+The backlog entry (deleted with the fix) read them as unsolicited join pushes; **the console logs say
+otherwise.** In each one kept (S7's, and those of 2026-12-01 and 12-05) the page RESTARTED (`Initialised in WEB mode`, then
+`Verifying PIN...`) within seconds of the Welcomes, and every refused frame came after the restart:
+the inviter's push for a group whose admission the earlier page had logged (`admitted - the inviter's
+push is solicited`), or the sealed answer to a digest the earlier page had sent (sealed, so the clear
+frame carries no message and the line says `0`). The S7 line with 43 messages was the other shape: one
+device elected twice for one ask answering it twice, fixed at its source by #4061 and classified
+`answered-already` since.
+
+**Why.** The server routes an addressed answer to the DEVICE (`recipientDevices`), so it reaches
+whichever page of that device holds the socket when it leaves - and the asks lived in the memory of
+the page that made them. A restart between an ask and its answer is ordinary (a reload by the user, or by the rig after a
+mint), so the refusal was the designed outcome reported as an accusation.
+
+**Built: two durable facts, per account and device, written where the ask is made**
+(`historyAddressing.ts`, `startHistoryAskSession`, bound by `setupMessageHandler`):
+
+- **the admission** (`ACCOUNT_KEY.historyJoinAsks`: device, group, inviter, when). The push carries no
+  key, so a later page re-opens the join ask from it and TAKES the push - floor, read marks, pins and
+  register, as the admitting page would have; still the inviter's alone. Released when the ask's
+  answerers close it or the page pushes it out of its open asks, so nothing a page closed is re-opened
+  by the next. A FIFO of 256, state and never a clock.
+- **the request id of every keyed ask** (`ACCOUNT_KEY.historyAsksMade`: device, group, id - never the
+  secret, which stays in page memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to
+  one the page does not hold cannot be opened, and is refused as `ask-no-longer-held`, said at debug
+  as what it is: an ask this device made, its key gone with the page (or pushed out by newer asks),
+  the next reconciliation asking again. Released when its answerers close it, so a further answer to
+  a closed ask is still `no-open-ask`. A FIFO of 512.
+
+`no-open-ask` keeps its error level: an id this device never made, or an ask already closed. A device
+minted on the same account in the same browser inherits nothing: both records name the device.
+Proved by `historyAddressing.durable.test.ts` and
+`systemMessageHandler.bundleAddressing.restart.test.ts` (six groups admitted at once, a restart, every
+push taken, no `REFUSED`).
 
 ## Decided: a quote of an earlier message
 
