@@ -102,4 +102,4 @@ try:
 finally:
     User.objects.filter(username__startswith=PREFIX).delete()
     Reputation.objects.filter(identifier__startswith=PREFIX).delete()
-print("PASSWORD-GUARD-OK")
+ak_marker("PASSWORD-GUARD-OK")

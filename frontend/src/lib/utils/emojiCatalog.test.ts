@@ -23,8 +23,8 @@ describe('emojiCatalog, built from the committed datasets', () => {
     const wave = fr.find((e) => e.emoji === '👋')!;
     expect(withSkinTone(wave, 0)).toBe('👋');
     expect(withSkinTone(wave, 3)).toBe('👋🏽');
-    const cat = fr.find((e) => e.emoji === '🐈️')!;
-    expect(withSkinTone(cat, 3)).toBe('🐈️');
+    const cat = fr.find((e) => e.emoji === '🐈')!;
+    expect(withSkinTone(cat, 3)).toBe('🐈');
   });
 
   it('gives a multi-person entry the variant where everyone has that tone', () => {
@@ -36,7 +36,7 @@ describe('emojiCatalog, built from the committed datasets', () => {
     const find = (q: string) => rankByTokens(fr, q, (e) => e.words).map((e) => e.emoji);
     expect(find('coeur')).toContain('❤️');
     expect(find('cœur rouge')[0]).toBe('❤️');
-    expect(find('chiien')).toContain('🐕️');
+    expect(find('chiien')).toContain('🐕');
   });
 
   it('builds the English catalogue the same way', () => {

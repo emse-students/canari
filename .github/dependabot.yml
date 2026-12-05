@@ -235,8 +235,14 @@ updates:
     # be downcast; it MUST stay on the version axum itself resolves, or the classifier reads
     # nothing. #944 bumped it alone to 0.30 while axum stayed on 0.29 and every client goodbye
     # became an ERROR line again (prod, 2026-10-07). It moves with axum, by hand.
+    #
+    # webrtc is ignored on major AND minor: it is 0.x, so a minor is breaking, and 0.21 is a rewrite
+    # (no `api`, `ice`, `interceptor`, `rtcp`, `sdp` modules; 32+ compile errors in call-service).
+    # The port is a deliberate piece of work, [backlog.d](docs/wiki/backlog.d/p3-port-call-service-to-webrtc-0-21.md).
     ignore:
       - dependency-name: "tokio-tungstenite"
+      - dependency-name: "webrtc"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     # ORDER MATTERS: first matching group wins, so the specific ones come before the catch-alls.
     groups:
       # The same rule as `nestjs` above, on the crates where getting it wrong is an ENCRYPTION

@@ -159,4 +159,4 @@ try:
 finally:
     user.delete()
 
-print("END-SESSION-OK")
+ak_marker("END-SESSION-OK")
