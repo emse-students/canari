@@ -27,7 +27,7 @@ import { ClientIpThrottlerGuard } from '../common/guards/client-ip-throttler.gua
 import * as jwt from 'jsonwebtoken';
 import { createHmac } from 'crypto';
 import { parseProfileClaims, type MiconnectClaims } from '../users/miconnect-profile';
-import { readSchoolMail } from '../users/mail-class';
+import { NO_SCHOOL_MAIL, readSchoolMail } from '../users/mail-class';
 import { UsersService } from '../users/users.service';
 import { UserRowGoneError } from '../users/user-write';
 import { PlatformService } from '../platform/platform.service';
@@ -636,6 +636,14 @@ export class AuthController {
        * blueprint does not emit the claim yet (docs/wiki/mail-client-transport.md#eligibility).
        */
       school_mail?: string;
+      /**
+       * `true` when this sign-in was GRANTED `school_mail`, carried no school address, and the
+       * account's stored class says so (`NO_SCHOOL_MAIL`): the account can NEVER have a school
+       * address (not created by the CAS), so the client hides the Mail tab rather than offer a
+       * sign-in the relay will refuse (mail-client D10, 2026-12-05). Absent otherwise - "not known"
+       * stays the absence of both fields.
+       */
+      no_school_mail?: true;
     }
   > {
     const { code, redirect_uri, code_verifier, visitor } = body ?? {};
@@ -794,14 +802,18 @@ export class AuthController {
         `[AUTH] sign-in user=${userinfo.sub.slice(0, 8)}: class ${claimed.mailClass} not stored - the school address is not handed out`
       );
     }
+    // The third state, handed out on the same rule: only once it is STORED (the upsert's returned
+    // row), so the client never hides a tab the column does not hide.
+    const noSchoolMail = schoolMailGranted && !claimed && user.mailClass === NO_SCHOOL_MAIL;
     this.logger.debug(
-      `[AUTH] sign-in user=${userinfo.sub.slice(0, 8)} mail scope=${schoolMailGranted ? 'granted' : 'not granted'} class=${schoolMail?.mailClass ?? 'none'}`
+      `[AUTH] sign-in user=${userinfo.sub.slice(0, 8)} mail scope=${schoolMailGranted ? 'granted' : 'not granted'} class=${schoolMail?.mailClass ?? (noSchoolMail ? NO_SCHOOL_MAIL : 'not handed')}`
     );
 
     return {
       ...issued,
       ...(tokenData.id_token ? { id_token: tokenData.id_token } : {}),
       ...(schoolMail ? { school_mail: schoolMail.address } : {}),
+      ...(noSchoolMail ? { no_school_mail: true as const } : {}),
     };
   }
 

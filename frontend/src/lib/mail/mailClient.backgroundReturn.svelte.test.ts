@@ -57,6 +57,7 @@ describe('a notice tapped after a stay in the background', () => {
       userId: 'user-bg',
       deviceKey: () => KEY,
       mailAddress: async () => ADDRESS,
+      noSchoolAddress: async () => false,
     });
     client.retireConnectionOffScreen((reason) => soap.retire(reason));
     expect(await client.session.resume()).toBe(true);
@@ -87,6 +88,7 @@ describe('a notice tapped after a stay in the background', () => {
       userId: 'user-bg3',
       deviceKey: () => KEY,
       mailAddress: async () => ADDRESS,
+      noSchoolAddress: async () => false,
     });
     client.retireConnectionOffScreen((reason) => soap.retire(reason));
     await client.session.resume();
@@ -120,6 +122,7 @@ describe('a notice tapped after a stay in the background', () => {
       userId: 'user-bg2',
       deviceKey: () => KEY,
       mailAddress: async () => ADDRESS,
+      noSchoolAddress: async () => false,
     });
     client.retireConnectionOffScreen((reason) => soap.retire(reason));
     await client.session.resume();
