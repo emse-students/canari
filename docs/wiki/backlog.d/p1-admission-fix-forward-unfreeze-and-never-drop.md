@@ -1,6 +1,8 @@
 ## P1 - the admission fix-forward, slices 4 and 5: the refusal belongs to the commit gate - read it disarmed, then re-arm it there behind its gate
 
-target: 1.9.2
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.9.0 was cut to a weekly size (every P1 stays in 1.9.0; owner, 2026-12-05)._
 
 Slices 4 and 5 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order).
 Planned 2026-11-25 as "an unfreeze path, then never drop frames and re-arm"; **re-designed
