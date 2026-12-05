@@ -66,6 +66,21 @@ describe('UpdatePlatformConfigDto.checkpointSkipMode', () => {
   });
 });
 
+/** The call-answer switch takes exactly the two values migration 040's CHECK allows. */
+describe('UpdatePlatformConfigDto.callAnswerUnlockMode', () => {
+  const errorsFor = (callAnswerUnlockMode: unknown) =>
+    validate(plainToInstance(UpdatePlatformConfigDto, { callAnswerUnlockMode }));
+
+  it.each(['off', 'on'])('accepts %s', async (mode) => {
+    expect(await errorsFor(mode)).toHaveLength(0);
+  });
+
+  it.each(['ON', 'true', 'always', '', true, 1])('refuses %s', async (mode) => {
+    const errors = await errorsFor(mode);
+    expect(errors.map((e) => e.property)).toEqual(['callAnswerUnlockMode']);
+  });
+});
+
 /** The live replays switch takes exactly the two values migration 021's CHECK allows. */
 describe('UpdatePlatformConfigDto.liveReplaysMode', () => {
   const errorsFor = (liveReplaysMode: unknown) =>

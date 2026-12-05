@@ -44,6 +44,12 @@ const ALLOWED = new Set([
   // nobody measured. The feed runs in an OPEN session, never in front of an unlock prompt; the
   // device's stored copy is drawn meanwhile, and the wait is skipped once any answer exists.
   'lib/posts/api.ts',
+  // DECIDED 2026-12-05 (owner decision 11, a call answered without the app lock):
+  // `callAnswerUnlockModeNow()` reads the switch from a check made NOW - a cached `on` must never
+  // outlive an emergency `off`, since what it weakens is the app lock. It runs only once a fresh
+  // answer from the native ring is held, on a phone, never on an ordinary launch; and the call it
+  // opens needs the network the probe uses. Pinned below to that one function.
+  'lib/stores/appVersionCheck.svelte.ts',
 ]);
 
 describe('the version probe never sits in front of an unlock', () => {
@@ -62,6 +68,15 @@ describe('the version probe never sits in front of an unlock', () => {
         `and behind its retry ladder that price is up to ~26 s in front of the user's keypad or ` +
         `fingerprint prompt. PlatformGateOverlay raises the gate on its own when the refresh lands.`
     ).toEqual([]);
+  });
+
+  it("the probe's own file awaits it in callAnswerUnlockModeNow alone", () => {
+    const store = readSource('src/lib/stores/appVersionCheck.svelte.ts');
+    const awaits = [...store.matchAll(/\bawait\s+refreshAppVersionCheck\s*\(/g)];
+    expect(awaits).toHaveLength(1);
+    const fn = store.indexOf('export async function callAnswerUnlockModeNow(');
+    expect(fn).toBeGreaterThan(0);
+    expect(store.slice(fn, store.indexOf('\n}\n', fn))).toMatch(AWAITS_THE_PROBE);
   });
 
   it('still guards the login button, which is where waiting is correct', () => {

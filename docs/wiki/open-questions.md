@@ -781,6 +781,13 @@ Journaling them would need a fourth peer set (the community's moderators) and a 
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
 
+## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
+
+Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
+the phone's own unlock still required (option B, not B')
+([decision 11](decisions/owner-decisions-of-2026-12-05.md); how it is built:
+[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+
 ## What does the school's mail server accept from one address, and one account? (parked 2026-12-05)
 
 **The facts** ([lot 4c](mail-client-transport.md#spread-over-the-round-what-one-address-costs-the-schools-mail-server)):
