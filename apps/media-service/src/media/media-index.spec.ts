@@ -33,7 +33,7 @@ import {
 } from './media-index';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
-type Entry = { ownerId?: string; lastAccessAt?: number };
+type Entry = { ownerId?: string; lastAccessAt?: number; purgedAt?: number };
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -82,7 +82,8 @@ async function replica(
   backend: MemoryIndexBackend<Entry>,
   file: string | null = null
 ): Promise<MediaIndex<Entry>> {
-  const index = new MediaIndex<Entry>(backend, file);
+  // A tombstone is a removal in all but name, as the service says (media.service.ts).
+  const index = new MediaIndex<Entry>(backend, file, undefined, (e) => Boolean(e.purgedAt));
   await index.boot();
   return index;
 }
@@ -435,7 +436,8 @@ describe('the boot', () => {
       items: { [A]: { ownerId: 'alice' } },
       erasedOwners: {},
       digest: 'first',
-      base: null,
+      readBase: () => null,
+      isGone: () => false,
     });
     // The rollback read that file and wrote G.
     await fs.writeJson(file, {
@@ -592,5 +594,101 @@ describe('kept-aside index files', () => {
     expect(await fs.pathExists(old)).toBe(false);
     expect(await fs.pathExists(young)).toBe(true);
     expect(await fs.pathExists(file)).toBe(true);
+  });
+});
+
+describe('a roll-forward merge never undoes a removal Postgres committed after the base', () => {
+  /** A replica writing the snapshot pair, a second writing none (the commits a rollback never sees). */
+  async function staged() {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    const running = await replica(backend, file);
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice', lastAccessAt: 1 };
+      running.items[B] = { ownerId: 'bob', lastAccessAt: 1 };
+      running.erasedOwners[DIGEST] = 100;
+    });
+    await running.close();
+    const base = await fs.readJson(baseFileOf(file));
+    const other = await replica(backend);
+    return { backend, file, base, other };
+  }
+
+  it('an erasure (a tombstone, a raised record) wins over the rollback touching the entry', async () => {
+    const { backend, file, base, other } = await staged();
+    // Committed after the base, then an unclean stop: no snapshot names it.
+    await other.section(() => {
+      other.items[A] = { lastAccessAt: 1, purgedAt: 5 };
+      other.erasedOwners[DIGEST] = 200;
+    });
+    // The rollback touched A's clock (bringing alice back) and dropped the record.
+    await fs.writeJson(file, {
+      items: { ...base.items, [A]: { ownerId: 'alice', lastAccessAt: 9 } },
+      erasedOwners: {},
+    });
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items[A]).toEqual({ lastAccessAt: 1, purgedAt: 5 });
+    expect(booted.committedCopy().erasedOwners).toEqual({ [DIGEST]: 200 });
+  });
+
+  it('a record raised by the rollback is raised; never lowered', async () => {
+    const { backend, file, base, other } = await staged();
+    await other.section(() => {
+      other.erasedOwners[DIGEST] = 200;
+    });
+    await fs.writeJson(file, { items: base.items, erasedOwners: { [DIGEST]: 150 } });
+    expect((await replica(backend, file)).committedCopy().erasedOwners).toEqual({ [DIGEST]: 200 });
+    // The same file again is already imported; a rollback that RAISED it wins.
+    await fs.writeJson(file, { items: base.items, erasedOwners: { [DIGEST]: 300 } });
+    expect((await replica(backend, file)).committedCopy().erasedOwners).toEqual({ [DIGEST]: 300 });
+  });
+
+  it('a plain delete wins over the rollback touching the entry', async () => {
+    const { backend, file, base, other } = await staged();
+    await other.section(() => {
+      delete other.items[B];
+    });
+    await fs.writeJson(file, {
+      items: { ...base.items, [B]: { ownerId: 'bob', lastAccessAt: 9 } },
+      erasedOwners: base.erasedOwners,
+    });
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items[B]).toBeUndefined();
+    expect(booted.committedCopy().items[A]).toEqual({ ownerId: 'alice', lastAccessAt: 1 });
+  });
+
+  it('a crash between the two renames (base older than the file read) merges what the rollback did', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    const running = await replica(backend, file);
+    await running.section(() => {
+      running.items[A] = { lastAccessAt: 1 };
+    });
+    await running.flushSnapshots();
+    const olderBase = await fs.readJson(baseFileOf(file));
+    await running.section(() => {
+      running.items[A] = { lastAccessAt: 2 };
+    });
+    await running.close();
+    // The main file landed at the newer seq, the base did not: it is the older one.
+    await fs.writeJson(baseFileOf(file), olderBase);
+    const read = await fs.readJson(file);
+    // The rollback read the newer main file and added C.
+    await fs.writeJson(file, {
+      items: { ...read.items, [C]: { lastAccessAt: 3 } },
+      erasedOwners: {},
+    });
+    // A commit the snapshots never held (the merge's other side).
+    const other = await replica(backend);
+    await other.section(() => {
+      other.items[B] = { lastAccessAt: 4 };
+    });
+    // Nothing was committed to A after the newer capture: its extra difference is a no-op.
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items).toEqual({
+      [A]: { lastAccessAt: 2 },
+      [B]: { lastAccessAt: 4 },
+      [C]: { lastAccessAt: 3 },
+    });
   });
 });

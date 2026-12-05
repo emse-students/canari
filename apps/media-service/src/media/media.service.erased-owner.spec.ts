@@ -46,6 +46,7 @@ type Internals = {
   forgetLapsedErasedOwners: (now: number) => number;
   retryPendingDeletes: () => Promise<number>;
   runSweep: () => Promise<void>;
+  reapplyErasures: () => Promise<void>;
   deleteOrRestore: (
     mediaId: string,
     entry: Entry,
@@ -500,5 +501,35 @@ describe('the sweep', () => {
     const reap = jest.spyOn(internals.meta, 'reapRemovals');
     await internals.runSweep();
     expect(reap).toHaveBeenCalledWith(REMOVAL_ROW_KEPT_MS);
+  });
+});
+
+describe('at boot, every erasure holds again', () => {
+  it("erases an erased owner's entry created before the erasure (a rollback that never saw it), not one created after", async () => {
+    const { internals, stored, warned } = build();
+    const before = '66666666-6666-4666-8666-666666666666';
+    const after = '77777777-7777-4777-8777-777777777777';
+    await internals.meta.section(() => {
+      internals.meta.putItem(before, { ownerId: ALICE, createdAt: 10, lastAccessAt: 10 } as Entry);
+      internals.meta.putItem(after, { ownerId: ALICE, createdAt: 30, lastAccessAt: 30 } as Entry);
+      internals.meta.putErasedOwner(erasedOwnerKey(ALICE), 20);
+    });
+    stored.add(before);
+    stored.add(after);
+
+    await internals.reapplyErasures();
+    expect(stored.has(before)).toBe(false);
+    expect(internals.meta.committedCopy().items[before]?.purgedAt).toBeDefined();
+    expect(stored.has(after)).toBe(true);
+    expect(internals.meta.committedCopy().items[after]).toMatchObject({ ownerId: ALICE });
+    // The record is not written again: its window is not moved.
+    expect(internals.meta.committedCopy().erasedOwners[erasedOwnerKey(ALICE)]).toBe(20);
+    expect(warned.some((w) => w.includes('1 object(s) of erased owners found live at boot'))).toBe(
+      true
+    );
+    // Idempotent: nothing left to do.
+    warned.length = 0;
+    await internals.reapplyErasures();
+    expect(warned).toEqual([]);
   });
 });

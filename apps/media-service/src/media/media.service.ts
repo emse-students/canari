@@ -60,7 +60,11 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
   });
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
   await backend.prepareSchema();
-  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE);
+  // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
+  // roll-forward merge, as a NULL row does (media-index.ts, mergeRows).
+  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
+    Boolean(entry.purgedAt)
+  );
   await index.boot();
   return index;
 }
@@ -916,6 +920,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
 
   /** The index is booted (the provider awaited it): the legacy backfill, then the sweep's schedule. */
   async onModuleInit(): Promise<void> {
+    await this.reapplyErasures();
     const backfilled = await this.meta.section(() => this.backfillPublicAssetFlags());
     if (backfilled > 0) this.logger.log(`Backfilled the publicAsset flag on ${backfilled} entries`);
     this.logger.log(
@@ -2862,32 +2867,88 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     // section; what is left to delete is listed, and each delete is awaited after it.
     const toDelete = await this.meta.section(() => {
       this.meta.putErasedOwner(erasedOwnerKey(ownerId), Date.now());
-      const owned: string[] = [];
-      for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-        if (entry.ownerId !== ownerId) continue;
-        if (entry.purgedAt) {
-          // A time-purge tombstone keeps its uploader for the reel claim (`tombstoneOf`): the erased
-          // account's id goes from it too.
-          const anonymous: MediaMetaEntry = { ...entry };
-          delete anonymous.ownerId;
-          delete anonymous.retentionClass;
-          this.meta.putItem(mediaId, anonymous);
-          continue;
-        }
-        // `survivesAccountDeletion`, NOT "is not sweepable": a logo or a vault document outlives
-        // the member who uploaded it, but an archived post photo is still that member's and must go
-        // with the account. Exemption from the idle sweep is not exemption from erasure, and
-        // conflating the two here would have made account deletion silently stop reaching the feed.
-        if (this.survivesAccountDeletion(entry)) {
-          // The object stays, the person does not: it is no longer attributable to the erased account.
-          this.meta.putItem(mediaId, { ...entry, ownerId: DELETED_OWNER });
-          continue;
-        }
-        owned.push(mediaId);
-      }
-      return owned;
+      return this.eraseEntriesInSection((entry) => entry.ownerId === ownerId);
     });
 
+    const done = await this.deleteErasedObjects(toDelete);
+    deleted += done.deleted;
+    failed += done.failed;
+
+    // The legacy chunk uploads too: an open one's staging, and a completed one's `.done` memo, which
+    // names its opener for a day. A file that could not be removed is a failure: the retry removes it.
+    failed += await this.endChunkUploadsOf(ownerId);
+
+    this.logger.log(
+      `Account deletion for ${ownerId.slice(0, 8)}...: ${deleted} media deleted, ${failed} failed`
+    );
+    return { deleted, failed };
+  }
+
+  /**
+   * AT BOOT, every erasure holds again: an entry naming an owner whose erased-owner record is at or
+   * after the entry's creation is erased exactly as {@link removeAllOwnedBy} erases it (without
+   * writing the record again, so its window is not moved). Nothing matches in the ordinary case. What
+   * it catches is a ROLL-FORWARD: a build without Postgres that ran after an unclean stop never saw an
+   * erasure Postgres committed, and may have accepted an upload on a token minted before it, which the
+   * merge then brings in (media-index.ts, mergeRows). Idempotent; a failed delete is logged and left
+   * live, so the next boot - or the erasure queue's retry - finds it again.
+   */
+  private async reapplyErasures(): Promise<void> {
+    const toDelete = await this.meta.section(() => {
+      const records = this.meta.erasedOwners;
+      if (Object.keys(records).length === 0) return [];
+      return this.eraseEntriesInSection((entry) => {
+        if (!entry.ownerId || entry.ownerId === DELETED_OWNER) return false;
+        const erasedAt = records[erasedOwnerKey(entry.ownerId)];
+        return erasedAt !== undefined && entry.createdAt <= erasedAt;
+      });
+    });
+    if (toDelete.length === 0) return;
+    this.logger.warn(
+      `[INDEX] ${toDelete.length} object(s) of erased owners found live at boot (a rollback that did not see the erasure) - erased again`
+    );
+    const { deleted, failed } = await this.deleteErasedObjects(toDelete);
+    this.logger.log(`[INDEX] boot erasure: ${deleted} deleted, ${failed} failed`);
+  }
+
+  /**
+   * The erasure's index half, INSIDE a section: for each entry `matches` names, a tombstone loses its
+   * owner, an object that outlives the account loses its attribution, and every other one is listed
+   * for deletion (its tombstone written after the delete, {@link deleteErasedObjects}).
+   */
+  private eraseEntriesInSection(matches: (entry: MediaMetaEntry) => boolean): string[] {
+    const owned: string[] = [];
+    for (const [mediaId, entry] of Object.entries(this.meta.items)) {
+      if (!matches(entry)) continue;
+      if (entry.purgedAt) {
+        // A time-purge tombstone keeps its uploader for the reel claim (`tombstoneOf`): the erased
+        // account's id goes from it too.
+        const anonymous: MediaMetaEntry = { ...entry };
+        delete anonymous.ownerId;
+        delete anonymous.retentionClass;
+        this.meta.putItem(mediaId, anonymous);
+        continue;
+      }
+      // `survivesAccountDeletion`, NOT "is not sweepable": a logo or a vault document outlives
+      // the member who uploaded it, but an archived post photo is still that member's and must go
+      // with the account. Exemption from the idle sweep is not exemption from erasure, and
+      // conflating the two here would have made account deletion silently stop reaching the feed.
+      if (this.survivesAccountDeletion(entry)) {
+        // The object stays, the person does not: it is no longer attributable to the erased account.
+        this.meta.putItem(mediaId, { ...entry, ownerId: DELETED_OWNER });
+        continue;
+      }
+      owned.push(mediaId);
+    }
+    return owned;
+  }
+
+  /** The erasure's store half: each object deleted, then tombstoned in a section of its own. */
+  private async deleteErasedObjects(
+    toDelete: string[]
+  ): Promise<{ deleted: number; failed: number }> {
+    let deleted = 0;
+    let failed = 0;
     for (const mediaId of toDelete) {
       try {
         await this.storage.delete(mediaId);
@@ -2911,14 +2972,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         this.meta.putItem(mediaId, tombstoneOf(current, Date.now(), 'manual_delete'));
       });
     }
-
-    // The legacy chunk uploads too: an open one's staging, and a completed one's `.done` memo, which
-    // names its opener for a day. A file that could not be removed is a failure: the retry removes it.
-    failed += await this.endChunkUploadsOf(ownerId);
-
-    this.logger.log(
-      `Account deletion for ${ownerId.slice(0, 8)}...: ${deleted} media deleted, ${failed} failed`
-    );
     return { deleted, failed };
   }
 

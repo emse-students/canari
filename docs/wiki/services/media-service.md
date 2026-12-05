@@ -1200,9 +1200,18 @@ a PAIR (captured BETWEEN sections, so it only holds committed state, coalesced, 
 `media_meta/media_metadata.json`, the file a build before slice 1 reads, and its BASE
 `media_metadata.postgres.json`, the same bytes in a file such a build never touches. Both carry
 `postgresSeq`, the watermark they were taken at; the main file is renamed FIRST, so a crash between
-the renames leaves a base older than the main file (its extra differences carry values Postgres
-already holds - a no-op to merge), never newer. Then the seq is recorded as the `snapshot` mark; a
-failure of that mark alone is its own ERROR line, distinct from a failed file.
+the renames leaves a base older than the main file, never newer. Its extra differences carry the
+newer snapshot's values: a no-op to merge ONLY if nothing was committed after that newer capture. A
+REMOVAL committed since still wins (below); what remains is a LIVE value Postgres changed after the
+newer capture and the rollback never touched (a clock, a hold), which the merge sets back to the
+newer snapshot's value - never a revived entry, and it needs a crash between two renames AND a commit
+after it AND a rollback. Then the seq is recorded as the `snapshot` mark; a failure of that mark alone
+is its own ERROR line, distinct from a failed file.
+
+**Power loss.** Nothing here calls `fsync`: a temp-then-rename survives a process crash, not a power
+cut, which can leave either file empty or torn. An empty or torn main file, or base, is UNREADABLE,
+and an unreadable file refuses the boot loudly (above), so the loss is a refused start naming the
+file, never a silent import of nothing; Postgres, which does fsync, still holds the index.
 
 **At boot, a file WITHOUT `postgresSeq` was written by a build without Postgres, and ONE judgement
 decides it** (`importVerdict`, shared by both stores so the specs judge the real thing):
@@ -1220,8 +1229,16 @@ decides it** (`importVerdict`, shared by both stores so the specs judge the real
   started from: **MERGED** - only what that build changed (`mergeRows`: every key whose value differs
   between the base and the file, with the file's value, NULL where it removed one) is written over
   Postgres, in one transaction with the `import` mark; every row it never saw is kept. A key both
-  touched takes the rollback's value: the service is `exclusive`, so the Postgres build was stopped
-  while the rollback ran, and the rollback's write is the later one. No human step, no refusal;
+  touched takes the rollback's value (the service is `exclusive`, so the Postgres build was stopped
+  while the rollback ran, and the rollback's write is the later one) - WITH TWO EXCEPTIONS, judged
+  on the row's seq against the base's `postgresSeq`: a key Postgres REMOVED after the base (a NULL
+  row, or a tombstone - the service's `isGone`) stays removed, so an erasure or a delete committed
+  before an unclean stop is never undone by a rollback that only touched the entry's clock; and an
+  erased-owner record Postgres wrote after the base is never cleared nor lowered (the larger time is
+  kept). Then, at every boot, `MediaService.reapplyErasures` erases again any entry of an owner whose
+  erased-owner record is at or after the entry's creation - what catches an upload a rollback accepted
+  on a token minted before an erasure it never saw (without writing the record again, so the window
+  does not move). No human step, no refusal;
 - with no base (a volume that lost `media_metadata.postgres.json`, the only way to get here) it is
   **REFUSED**: what that build changed cannot be told apart from what it never saw, so Postgres stays
   the index and one ERROR gives the counts.
@@ -1236,7 +1253,9 @@ first deploy, a rollback and the roll-forward after it are the same code path.
 **A kept-aside file never overwrites one, and does not stay.** It is named
 `media_metadata.json.<ahead-of-postgres|refused>-<seq>-<epoch ms>` through a hard link (which FAILS
 on an existing name) then an unlink; a failure refuses the boot, since the next snapshot would
-otherwise overwrite the evidence. The sweep deletes a kept-aside file 7 days after the time in its
+otherwise overwrite the evidence. THAT IS THE TRADE-OFF, CHOSEN: evidence that cannot be kept takes
+the service down rather than be lost - a refused start names the file and waits for a disk that
+accepts a link, where a boot that went on would erase the only record of what the database lacks. The sweep deletes a kept-aside file 7 days after the time in its
 name, the removal rows' horizon ([register](../compliance/register-of-processing.md), C6).
 
 **Removal rows are reaped after 7 days** (`REMOVAL_ROW_KEPT_MS`, the hourly sweep, `written_at`), and

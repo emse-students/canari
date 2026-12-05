@@ -105,11 +105,28 @@ export interface UnstampedFile<E> extends IndexMaps<E> {
   /** sha256 of the file's bytes: what the `import` mark remembers. */
   digest: string;
   /**
-   * The BASE: the copy of the last snapshot this build wrote beside the file
+   * Reads the BASE: the copy of the last snapshot this build wrote beside the file
    * (`media_metadata.postgres.json`, which a build without Postgres never touches) - what that
-   * build started from. `null` when there is none (the cutover, or a volume that lost it).
+   * build started from. `null` when there is none (the cutover, or a volume that lost it). Called by
+   * the store only when the verdict needs it ({@link judgeFile}); an unreadable base throws.
    */
-  base: IndexMaps<E> | null;
+  readBase: () => IndexBase<E> | null;
+  /**
+   * Whether an entry is a removal in all but name (a tombstone): written by Postgres after the base,
+   * it wins over the rollback's write of the same key, as a NULL row does ({@link mergeRows}).
+   */
+  isGone: (entry: E) => boolean;
+}
+
+/** A base file: the maps, and the watermark its snapshot was taken at. */
+export interface IndexBase<E> extends IndexMaps<E> {
+  postgresSeq: number;
+}
+
+/** A stored row as a merge judges it: its value (NULL a removal) and the seq that wrote it. */
+export interface StoredRowView<V> {
+  value: V | null;
+  seq: number;
 }
 
 /** The durable facts an import is judged on, read under the index lock (`media_index_marks`). */
@@ -145,8 +162,25 @@ export function importVerdict(digest: string, facts: ImportFacts, hasBase: boole
   return hasBase ? 'merge' : 'refused';
 }
 
-/** A canonical form of a stored value (sorted keys), so equal values compare equal. */
-function canonical(value: unknown): string {
+/**
+ * The verdict, reading the base only when it decides between a merge and a refusal. Shared by both
+ * stores, under their lock.
+ */
+export function judgeFile<E>(
+  file: UnstampedFile<E>,
+  facts: ImportFacts
+): { verdict: ImportVerdict; base: IndexBase<E> | null } {
+  const first = importVerdict(file.digest, facts, true);
+  if (first !== 'merge') return { verdict: first, base: null };
+  const base = file.readBase();
+  return { verdict: base ? 'merge' : 'refused', base };
+}
+
+/**
+ * A canonical form of a stored value (sorted keys), so equal values compare equal whatever their key
+ * order - as jsonb's `IS DISTINCT FROM` compares them.
+ */
+export function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, inner: unknown) =>
     inner && typeof inner === 'object' && !Array.isArray(inner)
       ? Object.fromEntries(
@@ -166,16 +200,60 @@ function changedRows<V>(base: Record<string, V>, file: Record<string, V>): Array
   return out;
 }
 
-/**
- * What a build without Postgres changed: every key whose value differs between the base it started
- * from and the file it wrote, with the file's value (NULL where it removed the key). Shared by both
- * stores.
- */
-export function mergeRows<E>(base: IndexMaps<E>, file: IndexMaps<E>): IndexRows<E> {
+/** The keys a build without Postgres changed (what {@link mergeRows} judges), for a store to read. */
+export function changedKeys<E>(
+  base: IndexMaps<E>,
+  file: IndexMaps<E>
+): { items: string[]; erasedOwners: string[] } {
   return {
-    items: changedRows(base.items, file.items),
-    erasedOwners: changedRows(base.erasedOwners, file.erasedOwners),
+    items: changedRows(base.items, file.items).map(([key]) => key),
+    erasedOwners: changedRows(base.erasedOwners, file.erasedOwners).map(([key]) => key),
   };
+}
+
+/**
+ * What a build without Postgres changed, judged against what Postgres wrote AFTER the base (a row
+ * whose seq is above `base.postgresSeq`, which that build never saw). Shared by both stores.
+ *
+ *  - An entry: the file's value (NULL where it removed the key) - EXCEPT where Postgres removed it
+ *    after the base (a NULL row, or an entry `isGone` calls a tombstone): THE REMOVAL WINS. An erasure
+ *    or a delete committed before an unclean stop is never undone by a rollback that touched the key.
+ *  - An erased-owner record: never cleared, never lowered when Postgres wrote it after the base - the
+ *    larger time is kept, so an erasure's window is never shortened by a build that did not see it.
+ *
+ * Everything else takes the rollback's value: it ran after every such row (the service is
+ * `exclusive`), so its write is the later one. The service then purges, at boot, any entry of an
+ * erased owner created before the erasure (`MediaService`, a rollback that accepted an upload on an
+ * old token).
+ */
+export function mergeRows<E>(
+  base: IndexBase<E>,
+  file: IndexMaps<E>,
+  current: {
+    items: (key: string) => StoredRowView<E> | undefined;
+    erasedOwners: (key: string) => StoredRowView<number> | undefined;
+  },
+  isGone: (entry: E) => boolean
+): IndexRows<E> {
+  const after = (row: StoredRowView<unknown> | undefined): boolean =>
+    row !== undefined && row.seq > base.postgresSeq;
+  const items = changedRows(base.items, file.items).filter(([key]) => {
+    const row = current.items(key);
+    return !(after(row) && (row?.value === null || isGone(row?.value as E)));
+  });
+  const erasedOwners: Array<IndexRow<number>> = [];
+  for (const [key, value] of changedRows(base.erasedOwners, file.erasedOwners)) {
+    const row = current.erasedOwners(key);
+    if (!after(row)) {
+      erasedOwners.push([key, value]);
+      continue;
+    }
+    // Postgres wrote this record after the base: kept, and only ever raised.
+    if (value === null) continue;
+    const kept = row?.value ?? null;
+    if (kept === null || value > kept) erasedOwners.push([key, value]);
+  }
+  return { items, erasedOwners };
 }
 
 /** What a boot answers: the state, and what it did with the file. */
@@ -370,7 +448,9 @@ export class MediaIndex<E extends object> {
   constructor(
     private readonly backend: IndexBackend<E>,
     private readonly snapshotFile: string | null,
-    planted?: { items: Record<string, E>; erasedOwners: Record<string, number>; seq: number }
+    planted?: { items: Record<string, E>; erasedOwners: Record<string, number>; seq: number },
+    /** A tombstone in all but name: wins a roll-forward merge when Postgres wrote it after the base. */
+    private readonly isGone: (entry: E) => boolean = () => false
   ) {
     // `planted` is the SPECS' door (`memoryIndex`): the state the backend holds, adopted BY
     // REFERENCE so a spec's own map is the replica's, with no boot. Every estate boots instead.
@@ -647,7 +727,8 @@ export class MediaIndex<E extends object> {
       items: readItems<E>(raw?.items, dropped),
       erasedOwners: readErasedOwnerRecords(raw?.erasedOwners, dropped),
       digest: createHash('sha256').update(bytes).digest('hex'),
-      base: this.readBase(),
+      readBase: () => this.readBase(),
+      isGone: this.isGone,
     };
     if (dropped.length > 0) {
       // The import is the truth, so what it skips is lost: named, never silent.
@@ -664,7 +745,7 @@ export class MediaIndex<E extends object> {
    * The base, read when the main file is unstamped: what the build without Postgres started from.
    * Absent is `null`; unreadable REFUSES the boot (a merge against a guess would revert rows).
    */
-  private readBase(): IndexMaps<E> | null {
+  private readBase(): IndexBase<E> | null {
     const base = this.baseFile;
     if (!fs.existsSync(base)) {
       this.logger.log(`[INDEX] no base ${base}: an import, if any, is judged without one`);
@@ -680,10 +761,17 @@ export class MediaIndex<E extends object> {
         }`
       );
     }
+    if (typeof raw?.postgresSeq !== 'number') {
+      // Without its watermark a base cannot say which rows came after it: no merge on a guess.
+      throw new Error(
+        `the base ${base} carries no postgresSeq - refusing to boot rather than merge`
+      );
+    }
     const dropped: string[] = [];
     return {
       items: readItems<E>(raw?.items, dropped),
       erasedOwners: readErasedOwnerRecords(raw?.erasedOwners, dropped),
+      postgresSeq: raw.postgresSeq,
     };
   }
 
@@ -741,8 +829,12 @@ export class MediaIndex<E extends object> {
    * One write of the snapshot PAIR: the file a build without Postgres reads, and the base beside it
    * (the same bytes, a file that build never touches - what a roll-forward diffs against). Both are
    * written to temp files first, then renamed, the main file FIRST: a crash between the two renames
-   * leaves a base OLDER than the main file, whose extra differences carry the values Postgres already
-   * holds (a no-op to merge), never a base newer than what the rollback read. Then the `snapshot`
+   * leaves a base OLDER than the main file, never one newer than what the rollback read. Its extra
+   * differences carry the newer snapshot's values: a no-op to merge ONLY if nothing was committed
+   * after that snapshot's capture. A removal committed since still wins ({@link mergeRows}); what is
+   * left is a LIVE value Postgres changed after the newer capture and the rollback never touched,
+   * which the merge sets back to the newer snapshot's value (a clock, a hold: never a revived entry).
+   * The window needs a crash between two renames AND a commit after it AND a rollback. Then the `snapshot`
    * mark. A failure is logged at ERROR and swallowed: Postgres holds the truth, the files only matter
    * to a rollback, and an import's idempotence rests on the `import` mark.
    */

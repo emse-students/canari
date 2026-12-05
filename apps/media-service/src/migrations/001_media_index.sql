@@ -60,3 +60,6 @@ CREATE TABLE IF NOT EXISTS media_index_marks (
   seq bigint NOT NULL,
   digest text
 );
+
+-- An earlier draft carried CHECK (name IN ('import', 'snapshot')), which would refuse 'reaped'.
+ALTER TABLE media_index_marks DROP CONSTRAINT IF EXISTS media_index_marks_name_check;

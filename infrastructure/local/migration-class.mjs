@@ -89,6 +89,8 @@ const ALLOWED = [
   // A transaction wrapper changes no data; what is inside it is judged statement by statement.
   [/^(BEGIN|COMMIT|START TRANSACTION)( TRANSACTION)?$/i, 'transaction wrapper'],
   [/^SET (LOCAL )?(lock_timeout|statement_timeout)\b/i, 'SET timeout'],
+  // Removing a constraint rewrites no row, and IF EXISTS makes it a no-op the second time.
+  [/^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ DROP CONSTRAINT IF EXISTS \S+$/i, 'DROP CONSTRAINT IF EXISTS'],
   [
     /^ALTER TABLE (IF EXISTS )?(ONLY )?\S+ ADD COLUMN IF NOT EXISTS /i,
     'ADD COLUMN IF NOT EXISTS',

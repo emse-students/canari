@@ -17,7 +17,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import {
-  importVerdict,
+  changedKeys,
+  judgeFile,
   mergeRows,
   type BootResult,
   type ImportFacts,
@@ -25,6 +26,7 @@ import {
   type IndexChanges,
   type IndexRow,
   type IndexWrites,
+  type StoredRowView,
   type UnstampedFile,
 } from './media-index';
 import { typeormSynchronize } from '../typeorm-synchronize';
@@ -192,11 +194,34 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   async boot(file: UnstampedFile<E> | null): Promise<BootResult<E>> {
     return this.inLock(async (client) => {
       const facts = await this.importFacts(client);
-      const verdict = file ? importVerdict(file.digest, facts, file.base !== null) : null;
+      const judged = file ? judgeFile(file, facts) : null;
+      const verdict = judged?.verdict ?? null;
+      // Counted BEFORE any write: the rows the rollback never saw, not the merge's own.
+      let committedSinceSnapshot = 0;
+      if (verdict === 'refused' || verdict === 'merge') {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT (SELECT count(*) FROM media_index_entries WHERE seq > $1::bigint)
+                + (SELECT count(*) FROM media_erased_owners WHERE seq > $1::bigint) AS n`,
+          [facts.snapshotSeq]
+        );
+        committedSinceSnapshot = Number(rows[0].n);
+      }
       let imported: { written: number; removed: number } | null = null;
-      if (file && verdict === 'merge' && file.base) {
+      if (file && verdict === 'merge' && judged?.base) {
         const seq = facts.maxSeq + 1;
-        imported = await this.writeMerge(client, mergeRows(file.base, file), seq);
+        const base = judged.base;
+        const keys = changedKeys(base, file);
+        const current = await this.rowsOf(client, keys.items, keys.erasedOwners);
+        const rows = mergeRows(
+          base,
+          file,
+          {
+            items: (key) => current.items.get(key),
+            erasedOwners: (key) => current.erasedOwners.get(key),
+          },
+          file.isGone
+        );
+        imported = await this.writeMerge(client, rows, seq);
         await client.query(
           `INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', $1::bigint, $2)
            ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
@@ -253,15 +278,6 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
           written: (wroteItems.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
           removed: (removedItems.rowCount ?? 0) + (removedErased.rowCount ?? 0),
         };
-      }
-      let committedSinceSnapshot = 0;
-      if (verdict === 'refused' || verdict === 'merge') {
-        const { rows } = await client.query<{ n: string }>(
-          `SELECT (SELECT count(*) FROM media_index_entries WHERE seq > $1::bigint)
-                + (SELECT count(*) FROM media_erased_owners WHERE seq > $1::bigint) AS n`,
-          [facts.snapshotSeq]
-        );
-        committedSinceSnapshot = Number(rows[0].n);
       }
       const items = Object.create(null) as Record<string, E>;
       const erasedOwners = Object.create(null) as Record<string, number>;
@@ -322,6 +338,39 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       }
       return deleted.length;
     });
+  }
+
+  /** The stored rows (value and seq) of the keys a merge touches, under the lock. */
+  private async rowsOf(
+    client: PoolClient,
+    itemKeys: string[],
+    erasedKeys: string[]
+  ): Promise<{
+    items: Map<string, StoredRowView<E>>;
+    erasedOwners: Map<string, StoredRowView<number>>;
+  }> {
+    const items = new Map<string, StoredRowView<E>>();
+    const erasedOwners = new Map<string, StoredRowView<number>>();
+    const entryRows = await client.query<{ media_id: string; entry: E | null; seq: string }>(
+      'SELECT media_id, entry, seq FROM media_index_entries WHERE media_id = ANY($1::uuid[])',
+      [itemKeys]
+    );
+    for (const r of entryRows.rows) items.set(r.media_id, { value: r.entry, seq: seqOf(r.seq) });
+    const erasedRows = await client.query<{
+      owner_key: string;
+      erased_at: string | null;
+      seq: string;
+    }>(
+      'SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE owner_key = ANY($1::text[])',
+      [erasedKeys]
+    );
+    for (const r of erasedRows.rows) {
+      erasedOwners.set(r.owner_key, {
+        value: r.erased_at === null ? null : seqOf(r.erased_at),
+        seq: seqOf(r.seq),
+      });
+    }
+    return { items, erasedOwners };
   }
 
   /** Writes a merge's rows (a value, or NULL for a removal) at `seq`; counts what changed. */
@@ -392,7 +441,9 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
           : 'SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE seq > $1::bigint',
         whole ? [] : [since]
       );
-      let watermark = since;
+      // A whole reload reads LIVE rows only, so its watermark is the store's highest seq - a removal
+      // may hold it - never the highest live row's: a lower one would hand out a seq already used.
+      let watermark = whole ? Math.max(since, await this.maxSeq(client)) : since;
       const items: Array<IndexRow<E>> = entryRows.rows.map((r) => {
         watermark = Math.max(watermark, seqOf(r.seq));
         return [r.media_id, r.entry];

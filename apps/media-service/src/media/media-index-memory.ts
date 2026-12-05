@@ -1,7 +1,7 @@
 /**
  * The media index's rows in memory: the store the SPECS give {@link MediaIndex}, with the semantics
  * of `PostgresIndexBackend` (rows after a watermark, one `seq` per section, NULL as a removal, the
- * `import`, `snapshot` and `reaped` marks, the file judged by the same {@link importVerdict} and
+ * `import`, `snapshot` and `reaped` marks, the file judged by the same {@link judgeFile} and
  * merged by the same {@link mergeRows}). Each call runs to
  * completion in one synchronous run, which is what the advisory lock gives the real store. One
  * instance shared by two `MediaIndex` replicas is how a spec shows two processes seeing each other's
@@ -9,7 +9,8 @@
  */
 import {
   MediaIndex,
-  importVerdict,
+  canonical,
+  judgeFile,
   mergeRows,
   type BootResult,
   type IndexBackend,
@@ -53,7 +54,15 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       importedDigest: this.marks.import?.digest ?? null,
       snapshotSeq: this.marks.snapshot,
     };
-    const verdict = file ? importVerdict(file.digest, facts, file.base !== null) : null;
+    const judged = file ? judgeFile(file, facts) : null;
+    const verdict = judged?.verdict ?? null;
+    // Counted BEFORE any write: the rows the rollback never saw, not the merge's own.
+    let committedSinceSnapshot = 0;
+    if (verdict === 'refused' || verdict === 'merge') {
+      for (const row of [...this.entries.values(), ...this.erased.values()]) {
+        if (row.seq > facts.snapshotSeq) committedSinceSnapshot += 1;
+      }
+    }
     let imported: { written: number; removed: number } | null = null;
     if (file && (verdict === 'import' || verdict === 'merge')) {
       const seq = facts.maxSeq + 1;
@@ -62,13 +71,25 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       let removed = 0;
       const put = <V>(table: Map<string, StoredRow<V>>, key: string, value: V | null) => {
         const current = table.get(key)?.value ?? null;
-        if (JSON.stringify(current) === JSON.stringify(value)) return;
+        // Key order ignored, as jsonb's IS DISTINCT FROM ignores it.
+        if (canonical(current) === canonical(value)) return;
         table.set(key, { value, seq, at });
         if (value === null) removed += 1;
         else written += 1;
       };
-      if (verdict === 'merge' && file.base) {
-        const rows = mergeRows(file.base, file);
+      if (verdict === 'merge' && judged?.base) {
+        const view =
+          <V>(table: Map<string, StoredRow<V>>) =>
+          (key: string) => {
+            const row = table.get(key);
+            return row && { value: row.value, seq: row.seq };
+          };
+        const rows = mergeRows(
+          judged.base,
+          file,
+          { items: view(this.entries), erasedOwners: view(this.erased) },
+          file.isGone
+        );
         for (const [key, value] of rows.items) put(this.entries, key, value);
         for (const [key, value] of rows.erasedOwners) put(this.erased, key, value);
       } else {
@@ -85,12 +106,6 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       }
       this.marks.import = { seq, digest: file.digest };
       imported = { written, removed };
-    }
-    let committedSinceSnapshot = 0;
-    if (verdict === 'refused' || verdict === 'merge') {
-      for (const row of [...this.entries.values(), ...this.erased.values()]) {
-        if (row.seq > facts.snapshotSeq) committedSinceSnapshot += 1;
-      }
     }
     const items = Object.create(null) as Record<string, E>;
     for (const [key, row] of this.entries) if (row.value !== null) items[key] = row.value;

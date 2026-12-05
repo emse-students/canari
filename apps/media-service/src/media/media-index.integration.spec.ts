@@ -26,13 +26,13 @@ import * as path from 'path';
 import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
-import { MediaIndex } from './media-index';
+import { MediaIndex, baseFileOf } from './media-index';
 import { MEDIA_INDEX_LOCK, PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 
 const URL = process.env.MEDIA_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
-type Entry = { ownerId?: string; holds?: { chat: { dueAt: number } | null } };
+type Entry = { ownerId?: string; holds?: { chat: { dueAt: number } | null }; purgedAt?: number };
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -431,7 +431,8 @@ maybe('the media index on PostgreSQL', () => {
       items: { [A]: { ownerId: 'alice' } },
       erasedOwners: {},
       digest: 'first',
-      base: null,
+      readBase: () => null,
+      isGone: () => false,
     });
     const file = tmpFile();
     await fs.writeJson(file, {
@@ -464,6 +465,89 @@ maybe('the media index on PostgreSQL', () => {
     expect(await one.reapRemovals(60_000)).toBe(1);
     expect(await two.section(() => Object.keys(two.items).sort())).toEqual([B, C]);
     expect(logged.warn.some((w) => w.includes('reloading the whole index'))).toBe(true);
+  });
+
+  it('a whole reload whose top row is a removal: the next section is a delta, a new seq is above every one', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    await one.section(() => {
+      one.items[A] = {};
+      one.items[B] = {};
+    });
+    await two.section(() => Object.keys(two.items));
+    await one.section(() => {
+      delete one.items[A];
+    });
+    await one.section(() => {
+      one.items[C] = {};
+    });
+    // The top row is a removal: C removed last.
+    await one.section(() => {
+      delete one.items[C];
+    });
+    await admin.query(
+      `UPDATE ${schema}.media_index_entries SET written_at = written_at - interval '2 minutes'`
+    );
+    expect(await one.reapRemovals(60_000)).toBe(1);
+    const { rows } = await admin.query<{ top: string }>(
+      `SELECT max(seq)::text AS top FROM ${schema}.media_index_entries`
+    );
+    const top = Number(rows[0].top);
+    // The reload: the watermark is the store's top, held by C's removal row - not B's live row.
+    expect(await two.section(() => Object.keys(two.items))).toEqual([B]);
+    expect(two.watermark).toBe(top);
+    logged.warn = [];
+    await two.section(() => {
+      two.items[D] = {};
+    });
+    expect(logged.warn.filter((w) => w.includes('reloading the whole index'))).toEqual([]);
+    expect(two.watermark).toBe(top + 1);
+    expect(await one.section(() => Object.keys(one.items).sort())).toEqual([B, D]);
+  });
+
+  it('a merge never undoes an erasure or a delete committed after the base', async () => {
+    await truncate();
+    const file = tmpFile();
+    const running = new MediaIndex<Entry>(
+      new PostgresIndexBackend<Entry>(pool()),
+      file,
+      undefined,
+      (e) => Boolean(e.purgedAt)
+    );
+    await running.boot();
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice' };
+      running.items[B] = { ownerId: 'bob' };
+      running.erasedOwners[DIGEST] = 100;
+    });
+    await running.close();
+    const base = await fs.readJson(baseFileOf(file));
+    const other = await replica();
+    await other.section(() => {
+      other.items[A] = { purgedAt: 5 };
+      other.erasedOwners[DIGEST] = 200;
+      delete other.items[B];
+    });
+    await fs.writeJson(file, {
+      items: {
+        [A]: { ownerId: 'alice', holds: { chat: null } },
+        [B]: { ownerId: 'bob', holds: { chat: null } },
+      },
+      erasedOwners: { [DIGEST]: 150 },
+    });
+    expect(base.postgresSeq).toBeGreaterThan(0);
+    const booted = new MediaIndex<Entry>(
+      new PostgresIndexBackend<Entry>(pool()),
+      file,
+      undefined,
+      (e) => Boolean(e.purgedAt)
+    );
+    await booted.boot();
+    expect(booted.committedCopy()).toEqual({
+      items: { [A]: { purgedAt: 5 } },
+      erasedOwners: { [DIGEST]: 200 },
+    });
   });
 
   it('a section whose session the server ends fails alone: the process lives, the next one runs', async () => {
