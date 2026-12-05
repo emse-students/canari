@@ -39,16 +39,37 @@ pub(crate) fn mls_bin_write_lock() -> &'static Mutex<()> {
 /// writer that panicked while holding it left nothing behind to be inconsistent (the file write is
 /// tmp + rename), so refusing every later checkpoint, mint and resume for the rest of the process
 /// would turn one panic into an app that can never persist again. The panic is named, not hidden.
-pub(crate) fn foreground_checkpoint_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn foreground_checkpoint_lock() -> CheckpointOrdered {
+    let guard = checkpoint_ordering_mutex().lock().unwrap_or_else(|poisoned| {
+        log::error!(
+            "[MLS] the checkpoint ordering lock was poisoned by a writer that PANICKED while holding it - taken anyway, it guards an order and no data"
+        );
+        poisoned.into_inner()
+    });
+    CheckpointOrdered { _guard: guard }
+}
+
+/// The mutex behind [`foreground_checkpoint_lock`], ONE per process.
+fn checkpoint_ordering_mutex() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| {
-            log::error!(
-                "[MLS] the checkpoint ordering lock was poisoned by a writer that PANICKED while holding it - taken anyway, it guards an order and no data"
-            );
-            poisoned.into_inner()
-        })
+}
+
+/// Proof that the caller holds the checkpoint ordering lock ([`foreground_checkpoint_lock`]).
+///
+/// A TYPE, SO THE ORDER IS IN THE SIGNATURE: a function that must run in checkpoint order takes
+/// `&CheckpointOrdered`, and the only way to obtain one is to take the lock - the pattern
+/// `reload_into` follows for the manager lock. A comment saying "take the ordering lock first" compiles
+/// whether or not anyone did.
+pub(crate) struct CheckpointOrdered {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+/// Whether the checkpoint ordering lock is FREE right now - for the tests that assert a writer holds
+/// it, which is a fact about the lock and needs no clock.
+#[cfg(test)]
+pub(crate) fn checkpoint_ordering_is_free() -> bool {
+    checkpoint_ordering_mutex().try_lock().is_ok()
 }
 
 /// Checkpoints the live manager, holding the manager lock ONLY for the export, and returns the

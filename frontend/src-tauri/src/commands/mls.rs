@@ -853,7 +853,8 @@ pub(crate) async fn last_resort_tenu(
 ) -> Result<Option<crate::state::DatedKeyPackagePayload>, String> {
     let manager_state = state.mls_manager.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let held = held_last_resort_in_order(&manager_state, unix_now_secs()?)?;
+        let ordered = crate::concurrency::foreground_checkpoint_lock();
+        let held = held_last_resort_in_order(&ordered, &manager_state, unix_now_secs()?)?;
         log::debug!("last_resort_tenu: held={}", held.is_some());
         Ok::<_, String>(held.map(Into::into))
     })
@@ -869,11 +870,13 @@ pub(crate) async fn last_resort_tenu(
 /// overlapping round would publish it, and a failed write (which takes it back) or a kill would
 /// leave peers a package with no private half. The mint holds the ordering lock until its write
 /// landed or was undone, so this waits for that.
+///
+/// `_ordered` is the proof the caller took the ordering lock first: the order is in the signature.
 fn held_last_resort_in_order(
+    _ordered: &crate::concurrency::CheckpointOrdered,
     manager_state: &Mutex<Option<MlsManager>>,
     now_secs: u64,
 ) -> Result<Option<mls_core::DatedKeyPackage>, String> {
-    let _ordered = crate::concurrency::foreground_checkpoint_lock();
     let lock = manager_state
         .lock()
         .map_err(|_| "Failed to lock state".to_string())?;
@@ -3470,48 +3473,36 @@ mod key_package_checkpoint_tests {
         );
     }
 
-    // MUST-FIX A of the re-review of #4461: the reader behind `last_resort_tenu` answers only once a
-    // mint's write landed or was undone - never the last-resort minted and still being sealed.
+    // MUST-FIX A of the re-review of #4461: the reader behind `last_resort_tenu` must hold the ordering
+    // lock (its signature demands the proof), and a mint holds that lock through its seal and write -
+    // so the reader can only run once the write landed or was undone. Asserted on the lock itself,
+    // with no clock: inside the write the lock is taken; once the failed mint returned, the reader
+    // takes it and finds the last-resort taken back.
     #[test]
     fn the_held_last_resort_is_read_only_after_the_mint_write_settles() {
         let _s = serialise();
-        let manager = std::sync::Arc::new(advanced_manager());
-        let (in_write_tx, in_write_rx) = std::sync::mpsc::channel::<()>();
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        let minting = {
-            let manager = manager.clone();
-            std::thread::spawn(move || {
-                mint_and_checkpoint(&manager, 0, None, unix_now_secs().unwrap(), &KEY, |_| {
-                    in_write_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                    Err("disk full".into())
-                })
-            })
-        };
-        in_write_rx.recv().unwrap();
-        let (answered_tx, answered_rx) = std::sync::mpsc::channel();
-        let reading = {
-            let manager = manager.clone();
-            std::thread::spawn(move || {
-                let held = held_last_resort_in_order(&manager, unix_now_secs().unwrap()).unwrap();
-                answered_tx.send(held.map(|kp| kp.public)).unwrap();
-            })
-        };
-        // The mint is inside its write: the manager lock is free, the ordering lock is not.
-        assert!(
-            answered_rx
-                .recv_timeout(std::time::Duration::from_millis(300))
-                .is_err(),
-            "the reader answered while the mint's write was still in flight"
-        );
-        release_tx.send(()).unwrap();
-        assert!(minting.join().unwrap().is_err());
+        let manager = advanced_manager();
+        let mut ordering_free_in_write = None;
+        let refused =
+            mint_and_checkpoint(&manager, 0, None, unix_now_secs().unwrap(), &KEY, |_| {
+                ordering_free_in_write = Some(crate::concurrency::checkpoint_ordering_is_free());
+                Err("disk full".into())
+            });
+        assert!(refused.is_err());
         assert_eq!(
-            answered_rx.recv().unwrap(),
-            None,
-            "the failed write took the last-resort back before the reader saw it"
+            ordering_free_in_write,
+            Some(false),
+            "the mint released the ordering lock before its write settled - a reader could answer an unwritten last-resort"
         );
-        reading.join().unwrap();
+
+        let ordered = crate::concurrency::foreground_checkpoint_lock();
+        assert_eq!(
+            held_last_resort_in_order(&ordered, &manager, unix_now_secs().unwrap())
+                .unwrap()
+                .map(|kp| kp.public),
+            None,
+            "the failed write took the last-resort back before any reader could see it"
+        );
     }
 
     // SHOULD-FIX C: only a checkpoint that failed at its export, seal or write carries the code the

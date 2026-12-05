@@ -138,9 +138,6 @@ function makeCtx(opts: {
       mintWriteInFlight: null,
       publishMintedRound: basePublish.publishMintedRound,
       forgetUnsentPool: basePublish.forgetUnsentPool,
-      keyPackageRoundNotWritten: (
-        BaseMlsService.prototype as unknown as { keyPackageRoundNotWritten: unknown }
-      ).keyPackageRoundNotWritten,
       takeBackUnwrittenMint: (
         WebMlsService.prototype as unknown as { takeBackUnwrittenMint: unknown }
       ).takeBackUnwrittenMint,
@@ -507,5 +504,47 @@ describe('a key package round whose checkpoint fails', () => {
     expect(Array.from((publishKeyPackage.mock.calls[0][0] as { bytes: Uint8Array }).bytes)).toEqual(
       [0xfa, 2]
     );
+  });
+
+  // SHOULD-1 of the re-review of #4461: TWO rounds waiting on the same write both wake. The first
+  // mints and puts its OWN write in flight; the second must wait for that one too, or it republishes
+  // the first's last-resort before any checkpoint holds it.
+  it('two rounds waiting on one write: the second also waits for the mint of the first', async () => {
+    const { ctx, publishKeyPackage, keystore } = makeCtx({ poolOnServer: 50 });
+    let failA0!: (e: unknown) => void;
+    let landA1!: () => void;
+    persistMlsStructuralCheckpoint.mockReset();
+    persistMlsStructuralCheckpoint
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (failA0 = reject)))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (landA1 = resolve)))
+      .mockResolvedValue(undefined);
+
+    const a0 = round(ctx).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(failA0).toBeTypeOf('function'));
+    // Both rounds are WAITING on A0's write before it settles - asserted on their own line, not on time.
+    const log = vi.spyOn(console, 'log');
+    const waiting = () =>
+      log.mock.calls.filter(([line]) => String(line).includes('waits for the write of a mint'))
+        .length;
+    const a1 = round(ctx);
+    const a2 = round(ctx);
+    await vi.waitFor(() => expect(waiting()).toBe(2));
+    log.mockRestore();
+
+    failA0(storeFailure());
+    expect(await a0).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    await vi.waitFor(() => expect(landA1).toBeTypeOf('function'));
+    // A1 minted and is writing; its last-resort is in the live client and NOT on disk.
+    expect(Array.from(keystore.lastResort ?? [])).toEqual([0xfa, 2]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(publishKeyPackage).not.toHaveBeenCalled();
+
+    landA1();
+    await Promise.all([a1, a2]);
+    expect(publishKeyPackage).toHaveBeenCalledTimes(2);
+    for (const [kp] of publishKeyPackage.mock.calls) {
+      expect(Array.from((kp as { bytes: Uint8Array }).bytes)).toEqual([0xfa, 2]);
+    }
   });
 });

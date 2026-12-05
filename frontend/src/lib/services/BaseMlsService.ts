@@ -5113,8 +5113,10 @@ export abstract class BaseMlsService implements IMlsService {
     // REPUBLISHES a held last-resort waits for a mint still writing (natively `last_resort_tenu` takes
     // the checkpoint ordering lock; the web round awaits `mintWriteInFlight`, re-review of #4461). So
     // the cost is weight: up to two pools published for one count, the surplus consumed by peers or
-    // pruned at 84 days. Making the successor wait for the abandoned work is not done: that wait is exactly the
-    // unbounded one this deadline removes (a hung native call would park every later round).
+    // pruned at 84 days. The successor DOES wait for the abandoned round's WRITE - natively on the
+    // ordering lock, on the web on `mintWriteInFlight` - but only inside its own work, so that wait is
+    // bounded by the successor's own deadline: a hung write abandons the successor in turn, and never
+    // parks every later round (which waiting on the abandoned round as a whole would).
     //
     // TWO COSTS OF ABANDONING, stated: (1) the native promise stays pending, so a device whose
     // native call hangs for good leaks ONE pending promise per deadline cycle (each later round

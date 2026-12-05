@@ -1223,7 +1223,9 @@ export class WebMlsService extends BaseMlsService {
     // (`mintWriteInFlight`) - an abandoned round can still be running beside this one, and its
     // last-resort is in the live client from its mint on, seconds before its checkpoint lands.
     // Publishing a held package therefore cannot outrun its own private half.
-    if (this.mintWriteInFlight) {
+    // A LOOP, NOT ONE WAIT (re-review of #4461): two rounds waiting on the same write both wake, the
+    // first mints and sets its own write in flight, and the second must wait for THAT one too.
+    while (this.mintWriteInFlight) {
       console.log('[MLS] key package round waits for the write of a mint still in flight');
       await this.mintWriteInFlight;
     }
