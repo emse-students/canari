@@ -2099,6 +2099,8 @@ pub fn run() {
             mail_socket_close_all,
             commands::mail_watch::mail_watch_flag,
             commands::mail_watch::mail_watch_cursor_read,
+            commands::mail_watch::mail_watch_shown_read,
+            commands::mail_watch::mail_watch_shown_write,
             commands::mail_watch::mail_watch_cursor_write,
             commands::mail_watch::mail_watch_forget,
             commands::mail_watch::mail_watch_vault_erase,
