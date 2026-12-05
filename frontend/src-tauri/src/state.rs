@@ -35,6 +35,23 @@ pub(crate) const MLS_MANAGER_ABSENT: &str = "MLS_MANAGER_ABSENT";
 /// [`MLS_MANAGER_ABSENT`]: the token is the contract, never the sentence after it.
 pub(crate) const MLS_RELOAD_UNREADABLE: &str = "MLS_RELOAD_UNREADABLE";
 
+/// The leading code of a key-package mint or forget whose CHECKPOINT failed at its export, seal or
+/// write (`CheckpointFailure::NotWritten`): the state holding the change could not be written, and
+/// the change was taken back. The app reads it as `KeyPackageRoundNotWrittenError`
+/// (`isMlsStateNotWritten`); every other refusal of those commands (no manager, no key, a mint that
+/// failed) keeps its own string. Same convention as [`MLS_MANAGER_ABSENT`].
+pub(crate) const MLS_STATE_NOT_WRITTEN: &str = "MLS_STATE_NOT_WRITTEN";
+
+/// The error string of a [`MLS_STATE_NOT_WRITTEN`] failure, and the plain one of every other.
+pub(crate) fn checkpoint_failure_error(failure: crate::concurrency::CheckpointFailure) -> String {
+    match failure {
+        crate::concurrency::CheckpointFailure::NotWritten(e) => {
+            format!("{MLS_STATE_NOT_WRITTEN}: {e}")
+        }
+        crate::concurrency::CheckpointFailure::BeforeExport(e) => e,
+    }
+}
+
 /// The error string of [`MLS_MANAGER_ABSENT`], built in one place so every command says it the same way.
 pub(crate) fn manager_absent_error() -> String {
     format!("{MLS_MANAGER_ABSENT}: no MLS session is installed in this process")

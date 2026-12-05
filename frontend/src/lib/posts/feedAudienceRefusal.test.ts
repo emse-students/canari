@@ -1,6 +1,6 @@
 import { ApiRefusalError } from '$lib/utils/apiRefusal';
 import { feedAudienceState, setFeedAudience } from '$lib/stores/userState.svelte';
-import { isFeedAudienceRefusal, isOutsideFeedAudience } from './feedAudience';
+import { feedPostsOfferedTo, isFeedAudienceRefusal, isOutsideFeedAudience } from './feedAudience';
 
 /**
  * FEED_GATE: a reader with no space and no association is REFUSED by `FeedAudienceGuard` with a
@@ -21,5 +21,16 @@ describe('a refused feed read is a verdict, not a failure', () => {
     expect(feedAudienceState()).toBe(true);
     expect(isOutsideFeedAudience(new ApiRefusalError(403, null, 'refused'))).toBe(true);
     expect(feedAudienceState()).toBe(false);
+  });
+
+  it('offers the posts read behind the guard to a signed-in reader not placed outside it', () => {
+    setFeedAudience(null);
+    expect(feedPostsOfferedTo('u1')).toBe(true); // unknown: the read's own 403 corrects it
+    setFeedAudience(true);
+    expect(feedPostsOfferedTo('u1')).toBe(true);
+    expect(feedPostsOfferedTo(null)).toBe(false);
+    setFeedAudience(false);
+    expect(feedPostsOfferedTo('u1')).toBe(false);
+    setFeedAudience(null);
   });
 });

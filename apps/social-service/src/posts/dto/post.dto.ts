@@ -412,6 +412,40 @@ export class SearchPostsQueryDto extends PostPageQueryDto {
   associationId?: string;
 }
 
+/**
+ * `GET /posts/published-by`: the posts of ONE publisher, for its profile (`published-by.ts`) -
+ * exactly one of `associationId` and `authorId`, checked by the route (400 otherwise).
+ */
+export class PublishedByQueryDto {
+  /** An association, an institution or a campaign list: what it publishes and republishes. */
+  @IsOptional()
+  @IsUUID()
+  associationId?: string;
+
+  /** A person: their personal, non-anonymous posts. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  authorId?: string;
+
+  /** The `nextCursor` of the page before; absent for the first page. */
+  @IsOptional()
+  @Matches(FOR_YOU_CURSOR_PATTERN)
+  cursor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  limit?: number;
+
+  /** A live replay comes only to a client that says it can draw one, as in the feed. */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  withReplays?: boolean;
+}
+
 export class ListPostsQueryDto extends PostPageQueryDto {
   /** Default `all` when omitted; `reels` is the CanaReels viewer's list, not a tab (`list-feed.ts`). */
   @IsOptional()

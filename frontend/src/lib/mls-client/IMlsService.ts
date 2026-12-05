@@ -651,7 +651,26 @@ export function isKeystorePromptDismissed(error: unknown): boolean {
  * nowhere else, and each caller turns it into a type AT ITS THROW ({@link MlsSessionVacantError}).
  */
 export function isMlsManagerAbsent(error: unknown): boolean {
-  return /\bMLS_MANAGER_ABSENT:/.test(String(error));
+  return isNativeRefusalWithCode(error, 'MLS_MANAGER_ABSENT');
+}
+
+/**
+ * Whether `error` is a native refusal carrying `code` as its leading token. Tauri rejects an `invoke`
+ * with the command's error STRING, the only shape these codes cross in, so anything else is not one:
+ * an `Error`'s message is prose and is never read for a code (`serverProse.test.ts`).
+ */
+function isNativeRefusalWithCode(error: unknown, code: string): boolean {
+  return typeof error === 'string' && error.startsWith(`${code}:`);
+}
+
+/**
+ * True when a native key-package mint or forget failed at its CHECKPOINT - the export, the seal or
+ * the write (`MLS_STATE_NOT_WRITTEN` of `state.rs`, read as a code like {@link isMlsManagerAbsent},
+ * never the sentence after it). The change was taken back natively. Every other refusal of those
+ * commands (no manager, no key, a mint that failed) does not carry it and keeps its own meaning.
+ */
+export function isMlsStateNotWritten(error: unknown): boolean {
+  return isNativeRefusalWithCode(error, 'MLS_STATE_NOT_WRITTEN');
 }
 
 /**

@@ -18,6 +18,7 @@ const builder = vi.hoisted(() => ({ raised: [] as unknown[], allowed: true }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalNotifs: {
     sendMailNotification: async (n: unknown) => {
+      order.calls.push('send');
       if (!builder.allowed) return false;
       builder.raised.push(n);
       return true;
@@ -40,13 +41,15 @@ vi.mock('./mailSenderFaces.svelte', () => ({
   },
 }));
 vi.mock('$lib/utils/avatarUrl', () => ({ avatarUrl: (id: string) => `/api/users/${id}/avatar` }));
+const order = vi.hoisted(() => ({ calls: [] as string[] }));
 vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: vi.fn(async () => true),
   requestPermission: vi.fn(async () => 'granted'),
   sendNotification: vi.fn(),
+  removeActive: vi.fn(async () => undefined),
 }));
 
-import { MAX_SINGLE_NOTICES, mailNotice, postMailNotices } from './mailNotify';
+import { MAX_SINGLE_NOTICES, mailNotice, postMailNotices, takeDownMailNotices } from './mailNotify';
 import type { NewMail } from './mailWatcher';
 
 /**
@@ -70,6 +73,7 @@ beforeEach(() => {
   builder.allowed = true;
   faces.members.clear();
   faces.asked = [];
+  order.calls = [];
 });
 afterEach(() => {
   delete (window as unknown as { canariMail?: unknown }).canariMail;
@@ -119,7 +123,7 @@ describe('postMailNotices', () => {
     const postMessage = vi.fn();
     (window as unknown as { canariMail: unknown }).canariMail = { postMessage };
     const plugin = await import('@tauri-apps/plugin-notification');
-    await postMailNotices([mail(), mail({ id: '11516', conversationId: '-11516' })]);
+    await postMailNotices('u1', [mail(), mail({ id: '11516', conversationId: '-11516' })]);
     expect(postMessage).toHaveBeenCalledTimes(2);
     expect(JSON.parse(postMessage.mock.calls[0][0])).toEqual({
       op: 'notify',
@@ -136,7 +140,7 @@ describe('postMailNotices', () => {
     const flood = Array.from({ length: MAX_SINGLE_NOTICES + 1 }, (_, i) =>
       mail({ id: String(200 + i), conversationId: `-${200 + i}` })
     );
-    await postMailNotices(flood);
+    await postMailNotices('u1', flood);
     const raised = builder.raised as Raised[];
     expect(raised).toHaveLength(1);
     expect(raised[0]).toMatchObject({
@@ -148,7 +152,7 @@ describe('postMailNotices', () => {
     expect(nav.goto).toHaveBeenCalledWith(expect.stringMatching(/(^|\/)mail$/));
     // Exactly the cap is still one notice each.
     builder.raised = [];
-    await postMailNotices(flood.slice(0, MAX_SINGLE_NOTICES));
+    await postMailNotices('u1', flood.slice(0, MAX_SINGLE_NOTICES));
     expect(builder.raised).toHaveLength(MAX_SINGLE_NOTICES);
   });
 
@@ -160,7 +164,7 @@ describe('postMailNotices', () => {
     const flood = Array.from({ length: MAX_SINGLE_NOTICES + 2 }, (_, i) =>
       mail({ id: String(300 + i) })
     );
-    await postMailNotices(flood);
+    await postMailNotices('u1', flood);
     expect(postMessage).toHaveBeenCalledTimes(1);
     expect(JSON.parse(postMessage.mock.calls[0][0])).toEqual({
       op: 'summary',
@@ -174,10 +178,10 @@ describe('postMailNotices', () => {
 
   it('elsewhere, the ONE banner builder raises it, keyed by the message, and a tap opens its thread', async () => {
     const { stableNotifId } = await import('$lib/utils/stableNotifId');
-    await postMailNotices([mail()]);
+    await postMailNotices('u1', [mail()]);
     const [raised] = builder.raised as Raised[];
     expect(raised).toMatchObject({
-      notifId: stableNotifId('mail:11515'),
+      notifId: stableNotifId('mail:u1:11515'),
       tag: 'canari-mail-11515',
       // It says it is a mail: a bare sender is indistinguishable from a chat message's banner.
       title: 'Mail de La Prof',
@@ -189,7 +193,7 @@ describe('postMailNotices', () => {
 
   it('on the web, the banner carries the face of a sender this page already knows (D13)', async () => {
     faces.members.set('prof@emse.fr', 'member-1');
-    await postMailNotices([
+    await postMailNotices('u1', [
       mail(),
       mail({ id: '11516', from: { address: 'x@gmail.com', name: 'X' } }),
     ]);
@@ -199,14 +203,70 @@ describe('postMailNotices', () => {
   });
 
   it('a new mail asks the server nothing: an unknown sender keeps the plain banner', async () => {
-    await postMailNotices([mail({ id: '11517', from: { address: 'new@etu.emse.fr', name: 'N' } })]);
+    await postMailNotices('u1', [
+      mail({ id: '11517', from: { address: 'new@etu.emse.fr', name: 'N' } }),
+    ]);
     expect(faces.asked).toEqual([]);
     expect((builder.raised[0] as Raised & { icon?: string }).icon).toBeUndefined();
   });
 
   it('nothing raised without the permission, and the next mail is still tried', async () => {
     builder.allowed = false;
-    await postMailNotices([mail(), mail({ id: '11516' })]);
+    await postMailNotices('u1', [mail(), mail({ id: '11516' })]);
     expect(builder.raised).toEqual([]);
+  });
+});
+
+describe('the list and the take-down (iOS)', () => {
+  it('the list is awaited BEFORE the banner is sent, with the plan of what is posted', async () => {
+    runtime.tauri = true;
+    const list = vi.fn(async (plan: unknown) => {
+      // Still listing when the post would start: the post must wait for it.
+      await Promise.resolve();
+      order.calls.push(`list ${JSON.stringify(plan)}`);
+    });
+    await postMailNotices('u1', [mail(), mail({ id: '11516' })], list);
+    expect(order.calls).toEqual(['list {"kind":"single","ids":[11515,11516]}', 'send', 'send']);
+  });
+
+  it('nothing is listed nor posted when the notification permission is not granted', async () => {
+    runtime.tauri = true;
+    const plugin = await import('@tauri-apps/plugin-notification');
+    vi.mocked(plugin.isPermissionGranted).mockResolvedValueOnce(false);
+    const list = vi.fn(async () => undefined);
+    await postMailNotices('u1', [mail()], list);
+    expect(list).not.toHaveBeenCalled();
+    expect(order.calls).toEqual([]);
+  });
+
+  it('the take-down removes exactly the ids the notices were posted under, per account', async () => {
+    runtime.tauri = true;
+    const plugin = await import('@tauri-apps/plugin-notification');
+    const flood = Array.from({ length: MAX_SINGLE_NOTICES + 1 }, (_, i) =>
+      mail({ id: String(200 + i) })
+    );
+    await postMailNotices('u1', [mail(), mail({ id: '11516' })]);
+    await postMailNotices('u1', flood);
+    const posted = (builder.raised as Raised[]).map((r) => r.notifId);
+    expect(await takeDownMailNotices('u1', [11515, 11516], true)).toBe(true);
+    expect(vi.mocked(plugin.removeActive).mock.calls.at(-1)![0]).toEqual(
+      posted.map((id) => ({ id }))
+    );
+    // Another account's same item id is another notice.
+    await takeDownMailNotices('u2', [11515], false);
+    expect(vi.mocked(plugin.removeActive).mock.calls.at(-1)![0]).not.toEqual([{ id: posted[0] }]);
+  });
+
+  it('an empty take-down never reaches the plugin', async () => {
+    const plugin = await import('@tauri-apps/plugin-notification');
+    vi.mocked(plugin.removeActive).mockClear();
+    expect(await takeDownMailNotices('u1', [], false)).toBe(false);
+    expect(plugin.removeActive).not.toHaveBeenCalled();
+  });
+
+  it('a take-down the plugin refused says so: the list keeps the ids', async () => {
+    const plugin = await import('@tauri-apps/plugin-notification');
+    vi.mocked(plugin.removeActive).mockRejectedValueOnce(new Error('no'));
+    expect(await takeDownMailNotices('u1', [1], false)).toBe(false);
   });
 });

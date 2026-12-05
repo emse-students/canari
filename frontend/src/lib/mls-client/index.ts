@@ -24,6 +24,7 @@ export {
   isKeystorePromptDismissed,
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
+  isMlsStateNotWritten,
   MlsReloadFailedError,
   MlsSessionVacantError,
   VaultOwnerUnprovenError,

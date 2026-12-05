@@ -17,6 +17,7 @@ import {
   LocalStateNotReadyError,
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
+  isMlsStateNotWritten,
   MlsReloadFailedError,
   MlsSessionVacantError,
   type MlsInitOptions,
@@ -51,7 +52,7 @@ import type {
   KeyPackageVerdict,
   MembershipEvidence,
 } from '$lib/mls-client/deviceTrust';
-import type { DatedKeyPackage } from '$lib/mls-client/keyPackages';
+import { KeyPackageRoundNotWrittenError, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { liveMlsFrameMessage } from '$lib/mls-client/liveFrame';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import {
@@ -1627,27 +1628,61 @@ export class TauriMlsService extends BaseMlsService {
     console.log(
       `[MLS][Tauri] generateKeyPackage native batch path needed=${needed}${counted ? '' : ' (no count - fallback only)'}`
     );
-
-    // Single native command: generate fallback + OTKPs + persist encrypted state. IN A SHARED
-    // CHECKPOINT TURN, with the key read inside it (`inSharedCheckpointTurn`): the caller's key may be
-    // one a re-seal is moving away from, and this command seals `mls.bin` with what it is handed.
-    const nativeBatch = await this.inSharedCheckpointTurn(() => {
-      const keyAtWrite = this._deviceKeyB64;
-      // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
-      if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
-        console.log(
-          '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
-        );
-      }
-      return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
-        deviceKeyB64: keyAtWrite,
-        count: needed,
-      });
-    });
     const dated = (kp: NativeDatedKeyPackage): DatedKeyPackage => ({
       bytes: Uint8Array.from(kp.public),
       notAfterSecs: kp.notAfterSecs,
     });
+
+    // A ROUND THAT MINTS NOTHING OWES THE DISK NOTHING, AND THAT IS THE ORDINARY ROUND - decided here,
+    // BEFORE the checkpoint, as the web round decides it (`heldLastResortKeyPackage`): a full pool and
+    // a held last-resort with half its lifetime left mint nothing, so the state would be written for
+    // no change. The package republished is on disk because a mint whose write failed takes back what
+    // it minted (`mint_and_checkpoint`, review of #4461): a last-resort the live manager holds was
+    // written by the round that minted it.
+    if (needed === 0) {
+      const held = await invoke<NativeDatedKeyPackage | null>('last_resort_tenu');
+      if (held) {
+        console.log(
+          counted
+            ? '[MLS][Tauri] key package round: pool full and last-resort valid - nothing to mint'
+            : '[MLS][Tauri] key package round: no count, last-resort valid - only the fallback is republished'
+        );
+        const fallback = dated(held);
+        await this.publishKeyPackage(fallback);
+        return fallback;
+      }
+    }
+
+    // THE MINT IS A CHECKPOINT (`checkpointWithChange`): one native command mints, applies the staged
+    // ledgers and writes `mls.bin` under one manager lock, behind both rows-before-ratchet holds. Until
+    // 2026-12-05 it exported outside them, so its write could make durable the advance of a frame
+    // whose row was only in memory, and the advances it wrote carried none of their seen marks - a
+    // cold start after it re-accused frames already read (TAB-3b). The key is read INSIDE the turn:
+    // the caller's may be one a re-seal is moving away from.
+    let nativeBatch: NativeKeyPackageBatchResult;
+    try {
+      nativeBatch = await this.checkpointWithChange('key-package mint', async (ledgers) => {
+        await this.awaitRustMutations();
+        const keyAtWrite = this._deviceKeyB64;
+        // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
+        if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
+          console.log(
+            '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
+          );
+        }
+        return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
+          deviceKeyB64: keyAtWrite,
+          count: needed,
+          ledgers: ledgers ?? null,
+        });
+      });
+    } catch (e) {
+      // CLASSIFIED AT THE THROW (re-review of #4461): only a checkpoint that failed at its export,
+      // seal or write is a state that could not be written - the native mint took back what it minted
+      // (`mint_and_checkpoint`). A refusal before it keeps its own type and line: rows not stored yet
+      // (`MlsCheckpointNotWrittenError('rows')`, transient), no manager, no key, a mint that failed.
+      throw isMlsStateNotWritten(e) ? new KeyPackageRoundNotWrittenError(e) : e;
+    }
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);
 
@@ -1672,13 +1707,16 @@ export class TauriMlsService extends BaseMlsService {
    * measurement was taken on.
    */
   protected async forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number> {
-    // In a shared checkpoint turn, the key read inside it: see `generateKeyPackageImpl`.
-    return this.inSharedCheckpointTurn(() =>
-      invoke<number>('oublier_key_packages', {
+    // A CHECKPOINT, like the mint (see `generateKeyPackageImpl`): the forget and its write are one
+    // native command, behind both holds and with the staged ledgers, the key read inside the turn.
+    return this.checkpointWithChange('key-package forget', async (ledgers) => {
+      await this.awaitRustMutations();
+      return invoke<number>('oublier_key_packages', {
         deviceKeyB64: this._deviceKeyB64,
         keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
-      })
-    );
+        ledgers: ledgers ?? null,
+      });
+    });
   }
 
   /**
