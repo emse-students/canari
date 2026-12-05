@@ -343,6 +343,10 @@ jobs:
       # Neither checks the root disk's ceiling: that is asked at the release, just before the pull.
       - name: Check what the next pre-release would refuse on the test MiConnect
         if: ${{ !cancelled() }}
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.MICONNECT_TEST_BASE_URL }}
         run: |
           set -euo pipefail
           status=0
@@ -428,6 +432,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Would a stable's MiConnect step pass on production
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.MICONNECT_BASE_URL }}
         run: |
           set -euo pipefail
           bash infrastructure/authentik/deploy-stack.sh preflight --project miconnect --newer keep

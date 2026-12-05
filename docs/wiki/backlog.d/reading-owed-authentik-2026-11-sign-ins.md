@@ -11,15 +11,40 @@ The blueprints and their flows are proven on 2026.11 by `MiConnect blueprints (f
 **The readings that close it**, the day the pre-release that carries the pin is installed (the test
 MiConnect upgraded by it, dev pointing at it):
 
-1. **Canari web on dev**: sign in through the CAS, sign out, sign in again.
+1. **Canari web on dev**: sign in through the CAS, sign out, sign in again. And the test stack's worker
+   logs no `Failed to decode task` after its first start on 2026.11 (one burst at the upgrade is expected:
+   the tasks 2026.8 left queued, measured in CI).
 2. **Sky, MiGallery and Le Cercle**: one sign-in each through MiConnect (the handoff from Canari, and
    the direct sign-in on the site).
 3. **The passing leave**: a passing sign-in on dev ended from Canari reaches the CAS's logout with no
    page on the way ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
-4. **The Alumni SAML path, on production after the stable** (dev holds no Alumnforce trust): one
-   Alumni sign-in, and `docker logs miconnect-server-1` free of `Assertion audience does not match
-   source entity ID` - 2026.11 newly checks the assertion's audience against the source's entity ID,
-   which was never measured. A failure there is a fix forward (the source's `issuer`, a blueprint),
-   since the way back is a restore that loses every write since the upgrade.
-5. **The morning preflight on the new pin** passed on both stacks before the release (it now refuses
-   an upgrade to 2026.11 with no base URL source).
+4. **The Alumni SAML path, on production after the stable** (dev holds no Alumnforce trust), the
+   owner's hand: one Alumni sign-in, and the server's `docker logs` free of `Assertion audience does
+   not match source entity ID`.
+5. **The morning preflight on the new pin** passed on both stacks before the release (it refuses
+   without the base URL secrets, and refuses an upgrade to 2026.11 that would start without a base
+   URL; a stale outpost value is a warning).
+
+**The precondition of the stable, taken 2026-12-05 by the lead with the owner on production 2026.8.6**
+([authentik](../infrastructure/authentik.md#the-alumni-audience-check-inferred-not-measured-2026-12-05)):
+
+- **The inference.** 2026.11's `_verify_audience` compares the assertion's audience with
+  `source.get_issuer(request)`: for the Alumni source, which sets no issuer, its metadata URL built
+  from the request - the very value our AuthnRequest sends as its `Issuer`. Two real Alumni sign-ins
+  succeeded; the identity provider's login page named, as the requesting service provider, that same
+  request-built entity ID; and the identity provider is SimpleSAMLphp, whose saml2 IdP sets the
+  `AudienceRestriction` to the SP metadata entry's entity ID, keyed by that value. **The SAMLResponse
+  itself was not captured** (the browser's network log keeps the last three navigations, and an
+  injected script does not survive the identity provider's pages), so the audience is EXPECTED to
+  match, by inference, not by measurement.
+- **The residual risk.** It breaks only if the scheme or host authentik sees differs between the
+  AuthnRequest and the ACS POST; the gate's forwarded headers make them identical today.
+- **The forward fix, if reading 4 fails**: the source's `issuer_override`, in `30-sources.yaml`. It
+  is not a one-line fix: it changes `source.get_issuer()` everywhere, so the `Issuer` of every
+  AuthnRequest and the SP entity ID the identity provider trusts move with it. It is set to the value
+  the identity provider already trusts (the request-built URL the failure log names), never another
+  one without the identity provider's side changing too. The way back to 2026.8.6 is a restore that
+  loses every write since the upgrade, so this is fixed forward.
+
+So the stable may proceed once the base URL secrets are set and the morning preflight on the new pin
+is green; reading 4 stays owed after it.

@@ -314,28 +314,127 @@ ak_disk_ceiling_ok() {
     [ "$2" -gt 0 ] && [ "$(((($1 * 1024) + $3) * 100))" -le "$(($4 * $2 * 1024))" ]
 }
 
-# ak_base_url_verdict <running-tag> <pin-tag> <source>  - may this upgrade START? authentik 2026.11 refuses
-# to start an instance that was set up without a base URL (core/setup/signals.py,
-# post_startup_require_base_url), and fills an empty one at its first start from AUTHENTIK_WEB__BASE_URL,
-# then from the embedded outpost's `authentik_host` (admin/apps.py, _backfill_base_url) - both read at
-# version-2026.11. An upgrade that crosses 2026.11 with none of the three is a server that never gets
-# healthy: the rollback restores the dump, sign-in down for its whole length. Refused before anything
-# is pulled, so the morning preflight names it the day before a release meets it.
-# <source> is what deploy-stack.sh read (base_url_source): `env`, `settings`, `outpost`, `none`, or
-# empty when it could not be read.
-#   ok              the upgrade does not cross 2026.11, or a source exists
-#   refuse:<why>    none, or unreadable (never taken as present)
+# THE BASE URL AUTHENTIK 2026.11 NEEDS, RENDERED BY THE RELEASE (review of #4228, 2026-12-05).
+# 2026.11 refuses to start an instance that was set up without a base URL (core/setup/signals.py,
+# post_startup_require_base_url). At its first start it fills an EMPTY Base URL system setting
+# (admin/apps.py, _backfill_base_url): from AUTHENTIK_WEB__BASE_URL when that is set, else from the
+# embedded outpost's `authentik_host`, each normalized (surrounding whitespace, then trailing slashes,
+# dropped) and then validated as an http(s) URL - an invalid one is DISCARDED, and an invalid
+# variable is discarded WITHOUT the outpost being read. A setting already set is kept as it is.
+# Read on both stacks on 2026-12-05: production's outpost holds a public name that now only
+# redirects, the test stack's is empty - so neither may be what 2026.11 fills its setting from. The
+# release therefore WRITES AUTHENTIK_WEB__BASE_URL into the stack's `.env` with the version line, from
+# a GitHub secret per estate, which the workflow hands deploy-stack.sh as AK_BASE_URL.
+
+# ak_base_url_normal <value>  - authentik's normalize_base_url: whitespace around it, then trailing
+# slashes, dropped.
+ak_base_url_normal() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  while [ "${v%/}" != "$v" ]; do v="${v%/}"; done
+  printf '%s' "$v"
+}
+
+# ak_base_url_valid <normalized value>  - the release's reading of 2026.11's validator
+# (DomainlessURLValidator, schemes http and https): a scheme of http or https, `://`, then a host.
+# The same expression is the probe's SQL in deploy-stack.sh (base_url_probe).
+ak_base_url_valid() { [[ "$1" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^/[:space:]]+ ]]; }
+
+# ak_base_url_renderable <normalized value>  - may the release WRITE it as a `.env` line: valid, and
+# nothing compose would interpolate or cut (`$`, a quote, a backslash, a backtick, `#`, whitespace).
+ak_base_url_renderable() {
+  ak_base_url_valid "$1" || return 1
+  case "$1" in *[[:space:]\$\"\'\\\`#]*) return 1 ;; esac
+  return 0
+}
+
+# ak_env_set_base_url <url>  - the `.env` on stdin with exactly ONE AUTHENTIK_WEB__BASE_URL=<url> line:
+# the first rewritten in place (an `export ` prefix kept), any later one dropped, appended when absent.
+# The value travels through the environment, never an awk -v (which would expand its backslashes).
+ak_env_set_base_url() {
+  AK_BASE_URL_LINE="AUTHENTIK_WEB__BASE_URL=$1" awk '
+    {
+      line = $0; prefix = ""
+      if (line ~ /^[[:space:]]*export[[:space:]]/) { prefix = "export "; sub(/^[[:space:]]*export[[:space:]]+/, "", line) }
+      key = line; sub(/[[:space:]]*=.*$/, "", key); sub(/^[[:space:]]+/, "", key)
+      if (index(line, "=") && key == "AUTHENTIK_WEB__BASE_URL") {
+        if (!done) { print prefix ENVIRON["AK_BASE_URL_LINE"]; done = 1 }
+        next
+      }
+      print
+    }
+    END { if (!done) print ENVIRON["AK_BASE_URL_LINE"] }
+  '
+}
+
+# ak_base_url_crosses <running-tag> <pin-tag>  - true when this upgrade starts 2026.11 for the first
+# time on the stack (running older than 2026.11, pin at or after it). False on a tag that is not a
+# version: ak_base_url_verdict refuses those.
+ak_base_url_crosses() {
+  ak_is_version "$1" && ak_is_version "$2" && ak_version_gt 2026.11 "$1" && ! ak_version_gt 2026.11 "$2"
+}
+
+# ak_base_url_verdict <running-tag> <pin-tag> <rendered> <probe>  - may this upgrade START?
+#   <rendered>  the state of the value the release writes: `valid`, `invalid` or `empty`;
+#   <probe>     deploy-stack.sh's read of the database, `<setting>:<md5>:<outpost>:<md5>`, each state
+#               `empty`, `valid` or `invalid` (base_url_probe); empty when it could not be read.
+#   ok              the upgrade does not cross 2026.11, or 2026.11 would start on a valid base URL
+#   refuse:<why>    a tag that is not a version (fail closed), the probe unreadable (never taken as
+#                   present), or 2026.11 would start with none or keep an invalid one
 ak_base_url_verdict() {
-  local running="$1" pin="$2" source="$3"
-  if ! ak_is_version "$running" || ! ak_is_version "$pin" || ! ak_version_gt 2026.11 "$running" || ak_version_gt 2026.11 "$pin"; then
+  local running="$1" pin="$2" rendered="$3" probe="$4" setting outpost
+  if ! ak_is_version "$running" || ! ak_is_version "$pin"; then
+    echo "refuse:whether this upgrade crosses authentik 2026.11, which does not start without a base URL, cannot be told: '$running' to '$pin' is not a version to a version"
+    return
+  fi
+  if ! ak_base_url_crosses "$running" "$pin"; then
     echo ok
     return
   fi
-  case "$source" in
-    env | settings | outpost) echo ok ;;
-    none) echo "refuse:authentik $pin does not start without a base URL, and this instance has none to fill it from: no Base URL in its system settings, no authentik_host on its embedded outpost, no AUTHENTIK_WEB__BASE_URL in the server's environment. Set AUTHENTIK_WEB__BASE_URL=<the instance's public https URL> in the stack's .env (a declared name, infrastructure/authentik/.env.example), recreate server and worker on the tag they run by hand, then run the preflight again" ;;
-    *) echo "refuse:whether authentik $pin would find a base URL could not be read (the system settings, the embedded outpost, the server's environment), and $pin does not start without one" ;;
+  IFS=: read -r setting _ outpost _ <<<"$probe"
+  case "$setting:$outpost" in
+    empty:empty | empty:valid | empty:invalid | valid:* | invalid:*) ;;
+    *)
+      echo "refuse:whether authentik $pin would find a base URL could not be read (the system settings, the embedded outpost), and $pin does not start without one"
+      return
+      ;;
   esac
+  case "$setting" in
+    valid) echo ok; return ;;
+    invalid)
+      echo "refuse:this instance's Base URL system setting is set but is not an http(s) URL; authentik $pin keeps a setting that is set, so it would start on it. Correcting it is a change of authentik's configuration: through a blueprint, never by hand on the host"
+      return
+      ;;
+  esac
+  case "$rendered" in
+    valid) echo ok; return ;;
+    invalid)
+      echo "refuse:the base URL this release would write (AUTHENTIK_WEB__BASE_URL) is not an http(s) URL, and authentik $pin would discard it and start with none"
+      return
+      ;;
+  esac
+  case "$outpost" in
+    valid) echo ok ;;
+    invalid) echo "refuse:authentik $pin would fill its base URL from the embedded outpost's authentik_host, which is not an http(s) URL, discard it and not start. The release writes AUTHENTIK_WEB__BASE_URL from the estate's GitHub secret (MICONNECT_BASE_URL, MICONNECT_TEST_BASE_URL): set it, then run the preflight again" ;;
+    *) echo "refuse:authentik $pin does not start without a base URL, and this instance has none to fill it from: no Base URL system setting, no authentik_host on its embedded outpost, and no AUTHENTIK_WEB__BASE_URL to write. The release writes it from the estate's GitHub secret (MICONNECT_BASE_URL, MICONNECT_TEST_BASE_URL): set it, then run the preflight again" ;;
+  esac
+}
+
+# ak_base_url_notes <rendered-md5> <probe>  - what 2026.11 would keep that is not the rendered value, one
+# line each, compared by digest so no value is ever printed (the job log is public): a set system
+# setting (2026.11 keeps it and never reads the variable), and an embedded outpost's authentik_host
+# (the setting is filled from the variable; the outpost keeps its own).
+ak_base_url_notes() {
+  local rendered="$1" setting smd5 outpost omd5
+  IFS=: read -r setting smd5 outpost omd5 <<<"$2"
+  if [ "$setting" != empty ] && [ -n "$smd5" ] && [ "$smd5" != "$rendered" ]; then
+    echo "the instance's Base URL system setting is not the base URL rendered from the estate's secret: authentik 2026.11 keeps the setting and does not read AUTHENTIK_WEB__BASE_URL"
+  fi
+  if [ "$outpost" != empty ] && [ -n "$omd5" ] && [ "$omd5" != "$rendered" ]; then
+    echo "the embedded outpost's authentik_host is not the base URL rendered from the estate's secret: 2026.11 fills its Base URL from the secret, and the outpost keeps the other value"
+  fi
+  return 0
 }
 
 # ak_rehearsal_verdict <production-tag> <test-tag> <pin-tag>  - does this pre-release's test stack

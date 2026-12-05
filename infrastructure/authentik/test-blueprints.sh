@@ -4,7 +4,9 @@
 #   2. applying them a SECOND time changes nothing (0 change(s)) - a blueprint that keeps rewriting
 #      a field would rewrite it on production at every release.
 # With PREVIOUS_REF=<git ref>, step 1 starts from that ref's blueprints instead of an empty instance,
-# so every RENAME entry actually runs, and the applier refuses one that leaves its old object.
+# so every RENAME entry actually runs, and the applier refuses one that leaves its old object; and
+# when that ref pins another authentik image, the instance boots on it and is UPGRADED to this tree's
+# image before these blueprints apply, so authentik's migrations run as production's will.
 #
 # Run by CI (job `test-miconnect-blueprints`) and runnable on any machine with Docker. It uses the
 # real compose.yml under a throwaway project name, so the file production runs is what boots here,
@@ -44,7 +46,31 @@ MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET=blueprint-test-alumni-merge-secret-0123456
 AUTHENTIK_PUBLISH=127.0.0.1:0
 EOF
 
-echo "starting a fresh MiConnect ($(grep -o 'AUTHENTIK_TAG:-[^}]*' "$work/compose.yml" | sed -n 1p))"
+# THE VERSION UPGRADE PRODUCTION TAKES (review of #4228, 2026-12-05). When PREVIOUS_REF pins another
+# authentik image, the instance boots on THAT image, is built from PREVIOUS_REF's blueprints by THIS
+# tree's applier (so the applier is proven on the version production runs), and is then re-pinned and
+# recreated on this tree's image - so authentik's own migrations run on a database the previous
+# version wrote, as deploy-stack.sh's upgrade makes them run, before these blueprints are applied and
+# every assertion below reads the result. Only the image line moves, as the release moves only it.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=release-lib.sh
+. "$here/release-lib.sh"
+current_image="$(ak_pin_image "$work/compose.yml")"
+previous_image=""
+if [ -n "${PREVIOUS_REF:-}" ]; then
+  git -C "$(git -C "$here" rev-parse --show-toplevel)" show "$PREVIOUS_REF:infrastructure/authentik/compose.yml" >"$work/previous-compose.yml"
+  previous_image="$(ak_pin_image "$work/previous-compose.yml")"
+  if [ "$previous_image" = "$current_image" ]; then
+    previous_image=""
+    echo "$PREVIOUS_REF pins the same authentik image: no version upgrade to run"
+  else
+    sed -i "s|image: $current_image\$|image: $previous_image|" "$work/compose.yml"
+    [ "$(ak_pin_image "$work/compose.yml")" = "$previous_image" ] ||
+      { echo "::error::the compose file could not be re-pinned on $previous_image"; exit 1; }
+  fi
+fi
+
+echo "starting a fresh MiConnect ($(ak_pin_image "$work/compose.yml"))"
 docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull
 
 worker="${project}-worker-1"
@@ -81,6 +107,36 @@ if [ -n "${PREVIOUS_REF:-}" ]; then
       echo "::error::editor-reach.sh is red on an instance built from $PREVIOUS_REF with its own blueprint - production's daily check would be red until the stable"
       exit 1
     fi
+  fi
+  if [ -n "$previous_image" ]; then
+    # What deploy-stack.sh reads before an upgrade crosses 2026.11 (base-url-probe.sql), read here on
+    # a database the previous version wrote: the probe must parse against its real schema.
+    url_probe="$(docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <"$here/base-url-probe.sql" | tr -d '[:space:]')"
+    if ! [[ "$url_probe" =~ ^(empty|valid|invalid):[0-9a-f]*:(empty|valid|invalid):[0-9a-f]*$ ]]; then
+      echo "::error::base-url-probe.sql does not read a database written by $previous_image: '${url_probe}'"
+      exit 1
+    fi
+    echo "base URL probe on $previous_image's database: $url_probe"
+    # The release writes the base URL with the version line, and recreates server and worker on it.
+    rendered="http://localhost:9000"
+    ak_env_set_base_url "$rendered" <"$work/.env" >"$work/.env.next" && mv "$work/.env.next" "$work/.env"
+    sed -i "s|image: $previous_image\$|image: $current_image|" "$work/compose.yml"
+    echo "version upgrade: $previous_image -> $current_image, server and worker recreated (postgres kept)"
+    docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull --no-deps --wait --wait-timeout 900 server worker
+    wait_for_default_blueprints "$worker"
+    # shellcheck source-path=SCRIPTDIR
+    # shellcheck source=ak-shell.sh
+    . "$here/ak-shell.sh"
+    if ! run_ak_shell "$worker" 2>&1 <<PY | tee >(cat >&2) | grep -x 'BASE-URL-OK' >/dev/null; then
+from authentik.admin.utils import get_system_settings
+got = get_system_settings().base_url
+assert got == "$rendered", f"the Base URL setting after the upgrade is {got!r}"
+print("BASE-URL-OK")
+PY
+      echo "::error::the upgrade to $current_image did not fill the Base URL setting from AUTHENTIK_WEB__BASE_URL"
+      exit 1
+    fi
+    echo "the upgrade ran $current_image's migrations on $previous_image's database and filled the Base URL"
   fi
   echo "first apply: upgrades it to these blueprints"
 else
