@@ -1,8 +1,8 @@
 ## P2 - the leading tab's history replay takes 17-112 s after a load (owner web log `1.8.3`, 2026-11-28)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 After every load of the leading tab, phase 2 of the restore (`restoreConversations` in
 `utils/chat/conversations.ts`: decrypt the stored pages and replay each conversation's remote

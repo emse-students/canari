@@ -1,8 +1,8 @@
 ## P2 - a passing-computer web sign-in ends its device, so one-off visits stop minting orphans
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Owner's decision of 2026-12-03 ([decisions, item 6](../decisions/owner-decisions-of-2026-12-03.md#6-a-web-sign-in-can-be-temporaire-the-passing-computer-ordinateur-de-passage)),
 answering the orphan-device measurement (216 of 233 orphans are browsers). Built: the login box, the

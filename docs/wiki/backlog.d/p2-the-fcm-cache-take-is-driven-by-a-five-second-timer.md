@@ -1,8 +1,8 @@
 ## P2 - The FCM cache take is driven by a five-second timer
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 `ChatBackgroundService.svelte` polls `take_fcm_cache` every `FCM_POLL_INTERVAL = 5_000` ms on the phones; each take reads the install's cache key (`native_cache.rs` `app_cache_key`), and `keystore_bridge.rs` logs `[KEYSTORE] retrieve_device_key: unattended read (no biometric sheet)` at debug on EVERY read - one line every five seconds, all day (Mi 9T logcat, 2026-11-30). `app_cache_key` already reports only transitions (`KeyPresence`); the bridge line does not. Two defects: a clock decides when a push's cache is injected (CLAUDE.md: never from a clock), and a line repeated every five seconds is noise. **The fix:** the FCM service signals the page when it WRITES the cache (an event through the existing native-to-page bridge), and the take runs on that event and on resume; meanwhile the per-read keystore line goes (transitions only, like `KeyPresence`). Not fixed with the mail cold-start fix (1.8.4-alpha.7) to keep that pull request to its defect.
 

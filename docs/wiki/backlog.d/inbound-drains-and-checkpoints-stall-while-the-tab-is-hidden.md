@@ -1,8 +1,8 @@
 ## P2 - inbound drains and checkpoints stall while the web tab is hidden, and notifications come late (owner web log `1.8.3`, 2026-11-27/28)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 In the owner's web log `1.8.3` (Firefox), the inbound drains of a HIDDEN leading tab took 50-100 s
 (`[QUEUE] Drain complete: ... in 49902 / 51245 / 65934 / 81719 / 101249 ms`) and its encrypted

@@ -1,8 +1,8 @@
 ## P2 - the app is slow everywhere on a weak link (owner, 2026-11-10): five serial chains cut, the rest designed
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-02: C2's second half is built: the feed row carries `authorFollow`, the chips draw with the posts and a page costs no `follow-statuses` request ([audit](../frontend/weak-network-audit-2026-11-10.md#38-built-2026-11-11---c1-c2-c3-and-the-restore-stop-c4-c7-c8-and-revoked-leaves-re-read)). C8 was already built (#3958, `forms/summaries`) and the thumbnail variant lost most of its case when the chat and post presets went to 1600 px / 0.85 (2026-11-06 and 2026-11-29: a photo is ~150-250 KB, no longer 1.16 MB), so it waits for a measurement of what a feed screen weighs now._
 

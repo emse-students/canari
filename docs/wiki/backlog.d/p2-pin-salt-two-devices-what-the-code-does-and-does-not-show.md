@@ -1,8 +1,8 @@
 ## P2 - PIN salt between two devices: the audit's "ping-pong" is not in the code, two adjacent races remain (2026-11-20)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 The PIN-gate audit of 2026-11-20 (row 19) reported two devices rotating the account's PIN salt back
 and forth. Read in the code on 2026-11-20, that loop does not exist: the salt changes ONLY when

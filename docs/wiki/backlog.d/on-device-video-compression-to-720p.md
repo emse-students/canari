@@ -20,14 +20,13 @@ re-encoded file. The conversion is now told to write no tag, the track user data
 and the output is read back and refused with its own `metadata` fault if any `udta`, `meta`, `uuid`
 or header time is left, proven on real Android- and iPhone-shaped container bytes by
 `mp4Metadata.test.ts`. A clip a picker labels `''` is routed to the seam by its bytes, and a
-re-encoded photo or video leaves with a neutral name (`photo.webp`, `video.mp4`), never its capture
-time ([the rule](../frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).
+re-encoded photo or video keeps its picked name stem with the new extension (owner, 2026-12-05, which reversed the neutral `photo.webp` of 2026-11-29) ([the rule](../frontend/video-preparation.md#the-video-leaves-without-its-metadata-2026-12-01-charter-principle-1)).
 
 **The reading that closes it, on both bench phones:** film a clip with location ON in the system
 camera, send it as a chat attachment, as a chat camera take and as a post; download each from the
 reader's side and read it with `exiftool -a -G1 -ee`: no `GPSCoordinates`, `Make`, `Model` or
-`CreateDate` other than zero, no track `HandlerDescription`/name of the camera's, the file named
-`video.mp4`, and the size before and after (720p on the short side). Once more from the Android Files
+`CreateDate` other than zero, no track `HandlerDescription`/name of the camera's, the file keeping
+its own name with `.mp4`, and the size before and after (720p on the short side). Once more from the Android Files
 picker (it hands the clip over unlabelled): the same reading. A clip with
 sound and a rotated one play upright with their sound.
 

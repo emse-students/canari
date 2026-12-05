@@ -1,8 +1,8 @@
 ## P2 - a salon message arrives before its seed, is refused as unreadable, and heals only on the refetch (owner web log `1.8.3`, 2026-11-28)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Owner's web log `1.8.3`, 2026-11-28. At 12:00:48.856 a payload frame for key group `f56401b2` is
 being processed (it carries the salon's seed). At 12:00:49.318 the salon message

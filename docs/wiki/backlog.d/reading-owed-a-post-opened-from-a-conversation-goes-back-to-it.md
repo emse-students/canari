@@ -1,8 +1,8 @@
 ## P2 - Reading owed - a post opened from a conversation goes back to that conversation
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Built: the post page's back link is named after the place its arrow returns to (`postBackLabel`,
 `backOriginSection`), and the conversation a navigation closed is carried on the history entry it
@@ -34,7 +34,7 @@ and the link landed IN the conversation, composer and the last message on screen
 feed. Read twice. **The swipe-back does not exist on iOS** (the arrow IS the Back, as the page above says):
 a rightward drag from the screen edge on the post page is the SHELL's section swipe and opens the CanaReels
 camera; closing it leaves the same post page reading "Back to posts" (the conversation origin is gone,
-and that link then lands on the feed), see [the swipe over a post page](reading-owed-a-post-page-is-not-claimed-by-the-section-swipe.md).
+and that link then lands on the feed), see [the swipe over a post page](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev) (fixed, read 2026-12-05).
 **Still owed:** the cold-opened post link on the iPhone (an https URL of the dev host opens Safari, never the
 app, so it needs a production link or a notification tap) and on the Mi 9T, and the Android system share
 sheet.

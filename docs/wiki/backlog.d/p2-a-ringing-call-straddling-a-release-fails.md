@@ -1,8 +1,8 @@
 ## P2 - a call still ringing while a release moves call-service fails (found 2026-12-02, review of #4372)
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Since call-service is replaced beside the old replica ([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)),
 a call whose caller joined the old replica and whose callee joins after the frontend's list moved is

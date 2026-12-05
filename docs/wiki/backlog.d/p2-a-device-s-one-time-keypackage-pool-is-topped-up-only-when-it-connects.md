@@ -1,8 +1,8 @@
 ## P2 - Reading owed - a device's KeyPackage pool is topped up while connected, and its last-resort row renewed at half its life
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-03: built; what is left is the reading below. The entry used to read "a device's one-time KeyPackage pool is topped up only when it connects" (measured 2026-10-25)._
 

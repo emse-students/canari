@@ -1,8 +1,8 @@
 ## P3 - three DM/salon contract pairs owed on the rig (user, 2026-09-27: one contract for a salon and a conversation; re-read 2026-11-11)
 
-target: 1.9.0
+target: 1.10.0
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

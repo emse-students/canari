@@ -1,8 +1,8 @@
 ## P2 - Community key groups: no periodic leaf refresh and no revoked-device removal yet (2026-10-22, re-decided 2026-10-23)
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Conversations refresh their leaves and drop revoked devices
 ([mls-protocol](../protocols/mls-protocol.md#the-periodic-leaf-refresh)). Two halves are deferred for

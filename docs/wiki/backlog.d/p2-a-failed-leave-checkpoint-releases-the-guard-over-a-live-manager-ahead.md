@@ -1,8 +1,8 @@
 ## P2 - a leave whose checkpoint failed still releases the guard, over a live manager ahead of `mls.bin`
 
-target: 1.9.0
+target: 1.9.1
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **What is wrong.** `runLeave` (`screenLifecycle.ts`) releases the foreground guard in a `finally`,
 also after a FAILED checkpoint: holding it would strand background delivery for good. But the live

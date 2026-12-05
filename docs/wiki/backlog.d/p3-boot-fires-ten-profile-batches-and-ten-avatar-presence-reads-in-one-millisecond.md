@@ -1,6 +1,8 @@
 ## P3 - At boot the web client sends 10 `GET /api/users/batch` and 10 `GET /api/users/avatar-presence` in the same millisecond (owner's Firefox console, production 1.6.8, 2026-11-09)
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Both are already coalesced, but only within ONE microtask turn: `enqueueProfileFetch`
 (`frontend/src/lib/stores/user.ts`, `queueMicrotask`) and `avatarPhotoPresence`

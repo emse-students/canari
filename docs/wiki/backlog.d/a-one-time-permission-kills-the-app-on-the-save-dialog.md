@@ -1,8 +1,8 @@
 ## P3 - On Android a mic or camera permission granted "only this time" kills the app when the save dialog opens
 
-target: 1.9.0
+target: 1.10.0
 
-_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **What was seen.** On the bench Android phone, `1.8.4-alpha.6` (2026-11-30): the grid viewer's Download
 opened the system save dialog (`PickActivity`), the app stayed behind it for about a minute, then the
