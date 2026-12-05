@@ -868,13 +868,29 @@ Rows 2-3 are defect A (the archive-replay barrier read `isIdle` as "the group is
 
 **Across documents the guard is a compare-and-swap on a writer record** (`writeMlsState`/`writeVerdict`, `utils/hex.ts`). Every tagged write stores `{ writer, version }` under `mls_autosave_writer` beside the plain version, `writer` being a random id per document. The record counts only while its `version` equals the plain one, so a write by a build that does not know the record (an older tab after a deploy) leaves the state nobody's. In the write's own transaction:
 
-- **no state stored** (a fresh store, a removed one) or **untagged bytes**: written - nothing on disk can be lost;
+- **untagged bytes** (a backup restore): written, under a FRESH writer no capture of any document can claim - a new lineage;
+- **a capture tagged at or below the floor of this client's install** (below): `stale`, whoever stored the state - it predates the client, this document's own record included (a sign-in after a sign-out in the same tab);
 - **the stored state is THIS document's**: versions of one counter compare - a later capture is written, an earlier one is `superseded` (silent, durable, as before);
-- **the stored state is another writer's**: written only if it is the record this document's client DESCENDS FROM and the capture was tagged after that client adopted it; otherwise `stale`, every time, whatever the number. `collision` is gone as an outcome: equal numbers of two documents mean nothing.
+- **the stored state is another writer's**: written only if it is the record this client was installed over; otherwise `stale`, every time, whatever the number. `collision` is gone as an outcome: equal numbers of two documents mean nothing;
+- **a `stale` verdict over an ABSENT state is written instead**: no blob, or a blob of zero bytes - the one rule `stateOrAbsent` states for every read. The blob is megabytes, so it is read only on that rare branch, inside the same transaction.
 
-**Adopted by the load, never by the read.** `loadMlsState` hands back the bytes with the record they were read with, and `WebMlsService.loadStateWithKey` adopts it (`adoptLoadedMlsState`) once the bytes are in the client, with the counter at that moment as the floor: a capture tagged before it predates the lineage. A read whose bytes no client loads (an export, an absence check) adopts nothing, so re-reading another tab's state never licenses overwriting it. An untagged write (a restore, a legacy migration) stores a writer no capture can claim and is adopted by the document that wrote it - which also closes the residual the 2026-10-21 own-document record left open below: another document's restore now changes the writer, so this document's older flight reads `stale`, not `superseded`.
+**Adopted at the install, never by a read or a write.** `loadMlsState` hands back the bytes with the record they were read with, and the client adopts it (`adoptLoadedMlsState`) once it is installed, with the counter at that moment as the floor:
+- `WebMlsService.loadStateWithKey` adopts the bytes it loaded;
+- a rotation away from a state that did not open (a login's mismatch or alteration) adopts the record of the bytes it REPLACES (`loadFreshStateReplacingUnopened`, the `replacing` argument of `rotateDeviceIdentity`): its checkpoint replaces exactly that state, and is still refused if another document wrote since. Without it every login rotation was refused `stale`;
+- a read whose bytes no client loads (an export, an absence check) adopts nothing, so re-reading another tab's state never licenses overwriting it;
+- an untagged write adopts nothing either, even in the document that made it: the client that later loads the restore adopts it with the floor of THAT install, so a capture tagged before the restore can never land on it.
 
-**What a refusal does.** It is said ONCE per foreign record at `warn` (the refused capture's path, the stored record, what this document adopted), and every later write refused by the same record is refused typed and silently. Under the single writer (`stateAuthority.ts`, a follower never writes, a promotion reloads) a live leader never meets it: a promotion reloads, so the new leader adopts the state its predecessor wrote. Pinned by `hex.mlsVersion.test.ts` ("the version guard across two documents"), each case two module instances over one fake IndexedDB.
+**No read writes.** The legacy `localStorage` copy (pre-IndexedDB installs) used to be migrated by an untagged write inside `readMlsState` - run by every tab, followers included, and by reads no client loads, so a foreign write under a leader's feet. It is returned with the record the store holds, written by the first checkpoint of the client that loads it (nothing is stored, so nothing can be refused), and retired by that write. The pre-v0.11.0 re-seal in `WebMlsService._initImpl` now persists through `persistCheckpoint`, not an untagged write. The backup restore (`importUserBackup`, `utils/chat/actions.ts`) passes a latch: a tab that does not own the state (`refusesCommitsHere`, read at the put) restores nothing.
+
+**A `stale` refusal ENDS the document.** It is permanent by construction - no later capture of that client descends from the stored state - so a leader that kept running would save nothing and look alive. Every checkpoint and re-seal hands the guard an `endOnRefusal` that latches the document's writes (`stateWritesEnded`) in the very transaction that refuses it, and the guard says it ONCE per foreign record at `error`. Then `persistCheckpoint`:
+- in a live session (`initSettled`), says it at `error` and reloads the document through `endDocumentAfterRefusedRotation` - the same bounded reload as a refused rotation, because a reload is what provably re-reads the state that won;
+- during an init (a login's rotation or re-seal), fails the init, which releases the client.
+
+A leader meets it in two ways, both pinned by `BaseMlsService.followerTabCheckpoint.test.ts`: another document's untagged write (a restore), and a former leader's put sealed before it knew it had lost the lead, landing before the new leader's first write. Under the single writer (`stateAuthority.ts`: a follower never writes, a promotion reloads) neither is ordinary.
+
+**What a build without the writer record still escapes.** An older build's tab writes the plain version and the blob only. A tagged write moves the version, so the record no longer counts and every new tab refuses: safe. An older build's UNTAGGED write (its restore) moves neither, so the record still names the previous writer and the new tabs keep writing over the restore. So the "restore in another tab" closure below holds once no old build of the web app remains open, a deploy behind.
+
+Pinned by `hex.mlsVersion.test.ts` ("the version guard across two documents": two module instances over one fake IndexedDB, `fakeMlsIndexedDb.test-helper.ts`, whose read-write transactions are serialised as IndexedDB serialises them) and `WebMlsService.stateAdoption.test.ts` (the service's adoption at the install and at a login's rotation, through the real guard).
 
 ### The checkpoint a caller awaits is the one that exported after its change (2026-10-14)
 
@@ -927,7 +943,7 @@ The own-document record was chosen over routing the direct callers through the p
 record is one fact, kept where the decision is made. Re-routing would touch four call sites, and the
 fifth one written later would reopen the hole.
 
-**What it did not see, closed 2026-12-05 by the writer record: an untagged write from ANOTHER document.** A backup restore
+**What it did not see, closed 2026-12-05 by the writer record (once no build without it remains, above): an untagged write from ANOTHER document.** A backup restore
 (`settings/actions.ts`) or a legacy migration in another tab replaces the blob without a version, so
 the stored version stays this document's last one and nothing tells this document its record is
 false. An older flight of this document that lands afterwards comes back `superseded` and declares

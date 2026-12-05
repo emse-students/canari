@@ -141,10 +141,11 @@ let _untaggedWrites = 0;
  * The stored record each account's live state DESCENDS FROM, per account, and the counter value at
  * the moment it was adopted (`floor`): a capture tagged at or below it predates the adoption.
  *
- * Adopted when the bytes read with that record are loaded into a client
- * ({@link adoptLoadedMlsState}), and when this document writes an untagged state (a restore or a
- * migration: what it wrote is now the lineage). Never adopted by a read alone - a read whose bytes
- * no client loads (an export, an absence check) says nothing about what this document holds.
+ * Adopted ONLY when a client is installed ({@link adoptLoadedMlsState}): over the bytes read with
+ * that record, or deliberately in their place (a rotation replacing a state that did not open).
+ * Never by a read alone - a read whose bytes no client loads (an export, an absence check) says
+ * nothing about what this document holds - and never by an untagged write (a backup restore): what
+ * it stored is adopted by the client that later loads it, with the floor of THAT install.
  */
 const _adoptedBases = new Map<string, { record: StoredMlsRecord; floor: number }>();
 
@@ -171,7 +172,7 @@ function storedRecordOf(version: unknown, writerRecord: unknown): StoredMlsRecor
 }
 
 /**
- * `to` is `from` transformed (re-sealed by a migration): it carries the record `from` was read with,
+ * `to` is `from` transformed (re-sealed by the pre-v0.11.0 migration): it carries the record `from` was read with,
  * so the client loading `to` adopts the same stored state.
  */
 export function carryLoadedMlsRecord(from: Uint8Array, to: Uint8Array): void {
@@ -180,10 +181,12 @@ export function carryLoadedMlsRecord(from: Uint8Array, to: Uint8Array): void {
 }
 
 /**
- * The CLIENT NOW HOLDS the state `bytes`, read by {@link loadMlsState}: its writes descend from the
- * record that state was read with, and may replace it (and only it) on disk. Called by the web
- * service once the bytes are loaded into its client - not at the read, because a read alone loads
- * nothing.
+ * A CLIENT WAS INSTALLED over the state `bytes` read by {@link loadMlsState} - holding it, or
+ * deliberately replacing it (a rotation away from a state that did not open): its writes may replace
+ * the record those bytes were read with, and only that one. A later write by another document still
+ * refuses it. Called by the web service once the client is installed - not at the read, because a
+ * read alone loads nothing. The floor is the counter now: a capture tagged before is not this
+ * client's.
  */
 export function adoptLoadedMlsState(userId: string, bytes: Uint8Array): void {
   const record = _loadedRecords.get(bytes);
@@ -401,8 +404,9 @@ export interface MlsStateWriteLatch {
   /** True once this document may write no MLS state: the write resolves `ended`, nothing stored. */
   isEnded(): boolean;
   /**
-   * For a write whose refusal ENDS the document (a rotation's checkpoint): called synchronously in
-   * the transaction that refused it, so no later transaction of this document can land.
+   * Called synchronously in the transaction that refuses the write as `stale`, so no later
+   * transaction of this document can land: the refusal is permanent (the stored state is not one
+   * this client descends from), so every checkpoint and re-seal of a live client passes it.
    */
   endOnRefusal?(): void;
   /**
@@ -437,17 +441,13 @@ async function writeMlsState(
   const tx = await mlsDbTransaction(userId, 'readwrite');
   return new Promise<MlsStateWriteOutcome>((resolve, reject) => {
     let outcome: MlsStateWriteOutcome = 'written';
-    let adopt: { record: StoredMlsRecord; floor: number } | undefined;
     const store = tx.objectStore(IDB_STORE);
     const verReq = store.get(MLS_STATE_VERSION_KEY);
     const writerReq = store.get(MLS_STATE_WRITER_KEY);
-    // A COUNT, never the blob: the question is only whether a state is stored, and the blob is
-    // megabytes. Requests of one transaction answer in order, so this one answers last.
-    const blobReq = store.count(MLS_STATE_ENCRYPTED_KEY);
     verReq.onerror = () => reject(verReq.error);
     writerReq.onerror = () => reject(writerReq.error);
-    blobReq.onerror = () => reject(blobReq.error);
-    blobReq.onsuccess = () => {
+    // Requests of one transaction answer in order, so the writer record answers last.
+    writerReq.onsuccess = () => {
       // THE LATCH, AT THE PUT: see `MlsStateWriteLatch` for why the check at the start is not one.
       if (latch?.isEnded()) {
         outcome = 'ended';
@@ -461,29 +461,45 @@ async function writeMlsState(
         return;
       }
       const stored = storedRecordOf(verReq.result, writerReq.result);
-      const verdict = writeVerdict(userId, stored, (blobReq.result as number) > 0, version);
+      const verdict = version === undefined ? 'write' : writeVerdict(userId, stored, version);
       if (verdict === 'superseded') {
         outcome = 'superseded';
         return;
       }
-      if (verdict === 'stale') {
-        // SAID ONCE PER FOREIGN RECORD: the refusal holds for as long as that record is stored, and
-        // every write of this document until then is refused by the same fact.
+      if (verdict === 'write') {
+        put(stored);
+        return;
+      }
+      // A REFUSAL ONLY IF SOMETHING WOULD BE LOST: an absent state - no blob, or one of zero bytes,
+      // the one rule `stateOrAbsent` states for every read - is replaced whoever named it. The blob
+      // is megabytes, so it is read here only, on the rare refusal, inside the same transaction.
+      const blobReq = store.get(MLS_STATE_ENCRYPTED_KEY);
+      blobReq.onerror = () => reject(blobReq.error);
+      blobReq.onsuccess = () => {
+        if (stateOrAbsent(blobReq.result as Uint8Array | undefined) === null) {
+          put(stored);
+          return;
+        }
+        // SAID ONCE PER FOREIGN RECORD, AT ERROR: the refusal is permanent while that record is
+        // stored, and it ENDS the writing document (`endOnRefusal`), whose caller reloads it from
+        // the state that won.
         const against = recordKey(stored);
         if (_staleSaidAgainst.get(userId) !== against) {
           _staleSaidAgainst.set(userId, against);
           const base = _adoptedBases.get(userId);
-          console.warn(
+          console.error(
             `[MLS] MLS state write REFUSED as stale (v${version}) - the stored state ` +
-              `(${against}) is not one this document's state descends from (it adopted ` +
+              `(${against}) is not one this client descends from (it adopted ` +
               `${base ? `${recordKey(base.record)} at v${base.floor}` : 'nothing'}), so this ` +
-              `state from ${mine} is not on disk`
+              `state from ${mine} is not on disk and this document ends`
           );
         }
         outcome = 'stale';
         latch?.endOnRefusal?.();
-        return;
-      }
+      };
+    };
+    /** The put, in the transaction that decided it. */
+    const put = (stored: StoredMlsRecord): void => {
       store.put(bytes, MLS_STATE_ENCRYPTED_KEY);
       if (version !== undefined) {
         store.put(version, MLS_STATE_VERSION_KEY);
@@ -491,56 +507,62 @@ async function writeMlsState(
           { writer: THIS_DOCUMENT_WRITER, version } satisfies StoredMlsWriter,
           MLS_STATE_WRITER_KEY
         );
-      } else {
-        // AN UNTAGGED WRITE (a restore, a migration) is a NEW LINEAGE: it names a writer no capture
-        // of any document can claim, and this document adopts it, with the captures it tagged until
-        // now below the floor - they predate what it just wrote.
-        const record: StoredMlsRecord = {
+        return;
+      }
+      // AN UNTAGGED WRITE (a backup restore) is a NEW LINEAGE: it names a writer no capture of any
+      // document can claim, so every live client - this document's included - is refused at its
+      // next write and reloads onto it. Nothing is adopted here: the client that loads it adopts
+      // it, with the floor of that install.
+      store.put(
+        {
           writer: `${THIS_DOCUMENT_WRITER}#untagged-${++_untaggedWrites}`,
           version: stored.version,
-        };
-        store.put(
-          { writer: record.writer!, version: record.version } satisfies StoredMlsWriter,
-          MLS_STATE_WRITER_KEY
-        );
-        adopt = { record, floor: _snapshotSeq };
-      }
+        } satisfies StoredMlsWriter,
+        MLS_STATE_WRITER_KEY
+      );
     };
     tx.oncomplete = () => {
-      // Adopted on COMMIT, never on the put: a transaction that fails stored nothing of ours.
-      if (outcome === 'written' && adopt) _adoptedBases.set(userId, adopt);
+      // THE LEGACY `localStorage` COPY retires once a state of this account is on disk: the read
+      // prefers IndexedDB from then on, and no read ever writes it there (`readMlsState`).
+      if (outcome === 'written' && version !== undefined) {
+        try {
+          localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
+        } catch (e) {
+          console.warn('[MLS] the legacy localStorage MLS copy could not be removed:', e);
+        }
+      }
       resolve(outcome);
     };
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('the MLS state transaction aborted'));
   });
 }
 
 /**
- * Whether a write of `version` replaces the `stored` state (`write`), is covered by a later capture
- * of THIS document already stored (`superseded`), or is refused (`stale`).
+ * Whether a tagged write of `version` replaces the `stored` state (`write`), is covered by a later
+ * capture of THIS document already stored (`superseded`), or is refused (`stale` - the caller still
+ * lets it replace an ABSENT state, where nothing can be lost).
  *
- * - Untagged bytes (a restore, a migration) and a store holding no state replace it: nothing on disk
- *   can be lost.
+ * - A capture tagged at or below the floor of this client's install predates the client: `stale`,
+ *   whoever stored the state.
  * - The stored state is THIS document's: versions of one counter are comparable, so a later capture
  *   replaces it and an earlier one is superseded by it.
  * - The stored state is another writer's: this is a COMPARE-AND-SWAP, never a comparison of numbers.
- *   The write lands only if the stored record is the one this document's state descends from
- *   ({@link _adoptedBases}) AND the capture was tagged after that adoption. Anything else - another
- *   document wrote after this one loaded, or the capture predates the lineage - is `stale`.
+ *   The write lands only if the stored record is the one this client descends from
+ *   ({@link _adoptedBases}). Anything else - another document wrote after this one loaded, an
+ *   untagged restore, a build that keeps no record - is `stale`.
  */
 function writeVerdict(
   userId: string,
   stored: StoredMlsRecord,
-  hasState: boolean,
-  version: number | undefined
+  version: number
 ): 'write' | 'superseded' | 'stale' {
-  if (version === undefined || !hasState) return 'write';
+  const base = _adoptedBases.get(userId);
+  if (base && version <= base.floor) return 'stale';
   if (stored.writer === THIS_DOCUMENT_WRITER) {
     return stored.version === undefined || version > stored.version ? 'write' : 'superseded';
   }
-  const base = _adoptedBases.get(userId);
-  if (base && recordKey(base.record) === recordKey(stored) && version > base.floor) return 'write';
-  return 'stale';
+  return base && recordKey(base.record) === recordKey(stored) ? 'write' : 'stale';
 }
 
 /**
@@ -608,9 +630,9 @@ export async function saveMlsState(
 /**
  * Load the MLS state blob for `userId` from IndexedDB.
  *
- * Includes a one-time migration: if the key is absent in IDB but present in
- * localStorage (old format), the data is migrated automatically and the
- * localStorage entry is removed.
+ * Falls back to the legacy localStorage copy (old format) when IndexedDB holds none - RETURNED,
+ * never written here: the first checkpoint of the client that loads it stores it and retires the
+ * copy.
  */
 /**
  * A state of ZERO bytes is an ABSENT state, and this is the only place that decides it.
@@ -803,46 +825,46 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
   }
 
   const tx = await mlsDbTransaction(userId, 'readonly');
-  const idbResult = await new Promise<Uint8Array | null>((resolve, reject) => {
-    const store = tx.objectStore(IDB_STORE);
-    const req = store.get(MLS_STATE_ENCRYPTED_KEY);
-    const verReq = store.get(MLS_STATE_VERSION_KEY);
-    const writerReq = store.get(MLS_STATE_WRITER_KEY);
-    tx.oncomplete = () => {
-      // Seed this session's counter above the persisted version. The guard no longer compares
-      // versions across documents, but a build that predates the writer record still does, and
-      // it reads this number.
-      seedMlsSnapshotSeq(verReq.result as number | undefined);
-      const bytes = (req.result as Uint8Array | undefined) ?? null;
-      // The record travels with the bytes: a client that loads them adopts it
-      // (`adoptLoadedMlsState`), and a read nobody loads adopts nothing.
-      if (bytes) _loadedRecords.set(bytes, storedRecordOf(verReq.result, writerReq.result));
-      resolve(bytes);
-    };
-    tx.onerror = () => reject(tx.error);
-  });
-  const stored = stateOrAbsent(idbResult);
+  const read = await new Promise<{ bytes: Uint8Array | null; record: StoredMlsRecord }>(
+    (resolve, reject) => {
+      const store = tx.objectStore(IDB_STORE);
+      const req = store.get(MLS_STATE_ENCRYPTED_KEY);
+      const verReq = store.get(MLS_STATE_VERSION_KEY);
+      const writerReq = store.get(MLS_STATE_WRITER_KEY);
+      tx.oncomplete = () => {
+        // Seed this session's counter above the persisted version. The guard no longer compares
+        // versions across documents, but a build that predates the writer record still does, and
+        // it reads this number.
+        seedMlsSnapshotSeq(verReq.result as number | undefined);
+        resolve({
+          bytes: (req.result as Uint8Array | undefined) ?? null,
+          record: storedRecordOf(verReq.result, writerReq.result),
+        });
+      };
+      tx.onerror = () => reject(tx.error);
+    }
+  );
+  const stored = stateOrAbsent(read.bytes);
   if (stored) {
+    // The record travels with the bytes: a client that loads them adopts it
+    // (`adoptLoadedMlsState`), and a read nobody loads adopts nothing.
+    _loadedRecords.set(stored, read.record);
     void purgeLegacyPlainMlsState(userId).catch(() => {});
     return stored;
   }
 
-  // Migration path: read legacy localStorage entry, move it to IDB, erase from localStorage.
+  // THE LEGACY `localStorage` COPY (pre-IndexedDB installs) IS RETURNED, NEVER WRITTEN HERE. A read
+  // is made by every tab, followers included, and by reads no client loads (an export, an absence
+  // check), so a write here was a foreign untagged write under a leader's feet. The bytes carry the
+  // record the store holds now, and the client that loads them writes them at its first checkpoint
+  // (nothing is stored, so nothing can be refused); that write retires the legacy copy.
   const saved = localStorage.getItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
   if (!saved) return null;
-  const bytes = saved.startsWith(B64_PREFIX)
-    ? fromBase64(saved.slice(B64_PREFIX.length))
-    : fromHex(saved);
-  // Already inside the gate (`loadMlsState`): the ungated write, or it would wait on itself.
-  await writeMlsState(userId, bytes);
-  // The untagged write adopted its own record; the bytes carry it, so the client loading them
-  // adopts the same lineage.
-  const migrated = _adoptedBases.get(userId);
-  if (migrated) _loadedRecords.set(bytes, migrated.record);
-  localStorage.removeItem(ACCOUNT_KEY.legacyMlsAutosave(userId));
-  // The migration path answers the same question, so it takes the same rule: a legacy entry that
-  // decoded to nothing is not a state to hand to init either.
-  return stateOrAbsent(bytes);
+  const legacy = stateOrAbsent(
+    saved.startsWith(B64_PREFIX) ? fromBase64(saved.slice(B64_PREFIX.length)) : fromHex(saved)
+  );
+  if (legacy) _loadedRecords.set(legacy, read.record);
+  return legacy;
 }
 
 /**

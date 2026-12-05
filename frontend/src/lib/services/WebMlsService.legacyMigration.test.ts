@@ -119,7 +119,7 @@ describe('WebMlsService._initImpl legacy migration', () => {
     localStorage.clear();
   });
 
-  it('re-seals a legacy snapshot, loads it and persists it', async () => {
+  it('re-seals a legacy snapshot, loads it and persists it - through the checkpoint', async () => {
     const ctx = makeCtx({
       loadStateWithKey: vi.fn().mockRejectedValueOnce(UNOPENABLE).mockResolvedValueOnce(undefined),
     });
@@ -128,7 +128,10 @@ describe('WebMlsService._initImpl legacy migration', () => {
     await initImpl(ctx, stored, { noFreshStart: true, legacyPin: '1234' });
 
     expect(ctx.loadStateWithKey).toHaveBeenNthCalledWith(2, 'key-b64', resealed);
-    expect(saveMlsState).toHaveBeenCalledWith('u', resealed);
+    // THROUGH THE CHECKPOINT (the latch, the version guard): the client's own capture, never an
+    // untagged write of the re-sealed bytes, which would be a new lineage under its own feet.
+    expect(saveMlsState).toHaveBeenCalledTimes(1);
+    expect(saveMlsState).toHaveBeenCalledWith('u', new Uint8Array([7]), expect.anything());
     // The device identity survives a migration - nothing was discarded.
     expect(ctx.deleteDevice).not.toHaveBeenCalled();
     expect(ctx.deviceId).toBe('web-u-new');

@@ -913,7 +913,11 @@ export class WebMlsService extends BaseMlsService {
             await this.loadStateWithKey(deviceKeyB64, migrated);
             // Persist immediately: leaving the legacy blob in place would replay this migration
             // on every launch, and any later failure would resurface the false rotation error.
-            await saveMlsState(userId, migrated);
+            // THROUGH THE CHECKPOINT, the one write path with the latch and the version guard: the
+            // client now holds the re-sealed state and adopted the stored record, so its capture
+            // replaces exactly that state - an untagged write would be a new lineage under its own
+            // feet.
+            await this.persistCheckpoint();
             return;
           } catch (migrationError) {
             // Opening the envelope says nothing about WHOSE state it is. A snapshot from before
@@ -971,7 +975,9 @@ export class WebMlsService extends BaseMlsService {
           deviceKeyB64,
           cause === 'mismatch'
             ? 'credential mismatch - stale state'
-            : `loaded state unusable (${cause}): ${String(e).slice(0, 200)}`
+            : `loaded state unusable (${cause}): ${String(e).slice(0, 200)}`,
+          // The stored state the fresh client replaces: the guard lets it replace that one only.
+          state
         );
       } else {
         // ONE LINE PER FAILURE: an `unknown` cause was already accused - at its boundary
@@ -1073,6 +1079,21 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /**
+   * The rotation's fresh start ({@link BaseMlsService.rotateDeviceIdentity}): the fresh client is
+   * installed IN PLACE OF the saved state that did not open, so it adopts the stored record those
+   * bytes were read with (`adoptLoadedMlsState`). Its checkpoint then replaces that state, and only
+   * that one: a state another document stored since still refuses it. With nothing replaced (a lost
+   * state, a revocation over a live client) nothing new is adopted.
+   */
+  protected override async loadFreshStateReplacingUnopened(
+    deviceKeyB64: string,
+    replacing?: Uint8Array
+  ): Promise<void> {
+    await this.loadStateWithKey(deviceKeyB64, undefined);
+    if (replacing) adoptLoadedMlsState(this.userId, replacing);
+  }
+
+  /**
    * Web keeps its snapshot in IndexedDB, so the encrypted bytes still have to be handed over.
    *
    * A CHECKPOINT THAT RESOLVES MEANS THIS STATE IS ON DISK (2026-10-21). It used to resolve on any
@@ -1107,6 +1128,8 @@ export class WebMlsService extends BaseMlsService {
     try {
       outcome = await saveMlsState(this.userId, sealed, latch);
     } catch (e) {
+      // The transaction failed, so nothing was stored: an accusation, not a retry's footnote.
+      console.error('[MLS] the MLS checkpoint transaction failed - nothing was stored:', e);
       throw new MlsCheckpointNotWrittenError('store', e);
     }
     if (outcome === 'stale' || outcome === 'ended' || outcome === 'follower-tab')
