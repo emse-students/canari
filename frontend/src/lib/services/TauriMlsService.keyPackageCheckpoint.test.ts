@@ -9,6 +9,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 
 import { TauriMlsService } from './TauriMlsService';
 import type { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
 import {
   hydrateStateLedgers,
   resetStateLedgersForTests,
@@ -116,7 +117,10 @@ describe('TauriMlsService - the key-package writers carry the seen marks of the 
       return 1;
     });
 
-    await expect(svc.generateKeyPackageImpl(svc._deviceKeyB64)).rejects.toThrow('disk full');
+    const thrown = await svc.generateKeyPackageImpl(svc._deviceKeyB64).catch((e: unknown) => e);
+    // TYPED, so the connection never calls it a deferral (review of #4461), with the cause in it.
+    expect(thrown).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect((thrown as Error).message).toContain('disk full');
 
     expect(takeStagedStateLedgers(U)).toEqual(
       expect.objectContaining({ [STATE_LEDGER.seen(G)]: expect.any(String) })

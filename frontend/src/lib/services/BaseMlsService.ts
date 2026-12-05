@@ -101,7 +101,11 @@ import {
 } from '$lib/mls-client/stateLedgers';
 import { adoptLegacyLedgers } from '$lib/mls-client/stateLedgerMigration';
 import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
-import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
+import {
+  KeyPackageRoundNotWrittenError,
+  fingerprintKeyPackage,
+  type DatedKeyPackage,
+} from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
@@ -5105,6 +5109,15 @@ export abstract class BaseMlsService implements IMlsService {
     // orphaned locally until `prune_expired_key_packages` - the same cost any failed publish after
     // a mint already has. It is logged when it ends.
     //
+    // AND IT MAY STILL BE RUNNING WHEN ITS SUCCESSOR MINTS: A DOUBLE MINT, NAMED (review of #4461).
+    // The successor's timer starts when the abandoned round's DEADLINE fired, not when its work
+    // ended, so both can count the same empty pool and both mint, each through its own checkpoint
+    // (shared turns overlap). Every bundle is still durable before it is published - each round's
+    // mint and write are one checkpoint, and a failed write takes its mint back - so the cost is
+    // weight: up to two pools published for one count, the surplus consumed by peers or pruned at 84
+    // days. Making the successor wait for the abandoned work is not done: that wait is exactly the
+    // unbounded one this deadline removes (a hung native call would park every later round).
+    //
     // TWO COSTS OF ABANDONING, stated: (1) the native promise stays pending, so a device whose
     // native call hangs for good leaks ONE pending promise per deadline cycle (each later round
     // that hangs adds one); (2) the abandoned round may still reach a late revocation, which would
@@ -5803,27 +5816,22 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
-   * Says why a key package round publishes NOTHING: the write that was to make its private halves
-   * durable failed. The ONE copy for both platforms (the native mint checkpoint, the web structural
-   * checkpoint), and the caller rethrows - publishing past it would hand peers packages whose
-   * private half a kill loses, a `NoMatchingKeyPackage` for the first that consumes one.
+   * The error a key package round throws when the write that was to make its private halves
+   * durable failed - the ONE classification for both platforms, and the round publishes nothing:
+   * publishing past it would hand peers packages whose private half a kill loses, a
+   * `NoMatchingKeyPackage` for the first that consumes one.
    *
-   * Nothing is retried here and no clock is armed: the checkpoint body restaged its ledgers (the
-   * marks wait for the next write), the bundles minted stay in the live client, and the next round
-   * reads the server's pool count, which this one never raised, and mints from there. A refusal of
-   * the write itself (`MlsStateWriteRefusedError`: a follower tab, an ended session) was already said
-   * where it was decided, so it is named in one info line rather than accused twice.
+   * LOGS NOTHING, so a failure is said once: the checkpoint's own failure line (the persister's, in a
+   * session) and the caller's line, which reads the TYPE ({@link KeyPackageRoundNotWrittenError})
+   * and so never calls it a deferral. A refusal of the write itself (`MlsStateWriteRefusedError`: a
+   * follower tab, an ended session) is an answer, not a storage failure, and passes through as it is.
+   *
+   * Nothing is retried here and no clock is armed: the checkpoint body restaged its ledgers, the
+   * bundles minted were taken back, and the next round mints from the server's pool count.
    */
-  protected noteKeyPackageRoundNotWritten(e: unknown): void {
-    if (e instanceof MlsStateWriteRefusedError) {
-      console.info(
-        `[MLS] key package round: the state write was refused (${e.message}) - nothing is published`
-      );
-      return;
-    }
-    console.error(
-      `[MLS] key package round: the checkpoint holding the minted private halves FAILED - nothing is published, the next round mints again: ${sanitizeForLog(String(e))}`
-    );
+  protected keyPackageRoundNotWritten(e: unknown, takenBack?: number): unknown {
+    if (e instanceof MlsStateWriteRefusedError) return e;
+    return new KeyPackageRoundNotWrittenError(e, takenBack);
   }
 
   /**
@@ -6380,7 +6388,8 @@ export abstract class BaseMlsService implements IMlsService {
    * WHY THE CHANGE AND ITS EXPORT STAY ONE COMMAND, rather than a mutation followed by a plain
    * checkpoint: between the two, a resume reload could install `mls.bin` over the live manager and
    * drop the bundles just minted (`storage.rs`, measured on the Mi 9T 2026-09-08), and they would be
-   * published with no private half anywhere. Inside one command the manager lock spans both.
+   * published with no private half anywhere. Inside one command the checkpoint ordering lock, which
+   * the reload also takes, spans both (`checkpoint_live_manager_with_change`).
    *
    * WHY IT IS A CHECKPOINT AT ALL (TAB-3b, review of #4375): these commands export `mls.bin`. Outside
    * the body they made durable the ratchet advances of frames whose rows were only in memory (the

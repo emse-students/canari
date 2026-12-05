@@ -1635,7 +1635,9 @@ export class TauriMlsService extends BaseMlsService {
     // A ROUND THAT MINTS NOTHING OWES THE DISK NOTHING, AND THAT IS THE ORDINARY ROUND - decided here,
     // BEFORE the checkpoint, as the web round decides it (`heldLastResortKeyPackage`): a full pool and
     // a held last-resort with half its lifetime left mint nothing, so the state would be written for
-    // no change. The package republished was minted, and written, by an earlier round.
+    // no change. The package republished is on disk because a mint whose write failed takes back what
+    // it minted (`mint_and_checkpoint`, review of #4461): a last-resort the live manager holds was
+    // written by the round that minted it.
     if (needed === 0) {
       const held = await invoke<NativeDatedKeyPackage | null>('last_resort_tenu');
       if (held) {
@@ -1674,8 +1676,8 @@ export class TauriMlsService extends BaseMlsService {
         });
       });
     } catch (e) {
-      this.noteKeyPackageRoundNotWritten(e);
-      throw e;
+      // The native mint took back what it minted when its write failed (`mint_and_checkpoint`).
+      throw this.keyPackageRoundNotWritten(e);
     }
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);

@@ -1,8 +1,8 @@
 //! MLS Tauri commands: initialisation, groups, encryption, decryption.
 
 use crate::concurrency::{
-    checkpoint_live_manager, foreground_checkpoint_lock, persist_locked_manager,
-    write_mls_state_blob, ForegroundCritical,
+    checkpoint_live_manager, checkpoint_live_manager_with_change, write_mls_state_blob,
+    ForegroundCritical,
 };
 use crate::keystore_bridge::PluginDeviceKeyStore;
 use crate::state::{
@@ -787,17 +787,10 @@ pub(crate) async fn oublier_key_packages(
     let manager_state = state.mls_manager.clone();
     let device_key_state = state.device_key.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // Checkpoint order first: this writes `mls.bin` from the live manager, so it must not
-        // interleave with a checkpoint that exported before it (see `foreground_checkpoint_lock`).
-        let _ordered = foreground_checkpoint_lock();
         // Held across the serialise, as every foreground checkpoint does (`sauvegarder_mls_et_persister`).
         let _checkpoint = ForegroundCritical::enter();
-        let mut lock = manager_state
-            .lock()
-            .map_err(|_| "Failed to lock state".to_string())?;
-        let manager = crate::state::live_manager_mut(&mut lock)?;
         let key = session_at_rest_key(&device_key_b64, &device_key_state)?;
-        forget_and_checkpoint(manager, &key_packages, ledgers, &key, |sealed| {
+        forget_and_checkpoint(&manager_state, &key_packages, ledgers, &key, |sealed| {
             write_mls_state_blob(&app, sealed)
         })
     })
@@ -805,32 +798,42 @@ pub(crate) async fn oublier_key_packages(
     .map_err(|e| e.to_string())?
 }
 
-/// [`oublier_key_packages`]'s critical section, on a manager the caller holds locked: the staged
-/// ledgers are applied, the bundles forgotten, and the state written - ONE export, so the seen marks
-/// it carries describe exactly the ratchets it makes durable, and a cold start after it re-reads them
-/// both. Applied even when the write fails, as the plain checkpoint does: the live manager is where
-/// they belong, and the next write of it takes them (the app restages them too).
+/// [`oublier_key_packages`]'s checkpoint: the staged ledgers applied and the bundles forgotten under
+/// the manager lock, then ONE export, sealed and written off it
+/// ([`checkpoint_live_manager_with_change`]) - so the seen marks it carries describe exactly the
+/// ratchets it makes durable, and a cold start after it re-reads them both. The ledgers stay applied
+/// when the write fails, as the plain checkpoint leaves them: the live manager is where they belong,
+/// and the next write of it takes them (the app restages them too). A forget is not undone on a
+/// failed write: the bundles it dropped are still in the file on disk, the side a failure leaves.
 fn forget_and_checkpoint(
-    manager: &mut MlsManager,
+    manager_state: &Mutex<Option<MlsManager>>,
     key_packages: &[Vec<u8>],
     ledgers: StagedLedgers,
     key: &[u8; 32],
     write: impl FnOnce(&[u8]) -> Result<(), String>,
 ) -> Result<usize, String> {
-    if let Some(changes) = ledgers.filter(|c| !c.is_empty()) {
-        manager.apply_app_ledgers(changes);
-    }
-    let outcome = manager
-        .forget_key_packages(key_packages)
-        .map_err(|e| e.to_string())?;
-    log::info!(
-        "oublier_key_packages: {} forgotten, {} not held, {} unreadable",
-        outcome.forgotten,
-        outcome.not_held,
-        outcome.unreadable
-    );
-    persist_locked_manager(manager, key, write)?;
-    Ok(outcome.forgotten)
+    let (forgotten, _) = checkpoint_live_manager_with_change(
+        manager_state,
+        key,
+        |manager| {
+            if let Some(changes) = ledgers.filter(|c| !c.is_empty()) {
+                manager.apply_app_ledgers(changes);
+            }
+            let outcome = manager
+                .forget_key_packages(key_packages)
+                .map_err(|e| e.to_string())?;
+            log::info!(
+                "oublier_key_packages: {} forgotten, {} not held, {} unreadable",
+                outcome.forgotten,
+                outcome.not_held,
+                outcome.unreadable
+            );
+            Ok(outcome.forgotten)
+        },
+        |_, _| {},
+        write,
+    )?;
+    Ok(forgotten)
 }
 
 /// The last-resort key package this state already holds, if it still has half its lifetime left -
@@ -838,6 +841,11 @@ fn forget_and_checkpoint(
 /// republished and nothing is minted or written, which is the ordinary round
 /// (`TauriMlsService.generateKeyPackageImpl`, the web's `heldLastResortKeyPackage`). `None` means
 /// the round must mint, through [`generer_key_packages_et_persister`].
+///
+/// **WHY A HELD PACKAGE IS ON DISK.** Only a mint puts one in the live manager, and a mint is undone
+/// when its write fails ([`mint_and_checkpoint`]): a last-resort this answers was written by the round
+/// that minted it. Before that undo existed, a failed write left the package live and unwritten, this
+/// answered it, and it was published with no private half on disk.
 #[tauri::command]
 pub(crate) async fn last_resort_tenu(
     state: tauri::State<'_, AppState>,
@@ -910,22 +918,20 @@ pub(crate) async fn generer_key_packages_et_persister(
     let manager_state = state.mls_manager.clone();
     let device_key_state = state.device_key.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // Checkpoint order first: this writes `mls.bin` from the live manager, so it must not
-        // interleave with a checkpoint that exported before it (see `foreground_checkpoint_lock`).
-        let _ordered = foreground_checkpoint_lock();
         // ENTERED BEFORE THE MINT, NOT BEFORE THE WRITE. The bundles exist in this engine's storage
         // from `generate_key_packages` onwards and are only durable after the write; a background
         // engine writing back its older blob anywhere in between deletes fifty private keys whose
         // public halves this device is about to publish (see `concurrency.rs`).
         let _checkpoint = ForegroundCritical::enter();
-        let mut lock = manager_state
-            .lock()
-            .map_err(|_| "Failed to lock state".to_string())?;
-        let manager = crate::state::live_manager_mut(&mut lock)?;
         let key = session_at_rest_key(&device_key_b64, &device_key_state)?;
-        mint_and_checkpoint(manager, count, ledgers, unix_now_secs()?, &key, |sealed| {
-            write_mls_state_blob(&app, sealed)
-        })
+        mint_and_checkpoint(
+            &manager_state,
+            count,
+            ledgers,
+            unix_now_secs()?,
+            &key,
+            |sealed| write_mls_state_blob(&app, sealed),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -936,7 +942,7 @@ pub(crate) async fn generer_key_packages_et_persister(
 /// marks it carries describe exactly the ratchets it makes durable, and the private halves are on
 /// disk before any public half is published.
 fn mint_and_checkpoint(
-    manager: &mut MlsManager,
+    manager_state: &Mutex<Option<MlsManager>>,
     count: usize,
     ledgers: StagedLedgers,
     now_secs: u64,
@@ -947,9 +953,70 @@ fn mint_and_checkpoint(
         "generer_key_packages_et_persister start count={} (batch native path)",
         count
     );
-    if let Some(changes) = ledgers.filter(|c| !c.is_empty()) {
-        manager.apply_app_ledgers(changes);
+    let (round, state_bytes) = checkpoint_live_manager_with_change(
+        manager_state,
+        key,
+        |manager| {
+            if let Some(changes) = ledgers.filter(|c| !c.is_empty()) {
+                manager.apply_app_ledgers(changes);
+            }
+            mint_round(manager, count, now_secs)
+        },
+        |manager, round: &MintedRound| {
+            // THE WRITE FAILED: nothing this round minted may stay visible. A last-resort left in the
+            // live manager would be answered by `last_resort_tenu` to the next round and published
+            // with no private half on disk.
+            let minted = round.minted_publics();
+            match manager.forget_key_packages(&minted) {
+                Ok(outcome) => log::warn!(
+                    "generer_key_packages_et_persister: the write failed - the {} bundle(s) this round minted are taken back ({} forgotten), so no later round publishes one",
+                    minted.len(),
+                    outcome.forgotten
+                ),
+                Err(e) => log::error!(
+                    "generer_key_packages_et_persister: the write failed AND the bundles it minted could not be taken back ({e}) - a later round may publish a package whose private half is not on disk"
+                ),
+            }
+        },
+        write,
+    )?;
+    log::debug!(
+        "generer_key_packages_et_persister done count={} state_bytes={}",
+        count,
+        state_bytes
+    );
+    Ok(KeyPackageBatchResult {
+        fallback: round.fallback.into(),
+        pool_packages: round.pool.into_iter().map(Into::into).collect(),
+    })
+}
+
+/// What one round put in the live manager: the fallback (republished or minted) and the pool.
+struct MintedRound {
+    fallback: mls_core::DatedKeyPackage,
+    minted_fallback: bool,
+    pool: Vec<mls_core::DatedKeyPackage>,
+}
+
+impl MintedRound {
+    /// The public halves this round MINTED - the ones a failed write must take back. A republished
+    /// last-resort is not among them: an earlier round wrote it.
+    fn minted_publics(&self) -> Vec<Vec<u8>> {
+        let mut publics: Vec<Vec<u8>> = self.pool.iter().map(|kp| kp.public.clone()).collect();
+        if self.minted_fallback {
+            publics.push(self.fallback.public.clone());
+        }
+        publics
     }
+}
+
+/// Mints a round into `manager`. A pool that fails to mint takes back the last-resort this call just
+/// minted before returning the error, so nothing undurable stays behind (see [`mint_and_checkpoint`]).
+fn mint_round(
+    manager: &mut MlsManager,
+    count: usize,
+    now_secs: u64,
+) -> Result<MintedRound, String> {
     // The STATIC fallback, and it is last-resort because the delivery service serves this one
     // package to every peer that finds the pool empty (`resolveKeyPackagePayloadForDevice`).
     // An ordinary KeyPackage's private bundle dies with the first Welcome built on it, so the
@@ -967,39 +1034,47 @@ fn mint_and_checkpoint(
     // `None` once no held package has HALF its lifetime left, and only then does this mint -
     // every 42 days rather than every time the socket comes back, and early enough that the row
     // the server serves never dies before its device's next round (2026-12-03).
-    let fallback = match manager
+    let (fallback, minted_fallback) = match manager
         .existing_last_resort_key_package(now_secs)
         .map_err(|e| e.to_string())?
     {
         Some(held) => {
             log::debug!("generer_key_packages_et_persister: republishing the held last-resort");
-            held
+            (held, false)
         }
         None => {
             log::info!(
                 "generer_key_packages_et_persister: no valid last-resort held - minting one"
             );
-            manager
+            let minted = manager
                 .generate_last_resort_key_package()
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            (minted, true)
         }
     };
-    let pool_packages = if count > 0 {
-        manager
-            .generate_key_packages(count)
-            .map_err(|e| e.to_string())?
+    let pool = if count > 0 {
+        match manager.generate_key_packages(count) {
+            Ok(pool) => pool,
+            Err(e) => {
+                if minted_fallback {
+                    if let Err(e2) =
+                        manager.forget_key_packages(std::slice::from_ref(&fallback.public))
+                    {
+                        log::error!(
+                            "generer_key_packages_et_persister: the pool failed to mint ({e}) AND the last-resort just minted could not be taken back ({e2})"
+                        );
+                    }
+                }
+                return Err(e.to_string());
+            }
+        }
     } else {
         Vec::new()
     };
-    let state_bytes = persist_locked_manager(manager, key, write)?;
-    log::debug!(
-        "generer_key_packages_et_persister done count={} state_bytes={}",
-        count,
-        state_bytes
-    );
-    Ok(KeyPackageBatchResult {
-        fallback: fallback.into(),
-        pool_packages: pool_packages.into_iter().map(Into::into).collect(),
+    Ok(MintedRound {
+        fallback,
+        minted_fallback,
+        pool,
     })
 }
 
@@ -3164,6 +3239,7 @@ mod state_load_refusal_tests {
 #[cfg(test)]
 mod key_package_checkpoint_tests {
     use super::*;
+    use crate::concurrency::test_support::serialise;
     use std::collections::HashMap;
 
     const KEY: [u8; 32] = [7u8; 32];
@@ -3171,13 +3247,30 @@ mod key_package_checkpoint_tests {
     const DEVICE: &str = "kp-ckpt-device";
     const SEEN: &str = "seen:g-kp";
 
-    /// A manager whose send ratchet in `g-kp` moved since its last export - the advance a mark describes.
-    fn advanced_manager() -> MlsManager {
+    type Slot = Mutex<Option<MlsManager>>;
+
+    /// A live slot whose send ratchet in `g-kp` moved since its last export - the advance a mark
+    /// describes.
+    fn advanced_manager() -> Slot {
         let mut manager = MlsManager::load_or_create(USER, DEVICE, None).expect("make");
         manager.create_group("g-kp".into()).expect("group");
         manager.send_message("g-kp", b"read here").expect("send");
         assert!(manager.has_unsaved_ratchet_advance());
-        manager
+        Mutex::new(Some(manager))
+    }
+
+    /// Reads the live manager in `slot`.
+    fn live<R>(slot: &Slot, read: impl FnOnce(&MlsManager) -> R) -> R {
+        read(slot.lock().unwrap().as_ref().unwrap())
+    }
+
+    /// What `last_resort_tenu` answers about the live manager.
+    fn held_last_resort(slot: &Slot) -> Option<Vec<u8>> {
+        live(slot, |m| {
+            m.existing_last_resort_key_package(unix_now_secs().unwrap())
+                .unwrap()
+                .map(|kp| kp.public)
+        })
     }
 
     fn mark() -> StagedLedgers {
@@ -3194,23 +3287,17 @@ mod key_package_checkpoint_tests {
 
     #[test]
     fn a_cold_start_after_a_mint_reads_the_marks_and_the_private_halves_it_wrote() {
-        let mut manager = advanced_manager();
+        let _s = serialise();
+        let manager = advanced_manager();
         let mut disk = Vec::new();
-        let batch = mint_and_checkpoint(
-            &mut manager,
-            3,
-            mark(),
-            unix_now_secs().unwrap(),
-            &KEY,
-            |s| {
-                disk = s.to_vec();
-                Ok(())
-            },
-        )
+        let batch = mint_and_checkpoint(&manager, 3, mark(), unix_now_secs().unwrap(), &KEY, |s| {
+            disk = s.to_vec();
+            Ok(())
+        })
         .expect("mint");
         assert_eq!(batch.pool_packages.len(), 3);
         assert!(
-            !manager.has_unsaved_ratchet_advance(),
+            !live(&manager, MlsManager::has_unsaved_ratchet_advance),
             "the advance is on disk"
         );
 
@@ -3229,11 +3316,12 @@ mod key_package_checkpoint_tests {
 
     #[test]
     fn a_cold_start_after_a_forget_reads_the_marks_it_was_handed() {
-        let mut manager = advanced_manager();
-        let pool = manager.generate_key_packages(2).expect("pool");
+        let _s = serialise();
+        let manager = advanced_manager();
+        let pool = live(&manager, |m| m.generate_key_packages(2).expect("pool"));
         let publics: Vec<Vec<u8>> = pool.iter().map(|kp| kp.public.clone()).collect();
         let mut disk = Vec::new();
-        let forgotten = forget_and_checkpoint(&mut manager, &publics, mark(), &KEY, |s| {
+        let forgotten = forget_and_checkpoint(&manager, &publics, mark(), &KEY, |s| {
             disk = s.to_vec();
             Ok(())
         })
@@ -3252,9 +3340,10 @@ mod key_package_checkpoint_tests {
     // found nothing to drop must still have written them.
     #[test]
     fn a_forget_that_drops_nothing_still_writes_the_marks() {
-        let mut manager = advanced_manager();
+        let _s = serialise();
+        let manager = advanced_manager();
         let mut disk = Vec::new();
-        let forgotten = forget_and_checkpoint(&mut manager, &[], mark(), &KEY, |s| {
+        let forgotten = forget_and_checkpoint(&manager, &[], mark(), &KEY, |s| {
             disk = s.to_vec();
             Ok(())
         })
@@ -3268,17 +3357,98 @@ mod key_package_checkpoint_tests {
     // re-raises the ratchet flag so a resume reload refuses the older file.
     #[test]
     fn a_failed_write_keeps_the_marks_live_and_the_advance_unsaved() {
-        let mut manager = advanced_manager();
-        let refused = mint_and_checkpoint(
-            &mut manager,
-            1,
-            mark(),
-            unix_now_secs().unwrap(),
-            &KEY,
-            |_| Err("disk full".into()),
-        );
+        let _s = serialise();
+        let manager = advanced_manager();
+        let refused =
+            mint_and_checkpoint(&manager, 1, mark(), unix_now_secs().unwrap(), &KEY, |_| {
+                Err("disk full".into())
+            });
         assert!(refused.is_err());
-        assert!(manager.app_ledgers().contains_key(SEEN));
-        assert!(manager.has_unsaved_ratchet_advance());
+        assert!(live(&manager, |m| m.app_ledgers().contains_key(SEEN)));
+        assert!(live(&manager, MlsManager::has_unsaved_ratchet_advance));
+    }
+
+    // MUST-FIX of the review of #4461: a mint whose write failed takes back what it minted, or the
+    // next round finds the unwritten last-resort (`last_resort_tenu`) and publishes a package whose
+    // private half a kill or a resume reload loses.
+    #[test]
+    fn a_failed_write_takes_back_every_bundle_it_minted() {
+        let _s = serialise();
+        let manager = advanced_manager();
+        assert_eq!(
+            held_last_resort(&manager),
+            None,
+            "precondition: nothing held"
+        );
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        let refused =
+            mint_and_checkpoint(&manager, 2, None, unix_now_secs().unwrap(), &KEY, |_| {
+                Err("disk full".into())
+            });
+        assert!(refused.is_err());
+        assert_eq!(
+            held_last_resort(&manager),
+            None,
+            "the next round must mint again, not republish an unwritten last-resort"
+        );
+        live(&manager, |m| {
+            seen.extend(m.key_package_keys().unwrap());
+        });
+        assert!(
+            seen.is_empty(),
+            "no minted bundle stays in the live manager"
+        );
+    }
+
+    // The older, DURABLE last-resort survives a failed round: only what the round minted is taken back.
+    #[test]
+    fn a_failed_write_keeps_the_durable_last_resort_it_republished() {
+        let _s = serialise();
+        let manager = advanced_manager();
+        let first =
+            mint_and_checkpoint(
+                &manager,
+                0,
+                None,
+                unix_now_secs().unwrap(),
+                &KEY,
+                |_| Ok(()),
+            )
+            .expect("first round");
+        let refused =
+            mint_and_checkpoint(&manager, 3, None, unix_now_secs().unwrap(), &KEY, |_| {
+                Err("disk full".into())
+            });
+        assert!(refused.is_err());
+        assert_eq!(
+            held_last_resort(&manager),
+            Some(first.fallback.public.clone())
+        );
+        assert_eq!(live(&manager, |m| m.key_package_keys().unwrap().len()), 1);
+    }
+
+    // What `last_resort_tenu` answers after a round that landed: the package that round wrote.
+    #[test]
+    fn the_held_last_resort_is_the_one_a_landed_round_wrote() {
+        let _s = serialise();
+        let manager = advanced_manager();
+        let mut disk = Vec::new();
+        let round = mint_and_checkpoint(&manager, 0, None, unix_now_secs().unwrap(), &KEY, |s| {
+            disk = s.to_vec();
+            Ok(())
+        })
+        .expect("round");
+        assert_eq!(
+            held_last_resort(&manager),
+            Some(round.fallback.public.clone())
+        );
+        let reopened = cold_start(&disk);
+        assert_eq!(
+            reopened
+                .existing_last_resort_key_package(unix_now_secs().unwrap())
+                .unwrap()
+                .map(|kp| kp.public),
+            Some(round.fallback.public)
+        );
     }
 }

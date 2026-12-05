@@ -34,6 +34,7 @@ vi.mock('$lib/mls-client/mlsStatePersisterRegistry', async (importOriginal) => (
 }));
 
 import { BaseMlsService } from './BaseMlsService';
+import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
 import { WebMlsService } from './WebMlsService';
 import { PrekeyCountUnreadableError } from '$lib/mls-client/mlsDeliveryApi';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
@@ -84,12 +85,29 @@ function makeCtx(opts: {
     ? vi.fn().mockRejectedValue(opts.poolPublish)
     : vi.fn().mockResolvedValue(undefined);
   const forgetKeyPackages = vi.fn((kps: Uint8Array[]) => Promise.resolve(kps.length));
+  const keystore: { lastResort: Uint8Array | undefined; mints: number } = {
+    lastResort: opts.held,
+    mints: 0,
+  };
   const client = {
     save_state: saveState,
+    // STATEFUL, like the keystore it stands for: a minted last-resort is held from then on, and a
+    // forget drops it - which is what makes "the next round" a question the fake can answer.
     existing_last_resort_key_package: vi.fn((_now: bigint) =>
-      opts.held ? dated(opts.held) : undefined
+      keystore.lastResort ? dated(keystore.lastResort) : undefined
     ),
-    generate_last_resort_key_package: vi.fn(() => dated(MINTED)),
+    generate_last_resort_key_package: vi.fn(() => {
+      keystore.mints += 1;
+      keystore.lastResort = keystore.mints === 1 ? MINTED : new Uint8Array([0xfa, keystore.mints]);
+      return dated(keystore.lastResort);
+    }),
+    forget_key_packages: vi.fn((publics: Uint8Array[]) => {
+      const dropped = publics.filter(
+        (p) => keystore.lastResort && p.join() === keystore.lastResort.join()
+      ).length;
+      if (dropped > 0) keystore.lastResort = undefined;
+      return publics.length;
+    }),
     generate_key_packages: vi.fn((n: number) =>
       Array.from({ length: n }, (_, i) => dated(new Uint8Array([i])))
     ),
@@ -118,11 +136,15 @@ function makeCtx(opts: {
       forgetKeyPackages,
       publishMintedRound: basePublish.publishMintedRound,
       forgetUnsentPool: basePublish.forgetUnsentPool,
-      noteKeyPackageRoundNotWritten: (
-        BaseMlsService.prototype as unknown as { noteKeyPackageRoundNotWritten: unknown }
-      ).noteKeyPackageRoundNotWritten,
+      keyPackageRoundNotWritten: (
+        BaseMlsService.prototype as unknown as { keyPackageRoundNotWritten: unknown }
+      ).keyPackageRoundNotWritten,
+      takeBackUnwrittenMint: (
+        WebMlsService.prototype as unknown as { takeBackUnwrittenMint: unknown }
+      ).takeBackUnwrittenMint,
     },
     client,
+    keystore,
     saveState,
     publishKeyPackage,
     publishKeyPackages,
@@ -368,9 +390,8 @@ describe('a key package round whose checkpoint fails', () => {
     vi.restoreAllMocks();
   });
 
-  it('publishes nothing, says so at error with the cause, and keeps the mark staged', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { ctx, publishKeyPackage, publishKeyPackages } = makeCtx({ poolOnServer: 0 });
+  /** The fields the REAL checkpoint body reads, over a write that fails. */
+  function withFailingCheckpoint(ctx: object) {
     Object.assign(ctx, {
       userId: U,
       currentDeviceKeyB64: 'k',
@@ -386,23 +407,51 @@ describe('a key package round whose checkpoint fails', () => {
       checkpointBody: base.checkpointBody,
       sendRatchetsNotDurable: base.sendRatchetsNotDurable,
       stageCheckpointLedgers: base.stageCheckpointLedgers,
-      emittedForCheckpoint: base.emittedForCheckpoint,
+      // No send counted here, and no IndexedDB in this runtime to read one from.
+      emittedForCheckpoint: vi.fn().mockResolvedValue({}),
       holdRowsForExport: base.holdRowsForExport,
     });
     persistMlsStructuralCheckpoint.mockImplementationOnce(
       (fallback: { mlsService: { persistCheckpoint(): Promise<void> } }) =>
         fallback.mlsService.persistCheckpoint()
     );
+  }
+
+  it('publishes nothing, throws it TYPED with its cause, logs nothing itself, and keeps the mark staged', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { ctx, publishKeyPackage, publishKeyPackages } = makeCtx({ poolOnServer: 0 });
+    withFailingCheckpoint(ctx);
     // A frame read this session: its mark is owed to the write that holds its advance.
     markHistoryFrameConsumed(U, 'g-web', 'fp-read');
 
-    await expect(round(ctx)).rejects.toThrow('quota exceeded');
+    const thrown = await round(ctx).catch((e: unknown) => e);
 
+    expect(thrown).toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect(String((thrown as Error).message)).toContain('quota exceeded');
     expect(publishKeyPackage).not.toHaveBeenCalled();
     expect(publishKeyPackages).not.toHaveBeenCalled();
-    expect(error.mock.calls.flat().join(' ')).toContain('quota exceeded');
+    // Said ONCE, by the caller that reads the type - not here as well.
+    expect(error).not.toHaveBeenCalled();
     expect(takeStagedStateLedgers(U)).toEqual(
       expect.objectContaining({ [STATE_LEDGER.seen('g-web')]: expect.any(String) })
     );
+  });
+  // MUST-FIX of the review of #4461: the round whose checkpoint failed minted a last-resort into the
+  // live client. Left there, the NEXT round (pool full) found it held and published it, with no
+  // private half on disk. Taken back, the next round mints again and publishes only what it wrote.
+  it('the NEXT round publishes nothing the failed one minted', async () => {
+    const { ctx, keystore, publishKeyPackage } = makeCtx({ poolOnServer: 50 });
+    withFailingCheckpoint(ctx);
+
+    await expect(round(ctx)).rejects.toBeInstanceOf(KeyPackageRoundNotWrittenError);
+    expect(keystore.lastResort).toBeUndefined();
+
+    persistMlsStructuralCheckpoint.mockResolvedValueOnce(undefined);
+    await round(ctx);
+
+    expect(publishKeyPackage).toHaveBeenCalledTimes(1);
+    const published = publishKeyPackage.mock.calls[0][0] as { bytes: Uint8Array };
+    // The second mint, which the second checkpoint wrote - never the first, which nothing wrote.
+    expect(Array.from(published.bytes)).toEqual([0xfa, 2]);
   });
 });

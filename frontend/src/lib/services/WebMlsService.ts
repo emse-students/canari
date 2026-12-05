@@ -1216,10 +1216,12 @@ export class WebMlsService extends BaseMlsService {
     // would skip writes that are genuinely owed. "Did I mint" is answered by the two lines above
     // and by nothing else.
     //
-    // The package republished here was minted by an EARLIER round, which persisted it: that is the
-    // same round the `await` below the mint protects. So publishing it cannot outrun its own
-    // private half.
-    const alreadyHeld = needed === 0 ? heldLastResortKeyPackage(this.client) : undefined;
+    // The package republished here was minted by an EARLIER round, which persisted it: a round whose
+    // checkpoint failed takes back what it minted (`takeBackUnwrittenMint`, review of #4461), so a
+    // last-resort the live client holds is one a checkpoint wrote. Publishing it cannot outrun its
+    // own private half.
+    const heldBefore = heldLastResortKeyPackage(this.client);
+    const alreadyHeld = needed === 0 ? heldBefore : undefined;
     if (alreadyHeld) {
       console.log(
         counted
@@ -1233,59 +1235,67 @@ export class WebMlsService extends BaseMlsService {
     let fallback: DatedKeyPackage;
     let poolPackages: DatedKeyPackage[] = [];
 
-    if (this.useKeyPackageWorker && typeof Worker !== 'undefined') {
-      // The worker generates KeyPackages off-thread, but its result contains private keys
-      // from a snapshot that may be stale if WebSocket messages were processed in parallel.
-      // The MLS lock is held for the worker's whole life, which serialises this against the drain
-      // and against a catch-up - and NOT against a send, which never takes that lock. So the swap
-      // is guarded by `installUnlessOvertaken` as well: this window is the longest in the codebase
-      // (a 30 s worker timeout), and the claim that the lock alone made it safe was the same claim
-      // the catch-up path made, for the same reason, wrongly.
-      //
-      // Guarded rather than ORDERED, unlike the catch-up: making every send wait for key-package
-      // generation would stall sending for up to 30 s on each connection, which is a worse defect
-      // than the one being fixed. Refusing the swap costs nothing here - the `!swapped` branch
-      // below already regenerates on the live client, because a refused snapshot's key packages
-      // hold private keys the live client does not have.
-      const workerGenResult = await this.messageScheduler.runUnderMlsLock(async () => {
-        try {
-          console.log('[MLS] generateKeyPackage via worker (under mlsLock)');
-          const mutationsAtSnapshot = this.liveMutations;
-          // NOT TAGGED, BECAUSE NOTHING DERIVED FROM IT IS EVER WRITTEN. These bytes exist to give
-          // the worker something to generate against; the state that comes back is installed into
-          // the live client and the checkpoint below captures THAT. A version number here would
-          // number a snapshot no writer will ever present, and advancing the monotonic counter
-          // without a write dates the next real checkpoint against a write that never happened.
-          const snapshot = (this.client.save_state(deviceKeyB64) as Uint8Array).slice();
-          const workerResult = await this.runWorkerKeyPackageGeneration(
-            deviceKeyB64,
-            needed,
-            snapshot
-          );
-          const swapped = await this.installUnlessOvertaken(
-            'key package worker',
-            mutationsAtSnapshot,
-            () => this.reloadClientFromState(workerResult.state, deviceKeyB64)
-          );
-          if (!swapped) {
-            // The worker snapshot became stale (a mutation advanced the live client while it
-            // ran): its key packages belong to a state we refused, so their private keys are
-            // not in the live client. Regenerate on the authoritative live client rather than
-            // publish orphaned prekeys (which would later cause NoMatchingKeyPackage).
-            console.warn('[MLS] key package worker snapshot stale - regenerating on live client');
+    // A MINT THAT THREW HALFWAY (the last-resort minted, the pool refused) TAKES BACK what it left:
+    // nothing it minted is written or published, and a last-resort left in the client would be
+    // republished by the next round as if a checkpoint held it.
+    try {
+      if (this.useKeyPackageWorker && typeof Worker !== 'undefined') {
+        // The worker generates KeyPackages off-thread, but its result contains private keys
+        // from a snapshot that may be stale if WebSocket messages were processed in parallel.
+        // The MLS lock is held for the worker's whole life, which serialises this against the drain
+        // and against a catch-up - and NOT against a send, which never takes that lock. So the swap
+        // is guarded by `installUnlessOvertaken` as well: this window is the longest in the codebase
+        // (a 30 s worker timeout), and the claim that the lock alone made it safe was the same claim
+        // the catch-up path made, for the same reason, wrongly.
+        //
+        // Guarded rather than ORDERED, unlike the catch-up: making every send wait for key-package
+        // generation would stall sending for up to 30 s on each connection, which is a worse defect
+        // than the one being fixed. Refusing the swap costs nothing here - the `!swapped` branch
+        // below already regenerates on the live client, because a refused snapshot's key packages
+        // hold private keys the live client does not have.
+        const workerGenResult = await this.messageScheduler.runUnderMlsLock(async () => {
+          try {
+            console.log('[MLS] generateKeyPackage via worker (under mlsLock)');
+            const mutationsAtSnapshot = this.liveMutations;
+            // NOT TAGGED, BECAUSE NOTHING DERIVED FROM IT IS EVER WRITTEN. These bytes exist to give
+            // the worker something to generate against; the state that comes back is installed into
+            // the live client and the checkpoint below captures THAT. A version number here would
+            // number a snapshot no writer will ever present, and advancing the monotonic counter
+            // without a write dates the next real checkpoint against a write that never happened.
+            const snapshot = (this.client.save_state(deviceKeyB64) as Uint8Array).slice();
+            const workerResult = await this.runWorkerKeyPackageGeneration(
+              deviceKeyB64,
+              needed,
+              snapshot
+            );
+            const swapped = await this.installUnlessOvertaken(
+              'key package worker',
+              mutationsAtSnapshot,
+              () => this.reloadClientFromState(workerResult.state, deviceKeyB64)
+            );
+            if (!swapped) {
+              // The worker snapshot became stale (a mutation advanced the live client while it
+              // ran): its key packages belong to a state we refused, so their private keys are
+              // not in the live client. Regenerate on the authoritative live client rather than
+              // publish orphaned prekeys (which would later cause NoMatchingKeyPackage).
+              console.warn('[MLS] key package worker snapshot stale - regenerating on live client');
+              return mintKeyPackages(this.client, needed);
+            }
+            return { fallback: workerResult.fallback, poolPackages: workerResult.poolPackages };
+          } catch (e) {
+            console.warn('[MLS] key package worker failed, fallback to main thread path:', e);
             return mintKeyPackages(this.client, needed);
           }
-          return { fallback: workerResult.fallback, poolPackages: workerResult.poolPackages };
-        } catch (e) {
-          console.warn('[MLS] key package worker failed, fallback to main thread path:', e);
-          return mintKeyPackages(this.client, needed);
-        }
-      });
-      fallback = workerGenResult.fallback;
-      poolPackages = workerGenResult.poolPackages;
-    } else {
-      // Always generate a fresh static fallback KP for this device.
-      ({ fallback, poolPackages } = mintKeyPackages(this.client, needed));
+        });
+        fallback = workerGenResult.fallback;
+        poolPackages = workerGenResult.poolPackages;
+      } else {
+        // Always generate a fresh static fallback KP for this device.
+        ({ fallback, poolPackages } = mintKeyPackages(this.client, needed));
+      }
+    } catch (e) {
+      this.takeBackUnwrittenMint(heldBefore, []);
+      throw e;
     }
 
     // THE OVERLAP IS DELETED, NOT ORDERED - this was the last writer of the MLS document that did
@@ -1312,19 +1322,45 @@ export class WebMlsService extends BaseMlsService {
     //
     // AWAITED BEFORE THE PUBLISH BELOW, AND A FAILURE PUBLISHES NOTHING: a key package whose private
     // half is not on disk is a `NoMatchingKeyPackage` waiting for the first peer that consumes it.
-    // Until 2026-12-05 the failure was logged and the round published anyway - the fallback the
-    // native mint never had (its write and its mint are one command).
+    // Until 2026-12-05 the failure was logged and the round published anyway. Now what the round
+    // minted is TAKEN BACK from the live client, as the native mint takes back its own (the mint and
+    // its write are atomic in memory too), and the failure is thrown typed for the caller to say once.
     try {
       await persistMlsStructuralCheckpoint({ mlsService: this });
     } catch (e) {
-      this.noteKeyPackageRoundNotWritten(e);
-      throw e;
+      throw this.keyPackageRoundNotWritten(e, this.takeBackUnwrittenMint(heldBefore, poolPackages));
     }
 
     // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.
     await this.publishMintedRound(fallback, poolPackages);
 
     return fallback;
+  }
+
+  /**
+   * Takes back from the live client what a round minted and never wrote: the pool it returned, and
+   * the last-resort it minted when none was held before it (`heldBefore` is the one an earlier
+   * checkpoint wrote, and stays). In memory only - the disk never held them - so the next
+   * checkpoint writes a state without them, and the next round mints again.
+   *
+   * @returns how many bundles the client dropped
+   */
+  private takeBackUnwrittenMint(
+    heldBefore: DatedKeyPackage | undefined,
+    pool: DatedKeyPackage[]
+  ): number {
+    const publics = pool.map((kp) => kp.bytes);
+    const heldNow = heldBefore ? undefined : heldLastResortKeyPackage(this.client);
+    if (heldNow) publics.push(heldNow.bytes);
+    if (publics.length === 0) return 0;
+    try {
+      return this.client.forget_key_packages(publics) as number;
+    } catch (e) {
+      console.error(
+        `[MLS] key package round: the ${publics.length} bundle(s) it minted and never wrote could NOT be taken back - a later round may publish one whose private half is not on disk: ${String(e).slice(0, 200)}`
+      );
+      return 0;
+    }
   }
 
   /**
