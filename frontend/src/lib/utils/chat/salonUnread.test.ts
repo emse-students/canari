@@ -10,6 +10,7 @@ import {
   communityUnreadUpTo,
   noteSalonOpened,
   noteUncountedSalonArrival,
+  applySalonLastActivity,
   parseSalonUnreadAnswer,
   reconcileSalonUnread,
   reconcileSalonUnreadFromServer,
@@ -254,7 +255,16 @@ describe('parseSalonUnreadAnswer', () => {
       asOf: 5,
       counts: { abc: 2 },
       muted: [],
+      lastAt: {},
     });
+  });
+  it('reads the newest-row time of each salon, dropping what is not a positive time', () => {
+    const answer = parseSalonUnreadAnswer({
+      asOf: 5,
+      counts: {},
+      lastAt: { ABC: 1700, def: 0, ghi: 'x' },
+    });
+    expect(answer?.lastAt).toEqual({ abc: 1700 });
   });
   it('refuses a shape it does not know rather than half-applying it', () => {
     expect(parseSalonUnreadAnswer(null)).toBeNull();
@@ -600,5 +610,31 @@ describe('an arrival this device could not count', () => {
       expect.stringContaining('one more is owed'),
       expect.stringContaining('one more is owed'),
     ]);
+  });
+});
+
+/** 2026-12-05: the home card orders salons by the server's newest-row time. */
+describe('applySalonLastActivity', () => {
+  const RAW = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+  it('raises serverLastMessageAt of a salon, and never lowers one', () => {
+    const map = new Map([
+      [SALON, convo()],
+      [OTHER, convo({ id: OTHER, serverLastMessageAt: 9000 })],
+    ]);
+    const moved = applySalonLastActivity(map, {
+      [RAW]: 5000,
+      'aaaaaaaa-0000-0000-0000-000000000002': 4000,
+    });
+    expect(moved).toEqual([SALON]);
+    expect(map.get(SALON)?.serverLastMessageAt).toBe(5000);
+    expect(map.get(OTHER)?.serverLastMessageAt).toBe(9000);
+  });
+
+  it('touches nothing for a server that sends no time, or a key that is not a salon', () => {
+    const map = new Map([['plain-group', convo({ id: 'plain-group' })]]);
+    expect(applySalonLastActivity(map, undefined)).toEqual([]);
+    expect(applySalonLastActivity(map, { 'plain-group': 5 })).toEqual([]);
+    expect(map.get('plain-group')?.serverLastMessageAt).toBeUndefined();
   });
 });

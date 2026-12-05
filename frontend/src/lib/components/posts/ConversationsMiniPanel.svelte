@@ -15,7 +15,11 @@
   } from '$lib/utils/chat/conversations';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
-  import { globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
+  import {
+    globalChannels,
+    globalConvs,
+    globalSession,
+  } from '$lib/stores/globalChatSingleton.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
   import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder.svelte';
@@ -24,6 +28,9 @@
   import { m } from '$lib/paraglide/messages';
   import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
   import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
+  import { chatDeepLinkRoute } from '$lib/utils/chat/notificationRouting';
+  import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
+  import { isSalonMuted } from '$lib/utils/chat/salonUnread';
 
   interface ConvItem {
     meta: ConversationMeta;
@@ -31,7 +38,7 @@
     displayName: string;
     /** See `ConversationListPresentation.displayNameResolved` - false means it is a placeholder. */
     displayNameResolved: boolean;
-    conversationType: 'direct' | 'group' | 'self';
+    conversationType: 'direct' | 'group' | 'self' | 'channel';
     isReady: boolean;
     unreadCount: number;
     imageMediaId: string | null;
@@ -40,6 +47,8 @@
     lastActivityAt?: number;
     /** What the ONE list order reads (`compareConversationRecency`): the live row, or the stored one's facts. */
     order: RecencyFields & { id: string };
+    /** Set on a SALON row: the community it belongs to, drawn as its avatar and named in its title. */
+    salon?: RecentSalonRow;
   }
 
   let idbItems = $state<ConvItem[]>([]);
@@ -118,6 +127,38 @@
   }
 
   /**
+   * A salon's row: the salon beside its community, the community's avatar, and the preview ONLY when
+   * a row of the salon is already decrypted in memory (a salon's messages are not kept on the device,
+   * so the list never reads or opens one for this card).
+   */
+  function buildItemFromSalon(row: RecentSalonRow): ConvItem {
+    const { conv } = row;
+    return {
+      meta: {
+        id: row.key,
+        name: row.salonName,
+        lifecycle: conv.lifecycle,
+        updatedAt: conversationRecency(conv),
+        awaitingAdmission: false,
+      },
+      contactId: row.key,
+      displayName: m.post_conversations_salon_title({
+        salon: row.salonName,
+        community: row.communityName,
+      }),
+      displayNameResolved: true,
+      conversationType: 'channel',
+      isReady: true,
+      unreadCount: conv.unreadCount ?? 0,
+      imageMediaId: null,
+      lastMessageContent: conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined,
+      lastActivityAt: conversationRecency(conv),
+      order: conv,
+      salon: row,
+    };
+  }
+
+  /**
    * Merge the IndexedDB baseline with the live globalConvs map.
    *
    * The baseline only seeds the list before the live map is authoritative (avoids a flash on
@@ -143,6 +184,15 @@
         if (isChannelConversationId(key) || isChannelConversationId(conv.id)) continue;
         const baseline = byId.get(key);
         byId.set(key, buildItemFromLive(key, conv, uid, baseline));
+      }
+      // THE SALONS JOIN THE SAME LIST, in the same order (see `recentSalonRows`): no second fetch,
+      // the rows are the ones the communities already keep in the map.
+      for (const row of recentSalonRows(
+        globalConvs.conversations.entries(),
+        globalChannels.channelWorkspaces,
+        isSalonMuted
+      )) {
+        byId.set(row.key, buildItemFromSalon(row));
       }
     }
 
@@ -209,7 +259,8 @@
       releaseLanding: true,
     });
     requestConversationOpening(metaId, sessionStorage);
-    void goto(resolve('/chat'));
+    // A salon lives under /communities, a conversation under /chat.
+    void goto(resolve(chatDeepLinkRoute(metaId)));
   }
 </script>
 
@@ -294,6 +345,14 @@
             unreadCount={item.unreadCount}
             imageMediaId={item.imageMediaId}
             lastActivityAt={item.lastActivityAt}
+            communityAvatar={item.salon
+              ? {
+                  id: item.salon.communityAvatarSeed,
+                  imageMediaId: item.salon.communityImageMediaId,
+                  name: item.salon.communityName,
+                }
+              : undefined}
+            previewFallback={item.salon ? m.post_conversations_salon_preview_unloaded() : undefined}
             onClick={() => navigateToConversation(item.meta.id)}
           />
         {/each}

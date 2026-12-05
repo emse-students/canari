@@ -41,6 +41,11 @@ export interface SalonUnreadAnswer {
   counts: Record<string, number>;
   /** Raw channel ids of the salons the member set to `none`: counted for nothing, live included. */
   muted?: string[];
+  /**
+   * The time (ms) of each countable salon's newest visible row, keyed by lowercase raw channel id.
+   * Orders the home "Discussions" card; applied to a salon's `serverLastMessageAt`.
+   */
+  lastAt?: Record<string, number>;
 }
 
 /** A monotonic counter: every reconcile start and every salon opening takes the next value. */
@@ -140,7 +145,40 @@ export function parseSalonUnreadAnswer(raw: unknown): SalonUnreadAnswer | null {
         (id) => id.toLowerCase()
       )
     : [];
-  return { asOf, counts: clean, muted };
+  // An older server sends no `lastAt`: no salon has a server-known activity then, and the home card
+  // lists the salons whose rows this device holds, nothing invented.
+  const lastAt: Record<string, number> = {};
+  const rawLast = (raw as { lastAt?: unknown }).lastAt;
+  if (rawLast && typeof rawLast === 'object') {
+    for (const [id, at] of Object.entries(rawLast as Record<string, unknown>)) {
+      if (typeof at === 'number' && Number.isFinite(at) && at > 0) lastAt[id.toLowerCase()] = at;
+    }
+  }
+  return { asOf, counts: clean, muted, lastAt };
+}
+
+/**
+ * Writes the server's newest-row time of every salon onto its conversation's `serverLastMessageAt`,
+ * the field every list orders by (`conversationRecency`). Raised only, never lowered: a row that
+ * arrived live after the server answered is newer than the answer. Applies to the open salon too -
+ * unlike the counts, the time is a fact no reader gesture can make stale.
+ *
+ * @returns the keys whose time moved, for logging.
+ */
+export function applySalonLastActivity(
+  conversations: Map<string, Conversation>,
+  lastAt: Record<string, number> | undefined
+): string[] {
+  const moved: string[] = [];
+  if (!lastAt) return moved;
+  for (const [key, convo] of conversations.entries()) {
+    if (!isSalonKey(key)) continue;
+    const at = lastAt[key.replace(/^channel_/, '').toLowerCase()];
+    if (at === undefined || at <= (convo.serverLastMessageAt ?? 0)) continue;
+    conversations.set(key, { ...convo, serverLastMessageAt: at });
+    moved.push(key);
+  }
+  return moved;
 }
 
 /**
@@ -306,6 +344,7 @@ export async function reconcileSalonUnreadFromServer(opts: {
       token
     );
     lastAppliedAsOf = Math.max(lastAppliedAsOf, answer.asOf);
+    const activityMoved = applySalonLastActivity(opts.conversations, answer.lastAt);
     // A follower tab of this browser asks no server for these counts on a reconnect or a clear made
     // on another device - it has no socket to learn of either - so the leader hands it what moved.
     // Each count travels with this tab's OWN mark of the salon as it applied it: a follower that read
@@ -323,7 +362,7 @@ export async function reconcileSalonUnreadFromServer(opts: {
       )
     );
     opts.log(
-      `[UNREAD] ${opts.reason}: ${Object.keys(answer.counts).length} salon(s) unread on the server, ${changed.length} count(s) moved here`
+      `[UNREAD] ${opts.reason}: ${Object.keys(answer.counts).length} salon(s) unread on the server, ${changed.length} count(s) and ${activityMoved.length} activity time(s) moved here`
     );
   } catch (e) {
     console.warn(

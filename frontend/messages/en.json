@@ -1082,6 +1082,8 @@
   "post_conversations_empty_title": "No private conversations",
   "post_conversations_empty_description": "Start a direct message or a private group with your contacts.",
   "post_conversations_open_messaging_label": "Open messaging",
+  "post_conversations_salon_title": "# {salon} · {community}",
+  "post_conversations_salon_preview_unloaded": "Open to read the messages",
   "post_create_content_required": "Post content or a media attachment is required.",
   "post_create_image_token_error": "Could not get a token for uploading media.",
   "post_create_poll_requires_options": "A poll needs a question and at least two options.",

@@ -14,6 +14,7 @@ vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => 'user-x' }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { userId: null, isLoggedIn: false },
   globalConvs: { conversations: new Map(), conversationsRestored: false },
+  globalChannels: { channelWorkspaces: [] },
 }));
 
 import ConversationsMiniPanel from './ConversationsMiniPanel.svelte';
