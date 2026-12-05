@@ -27,7 +27,7 @@
 import type { CallAnswerUnlockMode } from '$lib/utils/appVersion';
 
 /** Why a held answer did NOT open the session without the lock - each one a fact, logged. */
-export type CallAnswerUnlockRefusal =
+type CallAnswerUnlockRefusal =
   | 'switch-off'
   | 'not-a-phone'
   | 'no-native-answer'
