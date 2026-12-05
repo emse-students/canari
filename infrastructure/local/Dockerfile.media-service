@@ -42,6 +42,10 @@ WORKDIR /app
 COPY --from=builder /app/apps/media-service/dist ./dist
 COPY --from=prod-deps /app/apps/media-service/node_modules ./node_modules
 COPY --from=builder /app/apps/media-service/package.json ./
+# The index's migration files: the deploy applies them from the repository, and this copy is what
+# `TYPEORM_SYNCHRONIZE=1` (local and CI boots only) applies at boot - `mediaMigrationsDir()` reads
+# `/app/src/migrations` beside `/app/dist`.
+COPY --from=builder /app/apps/media-service/src/migrations ./src/migrations
 
 EXPOSE 3011
 

@@ -7,50 +7,42 @@
  * retention decision already closed, or creating an entry for an id nobody stored.
  */
 import { MediaService } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
 const UUID_A = '11111111-1111-4111-8111-111111111111';
 const UUID_B = '22222222-2222-4222-8222-222222222222';
 const UUID_PURGED = '33333333-3333-4333-8333-333333333333';
 
-type ServiceInternals = {
-  meta: { items: Record<string, { createdAt: number; lastAccessAt: number; purgedAt?: number }> };
-  persistMetadata: () => Promise<void>;
-};
+type Entry = { createdAt: number; lastAccessAt: number; purgedAt?: number };
 
 /**
- * A service with its metadata planted directly and persistence stubbed.
+ * A service over an index holding `items` (adopted: the spec reads the replica's state in it).
  *
- * `touch` reads and writes only `this.meta` plus one `persistMetadata` call, so the constructor's
- * storage and sweep are irrelevant here - and going through them would make this a test of Garage.
+ * `touch` reads and writes only `this.meta`, so the constructor's storage and sweep are irrelevant
+ * here - and going through them would make this a test of Garage. `persisted` counts the sections
+ * that committed a write.
  */
-function serviceWith(items: ServiceInternals['meta']['items']): {
+function serviceWith(items: Record<string, Entry>): {
   service: MediaService;
   persisted: () => number;
 } {
   const service = Object.create(MediaService.prototype) as MediaService;
-  let persistCalls = 0;
-  const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
-  internals.persistMetadata = () => {
-    persistCalls += 1;
-    return Promise.resolve();
-  };
-  return { service, persisted: () => persistCalls };
+  const backend = new MemoryIndexBackend<Entry>();
+  (service as unknown as { meta: unknown }).meta = memoryIndex(items, {}, backend);
+  return { service, persisted: () => backend.commits };
 }
 
 describe('MediaService.holdWindows', () => {
   const DAY = 24 * 60 * 60 * 1000;
   const NOW = 2_000_000_000_000;
-  type Entry = Record<string, unknown>;
-
-  function windowsOf(items: Record<string, Entry>, ids: string[]) {
+  function windowsOf(items: Record<string, Record<string, unknown>>, ids: string[]) {
     const service = Object.create(MediaService.prototype) as MediaService;
-    (service as unknown as { meta: unknown }).meta = { items };
+    (service as unknown as { meta: unknown }).meta = memoryIndex(items);
     return service.holdWindows(ids, NOW);
   }
 
-  it('answers the idle window the object was stamped with, else the default', () => {
-    const windows = windowsOf(
+  it('answers the idle window the object was stamped with, else the default', async () => {
+    const windows = await windowsOf(
       {
         [UUID_A]: {
           createdAt: 1,
@@ -66,8 +58,8 @@ describe('MediaService.holdWindows', () => {
     expect(windows[UUID_B]).toBe(90 * DAY);
   });
 
-  it('answers null for a class no sweep takes, and nothing for unknown or purged ids', () => {
-    const windows = windowsOf(
+  it('answers null for a class no sweep takes, and nothing for unknown or purged ids', async () => {
+    const windows = await windowsOf(
       {
         [UUID_A]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'archive' },
         [UUID_PURGED]: { createdAt: 1, lastAccessAt: 1, retentionClass: 'ephemeral', purgedAt: 5 },
@@ -77,8 +69,8 @@ describe('MediaService.holdWindows', () => {
     expect(windows).toEqual({ [UUID_A]: null });
   });
 
-  it('answers the time left to a chat hold, which reading does not move', () => {
-    const windows = windowsOf(
+  it('answers the time left to a chat hold, which reading does not move', async () => {
+    const windows = await windowsOf(
       {
         [UUID_A]: {
           createdAt: 1,

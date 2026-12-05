@@ -4,9 +4,13 @@
  * What these cases hold: a part is read FROM THE STORE as a part (never the whole object sliced
  * here), a range past the end is how a truncated blob is seen, the retention tombstone answers a
  * part exactly as it answers the whole, and the access clock moves once per OPENING rather than once
- * per megabyte.
+ * per megabyte. A read judges its entry in ONE section (expiry and read together), and its access
+ * clock is a second one that can fail without failing the read, and never revives an entry removed
+ * while the bytes were read.
  */
 import { MediaService } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const UUID_A = '11111111-1111-4111-8111-111111111111';
 const UUID_PURGED = '33333333-3333-4333-8333-333333333333';
@@ -20,14 +24,18 @@ type MetaEntry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, MetaEntry> };
+  meta: MediaIndex<MetaEntry>;
   storage: {
     get: (id: string) => Promise<unknown>;
     size: (id: string) => Promise<number | null>;
     getRange: (id: string, offset: number, length: number) => Promise<unknown>;
   };
-  persistMetadata: () => Promise<void>;
-  logger: { warn: (m: string) => void; log: (m: string) => void; debug: (m: string) => void };
+  logger: {
+    warn: (m: string) => void;
+    log: (m: string) => void;
+    debug: (m: string) => void;
+    error: (m: string) => void;
+  };
 };
 
 function streamOf(bytes: Buffer) {
@@ -44,12 +52,28 @@ function serviceWith(items: Record<string, MetaEntry>) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const internals = service as unknown as ServiceInternals;
   const reads: { kind: 'whole' | 'range'; offset?: number; length?: number }[] = [];
-  let persistCalls = 0;
-  internals.meta = { items };
+  const backend = new MemoryIndexBackend<MetaEntry>();
+  /** Every section the service ran, and a switch making every WRITING section fail. */
+  const sections = { count: 0, refusingWrites: false };
+  const transact = backend.transact.bind(backend);
+  backend.transact = (since, body) => {
+    sections.count += 1;
+    return transact(since, (changes) => {
+      const writes = body(changes);
+      if (sections.refusingWrites && writes.items.length > 0) {
+        throw new Error('database unreachable');
+      }
+      return writes;
+    });
+  };
+  internals.meta = memoryIndex(items, {}, backend);
+  /** Runs while a whole object is read: what another request does meanwhile. */
+  const duringRead = { run: async () => {} };
   internals.storage = {
-    get: (id) => {
+    get: async (id) => {
       reads.push({ kind: 'whole' });
-      return Promise.resolve(id === UUID_A ? streamOf(BLOB) : null);
+      await duringRead.run();
+      return id === UUID_A ? streamOf(BLOB) : null;
     },
     size: (id) => Promise.resolve(id === UUID_A ? BLOB.length : null),
     getRange: (id, offset, length) => {
@@ -59,12 +83,23 @@ function serviceWith(items: Record<string, MetaEntry>) {
       );
     },
   };
-  internals.persistMetadata = () => {
-    persistCalls += 1;
-    return Promise.resolve();
+  const errored: string[] = [];
+  internals.logger = {
+    warn: () => {},
+    log: () => {},
+    debug: () => {},
+    error: (m) => void errored.push(m),
   };
-  internals.logger = { warn: () => {}, log: () => {}, debug: () => {} };
-  return { service, reads, persisted: () => persistCalls, items };
+  return {
+    service,
+    internals,
+    reads,
+    persisted: () => backend.commits,
+    items,
+    sections,
+    errored,
+    duringRead,
+  };
 }
 
 describe('MediaService.downloadRange', () => {
@@ -156,5 +191,42 @@ describe('MediaService.downloadRange', () => {
       'Invalid mediaId'
     );
     expect(reads).toEqual([]);
+  });
+
+  it('judges its entry in ONE section, and moves the clock in one more', async () => {
+    const { service, sections } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
+    await service.downloadRange(UUID_A, undefined);
+    expect(sections.count).toBe(2);
+    sections.count = 0;
+    await service.downloadRange(UUID_A, 'bytes=40-49');
+    expect(sections.count).toBe(1);
+    sections.count = 0;
+    await service.download(UUID_A);
+    expect(sections.count).toBe(2);
+  });
+
+  it('serves the bytes when the access clock cannot be written, and says so at ERROR', async () => {
+    const { service, sections, errored, items } = serviceWith({
+      [UUID_A]: { createdAt: OLD, lastAccessAt: OLD },
+    });
+    sections.refusingWrites = true;
+    const result = await service.downloadRange(UUID_A, undefined);
+    expect(result).toMatchObject({ status: 'ok', size: 100 });
+    expect(items[UUID_A].lastAccessAt).toBe(OLD);
+    expect(
+      errored.some((e) => e.includes('served, but its access clock could not be written'))
+    ).toBe(true);
+  });
+
+  it('does not revive an entry removed while its bytes were read', async () => {
+    const { service, internals, duringRead, items } = serviceWith({
+      [UUID_A]: { createdAt: OLD, lastAccessAt: OLD },
+    });
+    duringRead.run = () =>
+      internals.meta.section(() => {
+        delete internals.meta.items[UUID_A];
+      });
+    expect(await service.download(UUID_A)).toMatchObject({ status: 'ok' });
+    expect(items[UUID_A]).toBeUndefined();
   });
 });

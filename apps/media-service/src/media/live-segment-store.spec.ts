@@ -17,6 +17,7 @@ import { LiveSegmentStore } from './live-segment-store';
 import { LiveSegmentsService } from './live-segments.service';
 import { MediaService } from './media.service';
 import type { StorageService, StoredObject } from './storage.service';
+import { memoryIndex } from './media-index-memory';
 
 const LIVE = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -205,7 +206,7 @@ describe('the storage panel live line', () => {
   it('is read from the live store, and a live/ key in the bucket is untracked, not a segment', async () => {
     const service = Object.create(MediaService.prototype) as MediaService;
     const internals = service as unknown as Record<string, unknown>;
-    internals.meta = { items: {} };
+    internals.meta = memoryIndex({});
     internals.storage = {
       listObjects: async () => [{ id: `live/${LIVE}/${SEG_A}`, size: 7, lastModifiedMs: null }],
     };

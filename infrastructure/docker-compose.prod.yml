@@ -431,6 +431,13 @@ services:
       # The live switch's relay (lives-mode.ts), through the mesh: the code's default names
       # social-service directly, around its rotation.
       SOCIAL_SERVICE_URL: http://mesh:3014
+      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
+      # "Moving the state to Postgres"): the estate's database, through the variables core reads.
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_DATABASE: auth_db
       # The live segments' own store, the `live_segments` volume below: a live's segments become its
       # replay, and replays are NEVER backed up (docs/wiki/live-replays.md, D2). backup-objects.sh
       # mounts an allowlist of volumes that does not name it, asserted by backup-sources.test.sh.
@@ -447,6 +454,8 @@ services:
       retries: 3
       start_period: 40s
     depends_on:
+      postgres:
+        condition: service_started
       # This waits on the store `GARAGE_ENDPOINT` actually names. It waited on MinIO until
       # 2026-08-14, which gated the boot on a service media-service no longer talks to while
       # leaving the one it does talk to ungated: `bucketExists` runs in `onModuleInit`, so

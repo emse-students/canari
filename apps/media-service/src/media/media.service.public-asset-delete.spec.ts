@@ -4,6 +4,7 @@
  * an object stored as a public asset is deleted, whatever else the caller names.
  */
 import { MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
 
 const PUBLIC = '11111111-1111-4111-8111-111111111111';
 const PRIVATE = '22222222-2222-4222-8222-222222222222';
@@ -17,14 +18,13 @@ function serviceWith(items: Record<string, Entry>) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const deletedBlobs: string[] = [];
   const internals = service as unknown as Record<string, unknown>;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       deletedBlobs.push(id);
       return Promise.resolve();
     },
   };
-  internals.persistMetadata = jest.fn(() => Promise.resolve());
   internals.logger = { warn: jest.fn(), log: jest.fn() };
   return { service, deletedBlobs, items };
 }

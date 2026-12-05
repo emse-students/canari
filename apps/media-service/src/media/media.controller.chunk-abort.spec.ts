@@ -11,6 +11,7 @@ import { ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
 import { MediaController } from './media.controller';
 import { MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
 
 const SECRET = 'test-secret';
 
@@ -27,7 +28,7 @@ const req = (sub: string) =>
 function build() {
   const svc = Object.create(MediaService.prototype) as MediaService;
   Object.assign(svc, {
-    meta: { items: Object.create(null) },
+    meta: memoryIndex(),
     uploadLocks: new Map(),
     logger: { log: jest.fn(), warn: jest.fn() },
   });

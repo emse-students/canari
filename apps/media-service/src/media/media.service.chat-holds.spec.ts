@@ -15,6 +15,8 @@
  */
 import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const ALICE = 'alice';
 const BOB = 'bob';
@@ -42,10 +44,9 @@ type Entry = {
 };
 
 type Internals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   purgeOrphanedChunks: () => Promise<void>;
   sweepIntervalMs: number;
@@ -62,7 +63,7 @@ function serviceWith(items: Record<string, Entry>, sizes: Record<string, number>
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
   const internals = service as unknown as Internals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       deleted.push(id);
@@ -88,7 +89,6 @@ function serviceWith(items: Record<string, Entry>, sizes: Record<string, number>
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
   internals.uploadLocks = new Map();
-  internals.persistMetadata = () => Promise.resolve();
   // The sweep runs under a mocked FUTURE `Date.now()`, at which every file in the process-wide
   // `chunks_temp` looks older than 24 h: the real orphan purge would delete the live staged
   // uploads of specs running in parallel workers (cwd is shared). Not under test here.
