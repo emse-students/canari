@@ -15,7 +15,6 @@ import {
   Patch,
   Post,
   Put,
-  GoneException,
   Query,
   Res,
   SetMetadata,
@@ -81,6 +80,7 @@ import { sanitizeLog } from '../common/log.utils';
 import {
   ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
   ASSOCIATION_FIELD_RIGHT_MISSING,
+  INSTITUTION_PLATFORM_ADMIN_FIELDS,
   rightsAskedBy,
 } from './association-update-rights';
 import { wholeCentsOf } from '../common/core-payment-error';
@@ -109,18 +109,6 @@ import {
 import type { AgendaSubscriptionRow } from './associations.service';
 
 const LOGO_UPLOAD_MB = 2;
-
-/**
- * The `code` of the 410 the retired key-paste route answers to the old store builds that still
- * show the field (docs/wiki/legacy-compatibility.md).
- */
-export const LYDIA_KEY_PASTE_RETIRED = 'LYDIA_KEY_PASTE_RETIRED';
-
-/**
- * Per user and association, the retired paste route's throttle - the one the live route had, so a
- * stuck old screen retrying cannot flood the WARN its hits are counted by.
- */
-export const LYDIA_KEY_PASTE_SHIM_PER_MINUTE = 5;
 
 /**
  * The cache policy of an answer to a subscription token: the feed is ONE holder's agenda, so no shared
@@ -817,66 +805,6 @@ export class AssociationsController {
     return this.service.getPayoutAccount(id, { isGlobalAdmin });
   }
 
-  /**
-   * Whether the association's Lydia Business private token is stored - `{ set }` and NOTHING else,
-   * ever: the key is write-only. MANAGE_PAYOUT_ACCOUNT only, like the payout account it belongs to.
-   * Read by the paste field of the old store builds alone since enrolment lot 1; it goes with the
-   * paste shim below (legacy-compatibility.md).
-   */
-  @UseGuards(NginxAuthGuard)
-  @Get(':id/lydia-business-key')
-  async lydiaBusinessKeyStatus(
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined,
-    @Param('id') id: string
-  ): Promise<{ set: boolean }> {
-    await this.assertPayoutAccountManager(userId, ga, id, 'Business key status read');
-    return { set: await this.service.isLydiaBusinessKeySet(id) };
-  }
-
-  /**
-   * RETIRED (enrolment lot 1): the key is captured at `business/create` and a pasted one is no
-   * longer stored. A SHIM kept for the store builds that still show the paste field
-   * (legacy-compatibility.md): it reads no body, writes nothing and answers the typed 410
-   * `LYDIA_KEY_PASTE_RETIRED`, which those screens show as their own "could not save" line. The
-   * hit is logged at WARN - an old client in use - with the association and never a value. It keeps
-   * the old route's throttle and MANAGE_PAYOUT_ACCOUNT check, so the WARN counts the managers still on
-   * an old build and not anonymous noise: anyone else gets the 403 they always got.
-   */
-  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
-  @Throttle({ default: { limit: LYDIA_KEY_PASTE_SHIM_PER_MINUTE, ttl: 60_000 } })
-  @Put(':id/lydia-business-key')
-  async retiredLydiaBusinessKeyPaste(
-    @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined,
-    @Param('id') id: string
-  ): Promise<never> {
-    await this.assertPayoutAccountManager(userId, ga, id, 'retired Business key paste');
-    this.logger.warn(
-      `[LYDIA] retired key paste refused on association ${sanitizeLog(id)} by ${sanitizeLog(userId)} - an old client in use`
-    );
-    throw new GoneException({
-      code: LYDIA_KEY_PASTE_RETIRED,
-      message: 'The Lydia Business key is captured at enrolment; pasting one is retired',
-    });
-  }
-
-  /** Refuses anyone but a MANAGE_PAYOUT_ACCOUNT holder of the association (403). */
-  private async assertPayoutAccountManager(
-    userId: string,
-    ga: string | undefined,
-    id: string,
-    what: string
-  ): Promise<void> {
-    const allowed = await this.service.canManagePayoutAccount(userId, id, {
-      isGlobalAdmin: ga === 'true',
-    });
-    if (!allowed) {
-      this.logger.debug(`[PERM] ${what} refused on ${sanitizeLog(id)}`);
-      throw new ForbiddenException('MANAGE_PAYOUT_ACCOUNT permission required');
-    }
-  }
-
   /** Recent posts and forms for this association (picker when linking calendar ↔ content). */
   @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.PROPOSE_EVENT)
   @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
@@ -1045,7 +973,12 @@ export class AssociationsController {
   ) {
     let patch = { ...dto };
     const isGlobalAdmin = ga === 'true';
-    const asked = rightsAskedBy(patch);
+    // The kind decides `archived` on an institution (the platform admin's alone, 2026-12-02): read
+    // only when the body carries such a field, so a profile edit pays no extra query.
+    const kind = INSTITUTION_PLATFORM_ADMIN_FIELDS.some((f) => patch[f] !== undefined)
+      ? await this.service.kindOf(id)
+      : null;
+    const asked = rightsAskedBy(patch, kind);
     this.logger.debug(
       `[ASSO] update ${sanitizeLog(id)} fields=${Object.keys(patch).join(',') || '(none)'}`
     );
@@ -1337,7 +1270,7 @@ export class AssociationsController {
    * `isBde` is scoped to THE EVENT (WP6c step 2): VALIDATE_EVENTS in the BDE of a space the event's
    * own association reaches, read from the row - never "a BDE somewhere".
    */
-  private assertMayWriteEvent(
+  private assertMayRegulateEvent(
     userId: string,
     ga: string | undefined,
     associationId: string,
@@ -1345,12 +1278,34 @@ export class AssociationsController {
   ): Promise<{ isGlobalAdmin: boolean; isBde: boolean }> {
     // The rule itself is the service's, because the co-organiser route (`coorganisation/`) asks it
     // too, and a rule written twice is the one the third route forgets.
-    return this.service.assertMayWriteEvent(userId, ga === 'true', associationId, eventId);
+    return this.service.assertMayRegulateEvent(userId, ga === 'true', associationId, eventId);
   }
 
   /**
-   * Updates a calendar event.
-   * BDE admins and global admins may update events from any association.
+   * THE RIGHT TO REWRITE (update, poster): the organiser's own `PROPOSE_EVENT` holders and its
+   * accepted co-organisers, never a validator, a parent super-admin or the platform admin (owner,
+   * 2026-11-15, decision 8) - they regulate with `assertMayRegulateEvent`.
+   */
+  private assertMayRewriteEvent(
+    userId: string,
+    ga: string | undefined,
+    associationId: string,
+    eventId: string,
+    update?: object
+  ): Promise<{ isGlobalAdmin: boolean; isBde: boolean }> {
+    return this.service.assertMayRewriteEvent(
+      userId,
+      ga === 'true',
+      associationId,
+      eventId,
+      update
+    );
+  }
+
+  /**
+   * Rewrites a calendar event: the organiser's own `PROPOSE_EVENT` members and its accepted
+   * co-organisers (typed 403 `CALENDAR_EVENT_REWRITE_ORGANISER_ONLY` for anyone else, the BDE and the
+   * platform admin included, who regulate instead; only a `kind` decision stays theirs).
    */
   @UseGuards(NginxAuthGuard)
   @Patch(':id/events/:eventId')
@@ -1361,7 +1316,7 @@ export class AssociationsController {
     @Param('eventId') eventId: string,
     @Body() dto: UpdateAssociationCalendarEventDto
   ) {
-    const { isGlobalAdmin, isBde } = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const { isGlobalAdmin, isBde } = await this.assertMayRewriteEvent(userId, ga, id, eventId, dto);
     return this.service.updateCalendarEvent(id, eventId, dto, {
       isGlobalAdmin,
       isBde,
@@ -1370,8 +1325,8 @@ export class AssociationsController {
   }
 
   /**
-   * Deletes a calendar event.
-   * BDE admins and global admins may delete events from any association.
+   * Deletes a calendar event - REGULATING, not rewriting: the organiser's members, a BDE governing
+   * the event, and the platform admin as recourse.
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/events/:eventId')
@@ -1381,7 +1336,7 @@ export class AssociationsController {
     @Param('id') id: string,
     @Param('eventId') eventId: string
   ) {
-    const { isGlobalAdmin, isBde } = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const { isGlobalAdmin, isBde } = await this.assertMayRegulateEvent(userId, ga, id, eventId);
     return this.service.deleteCalendarEvent(id, eventId, {
       isGlobalAdmin,
       isBde,
@@ -1446,7 +1401,7 @@ export class AssociationsController {
 
   /**
    * Uploads a poster/banner image for a calendar event. Same right as editing the event itself:
-   * PROPOSE_EVENT on the association, or BDE / global admin.
+   * the organiser's own PROPOSE_EVENT members (never a validator or the platform admin).
    */
   @UseGuards(NginxAuthGuard)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 8 * 1024 * 1024 } }))
@@ -1460,13 +1415,13 @@ export class AssociationsController {
     @Headers('authorization') authorization: string | undefined
   ) {
     if (!file) throw new BadRequestException('No file provided');
-    const tier = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
     return this.service.setEventImageFromUpload(id, eventId, file, authorization, tier);
   }
 
   /**
    * Removes the poster image from a calendar event. Same right as editing the event itself:
-   * PROPOSE_EVENT on the association, or BDE / global admin.
+   * the organiser's own PROPOSE_EVENT members (never a validator or the platform admin).
    */
   @UseGuards(NginxAuthGuard)
   @Delete(':id/events/:eventId/image')
@@ -1477,7 +1432,7 @@ export class AssociationsController {
     @Param('eventId') eventId: string,
     @Headers('authorization') authorization: string | undefined
   ) {
-    const tier = await this.assertMayWriteEvent(userId, ga, id, eventId);
+    const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
     return this.service.clearEventImage(id, eventId, authorization, tier);
   }
 
@@ -1988,6 +1943,18 @@ export class AssociationsController {
   @Get(':id/webhook-failures')
   listWebhookFailures(@Param('id') id: string) {
     return this.productsService.listWebhookFailures(id);
+  }
+
+  /**
+   * Lists the PARKED Cercle deliveries: accepted by Le Cercle for a member who has not signed in
+   * there yet, credited at their first sign-in; re-sent slowly by the sweep until Le Cercle answers it
+   * credited. Requires MANAGE_PRODUCTS flag.
+   */
+  @SetMetadata(PERM_FLAG_KEY, AssociationPermissionFlag.MANAGE_PRODUCTS)
+  @UseGuards(NginxAuthGuard, GlobalAdminOrAssociationRoleGuard)
+  @Get(':id/webhook-parked')
+  listParkedDeliveries(@Param('id') id: string) {
+    return this.productsService.listParkedDeliveries(id);
   }
 
   // ── Partnerships ──────────────────────────────────────────────────────────

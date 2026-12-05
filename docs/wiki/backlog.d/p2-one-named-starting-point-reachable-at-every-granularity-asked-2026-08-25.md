@@ -2,6 +2,10 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
 Not built: one exported, idempotent entry point with an asserted postcondition (on `/chat`, unlocked, no
 overlay, mounted, deployed bundle), PIN typed only if the gate is up, a logged reload repair on web, A1
 excluded. Of 23 sampled runners 15 assert nothing at their start. Contract in

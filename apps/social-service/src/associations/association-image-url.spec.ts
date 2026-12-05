@@ -138,7 +138,7 @@ describe('AssociationsService writes of logoUrl', () => {
   it('create refuses a hostile value before reading or writing anything', async () => {
     const { service, assoRepo } = makeService({});
     await expect(
-      service.create({ name: 'A', slug: 'aa', logoUrl: 'javascript:alert(1)' }, 'u1', true)
+      service.create({ name: 'A', logoUrl: 'javascript:alert(1)' }, 'u1', true)
     ).rejects.toMatchObject({ response: { code: ASSOCIATION_IMAGE_URL_CODE } });
     expect(assoRepo.findOne).not.toHaveBeenCalled();
     expect(assoRepo.create).not.toHaveBeenCalled();
@@ -169,11 +169,7 @@ describe('AssociationsService writes of logoUrl', () => {
   it("create refuses a logo naming a form question's image before writing anything", async () => {
     const { service, assoRepo } = makeService({});
     await expect(
-      service.create(
-        { name: 'A', slug: 'aa', logoUrl: `/api/media/public/${QUESTION_IMAGE}` },
-        'u1',
-        true
-      )
+      service.create({ name: 'A', logoUrl: `/api/media/public/${QUESTION_IMAGE}` }, 'u1', true)
     ).rejects.toMatchObject({ response: { code: ASSOCIATION_IMAGE_QUESTION_IMAGE_CODE } });
     expect(assoRepo.create).not.toHaveBeenCalled();
   });

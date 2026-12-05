@@ -7,9 +7,8 @@ vi.mock('$lib/utils/openExternal', () => ({
 }));
 vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => nativeRuntime.os }));
 
+import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
 import {
-  APP_STORE_URL,
-  PLAY_STORE_URL,
   buildAppVersionCheckResult,
   buildUpdateTarget,
   compareSemver,
@@ -85,6 +84,8 @@ describe('parseServerVersionInfo', () => {
       callRelay: 'none',
       livesMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
+      pushMode: 'full',
       checkpointSkipMode: 'off',
       oidcPkce: false,
       presencePost: false,
@@ -283,6 +284,8 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'on',
       liveReplaysMode: 'off',
+      mailMode: 'off',
+      pushMode: 'full',
       checkpointSkipMode: 'off',
       oidcPkce: true,
       presencePost: false,
@@ -313,6 +316,8 @@ describe('buildAppVersionCheckResult', () => {
       callRelay: 'none',
       livesMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
+      pushMode: 'full',
       checkpointSkipMode: 'off',
       oidcPkce: false,
       presencePost: false,
@@ -391,6 +396,8 @@ describe('fetchServerAppVersionReliable', () => {
       callRelay: 'none',
       livesMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
+      pushMode: 'full',
       checkpointSkipMode: 'off',
       oidcPkce: false,
       presencePost: false,
@@ -577,6 +584,42 @@ describe('the live replays switch of /api/version', () => {
     const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
     expect(parseServerVersionInfo(cached)).toEqual(info);
     expect(info?.liveReplaysMode).toBe('on');
+  });
+});
+
+describe('the mail switch of /api/version', () => {
+  it.each(['off', 'on'] as const)('reads %s', (mode) => {
+    expect(parseServerVersionInfo({ version: '1.2.3', mail: { mode } })?.mailMode).toBe(mode);
+  });
+  it.each([undefined, 'on', { mode: 'ON' }, { mode: true }])(
+    'reads %j as CLOSED - a switch that cannot be read fails closed',
+    (raw) => {
+      expect(parseServerVersionInfo({ version: '1.2.3', mail: raw })?.mailMode).toBe('off');
+    }
+  );
+  it('survives the cache round trip', () => {
+    const info = parseServerVersionInfo({ version: '1.2.3', mail: { mode: 'on' } });
+    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
+    expect(parseServerVersionInfo(cached)).toEqual(info);
+    expect(info?.mailMode).toBe('on');
+  });
+});
+
+describe('the push switch of /api/version (content-free push, reading 5)', () => {
+  it.each(['full', 'wake'] as const)('reads %s', (mode) => {
+    expect(parseServerVersionInfo({ version: '1.2.3', push: { mode } })?.pushMode).toBe(mode);
+  });
+  it.each([undefined, 'wake', { mode: 'WAKE' }, { mode: true }])(
+    'reads %j as full - the policy never claims less than the estate may send',
+    (raw) => {
+      expect(parseServerVersionInfo({ version: '1.2.3', push: raw })?.pushMode).toBe('full');
+    }
+  );
+  it('survives the cache round trip', () => {
+    const info = parseServerVersionInfo({ version: '1.2.3', push: { mode: 'wake' } });
+    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
+    expect(parseServerVersionInfo(cached)).toEqual(info);
+    expect(info?.pushMode).toBe('wake');
   });
 });
 

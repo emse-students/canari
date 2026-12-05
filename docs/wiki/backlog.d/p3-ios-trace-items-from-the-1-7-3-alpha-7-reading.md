@@ -2,5 +2,11 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+
 - Three "Raised" log lines for two sends: find which line is the duplicate and whether a banner was posted twice.
 - A first-seen group while the app is suspended gets the generic fallback banner: say whether a name could be known at that point, and if not, that the generic text is the decided one.

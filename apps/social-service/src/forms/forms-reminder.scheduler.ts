@@ -29,6 +29,7 @@ import { LydiaReconciliationService } from './lydia-reconciliation.service';
 import { FormWaitlistNoticeService } from './waitlist-notice.service';
 import type { NotificationType } from '../push/notification-client-floor';
 import type { DueCashReminder } from './cash-reminder';
+import { HANDLED_MODERATION_RECORD_DAYS } from '../moderation/moderation-journal';
 
 /** The bell type of the one notice before a cash hold expires (`cash-reminder.ts`). */
 export const FORM_CASH_EXPIRING_TYPE = 'form_cash_expiring';
@@ -38,7 +39,8 @@ const GC_NOTIFICATION_DAYS = 90;
 const GC_REMINDER_DAYS = 30;
 const GC_USER_TAG_GRACE_DAYS = 30;
 const GC_WEBHOOK_DELIVERY_DAYS = 30;
-const GC_CONTENT_REPORT_DAYS = 90;
+/** The handled reports' window - ONE number with the moderation journal's (`moderation-journal.ts`). */
+const GC_CONTENT_REPORT_DAYS = HANDLED_MODERATION_RECORD_DAYS;
 
 /** The in-app type of an opening, per kind - what the bell draws and where it leads. */
 const OPENING_NOTIFICATION_TYPE: Readonly<Record<OpeningKind, NotificationType>> = {
@@ -70,8 +72,9 @@ interface FormReminderFacts {
  * The form reminder's push subject: the association (actor and, when its logo id is usable, the
  * picture) and the form's title - the SAME facts `formReminderActor` writes on the bell row, so the
  * lock screen can never say less than the bell (reading of 2026-11-23: the push read "Formulaire
- * ouvert !" with no picture while the row was right). A personal form has no association and no
- * picture, never a member's face (`pushIconOf`).
+ * ouvert !" with no picture while the row was right). The actor is the platform, so the picture is the
+ * Canari mark (`{ kind: 'system' }`) unless an association owns the notice (its logo, or none),
+ * never a member's face (`pushIconOf`).
  */
 function formReminderSubject(r: FormReminderFacts): FormReminderSubject {
   return {
@@ -382,6 +385,14 @@ export class FormReminderScheduler {
           this.logger.warn('[PENDING] Error expiring stale online payments', e);
         }
       }
+      // The seat holds past their ten minutes ("Reserver ma place"): deleted, and the waiting list
+      // promoted into the places they freed. Not load-bearing for capacity (every count reads the
+      // hold's age). Its own `try`.
+      try {
+        await this.formsService.expireLapsedSeatHolds();
+      } catch (e) {
+        this.logger.error('[HOLD] lapsed seat holds could not be expired', e);
+      }
       // THE WAITING LIST'S NOTICES OWED (`waitlist.ts`): a NOTICE, never a promotion, is retried here
       // - every event that frees a place promotes in its own transaction, and tells right after its
       // commit; this tells a promotion whose notice could not be written then. Its own `try`.
@@ -485,8 +496,10 @@ export class FormReminderScheduler {
   }
 
   /**
-   * Weekly (Sunday 04:00) - deletes successfully delivered webhooks after 30 days.
-   * Failed deliveries are kept for manual retry.
+   * Weekly (Sunday 04:00) - deletes delivered webhooks after 30 days.
+   * Failed deliveries are kept for manual retry, and PARKED ones until a re-send turns them
+   * `delivered`: the money is not on the member's balance yet, and the row is what the sweep
+   * re-sends, and what `/admin/cercle` and the daily report (`CercleDeliveryScheduler`) read.
    */
   @Cron('0 4 * * 0')
   async purgeDeliveredWebhooks() {
@@ -537,6 +550,29 @@ export class FormReminderScheduler {
         );
     } catch (e) {
       this.logger.warn('[GC] purgeResolvedContentReports failed', e);
+    }
+  }
+
+  /**
+   * Weekly (Sunday 04:35) - deletes the moderation journal's rows HANDLED_MODERATION_RECORD_DAYS after
+   * the act (migration 195; the lead's reading of decision 13, reversible: the handled reports' window,
+   * moderation-and-blocking.md#retention-one-policy-one-place). The journal's only DELETE: the act's
+   * row is append-only until then (`moderation-journal.spec.ts`).
+   */
+  @Cron('35 4 * * 0')
+  async purgeModerationJournal() {
+    try {
+      const res: { rowCount?: number } = await this.reminderRepo.manager.query(
+        `DELETE FROM moderation_journal WHERE "createdAt" < NOW() - make_interval(days => $1)`,
+        [HANDLED_MODERATION_RECORD_DAYS]
+      );
+      const deleted = res.rowCount ?? 0;
+      if (deleted > 0)
+        this.logger.log(
+          `[GC] moderation_journal: ${deleted} deleted (acts older than ${HANDLED_MODERATION_RECORD_DAYS} days)`
+        );
+    } catch (e) {
+      this.logger.warn('[GC] purgeModerationJournal failed', e);
     }
   }
 }

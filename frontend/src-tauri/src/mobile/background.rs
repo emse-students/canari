@@ -32,8 +32,6 @@ fn load_manager_with_key_b64(
     Ok((manager, key))
 }
 
-/// `Option`-returning wrapper over [`load_manager_with_key_b64`] for the push-decrypt paths,
-/// which degrade to a generic notification rather than surfacing an error.
 /// A refusal that NAMES ITSELF, for the push-decrypt contract shared by the JNI and the iOS FFI.
 ///
 /// `{"ok": false}` was returned from eleven distinct places - six JNI marshalling faults, an
@@ -83,13 +81,27 @@ fn refused_by_mls(error: &mls_core::MlsError) -> serde_json::Value {
     out
 }
 
+/// The push-decrypt paths' loader, `Option`-returning because they degrade to a generic
+/// notification rather than surfacing an error.
+///
+/// THE READ-ONLY VIEW (`MlsManager::load_for_push`): the state is borrowed, never copied, and its key
+/// packages are dropped as they are read - the three callers decrypt, read an epoch or replay commits
+/// in memory and never write, so they never needed them. That is what keeps the iOS notification
+/// extension under its 65 MB jetsam limit on a state that is mostly key packages (measured: 31 MB,
+/// killed in the `decrypt` stage of every push, iPhone 12, 2026-12-01). The manager refuses to be
+/// written, so a caller added here that persists fails loudly instead of erasing the pool.
 fn load_manager_for_push(
     state_bytes: &[u8],
     key_b64: &str,
     user_id: &str,
     device_id: &str,
 ) -> Option<(MlsManager, [u8; 32])> {
-    match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+    let loaded = decode_base64_to_32_bytes(key_b64.trim()).and_then(|key| {
+        MlsManager::load_for_push(user_id, device_id, state_bytes, &key)
+            .map(|manager| (manager, key))
+            .map_err(|e| e.to_string())
+    });
+    match loaded {
         Ok(pair) => Some(pair),
         Err(e) => {
             log::error!("[PushBG] load mls.bin with device key failed: {e}");
@@ -638,18 +650,147 @@ pub fn welcome_request_known_refused(
     let digest = hex(&crate::concurrency::mls_bin_digest(state_bytes));
     let key = refused_target_key(group_id, target);
     let known = with_stale_ledger(files_dir, |map| {
-        let known = map
-            .get(&key)
-            .and_then(|e| e.get("digest"))
-            .and_then(|d| d.as_str())
-            == Some(digest.as_str());
-        (known, false)
+        let entry = map.get(&key);
+        let same_bytes =
+            entry.and_then(|e| e.get("digest")).and_then(|d| d.as_str()) == Some(digest.as_str());
+        let newcomer = entry
+            .and_then(|e| e.get("newcomer"))
+            .and_then(|n| n.as_bool())
+            == Some(true);
+        (same_bytes.then_some(newcomer), false)
     });
     match known {
-        Ok(true) => Some("target-refused-known"),
-        Ok(false) => None,
+        Ok(Some(true)) => Some("newcomer-known"),
+        Ok(Some(false)) => Some("target-refused-known"),
+        Ok(None) => None,
         Err(e) => {
             log::warn!("[BG_WELCOME] stale ledger unreadable ({e}) - answered as not known");
+            None
+        }
+    }
+}
+
+/// The manager [`welcome_request_refused_before_the_lock`] loaded, HANDED to the prepare that follows
+/// in the same push so `mls.bin` is decrypted once: the prepare takes it when - and only when - the
+/// bytes it was given under the state lock are the very bytes this manager was loaded from (the
+/// `mls_bin_digest` equality is the proof, never a clock), for the same account and device. One
+/// slot, replaced by the next read, emptied by the take; a push that stops between the two (no add
+/// lock, no KeyPackage) leaves it to the next read, in a process that is the push's own.
+struct PreLockLoad {
+    digest: [u8; 32],
+    user_id: String,
+    device_id: String,
+    manager: MlsManager,
+    key: [u8; 32],
+}
+
+fn pre_lock_slot() -> &'static std::sync::Mutex<Option<PreLockLoad>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<PreLockLoad>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Keeps `manager`, loaded from `state_bytes`, for the prepare of the same push.
+fn keep_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+    manager: MlsManager,
+    key: [u8; 32],
+) {
+    let load = PreLockLoad {
+        digest: crate::concurrency::mls_bin_digest(state_bytes),
+        user_id: user_id.to_string(),
+        device_id: device_id.to_string(),
+        manager,
+        key,
+    };
+    match pre_lock_slot().lock() {
+        Ok(mut slot) => *slot = Some(load),
+        Err(e) => {
+            log::warn!("[BG_WELCOME] pre-lock manager not kept ({e}) - the prepare loads its own")
+        }
+    }
+}
+
+/// Takes the kept manager when it was loaded from exactly `state_bytes` for this account and device.
+/// Otherwise empties the slot and answers `None`: the prepare loads the bytes it holds.
+fn take_pre_lock_load(
+    state_bytes: &[u8],
+    user_id: &str,
+    device_id: &str,
+) -> Option<(MlsManager, [u8; 32])> {
+    let load = pre_lock_slot().lock().ok()?.take()?;
+    if load.digest == crate::concurrency::mls_bin_digest(state_bytes)
+        && load.user_id == user_id
+        && load.device_id == device_id
+    {
+        return Some((load.manager, load.key));
+    }
+    log::debug!(
+        "[BG_WELCOME] mls.bin moved since the pre-lock read - the prepare loads the bytes it holds"
+    );
+    None
+}
+
+/// Whether a `welcome_request` for `target` in `group_id` is refused BEFORE the add lock and the
+/// KeyPackage fetch, cheapest first: the state is someone else's right now (`foreground-active`,
+/// `warm-process` - no file is decrypted to learn it), the ledger's answer
+/// ([`welcome_request_known_refused`]), or the tree's own: `newcomer` when `target`'s USER holds no
+/// leaf in the group as THESE `mls.bin` bytes hold it.
+///
+/// **A NEW PERSON IS NEVER ADDED FROM A PUSH** ([`prepare_welcome_background_with_key`]), and that
+/// verdict needs only the tree - so it is read before the lock, the 2 s retries and the HTTP fetch
+/// the prepare would cost to reach the same refusal, and RECORDED against these bytes, so the next
+/// ask from the same `mls.bin` is answered from the ledger with one file read (`newcomer-known`).
+/// The same proof as every ledger entry: any write to `mls.bin` lifts it, and a member's Add of the
+/// person is a commit, which this phone applies and writes. A user who holds a leaf is answered by
+/// the prepare, which is handed the manager loaded here ([`PreLockLoad`]). A state or tree that
+/// cannot be read decides nothing here (`None`) and is said once, by the prepare's own token.
+pub fn welcome_request_refused_before_the_lock(
+    files_dir: &Path,
+    state_bytes: &[u8],
+    key_b64: &str,
+    user_id: &str,
+    device_id: &str,
+    group_id: &str,
+    target: &str,
+) -> Option<&'static str> {
+    // The prepare's own first two refusals, read from two flags: nothing is decrypted to learn them.
+    if crate::concurrency::foreground_is_active() {
+        return Some("foreground-active");
+    }
+    if crate::concurrency::live_manager_in_process() {
+        return Some("warm-process");
+    }
+    if let Some(known) = welcome_request_known_refused(files_dir, state_bytes, group_id, target) {
+        return Some(known);
+    }
+    let short: String = group_id.chars().take(8).collect();
+    let (manager, key) = match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+        Ok(pair) => pair,
+        Err(e) => {
+            // SAID ONCE, BY THE PREPARE (`state-unreadable`, at error): here only noted.
+            log::debug!("[BG_WELCOME] group={short}: mls.bin unreadable before the lock ({e}) - the prepare says it");
+            return None;
+        }
+    };
+    match manager.user_holds_leaf(group_id, target) {
+        Ok(false) => {
+            record_refusal(
+                files_dir,
+                group_id,
+                state_bytes,
+                RefusalMemo::Newcomer { target },
+            );
+            Some("newcomer")
+        }
+        Ok(true) => {
+            keep_pre_lock_load(state_bytes, user_id, device_id, manager, key);
+            None
+        }
+        Err(e) => {
+            log::debug!("[BG_WELCOME] group={short}: tree unreadable before the lock ({e}) - the prepare decides");
             None
         }
     }
@@ -750,14 +891,18 @@ pub fn prepare_welcome_background_with_key(
     let Ok(kp_bytes) = STANDARD.decode(key_package_b64.trim()) else {
         return welcome_refused("key-package-unreadable");
     };
-    let (mut manager, key) =
-        match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
+    // THE PRE-LOCK READ'S MANAGER when these are its bytes ([`take_pre_lock_load`]): decrypted once.
+    let kept = take_pre_lock_load(state_bytes, user_id, device_id);
+    let (mut manager, key) = match kept {
+        Some(pair) => pair,
+        None => match load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id) {
             Ok(pair) => pair,
             Err(e) => {
                 log::error!("[BG_WELCOME] mls.bin unreadable with the device key: {e}");
                 return welcome_refused("state-unreadable");
             }
-        };
+        },
+    };
     // The events already waiting in the state are not this Add's; only those after them are.
     let events_before = manager.pending_device_events().len();
     let base_epoch = match manager.get_epoch(group_id) {
@@ -934,6 +1079,9 @@ pub enum RefusalMemo<'a> {
     /// `welcome_target_unknown` / `welcome_target_not_member`: recorded for this target alone
     /// (`userId:deviceId`).
     TargetRefused { target: &'a str },
+    /// The target's user holds no leaf in the tree these bytes hold: a new person, admitted only by a
+    /// member's gesture ([`welcome_request_refused_before_the_lock`]). Recorded for this target alone.
+    Newcomer { target: &'a str },
 }
 
 /// The server's definitive answer to a background Welcome's commit. An answer nobody read is not
@@ -1144,6 +1292,11 @@ fn record_refusal(files_dir: &Path, group_id: &str, written: &[u8], memo: Refusa
             serde_json::json!({ "digest": digest, "targetRefused": true }),
             "its target refused".to_string(),
         ),
+        RefusalMemo::Newcomer { target } => (
+            refused_target_key(group_id, target),
+            serde_json::json!({ "digest": digest, "newcomer": true }),
+            "a new person, whom only a member's gesture admits".to_string(),
+        ),
     };
     let recorded = with_stale_ledger(files_dir, |map| {
         if !map.contains_key(&key) && map.len() >= STALE_WELCOME_LEDGER_CAPACITY {
@@ -1174,17 +1327,121 @@ fn record_refusal(files_dir: &Path, group_id: &str, written: &[u8], memo: Refusa
 /// the bytes, so the compare refuses it - under the same lock every `mls.bin` writer takes. The
 /// refusal is an error: a send batch is discarded and re-encrypted at the next drain, a Welcome stays
 /// for the foreground.
-fn write_over_loaded_state(files_dir: &Path, loaded: &[u8], data: &[u8]) -> Result<(), String> {
+fn write_over_loaded_state(
+    files_dir: &Path,
+    loaded: &[u8],
+    data: &[u8],
+) -> Result<(), crate::concurrency::BackgroundWriteRefused> {
     crate::concurrency::background_write_mls_bin_if_unchanged(
         &files_dir.join("mls.bin"),
         &crate::concurrency::mls_bin_digest(loaded),
         data,
     )
-    .map_err(|e| {
-        log::error!("[BG_STATE] mls.bin NOT written: {e}");
-        format!("write mls.bin: {e}")
+    .inspect_err(|e| {
+        // A refused write is NOT_YET (the foreground has the state; its own load joins/sends): warn.
+        log::warn!("[BG_STATE] mls.bin NOT written: {e}");
     })
 }
+
+/// Why a background Welcome did not install, CLASSIFIED WHERE IT IS THROWN, from the TYPED
+/// `MlsError` and never from the call site that happened to fail (review of #4217: every load error
+/// mapped to "never" at one site and every `process_welcome` error at another, while the send path
+/// reads the same variants as NOT_YET - a stale `mls.bin` with no matching key package was a false
+/// "never"). The join used to answer a bare `false`, so the phone's log read `join failed` with no
+/// cause, and the Rust line that told them apart is lost in a killed app (no logger yet).
+/// A group the state ALREADY holds is not an error at all: `process_welcome` answers it with `Ok`.
+#[derive(Debug)]
+pub enum BackgroundJoinError {
+    /// The device key does not decode: nothing this call holds can open the state.
+    KeyUnreadable(String),
+    /// The saved state did not load; read by [`SendProspect::of_state_load`], as the send path does.
+    StateLoad(mls_core::MlsError),
+    /// The state could not be re-sealed; read by [`SendProspect::of_state_load`].
+    Seal(mls_core::MlsError),
+    /// The Welcome or the ratchet tree is not valid base64: malformed, so it never installs.
+    WelcomeEncoding(String),
+    /// MLS refused the Welcome; read by [`SendProspect::of_welcome`].
+    Welcome(mls_core::MlsError),
+    /// The install was refused (the foreground is active, `mls.bin` moved, a warm process, an I/O or
+    /// lock failure). The Welcome stays for the app's own load.
+    WriteRefused(crate::concurrency::BackgroundWriteRefused),
+    /// A JNI marshalling fault: nothing about the Welcome was judged.
+    Jni(String),
+}
+
+impl BackgroundJoinError {
+    /// EVERY cause token this answer can carry - the closed set the Kotlin reader matches against
+    /// (`libs/contracts/background-join-answer.cases.json`, read by both sides' tests). Tests only:
+    /// the Android build has no reader of it, and warned it dead.
+    #[cfg(test)]
+    pub const CAUSES: [&'static str; 5] = [
+        "state-unreadable",
+        "welcome-malformed",
+        "welcome-refused",
+        "write-refused",
+        "jni",
+    ];
+
+    /// The stable cause token the platform logs read, never prose.
+    pub fn cause(&self) -> &'static str {
+        match self {
+            Self::KeyUnreadable(_) | Self::StateLoad(_) | Self::Seal(_) => "state-unreadable",
+            Self::WelcomeEncoding(_) => "welcome-malformed",
+            Self::Welcome(_) => "welcome-refused",
+            Self::WriteRefused(_) => "write-refused",
+            Self::Jni(_) => "jni",
+        }
+    }
+
+    /// Whether a later attempt can succeed, from the typed error.
+    pub fn prospect(&self) -> SendProspect {
+        match self {
+            Self::KeyUnreadable(_) | Self::WelcomeEncoding(_) => SendProspect::Never,
+            Self::StateLoad(e) | Self::Seal(e) => SendProspect::of_state_load(e),
+            Self::Welcome(e) => SendProspect::of_welcome(e),
+            Self::WriteRefused(_) | Self::Jni(_) => SendProspect::NotYet,
+        }
+    }
+
+    /// The level a platform logs this failure at, CHOSEN FROM THE PROSPECT: a failure a later attempt
+    /// can cure (NOT_YET) is expected and said at warn, one no retry from this device can cure
+    /// (NEVER) is the visible end of something upstream and accuses at error.
+    pub fn log_level(&self) -> log::Level {
+        match self.prospect() {
+            SendProspect::NotYet => log::Level::Warn,
+            SendProspect::Never => log::Level::Error,
+        }
+    }
+
+    /// Logs the failure at {@link Self::log_level}, for every platform entry point that has no typed
+    /// answer channel of its own to carry the cause.
+    pub fn log(&self, site: &str) {
+        log::log!(self.log_level(), "[BG_JOIN] {site} failed: {self}");
+    }
+
+    /// What crosses the JNI as the join's answer: `failed:<cause>:<prospect>` (the success is the
+    /// literal `joined`, [`JOINED_TOKEN`]).
+    pub fn token(&self) -> String {
+        format!("failed:{}:{}", self.cause(), self.prospect().token())
+    }
+}
+
+impl std::fmt::Display for BackgroundJoinError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::KeyUnreadable(why) | Self::WelcomeEncoding(why) | Self::Jni(why) => {
+                write!(f, "{}: {why}", self.cause())
+            }
+            Self::StateLoad(e) | Self::Seal(e) | Self::Welcome(e) => {
+                write!(f, "{}: {e}", self.cause())
+            }
+            Self::WriteRefused(e) => write!(f, "{}: {e}", self.cause()),
+        }
+    }
+}
+
+/// The JNI answer of a background Welcome that installed.
+pub const JOINED_TOKEN: &str = "joined";
 
 /// Applies an MLS Welcome received in the background (receiver side).
 /// Key-based variant: uses the pre-derived device key (base64) instead of the PIN.
@@ -1196,10 +1453,13 @@ pub fn process_welcome_background_with_key(
     device_id: &str,
     welcome_b64: &str,
     ratchet_tree_b64: &str,
-) -> Result<(), String> {
+) -> Result<(), BackgroundJoinError> {
+    use BackgroundJoinError::{
+        KeyUnreadable, Seal, StateLoad, Welcome, WelcomeEncoding, WriteRefused,
+    };
     let welcome_bytes = STANDARD
         .decode(welcome_b64.trim())
-        .map_err(|e| format!("base64 decode welcome: {e}"))?;
+        .map_err(|e| WelcomeEncoding(format!("base64 decode welcome: {e}")))?;
 
     let rt_trimmed = ratchet_tree_b64.trim();
     let ratchet_tree_bytes = if rt_trimmed.is_empty() || rt_trimmed == "null" {
@@ -1208,19 +1468,20 @@ pub fn process_welcome_background_with_key(
         Some(
             STANDARD
                 .decode(rt_trimmed)
-                .map_err(|e| format!("base64 decode ratchet tree: {e}"))?,
+                .map_err(|e| WelcomeEncoding(format!("base64 decode ratchet tree: {e}")))?,
         )
     };
 
-    let (mut manager, key) = load_manager_with_key_b64(state_bytes, key_b64, user_id, device_id)?;
+    let key = decode_base64_to_32_bytes(key_b64.trim()).map_err(KeyUnreadable)?;
+    let mut manager =
+        MlsManager::load_with_key(user_id, device_id, Some(state_bytes.to_vec()), &key)
+            .map_err(StateLoad)?;
 
     let group_id = manager
         .process_welcome(&welcome_bytes, ratchet_tree_bytes.as_deref())
-        .map_err(|e| format!("process_welcome: {e:?}"))?;
+        .map_err(Welcome)?;
 
-    let enc = manager
-        .save_encrypted_with_key(&key)
-        .map_err(|e| e.to_string())?;
+    let enc = manager.save_encrypted_with_key(&key).map_err(Seal)?;
     // Noted before the install, so no join goes unnoted (see `note_background_join`).
     let inserted = note_background_join(files_dir, &group_id);
     if let Err(e) = write_over_loaded_state(files_dir, state_bytes, &enc) {
@@ -1228,7 +1489,7 @@ pub fn process_welcome_background_with_key(
         if inserted {
             unnote_refused_background_join(files_dir, &group_id);
         }
-        return Err(e);
+        return Err(WriteRefused(e));
     }
     log::info!(
         "[BG_JOIN] joined group via Welcome: {group_id} (mls.bin {} bytes)",
@@ -1264,7 +1525,8 @@ impl SendProspect {
     /// NEVER: the key does not open the state (sealed under another key, altered, undecryptable,
     /// another identity's), no key at all, a state that does not parse, or one declared
     /// unrecoverable - only the app, opened, can act on it. NOT_YET: `OpenMls` and `InvalidData`
-    /// carry no type that says permanent (they are prose today), and the rest are not load errors.
+    /// carry no type that says permanent (they are prose today), and the rest are not load errors
+    /// (`PartialStateNotWritable` is a caller defect a later build fixes, never a device condition).
     pub fn of_state_load(error: &mls_core::MlsError) -> Self {
         use mls_core::MlsError as E;
         match error {
@@ -1273,6 +1535,7 @@ impl SendProspect {
             | E::StateSealedUnderAnotherKey(_)
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
+            | E::KeystorePromptDismissed(_)
             | E::Serialization(_)
             | E::Unrecoverable(_) => Self::Never,
             E::OpenMls(_)
@@ -1282,6 +1545,34 @@ impl SendProspect {
             | E::Evicted(_)
             | E::NoSuchMember(_)
             | E::GroupAlreadyHeld(_)
+            | E::PartialStateNotWritable(_)
+            | E::ForeignExternalRemove(_) => Self::NotYet,
+        }
+    }
+
+    /// What a refused Welcome means, from the TYPED error (exhaustive on purpose). NEVER: the bytes
+    /// are not a Welcome (`InvalidData`, `Serialization`) or the state is declared unrecoverable.
+    /// A state-load variant reads as [`Self::of_state_load`]. NOT_YET: `OpenMls` is the untyped
+    /// catch-all of openmls (a stale `mls.bin` holding no matching key package lands there, and a
+    /// refreshed state may hold it), and the group-membership variants say nothing permanent about
+    /// THIS Welcome.
+    pub fn of_welcome(error: &mls_core::MlsError) -> Self {
+        use mls_core::MlsError as E;
+        match error {
+            E::InvalidData | E::Serialization(_) | E::Unrecoverable(_) => Self::Never,
+            E::StateUndecryptable(_)
+            | E::StateIdentityMismatch(_)
+            | E::StateSealedUnderAnotherKey(_)
+            | E::StateAltered(_)
+            | E::KeystoreKeyUnavailable(_)
+            | E::KeystorePromptDismissed(_) => Self::of_state_load(error),
+            E::OpenMls(_)
+            | E::GroupNotFound(_)
+            | E::AlreadyMember(_)
+            | E::Evicted(_)
+            | E::NoSuchMember(_)
+            | E::GroupAlreadyHeld(_)
+            | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }
     }
@@ -1306,6 +1597,8 @@ impl SendProspect {
             | E::StateSealedUnderAnotherKey(_)
             | E::StateAltered(_)
             | E::KeystoreKeyUnavailable(_)
+            | E::KeystorePromptDismissed(_)
+            | E::PartialStateNotWritable(_)
             | E::ForeignExternalRemove(_) => Self::NotYet,
         }
     }
@@ -1476,7 +1769,8 @@ pub fn send_messages_background_with_key(
     let enc = manager
         .save_encrypted_with_key(&key)
         .map_err(|e| SendBatchError::not_yet(format!("save: {e}")))?;
-    write_over_loaded_state(files_dir, state_bytes, &enc).map_err(SendBatchError::not_yet)?;
+    write_over_loaded_state(files_dir, state_bytes, &enc)
+        .map_err(|e| SendBatchError::not_yet(format!("write mls.bin: {e}")))?;
     log::info!(
         "[BG_SEND] batch encrypted {encrypted}/{attempted} attempted, {held} held behind a staged commit, {} left for the next drain (mls.bin {} bytes, 1 load, 1 save)",
         entries.len() - attempted - held,
@@ -1534,27 +1828,42 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())?;
 
+        // The app's startup creates the table (`lib.rs`); a sweep that runs before any start on this
+        // install has nothing to prune, which is a fact to read, not a DELETE to watch fail.
+        let has_table: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_mls_messages'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("schema read: {e}"))?;
+        if has_table.is_none() {
+            log::debug!("cleanup_pending_db: no pending table yet - nothing to prune");
+            return Ok(());
+        }
+
         let cutoff_attempt_ns: i64 = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos() as i64
             - 3_600_000_000_000i64;
-        let _ = sqlx::query(
-            "DELETE FROM pending_mls_messages WHERE attempt_count >= 3 AND created_at < ?",
-        )
-        .bind(cutoff_attempt_ns)
-        .execute(&pool)
-        .await;
+        // A failed DELETE is the sweep failing, and says so: it was swallowed until 2026-11-26, so
+        // the worker's "is the sweep broken" count could never see the one failure it exists for.
+        sqlx::query("DELETE FROM pending_mls_messages WHERE attempt_count >= 3 AND created_at < ?")
+            .bind(cutoff_attempt_ns)
+            .execute(&pool)
+            .await
+            .map_err(|e| format!("exhausted-row prune: {e}"))?;
 
         let cutoff_ns: i64 = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos() as i64
             - 7i64 * 24 * 60 * 60 * 1_000_000_000;
-        let _ = sqlx::query("DELETE FROM pending_mls_messages WHERE created_at < ?")
+        sqlx::query("DELETE FROM pending_mls_messages WHERE created_at < ?")
             .bind(cutoff_ns)
             .execute(&pool)
-            .await;
+            .await
+            .map_err(|e| format!("expired-row prune: {e}"))?;
 
         Ok::<(), String>(())
     })
@@ -1718,6 +2027,9 @@ fn classify_verified(
         return refused("sender-mismatch");
     }
     let mut out = classify_plaintext(&app.plaintext, language);
+    if out["ok"] == true {
+        with_tree_members(&mut out, manager, group_id);
+    }
     if out["reason"] == "graine-key-material" {
         let seeds = out["seeds"].as_array().cloned().unwrap_or_default();
         let offered = seeds.len();
@@ -1745,6 +2057,34 @@ fn classify_verified(
         }
     }
     out
+}
+
+/// Adds `treeMembers` to a message's answer: the people in `group_id`'s CURRENT tree AFTER THE PUSH
+/// CATCH-UP - every commit the catch-up applied, including any made after the message's own epoch -
+/// one canonical user id per person, sorted. Not the tree the message was sent at: the title names
+/// who is in the group now, which is what the app's list shows. What an UNNAMED group's push is titled by (`unnamed_group_label.rs`): ids only -
+/// the names come from the phone's own copies, never from here. A tree that cannot be read right
+/// after it decrypted is a fault, named in the answer (`treeMembersError`) since this crate's log
+/// reaches no logger in a killed app; the native caller then keeps the generic title and says so.
+fn with_tree_members(out: &mut serde_json::Value, manager: &MlsManager, group_id: &str) {
+    match manager.member_identities(group_id) {
+        Ok(identities) => {
+            let mut users: Vec<String> = identities
+                .iter()
+                .filter_map(|identity| canonical_user_of(identity))
+                .collect();
+            users.sort();
+            users.dedup();
+            out["treeMembers"] = users.into();
+        }
+        Err(e) => {
+            log::error!(
+                "[PushBG] the tree of {} could not be read after a decrypt: {e}",
+                group_id.get(..8).unwrap_or(group_id)
+            );
+            out["treeMembersError"] = e.to_string().into();
+        }
+    }
 }
 
 /// Whether a seed a key-material frame carried may reach the mirror: a v2 seed only once its
@@ -1885,8 +2225,10 @@ pub fn background_group_epoch_with_key(
 /// Decrypts an MLS push payload after applying `commits` in memory, read-only, answering in the
 /// same shape as [`decrypt_push_message_with_key`] - key material included.
 ///
-/// `commits` are ordered by ascending base epoch. They are applied to the loaded manager only
-/// to reach the sender's epoch; the result is never written back, so the foreground stays the
+/// `commits` are ordered by ascending base epoch. They are applied to the loaded manager to reach
+/// the sender's epoch - and any the server listed past it are applied too, so the manager then holds
+/// the group's current tree (what `treeMembers` reports; the message stays readable through the
+/// past-epoch secrets MLS keeps). The result is never written back, so the foreground stays the
 /// single writer of `mls.bin`.
 pub fn decrypt_push_message_with_commits_with_key(
     state_bytes: &[u8],
@@ -2006,8 +2348,100 @@ mod tests {
             &tree,
         );
 
-        assert!(joined.is_err(), "the compare-and-swap refuses the write");
+        assert!(
+            matches!(joined, Err(BackgroundJoinError::WriteRefused(_))),
+            "the compare-and-swap refuses the write, typed as a refused write: {joined:?}"
+        );
         assert!(take_background_joins(&dir).unwrap().is_empty());
+    }
+
+    /// THE ANSWER'S CONTRACT (`libs/contracts/background-join-answer.cases.json`, also read by the
+    /// Kotlin reader's test): every token this side can write is in the file, and the cause set is the
+    /// file's.
+    #[test]
+    fn a_background_join_failure_carries_its_typed_cause() {
+        use mls_core::MlsError as E;
+        use BackgroundJoinError as J;
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../libs/contracts/background-join-answer.cases.json"
+        ))
+        .unwrap();
+        let causes: Vec<&str> = fixture["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            causes,
+            J::CAUSES.to_vec(),
+            "the closed cause set is the contract's"
+        );
+        let tokens: Vec<&str> = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["outcome"] == "failed")
+            .map(|c| c["token"].as_str().unwrap())
+            .collect();
+        let refused = crate::concurrency::BackgroundWriteRefused::WarmProcess;
+        let samples = [
+            J::KeyUnreadable("k".into()),
+            J::StateLoad(E::StateUndecryptable("x".into())),
+            J::StateLoad(E::OpenMls("x".into())),
+            J::Seal(E::OpenMls("x".into())),
+            J::WelcomeEncoding("x".into()),
+            J::Welcome(E::InvalidData),
+            J::Welcome(E::OpenMls("no matching key package".into())),
+            J::WriteRefused(refused),
+            J::Jni("x".into()),
+        ];
+        for sample in &samples {
+            assert!(
+                tokens.contains(&sample.token().as_str()),
+                "{sample:?} wrote {}, which the contract does not list",
+                sample.token()
+            );
+        }
+        assert_eq!(JOINED_TOKEN, "joined");
+    }
+
+    /// CLASSIFIED FROM THE TYPED ERROR: a stale state that holds no matching key package (the
+    /// untyped `OpenMls`) is NOT_YET for a load and for a Welcome - the send path's own reading - and
+    /// only a type that says permanent is `never`.
+    #[test]
+    fn the_join_prospect_reads_the_typed_error_as_the_send_path_does() {
+        use mls_core::MlsError as E;
+        use BackgroundJoinError as J;
+        assert_eq!(
+            J::StateLoad(E::OpenMls("x".into())).prospect(),
+            SendProspect::NotYet
+        );
+        assert_eq!(
+            J::Welcome(E::OpenMls("x".into())).prospect(),
+            SendProspect::NotYet
+        );
+        assert_eq!(J::Welcome(E::InvalidData).prospect(), SendProspect::Never);
+        assert_eq!(
+            J::StateLoad(E::StateSealedUnderAnotherKey("x".into())).prospect(),
+            SendProspect::Never
+        );
+        assert_eq!(J::KeyUnreadable("x".into()).prospect(), SendProspect::Never);
+    }
+
+    /// THE LOG LEVEL FOLLOWS THE PROSPECT, on every platform entry point: a failure a retry can cure
+    /// is warn, one no retry from this device can cure is error.
+    #[test]
+    fn the_join_failure_is_logged_at_the_level_its_prospect_names() {
+        use mls_core::MlsError as E;
+        use BackgroundJoinError as J;
+        assert_eq!(J::Jni("x".into()).log_level(), log::Level::Warn);
+        assert_eq!(
+            J::Welcome(E::OpenMls("x".into())).log_level(),
+            log::Level::Warn
+        );
+        assert_eq!(J::Welcome(E::InvalidData).log_level(), log::Level::Error);
+        assert_eq!(J::KeyUnreadable("x".into()).log_level(), log::Level::Error);
     }
 
     /// A NOTE ALREADY THERE is not this call's to take back.
@@ -2038,7 +2472,10 @@ mod tests {
             "",
         );
 
-        assert!(joined.is_err());
+        assert!(
+            matches!(joined, Err(BackgroundJoinError::Welcome(_))),
+            "bytes that are not a Welcome are a refused Welcome: {joined:?}"
+        );
         assert!(take_background_joins(&dir).unwrap().is_empty());
     }
 
@@ -2878,6 +3315,214 @@ mod tests {
         assert_eq!(info["ok"], false);
         assert_eq!(info["reason"], "mls-refused-for-good");
         assert_eq!(info["kind"], "SecretReuse");
+    }
+
+    /// A MESSAGE'S ANSWER NAMES WHO THE TREE HOLDS AT ITS EPOCH - the members an unnamed group's
+    /// push is titled by (`unnamed_group_label.rs`). Through the catch-up, so a member added while
+    /// the app was dead is in it: the next banner follows the tree, as the app's list does.
+    #[test]
+    fn a_message_answer_names_the_current_tree_after_the_catch_up() {
+        let _fg = quiet_foreground();
+        let tag = "treemembers";
+        let (mut alice, bob, group_id) = joined_pair(tag);
+        let key = decode_base64_to_32_bytes(&key_b64(79)).expect("key");
+        let bob_behind = bob.save_encrypted_with_key(&key).expect("encrypt bob");
+
+        let carol = MlsManager::load_or_create(&format!("{tag}-carol"), "dev-c", None)
+            .expect("carol load_or_create");
+        let kp = carol.generate_key_package().expect("carol key package");
+        let (commit, _welcome, _added, _skipped) = alice
+            .add_members_bulk(&group_id, &[&kp])
+            .expect("add carol");
+        alice
+            .merge_pending_commit_for(&group_id)
+            .expect("merge add commit");
+        let alice_state = alice.save_encrypted_with_key(&key).expect("encrypt alice");
+        let frame =
+            super::super::proto_fields::build_text_app_message("m-1", 1_700_000_000_000, "hi");
+        let out = send_messages_background_with_key(
+            &dir_holding(tag, &alice_state),
+            &alice_state,
+            &key_b64(79),
+            &format!("{tag}-alice"),
+            "dev-a",
+            &[entry("frame-1", &group_id, &frame)],
+            100,
+        )
+        .expect("alice encrypts");
+        let ciphertext = ciphertexts_of(&out)[0].clone();
+
+        let info = decrypt_push_message_with_commits_with_key(
+            &bob_behind,
+            &key_b64(79),
+            &format!("{tag}-bob"),
+            "dev-b",
+            &[commit],
+            &PushFrame {
+                group_id: &group_id,
+                sender_id: &format!("{tag}-alice"),
+                ciphertext: &ciphertext,
+            },
+            PushLanguage::French,
+        );
+        assert_eq!(info["ok"], true, "{info}");
+        assert_eq!(
+            info["treeMembers"],
+            serde_json::json!([
+                format!("{tag}-alice"),
+                format!("{tag}-bob"),
+                format!("{tag}-carol")
+            ])
+        );
+    }
+
+    /// The tree a push is titled by is the group's CURRENT one, not the one the message was sent
+    /// at: alice sends at epoch E, THEN adds carol (E -> E+1); bob, still at E, catches up with that
+    /// commit before decrypting. The message stays readable (MLS keeps past-epoch secrets) and
+    /// `treeMembers` names carol - who is in the group now, which is what the app's list shows.
+    #[test]
+    fn a_commit_past_the_message_s_epoch_is_in_the_tree_it_answers() {
+        let _fg = quiet_foreground();
+        let tag = "treeafter";
+        let (mut alice, bob, group_id) = joined_pair(tag);
+        let key = decode_base64_to_32_bytes(&key_b64(80)).expect("key");
+        let bob_behind = bob.save_encrypted_with_key(&key).expect("encrypt bob");
+
+        // The message, at epoch E: sent from alice's state BEFORE the add.
+        let alice_at_e = alice.save_encrypted_with_key(&key).expect("encrypt alice");
+        let frame =
+            super::super::proto_fields::build_text_app_message("m-1", 1_700_000_000_000, "hi");
+        let out = send_messages_background_with_key(
+            &dir_holding(tag, &alice_at_e),
+            &alice_at_e,
+            &key_b64(80),
+            &format!("{tag}-alice"),
+            "dev-a",
+            &[entry("frame-1", &group_id, &frame)],
+            100,
+        )
+        .expect("alice encrypts");
+        let ciphertext = ciphertexts_of(&out)[0].clone();
+
+        // Then the add, E -> E+1.
+        let carol = MlsManager::load_or_create(&format!("{tag}-carol"), "dev-c", None)
+            .expect("carol load_or_create");
+        let kp = carol.generate_key_package().expect("carol key package");
+        let (commit, _welcome, _added, _skipped) = alice
+            .add_members_bulk(&group_id, &[&kp])
+            .expect("add carol");
+        alice
+            .merge_pending_commit_for(&group_id)
+            .expect("merge add commit");
+
+        let info = decrypt_push_message_with_commits_with_key(
+            &bob_behind,
+            &key_b64(80),
+            &format!("{tag}-bob"),
+            "dev-b",
+            &[commit],
+            &PushFrame {
+                group_id: &group_id,
+                sender_id: &format!("{tag}-alice"),
+                ciphertext: &ciphertext,
+            },
+            PushLanguage::French,
+        );
+        assert_eq!(info["ok"], true, "{info}");
+        assert_eq!(
+            info["treeMembers"],
+            serde_json::json!([
+                format!("{tag}-alice"),
+                format!("{tag}-bob"),
+                format!("{tag}-carol")
+            ]),
+            "the current tree, after the catch-up - not the epoch the message was sent at"
+        );
+    }
+
+    /// A REMOVAL THROUGH THE DECRYPT PATH: carol is in the group bob saved, alice removes her while
+    /// bob's app is dead and then sends; bob's push catches up with the removal commit and the tree
+    /// it answers no longer holds carol - so the banner stops naming her.
+    #[test]
+    fn a_member_removed_while_the_app_was_dead_leaves_the_tree_the_push_answers() {
+        let _fg = quiet_foreground();
+        let tag = "treeremoved";
+        let (mut alice, mut bob, group_id) = joined_pair(tag);
+        let key = decode_base64_to_32_bytes(&key_b64(81)).expect("key");
+
+        let carol = MlsManager::load_or_create(&format!("{tag}-carol"), "dev-c", None)
+            .expect("carol load_or_create");
+        let kp = carol.generate_key_package().expect("carol key package");
+        let (add, _welcome, _added, _skipped) = alice
+            .add_members_bulk(&group_id, &[&kp])
+            .expect("add carol");
+        alice
+            .merge_pending_commit_for(&group_id)
+            .expect("merge add commit");
+        // Bob's app was alive for the add: the state he saved holds carol.
+        bob.process_incoming_message(&group_id, &add)
+            .expect("bob applies the add");
+        let bob_saved = bob.save_encrypted_with_key(&key).expect("encrypt bob");
+
+        let carol_id = format!("{tag}-carol");
+        let (remove, _group_info) = alice
+            .remove_members_for_users(&group_id, &[carol_id.as_str()])
+            .expect("remove carol");
+        alice
+            .merge_pending_commit_for(&group_id)
+            .expect("merge remove commit");
+        let alice_state = alice.save_encrypted_with_key(&key).expect("encrypt alice");
+        let frame =
+            super::super::proto_fields::build_text_app_message("m-1", 1_700_000_000_000, "hi");
+        let out = send_messages_background_with_key(
+            &dir_holding(tag, &alice_state),
+            &alice_state,
+            &key_b64(81),
+            &format!("{tag}-alice"),
+            "dev-a",
+            &[entry("frame-1", &group_id, &frame)],
+            100,
+        )
+        .expect("alice encrypts");
+        let ciphertext = ciphertexts_of(&out)[0].clone();
+
+        let info = decrypt_push_message_with_commits_with_key(
+            &bob_saved,
+            &key_b64(81),
+            &format!("{tag}-bob"),
+            "dev-b",
+            &[remove],
+            &PushFrame {
+                group_id: &group_id,
+                sender_id: &format!("{tag}-alice"),
+                ciphertext: &ciphertext,
+            },
+            PushLanguage::French,
+        );
+        assert_eq!(info["ok"], true, "{info}");
+        assert_eq!(
+            info["treeMembers"],
+            serde_json::json!([format!("{tag}-alice"), format!("{tag}-bob")]),
+            "carol, removed by the caught-up commit, is not in the tree the push answers"
+        );
+    }
+
+    /// A tree that cannot be read is SAID, never answered as an empty member list: the answer
+    /// carries `treeMembersError` and no `treeMembers`, so the native caller logs an error and
+    /// keeps the generic title rather than drawing a label from nobody.
+    #[test]
+    fn an_unreadable_tree_answers_tree_members_error() {
+        let _fg = quiet_foreground();
+        let manager = MlsManager::load_or_create("treeerror-bob", "dev-b", None).expect("bob");
+        let mut out = serde_json::json!({ "ok": true });
+        with_tree_members(&mut out, &manager, "a-group-bob-does-not-hold");
+        assert!(out.get("treeMembers").is_none(), "{out}");
+        assert!(
+            out["treeMembersError"]
+                .as_str()
+                .is_some_and(|e| !e.is_empty()),
+            "{out}"
+        );
     }
 
     /// THE ADMISSION RULE IS DISARMED ON THE PUSH PATH TOO (owner, 2026-10-31): an external commit
@@ -4115,6 +4760,77 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("mls.bin")).unwrap(), state);
     }
 
+    /// A NEW PERSON IS REFUSED BEFORE THE LOCK (slice 3 of the admission fix-forward): the tree alone
+    /// says it, so no add lock, no KeyPackage fetch and no prepare are spent on it - and the verdict
+    /// is recorded against these bytes, so the next ask is one file read. A member is not refused,
+    /// and new bytes are read again.
+    #[test]
+    fn a_new_person_is_refused_before_the_lock_and_remembered_against_the_bytes() {
+        let _s = quiet_foreground();
+        let (alice, _bob, gid) = joined_pair("early");
+        let key = mls_core::crypto::decode_base64_to_32_bytes(&key_b64(59)).unwrap();
+        let state = alice.save_encrypted_with_key(&key).unwrap();
+        let dir = dir_holding("early", &state);
+        let ask = |target: &str| {
+            welcome_request_refused_before_the_lock(
+                &dir,
+                &state,
+                &key_b64(59),
+                "early-alice",
+                "dev-a",
+                &gid,
+                target,
+            )
+        };
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "early-carol:dev-c"),
+            None
+        );
+        assert_eq!(ask("early-carol:dev-c"), Some("newcomer"));
+        assert_eq!(
+            welcome_request_known_refused(&dir, &state, &gid, "early-carol:dev-c"),
+            Some("newcomer-known"),
+            "the next ask from the same bytes is a file read"
+        );
+        assert_eq!(ask("early-carol:dev-c"), Some("newcomer-known"));
+        assert_eq!(
+            ask("early-bob:dev-new"),
+            None,
+            "a further device of a member goes on to the prepare"
+        );
+        // ...handed the manager loaded here, for exactly these bytes and this device, once.
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-b").is_none(),
+            "another device's prepare is not handed it, and the slot is emptied"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(
+            take_pre_lock_load(
+                b"bytes written under the lock since",
+                "early-alice",
+                "dev-a"
+            )
+            .is_none(),
+            "bytes that moved since are loaded by the prepare"
+        );
+        assert_eq!(ask("early-bob:dev-new"), None);
+        assert!(take_pre_lock_load(&state, "early-alice", "dev-a").is_some());
+        assert!(
+            take_pre_lock_load(&state, "early-alice", "dev-a").is_none(),
+            "taken once"
+        );
+        assert_eq!(
+            welcome_request_known_refused(&dir, b"any other mls.bin", &gid, "early-carol:dev-c"),
+            None,
+            "new bytes are read again"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("mls.bin")).unwrap(),
+            state,
+            "nothing written to mls.bin"
+        );
+    }
+
     /// A NEW DEVICE OF A MEMBER IS ADDED FROM A PUSH (owner, 2026-10-31: the gate is on the user,
     /// never the device, "aussi en arriere-plan"). Bob holds a leaf, so he is a member; `dev-x` was
     /// never seen here, and is staged all the same - the foreground's `automaticAdmission` verdict.
@@ -4358,5 +5074,76 @@ mod tests {
             .unwrap()
             .starts_with(&format!("{tag}-alice:dev-laptop|")));
         assert_ne!(std::fs::read(dir.join("mls.bin")).unwrap(), state, "staged");
+    }
+
+    /// A SWEEP BEFORE ANY APP START HAS NOTHING TO PRUNE, AND THAT IS A SUCCESS: the table is read
+    /// from the schema, so `MlsBackgroundWorker` never counts a missing table as a failure.
+    #[test]
+    fn a_sweep_without_the_pending_table_succeeds() {
+        let dir = temp_dir("sweep-no-table");
+        let _ = std::fs::remove_file(dir.join("mls_pending.db"));
+        cleanup_pending_db(&dir).expect("nothing to prune is not a failure");
+    }
+
+    /// The sweep prunes the exhausted and the expired rows and keeps a young one - and a DELETE
+    /// that fails now reaches the caller instead of being swallowed.
+    #[test]
+    fn a_sweep_prunes_exhausted_and_expired_rows_only() {
+        let dir = temp_dir("sweep-rows");
+        let _ = std::fs::remove_file(dir.join("mls_pending.db"));
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i64;
+        let hour_ns = 3_600_000_000_000i64;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let pool = sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(
+                    sqlx::sqlite::SqliteConnectOptions::new()
+                        .filename(dir.join("mls_pending.db"))
+                        .create_if_missing(true),
+                )
+                .await
+                .unwrap();
+            sqlx::query(
+                "CREATE TABLE pending_mls_messages (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            for (id, at, attempts) in [
+                ("young", now_ns, 5),
+                ("exhausted", now_ns - 2 * hour_ns, 3),
+                ("expired", now_ns - 8 * 24 * hour_ns, 0),
+                ("waiting", now_ns - 2 * hour_ns, 1),
+            ] {
+                sqlx::query("INSERT INTO pending_mls_messages (id, created_at, attempt_count) VALUES (?, ?, ?)")
+                    .bind(id)
+                    .bind(at)
+                    .bind(attempts)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            pool.close().await;
+        });
+
+        cleanup_pending_db(&dir).expect("the sweep");
+
+        let left: Vec<String> = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let pool = sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(
+                    sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join("mls_pending.db")),
+                )
+                .await
+                .unwrap();
+            sqlx::query_scalar("SELECT id FROM pending_mls_messages ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        });
+        assert_eq!(left, vec!["waiting".to_string(), "young".to_string()]);
     }
 }

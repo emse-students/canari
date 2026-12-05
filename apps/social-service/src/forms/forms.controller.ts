@@ -32,6 +32,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const CONFIRM_PAYMENT_PER_MINUTE = 12;
 import {
   CreateFormDto,
+  DuplicateFormDto,
   EditAnswerDto,
   FormRevisionDto,
   PublishFormRevisionDto,
@@ -260,6 +261,22 @@ export class FormsController {
   }
 
   /**
+   * "Dupliquer": a DRAFT copy of the form's questions, prices, grid and settings - no answer, no
+   * date, no banner. Requires the same rights as an edit. Returns `{ id }`, the copy's.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/duplicate')
+  duplicate(
+    @Param('id') id: string,
+    @Body() dto: DuplicateFormDto,
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') ga?: string,
+    @Headers('authorization') authorization?: string
+  ) {
+    return this.service.duplicate(id, dto, xUserId, ga === 'true', authorization);
+  }
+
+  /**
    * "Clore le formulaire": ends the form now. Requires the same rights as an edit (owner of a
    * personal form, MANAGE_FORMS on the association, global admin). Idempotent.
    */
@@ -469,6 +486,24 @@ export class FormsController {
     return this.service.hasSubmission(id, xUserId, answers === '1');
   }
 
+  /**
+   * "Reserver ma place": holds one seat of a capped form for the caller for ten minutes
+   * (`FormsService.holdSeat`). A second press answers the same hold. Answers the seconds left.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Post(':id/seat-hold')
+  @HttpCode(200)
+  holdSeat(@Param('id') id: string, @Headers('x-user-id') xUserId: string) {
+    return this.service.holdSeat(id, xUserId);
+  }
+
+  /** "Liberer ma place": gives the caller's seat hold back (idempotent). */
+  @UseGuards(NginxAuthGuard)
+  @Delete(':id/seat-hold')
+  releaseSeatHold(@Param('id') id: string, @Headers('x-user-id') xUserId: string) {
+    return this.service.releaseSeatHold(id, xUserId);
+  }
+
   /** Submits a filled form on behalf of the calling user. */
   @UseGuards(NginxAuthGuard)
   @Post(':id/submit')
@@ -539,6 +574,22 @@ export class FormsController {
   ) {
     await this.service.assertFormManager(id, xUserId, ga === 'true');
     return this.service.getSubmissions(id);
+  }
+
+  /**
+   * The accounts that answered a named, internal form, to fill a new group's member picker. The same
+   * rule as the answers themselves - `assertFormManager` - and refused `409` on an anonymous or a
+   * public form (`form-respondents.ts`).
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get(':id/respondents')
+  async getRespondents(
+    @Param('id') id: string,
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') ga?: string
+  ) {
+    await this.service.assertFormManager(id, xUserId, ga === 'true');
+    return this.service.respondentsForGroup(id);
   }
 
   /**

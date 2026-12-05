@@ -11,6 +11,8 @@ import {
   TYPE_EXCLUDED_FLAGS,
   ALL_PERMISSION_FLAGS,
   MEMBER_FLAGS_BEYOND_GRANTER,
+  INSTITUTION_PLATFORM_ADMIN_FLAGS,
+  mayRemoveMember,
   grantableFlags,
   findBdeAssociationWithFlag,
   hasPermissionFlag,
@@ -170,6 +172,28 @@ describe('the constants the server also defines', () => {
     expect(mayActOnAssociation(AssociationPermissionFlag.MANAGE_PRODUCTS, ctx)).toBe(true);
   });
 
+  // Lead, 2026-12-02: the flags an institution's own managers never write. Read from the server's
+  // source, so a flag added or dropped on one side alone fails here.
+  it('mirrors the backend INSTITUTION_PLATFORM_ADMIN_FLAGS', () => {
+    expect(INSTITUTION_PLATFORM_ADMIN_FLAGS).toBe(
+      VALIDATE_EVENTS | MANAGE_ASSO | AssociationPermissionFlag.MODERATE
+    );
+    const server = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../../../apps/social-service/src/associations/member-flag-ceiling.ts'
+      ),
+      'utf8'
+    );
+    const decl = server.slice(server.indexOf('export const INSTITUTION_PLATFORM_ADMIN_FLAGS'));
+    const names = [
+      ...decl.slice(0, decl.indexOf(';')).matchAll(/AssociationPermissionFlag\.(\w+)/g),
+    ]
+      .map((m) => m[1])
+      .sort();
+    expect(names).toEqual(['MANAGE_ASSO', 'MODERATE', 'VALIDATE_EVENTS']);
+  });
+
   it('mirrors the backend ALL_CORE_FLAGS value', () => {
     expect(ALL_CORE_FLAGS).toBe(7455);
     expect(ASSOCIATION_ADMIN_PRESET).toBe(7455 | MANAGE_PAYOUT_ACCOUNT);
@@ -235,7 +259,7 @@ describe('the role editor', () => {
     expect(source).toMatch(/permissions & ~flag : permissions \| flag/);
   });
 
-  it('disables a box the viewer may not change, and never toggles one', () => {
+  it('draws only the boxes the viewer may change, counts every held flag, and never toggles another', () => {
     const source = readFileSync(
       join(
         dirname(fileURLToPath(import.meta.url)),
@@ -243,8 +267,35 @@ describe('the role editor', () => {
       ),
       'utf8'
     );
-    expect(source).toMatch(/disabled=\{!mayToggle\}/);
+    // Drawn from the toggleable list only, never greyed; the summary still counts FLAG_LABELS.
+    expect(source).toMatch(/each toggleableFlags as/);
+    expect(source).not.toMatch(/disabled=\{!mayToggle\}/);
+    expect(source).toMatch(/FLAG_LABELS\.reduce\(/);
+    // No box to tick: no expand button either.
+    expect(source).toMatch(
+      /canOpenPanel = \$derived\(canEditPermissions && toggleableFlags\.length > 0\)/
+    );
     expect(source).toMatch(/!hasPermissionFlag\(grantable, flag\)\) return;/);
+  });
+});
+
+describe('mayRemoveMember - the remove button follows the removal ceiling', () => {
+  it('offers removal only of a member whose every flag the viewer may change', () => {
+    expect(mayRemoveMember(POST_AS_ASSO, POST_AS_ASSO | MANAGE_MEMBERS)).toBe(true);
+    expect(mayRemoveMember(0, 0)).toBe(true);
+    expect(mayRemoveMember(POST_AS_ASSO | MANAGE_PAYOUT_ACCOUNT, POST_AS_ASSO)).toBe(false);
+    expect(mayRemoveMember(AssociationPermissionFlag.MODERATE, ALL_PERMISSION_FLAGS)).toBe(true);
+  });
+
+  it('is what the row asks before drawing its remove button', () => {
+    const source = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '../components/associations/AssociationMemberRow.svelte'
+      ),
+      'utf8'
+    );
+    expect(source).toMatch(/\{#if mayRemoveMember\(permissions \?\? 0, grantable\)\}/);
   });
 });
 

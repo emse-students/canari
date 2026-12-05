@@ -16,7 +16,7 @@
 #    service always has a replica, and a container's name (`canari-core-service-2`) is a take-out
 #    that outlived its container.
 #
-# "Host not found" for an `exclusive` service (media-service, call-service: recreated in place, the
+# "Host not found" for an `exclusive` service (media-service: recreated in place, the
 # gap cicd.md owns) is printed with its count and is not red: it is the measure of that known gap.
 # The classification reads the estate's own labels (`canari.deploy.replace`), never a list kept here.
 

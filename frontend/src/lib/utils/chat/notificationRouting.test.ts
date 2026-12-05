@@ -191,11 +191,11 @@ describe('a repeat tap on the same conversation is a new landing', () => {
 
   it('tap A -> land -> navigate away -> tap A again ROUTES', () => {
     const state = { routed: -1 };
-    notifNav.navigate('5f4d0010-1234-4000-8000-000000000000');
+    notifNav.navigate('5f4d0010-1234-4000-8000-000000000000', 'tap');
     expect(route(state, false)).toBe('route');
     expect(route(state, true)).toBe('select'); // landed on /chat
     expect(route(state, false)).toBe('await-arrival'); // user walked to /posts: no pull back
-    notifNav.navigate('5f4d0010-1234-4000-8000-000000000000'); // same id, new tap
+    notifNav.navigate('5f4d0010-1234-4000-8000-000000000000', 'tap'); // same id, new tap
     expect(route(state, false)).toBe('route');
   });
 });

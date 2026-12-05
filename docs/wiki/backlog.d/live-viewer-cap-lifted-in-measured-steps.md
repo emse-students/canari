@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 **Owner, 2026-11-19:** a viewer is NEVER refused. Quality steps down to the lowest rung; a viewer past what that rung carries waits on "Connexion au direct..." until a seat frees ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 
 Split on 2026-11-17 from the WP-L8 moderation entry, which is closed in code: the cap is not

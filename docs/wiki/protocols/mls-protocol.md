@@ -1,10 +1,10 @@
 # MLS protocol
 
-Canari implements end-to-end encryption using **MLS (Messaging Layer Security, RFC 9420)**. All encryption and decryption happens inside a **Rust/OpenMLS** WASM module (browser) or a Tauri native binary (desktop/mobile). The server stores and routes only ciphertext — it never sees plaintext.
+Canari implements end-to-end encryption using **MLS (Messaging Layer Security, RFC 9420)**. All encryption and decryption happens inside a **Rust/OpenMLS** WASM module (browser) or a Tauri native binary (desktop/mobile). The server stores and routes only ciphertext - it never sees plaintext.
 
 **Living docs** (do not archive, actively updated):
-- [`mls-desync-prevention.md`](mls-desync-prevention.md) — desync root causes and countermeasures
-- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) — step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
+- [`mls-desync-prevention.md`](mls-desync-prevention.md) - desync root causes and countermeasures
+- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) - step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
 
 ## Key properties
 
@@ -510,7 +510,7 @@ now picks its severity from the classification instead of from the bare fact tha
 for the member it was meant for (without which the classification could be right for the wrong
 reason: a malformed frame would pass the first assertion too).
 
-`requestReAdd(groupId)`: tries `externalJoin(groupId)` first (fetch the stored GroupInfo -> build a native external commit -> submit under the epoch gate -> merge, or discard + retry on an epoch race); falls back to a single `welcome_request` when no GroupInfo is available. **A 403 on the GroupInfo read is a membership ANSWER, not a failed attempt**: it arrives typed (`NotAGroupMemberError`) and retires the conversation instead of falling back, which is what makes this seam terminate on a proof rather than on its throttle — see [mls-recovery-ladder](mls-recovery-ladder.md). Self-throttled to one attempt per `RECOVERY_TIMEOUT_MS`; the SYNC_WATCHDOG drives the cadence. No reboot/CAS/successor.
+`requestReAdd(groupId)`: tries `externalJoin(groupId)` first (fetch the stored GroupInfo -> build a native external commit -> submit under the epoch gate -> merge, or discard + retry on an epoch race); falls back to a single `welcome_request` when no GroupInfo is available. **A 403 on the GroupInfo read is a membership ANSWER, not a failed attempt**: it arrives typed (`NotAGroupMemberError`) and retires the conversation instead of falling back, which is what makes this seam terminate on a proof rather than on its throttle - see [mls-recovery-ladder](mls-recovery-ladder.md). Self-throttled to one attempt per `RECOVERY_TIMEOUT_MS`; the SYNC_WATCHDOG drives the cadence. No reboot/CAS/successor.
 
 ### Our own frame from a PAST epoch was called a loss (2026-10-25)
 
@@ -564,6 +564,40 @@ behind for any other cause (a legacy client's commit, a failed server write). Te
 `mls-core/tests/external_join.rs` (a stateless device external-joins from the bundle's base at the
 new epoch) and `BaseMlsService.refusedCommit.test.ts` (the base rides the submission; nothing is
 minted afterwards).
+
+**The stored base never runs ahead of the group (2026-12-01).** Every write that is not the commit's
+own in-transaction one - the holder repair on `POST /mls/group-info` and a key group's publisher on
+the internal route - goes through `storeRefreshedGroupInfo`: a base whose epoch is above the group's
+`activeEpoch` is refused, typed (`{ stored: false, refused: 'base_ahead_of_group' }`, WARN
+`base REFUSED ... reason=base_ahead_of_group`), and never stored. Such a base describes no epoch the
+group reached, every external commit built on it is refused by the strict gate, and the monotonic
+rule would keep it against the real base when the commit creating that epoch lands. A base AT
+`activeEpoch` is taken only where the stored one lags (the write is strictly monotonic), so a refresh
+fills a gap and replaces nothing. `activeEpoch` only moves up, so no lock is owed for the comparison.
+Both doors carry the refusal: the internal route answers it, social-service's proxy forwards it
+typed (`publishDistributionGroupInfo`), and the client reads it from the field, never from a message,
+through ONE reader for both doors (`readBaseStoreAnswer`, `mls-client/baseStoreAnswer.ts`, used by
+`mlsDeliveryApi.storeGroupInfo` and `ChannelService.publishDistributionGroupInfo`) into
+`PublishedBase.refused: 'base-ahead-of-group'`. The repair says it at ERROR (`publishAndReport`,
+`staleBase.ts`) where the server said WARN, deliberately: the server refused a request and is itself
+healthy, while the anomaly is the publishing device's - most likely a tree holding a commit the
+server never accepted, said as a hypothesis. A creation (`ensureDistributionGroup`) publishes epoch 0
+and cannot meet the refusal, and a `stored: false` with a cause is never read as a lost first-publish
+race. And the commit's own write is no longer ignored when it stores nothing: under the commit lock,
+at the epoch the transaction just created, nothing may own that base already, so `validateCommit`
+says `the base for the epoch this commit creates was NOT stored` at ERROR, with the stored row's
+`storedBase` epoch - equal to the new epoch, or above it, is what tells a base written before the
+rule from one already ahead.
+
+**No row was already ahead when the rule was written** (read-only, 2026-12-02, both estates,
+`mls_group_info."baseEpoch" > dm_groups."activeEpoch"` grouped by kind - group, key group, 1:1):
+zero ahead and zero behind on production and on dev, every stored base current, no base without
+its group. So the rule needs no repair of existing rows; a row stuck ahead would refuse every
+external commit on its group until a commit created that epoch, and the same count is how it would
+be found. Pinned by
+`messaging.group-info.spec.ts`, `messaging.commit-log.spec.ts`, `internal.distribution-group.spec.ts`,
+social-service's `distribution-group.spec.ts`, `mlsDeliveryApi.notFromApi.test.ts`,
+`ChannelService.notFromApi.test.ts` and `staleBase.test.ts`.
 
 **Server-side membership on an external join.** `validateCommit` promotes the committing device's `DeviceGroupMembership` to `active` (and adds it to the `group:members:<groupId>` Redis set) when it has no active row yet. An external commit is the ONE join path with no Welcome, so nothing else creates that row - and recipient resolution filters on `status='active'`. Without the promotion the rejoined device is invisible to routing while believing it is a member: its own sends work, but it receives neither the history bundle the reconciliation asks for nor any later live message. Idempotent, and skipped for ordinary commits from existing members.
 
@@ -1434,9 +1468,20 @@ fix-forward (below) would have stranded them. Such a person is now raised as the
   (`DELETE .../members/:userId`).
 
 Accept is the member's own Add, as for a link ask; the commit gate leaves an admitted seat as it is,
-so the Add only gives the person a leaf. Until the emission side ships, such a person may still enter
-by their own external commit first; the card then leaves at the next sweep, and an Accept finds them
-in the tree.
+so the Add only gives the person a leaf. A client older than the emission side (slice 3, below) may
+still enter by its own external commit first; the card then leaves at the next sweep, and an Accept
+finds them in the tree.
+
+**Such a person ASKS, and never enters alone (slice 3 of the fix-forward, built 2026-11-30).** In a
+GROUP conversation `requestReAdd` passes `asANewPerson: 'ask'` to every join it makes - the first one
+and the D1 further-device self-join - and `externalJoin` answers a served tree holding no leaf of the
+account (`external_join_standing` = `no-leaf-of-user`) with the typed refusal `no_leaf_of_user`,
+before anything is built. The device then sends a new person's `welcome_request` (`asANewPerson`,
+never `selfJoinIfNobody`: it has nothing in the tree to vouch for it), which a member online is shown
+as this card and which the server otherwise keeps for every member's next connection, waking no phone;
+on a `pending` seat every member's sweep reads, it is put again only when the epoch pair or the seat
+moves (on every pass elsewhere), and the asker is told a member must add them. Never in a 1:1, whose peer IS the conversation: its join is unchanged and its entry
+stays `entrant-direct-peer` ([admission-fix-forward](admission-fix-forward.md#slice-3---the-emission-side-built-2026-11-30)).
 
 **An answer leaves the screen only when it happened** (`joinAnswers.ts`). The invite never throws; it
 returns a typed `BulkAdditionOutcome` (`added` with the users the merged commit put in the tree, or
@@ -1600,11 +1645,19 @@ build wrote deafens nothing) and its announcement are deleted. Pinned by
    for it, so a member's Add stays its only door
    ([mls-availability-no-holder](mls-availability-no-holder.md#decisions-taken-2026-10-31)). Done this
    way, the legitimate paths above stop producing the
-   commit before any member refuses it. Each path is pinned by a named test that it is merged today
-   (`admission_policy.rs`: a 1:1 peer whose KeyPackage was skipped, a user whose only device was
-   revoked and swept, an only leaf evicted on a standing seat).
+   commit before any member refuses it. **BUILT 2026-11-30** (the member side's floor was met when
+   `minClientVersion` reached `1.8.3` on 2026-11-29): each group path is pinned by a named test that it
+   asks and is added by a member (`admission_policy.rs`: a group seat whose KeyPackage was skipped, a
+   user whose only device was revoked and swept, an only leaf evicted on a standing seat), and the 1:1
+   peer whose KeyPackage was skipped by one that it still enters and is merged.
 3. **An unfreeze path** - whatever a refusal leaves, a person or a fact lifts it; nothing is permanent.
 4. **Never drop frames.** A refusal may stop a recovery; it may not ACK a conversation's messages away.
+
+   **Both answered by moving the refusal (slice 4, designed 2026-12-01,
+   [admission-fix-forward](admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01)):**
+   a member's refusal of a commit the server accepted freezes that member by construction, so the
+   refusal belongs to the commit gate, before the epoch moves, where it leaves nothing. The gate's
+   reading of it is built DISARMED and counted as `gate-no-leaf` / `gate-unread`.
 
 **What stays of the mechanism, and what is pruned** (review of #2817). The setter stays - the app
 still opens every key group it registers, and that classification is what the fix-forward re-arms on
@@ -1779,7 +1832,10 @@ every existing row to `false`, so a person who accepted a link before the deploy
 yet holds an ORDINARY seat, not an ask. Since 2026-11-19 a member is asked about them like any seat
 with no leaf (above), and a Decline removes the seat. Neither the base nor the commit gate refuses them, so they may still enter by their
 own external commit exactly as before the rule, and the members then report it:
-`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. The
+`[UNINVITED_ENTRY] kind=new-person` in the delivery log, the count the rollout is read on. (Since
+slice 4 of the fix-forward, the commit gate counts such an entry too, as `gate-no-leaf` - with no
+subtraction: once the refusal moves to the gate it is refused like any entry no member made, so it
+must have stopped before the re-arm - [admission-fix-forward](admission-fix-forward.md#the-gate-that-lifts-the-refusal).) The
 population cannot grow (only `acceptGroupInvite` writes the flag from then on). It is LISTED
 read-only on production, once, right after the deploy - each seat with no trace of an admission:
 
@@ -1941,7 +1997,7 @@ one caller for both, `mintKeyPackages()` in `frontend/src/lib/mls-client/keyPack
 
 | | Static fallback | One-time prekey (OTKP) |
 |---|---|---|
-| Server row | `key_package`, one per device, replaced on each connection | `one_time_key_package`, a pool, FIFO |
+| Server row | `key_package`, one per device, republished on each round; a new package from half its lifetime | `one_time_key_package`, a pool, FIFO |
 | Served when | the pool is empty - to **every** caller, unchanged | there is one left; the row is deleted with the claim |
 | MLS marking | `last_resort` extension, `LastResort` in the leaf capabilities | none |
 | After a join | private bundle **kept** | private bundle deleted by `into_group` |
@@ -1964,6 +2020,20 @@ message could not be decrypted.
 being served twice, the pool prekey must not - and
 `apps/chat-delivery-service/src/controllers/devices.controller.static-fallback.spec.ts` pins the
 server's side of the promise, so the pair cannot drift apart silently.
+
+**When the fallback is replaced (2026-12-03).** A round republishes the last-resort package the
+device already holds, and mints a new one only once no held package has **half its lifetime** left
+(`existing_last_resort_key_package`, `LAST_RESORT_REPUBLISH_MIN_REMAINING`). Until then the
+threshold was the package's own expiry, so every published row died on the server before its device
+replaced it, and stayed dead for as long as the device was away. Now a published row outlives 42
+days of absence; a row that still elapses belongs to a device that ran no round for that long, and
+the server answers `expired` for it. The replaced package stays on the device until its own lifetime
+ends, because a peer may hold it. Pinned by `frontend/mls-core/tests/last_resort_rotation.rs`;
+measurement in [key-package-pool](key-package-pool.md#an-expired-last-resort-row-is-a-rotation-that-waited-for-the-expiry-2026-12-03).
+
+**The pool is topped up while connected.** A claim that leaves fewer than 25 usable one-time packages
+sends the device a `key_packages_low` control frame, and the device runs the round a connection
+runs ([key-package-pool](key-package-pool.md#a-claim-tells-the-device-its-pool-is-low-2026-12-03)).
 
 ### The 84-day lifetime outlives the device
 
@@ -2095,8 +2165,9 @@ resubmission and a settlement's request all lend). The rules, each enforced by t
 by its callers:
 
 - **Only the commit holding the mutex for that group lends** (`runCommitUnderMlsLock(groupId)` names
-  the group as the mutex is granted, synchronously); any other loan is refused before the request
-  starts.
+  the group as the mutex is granted, synchronously; `runCommitsUnderMlsLock` names a batch's groups
+  the same way, [the batch](#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)); any other loan,
+  or one naming a group the hold did not, is refused before the request starts.
 - **Only the drain borrows, one frame at a time, never for the committing group nor for an
   unaddressed frame** (`acquireMlsLockForFrame`). Every other acquirer - a catch-up that swaps the whole
   client, a Welcome, a settlement, another commit, a key-package worker - stays exclusive of the commit
@@ -2171,6 +2242,16 @@ network wait taken under the mutex outside a commit - a frame waits for those as
 `BaseMlsService.crossGroupDrain.test.ts` (the real transaction and drain: B decrypted and ACKed while
 A's answer is held; A's own frame applied only after its merge; a kept-unknown commit settled after
 three loans).
+
+**Every accepted commit says where its hold went** (2026-11-26, `commitHoldTiming.ts`):
+`[COMMIT] <group>... accepted at epoch N - waited W ms for the MLS mutex, held H ms (checkpoint C ms,
+request R ms, A attempts)`, ending `, shared by a batch of K commits)` when the hold was shared. A
+commit is never lent to another COMMIT, so holds queue: W is that queue, C the whole-state
+checkpoint before the first request (it grows with the number of groups the device holds), R the
+gate's round trip - both SHARED by a batch, so each member's line carries the whole of each. It is
+the line that measures a new device's restore on the answering side
+([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md),
+[the batch](#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)).
 
 **The server's commit lock lives 5 s; the client waits 30 s - so a resubmission can overlap its own
 first request.** The Redis lock (`EX 5`, `messaging.service.ts`) expires while a first request
@@ -2308,6 +2389,108 @@ owing nothing. The connection drain clears every recipient of its pass and sched
 after it; a recipient that names no device is a defect of the record, dropped unsent and said as
 one, never reported as a server refusal.
 
+#### Adds waiting for the mutex share one hold (2026-11-29)
+
+**The cause.** A member device answers a new device's restore with one Add per group
+(`handleWelcomeRequest` -> `addMember` / `replaceMember`), and each Add held the global MLS mutex
+alone: stage, a checkpoint of the WHOLE state, the round trip to the gate, the merge. Measured on
+2026-11-24 (153 groups): ~2 Welcomes a second, 75 s of Adds in a row, and the restore's history
+waited behind them ([the entry](../backlog.d/p2-a-new-device-restore-is-paced-by-one-device-adding-it-group-by-group.md)).
+Nothing in MLS serialised those Adds: each group has its own epoch, its own gate and its own add
+lock. Only this device's mutex did.
+
+**The mechanism** (`commitBatch.ts`, `BaseMlsService.runCommitBatch`,
+`MlsPerGroupScheduler.runCommitsUnderMlsLock`). A commit run with `batchable` - today exactly the
+one-device Adds - joins a queue instead of asking for the mutex alone. When no batch is waiting, one
+is started; **its members are read AT THE GRANT**: every batchable commit that waited, oldest first,
+at most `COMMIT_BATCH_MAX_GROUPS` (16), never two of one group. What it leaves starts the next batch
+at once. Inside one hold, under every member's epoch-send barrier and with every member's frames held
+back:
+
+1. each stage in turn - rate limit, settle of a kept commit, budget, stage, record - a member refused
+   here is refused alone;
+2. ONE checkpoint, which exports the whole state and so holds every stage: each member's invariant
+   (on disk before its first request) is met by the same write, and a failure of it is read for each
+   member exactly as a lone commit reads its own (`refuseUnsentStage`);
+3. the FIRST requests together, under ONE loan of the mutex to other groups' frames
+   (`lendMlsLockWhile` with the batch's groups). Anything that throws around them - a loan that
+   could not be opened - is each member's "no answer", and the lone path's resubmission and
+   unknown-outcome handling follow: no staged member is ever left untracked;
+4. each answer alone, in the batch's order, by the same code a lone commit runs
+   (`resolveFirstRequest`, `finishAcceptedCommit`): merge, or clear and catch up, or resubmit, or keep
+   it unknown (indexed in `unresolvedGroups`, per group). Every answer already in hand is resolved
+   BEFORE any seat-claim rebuild (below), so a rebuild never spends the shared budget a later
+   member's resubmission needed. The callers' promises settle after the hold ends, as a lone
+   commit's do.
+
+**A seat-claim rebuild stays inside the hold, as a lone commit's does.** A member answered
+`409 SEAT_CLAIM_OVERTAKEN` has its stage cleared and its attempt 2 staged at once, under the same
+hold (`commitAttemptsLocked` from attempt 2, the batch's budget). Its group is still held back, so no
+frame - another member's Remove above all - can move the tree between the clear and the new stage;
+releasing the hold first would have let one in and re-staged the Add on a tree whose premise nobody
+re-read (review of #4269, P2).
+
+**Each member's send barrier falls as soon as THAT member is resolved** - merged, refused, or kept
+unknown (`raiseEpochAdvance`, lowered per member). From then on its group is where a lone commit
+would leave it, and a send there encrypts without the mutex, so a slow member does not hold the
+user's sends in the other fifteen groups. Its FRAMES are another matter: every member's group's
+frames stay held back until the hold ends, because the hold, not the member, names the groups.
+
+**What a frame of a batched group waits for, honestly.** The whole hold: up to 16 stages, the shared
+checkpoint, the parallel first requests with their `write` deadline (30 s), any member's
+resubmission (one at a time, each up to its deadline), and up to 16 merges and catch-ups.
+**`COMMIT_LOCK_HOLD_BUDGET_MS` (90 s) does NOT bound that** (review of #4269, P3): the budget only
+refuses to START a request to the gate that could not end inside it. Each merge, and each refused
+member's catch-up (`catchUpOnRefusedCommit`: a read of the commit log under its own `read`
+deadline, then a replay), runs after the last request, under the hold, ungated - one of each for a
+lone commit, up to sixteen for a batch. The catch-ups stay inside the hold deliberately: the refusal
+has just proved that group's epoch stale, and a hold released first would let a commit of that group
+queued behind it stage on the stale epoch, to be refused in its turn - a race that heals, which is a
+defect. In the common case (Adds accepted) the ungated work is sixteen local merges.
+
+**A group's commits are granted in the order they asked, whatever their kind.** A batch reads its
+members at its grant, so without a rule an Add that asked AFTER a lone Remove (or leaf refresh) of its
+group would be committed BEFORE it, merely because the batch it joined had asked for the mutex
+first. Every commit takes a stamp on ONE arrival order (`MlsPerGroupScheduler.stampArrival`, a
+counter), and `takeAtGrant` leaves for the next batch a group whose commit run alone asked earlier
+and still waits (`loneCommitWaitsBefore`); that next batch queues behind it. A lone commit that
+asked AFTER the Add keeps its place behind the batch.
+
+**The sixteen members share ONE hold budget, and on a degraded network that shows.** A member whose
+resubmission would start past the budget is kept UNKNOWN rather than resubmitted, and a member
+staged after slow earlier stages, or checked after a slow checkpoint, is refused
+`lock_budget_spent` before it is sent. More such members appear than with sixteen lone holds, each
+with a budget of its own. It is safe: an unknown member is kept and indexed per group
+(`unresolvedGroups`), and the next connection, send or commit in that group settles it; a refused
+one sent nothing, and its asker asks again.
+
+**Why no race is created, rather than healed.** RFC 9420 lets one commit win per epoch; two commits
+of the SAME group in one hold would have the second staged on an epoch the first is about to change,
+and the queue never takes them (`takeAtGrant`). Commits of different groups share no epoch, no gate
+row, no add lock and no staged state - a request of group A changes nothing a member of group B
+reads. The batch boundary is an EVENT (the grant), never a window on a clock: a lone Add is a batch
+of one, granted as soon as the mutex is free, and nothing waits for company. The bound is a COUNT,
+so a burst of 153 Adds is ten holds, each normally far inside `COMMIT_LOCK_HOLD_BUDGET_MS` (what a
+frame waits for when it is not, above).
+
+**Not batched:** every other commit - bulk Adds of a creation, Removes, leaf refreshes, external
+joins, settlements - runs alone exactly as before. Widening `batchable` to one is a review of that
+commit's caller, not of this mechanism.
+
+**Pinned by** `commitBatch.test.ts` (the queue's rules), `mlsPerGroupScheduler.test.ts` (a batch
+holds back every member's frames and lends only to the others'), and
+`BaseMlsService.commitBatch.test.ts` (the real transaction: stages, ONE checkpoint, every first
+request before any answer, each merge; a refused member cleared alone; a checkpoint that stored
+nothing clears every stage and sends nothing; two Adds of one group in two holds; a lone Add granted
+at once; and, per member: a 409 rebuild staged again before the hold releases with no frame of its
+group between; no answer twice kept unknown and indexed while the others merge; a checkpoint that
+may have landed keeping every member unknown; a stage refusal alone; the shared budget running out
+mid-batch; every answer in hand resolved before a rebuild; a lone commit of the group that asked first
+never overtaken, and one that asked after kept behind; a stage with no record cleared, or indexed when
+its clear fails; another group's frame applied under the loan; the send barrier lowered per member; a
+refused loan read as each member's "no answer"; a restart from the shared checkpoint settling both
+kinds). **The reading that closes it** is the entry's: the same restore on dev, both sides logged.
+
 #### A device the gate did not admit is owed no Welcome - the commit's answer says so (2026-10-25)
 
 Measured on the rig (DEV-3): a member's pending sweep added a device its owner revoked while the Add
@@ -2322,8 +2505,10 @@ Welcome gate's own refusals): `no_key_package` and `unresolved_identity` (no Key
 resolve the target by, `WELCOME_TARGET_UNKNOWN`), `not_entitled` and `departure_in_progress` (a key
 group's member gate refusing the person, which the Welcome is held to as well - `403
 WELCOME_TARGET_NOT_MEMBER`, met on RM-5 2026-10-26). NOT `not_enrolled`, which the sender's own
-`registerMember` enrols before a Welcome that then lands, nor `already_active` (a re-Add, whose
-Welcome lands); an unknown reason is inert. For the two key-group reasons nothing re-sends that
+`registerMember` enrols before a Welcome that then lands, nor `already_active` (no longer answered
+since 2026-12-02: an Add of a device whose seat already holds the answer refuses the whole commit,
+`admit_redundant` - [mls-availability-no-holder](mls-availability-no-holder.md#2-who-answers-a-further-devices-ask));
+an unknown reason is inert. For the two key-group reasons nothing re-sends that
 Welcome, and a member's next Add does not help either: the refused leaf is still in the tree, and an
 admission skips a device that already holds one. A person granted access later, or whose departure
 is decided cancelled, comes back through the device's OWN external join once its seat claim holds
@@ -3419,7 +3604,7 @@ their MLS client from ONE snapshot and a send from the tab whose ratchet is behi
 generation the peer has already consumed, then dropped silently (WP-MULTITAB-1).
 
 **The Web Locks API is the path every real browser takes**: one exclusive `canari-tab-leader` lock,
-held until `beforeunload` - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
+held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
 read-modify-write on `localStorage`. The `BroadcastChannel` + heartbeat implementation is the
 fallback for engines without `navigator.locks` (Tauri WebKitGTK, very old browsers), and
 `canari-mls-tab` still carries the promotion messages on both paths (the take-over request was removed on 2026-11-08, with the follower banner).
@@ -3592,7 +3777,7 @@ later record waits while an earlier one runs in another document), `channelSeal.
 **held** by client `BCDAE226...` and **pending** for client `BCDAE226...` - the same client id on
 both sides, in a browser profile with exactly one page. A Web Locks `clientId` names a document, so
 that document was waiting for a lock it already held, and the only thing that releases that hold is
-its own `beforeunload`. On screen: *"Messagerie chiffree active dans un autre onglet"*, a
+its own unload. On screen: *"Messagerie chiffree active dans un autre onglet"*, a
 *Hors-ligne* header, and not one community ever listed - permanently, with no other tab in
 existence.
 

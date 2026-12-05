@@ -1,4 +1,5 @@
 import { readMlsOpaque } from './mls-tls';
+import { asciiLowercase, parseLeafIdentity } from './sanitize';
 
 /** RFC 9420 `ProtocolVersion.mls10`. */
 const MLS10 = 1;
@@ -27,36 +28,85 @@ const CREDENTIAL_BASIC = 1;
  * against the tree it holds (`refuse_foreign_external_remove` in `mls-core`).
  */
 export function groupInfoLeafIdentity(groupInfoBase64: string, leafIndex: number): string | null {
-  const bytes = Buffer.from(groupInfoBase64, 'base64');
-  const tree = readRatchetTreeExtension(bytes);
+  const tree = readRatchetTreeExtension(Buffer.from(groupInfoBase64, 'base64'));
   if (!tree) return null;
+  let found: string | null = null;
+  walkTreeLeaves(tree, (index, identity) => {
+    if (index !== leafIndex) return false;
+    found = identity;
+    return true;
+  });
+  return found;
+}
 
+/**
+ * Whether the ratchet tree a stored external-join base carries holds a leaf of `userId` - `true`,
+ * `false`, or null when the base carries no tree or its bytes do not parse to the end.
+ *
+ * THE SERVER'S READING OF THE ADMISSION RULE'S ONE FACT (slice 4 of the admission fix-forward,
+ * docs/wiki/protocols/admission-fix-forward.md): the entrant's `external_join_standing` and every
+ * member's `judge_external_commit` read the same question off the same tree - does the user entering
+ * by external commit already hold a leaf? The base this row stores at the commit's base epoch IS that
+ * tree, so the ordering point can answer it before the epoch moves. Users are compared as `mls-core`'s
+ * `canonical_user_of` compares them: the user half ASCII-lowercased ({@link asciiLowercase}), and a
+ * legacy bare credential (no `:`) read as a user id. A `false` is said only once EVERY node was read,
+ * so a tree that stops parsing half-way never reads as "no leaf"; a `true` may stop at the first leaf.
+ * Nothing here verifies the GroupInfo's signature, as for {@link groupInfoLeafIdentity}.
+ */
+export function groupInfoHoldsUser(groupInfoBase64: string, userId: string): boolean | null {
+  const tree = readRatchetTreeExtension(Buffer.from(groupInfoBase64, 'base64'));
+  if (!tree) return null;
+  const wanted = asciiLowercase(userId.trim());
+  let holds = false;
+  const complete = walkTreeLeaves(tree, (_index, identity) => {
+    holds = identity !== null && leafUserOf(identity) === wanted;
+    return holds;
+  });
+  return holds ? true : complete ? false : null;
+}
+
+/** The canonical user half of a leaf identity (`mls-core`'s `canonical_user_of`), or null. */
+function leafUserOf(identity: string): string | null {
+  if (identity.length > 0 && !identity.includes(':')) return asciiLowercase(identity);
+  const leaf = parseLeafIdentity(identity);
+  return leaf ? asciiLowercase(leaf.userId) : null;
+}
+
+/**
+ * Walks every node of a `ratchet_tree` vector, handing each LEAF slot to `visit` with its leaf index
+ * and its BasicCredential identity (null for a blank leaf); `visit` returns `true` to stop. Answers
+ * `true` when the walk stopped or reached the end, `false` when the bytes stopped parsing first.
+ * Leaf `i` is node `2i` (RFC 9420 section 4.1).
+ */
+function walkTreeLeaves(
+  tree: Buffer,
+  visit: (leafIndex: number, identity: string | null) => boolean
+): boolean {
   let offset = 0;
-  const target = leafIndex * 2;
   for (let node = 0; offset < tree.length; node++) {
     const present = tree[offset];
     offset += 1;
     if (present === 0) {
-      if (node === target) return null;
+      if (node % 2 === 0 && visit(node / 2, null)) return true;
       continue;
     }
-    if (present !== 1 || offset >= tree.length) return null;
+    if (present !== 1 || offset >= tree.length) return false;
     const nodeType = tree[offset];
     offset += 1;
     if (nodeType === 1) {
       const leaf = readLeafNode(tree, offset);
-      if (!leaf) return null;
-      if (node === target) return leaf.identity;
+      if (!leaf) return false;
+      if (visit(node / 2, leaf.identity)) return true;
       offset = leaf.next;
     } else if (nodeType === 2) {
       const next = skipParentNode(tree, offset);
-      if (next === null) return null;
+      if (next === null) return false;
       offset = next;
     } else {
-      return null;
+      return false;
     }
   }
-  return null;
+  return true;
 }
 
 /** The `optional<Node> ratchet_tree<V>` vector's contents, or null when the base carries none. */

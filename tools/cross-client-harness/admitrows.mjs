@@ -548,3 +548,148 @@ export function noAskOwn(kinds) {
   }
   return out;
 }
+
+// ── ADM-11 / ADM-12: the card for a seat that is NOT an ask (slice 2 of the admission fix-forward) ──
+//
+// Runner `archive/admitcard.mjs`, which builds the state S15 could not reach through the product's own
+// path (`docs/wiki/protocols/admission-fix-forward.md`): the person's only leaf removed by a commit while
+// the roster seat stands, THEN a new device whose external commit a request-stage fault keeps from the
+// server, so its fallback asks a member.
+
+/**
+ * The rows `archive/admitcard.mjs` plays, from one revocation: two groups, one answered each way. Not in
+ * {@link ADMIT_ROWS}: those follow a group link, and `archive/admit.mjs` plays only them.
+ */
+export const ADMIT_CARD_ROWS = {
+  'ADM-11': {
+    devices: ['W6', 'W9'],
+    what: "the person's only device revoked and its leaf removed, a new device of theirs asks by itself and builds no external commit (slice 3): W6 shows the card, and Refuser removes the seat",
+  },
+  'ADM-12': {
+    devices: ['W6', 'W9'],
+    what: 'the same state in a second group: W6 shows the card, Accepter brings the person back, and the new device reads a message sent after',
+  },
+};
+
+/**
+ * A WITNESS on the commit route, ONE RULE PER ROW GROUP: since slice 3 a device holding no leaf of its
+ * account in a group's tree builds no external commit and asks a member, so these rules catch NOTHING
+ * on a client at that build. Were one built, it is answered `503` at the REQUEST stage - the server
+ * never sees it, so the state the rows read is not changed by it - and counted, which fails both rows
+ * ({@link noOwnCommit}). Scoped by `bodyIncludes` to the two groups the rows created (the commit route
+ * carries the group in its body): a commit of the person's in any other conversation is neither held
+ * back nor counted.
+ *
+ * @param {string[]} groupIds the row groups
+ * @returns {object[]} the rules `armFault` takes
+ */
+export const admitCardFaults = (groupIds) => groupIds.map((id) => ({ match: '/api/mls/commit', method: 'POST', bodyIncludes: id, fault: 'status-unsent 503' }));
+
+/**
+ * The new device's OWN word that it read its tree and found no leaf of its account in this group -
+ * `requestReAdd`'s `[READD] <g8>... externalJoin -> no_leaf_of_user` (`recovery.ts`), the branch that
+ * asks a member as a new person instead of building a commit. A witness that caught nothing proves
+ * nothing by itself: this line is the positive control that the door was read, per group.
+ *
+ * @param {string[]} lines the new device's console, unstamped
+ * @param {string} groupId the group
+ * @returns {number}
+ */
+export function noLeafReadLines(lines, groupId) {
+  const line = `[READD] ${String(groupId).slice(0, 8)}... externalJoin -> no_leaf_of_user`;
+  return (lines ?? []).filter((l) => l === line || l === line.replace('...', '\u2026')).length;
+}
+
+/**
+ * THE STATE THE CARD NEEDS, read before a new device enrols: the revocation answered 2xx, and in every
+ * row group the person's seat STANDS (on the roster, not an ask) while none of their devices is active.
+ *
+ * @param {{revoked: {status?: number, err?: string}, after: Record<string, {seat: {state: string, active: number}}>, rows: string[]}} p
+ */
+export function noLeafPremise({ revoked, after, rows }) {
+  return [
+    { what: `the subject's only device was revoked (${revoked?.err ?? revoked?.status ?? 'no answer'})`, ok: revoked?.status >= 200 && revoked?.status < 300 },
+    ...rows.flatMap((r) => [
+      { what: `${r}: the person's seat stands, not an ask (${after[r]?.seat?.state})`, ok: after[r]?.seat?.state === 'admitted' },
+      { what: `${r}: no device of the person is active - their leaf is gone (${after[r]?.seat?.active})`, ok: after[r]?.seat?.active === 0 },
+    ]),
+  ];
+}
+
+/**
+ * The asks the member's console raised for the person in one group: `[JOIN_REQUEST] <user> asks to
+ * join <g8>... - a member's answer is awaited` (`joinRequests.svelte.ts`). The user is matched on its
+ * 8-hex prefix, as the line may shorten it.
+ *
+ * WHY THIS LINE AND NOT THE BRANCH'S OWN: `askAMemberToAdmit` narrates through the sweep's log, which
+ * never reaches the console (the sixth run read none of its lines while the card showed). The line
+ * that does is the store's, and it is the same for a link ask; what makes it the seat branch is the
+ * row's own premise - no link was ever minted for these groups, and the seat read `admitted`, not
+ * `waiting`, before the new device existed ({@link noLeafPremise}).
+ *
+ * @param {string[]} lines the member's console, unstamped
+ * @param {string} userId the person
+ * @param {string} groupId the group
+ * @returns {number}
+ */
+export function askLinesFor(lines, userId, groupId) {
+  const user = String(userId).toLowerCase().slice(0, 8);
+  const group = String(groupId).slice(0, 8);
+  return (lines ?? []).filter((l) => l.startsWith(`[JOIN_REQUEST] ${user}`) && l.includes(` asks to join ${group}`) && l.endsWith("a member's answer is awaited")).length;
+}
+
+/**
+ * The member's own word that its Decline REMOVED a seat that was not a link ask - the server's
+ * `removed` answer (`joinAnswers.ts` `DECLINE_OUTCOME_LINE`), the one answer only the slice-2 Decline
+ * (with a tree epoch) can get. The line names the person, not the group: read it in a window holding one Decline.
+ *
+ * @param {string[]} lines the member's console since the Decline, unstamped
+ * @param {string} userId the person
+ * @returns {number}
+ */
+export function seatRemovedLines(lines, userId) {
+  const user = String(userId).toLowerCase().slice(0, 8);
+  return (lines ?? []).filter((l) => l.startsWith(`[JOIN_REQUEST] ${user}`) && l.endsWith('declined - their seat, not an invitation-link ask, is removed')).length;
+}
+
+/** The card showed, and the member's store raised the ask for this group. Shared by both rows. */
+const cardRaised = (card, asks) => [
+  { what: `W6 shows the card (${ms(card)})`, ok: card !== null },
+  { what: `W6 raised the ask for the person in this group (${asks} line(s))`, ok: asks > 0 },
+];
+
+/**
+ * Slice 3's door, read on the run: the new device read no leaf of its account in this group's tree
+ * (`noLeaf`, {@link noLeafReadLines}) and built NO external commit for it - it asked. `external` is
+ * what the witness ({@link admitCardFaults}) caught for THIS row's group.
+ */
+const noOwnCommit = (external, noLeaf) => [
+  { what: `the new device read no leaf of its account in the group's tree (${noLeaf} line(s))`, ok: noLeaf > 0 },
+  { what: `the new device built no external commit, it asked a member (${external} caught by the witness)`, ok: external === 0 },
+];
+
+/**
+ * ADM-11: the card, Refuser removed the seat. The server's refusal of a commit by the person once
+ * their seat is gone (`403 NOT_A_MEMBER`) was read on 2026-11-26 with a client that still built one;
+ * a client at slice 3 builds none, so there is nothing of the person's to send.
+ */
+export function declinedCardOwn({ card, asks, seatLine, seat, external, noLeaf }) {
+  return [
+    ...cardRaised(card, asks),
+    ...noOwnCommit(external, noLeaf),
+    { what: `the member read its Decline as a seat removed, not a link ask withdrawn (${seatLine} line(s))`, ok: seatLine > 0 },
+    { what: `Refuser removed the seat (${seat?.state ?? 'not answered'})`, ok: seat?.state === 'absent' },
+    { what: `no device of the person is left (${seat?.active ?? '-'})`, ok: seat?.active === 0 },
+  ];
+}
+
+/** ADM-12: the card, Accepter brought the person back, and their new device reads the conversation. */
+export function acceptedCardOwn({ card, asks, seat, listed, received, external, noLeaf }) {
+  return [
+    ...cardRaised(card, asks),
+    ...noOwnCommit(external, noLeaf),
+    { what: `Accepter admitted the person (${seat?.state ?? 'not answered'}, ${seat?.active ?? 0} active seat(s))`, ok: seat?.state === 'admitted' && (seat?.active ?? 0) > 0 },
+    { what: `the new device lists the conversation (${listed ? 'listed' : 'NOT listed'})`, ok: listed },
+    { what: `the new device reads a message sent after the Accept (${received})`, ok: received === 1 },
+  ];
+}

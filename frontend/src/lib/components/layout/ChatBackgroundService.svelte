@@ -7,6 +7,14 @@
   import { drainNseOutcomes } from '$lib/mobile/nseOutcomes';
   import { drainNativePushLog } from '$lib/mobile/nativePushLog';
   import { resolve } from '$app/paths';
+  import {
+    confirmNotepadMoved,
+    notepadDoneMark,
+    readNotepadForMove,
+    runNotepadMigration,
+  } from '$lib/utils/chat/notepadMigration';
+  import { findSelfConversation } from '$lib/utils/chat/conversations';
+  import { getTabLeadership } from '$lib/mls-client/tabLeader';
   /**
    * Always-on layout component for the MLS session lifecycle.
    *
@@ -38,14 +46,15 @@
     setDeviceKeyPersistence,
   } from '$lib/utils/deviceKeyVault';
   import type { SessionExpiredOutcome } from '$lib/composables/session/sessionTypes';
-  import { endExpiredSession } from '$lib/composables/session/endExpiredSession';
+  import { endExpiredSessionAndLeave } from '$lib/composables/session/endExpiredSession';
   import { setMlsSessionLostHandler, type MlsSessionLoss } from '$lib/mls-client/mlsSessionLoss';
   import { reopenAtPinGate } from '$lib/composables/session/reopenAtPinGate';
   import {
     decideAutomaticRestart,
     DeviceRestartUnfinishedError,
     oneSettlePerAccount,
-    PinResetRefusedError,
+    fencePinResetAttempt,
+    pinResetAnswerOf,
     runDeviceRestart,
     runPinReset,
     serverPinSaltFingerprint,
@@ -75,11 +84,16 @@
     setSessionExpiredHandler,
     type SessionExpiredTarget,
     setSignOutHandler,
+    setVisitorSignOutHandler,
+    endSessionByChoice,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
+    leaveAfterPassingEnding,
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
+  import { isVisitorAccount } from '$lib/stores/visitorSession';
   import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
+  import { startMinesweeperResend } from '$lib/minesweeper/pendingResend';
   import {
     noteUnlockNeedsMember,
     noteUnlockUnattended,
@@ -119,7 +133,7 @@
   } from '$lib/utils/graine/departureCommitter';
   import { forgetRevokedLeafAnswers } from '$lib/utils/graine/rosterReconcile';
   import { forgetAllKeyGroupConvergence } from '$lib/utils/graine/keyGroupConvergence';
-  import { isReadingConversationNow } from '$lib/utils/chat/arrivalRuntime';
+  import { isReadingConversationNow, readToneOwed } from '$lib/utils/chat/arrivalRuntime';
   import type { ConversationContext } from '$lib/composables/useConversations.svelte';
   import {
     writeFieldsOf,
@@ -133,7 +147,10 @@
     adoptNativeOutboxEntries,
     adoptOutboxPublishedUpload,
     endOutboxPublishWait,
+    getOutbox,
   } from '$lib/utils/chat/outbox';
+  import { holdWhileLeaving, runLeavingFlushes } from '$lib/utils/backgroundFlush';
+  import { resumeOwed } from '$lib/stores/resumeOwed.svelte';
   import { MlsSessionVacantError } from '$lib/mls-client';
   import type { IStorage, StoredMessage } from '$lib/db';
   import { deliveryUrl } from '$lib/utils/apiUrl';
@@ -157,7 +174,8 @@
     setNativeQuickReplySender,
     settleNativeQuickRepliesAtSignOut,
   } from '$lib/mobile/quickReplyDrain';
-  import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
+  import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
+  import { createScreenLifecycle, runLeave, type ScreenLifecycle } from './screenLifecycle';
   import { buildConversationRow } from '$lib/utils/chat/conversations';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
   import {
@@ -165,6 +183,11 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import {
+    heldGroupNames,
+    mirrorGroupNames,
+    openGroupNameMirror,
+  } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -204,10 +227,13 @@
   import { forgetSeedsHandedToLeader, seedRepairExecutors } from '$lib/utils/graine/repair';
   import { onLeaderTabChanged } from '$lib/mls-client/tabLeader';
   import { flushActiveMlsStateEncrypted } from '$lib/mls-client/mlsStatePersisterRegistry';
+  import { refusesCommitsHere } from '$lib/mls-client/stateAuthority';
+  import { Log } from '$lib/utils/Log';
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
+  import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
@@ -225,6 +251,18 @@
 
   // The PIN lock sits under the call's rung: while it is up, a call is the banner it covers.
   $effect(() => callView.setLocked(showPinModal));
+
+  // A CONVERSATION THAT LEAVES THE LIST TAKES ITS DRAFT WITH IT (left, deleted, removed from): the
+  // entry used to stay until sign-out, and a conversation joined again showed the old text. Here and
+  // not in the chat page, because the page unmounts on a route change while removals keep arriving.
+  let listedKeys: ReadonlySet<string> = new Set();
+  $effect(() => {
+    const now = new Set(globalConvs.conversations.keys());
+    untrack(() => {
+      globalMessaging.forgetDraftsOfLeft(listedKeys, now);
+      listedKeys = now;
+    });
+  });
 
   // A CONVERSATION THAT ENDED TAKES ITS NOTIFICATIONS WITH IT. Opening the app clears no banner any
   // more (owner, 2026-11-21), so a conversation deleted, left, excluded from, or whose salon or
@@ -276,6 +314,21 @@
     // dismiss the lingering incoming-call OS notification.
     void globalNotifs.dismissIncomingCall();
   });
+
+  /** The screen's leave/return sequence, built in `onMount` (`screenLifecycle.ts`). */
+  let screenLifecycle: ScreenLifecycle | null = null;
+
+  /**
+   * A SESSION THAT ENDED OWES NO RETURN (review of #4249): a sign-out or a lost MLS session with no
+   * screen edge left `resumeOwed` set, and the next login said "reconnecting" over a working
+   * connection. The sequence forgets its owed return, and the notice is cleared even before it exists.
+   */
+  function forgetOwedReturn(): void {
+    // Bumps the sequence's session too: a return still in its chain that fails now owes nothing. A
+    // return owed and dropped here is said by the sequence (`sessionEnded`), once.
+    screenLifecycle?.sessionEnded();
+    resumeOwed.set(false);
+  }
 
   /**
    * The LANDING (`notifNav.landing`, one per tap) we have already routed for. Plain (non-reactive)
@@ -369,6 +422,7 @@
         globalConvs,
         convCtx(),
         id,
+        notifNav.from,
         (channelId) => (globalChannels.selectedChannelConversationId = channelId)
       )
     ) {
@@ -439,6 +493,16 @@
     );
   });
 
+  /**
+   * The won ranked Minesweeper games still owed to the server are resent wherever the app is: once the
+   * session is up, when the link returns and on each foreground (a win is never lost to a closed page).
+   */
+  $effect(() => {
+    const answered = sessionAnsweredFor();
+    if (!answered) return;
+    return startMinesweeperResend(answered);
+  });
+
   /** Load MLS group members while a group call is active so all avatars can be shown. */
   $effect(() => {
     if (globalSession.callState === 'idle' || !globalSession.isLoggedIn) return;
@@ -484,6 +548,11 @@
    */
   let restartOffered = $state(false);
   /**
+   * Another tab holds an interrupted re-seal of this state (`reseal_owed_elsewhere`): neither the
+   * restart nor the forgot-PIN reset is offered - both would wipe what that tab can still finish.
+   */
+  let resealOwedInOtherTab = $state(false);
+  /**
    * The accounts this page has restarted as a new device ({@link restartThisDevice}). A second
    * proven-gone key right after a restart is not restarted again: it could only loop, so it is
    * accused and shown instead. A fact of this page, which a reload starts empty.
@@ -528,8 +597,53 @@
     if (globalSession.isLoggedIn) {
       keyReadRefused = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
     }
   });
+  // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
+  // conversations are all drawn, from the leader tab only (a follower neither creates nor posts on
+  // its own), and again when "Mes notes" itself appears here - the one fact a run waiting for it was
+  // waiting on. A run in flight is never doubled: the second trigger joins it.
+  //
+  // THE KEY, NOT THE MAP: iterating the conversations subscribes to EVERY row's change, so a run that
+  // ended owing the move (queued, waiting, unanswered) was started again - a notepad read, a key read
+  // and a decrypt - by every message landing anywhere. Derived to the self row's key, the effect
+  // re-runs only when "Mes notes" appears, goes or changes key.
+  let notepadRun: Promise<unknown> | null = null;
+  const selfConversationKey = $derived(
+    findSelfConversation(globalConvs.conversations)?.[0] ?? null
+  );
+  $effect(() => {
+    const accountId = globalSession.userId;
+    if (!globalSession.isLoggedIn || !accountId || !globalConvs.conversationSourcesSettled) return;
+    void selfConversationKey;
+    untrack(() => {
+      if (getTabLeadership() === 'follower' || notepadRun) return;
+      notepadRun = runNotepadMigration({
+        userId: accountId,
+        readNotepad: readNotepadForMove,
+        ensureSelfConversation: async () => {
+          const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
+          if (!outcome.ok) return { waiting: outcome.reason };
+          return outcome.key ? { key: outcome.key } : { waiting: 'no conversation key answered' };
+        },
+        heldAs: (messageId) => globalMessaging.heldAs(messageId, msgCtx()),
+        send: async (text, key, messageId) =>
+          (await globalMessaging.sendTextTo(text, key, msgCtx(), messageId)).outcome,
+        confirmMoved: confirmNotepadMoved,
+        doneMark: notepadDoneMark(accountId),
+        log: appendLog,
+      })
+        // Silent once the move is behind this account: that is every later session.
+        .then((outcome) => {
+          if (outcome !== 'done-before') appendLog(`[NOTEPAD] run ended: ${outcome}`);
+        })
+        .finally(() => {
+          notepadRun = null;
+        });
+    });
+  });
+
   // A NOTIFICATION NAMES A MEMBER BY THEIR NICKNAME IN THAT CONVERSATION (owner, 2026-11-14), and
   // the native push path reads it from the device's copy (`nicknameMirror.ts`): every register this
   // account stores is restated once per signed-in account, and every salon is placed in its
@@ -543,6 +657,37 @@
     if (!globalSession.isLoggedIn) return;
     noteSalonCommunities(globalChannels.channelWorkspaces);
   });
+
+  // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
+  // never told a group's name, so a killed app's push path reads the device's copy
+  // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
+  // it changes; an unchanged set writes nothing. The derived value is a TEXT, so a message that
+  // changes no name re-runs the derivation but never the effect; it carries the account the rows
+  // belong to, which tags the write (never the account signed in when the write runs).
+  const groupNamesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      : ''
+  );
+  // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
+  // sign-out retires the account's copy while the session still reads as signed in, and only a new
+  // session (the key emptied in between) writes it again.
+  let groupNameMirrorOpenFor: string | null = null;
+  $effect(() => {
+    const key = groupNamesKey;
+    if (!key) {
+      groupNameMirrorOpenFor = null;
+      return;
+    }
+    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    untrack(() => {
+      if (groupNameMirrorOpenFor !== account) {
+        groupNameMirrorOpenFor = account;
+        openGroupNameMirror(account);
+      }
+      void mirrorGroupNames(account, names);
+    });
+  });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
   let pinEntry = $state('');
@@ -554,7 +699,10 @@
   // 2026-11-16, decisions 14 and 24; docs/wiki/sessions.md).
   // Disabled once biometrics are configured, because the saved PIN would never be used (the
   // biometric flow takes over at the next launch).
-  let showStaySignedIn = $derived(!biometricConfigured);
+  // A PASSING COMPUTER IS NEVER OFFERED "Rester connecte": the device key stays session-scoped, so a
+  // closed tab keeps no way back in (docs/wiki/visitor-sign-in.md). Read from the server's sign-in answer.
+  let pinOnPassingComputer = $derived(isVisitorAccount(globalSession.userId || currentUserId()));
+  let showStaySignedIn = $derived(!biometricConfigured && !pinOnPassingComputer);
   let pinStaySignedIn = $state(pinGateStaySignedInDefault());
 
   // Post-login biometric enrolment offer sheet (Tauri only)
@@ -569,6 +717,84 @@
   let recoverProgress = $state<import('$lib/utils/chat/pinChange').PinOperationProgress | null>(
     null
   );
+
+  // The account PIN was RESET on another device while this one is unlocked: re-seal this device's
+  // history under the new PIN while the old key is still in memory (owner, 2026-12-02).
+  let showResealModal = $state(false);
+  let resealError = $state('');
+  let resealLoading = $state(false);
+  let resealProgress = $state<import('$lib/utils/chat/pinChange').PinOperationProgress | null>(
+    null
+  );
+
+  /**
+   * Offers the re-seal when the account's PIN was reset on another device - told by the server
+   * (`pin_reset_elsewhere`), or found on a reconnect or a return to the screen
+   * ({@link checkPinResetElsewhere}). Only to a live session in the leader tab on a PIN-derived key
+   * (`resealApplies`, which reads the SETTLED scheme: a phone mid-move to the hardware key is still
+   * pin-derived): a gate holds no key to re-seal with, and a hardware-held key is no function of the PIN.
+   */
+  async function offerResealAfterReset() {
+    if (!globalSession.isLoggedIn) {
+      appendLog('[PIN_RESEAL] no live session - nothing held to re-seal, the next unlock decides');
+      return;
+    }
+    if (showResealModal) return;
+    if (!(await globalSession.resealApplies(appendLog))) return;
+    resealError = '';
+    showResealModal = true;
+  }
+
+  /**
+   * Asks whether the account's PIN was reset since this state was sealed, and offers the re-seal when
+   * it was. The frame is sent once, to the devices connected at that moment; this is how one asleep
+   * or offline then - or whose modal was closed - is asked again.
+   */
+  async function checkPinResetElsewhere(trigger: string) {
+    if (!globalSession.isLoggedIn || showResealModal) return;
+    // A reconnect and a return to the screen fire together: one check at a time.
+    if (resealCheckInFlight) return;
+    resealCheckInFlight = true;
+    try {
+      if (await globalSession.pinResetElsewhereSuspected(appendLog)) {
+        appendLog(`[PIN_RESEAL] a reset elsewhere found on ${trigger} - offering the re-seal`);
+        await offerResealAfterReset();
+      }
+    } finally {
+      resealCheckInFlight = false;
+    }
+  }
+  let resealCheckInFlight = false;
+
+  /** Runs the re-seal with the typed NEW PIN; the modal stays open on every outcome but success. */
+  async function handleResealSubmit(_unused: string, newPin: string) {
+    resealError = '';
+    resealLoading = true;
+    resealProgress = { percent: 0, stage: 'verify' };
+    try {
+      const outcome = await globalSession.resealAfterResetElsewhere(newPin, appendLog, (p) => {
+        resealProgress = p;
+      });
+      if (outcome === 'resealed' || outcome === 'not_needed') {
+        // Both mean the stores are under the new PIN; the recorded salt says so to the next check.
+        showResealModal = false;
+        if (outcome === 'resealed') showToast(m.auth_pin_reseal_done(), 'info');
+        return;
+      }
+      resealError =
+        outcome === 'pin_not_chosen'
+          ? m.auth_pin_reseal_not_chosen()
+          : outcome === 'salt_moved'
+            ? m.auth_pin_reseal_salt_moved()
+            : m.auth_pin_reseal_mismatch();
+    } catch (e) {
+      resealError = localizedMessage(e, m.auth_pin_recovery_failed());
+      console.error('[PIN_RESEAL] the re-seal failed:', e);
+    } finally {
+      resealLoading = false;
+      resealProgress = null;
+    }
+  }
 
   /**
    * Enables the recovery link when a local MLS state exists and a PIN the server accepted did not
@@ -616,12 +842,20 @@
   }
 
   function applyPinFailure(uid: string, code: LoginErrorCode | undefined) {
+    // A PASSING COMPUTER'S ENDING AT THE GATE (its device reset, a binding refused, the durable-browser
+    // refusal) does not wait for a "Se deconnecter": the ending recorded the owed leave, and the page
+    // leaves now through the identity providers (a closed tab leaves it to the next load).
+    if (leaveAfterPassingEnding()) {
+      appendLog(`[PIN] Passing computer (${code}) - leaving through its identity providers now.`);
+      return;
+    }
     const removedNotice = noKeypadNoticeFor(code);
     if (removedNotice) {
       // THIS DEVICE WAS REMOVED FROM THE ACCOUNT (PIN audit row 18, 2026-11-20): the gate's own state,
       // no keypad - see `noKeypadNoticeFor`. The way on is the gate's "Se deconnecter".
       canRecoverPin = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
       pinError = '';
       pinGateRetry = null;
       pinGateNotice = removedNotice;
@@ -654,6 +888,7 @@
     if (code === 'pin_mismatch') isFirstPinSetup = false;
     keyReadRefused = withholdsResetForUnreadKey(code);
     restartOffered = offersDeviceRestart(code);
+    resealOwedInOtherTab = code === 'reseal_owed_elsewhere';
     // A TYPED PIN CAN MEET ANOTHER ACCOUNT'S STATE TOO, not only a saved unlock: `mls.owner` names
     // that account when this one's key does not open `mls.bin`. Read on every path, or the keypad
     // path offered the reset the saved-unlock path withheld.
@@ -686,6 +921,20 @@
   function askSaltForNextTry() {
     if (isFirstPinSetup) return;
     globalSession.prefetchPinSalt(appendLog);
+  }
+
+  /**
+   * This install's device id for `uid` (`ACCOUNT_KEY.deviceId`), or `undefined` when none is stored
+   * or storage refuses - the server then tells every device, this one included, which holds no
+   * session to re-seal at its gate.
+   */
+  function thisInstallDeviceId(uid: string): string | undefined {
+    try {
+      return localStorage.getItem(ACCOUNT_KEY.deviceId(uid)) ?? undefined;
+    } catch (e) {
+      appendLog(`[PIN_RESET] this install's device id could not be read: ${String(e)}`);
+      return undefined;
+    }
   }
 
   /** Opens the recovery modal (old PIN → new PIN, no data loss). */
@@ -924,6 +1173,7 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
+    resealOwedInOtherTab = false;
     _loginInProgress = false;
     globalSession.isLoginInProgress = false;
 
@@ -946,7 +1196,9 @@
     // account is the refused credential's: on a cold start no login has named it to the session yet.
     //
     // The sign-out is `endExpiredSession`'s decision: the revoked-device reset's own `clearAuth` counts.
-    await endExpiredSession({
+    // A PASSING COMPUTER'S ENDING then leaves through its identity providers instead of `/login`
+    // (`leaveEndedSession`). One function runs both, the one the tests drive.
+    await endExpiredSessionAndLeave({
       outcome,
       settleRevocation: () =>
         globalSession.settleSessionEndByRevocation(
@@ -956,8 +1208,9 @@
       signOut: clearAuth,
       loginPath,
       log: appendLog,
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin: () => void goto(resolve(internalPath(loginPath)), { replace: true }),
     });
-    void goto(resolve(internalPath(loginPath)), { replace: true });
   }
 
   /**
@@ -966,6 +1219,7 @@
    * revoked, erased or signed out - see `reopenAtPinGate`.
    */
   async function handleMlsSessionLost(why: MlsSessionLoss) {
+    forgetOwedReturn();
     await reopenAtPinGate({
       why,
       endLiveSession: () => globalSession.endLostSession(sessionCb()),
@@ -1007,13 +1261,12 @@
    * four minutes, and only a relaunch recovered. Ending the session here removes the race; releasing
    * the latch here is what lets the next sign-in start, whatever ended the previous one.
    */
-  function handleSignedOut(): Promise<void> {
+  function handleSignedOut(): void {
     noteUnlockNeedsMember();
+    forgetOwedReturn();
     // Before the teardown below lets go of the leaving account's store.
     settleLeavingQuickReplies();
-    // Resolves when the server's push deregistration has answered: `clearAuth` awaits it before it
-    // revokes the session.
-    const pushDeregistered = globalSession.endSession(sessionCb());
+    globalSession.endSession(sessionCb());
     // After the teardown, and whether or not there was a live session to tear down: the community
     // list of the leaving account goes, and a listing started on its token stops (F1/F2).
     globalChannels.forgetAccount(appendLog);
@@ -1030,7 +1283,6 @@
     // ...and the removals this device deferred to an actor, which a release is matched against.
     forgetDeferredRemovals();
     _loginInProgress = false;
-    return pushDeregistered;
   }
 
   /**
@@ -1058,10 +1310,17 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
-    appendLog('[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.');
+    resealOwedInOtherTab = false;
+    appendLog(
+      pinOnPassingComputer
+        ? '[AUTH] Sign-out from the PIN gate of a passing computer - ending the session, erasing the local state.'
+        : '[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.'
+    );
     // A failure here is a failure to REVOKE, never a reason to strand the user on a gate they asked
     // to leave - and a swallowed one would leave nothing behind, so it is accused by name.
-    await clearAuth('pin-gate').catch((e) => appendLog(`[AUTH] Sign-out: clearAuth failed - ${e}`));
+    await endSessionByChoice('pin-gate').catch((e) =>
+      appendLog(`[AUTH] Sign-out: the session end failed - ${e}`)
+    );
     await leaveSignedOut();
     dismissAuthPrompts();
     pinError = '';
@@ -1175,7 +1434,7 @@
         Promise.resolve([]),
       selectConversation: globalConvs.selectConversation,
       ensureMls: globalSession.ensureMls,
-      startDirectConversation: (targetUserId: string, opts?: { silent?: boolean }) =>
+      startDirectConversation: (targetUserId: string, opts: { silent: true }) =>
         globalConvs.startNewConversation(targetUserId, convCtx(), opts),
       getSelectedConversationId: () => globalConvs.selectedContact,
       reloadChannelHistory: (channelConversationId: string) =>
@@ -1244,6 +1503,7 @@
     const base = {
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
+      onPinResetElsewhere: () => void offerResealAfterReset(),
       invalidateRestores: () => globalConvs.invalidateRestores(),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
@@ -1280,7 +1540,6 @@
         origin: MessageBatchOrigin
       ) => globalMessaging.batchAddMessages(msgs, contactName, msgCtx(), origin),
       saveConversation: (name: string) => globalConvs.saveConversation(name, convCtx()),
-      selectConversation: globalConvs.selectConversation,
       onChannelMemberJoined: (event: any) => {
         if (!event.channelId) return;
         const channelConversationId = `channel_${event.channelId}`;
@@ -1484,21 +1743,7 @@
         // view reads to decide whether to offer a composer at all, so this is the whole difference
         // between learning of a new rule now and learning of it on the next full load.
         if (event.name || typeof event.viewerCanWrite === 'boolean') {
-          globalChannels.channelWorkspaces = globalChannels.channelWorkspaces.map((ws) => ({
-            ...ws,
-            channels: ws.channels.map((ch) =>
-              ch.id === channelConversationId
-                ? {
-                    ...ch,
-                    ...(event.name ? { name: event.name } : {}),
-                    ...(typeof event.viewerCanWrite === 'boolean'
-                      ? { canWrite: event.viewerCanWrite }
-                      : {}),
-                    ...(event.writePolicy ? { writePolicy: event.writePolicy } : {}),
-                  }
-                : ch
-            ),
-          }));
+          globalChannels.handleChannelUpdated(event);
           appendLog(
             `[CHANNEL] #${event.name ?? event.channelId} updated - canWrite=${String(event.viewerCanWrite ?? 'unchanged')} writePolicy=${event.writePolicy ?? 'unchanged'}`
           );
@@ -1538,6 +1783,7 @@
         workspaceId: string;
         imageMediaId?: string;
         channelsReordered?: boolean;
+        historyVisibility?: string;
       }) => {
         globalChannels.handleWorkspaceUpdated(event);
         if (event.channelsReordered) {
@@ -1586,11 +1832,17 @@
         });
       },
       onReadStateAdvanced: (e: { conversationKey: string; senderId: string; at: number }) => {
-        // Sound only when another user reads MY message, in the open conversation on the visible tab
-        // (never for my own cross-device reads).
-        if (e.senderId === globalSession.userId) return;
-        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-        if (e.conversationKey !== globalConvs.selectedContact) return;
+        // Sound only when another user reads MY message in a conversation the reader can see on
+        // screen now (`readToneOwed`), never for my own cross-device reads.
+        if (
+          !readToneOwed(
+            e.senderId,
+            globalSession.userId,
+            e.conversationKey,
+            globalConvs.selectedContact
+          )
+        )
+          return;
         globalNotifs.playReadTone();
       },
       onInboundReaction: (reaction: InboundReaction) =>
@@ -1604,8 +1856,11 @@
       setSelectedContact: (v: string | null) => {
         globalConvs.selectedContact = v;
       },
-      onLoadHistoryForConversation: (contactName: string, groupId: string) =>
-        globalConvs.loadHistoryForConversation(contactName, groupId, convCtx()),
+      onLoadHistoryForConversation: (
+        contactName: string,
+        groupId: string,
+        options?: { force?: boolean }
+      ) => globalConvs.loadHistoryForConversation(contactName, groupId, convCtx(), options),
       onMlsReady: () => {
         // A session that unlocked holds a live credential, so the expiry `handleSessionExpired`
         // deduplicated is over: the NEXT one must log out again. Never reset, the guard swallowed
@@ -1699,15 +1954,15 @@
     function handleReconnect(trigger: ListingRetryTrigger) {
       if (!globalSession.isLoggedIn) return;
       globalChannels.retryFailedListing(channelsCtx(), trigger);
-    }
-
-    function handleVisibility() {
-      if (document.visibilityState !== 'visible') return;
-      handleReconnect('foreground');
+      void checkPinResetElsewhere(trigger);
     }
 
     const stopReconnect = connectivity.onReconnect(() => handleReconnect('reconnect'));
-    document.addEventListener('visibilitychange', handleVisibility);
+    // The return to the SCREEN, not the visibility API: an Android activity paused with its page
+    // `visible` never fires `visibilitychange` (see `handleScreenChange`).
+    const stopListingOnScreen = onAppScreenChange((onScreen) => {
+      if (onScreen) handleReconnect('foreground');
+    });
 
     // The refresh endpoint is the only place that learns a session is dead, and it can learn it
     // from any caller - a background poll, a socket reconnect, a native auto-login. Wiring the
@@ -1719,6 +1974,8 @@
     setMlsSessionLostHandler((why) => void handleMlsSessionLost(why));
     // And every sign-out, whichever button ran `clearAuth`: see `handleSignedOut`.
     setSignOutHandler(handleSignedOut);
+    // ...and the sign-out of a PASSING COMPUTER, which erases instead of keeping (docs/wiki/visitor-sign-in.md).
+    setVisitorSignOutHandler((account) => globalSession.endVisitorSession(sessionCb(), account));
     // The camera tab's send-to sheet (RC-12) lists and queues through this layer, never its own.
     const stopReelSendHost = registerReelSendHost({
       conversations: () => globalConvs.conversations.entries(),
@@ -1743,10 +2000,11 @@
     return () => {
       stopReelSendHost();
       stopReconnect();
-      document.removeEventListener('visibilitychange', handleVisibility);
+      stopListingOnScreen();
       setSessionExpiredHandler(null);
       setMlsSessionLostHandler(null);
       setSignOutHandler(null);
+      setVisitorSignOutHandler(null);
       setGraineRepairListener(null);
     };
   });
@@ -1929,7 +2187,7 @@
           return;
         }
 
-        // Step 1: check whether biometrics are CONFIGURED (user flag) — P1-A
+        // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
         const isBiometricConfigured = await BiometricService.isConfigured();
@@ -1992,7 +2250,7 @@
 
         if (!globalSession.isLoggedIn) {
           // P2-A: no automatic fallback after a biometric failure. If biometrics were attempted
-          // and failed or were cancelled, the user must enter their PIN explicitly — no
+          // and failed or were cancelled, the user must enter their PIN explicitly - no
           // nativeStorageLogin.
           if (!biometricAttempted) {
             globalSession.isLoginInProgress = false;
@@ -2081,9 +2339,18 @@
     void drainNativePendingCallAccept();
     void startLoginFlow();
 
-    /** Fire-and-forget native MLS foreground-guard command (mobile only; no-op on desktop/web). */
+    /**
+     * A native MLS foreground-guard command, not awaited (Tauri only; a no-op on the web, where no
+     * native guard exists). A failure is said: a lost `pause_mls_foreground` holds the guard until it
+     * lapses, a lost heartbeat lets it lapse early - neither may pass in silence.
+     */
     const invokeNative = (cmd: string): void => {
-      void import('@tauri-apps/api/core').then(({ invoke }) => invoke(cmd)).catch(() => {});
+      if (!isTauriRuntime()) return;
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke(cmd))
+        .catch((e: unknown) => {
+          console.error(`[MLS] native ${cmd} failed:`, e);
+        });
     };
 
     // Foreground heartbeat (Android + iOS): keeps the native guard fresh while the app is visible so
@@ -2094,127 +2361,222 @@
     // native mls_foreground_heartbeat command is platform-agnostic, and holds the guard only while a
     // foreground manager is loaded (`heartbeat_foreground_guard`): at the PIN gate there is nothing
     // to protect, and a page iOS launched in the background believes itself visible.
-    // createPausableInterval auto-pauses on hidden, so the guard expires shortly after backgrounding
-    // even without a clean `hidden` event.
-    const stopForegroundHeartbeat = isMobileTauriRuntime()
-      ? createPausableInterval(() => invokeNative('mls_foreground_heartbeat'), 10_000)
-      : null;
+    //
+    // IT STOPS AFTER THE LEAVE'S RELEASE, NOT AT THE LEAVE EDGE (review of #4249). The leave awaits
+    // its deliveries, then every MLS operation in flight, and a POST can take 30 s or more; stopped at
+    // the edge, the guard lapsed on its own 30 s clock in the middle of that, and the native drain
+    // (`OutboxRetryWorker`, handed the outbox at `onPause`) could send from a state the warm lane was
+    // still advancing. Kept until `pause_mls_foreground`, the ordered release is the ONLY hand-over.
+    // Started again at the return edge.
+    let foregroundHeartbeat: ReturnType<typeof setInterval> | null = null;
+    const startForegroundHeartbeat = () => {
+      if (!isMobileTauriRuntime() || foregroundHeartbeat !== null) return;
+      invokeNative('mls_foreground_heartbeat');
+      foregroundHeartbeat = setInterval(() => invokeNative('mls_foreground_heartbeat'), 10_000);
+    };
+    const stopForegroundHeartbeat = () => {
+      if (foregroundHeartbeat === null) return;
+      clearInterval(foregroundHeartbeat);
+      foregroundHeartbeat = null;
+    };
+    if (isAppOnScreen()) startForegroundHeartbeat();
 
-    // Pause/resume WebSocket based on app visibility.
+    // Pause/resume WebSocket based on whether the app is ON SCREEN.
     // On mobile/Tauri, pause immediately when backgrounded (OS will kill the process soon).
     // On desktop web, don't pause: browsers keep WebSocket connections alive in background
     // tabs, and pausing breaks recovery timers and causes unnecessary reconnects.
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && globalSession.isLoggedIn) {
-        if (isTauriRuntime()) {
-          globalSession.pauseConnection();
-        }
-        // CHECKPOINT FIRST, THEN RELEASE THE GUARD - the order is the whole point, not a nicety.
-        // Releasing it is what lets a background JNI engine load `mls.bin` and advance the ratchet
-        // from it; if the foreground's own advances have not landed yet, that engine starts from a
-        // state already behind and re-issues generations this device has spent, which the peer
-        // refuses as `SecretReuseError`. The guard would expire on its own after ~30s, so nothing
-        // here is load-bearing on a clock: it only makes the handoff immediate AND ordered.
-        void flushActiveMlsStateEncrypted()
-          .catch((e) => {
-            // Loud, and the release still happens: holding the guard on a failed flush would
-            // strand background delivery entirely, which is a worse failure than the one above.
-            console.error('[MLS] Checkpoint before backgrounding failed:', e);
-          })
-          .finally(() => invokeNative('pause_mls_foreground'));
+    //
+    // THE SCREEN FACT, NOT THE VISIBILITY API (1.8.4-alpha.1 reading, Mi 9T, 2026-11-29). On Android
+    // the activity can be paused - `[FOREGROUND] app in the background`, the OS already starving its
+    // network - while the WebView keeps reporting `visible`: three such spells of 17-36 s in one log,
+    // with no `hidden` edge, so this handler never ran. The socket stayed open and pinged into the
+    // starved link, died in silence, and the watchdog only found it 10-17 s after the return
+    // (`4 pings without server response - closing zombie connection`); the presence poll kept
+    // running meanwhile and its starved request was read as `server unreachable`. `onAppScreenChange`
+    // reports the edge either signal gives, once (`utils/appForeground.ts`); on web and desktop it is
+    // exactly `visibilitychange`.
+    const lifecycle = createScreenLifecycle({
+      isLoggedIn: () => globalSession.isLoggedIn,
+      isOnScreen: isAppOnScreen,
+      pauseSocket: () => {
+        if (isTauriRuntime()) globalSession.pauseConnection();
+      },
+      // THE LEAVING DELIVERIES, THE OUTBOX HAND-OFF, THE CHECKPOINT, THE GUARD'S RELEASE - in that
+      // order, and the order is the whole point, not a nicety. Releasing the guard is what lets a
+      // background engine load `mls.bin` and advance the ratchet from it (an Android activity paused
+      // also hands its outbox to `OutboxRetryWorker` at that moment); if the foreground's own
+      // advances have not landed yet, that engine starts from a state already behind and re-issues
+      // generations this device has spent, which the peer refuses as `SecretReuseError`.
+      // - The leaving deliveries (a DM read mark is an encrypted send) run FIRST, so they are in
+      //   the export (`registerLeavingFlush`).
+      // - The hand-off (mobile only, where background engines exist) then stops the outbox's lanes
+      //   and takes the MLS service's hold (`holdForHandOff`): every encrypt, decrypt and commit in
+      //   flight settles, and every later one is parked until the return's reload - a send after the
+      //   export would spend the generation the native drain spends from it. The CAS of the
+      //   background write does not catch that (it guards the FILE, and both sides already sent),
+      //   and the resume's `live-ahead` answer is that loss being found, not a protection
+      //   (`offline-and-weak-network.md`, review of #4249).
+      // - The foreground heartbeat runs until this release, so the guard never lapses on its own
+      //   clock while the steps above await the network; the release and the heartbeat stop sit in
+      //   a `finally` around every step, so a failed delivery or hand-off still releases (`runLeave`).
+      // Chained behind any return in flight (`screenLifecycle.ts`): no step of it runs after this.
+      //
+      // A TAB THAT DOES NOT OWN THE MLS STATE HAS NOTHING TO CHECKPOINT (a follower, or a leader
+      // promoted in place whose reload is owed): `persistCheckpoint` refuses it on that same fact,
+      // so asking would only learn by failing what `refusesCommitsHere` already says. Only the
+      // release is owed (owner web log `1.8.3`, 2026-11-28: three E lines from a follower tab).
+      leave: (isLatestEdge) =>
+        runLeave(
+          {
+            deliverLeaving: runLeavingFlushes,
+            handOff: async () => {
+              // NO OUTBOX ON MOBILE (none installed yet) RESOLVES WITHOUT A HOLD, and the leave then
+              // releases - the same as before the hand-off existed; the outbox is installed at login,
+              // and a leave runs only signed in.
+              if (isMobileTauriRuntime()) await getOutbox()?.handOff();
+            },
+            ownsMlsState: () => !refusesCommitsHere(),
+            checkpoint: flushActiveMlsStateEncrypted,
+            release: () => invokeNative('pause_mls_foreground'),
+            stopHeartbeat: stopForegroundHeartbeat,
+            log: (line) => Log.d('MLS', line),
+            error: (line, cause) => console.error(line, cause),
+          },
+          isLatestEdge
+        ),
+      onReturnOwed: (owed) => resumeOwed.set(owed),
+      // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
+      // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
+      returnSignedOut: () => void drainNativePendingCallAccept(),
+      // Ordered resume sequence. C2 first: reload mls.bin into the warm engine BEFORE anything
+      // processes, because a background join/send may have advanced it while we were away; the
+      // stale warm state would otherwise clobber that advance on the next save (SecretReuse).
+      // No-op off Android. Then reconcile outbox_sent BEFORE the flusher re-reads the queue (so
+      // we don't re-send a message the background already delivered), then reconnect/flush.
+      // WHAT THE SOCKET WAITS FOR ON A RESUME, step by step: a warm notification tap's reply is
+      // held until this sequence reaches `resumeConnection` (~0.5 s on the Mi 9T, 2026-10-11),
+      // and the total alone cannot say which step holds it - the timings ride on its line.
+      resumeSteps: () => {
+        const { deviceKeyB64, storage } = globalSession;
+        return [
+          {
+            name: 'reload',
+            // A reload that FAILED and may pass (`MlsReloadFailedError`) propagates: the step fails,
+            // the hand-off stays held, the socket stays paused, and the return is owed again (a
+            // touch, the network back) - never carried on over a state the background may have
+            // overtaken. One that CANNOT pass (no native session, no key, a state the key does not
+            // open) was reported and reopens at the PIN gate: the return stops.
+            run: async () => {
+              // No background engine off mobile (desktop Tauri, web): nothing advanced the file, and
+              // no hand-off was taken - a cache miss there must not open the PIN gate.
+              if (!isMobileTauriRuntime()) return;
+              try {
+                await globalSession.ensureMls().reloadStateFromDisk();
+              } catch (e) {
+                if (!(e instanceof MlsSessionVacantError)) throw e;
+                appendLog(
+                  '[RESUME] Stopped - this session lost its MLS session (said above); it reopens at the PIN gate.'
+                );
+                return 'stop' as const;
+              }
+            },
+          },
+          {
+            // The push-join ledger is the warm process's too (channel-encryption section 26): taken
+            // right after the reload, so a group joined while away is registered before the drain.
+            name: 'key-group-joins',
+            run: async () => {
+              await takeKeyGroupPushJoins(globalSession.ensureMls(), (line) => console.log(line));
+              // The notification extension's outcomes while away (`nseOutcomes.ts`), not awaited.
+              void drainNseOutcomes(appendLog);
+              // The Android push service's warnings and errors while away (`nativePushLog.ts`).
+              void drainNativePushLog(appendLog);
+            },
+          },
+          {
+            name: 'outbox',
+            run: async () => {
+              // No storage, no queue: nothing to reconcile, and nothing for this process to send.
+              if (!storage) return void getOutbox()?.takeBack();
+              await reconcileOutboxSent(storage, {
+                deviceKeyB64: globalSession.deviceKeyB64,
+                userId: globalSession.userId,
+                onDated: (id, receivedAt) =>
+                  dateBackgroundSentRow(globalConvs.conversations, id, receivedAt),
+              }).catch((e) => appendLog(`[OUTBOX_MIRROR] Resume reconcile failed: ${String(e)}`));
+              // What the native side queued while we were away - a reply typed in the shade, an
+              // entry its drain gave up on - becomes the page's now, not at the next cold start:
+              // after the reconcile, so a delivered one is gone first (`adoptNativeOutboxEntries`).
+              await adoptNativeOutboxEntries().catch((e) =>
+                console.error(`[OUTBOX_MIRROR] Resume adoption failed: ${String(e)}`)
+              );
+              // The state is reloaded and what the background sent is reconciled: this process
+              // encrypts again (`handOff` in the leave). Not before - a flush raised by the visible
+              // edge during the reload would send from a state about to be replaced.
+              getOutbox()?.takeBack();
+            },
+          },
+          {
+            // WP-XP-5: the user may have answered the native ring while we were away. Held BEFORE
+            // the reconnect, it is joined once that socket has caught up (`pendingCallAccept.ts`).
+            name: 'call',
+            run: () => drainNativePendingCallAccept(),
+          },
+          {
+            // WHAT THE SHADE DID WHILE WE WERE AWAY IS MERGED BEFORE THE SOCKET OPENS, in the order
+            // login uses: the FCM cache first, then the shade's read watermarks recomputed over it.
+            // The reconnect pulls every row still queued for this device, including one a reply
+            // from the shade has already answered; `notifyInbound` can only leave that one silent
+            // if the conversation row already says it was read. Until 2026-10-01 the watermarks
+            // were merged at login only, so a resumed app re-announced it (Mi 9T).
+            name: 'fcm',
+            run: async () => {
+              if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
+            },
+          },
+          {
+            name: 'watermarks',
+            run: async () => {
+              const selfId = globalSession.userId;
+              if (!selfId) return;
+              await consumeNativeReadWatermarks(globalConvs.conversations, selfId, (key) =>
+                globalConvs.saveConversation(key, convCtx())
+              ).catch((e) => appendLog(`[READ_WATERMARK] Resume merge failed: ${String(e)}`));
+            },
+          },
+        ];
+      },
+      // resumeConnection, NOT attemptReconnect: `pauseConnection` stopped the connection and
+      // sync watchdogs on the way out, and only this seam re-arms them - so it must run even
+      // when the socket survived the background, hence no isWsConnected guard here. Calling
+      // attemptReconnect directly left a mobile client with no timer able to notice a later
+      // dead socket, which is exactly what was measured on hardware (see resumeConnectionImpl).
+      // Reached only by a return still current (`screenLifecycle.ts`): a leave that came during
+      // the preparation keeps the pause.
+      resumeConnection: (prepared) => {
+        void globalSession.resumeConnection(sessionCb(), prepared);
+        void checkSiblingCallWarning();
+      },
+      log: appendLog,
+      error: (line, cause) => console.error(line, cause),
+      now: () => performance.now(),
+    });
+    screenLifecycle = lifecycle;
+    const handleScreenChange = (onScreen: boolean) => {
+      if (onScreen) {
+        startForegroundHeartbeat();
+        void lifecycle.onScreenChange(true);
         return;
       }
-      if (document.visibilityState === 'visible' && !globalSession.isLoggedIn) {
-        // A warm app still at its PIN gate: an answer given on the native ring meanwhile is held
-        // now, and joined once the login's socket has caught up (`pendingCallAccept.ts`).
-        void drainNativePendingCallAccept();
-      }
-      if (document.visibilityState === 'visible' && globalSession.isLoggedIn) {
-        const { deviceKeyB64, storage } = globalSession;
-        // Ordered resume sequence. C2 first: reload mls.bin into the warm engine BEFORE anything
-        // processes, because a background join/send may have advanced it while we were away; the
-        // stale warm state would otherwise clobber that advance on the next save (SecretReuse).
-        // No-op off Android. Then reconcile outbox_sent BEFORE the flusher re-reads the queue (so
-        // we don't re-send a message the background already delivered), then reconnect/flush.
-        void (async () => {
-          // WHAT THE SOCKET WAITS FOR ON A RESUME, step by step: a warm notification tap's reply is
-          // held until this sequence reaches `resumeConnection` (~0.5 s on the Mi 9T, 2026-10-11),
-          // and the total alone cannot say which step holds it.
-          const resumeStart = performance.now();
-          const steps: string[] = [];
-          let stepStart = resumeStart;
-          const stepDone = (name: string) => {
-            const now = performance.now();
-            steps.push(`${name} ${Math.round(now - stepStart)}`);
-            stepStart = now;
-          };
-          try {
-            await globalSession.ensureMls().reloadStateFromDisk();
-          } catch (e) {
-            if (!(e instanceof MlsSessionVacantError)) throw e;
-            // The loss was reported and the session is reopening at the PIN gate: no later step of
-            // this resume may run on it.
-            appendLog(
-              '[RESUME] Stopped - no native MLS session under this session; it reopens at the PIN gate.'
-            );
-            return;
-          }
-          stepDone('reload');
-          // The push-join ledger is the warm process's too (channel-encryption section 26): taken
-          // right after the reload, so a group joined while away is registered before the drain.
-          await takeKeyGroupPushJoins(globalSession.ensureMls(), (line) => console.log(line));
-          stepDone('key-group-joins');
-          // The notification extension's outcomes while away (`nseOutcomes.ts`), not awaited.
-          void drainNseOutcomes(appendLog);
-          // The Android push service's warnings and errors while away (`nativePushLog.ts`).
-          void drainNativePushLog(appendLog);
-          if (storage) {
-            await reconcileOutboxSent(storage, {
-              deviceKeyB64: globalSession.deviceKeyB64,
-              userId: globalSession.userId,
-              onDated: (id, receivedAt) =>
-                dateBackgroundSentRow(globalConvs.conversations, id, receivedAt),
-            }).catch((e) => appendLog(`[OUTBOX_MIRROR] Resume reconcile failed: ${String(e)}`));
-            // What the native side queued while we were away - a reply typed in the shade, an entry
-            // its drain gave up on - becomes the page's now, not at the next cold start: after the
-            // reconcile, so a delivered one is gone first (`adoptNativeOutboxEntries`).
-            await adoptNativeOutboxEntries().catch((e) =>
-              console.error(`[OUTBOX_MIRROR] Resume adoption failed: ${String(e)}`)
-            );
-          }
-          stepDone('outbox');
-          // WP-XP-5: the user may have answered the native ring while we were away. Held BEFORE the
-          // reconnect, it is joined once that socket has caught up (`pendingCallAccept.ts`).
-          await drainNativePendingCallAccept();
-          stepDone('call');
-          // WHAT THE SHADE DID WHILE WE WERE AWAY IS MERGED BEFORE THE SOCKET OPENS, in the order
-          // login uses: the FCM cache first, then the shade's read watermarks recomputed over it.
-          // The reconnect pulls every row still queued for this device, including one a reply from
-          // the shade has already answered; `notifyInbound` can only leave that one silent if the
-          // conversation row already says it was read. Until 2026-10-01 the watermarks were merged
-          // at login only, so a resumed app re-announced it (Mi 9T).
-          if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
-          stepDone('fcm');
-          const selfId = globalSession.userId;
-          if (selfId) {
-            await consumeNativeReadWatermarks(globalConvs.conversations, selfId, (key) =>
-              globalConvs.saveConversation(key, convCtx())
-            ).catch((e) => appendLog(`[READ_WATERMARK] Resume merge failed: ${String(e)}`));
-          }
-          stepDone('watermarks');
-          // resumeConnection, NOT attemptReconnect: `pauseConnection` stopped the connection and
-          // sync watchdogs on the way out, and only this seam re-arms them - so it must run even
-          // when the socket survived the background, hence no isWsConnected guard here. Calling
-          // attemptReconnect directly left a mobile client with no timer able to notice a later
-          // dead socket, which is exactly what was measured on hardware (see resumeConnectionImpl).
-          // The step timings ride on its `[LIFECYCLE] App in foreground` line.
-          void globalSession.resumeConnection(
-            sessionCb(),
-            `resume prepared in ${Math.round(performance.now() - resumeStart)} ms: ${steps.join(', ')} ms`
-          );
-          void checkSiblingCallWarning();
-        })();
-      }
+      // The edge is recorded (and the socket paused) NOW; what it queued settles later. The heartbeat
+      // is stopped by the leave itself, after its release; signed out, no leave runs, and no guard
+      // is held (`heartbeat_foreground_guard` holds it only under a loaded manager).
+      if (!globalSession.isLoggedIn) stopForegroundHeartbeat();
+      const leaving = lifecycle.onScreenChange(false);
+      // ON iOS THE PROCESS IS HELD FROM THE EDGE until the leave has settled - its deliveries, the
+      // hand-off, the checkpoint and the release - rather than from when the chain reaches it.
+      // Signed out, the edge queued nothing: no hold to ask for.
+      if (globalSession.isLoggedIn) void holdWhileLeaving('the leave sequence', () => leaving);
     };
 
     /**
@@ -2236,6 +2598,9 @@
       // The network coming back is not the app coming back: a paused connection stays closed until
       // the foreground, and lifting it here would reconnect a backgrounded app.
       if (globalSession.isConnectionPaused) {
+        // A return stopped on a failed step is owed now (it says so itself); otherwise the
+        // foreground return does it.
+        if (lifecycle.retryOwedReturn('the network back')) return;
         appendLog(
           '[LIFECYCLE] Network back online while paused - the foreground resume reconnects.'
         );
@@ -2245,8 +2610,12 @@
       void globalSession.resumeConnection(sessionCb());
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const stopScreenChange = onAppScreenChange(handleScreenChange);
     window.addEventListener('online', handleOnlineResume);
+    // A touch is the other trigger of a return owed after a failed step: the member is there, and
+    // nothing else would lift the pause before the next leave and return (no clock).
+    const retryReturnOnTouch = () => void lifecycle.retryOwedReturn('a touch');
+    document.addEventListener('pointerdown', retryReturnOnTouch, { capture: true, passive: true });
     // The native side says an answer waits (`canari:call-accept`): a page that sees no
     // visibilitychange - iOS launched it in the background `visible` (1.5.2-alpha.2, K7/K8), or a
     // warm Android activity at the PIN gate - drains it here (`listenForNativeCallAccept`).
@@ -2275,14 +2644,16 @@
 
     // ── FCM cache polling (Tauri/Android only) ────────────────────────────
     // Messages received via FCM while the app is in the foreground are written
-    // to fcm_message_cache.ndjson by the Kotlin service but the visibility-change
+    // to fcm_message_cache.ndjson by the Kotlin service but the screen-change
     // handler above only fires on background→foreground transitions, so those
-    // messages would only appear after a restart. Poll every 5 s while visible.
+    // messages would only appear after a restart. Poll every 5 s while ON SCREEN: the
+    // return's resume sequence flushes the cache in its own order, and an Android WebView
+    // paused off screen still reports `visible` (see `handleScreenChange`).
     const FCM_POLL_INTERVAL = 5_000;
     const isTauri = isTauriRuntime();
     const fcmPollTimer = isTauri
       ? setInterval(() => {
-          if (document.hidden || globalMessaging.isMessageCatchupActive) return;
+          if (!isAppOnScreen() || globalMessaging.isMessageCatchupActive) return;
           const { deviceKeyB64, storage } = globalSession;
           if (!deviceKeyB64 || !storage) return;
           void flushFcmCache(deviceKeyB64, storage);
@@ -2294,7 +2665,7 @@
     // 90 days in a browser (owner, 2026-11-11) - the coverage the history protocol promises.
     const GC_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
     const gcTimer = setInterval(() => {
-      if (document.hidden) return;
+      if (!isAppOnScreen()) return;
       const storage = globalSession.storage;
       if (storage) {
         storage
@@ -2307,8 +2678,9 @@
     }, GC_INTERVAL);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      stopScreenChange();
       window.removeEventListener('online', handleOnlineResume);
+      document.removeEventListener('pointerdown', retryReturnOnTouch, { capture: true });
       stopNativeCallAccept();
       stopNativeQuickReply();
       unsubscribeTabMessages();
@@ -2318,7 +2690,11 @@
       stopForgettingHandedSeeds();
       if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
       clearInterval(gcTimer);
-      stopForegroundHeartbeat?.();
+      stopForegroundHeartbeat();
+      // The store outlives this component: a return it owed is nobody's now, and one still in the
+      // chain must not mark itself owed after this (`sessionEnded`).
+      forgetOwedReturn();
+      screenLifecycle = null;
     };
   });
 
@@ -2381,7 +2757,11 @@
     globalSession.pinIntent = isFirstPinSetup ? 'create' : 'unlock';
     // Record the "stay signed in" choice before login: loginImpl's savePin then writes the
     // PIN vault into the matching store (localStorage when persistent, sessionStorage otherwise).
-    if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
+    if (pinOnPassingComputer) {
+      // Recorded as a choice, so no earlier "stay signed in" slot of this account survives here.
+      appendLog('[VISITOR] Passing computer - the device key is kept for this tab only.');
+      void setDeviceKeyPersistence(false, null);
+    } else if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
     _loginInProgress = true;
     // An explicit PIN submit takes priority over any background login that may have set
     // this flag (onMount/afterNavigate race); loginImpl bails silently if it is still set.
@@ -2540,6 +2920,8 @@
         adopt: () => globalSession.adoptUnsettledDeviceReset(uid),
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
         commit: () => globalSession.resetDeviceAsFresh(uid, sessionCb()),
         rollback: () => globalSession.rollbackDeviceReset(uid),
         log: appendLog,
@@ -2581,6 +2963,17 @@
    */
   async function restartThisDevice(uid: string, pin: string | null, cause: string) {
     if (!uid) return;
+    // Read at the act, not only at the unlock: another tab may have been interrupted in a re-seal
+    // since, and its stores are what this restart would wipe (`resealOwedLock.ts`).
+    if (await resealOwedElsewhere(uid, appendLog)) {
+      appendLog(
+        '[DEVICE_RESTART] REFUSED - another tab holds an interrupted re-seal of this state.'
+      );
+      restartOffered = false;
+      resealOwedInOtherTab = true;
+      pinError = m.auth_reseal_owed_elsewhere();
+      return;
+    }
     // The second lock, on the act itself: never another account's state, never a key that may exist.
     if (deviceHoldsOtherAccount || keyReadRefused) {
       appendLog('[DEVICE_RESTART] REFUSED - another account state, or a key that may still exist.');
@@ -2659,6 +3052,14 @@
       );
       return;
     }
+    // Read at the act too: another tab may hold an interrupted re-seal of this state, whose stores
+    // this reset would wipe while resetting the account's PIN a second time (`resealOwedLock.ts`).
+    if (resealOwedInOtherTab || (await resealOwedElsewhere(uid, appendLog))) {
+      appendLog('[PIN_RESET] REFUSED - another tab holds an interrupted re-seal of this state.');
+      resealOwedInOtherTab = true;
+      pinError = m.auth_reseal_owed_elsewhere();
+      return;
+    }
     pinError = '';
     pinLoading = true;
     pinStep = m.auth_pin_step_resetting();
@@ -2668,29 +3069,33 @@
     let serverReset = false;
     try {
       await runPinReset({
-        // The server's salt NOW is journalled with the stage, so a page that is gone before it
-        // settled the reset is settled from the server's answer (round 9 of the review of #2919).
+        // The attempt, minted from the server's salt NOW, is journalled with the stage, so a page
+        // that is gone before it settled the reset is settled from the server's answer (round 9 of
+        // the review of #2919; the attempt fence, 2026-12-02).
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
-        stage: (basis) => globalSession.stageDeviceReset(uid, basis),
-        askServer: async () => {
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
+        stage: (attempt) => globalSession.stageDeviceReset(uid, attempt),
+        askServer: async (attempt) => {
           // The reset deletes the account's salt; one asked before it can only be stale.
           forgetPinSaltAhead('PIN reset', appendLog);
           const token = await getToken();
-          // Under the request deadline: a reset that never answers is "no answer", settled by the salt.
+          // Under the request deadline: a reset that never answers is "no answer", settled by the
+          // attempt's fence.
           const res = await pinServerRequest({
             baseUrl: deliveryUrl(),
             route: 'pin-reset',
             init: {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ userId: uid }),
+              // This device is the one asking: every OTHER device is told the PIN was reset.
+              body: JSON.stringify({ userId: uid, attempt, deviceId: thisInstallDeviceId(uid) }),
             },
           });
-          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer, decided by
-          // the salt (round 10 of the review of #2919: the server may have reset and then failed).
-          if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
-          if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
+          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer (round 10 of the
+          // review of #2919: the server may have reset and then failed).
+          return pinResetAnswerOf(res);
         },
         rollback: () => globalSession.rollbackDeviceReset(uid),
         handOver: async () => {
@@ -2799,6 +3204,7 @@
     otherAccountState: deviceHoldsOtherAccount,
     keyReadRefused,
     restartOffered,
+    resealOwedElsewhere: resealOwedInOtherTab,
   })
     ? handlePinReset
     : undefined}
@@ -2822,6 +3228,18 @@
 
 <!-- "Envoyer a...": where a share from another app goes (visible on all routes, after the PIN) -->
 <IncomingShareHost />
+
+<!-- Re-seal after a PIN reset on another device, while this one is unlocked -->
+<ChangePinModal
+  open={showResealModal}
+  gate="PinRecovery"
+  variant="reseal"
+  onSubmit={handleResealSubmit}
+  onClose={() => (showResealModal = false)}
+  externalError={resealError}
+  isLoading={resealLoading}
+  loadingProgress={resealProgress}
+/>
 
 <!-- PIN recovery after a cross-device PIN change -->
 <ChangePinModal

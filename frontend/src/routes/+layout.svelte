@@ -7,13 +7,18 @@
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
-  import { onArrivedAtEntry, onLeavingEntry } from '$lib/navigation/navigationMemory';
+  import {
+    onArrivedAtEntry,
+    onLeavingEntry,
+    onNavigatingToEntry,
+  } from '$lib/navigation/navigationMemory';
   import { cancelRestore } from '$lib/navigation/scrollMemory';
   import { preloadRouteCodeOnce } from '$lib/navigation/routeCodePreload';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
+  import OwedWritesService from '$lib/components/layout/OwedWritesService.svelte';
   import CallBanner from '$lib/components/layout/CallBanner.svelte';
   import Navbar from '$lib/components/navigation/Navbar.svelte';
   import MobileHeader from '$lib/components/navigation/MobileHeader.svelte';
@@ -80,8 +85,8 @@
   import ConnectionAnnouncer from '$lib/components/shared/ConnectionAnnouncer.svelte';
   import LeaveInAppBrowser from '$lib/components/shared/LeaveInAppBrowser.svelte';
   import { inAppBrowserGuard } from '$lib/mobile/inAppBrowserGuard';
-  import AlumniLinkBanner from '$lib/components/shared/AlumniLinkBanner.svelte';
   import { getKeyboardViewport, initKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
+  import { syncNativeGround, syncNativeGroundAfterTransitions } from '$lib/stores/nativeGround';
   import {
     classifySwipeRelease,
     bindSwipeNavTouchListeners,
@@ -118,6 +123,8 @@
   import { drainOwedDmReadMarksOnOutbox } from '$lib/utils/chat/messaging';
   import { publishTextZoom, followIosDynamicType } from '$lib/utils/textZoom';
   import { m } from '$lib/paraglide/messages';
+  import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
+  import { Log } from '$lib/utils/Log';
 
   let { children } = $props();
 
@@ -175,6 +182,27 @@
   const keyboardViewport = $derived(getKeyboardViewport());
   const isKeyboardOpen = $derived(keyboardViewport.isOpen);
 
+  /** The web tab bar is mounted (everywhere but the iOS app, whose bar is native). */
+  const showBottomNav = $derived(
+    !isKeyboardOpen && !isLoginPage && !isMobileConvoOpen && !isFullScreen
+  );
+
+  // THE GROUND UNDER THE WEBVIEW FOLLOWS THE BOTTOM SURFACE (`nativeGround.ts`): a ground posted for
+  // one surface outlived it - a conversation's grey under the feed's white bar (2026-11-26). Each
+  // change of what is drawn at the bottom edge re-reads it; an unchanged colour is not re-posted.
+  $effect(() => {
+    void themeStore.isDark;
+    syncNativeGroundAfterTransitions('theme');
+  });
+  $effect(() => {
+    void showBottomNav;
+    syncNativeGround('bottom-bar');
+  });
+  $effect(() => {
+    void bootBlocked;
+    syncNativeGround('boot-gate');
+  });
+
   beforeNavigate(({ from, to, shallow, type }) => {
     // The entry being left keeps its offset for a Back to it (`lib/navigation/navigationMemory.ts`,
     // which ignores a shallow navigation of any type itself).
@@ -228,6 +256,8 @@
       const splash = document.getElementById('canari-splash');
       if (splash) {
         splash.classList.add('done');
+        // `done` lets hits through the fading splash, so the bottom edge reads the page under it.
+        syncNativeGround('splash-done');
         setTimeout(() => splash.remove(), 450);
       }
     });
@@ -343,7 +373,7 @@
   });
   $effect(() => {
     if (!followsAdminCounts) return;
-    return followAdminQueueCounts();
+    return followAdminQueueCounts(() => globalSession.isWsConnected);
   });
 
   // ── Push notification init ───────────────────────────────────────────────────
@@ -379,6 +409,18 @@
     const userId = !inAppBrowser && globalSession.isLoggedIn ? globalSession.userId : null;
     if (userId) startPublishQueue(userId);
     else stopPublishQueue();
+  });
+
+  // -- A notice is seen when its page is: its bell row is read, its system banner goes -------
+  // ONE mechanism for every kind with a page (`postNotifStore.seeRoute`, docs/wiki/notice-seen.md);
+  // keyed on the path and the session, so a cold start into a deep link counts once signed in.
+  $effect(() => {
+    if (inAppBrowser || !globalSession.isLoggedIn) return;
+    const path = pathname;
+    // Untracked: the store's own reads must not re-run this on every poll.
+    void untrack(() => postNotifStore.seeRoute(path)).catch((e: unknown) => {
+      Log.w('notifications', `seeing ${path} failed: ${String(e)}`);
+    });
   });
 
   // -- Today's birthdays: the ring every avatar draws (docs/wiki/birthdays.md) -----------------
@@ -684,7 +726,13 @@
     if (navigation.shallow && navigation.type === 'goto') return;
     const slide = swipeNavSlide;
     swipeNavSlide = null;
-    if (!slide) return;
+    // The new page opens at its top BEFORE it mounts, so a scroll the page does itself on mount wins
+    // by construction. In a swipe the view transition has captured the old page before its update
+    // callback below runs, so the old snapshot never shows the jump.
+    if (!slide) {
+      onNavigatingToEntry(navigation, pageScrollWrap);
+      return;
+    }
 
     const wrap = pageScrollWrap;
     const startViewTransition = document.startViewTransition?.bind(document);
@@ -694,6 +742,7 @@
       clearSwipeTransform(wrap);
       swipeEnterClass =
         slide.direction === 'next' ? 'swipe-nav-enter-right' : 'swipe-nav-enter-left';
+      onNavigatingToEntry(navigation, wrap);
       return;
     }
 
@@ -713,6 +762,7 @@
         // purpose and the incoming page must be captured square.
         clearSwipeTransform(wrap);
         wrap.classList.add('swipe-nav-capture-in');
+        onNavigatingToEntry(navigation, wrap);
         resolve();
         await navigation.complete;
       });
@@ -777,6 +827,8 @@
    */
   afterNavigate((nav) => {
     const { shallow, type } = nav;
+    // The route has settled: its bottom surface is the one drawn now (`nativeGround.ts`).
+    syncNativeGround('navigation');
     // A navigation boundary ends an avatar outage: faces the source could not serve are asked again.
     forgetAvatarOutage('navigation');
     // The entry remembers where it came from (Back arrow) and where it was left (offset); the hook
@@ -875,10 +927,6 @@
       <!-- A post being sent in the background (owner, 2026-11-06): one discreet row per queued post. -->
       <PublishQueueBanner />
       <ConnectionAnnouncer />
-      <!-- The Alumni link, due mid second year and missing (D44); skippable, it decides itself. -->
-      {#if !isLoginPage}
-        <AlumniLinkBanner />
-      {/if}
     </div>
 
     <!-- THE ROW THAT WAS THE SHELL. It takes what the banners leave, so the height chain
@@ -886,11 +934,15 @@
          the wrapper above owns `h-(--app-viewport-height,100dvh)` and its padding, and this only ever
          divides what is left. `min-h-0` because a flex child's default `min-height:auto` refuses to
          shrink below its content, which is what turns an overflowing chat list into a page scroll. -->
-    <div class="flex min-h-0 w-full flex-1" inert={bootBlocked}>
+    <div class="app-content-row flex min-h-0 w-full flex-1" inert={bootBlocked}>
       <svelte:boundary
         onerror={(e) => console.error('[ChatBackgroundService] crash recovered:', e)}
       >
         <ChatBackgroundService />
+      </svelte:boundary>
+      <!-- The writes owed to the server (a salon edit or reaction, a report) go whatever the page. -->
+      <svelte:boundary onerror={(e) => console.error('[OwedWritesService] crash recovered:', e)}>
+        <OwedWritesService />
       </svelte:boundary>
 
       <!-- Sidebar (navigation principale) -->
@@ -958,7 +1010,7 @@
                 !bootBlocked}
             />
           {/if}
-        {:else if !isKeyboardOpen && !isLoginPage && !isMobileConvoOpen && !isFullScreen}
+        {:else if showBottomNav}
           <BottomNav />
         {/if}
       </div>

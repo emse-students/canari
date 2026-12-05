@@ -6,7 +6,9 @@ import {
   getTabLeaderElectionIdForTests,
   getTabLeadership,
   whenTabLeadershipDecided,
+  leaderLockReleasedForUnload,
 } from './tabLeader';
+import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
 
 describe('tabLeader (preventive: single MLS ratchet per browser)', () => {
   const logs: string[] = [];
@@ -15,6 +17,7 @@ describe('tabLeader (preventive: single MLS ratchet per browser)', () => {
   beforeEach(() => {
     logs.length = 0;
     resetTabLeaderStateForTests();
+    resetPageLeavingForTests();
     vi.useRealTimers();
   });
 
@@ -93,6 +96,30 @@ describe('tabLeader (preventive: single MLS ratchet per browser)', () => {
     expect(ok).toBe(true);
     expect(getIsTabLeader()).toBe(true);
     expect(localStorage.getItem('canari_tab_leader')).toBe(getTabLeaderElectionIdForTests());
+  });
+
+  it('a localStorage leader says it goes at the departure, never at a beforeunload that may be cancelled', async () => {
+    vi.useFakeTimers();
+    const p = initTabLeadershipAsync(log);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(await p).toBe(true);
+    const id = getTabLeaderElectionIdForTests();
+
+    // A prompt answered "Stay", a `mailto:` link: the key, the heartbeat and the lead stay.
+    window.dispatchEvent(new Event('beforeunload'));
+    expect(getIsTabLeader()).toBe(true);
+    expect(localStorage.getItem('canari_tab_leader')).toBe(id);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(Number(localStorage.getItem('canari_tab_leader_heartbeat'))).toBeGreaterThan(0);
+
+    // The departure: `pagehide` (not `persisted`) after the `beforeunload`.
+    const hide = new Event('pagehide');
+    Object.defineProperty(hide, 'persisted', { value: false });
+    window.dispatchEvent(hide);
+    expect(getTabLeadership()).toBe('follower');
+    expect(leaderLockReleasedForUnload()).toBe(true);
+    expect(localStorage.getItem('canari_tab_leader')).toBeNull();
+    expect(localStorage.getItem('canari_tab_leader_heartbeat')).toBeNull();
   });
 
   it('restores leader when same tab id already owns the key', async () => {

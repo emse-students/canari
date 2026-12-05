@@ -13,6 +13,7 @@
 /* A mention token in a decrypted body: the one user the app can name, and everybody else. */
 "notif.mention.you" = "you";
 "notif.mention.someone" = "someone";
+"notif.mention.everyone" = "everyone";
 /* The CallKit caller of a native ring when this phone has never named the caller (decision 6). */
 "notif.call.unknown_caller" = "Canari call";
 "notif.action.reply" = "Reply";
@@ -86,6 +87,10 @@
 "notif.social.admin_profile_correction.body" = "Someone asks for a correction of their profile.";
 "notif.social.admin_report.title" = "New report";
 "notif.social.admin_report.body" = "Some content or a person was reported.";
+"notif.social.admin_alumni_duplicate.title" = "Alumni duplicate to merge";
+"notif.social.admin_alumni_duplicate.body" = "An account created through Alumni looks like an existing one.";
+"notif.social.community_nickname_report.title" = "Nickname reported";
+"notif.social.community_nickname_report.body" = "A nickname was reported in one of your communities.";
 "notif.social.booking_cancelled.title" = "%@ cancelled a booking";
 "notif.social.booking_cancelled.body" = "It will not take place";
 "notif.social.booking_withdrawn.title" = "%@ left your booking";
@@ -150,3 +155,5 @@
 "notif.event.pending.body" = "“%1$@” needs approval again: its dates changed";
 "notif.event.pending_coorganiser.title" = "Event needs approval again";
 "notif.event.pending_coorganiser.body" = "“%1$@” needs approval again: an association accepted to co-organise";
+"notif.event.coorganiser_accepted.title" = "Co-organisation accepted";
+"notif.event.coorganiser_accepted.body" = "An association accepted to co-organise “%1$@”";

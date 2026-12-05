@@ -60,6 +60,7 @@ describe('categoryOfDataPush', () => {
     ['event_deleted', 'events'],
     ['event_pending', 'events'],
     ['event_pending_coorganiser', 'events'],
+    ['event_coorganiser_accepted', 'events'],
     ['social_booking_cancelled', 'bookings'],
     ['social_booking_withdrawn', 'bookings'],
     ['social_booking_added', 'bookings'],
@@ -130,12 +131,14 @@ describe('categoryOfDataPush', () => {
   );
 
   // A new item in a global admin's queue (owner, 2026-11-18): operational, no switch silences it.
-  it.each(['social_admin_profile_correction', 'social_admin_report'])(
-    'never files %s: an item waiting for the admins always goes out',
-    (contentKey) => {
-      expect(categoryOfDataPush({ type: 'social', contentKey })).toBeNull();
-    }
-  );
+  it.each([
+    'social_admin_profile_correction',
+    'social_admin_report',
+    'social_admin_alumni_duplicate',
+    'social_community_nickname_report',
+  ])('never files %s: an item waiting for the admins always goes out', (contentKey) => {
+    expect(categoryOfDataPush({ type: 'social', contentKey })).toBeNull();
+  });
 
   it('never files an explicitly silent frame, whatever it is', () => {
     expect(categoryOfDataPush({ type: 'channel', silent: 'true' })).toBeNull();

@@ -1,3 +1,4 @@
+import { deletePinResetAttemptsPastRetention } from './utils/pin-reset-attempts';
 import { Controller, Inject, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, LessThan, MoreThanOrEqual } from 'typeorm';
@@ -76,6 +77,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   private cleanupStalePendingInvitationsInterval: ReturnType<typeof setInterval>;
   private cleanupExpiredRevocationsInterval: ReturnType<typeof setInterval>;
   private pruneUninvitedEntriesInterval: ReturnType<typeof setInterval>;
+  private prunePinResetAttemptsInterval: ReturnType<typeof setInterval>;
   private reclaimExpiredKeyPackagesInterval: ReturnType<typeof setInterval>;
   private reportQueueDepthInterval: ReturnType<typeof setInterval>;
   private reportStrandedMembershipsInterval: ReturnType<typeof setInterval>;
@@ -243,6 +245,14 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       );
     }, 24 * ONE_HOUR);
 
+    // Age the PIN reset attempts out past their settle window (migration 060) - see
+    // prunePinResetAttempts.
+    this.prunePinResetAttemptsInterval = setInterval(() => {
+      void this.prunePinResetAttempts().catch((e) =>
+        this.logger.error('[CRON] prunePinResetAttempts failed', e)
+      );
+    }, 24 * ONE_HOUR);
+
     // Reclaim one-time key packages past their own MLS lifetime, and REPORT the last-resort rows
     // past theirs - see reclaimExpiredKeyPackages for why one is deleted and the other cannot be.
     this.reclaimExpiredKeyPackagesInterval = setInterval(() => {
@@ -371,6 +381,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       ['reclaimExpiredKeyPackages', () => this.reclaimExpiredKeyPackages()],
       ['pruneExpiredCommitLog', () => this.messagingService.pruneExpiredCommitLog()],
       ['pruneUninvitedEntries', () => this.pruneUninvitedEntries()],
+      ['prunePinResetAttempts', () => this.prunePinResetAttempts()],
       // Last on purpose: they report the estate as the GC leaves it, not as it found it -
       // `cleanupStalePendingInvitations` above is the job that deletes what the second one reads.
       ['reportQueueDepth', () => this.reportQueueDepth()],
@@ -432,6 +443,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.cleanupStalePendingInvitationsInterval);
     clearInterval(this.cleanupExpiredRevocationsInterval);
     clearInterval(this.pruneUninvitedEntriesInterval);
+    clearInterval(this.prunePinResetAttemptsInterval);
     clearInterval(this.reclaimExpiredKeyPackagesInterval);
     clearInterval(this.reportQueueDepthInterval);
     clearInterval(this.reportStrandedMembershipsInterval);
@@ -1661,6 +1673,23 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
     if (removed > 0) {
       this.logger.log(
         `[CRON] pruneUninvitedEntries: deleted ${removed} counted entr${removed === 1 ? 'y' : 'ies'} past the retention window`
+      );
+    }
+  }
+
+  /**
+   * Deletes the PIN reset attempts recorded before the retention window
+   * ({@link deletePinResetAttemptsPastRetention}, which says why a pruned row decides nothing). Also in
+   * the initial sweep, like every daily job.
+   */
+  private async prunePinResetAttempts() {
+    const removed = await deletePinResetAttemptsPastRetention(
+      this.queuedMessageRepo.manager,
+      RETENTION_WINDOW_MS
+    );
+    if (removed > 0) {
+      this.logger.log(
+        `[CRON] prunePinResetAttempts: deleted ${removed} attempt(s) past the retention window`
       );
     }
   }

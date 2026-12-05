@@ -55,6 +55,16 @@ Homogeneity is not sameness, and the script says which is which rather than flat
   measured on **there** (#329, #330). Copying a measurement into three repositories that never made
   it would be an invention.
 
+## What it does not assert yet
+
+**The repository Actions policy that allows `pull_request_target` for `arm-auto-merge.yml` only**
+(created 2026-12-02 after GitHub blocked the event by default, [cicd](../../docs/wiki/cicd.md#the-repository-policy-that-lets-pull_request_target-run-2026-12-02)).
+It is a setting, not a file, so the tool's clone-based reads cannot see it. Asserting it means one
+`gh api repos/<owner>/<repo>/actions/policies` call per repository with the header
+`X-GitHub-Api-Version: 2026-03-10`, and failing when none carries `restrict_action_events` for
+`.github/workflows/arm-auto-merge.yml` with `[pull_request_target]`. Not built: the tool reads
+files only today, and the call needs admin rights on all four repositories.
+
 ## What it is not
 
 **It is not a gate, and it is deliberately wired into no pipeline.** It needs the four repositories
@@ -70,7 +80,10 @@ CANARI_ECOSYSTEM_ROOT=/path/to/parent bun tools/ecosystem-shape/shape.mjs
 ## Vendored copies
 
 `vendored.mjs` is the table of files copied byte-identically from Canari into a sibling (the sign-in
-handoff, and the Meta in-app browser gate in Sky, MiGallery and Portail-etu). `shape.mjs` compares
+handoff, the Alumni merge call verifier in Sky and MiGallery, and the Meta in-app browser gate in
+Sky, MiGallery and Portail-etu). Le Cercle is on GitLab, outside this tool: it pins its copy of
+`libs/handoff/alumni-merge-verify.ts` (at `src/lib/server/auth/handoff/alumni-merge-verify.ts`) with
+a sha256 test in its own CI, so a change to that file is re-vendored there with its new sha256. `shape.mjs` compares
 each copy; it reads the siblings' CHECKOUTS beside Canari (or `CANARI_ECOSYSTEM_ROOT`), never their
 `main` on GitHub, so it passes once each sibling's gate pull request is merged and pulled.
 `.github/scripts/tests/ecosystem-shape-vendored.test.mjs` (in `make test-ci-scripts`) needs no sibling.

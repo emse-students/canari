@@ -1,6 +1,6 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import { CornerDownRight, Building2, Phone } from '@lucide/svelte';
+  import { CornerDownRight, Building2, History, Phone } from '@lucide/svelte';
   import GroupAvatar from '$lib/components/shared/GroupAvatar.svelte';
   import { m } from '$lib/paraglide/messages';
   import { MediaService } from '$lib/media';
@@ -51,6 +51,7 @@
   import type { MessagePickerOrigin } from '$lib/utils/chat/reactionPicker';
   import MessageInfoTooltip from './MessageInfoTooltip.svelte';
   import MessageReplyQuote from './MessageReplyQuote.svelte';
+  import type { QuotedVisual } from '$lib/utils/chat/quotedMedia';
   import MessageTextBody from './MessageTextBody.svelte';
   import MessageMetadata from './MessageMetadata.svelte';
   import MessageBubbleToolbar from './MessageBubbleToolbar.svelte';
@@ -114,6 +115,8 @@
       senderId: string;
       content: string;
     };
+    /** The quoted photo or video when the thread holds the original (`quotedVisualMedia`). */
+    replyToMedia?: QuotedVisual | null;
     /** Emoji reactions attached to this message. */
     reactions?: MessageReaction[];
     /** User IDs who have read the message, shown in the info tooltip. */
@@ -139,6 +142,13 @@
      * call to place again, in this conversation. Absent where no call can be placed from here.
      */
     onCallBack?: () => void;
+    /**
+     * Whether a `memberAdded` notice offers "Envoyer l'historique des messages" for this added user
+     * (`canOfferHistoryTo`, the newcomer predicate). Absent where no grant can be made from here.
+     */
+    offerHistoryTo?: (userId: string) => boolean;
+    /** Opens the history grant for `userId` (`HistoryGrantDialog`). */
+    onSendHistory?: (userId: string) => void;
     /** Called when the user triggers the reply action. */
     onReply?: (messageId: string) => void;
     /** Called when the user triggers the forward action. */
@@ -174,6 +184,8 @@
     onReelPurged?: (messageId: string, atMs: number, conversationId: string) => void;
     /** The conversation this row is drawn in: the reel viewer keeps it when it opens (RC-6). */
     conversationId?: string;
+    /** See `MessageInlineText`'s `everyoneHonoured`: false for a salon row the server did not vouch `@tous` for. */
+    everyoneHonoured?: boolean;
     /**
      * Called when the user chooses "edit" on their own text message, with its current text. The
      * edit itself happens in the conversation's composer (user, 2026-10-02: *"modification des
@@ -212,6 +224,7 @@
     isOwn,
     isSystem = false,
     replyTo,
+    replyToMedia = null,
     reactions = [],
     readBy = [],
     isLastOwn = false,
@@ -223,6 +236,8 @@
     senderHeaderShown = false,
     onJoinChannel,
     onCallBack,
+    offerHistoryTo,
+    onSendHistory,
     onReply,
     onForward,
     onNavigateToMessage,
@@ -238,6 +253,7 @@
     reelPurgedAt,
     onReelPurged,
     conversationId,
+    everyoneHonoured = true,
     currentUserId = '',
     authToken = '',
     shouldAnimate = false,
@@ -379,6 +395,15 @@
       });
     }
   });
+  /**
+   * The added users this `memberAdded` notice offers "Envoyer l'historique des messages" for - the
+   * newcomer predicate is the caller's (`offerHistoryTo`, `canOfferHistoryTo`), never a device's.
+   */
+  let historyGrantTargets = $derived(
+    notice?.event === 'memberAdded' && offerHistoryTo && onSendHistory
+      ? (notice.targets ?? []).filter((t) => offerHistoryTo(t))
+      : []
+  );
   let textContent = $derived(
     notice && envelope.kind === 'system'
       ? noticeDisplayText(notice, envelope.text, (id) => noticeNames[id] ?? peekUserDisplayName(id))
@@ -418,16 +443,19 @@
     return text ? () => void runShareOut(what, () => shareTextOut(text)) : undefined;
   });
 
-  const isMediaOnly = $derived(!!mediaRef && !textContent && !effectiveReplyTo && !isDeleted);
+  // BEING A REPLY NEVER CHANGES HOW THE MESSAGE ITSELF IS FRAMED (owner, 2026-11-27: "c'est pas parce
+  // que c'est une reponse qu'il faut mettre un contour"): the quote is a separate block stacked above
+  // (`MessageReplyQuote`), so every naked render below (media of any kind, link, GIF, emoji, poll)
+  // holds with or without `effectiveReplyTo`.
+  const isMediaOnly = $derived(!!mediaRef && !textContent && !isDeleted);
   // A photo or a video WITH text: the media fills the top of the bubble and the caption sits under
   // it in the same bubble, instead of a framed thumbnail inside the bubble's padding (user,
-  // 2026-10-02: "l'image est au dessus de la bulle, pas dans la bulle"). A quoted reply stacks its own
-  // bubble above, so it keeps the padded layout.
+  // 2026-10-02: "l'image est au dessus de la bulle, pas dans la bulle"). A reply keeps it: the quote
+  // is its own block above, and the bubble's top corner facing it is flattened by `stackedQuotePosition`.
   const bleedsMedia = $derived(
     !!mediaRef &&
       (mediaRef.type === 'image' || mediaRef.type === 'video') &&
       !!textContent &&
-      !effectiveReplyTo &&
       !isDeleted
   );
 
@@ -464,17 +492,17 @@
   });
   let firstLink = $derived(!mediaRef && !isDeleted ? extractFirstUrl(textContent) : null);
   let textSegments = $derived(splitTextWithLinks(textContent));
-  // Link-only message (no surrounding text, no reply, not a GIF) - also renders naked
+  // Link-only message (no surrounding text, not a GIF) - also renders naked
   const isLinkOnly = $derived.by(() => {
-    if (!firstLink || isGifUrl(firstLink) || effectiveReplyTo) return false;
+    if (!firstLink || isGifUrl(firstLink)) return false;
     return textSegments.every(
       (s) => s.type === 'link' || (s.type === 'text' && s.value.trim() === '')
     );
   });
-  // GIF-only message (no surrounding text, no reply) - renders naked like an image/media,
+  // GIF-only message (no surrounding text) - renders naked like an image/media,
   // with no bubble frame around it.
   const isGifOnly = $derived.by(() => {
-    if (!firstLink || !isGifUrl(firstLink) || effectiveReplyTo || isDeleted) return false;
+    if (!firstLink || !isGifUrl(firstLink) || isDeleted) return false;
     return textSegments.every(
       (s) => s.type === 'link' || (s.type === 'text' && s.value.trim() === '')
     );
@@ -482,10 +510,10 @@
 
   /** Up to this many emoji (the user's own answer) still counts as "jumbomoji". */
   const JUMBO_EMOJI_MAX_COUNT = 5;
-  // Emoji-only message (no media, reply or poll) - renders naked like an image/media, at a larger
+  // Emoji-only message (no media or poll) - renders naked like an image/media, at a larger
   // size (see MessageTextBody's `jumbo` prop), like WhatsApp/Messenger.
   const isEmojiOnly = $derived.by(() => {
-    if (mediaRef || effectiveReplyTo || isPollOnly || isDeleted) return false;
+    if (mediaRef || isPollOnly || isDeleted) return false;
     return isEmojiOnlyText(textContent, JUMBO_EMOJI_MAX_COUNT);
   });
 
@@ -678,6 +706,22 @@
     );
   }
 
+  /**
+   * A PRESS THAT STARTS ON A VOICE NOTE'S WAVEFORM IS ITS SCRUBBER'S (owner, 1.8.2: "I cannot seek").
+   * The bubble read every press as one of its own: held for 420 ms it opened the actions sheet, and
+   * dragged sideways it became a reply swipe whose `touchmove` claim cancelled the stroke - so the
+   * finger that was moving the playhead moved the message instead. The scrubber says so by being a
+   * `[data-scrub]`; the bubble reads that fact at the press and arms neither gesture.
+   */
+  function pressOwnedByScrub(e: Event): boolean {
+    const target = e.target as Element | null;
+    return (
+      target !== null &&
+      typeof target.closest === 'function' &&
+      target.closest('[data-scrub]') !== null
+    );
+  }
+
   /** The actions sheet, opened from a video's chip - the long press it replaces over a video. */
   function openActionsFromVideo() {
     Log.d('MESSAGE', `actions of ${messageId} opened from its video's chip`);
@@ -696,6 +740,11 @@
     replyDragPx = 0;
 
     const pointerType = 'pointerType' in e ? e.pointerType : 'touch';
+
+    if (pressOwnedByScrub(e)) {
+      replyGesture = null;
+      return;
+    }
 
     // Long press: arm on any non-mouse touch event on mobile - never over a video, whose hold pauses.
     if (pointerType !== 'mouse' && isMobile && !pressOwnedByVideo(e)) {
@@ -1012,7 +1061,16 @@
     // Read untracked: the ref of THIS blob, whichever re-parse of the content produced it.
     const ref = untrack(() => mediaRef);
     if (!ref) return;
-    Log.d('MESSAGE', `media ${mediaBlobId.slice(0, 8)}: download for row ${messageId.slice(0, 8)}`);
+    // `messageId` is read UNTRACKED, and that is the whole fix of "a reaction restarts a voice note":
+    // the thread passes it as a getter over its `msg` derived, and a reaction replaces the message
+    // OBJECT (`{ ...msg, reactions }`, `handleAddReaction`), so a tracked read re-ran this effect
+    // for a row whose attachment had not changed - its cleanup nulled `blobUrl`, the player was torn
+    // down and rebuilt, and the note started over from 0:00. This effect is keyed on the attachment
+    // alone.
+    Log.d(
+      'MESSAGE',
+      `media ${mediaBlobId.slice(0, 8)}: download for row ${untrack(() => messageId).slice(0, 8)}`
+    );
     // Leaves the gate's queue if the row is torn down before its turn comes.
     const abort = new AbortController();
 
@@ -1040,6 +1098,17 @@
       acquired = false;
       blobUrl = null;
     };
+  });
+
+  // A MEDIA THAT GOT NO ANSWER IS DRAWN AGAIN WHEN THE LINK RETURNS, without a hand on it (a 45 MB
+  // file whose load failed during an outage stayed on its retry icon, 2026-11-18). Only a bubble
+  // holding an `unreachable` failure listens; the return is the store's event, never a timer.
+  $effect(() => {
+    if (mediaFailure !== 'unreachable') return;
+    return connectivity.onReconnect(() => {
+      Log.d('MESSAGE', `media ${mediaBlobId?.slice(0, 8)}: link back, drawing it again`);
+      mediaAttempt += 1;
+    });
   });
 
   onDestroy(() => {
@@ -1109,6 +1178,33 @@
           <Phone size={12} strokeWidth={2.5} />
           {m.chat_system_call_back()}
         </Button>
+      {/if}
+      {#if historyGrantTargets.length > 0}
+        <div class="mt-1 flex flex-wrap justify-center gap-1">
+          {#each historyGrantTargets as target (target)}
+            <Button
+              variant="soft"
+              size="compact"
+              data-testid="history-grant-button"
+              onclick={() => onSendHistory?.(target)}
+            >
+              <History size={12} strokeWidth={2.5} />
+              {historyGrantTargets.length > 1
+                ? m.chat_history_grant_button_for({
+                    name: noticeNames[target] ?? peekUserDisplayName(target) ?? '',
+                  })
+                : m.chat_history_grant_button()}
+            </Button>
+          {/each}
+        </div>
+      {/if}
+      {#if notice?.event === 'historyGranted'}
+        <details class="mt-1">
+          <summary class="cursor-pointer underline-offset-2 hover:underline">
+            {m.chat_history_grant_learn_more()}
+          </summary>
+          <p class="mx-auto mt-1 max-w-sm">{m.chat_history_grant_explainer()}</p>
+        </details>
       {/if}
     </div>
   {/if}
@@ -1189,6 +1285,7 @@
             quotedDisplayName={quotedFirstName}
             {currentUserId}
             headerShown={senderHeaderShown}
+            quotedMedia={replyToMedia}
             {onNavigateToMessage}
           />
         {/if}
@@ -1200,6 +1297,7 @@
             role="button"
             tabindex="0"
             data-swipe-reply
+            data-message-bubble
             data-swipe-nav-ignore
             use:replySwipeTouchMove
             onclick={handleBubbleClick}
@@ -1215,6 +1313,7 @@
               e.preventDefault();
               // A phone raises `contextmenu` for a touch hold too: over a video it is the player's
               // pause, never the sheet.
+              if (pressOwnedByScrub(e)) return;
               if (pressOwnedByVideo(e)) {
                 Log.d(
                   'MESSAGE',
@@ -1234,7 +1333,7 @@
               }
             }}
             class="{isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
-              ? 'p-0'
+              ? 'rounded-bubble p-0'
               : 'px-3 py-2'} {bleedsMedia
               ? 'overflow-hidden'
               : ''} w-fit max-w-full cursor-pointer touch-pan-y transition-shadow duration-200 {isMobile
@@ -1284,6 +1383,7 @@
                   {authToken}
                   {reelPurgedAt}
                   {conversationId}
+                  {everyoneHonoured}
                   onReelPurged={onReelPurged
                     ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
                     : undefined}
@@ -1304,6 +1404,7 @@
                   {firstLink}
                   jumbo={isEmojiOnly}
                   onOwnBubble={isOwn}
+                  {everyoneHonoured}
                 />
               {/if}
             {/if}

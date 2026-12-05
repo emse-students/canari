@@ -31,6 +31,11 @@ vi.mock('./appForeground', () => ({
 const shell = vi.hoisted(() => ({ mobile: false }));
 vi.mock('./appVersion', () => ({ isMobileTauriRuntime: () => shell.mobile }));
 
+// The tab tag, driven by hand: '' (a Tauri WebView) unless a case names a browser tab. The ring's
+// arithmetic below is written for untagged lines.
+const tab = vi.hoisted(() => ({ tag: '' }));
+vi.mock('./tabIdentity', () => ({ tabLogTag: () => tab.tag }));
+
 const ON_SCREEN_KEY = 'canari_applog_on_screen';
 
 type AppLog = typeof import('./appLog');
@@ -621,5 +626,169 @@ describe('an unclean end is reported at the next boot', () => {
     appLog.installAppLogFlushTriggers();
     await appLog.flushAppLog();
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('a browser tab', () => {
+  it('tags every line with its id, since tabs share the log and their lines interleave', async () => {
+    tab.tag = '[tab ab12] ';
+    try {
+      appLog.captureConsoleLine('log', ['[TAB] Leader promoted']);
+      await appLog.flushAppLog();
+      const text = (await records()).map((r) => r.text).join('\n');
+      expect(text).toMatch(/ L \[tab ab12\] \[TAB\] Leader promoted/);
+    } finally {
+      tab.tag = '';
+    }
+  });
+});
+
+describe('a loss at a record seam is reported, not inferred', () => {
+  const GAPS_SAID_KEY = 'canari_applog_gaps_said';
+
+  /** Opens the log database directly, as a second tab or a lost write would see it. */
+  async function rawDb(): Promise<IDBDatabase> {
+    return new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open('CanariDBLog');
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+
+  /** Deletes the record under `key` straight from the database, as a lost write would. */
+  async function removeRecord(key: number): Promise<void> {
+    const db = await rawDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('chunks', 'readwrite');
+      tx.objectStore('chunks').delete(key);
+      tx.oncomplete = () => resolve();
+    });
+    db.close();
+  }
+
+  /** Adds a record by hand, as another tab (another session) would. */
+  async function addRecord(record: Record<string, unknown>): Promise<void> {
+    const db = await rawDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction('chunks', 'readwrite');
+      tx.objectStore('chunks').add(record);
+      tx.oncomplete = () => resolve();
+    });
+    db.close();
+  }
+
+  const rec = (
+    session: string | undefined,
+    firstSeq?: number,
+    lastSeq?: number,
+    droppedFront?: number
+  ) => ({ session, firstSeq, lastSeq, droppedFront });
+
+  it('countSeamGaps counts a hole between two records of one session, and nothing else', () => {
+    expect(appLog.countSeamGaps([rec('a', 1, 3), rec('a', 4, 9)]).missing).toBe(0);
+    expect(appLog.countSeamGaps([rec('a', 1, 3), rec('a', 5, 9)]).missing).toBe(1);
+    // Another tab's record in between is another run; an older build's record has no numbers.
+    expect(
+      appLog.countSeamGaps([rec('a', 1, 3), rec('b', 1, 40), rec(undefined), rec('a', 4, 6)])
+        .missing
+    ).toBe(0);
+    // The first record of a session never counts, whatever its number.
+    expect(appLog.countSeamGaps([rec('a', 12, 15)]).missing).toBe(0);
+  });
+
+  it('uses a HIGH-WATER mark: an overlapping record cannot invent a hole after it', () => {
+    const report = appLog.countSeamGaps([rec('a', 1, 10), rec('a', 5, 7), rec('a', 11, 12)]);
+    expect(report.missing).toBe(0);
+    expect(report.overlap).toBe(3);
+  });
+
+  it('subtracts what the memory bound dropped from the front of a record', () => {
+    const report = appLog.countSeamGaps([rec('a', 1, 3), rec('a', 9, 12, 3)]);
+    expect(report.missing).toBe(2);
+    expect(report.gaps).toHaveLength(1);
+    expect(report.overlap).toBe(0);
+    expect(appLog.countSeamGaps([rec('a', 1, 3), rec('a', 9, 12, 99)]).missing).toBe(0);
+  });
+
+  it('a record removed from the middle is reported once, with the lines it held', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const batch of ['one', 'two', 'three']) {
+      appLog.captureConsoleLine('log', [`[SEAM] ${batch} a`]);
+      appLog.captureConsoleLine('log', [`[SEAM] ${batch} b`]);
+      await appLog.flushAppLog();
+    }
+    expect((await appLog.readAppLog()).gapLines).toBe(0);
+
+    await removeRecord(2);
+    expect((await appLog.readAppLog()).gapLines).toBe(2);
+    const said = () => warn.mock.calls.filter((c) => String(c[0]).includes('missing between'));
+    expect(said()).toHaveLength(1);
+    // A second export reports the same figure and says nothing new: durable state, by record key.
+    expect((await appLog.readAppLog()).gapLines).toBe(2);
+    expect(said()).toHaveLength(1);
+    expect(localStorage.getItem(GAPS_SAID_KEY)).not.toBeNull();
+    localStorage.removeItem(GAPS_SAID_KEY);
+  });
+
+  it('a failed write whose lines are re-queued leaves no gap', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[SEAM] before']);
+    await appLog.flushAppLog();
+    vi.spyOn(FakeDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+      throw new DOMException('Transaction aborted', 'AbortError');
+    });
+    appLog.captureConsoleLine('log', ['[SEAM] cut short']);
+    screen.change(false);
+    await appLog.flushAppLog();
+    appLog.captureConsoleLine('log', ['[SEAM] meanwhile']);
+    screen.change(true);
+    await appLog.flushAppLog();
+
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.text).toMatch(/before[\s\S]*cut short[\s\S]*meanwhile/);
+    expect(snapshot.gapLines).toBe(0);
+  });
+
+  it('a memory-bound drop is dropped, not an unexplained seam', async () => {
+    appLog.captureConsoleLine('log', ['[SEAM] stored']);
+    await appLog.flushAppLog();
+    // One synchronous burst past the memory bound: the oldest pending lines are dropped.
+    for (let i = 0; i < 1500; i++) appLog.captureConsoleLine('log', [LINE]);
+    await appLog.flushAppLog();
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.droppedLines).toBeGreaterThan(0);
+    expect(snapshot.gapLines).toBe(0);
+  });
+
+  it('ring eviction of the oldest records leaves no gap between the survivors', async () => {
+    for (let i = 0; i < appLog.MAX_PERSISTED_RECORDS + 40; i++) {
+      appLog.captureConsoleLine('log', [`[SEAM] ${i}`]);
+      await appLog.flushAppLog();
+    }
+    const snapshot = await appLog.readAppLog();
+    expect((await records()).length).toBeLessThanOrEqual(appLog.MAX_PERSISTED_RECORDS);
+    expect(snapshot.gapLines).toBe(0);
+  }, 60_000);
+
+  it('two sessions interleaved in the database are read apart', async () => {
+    appLog.captureConsoleLine('log', ['[SEAM] mine one']);
+    await appLog.flushAppLog();
+    await addRecord({ chars: 1, text: 'x', session: 'other', firstSeq: 1, lastSeq: 40 });
+    appLog.captureConsoleLine('log', ['[SEAM] mine two']);
+    await appLog.flushAppLog();
+    await addRecord({ chars: 1, text: 'y', session: 'other', firstSeq: 41, lastSeq: 45 });
+    const snapshot = await appLog.readAppLog();
+    expect(snapshot.gapLines).toBe(0);
+    expect(snapshot.overlapLines).toBe(0);
+  });
+
+  it('is "not measured" (null) when the records were not read', async () => {
+    appLog.captureConsoleLine('log', ['[SEAM] a']);
+    await appLog.flushAppLog();
+    appLog.discardAppLog();
+    const discarded = await appLog.readAppLog();
+    expect(discarded.gapLines).toBeNull();
+    expect(discarded.overlapLines).toBeNull();
   });
 });

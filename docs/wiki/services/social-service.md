@@ -783,13 +783,13 @@ per salon bounded by `createdAt >= since`, riding `IDX_channel_messages_channel_
 
 **The cancel keys on the notification's THREAD, not on an identifier we chose.** A conversation's
 notification has two possible posters and they do not agree on an identifier: the in-app path
-(`CanariShowLocalNotification`) uses `canari-<stableId>`, while the NSE — the only path that runs
-when the app is killed, which is exactly when a read elsewhere needs cleaning up — posts under an
+(`CanariShowLocalNotification`) uses `canari-<stableId>`, while the NSE - the only path that runs
+when the app is killed, which is exactly when a read elsewhere needs cleaning up - posts under an
 identifier the system assigned. Removing by `canari-<stableId>` therefore matched nothing on a
 killed iPhone, and the badge was then recomputed from a set still containing the notification. Both
 posters do set `threadIdentifier` to the conversation (`groupId`, or `channel_<uuid>`), so
 `CanariCancelConversationNotification` enumerates the delivered notifications and removes by thread,
-then writes the badge from what remains — computed from the array already in hand, since
+then writes the badge from what remains - computed from the array already in hand, since
 `removeDeliveredNotificationsWithIdentifiers:` has no completion handler to wait on. Fixed
 2026-08-16, together with the missing `apns` block that had kept the frame from arriving at all
 (see [chat-delivery](chat-delivery.md)).
@@ -918,9 +918,9 @@ for the conversation, i.e. a fresh process whose banner an earlier one left.
   when held), and m1 is never shown again.
 - **The quick reply's success is ONE function** (`replyAnswered` in the receiver): the cache row,
   the answer on the banner (`answerReplyNotification`, `ReadElsewhereMarks.answerReply`), and the
-  watermark. Answering is reading, so the peer lines its watermark covers go and the reaction goes - but a line of
-  ANOTHER reply still queued stays, the banner rebuilt silently with only those (round-10 review,
-  principle 2: answering r2 never erases r0's "not sent yet"). `handleReply` runs it when THIS reply
+  watermark. Answering is reading, so the peer lines its watermark covers are READ and the reaction goes - but a line of
+  ANOTHER reply still queued keeps the banner up (round-10 review, principle 2: answering r2 never
+  erases r0's "not sent yet"), and a banner that stays keeps its history (below). `handleReply` runs it when THIS reply
   went out, by its own drain OR by another drain meanwhile (the retry worker, 5 ms apart on a Mi
   9T). The reply is AWAITED before its entry is queued (`AwaitedReplies`, its own leaf lock), and a
   drain records the delivery AT THE SEND, still holding the outbox lock - so every drain taking that
@@ -995,13 +995,22 @@ for the conversation, i.e. a fresh process whose banner an earlier one left.
     the record does not hold (a fresh process) is decided by its FRESH shade copy: released since, it
     is cancelled; still held, it is re-posted empty and recorded under its conversation.
 
-  What the answer shows (round-12, S-b) is posted the standard way: the lines that stay (newer than
-  the watermark, or another reply still queued), then the answer as this account's own line
-  (`answerLine`, `LINE_OWN`). Every read covers that line. The record holds exactly what is shown. A
-  held banner with nothing else left shows the answer alone and is `KEPT_UNTIL_READ`. A swipe of it
+  What the answer shows (round-12, S-b) is posted the standard way: **the conversation's history -
+  the message answered included, read or not - then the answer as this account's own line**
+  (`answerLine`, `LINE_OWN`), bounded to `MAX_NOTIF_MESSAGES`, the newest kept. Only this reply's own
+  pending line goes (the answer stands for it). Every read covers the answer, and the watermark covers
+  the lines answered, so they never keep the banner up: whether it stays is decided by an unread line
+  (newer than the watermark, or another reply still queued) or the platform's hold. The record holds
+  exactly what is shown. A held banner with nothing unread is `KEPT_UNTIL_READ` and shows the
+  messages answered with "Vous" under them. **Until 2026-11-26 it showed the answer ALONE** - "Vous"
+  over nothing, the message answered gone from the notification (owner, Android 16): every messaging
+  app keeps the line above the reply. Pinned by `ReadElsewhereMarksTest` (the held banner keeps the
+  messages above the answer, the bound, and a dismissed banner resurrecting nothing). A reply to a
+  banner already dismissed or removed by this process draws nothing - no history comes back for a
+  conversation the user put away - and its watermark is still recorded. A swipe of it
   forgets it, so the next peer message alerts with only that message. A banner whose remaining
   lines are all own answers counts as empty wherever lines are weighed (round 13). A delivery of r0
-  next to "Vous: r2" removes the banner instead of leaving the answer alone.
+  next to "Vous: r2" removes the banner instead of leaving the answer alone. A late delivery on a banner that shows an answer keeps the history the answer was drawn under (the covered lines above "Vous" stay; only an unread line or the hold keeps the banner up), so "Vous" never falls back to standing over nothing.
 
   What is truly left:
   - A held banner stays until an event about its conversation happens (a read anywhere, a
@@ -1323,10 +1332,9 @@ test: [forms](../frontend/modules/forms.md#what-a-client-reads-of-a-submission-i
 
 **The Lydia Business private token is write-only (2026-10-16, migration 100).** Since enrolment lot 1 it is
 written ONLY by the internal `POST :id/lydia-account` at `business/create` (`setLydiaAccountId`); the old
-`PUT :id/lydia-business-key` is a shim answering `410 LYDIA_KEY_PASTE_RETIRED` and writing nothing
-([legacy-compatibility](../legacy-compatibility.md)). It is stored encrypted (`common/secret-box.ts`, `LYDIA_KEY_ENCRYPTION_SECRET`,
+`PUT :id/lydia-business-key` shim was removed with the `1.8.3` floor ([legacy-compatibility](../legacy-compatibility.md)). It is stored encrypted (`common/secret-box.ts`, `LYDIA_KEY_ENCRYPTION_SECRET`,
 bound to the association and its vendor token) in `"lydiaBusinessKeyCiphertext"`, a column the entity
-maps `select`/`insert`/`update: false` and only raw SQL touches; `GET` on the same path answers `{ set }`.
+maps `select`/`insert`/`update: false` and only raw SQL touches.
 The one route that answers it decrypted is the internal `POST /api/internal/associations/lydia-callback-key`
 (`InternalLydiaKeyController`, `X-Internal-Secret`, `no-store`), for core-service to verify a Lydia
 callback. Why and how: [payments](../frontend/modules/payments.md#what-confirms-a-payment-2026-10-16).
@@ -1720,6 +1728,8 @@ having at least been visible before. The association's own admins get
 ([mobile](../frontend/mobile.md)).
 
 **One announcement, whatever the cause (WP-Q2, 2026-11-03).** The demotion's two notifications now live in `announceEventReopened(event, reason, actorId)`: the validators as for a proposal, and the organiser plus every accepted partner with the reason (`event_pending` for a moved date, `event_pending_coorganiser` when a partner accepted a validated event - [profiles-and-access](../profiles-and-access.md#wp-q2-an-acceptance-on-a-validated-event-reopens-it-2026-11-03)). Both are best effort and run after the write committed.
+
+**An acceptance on a PENDING event (WP-COORG-ACCEPT-NOTICE, 2026-11-25).** Nothing returns to the queue, so no reopening sentence is true; `CoorganisationService.apply` returns `announceCoorganiserAccepted(event, actorId)`, which tells the event's parties (the `PROPOSE_EVENT` holders of the organiser and of each accepted partner, the acceptor dropped by `createNotifications`) under its own type `event_coorganiser_accepted` (bell row + push key, floor `1.8.2`, `meta.eventId`, opens the agenda). Validators are told nothing: the event was already in their queue. A REJECTED event stays silent (the organiser's closed matter; debug log).
 ### A school-wide break is not an association's to declare
 
 `kind` was a free field. `event` renders as a card on the owning association's row; `break` renders
@@ -2335,3 +2345,11 @@ where it applies: the declared question ids are an allowlist, so nothing else ca
 | `MEDIA_SERVICE_URL` | yes | Internal URL for media-service (blob proxy) |
 | `CORE_SERVICE_URL` | yes | Internal URL for core-service (user/payment verification) |
 | `TZ` | pinned `UTC` | Set in the image and the three compose files (with core-service and chat-delivery-service, held by `social-service-tz.test.mjs`): zone-less `timestamp` columns (`submissions` dates, `CURRENT_TIMESTAMP` defaults) are read in the process zone, so readers agree with the writer only while it is UTC. The Postgres session zone is pinned too (`PG_SESSION_OPTIONS`, `-c timezone=UTC`) |
+
+## The community and salon refusals share ten codes (2026-11-30)
+
+`channels/community-refusals.ts` names the answers every community and salon route gives: `WORKSPACE_NOT_FOUND`, `CHANNEL_NOT_FOUND`, `CHANNEL_MESSAGE_NOT_FOUND`, `ROLE_NOT_FOUND`, `NOT_A_COMMUNITY_MEMBER` (the caller), `TARGET_NOT_A_COMMUNITY_MEMBER` (the person acted on), `COMMUNITY_MEMBER_NOT_FOUND`, `CHANNEL_ACCESS_DENIED`, `WORKSPACE_INVITE_INVALID` and `COMMUNITY_PERMISSION_MISSING`. `channel.service.ts` and `community-nicknames.service.ts` throw them as `{ code, message }` (`communityRefusal`, its code typed as the union of the list), the `message` unchanged so a client that predates the code reads what it always read. **A missing permission carries WHICH one**: `permissionMissingRefusal` adds `permissions`, the real keys of `CHANNEL_PERMISSIONS` (several when any would have done), and the client names it with the permission's own label.
+
+The client half is `describeCommunityRefusal(code, permissions)` (`utils/chat/communityErrors.ts`), read by `toUiActionError`, which until now answered a code-less 403 with "missing permission" plus the server's English detail. **A coded body has no `statusCode`**, so `refusalOrigin` reads it as the edge's unless the code is a contract code: these refusals are only WORDED, never the ground of a destructive step. Consumers enumerated before the change: no other app and no frontend branch reads these sentences (`distributionGroup.test.ts` only builds a `ChannelApiError` carrying one). The integration specs that settle a refusal to its code (`removal-bound`, `last-admin`) now assert the code. Guards: `community-refusals.spec.ts` (the list equals the declarations; no bare sentence and no quoted literal of these codes is left at the covered files' throw sites) and `communityErrors.test.ts` (every server code is worded, each with its own sentence; the client's `CHANNEL_NOT_FOUND` is one of them).
+
+**Still bare, out of scope of this slice:** the poll refusals and `Invalid mediaId format` (validation), and the other social-service controllers (`associations`, `posts`, `forms`, `follows`, `moderation`), about 480 throw sites. Each takes the same shape: a code in a registry beside its service, a wording in the client table, a drift test.

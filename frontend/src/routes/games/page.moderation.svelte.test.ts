@@ -129,6 +129,22 @@ describe('Games page - moderation', () => {
     expect(button('Débannir')).toHaveLength(1);
   });
 
+  it('tells an admin which places are worth a read and why, and says nothing on a clean one', async () => {
+    api.leaderboard.mockResolvedValue({
+      entries: [
+        { ...ENTRIES[0], review: ['unwitnessed', 'low_odds'] },
+        { ...ENTRIES[1], review: [] },
+      ],
+      total: 2,
+    });
+    await openLeaderboard();
+    const flags = [...document.querySelectorAll('[data-testid="games-review"]')];
+    expect(flags).toHaveLength(1);
+    expect(flags[0].textContent).toContain('À relire');
+    expect(flags[0].textContent).toContain('départ non vu par le serveur');
+    expect(flags[0].textContent).toContain('enchaînement de coups improbable');
+  });
+
   it('draws none of it for anyone else, and never asks for the bans', async () => {
     admin.value = false;
     await openLeaderboard();

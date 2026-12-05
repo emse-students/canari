@@ -23,7 +23,7 @@ static NSArray<NSString *> *kImageTypes(void) {
 
 // ─── Private state ───────────────────────────────────────────────────────────
 
-/// The target WKWebView (weak – owned by the view hierarchy, not by us).
+/// The target WKWebView (weak - owned by the view hierarchy, not by us).
 static __weak WKWebView *g_targetWebView = nil;
 
 // ─── Internal helpers ────────────────────────────────────────────────────────
@@ -233,7 +233,7 @@ void CanariKeyboardMediaStart(WKWebView *_Nullable webView) {
     // Try to find it ourselves.
     webView = CanariFindWebView();
     if (webView == nil) {
-      NSLog(@"[KeyboardMediaBridge] no WKWebView found – keyboard media bridge disabled");
+      NSLog(@"[KeyboardMediaBridge] no WKWebView found - keyboard media bridge disabled");
       return;
     }
   }

@@ -92,12 +92,12 @@ parent's name), none in the edit subtitles (a list keeps its promo year), and no
 on the shared creation flow. The slug remains the URL segment (`/associations/<slug>`) and the
 unique key.
 
-The server derives it: `CreateAssociationDto.slug` is optional, and `AssociationsService.create`
+The server derives it (`CreateAssociationDto` has no `slug`), and `AssociationsService.create`
 walks `slugCandidates(name)` from `association-slug.util.ts` - lowercase, accents folded, hyphenated,
 at most 50 characters, then `-2`, `-3`... Each candidate is its OWN transaction and the unique index
 is the arbiter (a unique violation aborts the transaction it happens in, and a check-then-insert
-would let two concurrent creates both pass). A slug SENT explicitly (an old client) is still
-validated and refused `400` when taken, including when it loses the race at the index.
+would let two concurrent creates both pass). (An explicit slug, sent by a build older than this
+change, was validated and refused when taken until the `1.8.3` floor removed that branch, 2026-11-29.)
 
 Four guards: only a unique violation of the SLUG column is retried, never any other `23505` - and
 it is classified by the COLUMNS of the index the driver names (`violatesUniqueColumns` in
@@ -106,9 +106,9 @@ because production's schema is not built by `synchronize` and nothing proves its
 carries the name TypeORM would give it (a hand-named one would have turned every derived collision
 into a `500`); a derived candidate whose cotisation stem would collide with another
 association's (`bde-2026-2027` beside `bde`, `assertCotisationStemFree`, recognised by its typed
-`COTISATION_TAG_COLLISION` code through `isCotisationStemCollision`) walks to the next suffix, while
-an explicit slug keeps the `409`; a slug equal to a static route word (`new`, `edit`: `RESERVED_SLUGS`,
-held equal to the route folders by a spec) is never derived bare and is refused when sent; letters
+`COTISATION_TAG_COLLISION` code through `isCotisationStemCollision`) walks to the next suffix, a slug equal to
+a static route word (`new`, `edit`: `RESERVED_SLUGS`, held equal to the route folders by a spec) is
+never derived bare; letters
 NFKD cannot decompose (`oe`, `ae`, `ss`...) are expanded before folding, and NFKD (not NFD) folds
 full-width and other compatibility forms (`ＢＤＥ` is `bde`). `association-slug-derivation.integration.spec.ts`
 proves it against a real PostgreSQL (`SOCIAL_IT_DATABASE_URL`), including a slug constraint renamed
@@ -121,9 +121,9 @@ typed code `ASSOCIATION_SLUG_EXHAUSTED`, which the creation page maps to
 
 **Order of shipping: the server first.** A store build EMBEDS its frontend, so a build that sends no
 slug must never meet a server that still requires one. The server change ships (production deploy)
-BEFORE, or in the same release as, the first store build carrying the new form - never after. The
-explicit-slug branch kept for old clients is a shim with a removal condition:
-[legacy-compatibility](../../legacy-compatibility.md#no-date-yet---an-explicit-slug-sent-on-association-creation-by-a-client-older-than-the-derived-slug).
+BEFORE, or in the same release as, the first store build carrying the new form - never after. (The
+explicit-slug branch kept for old clients is gone: see
+[legacy-compatibility](../../legacy-compatibility.md#entries-183-retires-the-floor-raise-of-both-estates-2026-11-29).)
 
 ## The audience tab and the campus prompt (WP-B, 2026-10-08)
 
@@ -345,11 +345,11 @@ landing between the read and the lock), `bookings.service.integration.spec.ts` (
 
 Permissions are checked at the component level using the `X-Global-Admin` header and association-level role flags injected by Nginx. The key flags are:
 
-- `MANAGE_MEMBERS` — add/remove members, edit roles
-- `EDIT_PROFILE` — edit the profile and the logos (`editRights().profile`, read from the per-field
+- `MANAGE_MEMBERS` - add/remove members, edit roles
+- `EDIT_PROFILE` - edit the profile and the logos (`editRights().profile`, read from the per-field
   table `updateFields.ts`); archiving is `MANAGE_MEMBERS` (`editRights().archive`)
-- `MANAGE_ASSO` — BDE only: the super-admin tier over its children (`parentAssociationId`, WP-D2)
-- Global admin — can do everything
+- `MANAGE_ASSO` - BDE only: the super-admin tier over its children (`parentAssociationId`, WP-D2)
+- Global admin - can do everything
 
 The full table is [association-permissions](../../association-permissions.md).
 
@@ -440,3 +440,19 @@ Sky shows a list only until 1 August of its `promo` (`isPastCampaignList`, mirro
 `frontend/src/lib/associations/campaign.ts`), never in its former section, and matches a past
 mandate against a current one by `slug`.
 Pinned by `apps/social-service/src/internal/internal-user-associations.spec.ts`.
+
+## Which agenda event a post may link (2026-11-26)
+
+A post written as association A links an event A **organises** or **co-organises** (an accepted
+`association_calendar_event_co_owners` row); any other is refused 400
+`POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION` (`apps/social-service/src/associations/post-event-link.ts`,
+enforced in `resolvePostCalendarEventLink`, under the event's `FOR SHARE` lock). Before this, the
+server accepted only the organiser, while the composer's picker (the association's agenda) also
+listed co-organised events, and the bare 400 had no sentence: the author could not tell why the post
+would not go out. A co-organiser consented to the event (charter, principle 1), so announcing it is
+within its rights; the rule is reversible by narrowing the one check. A personal post links no event.
+
+The composers apply the same rule before sending (`postEventLink.ts`: the picker lists only what the
+author may link, a stale selection is flagged inline and blocks the publish), and
+`publishFailureMessage` words the code from the Paraglide key `post_event_not_of_author_association`,
+naming the association. A code is never read from the message text.

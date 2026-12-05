@@ -91,7 +91,11 @@
       >
     </div>
   </div>
-  {#if unread}
-    <span class="bg-accent mt-2 h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden="true"></span>
-  {/if}
+  <!-- The dot's slot is ALWAYS laid out (invisible when read), so the text column is the same width
+       whichever rows a filter keeps: no row's text reflows when "Tout" becomes "Non lu". -->
+  <span
+    class="bg-accent mt-2 h-2.5 w-2.5 shrink-0 rounded-full {unread ? '' : 'invisible'}"
+    aria-hidden="true"
+    data-unread-dot-slot
+  ></span>
 </div>

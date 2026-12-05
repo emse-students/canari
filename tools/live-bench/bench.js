@@ -88,13 +88,24 @@
   }
   // A web page parked on the PIN screen sends nothing authenticated: `selfRefresh` asks the server
   // for an access token with the page's own refresh cookie, as the app does, and keeps it here.
+  //
+  // As the app's web refresh does (`frontend/src/lib/stores/auth.ts`): inside its cross-tab lock
+  // (`canari-refresh`), the token read before the lock is released, and only then declaring
+  // `receipt=1`; a page without `navigator.locks` declares nothing and is judged by the 60 s clock
+  // (docs/wiki/sessions.md, "A client that does not declare the receipt keeps the 60 s clock").
   async function selfRefresh() {
-    const r = await rawFetch(`${C.api}/api/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (!r.ok) throw new Error(`refresh ${r.status}`);
-    window.__LB_AUTH = 'Bearer ' + (await r.json()).access_token;
+    const mint = async (declared) => {
+      const r = await rawFetch(`${C.api}/api/auth/refresh${declared ? '?receipt=1' : ''}`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!r.ok) throw new Error(`refresh ${r.status}`);
+      return (await r.json()).access_token;
+    };
+    const token = navigator.locks?.request
+      ? await navigator.locks.request('canari-refresh', () => mint(true))
+      : await mint(false);
+    window.__LB_AUTH = 'Bearer ' + token;
     ev('self-refreshed');
   }
   /** The page's session, by the route `selfRefresh` names. */

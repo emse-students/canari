@@ -14,6 +14,7 @@ import {
   deliverBroadcasts,
   FakeBroadcastChannel,
   fakeLockManager,
+  leavePage,
   openDocument,
   type Doc,
 } from './tabLeaderDocuments.test-helper';
@@ -37,10 +38,9 @@ describe('tabLeader - a promotion reload waits for the lead, and never steals it
     vi.restoreAllMocks();
   });
 
-  /** The page goes: its own lifecycle listeners, and the hold it registered on the window since. */
+  /** The page goes: `beforeunload`, then the `pagehide` that confirms the departure. */
   function unload(page: Doc): void {
-    page.fire('beforeunload');
-    window.dispatchEvent(new Event('beforeunload'));
+    leavePage(page);
   }
 
   /** What `useChatSession.reloadForPromotion` does, then the reload unloads the promoted tab. */

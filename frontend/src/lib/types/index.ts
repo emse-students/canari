@@ -143,6 +143,12 @@ export interface AddMessageToChatOptions {
    */
   authorProven?: boolean;
   /**
+   * A salon message whose row says the SERVER vouched for its `@tous` (`mentionsEveryone`: the
+   * sender holds the moderation grant in that community). Read by the notification only - see
+   * `everyoneMentionOf`. Absent is not vouched; a private conversation needs no vouching.
+   */
+  everyoneVouched?: boolean;
+  /**
    * The server queue id (`queuedMessageId`) of the MLS frame this message was decrypted from. Its
    * ack - the server deleting the frame - waits while THIS row is shown and not stored (rows before
    * ratchet, review of #3851): carried with the row into a kept write, so only the frames whose rows
@@ -212,6 +218,12 @@ export interface ChatMessage {
   renderKey?: string;
   /** See {@link AddMessageToChatOptions.restoredUnverified}: the row shows its author is unproven. */
   restoredUnverified?: boolean;
+  /**
+   * A salon row whose `@tous` the SERVER vouched for (see {@link AddMessageToChatOptions.everyoneVouched}):
+   * the bubble draws that token as a call only then, as plain text otherwise (`everyoneMentionOf`).
+   * Stored with the row (sealed in its payload), so a page drawn from the device copy already knows it. Absent is not vouched.
+   */
+  everyoneVouched?: boolean;
   /** When this device met this reel message's `410` - see `StoredMessage.mediaPurgedAt`. */
   mediaPurgedAt?: number;
   /** Where the store's page read found this row (`StoredMessage.pageKey`); absent on a row that did not come from one. */
@@ -343,4 +355,9 @@ export interface Conversation {
    * floor after a reload whatever page of the history is loaded.
    */
   serverLastMessageAt?: number;
+  /**
+   * Whether a real message was ever held, restored from `ConversationMeta.hasRealMessage`: the tier of
+   * a stub whose messages are not loaded yet (`conversationHasActivity`). Absent: not stated.
+   */
+  hasRealMessage?: boolean;
 }

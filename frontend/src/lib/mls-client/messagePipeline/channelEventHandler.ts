@@ -3,6 +3,8 @@ import type { ChannelWritePolicy, WriteVerdicts } from '$lib/services/ChannelSer
 import { clearUnsentSalonTexts } from '$lib/utils/chat/salonUnsent';
 import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
 import { openChannelMessageProving } from '$lib/utils/graine/channelSeal';
+import { openSalonFrameAfterItsKeys } from '$lib/utils/graine/salonReadGate';
+import { wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
   reportUnreadableChannelMessage,
   type DecodedChannelReaction,
@@ -366,6 +368,10 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       workspaceId: String(data.workspaceId || ''),
       imageMediaId: data.imageMediaId,
       channelsReordered: data.channelsReordered === true,
+      // The history rule an admin just saved: without it the frame replaced the sidebar entry with the
+      // old rule a moment after the save and the panel card reset to it.
+      historyVisibility:
+        typeof data.historyVisibility === 'string' ? data.historyVisibility : undefined,
     });
     return;
   }
@@ -476,6 +482,46 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     const convoKey: string | undefined = conversations.has(channelId) ? channelId : undefined;
 
     if (convoKey) {
+      /**
+       * Whether this frame must be dropped undecided once its open settles (possibly after a key
+       * group's drain): its salon left this device, or the row was removed live meanwhile - the
+       * server hard-deletes, so a removal could only mark rows already drawn (`wasSalonRowRemoved`,
+       * the session's ledger that every writer reads too). Neither is unreadable: no report, no seed
+       * asked, no badge.
+       */
+      const abandoned = (outcome: 'opened' | 'not opened', clientMessageId?: string): boolean => {
+        const tag = `${messageId.slice(0, 8)} of ${String(data.channelId).slice(0, 8)}`;
+        if (!conversations.has(convoKey)) {
+          log(`[CHANNEL] Message ${tag} ${outcome}, and its salon left this device - not drawn`);
+          return true;
+        }
+        if (wasSalonRowRemoved(messageId)) {
+          log(`[CHANNEL] Message ${tag} ${outcome}, and it was removed live meanwhile - not drawn`);
+          dropOwnEchoOfRemoved(clientMessageId);
+          return true;
+        }
+        return false;
+      };
+      /**
+       * THIS DEVICE'S UNCONFIRMED COPY OF A REMOVED MESSAGE GOES WITH IT. The author deleted it from
+       * another device while this one still showed its echo under the client UUID
+       * (`awaitingServerId`): the removal named the server id, which no row here carried, and this
+       * frame - the one that would have settled the echo - is dropped as removed. Without this the
+       * copy stayed on screen until a reload. Only the author's own echo, as for a settle below.
+       */
+      const dropOwnEchoOfRemoved = (clientMessageId: string | undefined): void => {
+        if (
+          !clientMessageId ||
+          clientMessageId === messageId ||
+          String(sender || '').toLowerCase() !== ctx.userId.toLowerCase()
+        ) {
+          return;
+        }
+        applySalonEchoChange(conversations, convoKey, clientMessageId, { kind: 'gone' }, log);
+        // Delivered, then removed: the send must stop, and the unsent ledger must not hand it back.
+        forgetDeliveredSalonSend(clientMessageId, ctx.userId);
+        clearUnsentSalonTexts(ctx.userId, [clientMessageId]);
+      };
       let content: string | undefined;
       let isSystemNotice = false;
       // The client UUID sealed INSIDE the ciphertext: what this device's own echo is keyed by.
@@ -492,23 +538,29 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       try {
         if (data.ciphertext) {
           // Opened here rather than left to the history reload: a live bubble that only appeared
-          // after a refetch is the symptom the epoch-key path used to have.
-          const opening = await openChannelMessageProving(data.channelId, {
-            // The same id the bubble is keyed by below, and the history load reads: a row opened
-            // on both paths is one row, never its own replay.
-            id: messageId,
-            senderId: String(sender || ''),
-            signature: data.signature ?? null,
-            ciphertext: data.ciphertext,
-            nonce: data.nonce ?? null,
-            senderSessionId: data.senderSessionId ?? null,
-            messageIndex:
-              data.messageIndex === undefined || data.messageIndex === null
-                ? null
-                : Number(data.messageIndex),
-          });
-          authorProven = opening.authorProven;
+          // after a refetch is the symptom the epoch-key path used to have. A SEED STILL IN ITS KEY
+          // GROUP'S QUEUE IS NOT A MISSING SEED (owner's web log 1.8.3, 2026-11-28): the open is
+          // taken again after that queue drains, so the verdict below - unreadable, the repair, the
+          // badge - is never decided while the frame that carries the seed is being applied.
+          const opening = await openSalonFrameAfterItsKeys(data.channelId, messageId, () =>
+            openChannelMessageProving(data.channelId, {
+              // The same id the bubble is keyed by below, and the history load reads: a row opened
+              // on both paths is one row, never its own replay.
+              id: messageId,
+              senderId: String(sender || ''),
+              signature: data.signature ?? null,
+              ciphertext: data.ciphertext,
+              nonce: data.nonce ?? null,
+              senderSessionId: data.senderSessionId ?? null,
+              messageIndex:
+                data.messageIndex === undefined || data.messageIndex === null
+                  ? null
+                  : Number(data.messageIndex),
+            })
+          );
           const msg = decodeAppMessage(opening.bytes);
+          if (abandoned('opened', msg?.messageId ? String(msg.messageId) : undefined)) return;
+          authorProven = opening.authorProven;
           // A reaction is a channel message now (WP-40), so it arrives on this very path. It
           // changes a bubble instead of adding one, and it is the ONLY live route reactions have -
           // there is no server tally left to broadcast.
@@ -576,6 +628,7 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
           return;
         }
       } catch (e) {
+        if (abandoned('not opened')) return;
         unopened = true;
         // The SAME decision the history path takes, and for the same reason a live bubble is opened
         // here at all: a message whose seed has not landed yet must ASK for it, not wait for a
@@ -633,6 +686,8 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
         }
         return;
       }
+      // Asked again here: decoding a system notice awaited too.
+      if (abandoned('opened', innerMessageId)) return;
 
       // Keyed by the SERVER row id, exactly like the history load (`decodeChannelMessageRow`).
       // Every server-side operation on a channel message - delete, pin, poll vote, reaction -
@@ -680,6 +735,8 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
         serverTimestamp: channelServerMs,
         skipDbSave: true,
         authorProven,
+        // The server's word that this row's `@tous` comes from a moderator (`everyoneMentionOf`).
+        everyoneVouched: data.mentionsEveryone === true,
         // A follower tab may be the one that composed it: the id lets it settle its echo.
         ...(ownClientId ? { clientMessageId: ownClientId } : {}),
         ...(isSystemNotice ? { isSystem: true } : {}),

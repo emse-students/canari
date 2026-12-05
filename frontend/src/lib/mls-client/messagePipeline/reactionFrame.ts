@@ -1,5 +1,7 @@
 import type { RecordedAuthorship } from '$lib/crypto/messageAuthorship';
+import type { StoredMessage } from '$lib/db/types';
 import type { MessageReaction } from '$lib/types';
+import type { CatchupWrites } from './catchupWrites';
 import { applyReaction } from '$lib/utils/chat/messageReactions';
 import {
   keepPendingMutation,
@@ -7,7 +9,10 @@ import {
 } from '$lib/utils/chat/pendingMutationStore';
 
 /** What applying a reaction frame reads and writes. */
-export type ReactionFrameDeps = PendingMutationDeps;
+export type ReactionFrameDeps = PendingMutationDeps & {
+  /** Where a catch-up's write onto the stored row waits for the window's close, when one is open. */
+  catchupWrites?: CatchupWrites;
+};
 
 /** The reaction a frame carries, as decoded. */
 export interface ReactionFrame {
@@ -24,6 +29,12 @@ export interface ReactionFrame {
 export interface ReactionFrameOutcome {
   /** Whether the frame changed the reactions held - false for a replay or an older state. */
   changed: boolean;
+  /**
+   * Whether the frame was PARKED for a message this device holds nowhere yet (`[PENDING] ... arrived
+   * before its message`). It changed nothing held, yet it is no replay: it settles when its message
+   * lands, so the notification trigger says so instead of "a replay".
+   */
+  parked: boolean;
   /** The reacted-to message's author as this device holds it, null when it holds no copy. */
   messageAuthorId: string | null;
   /**
@@ -43,6 +54,7 @@ export interface ReactionFrameOutcome {
  * held in memory: it is written with the body when the body arrives (`pendingMutations.ts`).
  *
  * @param serverAt the frame's server time - the order a kept entry is evicted in
+ * @param frameId the queued frame, whose ack waits for a write held until the window's close
  * @returns what the frame changed, and whose message it landed on
  */
 export async function applyReactionFrame(
@@ -51,16 +63,17 @@ export async function applyReactionFrame(
   sender: string,
   reaction: ReactionFrame,
   authorship: RecordedAuthorship | undefined,
-  serverAt: number | undefined
+  serverAt: number | undefined,
+  frameId?: string
 ): Promise<ReactionFrameOutcome> {
-  const { storage, deviceKey, conversations, messageReactions, log } = deps;
+  const { storage, deviceKey, conversations, messageReactions, log, catchupWrites } = deps;
   const msgId = reaction.messageId ?? '';
   const emoji = reaction.emoji ?? '';
   if (!msgId || !emoji) {
     log(
       `[REACTION] A reaction frame from ${sender.slice(0, 8)} names no message or no emoji - ignored`
     );
-    return { changed: false, messageAuthorId: null, storeFailed: false };
+    return { changed: false, parked: false, messageAuthorId: null, storeFailed: false };
   }
   // `at` is the sender's clock; an undated frame reads as 0 and loses to anything dated. A frame
   // from before `removed` existed carries false, which is what it meant.
@@ -82,7 +95,8 @@ export async function applyReactionFrame(
         console.warn(
           `[REACTION] ${msgId.slice(0, 8)} is stored under a key this device cannot open - left as it is`
         );
-        if (!shown) return { changed: false, messageAuthorId: null, storeFailed: true };
+        if (!shown)
+          return { changed: false, parked: false, messageAuthorId: null, storeFailed: true };
         sealedElsewhere = true;
       }
       stored = found.rows.get(msgId) ?? null;
@@ -112,7 +126,7 @@ export async function applyReactionFrame(
 
   if (!shown && !stored) {
     await keep();
-    return { changed: false, messageAuthorId: null, storeFailed };
+    return { changed: false, parked: true, messageAuthorId: null, storeFailed };
   }
   const messageAuthorId = shownMessage?.senderId ?? stored?.senderId ?? null;
 
@@ -124,7 +138,7 @@ export async function applyReactionFrame(
     removed,
     authorship
   );
-  if (!updated) return { changed: false, messageAuthorId, storeFailed };
+  if (!updated) return { changed: false, parked: false, messageAuthorId, storeFailed };
   messageReactions.set(convoKey, msgId, updated);
   const c = conversations.get(convoKey);
   const idx = c ? c.messages.findIndex((m) => m.id === msgId) : -1;
@@ -135,7 +149,7 @@ export async function applyReactionFrame(
   } else {
     log(`[REACTION] ${msgId.slice(0, 8)} is stored, not shown - merged into its row`);
   }
-  const outcome = { changed: true, messageAuthorId, storeFailed };
+  const outcome = { changed: true, parked: false, messageAuthorId, storeFailed };
   if (!storage || sealedElsewhere) return outcome;
   if (!stored) {
     log(
@@ -148,33 +162,38 @@ export async function applyReactionFrame(
   // flags, so reacting to an edited message resurrected the original body on the next reload.
   // Folded into the row as it stands AT THE WRITE (a compare-and-set): a reaction another frame
   // stored since the read above is kept, never overwritten by the copy read before it.
-  try {
-    await storage.mergeMessages(
+  const fold = (current: StoredMessage): StoredMessage | null => {
+    const folded = applyReaction(current.reactions ?? [], sender, emoji, at, removed, authorship);
+    return folded ? { ...current, reactions: folded } : null;
+  };
+  // KEPT, NEVER ONLY LOGGED (review of #3851): the frame is acknowledged and its generation spent,
+  // so a reaction shown and not written was lost at the next reload. Parked as a pending mutation,
+  // it is written onto its row at the next look; a store that refuses the park too says so at ERROR
+  // (`parkPendingMutation`).
+  const parkUnwritten = () => keep('could not be written onto its stored row');
+  // NO AWAIT between this check and the hand-over below: a checkpoint hold beginning in between
+  // would flush before the write is held and export with it uncovered (`catchupWrites.ts`).
+  if (catchupWrites?.deferring()) {
+    // INSIDE A CATCH-UP WINDOW the write waits for the window's close, one merge per conversation
+    // (`catchupWrites.ts`); the frame's ack waits with it.
+    log(`[REACTION] ${msgId.slice(0, 8)} is stored - its write is held for the window's close`);
+    catchupWrites.deferReaction({
       convoKey,
-      [msgId],
-      (current) => {
-        const folded = applyReaction(
-          current.reactions ?? [],
-          sender,
-          emoji,
-          at,
-          removed,
-          authorship
-        );
-        return folded ? { ...current, reactions: folded } : null;
-      },
-      deviceKey()
-    );
+      messageId: msgId,
+      fold,
+      ...(frameId ? { frameId } : {}),
+      park: parkUnwritten,
+    });
+    return outcome;
+  }
+  try {
+    await storage.mergeMessages(convoKey, [msgId], fold, deviceKey());
   } catch (e) {
-    // KEPT, NEVER ONLY LOGGED (review of #3851): the frame is acknowledged and its generation spent,
-    // so a reaction shown and not written was lost at the next reload. Parked as a pending mutation,
-    // it is written onto its row at the next look; a store that refuses the park too says so at ERROR
-    // (`parkPendingMutation`).
     console.error(
       `[REACTION] reaction on ${msgId.slice(0, 8)} not written to its row - kept as a pending mutation:`,
       e
     );
-    await keep('could not be written onto its stored row');
+    await parkUnwritten();
   }
   return outcome;
 }

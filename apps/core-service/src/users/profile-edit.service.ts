@@ -6,6 +6,7 @@ import { ProfileChange } from './entities/profile-change.entity';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
 import { ProfileCorrectionNotPendingError } from './profile-correction.errors';
 import { MiconnectEditorClient } from './miconnect-editor.client';
+import { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import { legacyColumns, validateProfileEdit, type ProfileSnapshot } from './miconnect-profile';
 import { ProfileEditInvalidError, ProfileEditNotLinkedError } from './profile-edit.errors';
 import { UserRowGoneError, updateUserColumns } from './user-write';
@@ -35,7 +36,8 @@ export class ProfileEditService {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly dataSource: DataSource,
-    private readonly editor: MiconnectEditorClient
+    private readonly editor: MiconnectEditorClient,
+    private readonly feedPages: ReaderFeedPagesClient
   ) {}
 
   /**
@@ -96,8 +98,12 @@ export class ProfileEditService {
       );
     }
 
+    // What the person READS is decided by the campus and the cursus of THE ROW (the spaces of
+    // `reader-spaces.ts`): read before the write, compared after it.
+    const spacesBefore = canonical({ campus: user.campus, cursus: user.cursus });
+    let result: ProfileEditResult;
     try {
-      return await this.dataSource.transaction(async (manager) => {
+      result = await this.dataSource.transaction(async (manager) => {
         const columns = {
           campus: after.campus,
           cursus: after.cursus,
@@ -158,6 +164,11 @@ export class ProfileEditService {
       );
       throw err;
     }
+    // Their feed was cached under the profile they had: dropped when the spaces they read moved.
+    if (canonical({ campus: after.campus, cursus: after.cursus }) !== spacesBefore) {
+      await this.feedPages.dropFor(targetId, 'a profile correction');
+    }
+    return result;
   }
 }
 

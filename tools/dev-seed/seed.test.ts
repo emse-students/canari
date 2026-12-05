@@ -209,7 +209,7 @@ const daysWithin =
     const v = row[column];
     return !given(v) || (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max);
   };
-const FORMATIONS = ['ICM', 'ISMIN', 'FSSS', 'PDIS', 'Autre'];
+const FORMATIONS = ['ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre'];
 const CAMPUSES = ['saint-etienne', 'gardanne'];
 
 /**
@@ -229,7 +229,7 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     holds: oneOf('campus', CAMPUSES, true),
   },
   CHK_association_audiences_formation: {
-    sql: "formation IS NULL OR formation IN ('ICM', 'ISMIN', 'FSSS', 'PDIS', 'Autre')",
+    sql: "formation IS NULL OR formation IN ('ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre')",
     holds: oneOf('formation', FORMATIONS, true),
   },
   CHK_associations_type: {
@@ -257,6 +257,10 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   CHK_platform_config_checkpoint_skip_mode: {
     sql: "checkpoint_skip_mode IN ('off', 'on')",
     holds: oneOf('checkpoint_skip_mode', ['off', 'on']),
+  },
+  CHK_platform_config_mail_mode: {
+    sql: "mail_mode IN ('off', 'on')",
+    holds: oneOf('mail_mode', ['off', 'on']),
   },
   CHK_platform_config_live_replays_mode: {
     sql: "live_replays_mode IN ('off', 'on')",
@@ -291,7 +295,7 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     holds: oneOf('campus', CAMPUSES),
   },
   CHK_spaces_formation: {
-    sql: "formation IN ('ICM', 'ISMIN', 'FSSS', 'PDIS', 'Autre')",
+    sql: "formation IN ('ICM', 'ISMIN', 'FISA', 'PDIS', 'Autre')",
     holds: oneOf('formation', FORMATIONS),
   },
   // `status` defaults to 'pending' since migration 114.

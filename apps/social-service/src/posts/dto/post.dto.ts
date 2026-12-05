@@ -28,6 +28,7 @@ import {
 import { COMMENT_MAX_LENGTH, COMMENT_PAGE_MAX, type CommentOrder } from '../comment-page';
 import { LIST_POST_FEEDS, type ListPostsFeed } from '../list-feed';
 import { FOR_YOU_AS_OF_PATTERN, FOR_YOU_CURSOR_PATTERN } from '../for-you-feed';
+import { BELL_PAGE_MAX } from '../post-notifications.service';
 
 /**
  * A post needs a body OR a media entry - the rule the composer's Publier button already applies
@@ -235,6 +236,17 @@ export class PollInputDto {
 }
 
 /**
+ * The bell rows a page seen takes off the unread count (`POST /posts/notifications/read`). The cap is
+ * the bell's own page (`BELL_PAGE_MAX`), so a request names no more rows than a reader is ever shown.
+ */
+export class MarkNotificationsReadDto {
+  @IsArray()
+  @ArrayMaxSize(BELL_PAGE_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
+}
+
+/**
  * The publish queue's withdrawal of a post it queued (`POST /posts/:id/withdraw`): the media it
  * uploaded for it, which social-service deletes unless a live row cites them.
  */
@@ -387,6 +399,17 @@ export class SearchPostsQueryDto extends PostPageQueryDto {
   @IsOptional()
   @IsString()
   q?: string;
+
+  /** Only this person's personal, non-anonymous posts (owner, 2026-11-19). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  authorId?: string;
+
+  /** Only the posts published as this association (owner, 2026-11-19). */
+  @IsOptional()
+  @IsUUID()
+  associationId?: string;
 }
 
 export class ListPostsQueryDto extends PostPageQueryDto {

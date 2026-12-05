@@ -613,6 +613,49 @@ describe('NotificationRow for the question put to a form left open', () => {
   });
 });
 
+/** THE PAYMENT QUEUES (owner, 2026-12-01): who can refund, a delegation request, cash waiting. */
+describe('NotificationRow for the payment queues', () => {
+  const base: PostNotification = {
+    id: 'n-queue',
+    type: 'form_paid_over_capacity_refund',
+    postId: 'a1',
+    actorId: 'system',
+    actorName: 'Canari',
+    text: 'Gala de printemps',
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  it('tells who can refund to refund the payment, naming the form', () => {
+    const target = renderRow({ ...base, meta: { submissionId: 's1', delegated: false } });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_refund_text());
+    expect(target.textContent).toContain('Gala de printemps');
+    expect(target.textContent).not.toContain(m.notif_form_paid_over_capacity_text());
+  });
+
+  it('a payer on the waiting list: refund only if they are never registered', () => {
+    const target = renderRow({ ...base, meta: { payerInLine: true } });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_refund_waitlisted_text());
+  });
+
+  it('tells the managers a refund is owed and to see the treasurer', () => {
+    const target = renderRow({ ...base, type: 'form_paid_over_capacity', postId: 'f1' });
+    expect(target.textContent).toContain(m.notif_form_paid_over_capacity_text());
+  });
+
+  it('names the entity asking for a delegation, as a whole sentence', () => {
+    const target = renderRow({ ...base, type: 'delegation_requested', text: 'Liste 2027' });
+    expect(target.textContent).toContain(m.notif_delegation_requested_text({ name: 'Liste 2027' }));
+    expect(target.textContent).not.toContain('Canari');
+  });
+
+  it('says cash answers wait on the form, with no number that would be frozen in the row', () => {
+    const row = renderRow({ ...base, type: 'form_cash_pending', meta: { toldAt: 'x' } });
+    expect(row.textContent).toContain(m.notif_form_cash_pending_text());
+    expect(row.textContent).toContain('Gala de printemps');
+  });
+});
+
 /**
  * A MEMBER'S CASH ANSWER IS ABOUT TO EXPIRE (owner decision of 2026-11-21). The row stores the form's
  * title; the sentence is this build's, and the row opens the form.
@@ -715,12 +758,22 @@ describe('NotificationRow for an item in a global admin queue (owner, 2026-11-18
   it.each([
     ['admin_profile_correction', () => m.notif_admin_profile_correction_text()],
     ['admin_report', () => m.notif_admin_report_text()],
+    ['admin_alumni_duplicate', () => m.notif_admin_alumni_duplicate_text()],
   ])('%s says what waits, in one sentence, names nobody, and opens', (type, text) => {
     const target = renderRow(adminRow(type));
     expect(target.textContent).toContain(text());
     expect(target.textContent).not.toContain(m.notif_unknown_type_text());
     expect(target.textContent).not.toContain(m.notif_comment_text());
     expect(target.querySelector('button')!.disabled).toBe(false);
+  });
+
+  it("a reported community nickname tells its community's moderator where to judge it (2026-12-01)", () => {
+    const target = renderRow(adminRow('community_nickname_report'));
+    expect(target.textContent).toContain(
+      m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() })
+    );
+    expect(target.textContent).toContain(m.chat_nicknames_open_button());
+    expect(target.textContent).not.toContain(m.notif_admin_report_text());
   });
 });
 
@@ -776,7 +829,9 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'mention',
   'form_reminder',
   'form_paid_over_capacity',
+  'form_paid_over_capacity_refund',
   'form_cash_expiring',
+  'form_cash_pending',
   'form_stale_open',
   'form_waitlist_promoted',
   'form_waitlist_promoted_payment_due',
@@ -792,6 +847,7 @@ const EVERY_TYPE_THE_SERVER_EMITS = [
   'event_deleted',
   'event_pending',
   'event_pending_coorganiser',
+  'event_coorganiser_accepted',
   'profile_correction_applied',
   'profile_correction_refused',
 ];
@@ -838,6 +894,25 @@ describe('NotificationRow for an event returned to the queue by an acceptance', 
     });
     expect(validator.textContent).toContain(m.notif_event_pending_coorganiser_validators_text());
     expect(validator.textContent).not.toContain(m.notif_event_pending_coorganiser_text());
+  });
+});
+
+describe('NotificationRow for an acceptance on an event still waiting for validation', () => {
+  it('says who joined, never that the event needs approval again', () => {
+    const row = renderRow({
+      id: 'n-acc',
+      type: 'event_coorganiser_accepted',
+      postId: 'asso-1',
+      actorId: 'u1',
+      actorName: 'Marie',
+      text: 'Gala',
+      read: false,
+      createdAt: new Date().toISOString(),
+      meta: { eventId: 'e1' },
+    });
+    expect(row.textContent).toContain(m.notif_event_coorganiser_accepted_text());
+    expect(row.textContent).toContain('Gala');
+    expect(row.textContent).not.toContain(m.notif_event_pending_coorganiser_text());
   });
 });
 
@@ -937,5 +1012,23 @@ describe('NotificationRow for the right to broadcast given back (1.7.0)', () => 
     expect(target.textContent).not.toContain(m.notif_unknown_type_text());
     expect(target.querySelector('[data-notif-live-cut-avatar]')).not.toBeNull();
     expect(target.querySelector('button')!.disabled).toBe(true);
+  });
+});
+
+describe('NotificationRow unread dot slot', () => {
+  it('lays the dot slot out for a read row too, so the text column never changes width', () => {
+    const target = renderRow({
+      id: 'n-slot',
+      type: 'comment',
+      actorId: 'u1',
+      actorName: 'Alice',
+      text: 'hi',
+      postId: 'p1',
+      createdAt: new Date().toISOString(),
+      read: true,
+    } as unknown as PostNotification);
+    const slot = target.querySelector('[data-unread-dot-slot]');
+    expect(slot).not.toBeNull();
+    expect(slot?.classList.contains('invisible')).toBe(true);
   });
 });

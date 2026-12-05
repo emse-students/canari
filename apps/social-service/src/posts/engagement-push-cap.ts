@@ -132,6 +132,7 @@ export const PUSH_BUDGET: Readonly<
   event_deleted: FREE,
   event_pending: FREE,
   event_pending_coorganiser: FREE,
+  event_coorganiser_accepted: FREE,
   profile_correction_applied: FREE,
   profile_correction_refused: FREE,
   repost_personal_requested: FREE,
@@ -156,8 +157,15 @@ export const PUSH_BUDGET: Readonly<
   // An item waiting in a global admin's queue (owner, 2026-11-18): workflow, never counted.
   admin_profile_correction: FREE,
   admin_report: FREE,
+  admin_alumni_duplicate: FREE,
+  // A reported nickname waiting for its community's moderators (owner, 2026-12-01): workflow too.
+  community_nickname_report: FREE,
   // The question put to a form left open (owner, 2026-11-21): a bell row, never pushed.
   form_stale_open: FREE,
+  // The payment queues (owner, 2026-12-01): a refund owed, a request and a queue to handle.
+  form_paid_over_capacity_refund: FREE,
+  delegation_requested: FREE,
+  form_cash_pending: FREE,
 };
 
 /**

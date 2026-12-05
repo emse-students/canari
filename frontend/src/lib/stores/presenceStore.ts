@@ -5,6 +5,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { isSessionEnded } from '$lib/utils/tokenVerdict';
 
 /**
  * Svelte store mapping each watched user ID to a boolean indicating whether
@@ -57,8 +58,10 @@ export function onPeersCameOnline(fn: (userIds: string[]) => void): () => void {
  * value up to one poll stale, contradicting the caller's own fresher read - must be seen offline
  * first, so a stale `true` can never fire a retry that finds them offline again and re-registers.
  *
- * Starts polling them, and never stops: the watchlist is shared with the UI and not reference
- * counted, so unwatching here could silence a presence dot a component still shows.
+ * Polls them while it waits, through a HOLD of its own on the shared watchlist, released when it
+ * fires or is cancelled. The watchlist is reference counted ({@link unwatchUsers}), so a dot a
+ * component still shows keeps its own hold. It used to start polling and never stop (review of
+ * #4223): each armed wait left a permanent 10 s poll behind, and it outlived an account switch.
  */
 export function whenAnyComesOnline(userIds: string[], fn: (userIds: string[]) => void): () => void {
   const ids = [...new Set(userIds.filter(Boolean))];
@@ -68,8 +71,10 @@ export function whenAnyComesOnline(userIds: string[], fn: (userIds: string[]) =>
   let done = false;
   let unsubscribe: (() => void) | null = null;
   const detach = () => {
+    if (done) return;
     done = true;
     unsubscribe?.();
+    unwatchUsers(ids);
   };
   unsubscribe = presenceMap.subscribe((map) => {
     if (done) return;
@@ -263,6 +268,10 @@ async function pollPresence(): Promise<void> {
     // ERROR with a stack for every poll while offline). Anything else is a defect and accuses.
     if (isTransportFailure(err)) {
       console.log('[presence] the poll got no answer - the map stays as it was');
+    } else if (isSessionEnded(err)) {
+      // The session is over (expired, revoked or signing out): the session store said so once, and
+      // a beat it cancels has nothing to report.
+      console.log('[presence] the session ended - the beat is dropped');
     } else {
       console.error('Failed to fetch presence', err);
     }

@@ -287,8 +287,20 @@ const REVIEWED_GROUPS: [string, string[]][] = [
     "a label, state or outcome the app spells itself (a constant, an enum, a classifier's output)",
     [
       // `OutboxRetry.Prospect` and its Rust token (`SendProspect::token`): an enum's name.
-      'CanariFirebaseMessagingService.kt|prospect',
+      'CanariFirebaseMessagingService.kt|batch.prospect',
+      // `BackgroundJoinAnswer.Outcome.Failed`: the cause is a fixed token of Rust's
+      // `BackgroundJoinError::cause`, the prospect an enum - each said at warn or error by level.
+      '2x CanariFirebaseMessagingService.kt|joinAnswer.cause',
+      '2x CanariFirebaseMessagingService.kt|joinAnswer.prospect',
+      // `SweepFailureLedger.Outcome.Failed.cause`: a fixed word the worker spells at the failure.
+      '2x MlsBackgroundWorker.kt|cause',
       'background.rs|prospect.token()',
+      // `BackgroundJoinError::log`: the level is a `log::Level` chosen from the prospect, `site` is a
+      // literal entry-point name, and `self` prints the typed cause token and the mls-core error
+      // (a state, key or Welcome fault) - never message text, a name or a secret.
+      'background.rs|self.log_level()',
+      'background.rs|site',
+      'background.rs|self',
       'admission.rs|previous.map_or("unclassified", AdmissionPolicy::as_str)',
       'owed_welcome.rs|match other { PendingSubmissionRead::None => "no record", PendingSubmissionRead::Unreadable => "unre',
       'CanariApplication.kt|installer ?: "(none - sideload)"',
@@ -382,7 +394,9 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'messaging.rs|err_dbg',
       'state.rs|manager.state_composition_summary()',
       '2x CallRingPlayer.kt|message',
-      'CanariFirebaseMessagingService.kt|json.optString("error").take(120)',
+      // The native answer of the background join, cut to 60 chars: a closed token or, from a newer
+      // build, another token - never message text.
+      'CanariFirebaseMessagingService.kt|joinAnswer.raw?.take(60)',
       'CanariFirebaseMessagingService.kt|r.optString("error").take(80)',
       'canari_push.mm|r["error"]',
       'mls_account_state.rs|message',
@@ -393,6 +407,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
     'a counter, a size, a position, a pixel measure or a duration',
     [
       '3x CallForegroundService.kt|wanted',
+      '2x MlsBackgroundWorker.kt|streak',
       'CanariFirebaseMessagingService.kt|(now - absent.lastModified()) / 1_000',
       '2x CanariFirebaseMessagingService.kt|bounds.outHeight',
       '2x CanariFirebaseMessagingService.kt|bounds.outWidth',
@@ -410,7 +425,6 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       '2x canari_ios.mm|content',
       'canari_ios.mm|insets.bottom',
       'canari_ios.mm|whats[i]',
-      'canari_push.mm|(unsigned long)excluded',
       'canari_push.mm|(unsigned long)kCanariDrainMaxBatch',
       'NotificationService.swift|peak, privacy: .public',
       'NotificationService.swift|sessions, privacy: .public',
@@ -442,13 +456,9 @@ const REVIEWED_GROUPS: [string, string[]][] = [
     [
       'CanariFirebaseMessagingService.kt|key',
       '2x CanariFirebaseMessagingService.kt|name',
-      'MlsBackgroundWorker.kt|filesDir',
       'KeyboardMediaBridge.mm|name',
       'canari_ios.mm|CanariTauriDataDir()',
-      '2x canari_push.mm|dir.lastPathComponent',
       'canari_push.mm|key',
-      'canari_push.mm|name',
-      'NotificationService.swift|url.lastPathComponent, privacy: .public',
       '3x app_group_share.rs|loggable_path(dir)',
       '6x app_group_share.rs|name',
       'at_rest_key.rs|dir.display()',
@@ -476,7 +486,6 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'device_notice.rs|marker.display()',
       '2x device_notice.rs|path.display()',
       'graine.rs|name',
-      'native_cache.rs|path.file_name().unwrap_or_default().to_string_lossy()',
     ],
   ],
   [

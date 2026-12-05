@@ -59,6 +59,9 @@ import {
   enqueueOutboxMessage,
   isOutboxEntryQueued,
   OutboxEnqueueError,
+  OutboxAttachmentEmptyError,
+  LocalAttachmentError,
+  isLocalAttachmentFailure,
   registerOutbox,
   unregisterOutbox,
   type OutboxController,
@@ -204,6 +207,18 @@ function makeStorage(seed: OutboxEntry[] = []) {
         return written;
       }
     ),
+    // An insert where no row stands (the whole-row write after a CAS that found none); the written
+    // row lands in the same sink.
+    saveMessagesIfAbsent: vi.fn(async (msgs: StoredMessage[], deviceKey: string) => {
+      const written = new Set<string>();
+      for (const m of msgs) {
+        if (rows.has(m.id)) continue;
+        rows.set(m.id, m);
+        written.add(m.id);
+        await storageSink(m, deviceKey);
+      }
+      return written;
+    }),
     // Like the real stores: a patch of a row that is absent writes nothing.
     updateMessage: vi.fn(async (_c: string, id: string, patch: Partial<StoredMessage>) => {
       const row = rows.get(id);
@@ -264,6 +279,8 @@ function makeMls(
       return accepted();
     }),
     waitForMessageQueueIdle: vi.fn(async () => {}),
+    holdForHandOff: vi.fn(async () => {}),
+    releaseHandOff: vi.fn(),
   } as any;
 }
 
@@ -515,6 +532,79 @@ describe('outbox flusher - offline guards', () => {
     await outbox.flush();
     expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
     expect(storage._map.size).toBe(0);
+  });
+});
+
+// REVIEW OF #4249: on a mobile app leaving the screen, the leave hands the MLS state to the background
+// engines (the native drain sends from its export). A send this process encrypts AFTER that export
+// spends the generation the native drain spends too, and the peer refuses one as `SecretReuseError`.
+describe('outbox hand-off to the background engines', () => {
+  beforeEach(() => {
+    connectivity.reset();
+  });
+
+  it('encrypts nothing while handed off, and drains what was held once taken back', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls();
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    await outbox.handOff();
+    await outbox.flush();
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
+    expect(storage._map.get('m1')!.attempts).toBe(0);
+
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(storage._map.size).toBe(0);
+    // The outbox is one path; the MLS seam parks every other one, and is held after the lanes.
+    expect(mlsService.holdForHandOff).toHaveBeenCalledTimes(1);
+    expect(mlsService.releaseHandOff).toHaveBeenCalled();
+  });
+
+  it('waits for the attempt in flight, then stops the lane before its next entry', async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve));
+    let sends = 0;
+    const storage = makeStorage([textEntry('m1', 'g1', 100), textEntry('m2', 'g1', 200)]);
+    const mlsService = makeMls({
+      send: async () => {
+        sends++;
+        if (sends === 1) await firstHeld;
+      },
+    });
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    const flushing = outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+
+    let handedOff = false;
+    const handing = outbox.handOff().then(() => (handedOff = true));
+    await outboxIdle();
+    // The attempt in flight is in the export: the hand-off waits for it.
+    expect(handedOff).toBe(false);
+
+    releaseFirst();
+    await Promise.all([handing, flushing]);
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(storage._map.has('m2')).toBe(true);
+
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(2);
+    expect(storage._map.size).toBe(0);
+  });
+
+  it('a take-back with nothing held starts no flush of its own', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls();
+    const outbox = createOutbox(makeDeps({ mlsService, storage, isGroupHealthy: () => true }));
+
+    await outbox.handOff();
+    outbox.takeBack();
+    await outboxIdle();
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -1245,6 +1335,40 @@ describe('outbox flusher', () => {
       expect(inFlight).toEqual([1]);
       expect(conversationRowWritesInFlight('g1')).toBe(0);
     }
+    outbox.dispose();
+  });
+
+  // 1.8.5 REPORT: the whole-row write was a replace built from the copy on screen, so a row another
+  // writer stored in its window - with a reaction the screen had not met - lost that reaction.
+  it('a row stored between the CAS and the whole-row write is folded onto, its reactions kept', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const conversations = new SvelteMap<string, Conversation>([['g1', convoWith('g1', ['m1'])]]);
+    const thumb = { userId: 'peer', emoji: '+1', at: 50 };
+    const realMerge = storage.mergeMessages.getMockImplementation()!;
+    let calls = 0;
+    storage.mergeMessages.mockImplementation(async (...args: Parameters<typeof realMerge>) => {
+      calls += 1;
+      if (calls === 1) {
+        // The CAS finds no row; a held catch-up write stores one with a peer's thumb meanwhile.
+        storage._messages.set('m1', {
+          id: 'm1',
+          conversationId: 'g1',
+          senderId: 'me',
+          content: 'stored meanwhile',
+          timestamp: 100,
+          reactions: [thumb],
+        });
+        return new Set<string>();
+      }
+      return realMerge(...args);
+    });
+    const outbox = createOutbox(makeDeps({ mlsService: makeMls(), storage, conversations }));
+
+    await outbox.flush();
+
+    expect(storage.saveMessagesIfAbsent).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(2);
+    expect(storage._messages.get('m1')?.reactions).toEqual([thumb]);
     outbox.dispose();
   });
 
@@ -4100,30 +4224,56 @@ describe('outbox uploads - a queued attachment shows its real progress and can b
       expect(storage._map.has('n3')).toBe(true);
     });
 
-    it('an attachment that holds no bytes while owing an upload is a local failure, typed', async () => {
+    /**
+     * P1 of 1.8.1: a picked photo queued with ZERO bytes climbed the ladder - "transient failure
+     * (attempt 1..6)", then backing off - until the member withdrew it. No byte can ever be
+     * uploaded, so it is classified at the throw (`OutboxAttachmentEmptyError`, NOT the counted
+     * `LocalAttachmentError`) and failed for good at its FIRST meeting, with its line in the thread.
+     */
+    it('an attachment that holds no bytes while owing an upload fails for good at once, typed - never retried', async () => {
       const uploadMedia = vi.fn().mockResolvedValue(REF);
       const base = mediaEntry('n4');
       const storage = makeStorage([
         { ...base, media: { ...base.media!, fileBytes: new Uint8Array(0) } },
       ]);
       const conversations = new SvelteMap<string, Conversation>([['g1', convoWith('g1', ['n4'])]]);
+      const addMessageToChat = vi.fn().mockResolvedValue(undefined);
+      const mlsService = makeMls();
       const outbox = createOutbox(
         makeDeps({
-          mlsService: makeMls(),
+          mlsService,
           storage,
           conversations,
           uploadMedia,
+          addMessageToChat,
           isGroupHealthy: () => true,
         })
       );
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      for (let i = 0; i < MAX_UNEXPECTED_ATTEMPTS; i++) {
-        for (const row of storage._map.values()) row.nextAttemptAt = 0;
-        await outbox.flush();
-      }
+      await outbox.flush();
+      // ONE flush settles it: the row is gone, the bubble says failed, the thread says why.
+      expect(storage._map.has('n4')).toBe(false);
+      expect(conversations.get('g1')!.messages[0].status).toBe('error');
+      expect(addMessageToChat).toHaveBeenCalledWith(
+        'system',
+        expect.any(String),
+        'g1',
+        expect.objectContaining({ isSystem: true })
+      );
+      expect(errorSpy.mock.calls.some((c) => String(c[0]).includes('holds NO BYTES'))).toBe(true);
+      // Nothing is retried: a second flush finds nothing to do.
+      await outbox.flush();
       expect(uploadMedia).not.toHaveBeenCalled();
-      expect(uploadViewOf('n4')?.phase).toBe('error');
+      expect(mlsService.sendMessage).not.toHaveBeenCalled();
+      expect(addMessageToChat).toHaveBeenCalledTimes(1);
       errorSpy.mockRestore();
+    });
+
+    it('the empty-attachment failure is its own type, not the counted local one', () => {
+      const e = new OutboxAttachmentEmptyError(305207);
+      expect(e).not.toBeInstanceOf(LocalAttachmentError);
+      expect(isLocalAttachmentFailure(e)).toBe(false);
+      expect(e.declaredSize).toBe(305207);
     });
 
     it('a cancel landing between the snapshot and the payload read is consumed, not leaked', async () => {

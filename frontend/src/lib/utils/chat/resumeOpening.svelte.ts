@@ -47,8 +47,8 @@ import { describeDeepLink } from '$lib/utils/logSanitize';
  * A RELOAD DROPS THE HOLD, AND NOTHING IT COVERED SURVIVES THE RELOAD: the selection lives in memory
  * only (`useConversations`) and a reload starts with none. The one selection carried across a load,
  * `canari_pending_contact`, is written only by an explicit "open this conversation" elsewhere in the
- * app, never by a resume - so after the reload the conversation the hold covered is neither shown
- * nor read.
+ * app or by a leader-tab reload, never by a resume - so after the reload the conversation the hold
+ * covered is neither shown nor read.
  *
  * The hold only ever WITHHOLDS a mark, so its failure mode is a read marked later, never a read
  * claimed for a conversation nobody saw ([read-receipt-privacy](../../../../../docs/wiki/read-receipt-privacy.md), door 1).

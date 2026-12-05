@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
 Owner: Master. `CVE-2026-111497` on Debian's `libbrotli1` 1.1.0-2+b7 is allowlisted by purl for
 `ghcr.io/goauthentik/server:2026.8.5`, the newest authentik release, which this repository does not
 build. Done when an authentik release carries 1.1.0-2+deb13u1 and the literal pin of
@@ -16,3 +18,5 @@ request until the `libbrotli1` entry is deleted ([cicd](../cicd.md#container-ima
 **2026-11-20, authentik 2026.8.6 (#3877) retired every entry above**; setuptools 70.3.0 (`CVE-2025-47273`) still reports and remains. **Also allowlisted on 2026-11-23, same image and condition:** Debian krb5 1.21.3-5+deb13u1 (14 ids, each on the six krb5 client packages, fixed in deb13u2; 2026.8.6 is still the newest release and was not rebuilt). Purl-scoped, retired by the same check, deleted by the bump pull request that moves the pin to a release carrying deb13u2.
 
 **Also allowlisted on 2026-11-25, same image and condition:** Debian zstd `libzstd1` 1.5.7+dfsg-1 (`CVE-2026-124851`, fixed in 1.5.7+dfsg-1+deb13u1, DSA-6657-1; 2026.8.6 is still the newest release, 2026.11.0 an rc, and the tag was not rebuilt). Purl-scoped, retired by the same check, deleted by the bump pull request that moves the pin to a release carrying deb13u1.
+
+**Also allowlisted on 2026-12-04, same image and condition:** Debian OpenSSL `3.5.7-1~deb13u3` (`CVE-2026-107494`, `CVE-2026-124709`, fixed in `3.5.10-1~deb13u1`; QUIC-only code paths) on `openssl`, `openssl-provider-legacy`, `libssl3t64` and `libssl-dev`. Read the same day: authentik `2026.8.7` (2026-11-25) and `2026.11.0` (2026-12-03) exist and carry krb5 deb13u2 and zstd deb13u1 but still OpenSSL `3.5.7-1~deb13u3`, so bumping the pin to `2026.8.7` retires the krb5 and zstd entries and leaves these two.

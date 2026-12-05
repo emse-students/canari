@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   getSubmissions: vi.fn(async () => []),
   getHeldAnswers: vi.fn(async () => ({ held: 0, batchSize: 5 })),
   deleteForm: vi.fn(async () => ({ ok: true })),
+  duplicateForm: vi.fn(async (_id: string, _title: string, _key: string) => ({ id: 'copy-1' })),
   setFormClosed: vi.fn(async (id: string, closed: boolean) => ({
     id,
     closedAt: closed ? '2026-11-16T10:00:00.000Z' : null,
@@ -32,12 +33,14 @@ const api = vi.hoisted(() => ({
   exportSubmissions: vi.fn(async () => new Blob(['x'])),
 }));
 const copy = vi.hoisted(() => ({ copyPublicShareLink: vi.fn(async () => ({ ok: true })) }));
+const nav = vi.hoisted(() => ({ goto: vi.fn(async () => {}) }));
 const confirm = vi.hoisted(() => ({ showConfirm: vi.fn(async () => true) }));
 
 vi.mock('$lib/forms/api', () => api);
 vi.mock('$lib/utils/copyShareLink', () => copy);
 vi.mock('$lib/utils/fileDownload', () => ({ downloadDecryptedFile: vi.fn(async () => {}) }));
 vi.mock('$lib/stores/confirm.svelte', () => confirm);
+vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => ({
   page: {
     get url() {
@@ -51,6 +54,7 @@ import FormsManagerList from './FormsManagerList.svelte';
 import { m } from '$lib/paraglide/messages';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import type { Form } from '$lib/forms/api';
+import { formatAmount } from '$lib/forms/fillAnswers';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 
@@ -74,6 +78,7 @@ function form(over: Record<string, unknown>): Form {
     basePrice: 0,
     associationName: null,
     status: 'published',
+    canRewrite: true,
     ...over,
   } as unknown as Form;
 }
@@ -101,6 +106,15 @@ const entry = (key: string) =>
   document.querySelector<HTMLButtonElement>(`[data-menu-item="${key}"]`);
 const menuClosed = () =>
   vi.waitFor(() => expect(document.querySelector('[data-testid="menu-list"]')).toBeNull());
+
+describe('FormsManagerList - the pencil is the organiser own (decision 8)', () => {
+  it('draws no edit link on a form its reader regulates but may not rewrite, and keeps the rest', async () => {
+    const target = await render([form({ canRewrite: false })]);
+    expect(target.querySelector('[data-testid="form-edit-link"]')).toBeNull();
+    expect(target.querySelector('[data-testid="form-responses-toggle"]')).not.toBeNull();
+    expect(target.querySelector('[data-testid="form-row-menu"]')).not.toBeNull();
+  });
+});
 
 describe('FormsManagerList - the row', () => {
   it('keeps the two main actions on the row WITH their words, and the rest in one menu', async () => {
@@ -148,7 +162,7 @@ describe('FormsManagerList - the row', () => {
       form({ basePrice: 2800, allowCashPayment: true }),
       form({ id: 'f2', title: 'Free' }),
     ]);
-    expect(target.querySelector('#form-f1')!.textContent).toContain('28.00');
+    expect(target.querySelector('#form-f1')!.textContent).toContain(formatAmount(2800));
     expect(target.querySelector('#form-f1')!.textContent).toContain(m.asso_forms_cash_accepted());
     expect(target.querySelector('#form-f2')!.textContent).toContain(m.asso_forms_price_free());
   });
@@ -703,5 +717,49 @@ describe('FormsManagerList - the question put to a form left open', () => {
       expect(toastStore.toasts.some((t) => t.message === m.form_stale_open_error())).toBe(true)
     );
     expect(card(target)).not.toBeNull();
+  });
+});
+
+describe('FormsManagerList - duplicate', () => {
+  it('copies the form under a titled copy, tells the manager, and opens the copy editor', async () => {
+    const target = await render([form({ title: 'Gala' })]);
+    await openMenu(target, 'f1');
+    entry('duplicate')!.click();
+    await vi.waitFor(() => expect(api.duplicateForm).toHaveBeenCalledTimes(1));
+    const [id, title, key] = api.duplicateForm.mock.calls[0];
+    expect(id).toBe('f1');
+    expect(title).toBe(m.form_duplicate_title({ title: 'Gala' }));
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledWith('/forms/copy-1/edit'));
+    expect(toastStore.toasts.map((t) => t.message)).toContain(m.form_duplicate_toast());
+    toastStore.toasts.forEach((t) => dismissToast(t.id));
+  });
+
+  it('starts one copy for a duplicate selected twice, never two', async () => {
+    let finish: (v: { id: string }) => void = () => {};
+    api.duplicateForm.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    const target = await render([form({})]);
+    await openMenu(target, 'f1');
+    entry('duplicate')!.click();
+    await menuClosed();
+    await openMenu(target, 'f1');
+    entry('duplicate')!.click();
+    expect(api.duplicateForm).toHaveBeenCalledTimes(1);
+    finish({ id: 'copy-1' });
+    await vi.waitFor(() => expect(nav.goto).toHaveBeenCalledTimes(1));
+    toastStore.toasts.forEach((t) => dismissToast(t.id));
+  });
+
+  it('says why a refused duplicate was, and stays on the list', async () => {
+    api.duplicateForm.mockRejectedValueOnce(new ApiRefusalError(403, null, 'forbidden'));
+    const target = await render([form({})]);
+    await openMenu(target, 'f1');
+    entry('duplicate')!.click();
+    await vi.waitFor(() =>
+      expect(toastStore.toasts.map((t) => t.message)).toContain(m.form_duplicate_error_forbidden())
+    );
+    expect(nav.goto).not.toHaveBeenCalled();
+    expect(target.querySelector('#form-f1')).not.toBeNull();
+    toastStore.toasts.forEach((t) => dismissToast(t.id));
   });
 });

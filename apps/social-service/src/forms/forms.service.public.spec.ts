@@ -56,6 +56,8 @@ describe('FormsService - public forms', () => {
     };
     const submissionRepo: any = {
       count: jest.fn(() => Promise.resolve(0)),
+      // The live "Reserver ma place" holds of a capped form (`countLiveSeatHolds`): none here.
+      query: jest.fn(() => Promise.resolve([{ n: 0 }])),
       manager: {
         transaction: jest.fn((_l: string, fn: any) => fn(manager)),
         // The release after an anonymous submit counts what waits (`heldAnswerCount`): below a batch.
@@ -678,7 +680,7 @@ describe('FormsService - public forms', () => {
       it('refuses an edit that INTRODUCES the split on a stored form', async () => {
         const { service, formRepo } = makeService();
         jest
-          .spyOn(service, 'assertFormManager')
+          .spyOn(service, 'assertFormRewriter')
           .mockResolvedValue(
             baseForm({ requiresPayment: true, items: [extras], priceMatrix: oneGroup }) as any
           );
@@ -691,7 +693,7 @@ describe('FormsService - public forms', () => {
       it('saves an edit of another field on a form that already stores the split, and warns', async () => {
         const { service, formRepo } = makeService();
         jest
-          .spyOn(service, 'assertFormManager')
+          .spyOn(service, 'assertFormRewriter')
           .mockResolvedValue(
             baseForm({ requiresPayment: true, items: [extras], priceMatrix: twoGroups }) as any
           );
@@ -858,7 +860,7 @@ describe('FormsService - public forms', () => {
       it('refuses an edit that makes two questions share an id', async () => {
         const { service, formRepo } = makeService();
         jest
-          .spyOn(service, 'assertFormManager')
+          .spyOn(service, 'assertFormRewriter')
           .mockResolvedValue(baseForm({ items: [gate, menu()], priceMatrix: grid(0) }) as any);
         await expect(
           service.update('f1', { items: twinMenus } as any, 'u1', false)
@@ -871,7 +873,7 @@ describe('FormsService - public forms', () => {
         /** A service whose form is `stored()`, past the cotisation lookup an edit of items makes. */
         const editing = () => {
           const made = makeService();
-          jest.spyOn(made.service, 'assertFormManager').mockResolvedValue(stored());
+          jest.spyOn(made.service, 'assertFormRewriter').mockResolvedValue(stored());
           jest
             .spyOn(made.service as any, 'assertCotisationConfigValid')
             .mockResolvedValue(undefined);
@@ -909,7 +911,7 @@ describe('FormsService - public forms', () => {
 
       it('refuses to publish a stored grid that the edit leaves out', async () => {
         const { service, formRepo } = makeService();
-        jest.spyOn(service, 'assertFormManager').mockResolvedValue(
+        jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(
           baseForm({
             isPublic: false,
             items: [menu({ required: false })],
@@ -942,7 +944,7 @@ describe('FormsService - public forms', () => {
 
     it('refuses to publish a stored cash setting with no deadline that the edit leaves out', async () => {
       const { service, formRepo } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(
         baseForm({
           isPublic: false,
           requiresPayment: true,
@@ -959,7 +961,7 @@ describe('FormsService - public forms', () => {
 
     it('refuses an edit that clears the deadline of a public form taking cash', async () => {
       const { service, formRepo } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(
         baseForm({
           requiresPayment: true,
           basePrice: 500,
@@ -975,7 +977,7 @@ describe('FormsService - public forms', () => {
 
     it('does not ask a free public form for a cash deadline, whatever its old cash flag', async () => {
       const { service, formRepo } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(
         baseForm({
           requiresPayment: false,
           basePrice: 0,
@@ -989,7 +991,7 @@ describe('FormsService - public forms', () => {
 
     it('checks the stored flag when an edit leaves it out', async () => {
       const { service } = makeService();
-      jest.spyOn(service, 'assertFormManager').mockResolvedValue(baseForm() as any);
+      jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(baseForm() as any);
       await expect(
         service.update('f1', input({ isPublic: undefined, grantsCotisation: true }), 'u1', false)
       ).rejects.toThrow(BadRequestException);
@@ -1010,7 +1012,7 @@ describe('FormsService - public forms', () => {
       /** The code the edit is refused with, or null when it saved. */
       async function refusalCode(stored: Record<string, unknown>, edit: Record<string, unknown>) {
         const { service, formRepo } = makeService();
-        jest.spyOn(service, 'assertFormManager').mockResolvedValue(baseForm(stored) as any);
+        jest.spyOn(service, 'assertFormRewriter').mockResolvedValue(baseForm(stored) as any);
         const code = await service
           .update('f1', edit as any, 'u1', false)
           .then(() => null)

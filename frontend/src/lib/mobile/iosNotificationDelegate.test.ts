@@ -42,6 +42,13 @@ function body(signature: string): string {
   return push.slice(start, push.indexOf('\n}\n', start));
 }
 
+/** The outbox drain's DEFINITION: its name opens a forward declaration first. */
+function drainBody(): string {
+  const start = push.lastIndexOf('static int CanariDrainOutboxBackgroundLocked(');
+  expect(start).toBeGreaterThan(-1);
+  return push.slice(start, push.indexOf('\n}\n', start));
+}
+
 const setup = () => body('void CanariPushSetup(void) {');
 const didReceive = () => body('didReceiveNotificationResponse:(UNNotificationResponse *)response');
 const willPresent = () => body('willPresentNotification:(UNNotification *)notification');
@@ -250,19 +257,110 @@ describe('a tap reaches the page through durable state', () => {
   });
 });
 
-describe('a quick reply over a page holding the MLS state is handed to the page', () => {
-  it('decides on the fact before any encrypt, with no native second path', () => {
+describe('a quick reply is routed on the foreground guard, as on Android', () => {
+  it('hands it to the page only while the guard holds, decided before any encrypt', () => {
     const q = body('static void CanariHandleQuickReplyAction(');
-    const fact = q.indexOf('if (canari_ios_page_holds_mls()) {');
+    const fact = q.indexOf('BOOL guardHolds = canari_ios_foreground_guard_holds();');
     expect(fact).toBeGreaterThan(-1);
     expect(fact).toBeLessThan(q.indexOf('CanariSendQuickReplyNatively('));
-    const branch = q.slice(fact, q.indexOf('\n  }\n', fact));
+    const held = q.indexOf('if (guardHolds) {', fact);
+    expect(held).toBeGreaterThan(fact);
+    const branch = q.slice(held, q.indexOf('\n  }\n', held));
     expect(branch).toContain(
       'CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);'
     );
     expect(branch.trimEnd().endsWith('return;')).toBe(true);
-    expect(bridge).toContain('bool canari_ios_page_holds_mls(void);');
+    // The route is said in the log, both ways.
+    expect(q).toContain('route %@ (foreground guard %@)');
+    // THE fact the refusal reads, never "a manager is loaded" alone: that one stays true for an app
+    // in the background, where the page is suspended and has parked its sends (1.6.12-alpha.2).
+    expect(q).not.toContain('if (canari_ios_page_holds_mls()) {');
+    expect(bridge).toContain('bool canari_ios_foreground_guard_holds(void);');
+    expect(ffiRs).toMatch(
+      /fn canari_ios_foreground_guard_holds\(\) -> bool \{\s*crate::concurrency::foreground_is_active\(\)/
+    );
+  });
+
+  it('with the guard released, hands the page only a reply when there is NO push context', () => {
+    const q = body('static void CanariHandleQuickReplyAction(');
+    const noContext = q.indexOf('if (ctx == nil && canari_ios_page_holds_mls()) {');
+    expect(noContext).toBeGreaterThan(q.indexOf('if (guardHolds) {'));
+    expect(noContext).toBeLessThan(q.indexOf('CanariSendQuickReplyNatively('));
+    const branch = q.slice(noContext, q.indexOf('\n  }\n', noContext));
+    expect(branch).toContain(
+      'CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);'
+    );
+    expect(branch.trimEnd().endsWith('return;')).toBe(true);
+    // Another account's context is a refusal, said - never a hand-over to a page signed in as it
+    // (review of #4304, S1).
+    expect(q).not.toMatch(/ctx == nil \|\| !\[ctx\.userId isEqualToString:recipientId\]\) &&/);
     expect(ffiRs).toContain('crate::concurrency::live_manager_in_process()');
+  });
+
+  it('decides "delivered" on THIS reply id, never on the whole queue (review of #4304, M1)', () => {
+    const n = body('static BOOL CanariSendQuickReplyNatively(');
+    // This drain's own sends first, else the durable record of whichever drain sent it: the journal
+    // append is outside the mirror lock, so another drain may have sent the reply first, and its row,
+    // banner and read mark are still this branch's to write (review of #4304).
+    const receivedAt = n.indexOf(
+      'long long receivedAt = receivedAts[messageId] != nil ? receivedAts[messageId].longLongValue\n' +
+        '                                                       : CanariOutboxSentReceivedAt(messageId);'
+    );
+    expect(receivedAt).toBeGreaterThan(n.indexOf('CanariDrainOutboxBackground(ctx, receivedAts)'));
+    const decided = n.indexOf('BOOL delivered = receivedAt >= 0;');
+    expect(decided).toBeGreaterThan(receivedAt);
+    expect(n).not.toContain('if (remaining == 0) {');
+    const branch = n.indexOf('if (delivered) {', decided);
+    expect(branch).toBeGreaterThan(decided);
+    const undelivered = n.indexOf('\n  } else {\n', branch);
+    expect(undelivered).toBeGreaterThan(branch);
+    const deliveredBody = n.slice(branch, undelivered);
+    expect(deliveredBody).toContain(
+      'CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt, receivedAt);'
+    );
+    expect(deliveredBody).toContain('CanariSendReadWatermark(groupId, notifiedAt);');
+    expect(deliveredBody).toContain('CanariCancelConversationNotification(groupId, nil);');
+    expect(deliveredBody).not.toContain('CanariMaybeNotifyPendingSync');
+    // Undelivered: the member is told it waits, and the retry is scheduled.
+    expect(n.slice(undelivered)).toContain('CanariMaybeNotifyPendingSync(remaining);');
+    // The drain reports every entry it delivered, a receive time of 0 included.
+    const drain = drainBody();
+    expect(drain).toMatch(
+      /if \(receivedAt >= 0\) \{\s*(\/\/[^\n]*\n\s*)*receivedAtOut\[entry\.entryId\] = @\(receivedAt\);/
+    );
+  });
+
+  it('reads the sent record under the lock every drain appends it under, by exact id', () => {
+    const r = body('static long long CanariOutboxSentReceivedAt(NSString *entryId) {');
+    const lock = r.indexOf('CanariWithOutboxMirrorLock(^{');
+    expect(lock).toBeGreaterThan(-1);
+    expect(r.indexOf('kOutboxSentFileName')).toBeGreaterThan(-1);
+    // The file is read INSIDE the lock, never before it.
+    expect(r.indexOf('stringWithContentsOfFile:path')).toBeGreaterThan(lock);
+    // `id` or `id<TAB>receivedAt`, the drain's own shape; the id is compared whole.
+    expect(r).toContain('componentsSeparatedByString:@"\\t"');
+    expect(r).toContain('[fields[0] isEqualToString:entryId]');
+    expect(r).toContain('long long found = -1;');
+    // Every append of the record is made by the drain, which holds that lock.
+    const appends = push.match(/CanariAppendOutboxSent\(\n/g) ?? [];
+    expect(appends.length).toBe(2);
+    const drain = drainBody();
+    expect((drain.match(/CanariAppendOutboxSent\(\n/g) ?? []).length).toBe(2);
+    // ...and the locked drain is only ever run inside it (its definition, after a forward declaration).
+    const outer = push.lastIndexOf(
+      'static int CanariDrainOutboxBackground(CanariPushContext *ctx,\n'
+    );
+    const outerBody = push.slice(outer, push.indexOf('\n}\n', outer));
+    expect(outerBody).toMatch(
+      /CanariWithOutboxMirrorLock\(\^\{\s*remaining = CanariDrainOutboxBackgroundLocked\(/
+    );
+  });
+
+  it('the drain asks the guard before its encrypt, so its expected refusal is no failure', () => {
+    const drain = drainBody();
+    const asked = drain.indexOf('if (canari_ios_foreground_guard_holds()) {');
+    expect(asked).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(drain.indexOf('CanariEncryptQueuedMessages(ctx, entries)'));
   });
 
   it('holds the process before the line is written, appends it, then tells the page', () => {
@@ -401,7 +499,8 @@ describe('a reply is sent as the account its notification was addressed to (revi
     const q = body('static void CanariHandleQuickReplyAction(');
     const none = q.slice(q.indexOf('if (recipientId.length == 0) {'));
     expect(none.slice(0, none.indexOf('return;'))).toContain('CanariShowQuickReplyNotSent();');
-    const other = q.slice(q.indexOf('![ctx.userId isEqualToString:recipientId]'));
+    // The LAST test of the context: the earlier one hands a warm page what the native side cannot send.
+    const other = q.slice(q.lastIndexOf('![ctx.userId isEqualToString:recipientId]'));
     expect(other.slice(0, other.indexOf('return;'))).toContain('CanariShowQuickReplyNotSent();');
   });
 

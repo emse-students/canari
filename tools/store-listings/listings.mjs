@@ -108,7 +108,7 @@ export function validateListing(lang, listing) {
  */
 export function validateParity(listings) {
   const errors = [];
-  const bullets = (t) => (t.match(/^•/gm) ?? []).length;
+  const bullets = (t) => (t.match(/^- /gm) ?? []).length;
   const counts = Object.entries(listings).map(([l, v]) => [
     l,
     bullets(v.play.fullDescription),

@@ -1,6 +1,11 @@
 import type { Conversation, MessageReaction } from '$lib/types';
 import type { IncomingDeliveryMeta } from '$lib/mls-client/incomingDelivery';
-import { canonicalIdentity, canonicalUserId, canonicalUserOf } from '$lib/mls-client/leafIdentity';
+import {
+  canonicalIdentity,
+  canonicalUserId,
+  canonicalUserOf,
+  sameDeviceIdentity,
+} from '$lib/mls-client/leafIdentity';
 import {
   serializeEnvelope,
   applyEditToBody,
@@ -66,7 +71,14 @@ import {
   sendHistoryBundleForIds,
   nameAnswerSender,
   sendHistoryDigest,
+  sendHistoryGrantAsk,
 } from '$lib/utils/chat/groupActions';
+import {
+  HISTORY_GRANT_ASK_EVENT,
+  HISTORY_GRANT_EVENT,
+  issuedGrantFor,
+  parseHistoryGrant,
+} from '$lib/utils/chat/historyGrant';
 import {
   derivedUnreadCount,
   mergeReadWatermarks,
@@ -1020,6 +1032,105 @@ export async function handleSystemEvent(
     return true;
   }
 
+  // A MEMBER GRANTED A NEWCOMER THEIR HISTORY (owner, 2026-11-25, `historyGrant.ts`). The frame IS the
+  // notice every member reads, so it is drawn on every device; the newcomer's own devices also ask
+  // the granting device for that history, sealed to their ask.
+  if (event === HISTORY_GRANT_EVENT) {
+    if (convo.conversationType !== 'group') {
+      console.error(
+        `[HISTORY_GRANT] REFUSED a grant from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}… - only a private group carries one (this is a ${convo.conversationType ?? 'conversation of no type'})`
+      );
+      return true;
+    }
+    const read = parseHistoryGrant(data, senderNorm, deliveryMeta?.senderDeviceId);
+    if ('refused' in read) {
+      console.error(
+        `[HISTORY_GRANT] REFUSED a grant from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}… - ${read.refused}`
+      );
+      return true;
+    }
+    const text = await visibleNoticeContent(HISTORY_GRANT_EVENT, data, senderNorm);
+    if (text) await writeNotice(text, messageId);
+    const grant = read.grant;
+    if (canonicalUserId(grant.newcomer) !== canonicalUserId(userId)) {
+      log(
+        `[HISTORY_GRANT] ${senderNorm.slice(0, 8)} granted ${grant.newcomer.slice(0, 8)} their history in ${convoKey.slice(0, 8)}… - notice drawn`
+      );
+      return true;
+    }
+    // OURS: asked once the mailbox drained, like every ask - a digest computed mid-drain describes
+    // a store still being completed.
+    const me = digestIdentity(userId, mlsService.getDeviceId());
+    log(
+      `[HISTORY_GRANT] ${senderNorm.slice(0, 8)} granted us their history in ${convoKey.slice(0, 8)}… from ${grant.since > 0 ? new Date(grant.since).toISOString() : 'the beginning'} - asking ${grant.granter}`
+    );
+    answerAfterMailboxDrained(mlsService, convoKey, () =>
+      sendHistoryGrantAsk(convoKey, grant, me, {
+        storage,
+        deviceKeyB64: deviceKey(),
+        mlsService,
+        log,
+      })
+        .then(() => undefined)
+        .catch((e) =>
+          log(`[HISTORY_GRANT] Ask failed for ${convoKey.slice(0, 8)}…: ${String(e).slice(0, 120)}`)
+        )
+    );
+    return true;
+  }
+
+  // THE NEWCOMER'S ASK UNDER A GRANT: answered by the granting device alone, and only against a
+  // grant that very device recorded, to that very person (`issuedGrantFor`). Every other member
+  // ignores it - it is addressed (`to`), and the history it asks for is the granter's own.
+  if (event === HISTORY_GRANT_ASK_EVENT) {
+    const me = digestIdentity(userId, mlsService.getDeviceId());
+    if (!sameDeviceIdentity(String(data?.to ?? ''), me)) return true;
+    const from = probeSender(data, senderNorm, log, 'HISTORY_GRANT');
+    if (!from) return true;
+    const grantId = typeof data?.grantId === 'string' ? data.grantId : '';
+    const grant = issuedGrantFor(userId, convoKey, grantId, senderNorm);
+    if (grant === null) {
+      console.error(
+        `[HISTORY_GRANT] REFUSED a grant ask from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}… - this device issued no grant ${grantId.slice(0, 8) || '(none named)'} to them here`
+      );
+      return true;
+    }
+    const digest = parseHistoryDigest(data?.digest);
+    const asked = parseHistorySince(data?.since);
+    if (!digest || asked === null) {
+      log(`[HISTORY_GRANT] Malformed grant ask from ${senderNorm} for ${convoKey.slice(0, 8)}…`);
+      return true;
+    }
+    const requestId = historyAskId(data, senderNorm, convoKey, log, 'HISTORY_GRANT');
+    if (requestId === null) return true;
+    const answerKey = historyAskKey(data, senderNorm, convoKey, log, 'HISTORY_GRANT');
+    if (answerKey === null) return true;
+    // Never earlier than the grant: an ask reaching further back than what was granted is answered
+    // from the grant's date.
+    const since = Math.max(asked, grant.since);
+    log(
+      `[HISTORY_GRANT] ${senderNorm.slice(0, 8)} asks for the history we granted in ${convoKey.slice(0, 8)}… - answering from ${since > 0 ? new Date(since).toISOString() : 'the beginning'}`
+    );
+    answerAfterMailboxDrained(mlsService, convoKey, () =>
+      answerHistoryDigest({
+        groupId: convoKey,
+        requesterIdentity: from,
+        selfIdentity: me,
+        digest,
+        since,
+        requestId,
+        answerKey,
+        grantSince: grant.since,
+        deps: { storage, deviceKeyB64: deviceKey(), mlsService, log },
+      }).catch((e) =>
+        log(
+          `[HISTORY_GRANT] Answer failed for ${convoKey.slice(0, 8)}…: ${String(e).slice(0, 120)}`
+        )
+      )
+    );
+    return true;
+  }
+
   // Scrollback: a reader reached the top of what their device holds and is asking for the page
   // before it. Same rendezvous, same election, different boundary - and bounded by `limit`, so the
   // answer is one page whatever the conversation's size.
@@ -1545,7 +1656,20 @@ export async function handleSystemEvent(
         if (mark) publishReadState(convoKey, senderNorm, mark.at, mark.clock);
         // The read state lives on the conversation row, so this save is what persists it - for a
         // peer's watermark as much as for our own.
-        await saveConversation?.(convoKey).catch(() => {});
+        // NO AWAIT between this check and the hand-over (`catchupWrites.ts`): a hold beginning in
+        // between would flush before the save is held, and the checkpoint would export uncovered.
+        if (ctx.catchupWrites?.deferring()) {
+          // INSIDE A CATCH-UP WINDOW the row is saved once, at the window's close (`catchupWrites.ts`),
+          // as memory holds it then - the row the last of these per-frame saves would have written.
+          ctx.catchupWrites.deferConversationSave(convoKey, deliveryMeta?.queuedMessageId);
+          log(`[READ] save of ${convoKey.slice(0, 8)}… held for the window's close`);
+        } else {
+          await saveConversation?.(convoKey).catch((e: unknown) => {
+            console.error(
+              `[READ] read mark of ${convoKey.slice(0, 8)}… not persisted: ${String(e)}`
+            );
+          });
+        }
       }
       // READ ELSEWHERE, LEARNED OVER THE SOCKET: the server pushes only an un-ACKed frame, so the
       // push that used to be the Android cancel's only trigger never comes for a receipt this
@@ -1621,6 +1745,9 @@ export async function handleSystemEvent(
     // The answer to OUR register ask (`registerOwed.ts`): the other one - the state this device was
     // owed since its admission, asked for because the push may never have reached it.
     let registerAnswer = false;
+    // The start date of the history grant this answer was taken under (`historyGrant.ts`), set only
+    // for a sealed, addressed answer to our grant ask from its granter.
+    let grantSince: number | undefined;
     // Where the conversation STATE an answer restates is read from: the frame itself, or - for a
     // sealed answer - what opened under our ask, never the clear routing beside it.
     let bundleState: any = data;
@@ -1702,11 +1829,23 @@ export async function handleSystemEvent(
         refusal ??
         result?.refused ??
         (taken !== null && (taken.ask.kind === 'join') !== claimsJoin ? 'kind-mismatch' : null);
+      if (reason === 'ask-no-longer-held') {
+        // OUR OWN ASK, ANSWERED AFTER THIS PAGE LOST IT: the server routes an answer to the device,
+        // so a page started between the ask and its answer receives it (`historyAddressing.ts`).
+        // The durable record proves this device made it; the key that opens it went with the page
+        // that asked, so nothing can be taken from it - the designed outcome of a restart, not a
+        // forgery, and the next reconciliation of this group asks again.
+        log(
+          `[HISTORY_ADDRESSED] an addressed history_bundle in ${convoKey.slice(0, 8)}… from ${senderNorm.slice(0, 8)} answers an ask an earlier page of this device made, before the page restarted - its key went with that page, not ingested; the next reconciliation asks again`
+        );
+        return true;
+      }
       if (reason !== null || taken === null) {
         // At error: an honest peer answers only an ask that carried an id, and closes it once, so
-        // each of these is a forged frame, a defect, or an ask this page no longer holds (a reload
-        // between ask and answer, or more than MAX_OPEN_ASKS_PER_GROUP open at once) - each worth a
-        // reader's attention, and the comparison runs again on the next connection either way. A
+        // each of these is a forged frame or a defect - an ask this device made and this page no
+        // longer holds is `ask-no-longer-held`, said above, and a join push after a restart is
+        // taken under the durable admission - each worth a reader's attention, and the comparison
+        // runs again on the next connection either way. A
         // SECOND responder to the same ask is not here (the rendezvous can re-elect once); a THIRD
         // is `answerers-full`, because nothing honest produces one (MAX_ANSWERERS_PER_ASK).
         // `answered-already` is the same answerer closing the same ask twice. Names in
@@ -1718,6 +1857,9 @@ export async function handleSystemEvent(
         return true;
       }
       const ask = taken.ask;
+      // AN ANSWER UNDER OUR GRANT ASK: `takeAddressedAsk` took it from the granting device alone, so
+      // our pre-arrival drop is lifted from the grant's date for THIS answer and no other.
+      if (ask.kind === 'digest' && ask.grant !== undefined) grantSince = ask.grant.since;
       if (sealed !== undefined && !taken.keyed) {
         // Nothing honest seals an answer to an ask that carried no key - the join push today.
         console.error(
@@ -1911,18 +2053,21 @@ export async function handleSystemEvent(
       // carries them even when every message is withheld). Its entries are the relayer's word about
       // what others did, so they are taken UNVERIFIED, only about current members of the tree, dated
       // within the bundle's server time - and a broadcast or a replayed bundle carries none at all.
-      // And the group's dated name - from the inviter's JOIN PUSH only, like the nicknames: it is
-      // how a member admitted after the last rename learns the name from the members rather than
-      // from the server's list (`groupName.ts`). Bounded by the push's own server time, and taken
-      // only onto a row no frame has dated yet.
-      if (joinPush && bundleState?.groupName !== undefined) {
+      // And the group's dated name - from the inviter's JOIN PUSH, or from the REGISTER ANSWER this
+      // device asked for (like the nicknames): it is how a member admitted after the last rename
+      // learns the name from the members. Since sealed names step 3 the server's list names no group
+      // a current build created or renamed, so a newcomer whose join push never came (offline when
+      // it was admitted) learns the name ONLY from the register answer. Bounded by the bundle's own
+      // server time, and taken only onto a row no frame has dated yet - the same rule for both.
+      if ((joinPush || registerAnswer) && bundleState?.groupName !== undefined) {
+        const how = joinPush ? 'join push' : 'register answer';
         const restated = boundedRestatedGroupName(
           bundleState.groupName,
           deliveryMeta?.queuedCreatedAt
         );
         if ('refused' in restated) {
           console.error(
-            `[GROUP_NAME] REFUSED the name ${senderNorm.slice(0, 8)}'s join push restates for ${convoKey.slice(0, 8)}…: ${GROUP_NAME_REFUSAL_TEXT[restated.refused]}`
+            `[GROUP_NAME] REFUSED the name ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}…: ${GROUP_NAME_REFUSAL_TEXT[restated.refused]}`
           );
         } else {
           const held = conversations.get(convoKey);
@@ -1932,15 +2077,15 @@ export async function handleSystemEvent(
             conversations.set(convoKey, named.row);
             await saveConversation?.(convoKey).catch((e: unknown) => {
               log(
-                `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… taken from the join push but not persisted: ${String(e)}`
+                `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… taken from the ${how} but not persisted: ${String(e)}`
               );
             });
             log(
-              `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s join push`
+              `[GROUP_NAME] name of ${convoKey.slice(0, 8)}… dated ${restated.kept.at} taken from ${senderNorm.slice(0, 8)}'s ${how}`
             );
           } else if (named) {
             log(
-              `[GROUP_NAME] name ${senderNorm.slice(0, 8)}'s join push restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_NAME_SKIP_TEXT[named.skipped]}`
+              `[GROUP_NAME] name ${senderNorm.slice(0, 8)}'s ${how} restates for ${convoKey.slice(0, 8)}… not taken: ${GROUP_NAME_SKIP_TEXT[named.skipped]}`
             );
           }
         }
@@ -2008,7 +2153,8 @@ export async function handleSystemEvent(
           convoKey,
           userId,
           msgs.filter((m) => !existingIds.has(m.id)),
-          { mlsService, log }
+          { mlsService, log },
+          grantSince
         );
         // 1) WHAT THE BUNDLE MAY DO, decided by the ONE rule every bundle goes through, live or
         //    replayed from the archive (`bundleVetting.ts`): each message on its author's signature
@@ -2277,7 +2423,8 @@ export async function handleSystemEvent(
       senderNorm,
       { messageId: String(data.messageId), emoji: String(data.emoji), at, removed: true },
       undefined,
-      deliveryMeta?.queuedCreatedAt
+      deliveryMeta?.queuedCreatedAt,
+      deliveryMeta?.queuedMessageId
     );
     return true;
   }

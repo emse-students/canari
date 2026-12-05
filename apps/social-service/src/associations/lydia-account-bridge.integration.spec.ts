@@ -32,6 +32,7 @@ import { AssociationAudience } from '../spaces/association-audience.entity';
 import { Space } from '../spaces/space.entity';
 import { PurchaseRecord } from '../users/entities/purchase-record.entity';
 import { Submission } from '../forms/entities/submission.entity';
+import { FormSeatHold } from '../forms/entities/form-seat-hold.entity';
 import { Form } from '../forms/entities/form.entity';
 import { PurchaseRecordClosing } from '../users/entities/purchase-record-closing.entity';
 import { UserTag } from '../users/entities/user-tag.entity';
@@ -137,6 +138,7 @@ maybe(
       const entities = [
         PurchaseRecord,
         Submission,
+        FormSeatHold,
         // A holder collecting again promotes its forms' frozen waiting lists (`waitlist.ts`).
         Form,
         AssociationProduct,
@@ -297,8 +299,6 @@ maybe(
     });
 
     it('an enrolment while the historical account collects: the new Business is PENDING, the historical one still collects', async () => {
-      // The historical account's key is not the managers' to see, even as a flag.
-      await expect(associations.isLydiaBusinessKeySet(BDE)).resolves.toBe(false);
       await associations.claimLydiaEnrolment(BDE);
       await associations.recordLydiaEnrolmentVendorToken(BDE, ENROLLED);
       await associations.setLydiaAccountId(
@@ -316,7 +316,6 @@ maybe(
         vendorToken: string;
       }[];
       expect(ledger.map((r) => r.vendorToken)).toContain(ENROLLED);
-      await expect(associations.isLydiaBusinessKeySet(BDE)).resolves.toBe(true);
 
       // The managers see the new Business only, not validated; the historical one is invisible.
       const managers = await associations.getPayoutAccount(BDE);

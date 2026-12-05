@@ -14,6 +14,21 @@ import {
 } from './erasure-policy';
 
 describe('erasure policy', () => {
+  it("erases an Alumni duplicate's queue flag with either account, before the merge rows it reads are deleted or blanked", () => {
+    const labels = CORE_ERASURE_STATEMENTS.map((s) => s.label);
+    const flags = labels.indexOf('alumni_duplicate_flags');
+    expect(flags).toBeGreaterThanOrEqual(0);
+    expect(flags).toBeLessThan(labels.indexOf('alumni_merges'));
+    const sql = CORE_ERASURE_STATEMENTS[flags].sql;
+    // As the duplicate (its own uuid) and as the target of a merge that names the duplicate.
+    expect(sql).toContain('"miconnectUuid" FROM users WHERE id = $1');
+    expect(sql).toContain('"targetUserId" = $1');
+    // A CANCELLED merge ties nothing: its duplicate waits again and is not the erased target's.
+    expect(sql).toContain('"cancelledAt" IS NULL');
+    // A DISMISSED flag ("Pas un doublon") is kept: deleting it would put the account back in the queue.
+    expect(sql).toContain('"dismissedAt" IS NULL');
+  });
+
   it("erases core's own part in-process and reaches the three services by their internal DELETE", () => {
     expect(ERASURE_TARGETS.map((t) => t.service)).toEqual([
       'core',
@@ -105,6 +120,9 @@ describe('erasure policy', () => {
     const sql = CORE_ERASURE_STATEMENTS.map((s) => s.sql).join('\n');
     expect(sql).toContain('DELETE FROM profile_changes WHERE "userId" = $1');
     expect(sql).toContain('DELETE FROM profile_correction_requests WHERE "userId" = $1');
+    // A moderator's erasure of a bio keeps the ERASED TEXT only as long as the account (migration 035).
+    expect(sql).toContain('DELETE FROM bio_erasures WHERE "targetUserId" = $1');
+    expect(sql).toContain('UPDATE bio_erasures SET "actorUserId" = $2 WHERE "actorUserId" = $1');
     expect(sql).toContain('DELETE FROM auth_sessions WHERE "userId" = $1');
     // A restore key could otherwise sign the erased account's subject back in (WP-RESTORE-1).
     expect(sql).toContain('DELETE FROM restore_credentials WHERE "userId" = $1');

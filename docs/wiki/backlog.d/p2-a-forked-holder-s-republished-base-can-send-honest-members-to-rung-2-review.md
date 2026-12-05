@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 The commits no person asks for (the leaf refresh, the revoked-leaf removal) are staged only on the
 branch the server publishes (`assertOnPublishedBranch`, `publishedBranch.ts`), and a `diverged`
 answer - same epoch number, another group context - is read as a FORK of THIS device: the group is

@@ -109,10 +109,10 @@ expects the 409 and the row still there.
 
 The single form submission page handles the three payment flows. Key state:
 
-- `form` — form definition loaded on mount
-- `answers` — user-provided field values
-- `paymentStep` — `'form' | 'payment' | 'confirmation'`
-- `memberPricing` — a BOOLEAN returned by the API, never derived here. The fill page has no idea
+- `form` - form definition loaded on mount
+- `answers` - user-provided field values
+- `paymentStep` - `'form' | 'payment' | 'confirmation'`
+- `memberPricing` - a BOOLEAN returned by the API, never derived here. The fill page has no idea
   which tag or tier decides it, which is why swapping that rule server-side needed no change here.
 
 ### The submit response names no outcome, because a service with no locale cannot (2026-09-23)
@@ -255,12 +255,11 @@ own `columns`. `columns` stays the grid's full copy: **every reader keeps readin
 | Duplicate a question (`withFreshProductGridIds`) | row and column ids | a copy of a grid in a set keeps the set's column ids (fresh rows), so it stays in the set |
 | Older app | `columns` | renders the grids and takes the order exactly as before; the unknown `columnSet` is ignored |
 
-**Older clients: they render the new shape correctly, they do not refuse it.** The columns are in
-every grid, so an app older than this change draws every grid and sends the same answer keys. An
-OLDER EDITOR opening such a form keeps working: if it edits a column of one grid and keeps the
-`columnSet` it round-tripped, the save is refused with `PRODUCT_GRID_COLUMN_SET_DIVERGED` (an old
-editor prints the server's English sentence); if it drops the field the grid simply leaves the set
-(`normaliseProductGridItems` stores what it is sent). Neither writes a wrong price or answer.
+**Older clients (the floor passed `1.8.0` on 2026-11-29, so none is admitted any more).** The columns are
+in every grid, so an app older than this change drew every grid and sent the same answer keys. An older
+editor that edited one grid's column and kept the `columnSet` it round-tripped was refused with
+`PRODUCT_GRID_COLUMN_SET_DIVERGED` (printed as the server's English sentence); one that dropped the
+field left the set (`normaliseProductGridItems` stores what it is sent).
 
 **The editor** (`ProductGridEditor.svelte`, model in `forms/productGridColumnSets.ts`; the section is
 not drawn in the add wizard):
@@ -996,13 +995,13 @@ axis; migration `051_form_price_matrix.sql` drops them, because a cotisation tie
 dimension a price grid may be divided on, alongside promo, formation and an answer. Production held
 one form, with `memberPriceEnabled` false and `basePriceMember` null, so nothing needed migrating.
 
-The predecessors — `pricingTagName`, `grantedTagName`, `tagExpiresAt` — stored a literal tag string
+The predecessors - `pricingTagName`, `grantedTagName`, `tagExpiresAt` - stored a literal tag string
 typed into the admin screen, and were dropped. Three things were wrong with a literal, all silent:
 
 1. **It went stale.** A dated cotisation's tag carries the academic year. A form configured in June
    stored `cotisant:bde-2025-2026`; submitted in October it granted a tag for a year that was over.
    `provisionCotisationProduct` resyncs the association's products on every slug or mode change;
-   nothing resynced a form, and nothing could — the form did not record which tier it meant.
+   nothing resynced a form, and nothing could - the form did not record which tier it meant.
 2. **It could not name a tier.** A multi-tier association got the base tag or a hand-typed guess,
    which is the "cotisant nobody can see" that `grantCotisant` refuses to mint.
 3. **It bypassed the XOR.** Granting a raw tag through `grantOrRenew` skipped
@@ -1042,6 +1041,12 @@ Dividing a price grid on a cotisation tier is deliberately NOT gated: charging e
 different amount grants nothing and changes no one's membership.
 
 ### Who manages an association's forms (owner, 2026-11-14)
+
+**Regulating and rewriting are two gates since 2026-11-30** (owner, 2026-11-15, decision 8 of
+[moderation-authority](../../moderation-authority.md#validate-never-rewrite-built-2026-11-30)): the predicate below
+is the REGULATING one (close, delete, the answers); REWRITING (the edit, the draft, the images) is
+`rewritesForm` - the `MANAGE_FORMS` member or a personal form's owner, never the platform admin or a parent
+super-admin - and refuses with `403 FORM_REWRITE_OWNER_ONLY`. `GET /forms` serves `canRewrite` per row.
 
 ONE predicate, `FormsService.managesForm`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS in
 that association (`mayAct`: a BDE super-admin of it included), whoever created it; for a PERSONAL
@@ -1112,9 +1117,8 @@ person answered was a "group of one" the manager could read beside the answer an
   16 nov." (`answerWeek.ts`, which computes the Monday itself so the label means a week whatever the
   value); the XLSX export heads it "Semaine du" (`exportLabels({ anonymous })`) above the Monday's
   date. The export cuts the date to its week itself (`anonymousAnswerWeekOf`), so it never trusts the
-  stored value. A store build older than this shows the Monday as "16/11/2026" under "Date & heure":
-  no more is shown, only a less exact header, so no shim is owed
-  ([legacy-compatibility](../../legacy-compatibility.md#a-tolerated-degradation-an-older-build-heads-an-anonymous-answers-week-date--heure-owner-2026-11-22)).
+  stored value. (A store build older than `1.8.0` showed the Monday as "16/11/2026" under "Date & heure":
+  no more was shown, only a less exact header; the floor passed `1.8.0` on 2026-11-29.)
 - **Every row is rewritten**: migration 181 rewrites EVERY anonymous answer, a Monday 00:00 one
   included. One left as it was would keep the `xmin` of its older write, which still says "answered
   on a Monday".
@@ -2410,7 +2414,7 @@ status away from them disagreeing about the same row.
 would look saved and then do nothing:
 
 - a grant with no beneficiary association, or a price grid divided on a cotisation tier without one;
-- a grant on a form that does not require payment — a zero-total submission is stored `free` and
+- a grant on a form that does not require payment - a zero-total submission is stored `free` and
   never reaches `markPaid`, so the grant could not fire;
 - either of those on an association with no cotisation;
 - a `variantKey` the association does not sell;
@@ -2575,6 +2579,33 @@ A new editor on an older server loses the settings at save (whitelist), no gate.
 **Not built, on purpose: the yes/no hint.** Suggesting a choice type when a short text label reads like a yes/no
 question was judged not cheap enough to be quiet (a label heuristic in French and English, shown while typing); the
 production signal is better served by the new choice comment and "Autre" above.
+
+## A group made from a form's respondents (owner, 2026-11-19)
+
+**Decision** (owner, 2026-11-19, from a user's request): a "Créer un groupe" button on the responses screen
+creates a group conversation with everyone who answered, the same effect as creating a group and adding each
+respondent by hand. Charter: principle 1 (an anonymous form's group would reveal who answered, so it is never
+offered there).
+
+- **Who has it:** whoever reads the named answers (`assertFormManager`: the creator and the managers). The route
+  is `GET /forms/:id/respondents` (`form-respondents.ts`, `FormsService.respondentsForGroup`).
+- **Where it is refused, on the SERVER:** an anonymous form (`409 FORM_RESPONDENTS_ANONYMOUS`) and a public form
+  (`409 FORM_RESPONDENTS_PUBLIC`, a guest has no account). The button is not drawn there either
+  (`respondentGroupOffered`), but the refusal never depends on it.
+- **Who counts:** each account once, in first-answer order; a guest row, a `cancelled` and an `expired` answer
+  name nobody. A waiting-list answer counts, the person answered. The signed-in account is never one of its
+  own members.
+- **The button only fills the picker** (`groupDraft.svelte.ts`, memory only, named by the account that made
+  it): the chat page's sidebar opens the new-discussion panel with the respondents chosen
+  (`SidebarNewChatModal`'s `initialMembers`), and the member names the group and presses create. The invitation,
+  the admission and the outcome it tells are exactly a manual add's: the button grants no new power.
+- **No ceiling exists to share.** The "same group-size ceiling" of the decision is vacuous today: the panel and
+  the invitation path hold no member limit (production's largest group conversation is 42 people,
+  [dm-vs-community-encryption](../../protocols/dm-vs-community-encryption.md)). If one is added to the invitation path,
+  the button inherits it and must say the count it refused, never truncate (not built, nothing to refuse).
+- **Respondents who left** (no `users` row) are skipped and COUNTED: a toast names how many. Fewer than two other
+  people is refused in a toast (one person is a direct conversation).
+- **Read on the Mi 9T (1.8.2-alpha.7, 2026-11-26):** the panel opens with the other respondents chosen and the group is made with every member admitted.
 
 ## Note on form management
 
@@ -2884,8 +2915,9 @@ leaving the empty form to fill. An equal quote means the request sells exactly w
 **An issue whose outcome is unknown is not resumed.** `issueOnlineRequest` records whether the
 issuing call was SENT: a failure before it, or a refusal core ANSWERED WITH A TYPED CODE, created
 nothing and releases the row `unissued`; everything else may have left a request at Lydia the row does
-not name, and releases it `issue-unknown` (logged at WARN), which is never offered for a resume -
-resuming it would make a second payable request for one answer repeatable. **The decision reads a
+not name, and releases it `issue-unknown` (logged at WARN), which is resumed only once the
+request is READ at Lydia by its order_ref (below) - resuming it blind would make a second payable
+request for one answer repeatable. **The decision reads a
 CODE, never a status class** (`coreRefusedRequest`, `CHECKOUT_REFUSAL_CODES` in
 `apps/social-service/src/common/core-payment-error.ts`, review of #3949): only `PAYMENT_PROVIDER_REFUSED`,
 `LYDIA_BUSINESS_NOT_VALIDATED`, `LYDIA_BUSINESS_BLOCKED`, `AMOUNT_OUT_OF_RANGE` and
@@ -2898,9 +2930,87 @@ client never sends an address core refuses. Core used to answer a `request/do` w
 came (a timeout, a reset, a Lydia 5xx) as an untyped **400** `Payment error: ...`, which a "any 4xx"
 reader took for a refusal while Lydia held a payable request; it now answers **502**
 (`PaymentController.createCheckout`), and the boutique's `openCheckoutAttempt` reads the same
-classifier, so its attempt stays open on such an answer. Settling an `issue-unknown` row by the
-order_ref written BEFORE the call is the follow-up named in the backlog entry; until then the member
-answers anew, as before this feature.
+classifier, so its attempt stays open on such an answer. **Settling a row that may hold an unnamed request (1.8.5).** `issueOnlineRequest` writes the
+request's order_ref and its Business (`lydiaOrderRef`, `lydiaVendorToken`, existing columns of
+migration 120 - no schema change) on the row BEFORE the call, conditionally on the row still being
+`pending` and naming no request; when that write matches no row the call is NOT sent (WARN accusing).
+The post-call write overwrites them. **Every update that clears the request ids clears these two**
+(the resume's reopening, a submit that reuses the row, a waiting-list join, a typed refusal), so a
+stored order_ref on a row naming no request can only be the CURRENT attempt's - never an earlier,
+settled request's. A form with no collecting account records none (nothing could be read with it).
+
+**The read is decided by that order_ref, never by the origin**: a crash between the call and the
+write that names the request leaves a `pending` row with an order_ref and no origin, and is read the
+same as an `issue-unknown` one. A resume of such a row, `pending` past its hold or `expired`
+(within its hold: `PAYMENT_IN_PROGRESS`), reads Lydia FIRST (`settleIssueUnknown`, before the
+form-window, audience and price guards, so a payment made is never refused into a charge nothing
+records), through core `payments/request-state` by `orderRef`. Core accepts Canari's own grammar: the
+`form:<submission>:<8 hex>` of every request since the per-request order_ref, and the legacy
+`form:<submission>` (still parsed by `parseLydiaOrderRef`) as well as the product one. `not-found`,
+`declined` or `cancelled-or-expired` frees the row and a new request goes out; `paid` records the
+answer paid (settled by the order_ref, origin cleared) and issues nothing (`alreadyPaid`); `open`,
+`unknown` or a failed read is `PREVIOUS_PAYMENT_OPEN` and a counted WARN
+(`[ISSUE-UNKNOWN-STUCK]`, naming the row and the minutes since its payment started) - an open
+request is never cancelled here (the read names no request id), it dies within
+`PAYMENT_REQUEST_LIFETIME_SECONDS`, shorter than the hold.
+
+**The switch to cash reads it too.** `switchToCash` and the guest receipt's "Payer en direct" offer load
+the stored order_ref (`select: false` otherwise) and, on a row naming no request but holding one,
+read Lydia first (`settleIssueUnknown` / `readByOrderRef`): `free` switches, `paid` is recorded and
+answered `alreadyPaid`, anything else is refused (`PREVIOUS_PAYMENT_OPEN` within the hold, `PREVIOUS_PAYMENT_UNVERIFIED` past it). A switch over a request that may be paid would double-charge the day a callback is lost.
+The age in the `[ISSUE-UNKNOWN-STUCK]` WARN is computed on the database clock.
+
+**Known and harmless: the guest offer and the switch can disagree.** `guestCashSwitchOffered` never
+asks Lydia (the receipt page polls it), so it offers "Payer en direct" on a past-hold row whose
+request the switch will then refuse (`PREVIOUS_PAYMENT_UNVERIFIED`) or answer `alreadyPaid`. The click
+is refused with a typed 409 and nothing is switched or charged; aligning them would put a Lydia read on
+a polled route. A fresh submit finding an older row paid still settles (D2) the caller's own live
+request before answering `alreadyPaid`, and the two live/held reads run `live` first so a hold lapsing
+between the two statements puts a row in both sets, never in neither.
+
+**A fresh submit reads the person's older rows first.** On a one-answer form, before a submit opens
+another payment (`settleOlderUnnamedRows`), EVERY older row of the same person naming no request but
+holding an order_ref - `expired`, `cancelled`, or `pending` **past its hold, enforced in the query
+itself** (`PENDING_HOLD_CUTOFF_SQL`) - is read at Lydia: one cannot hide another. A row still LIVE
+(a double submit: the other press created it after this one read `previous`, its call possibly not
+landed yet) is never read nor dropped - a read then finds nothing and dropping its ref would lose the
+only way to find what that call may leave - and refuses with `PREVIOUS_PAYMENT_OPEN`. A payment found
+made is recorded and the submit answered `alreadyPaid` (it wins over an open sibling); a row still
+open, unknown or unreadable refuses with **`PREVIOUS_PAYMENT_UNVERIFIED`**; a row read dead has its
+order_ref, Business and `issue-unknown` origin dropped in ONE conditional statement, so it is never
+read again. The switch to cash drops the same way, but only past the hold; a resume clears them with
+the ids it clears. An unreadable read (core or Lydia unreachable) is ONE line,
+`[ISSUE-UNKNOWN-UNREADABLE]`, and is not reported as a request stuck open.
+
+**Blocking forever, and the way out.** Past its hold, a request that still cannot be verified is not
+a wait of "at most 30 minutes": the member is told, through `form_previous_payment_unverified`
+(fr + en), that a previous payment could not be verified and to contact the form's organisers, and a
+counted WARN `[ISSUE-UNKNOWN-STUCK]` names the row and its age (database clock). **There is no manager
+notice for it**: the only organiser notice of forms is the over-capacity alert (`form_paid_over_capacity`),
+whose type and wording mean "a refund is owed" and which is claimed on its own flag; a new type would
+be a new channel (client floors, [legacy-compatibility](../../legacy-compatibility.md)) and was not
+invented. The manager's way out is the responses table: once the row is `expired` (the expiry job
+moves a `pending` one past its hold) they check at Lydia and delete it, which ends the block. The
+switch to cash reads a `pending` row still within its hold only for a payment made and says
+`PREVIOUS_PAYMENT_OPEN` (wait), never the stuck report. **Not covered by the submit-time read:**
+multi-answer forms and guests - only the confirm callback reports a payment found there. The guest
+receipt page POLLS `cashSwitchOffered`, so Lydia is never asked there: a row holding an order_ref is
+offered once PAST its hold (not while still being issued) and the switch route reads it once - dead,
+it is dropped and the guest pays in person; open or unknown, it refuses. **A manager deleting an
+`expired`/`cancelled` row reads its order_ref first** (`deleteSubmission`): paid is recorded and the
+delete refused as a paid answer (`FORM_ANSWER_PAID`), open or unreadable refuses with
+`PREVIOUS_PAYMENT_OPEN`.
+
+**The confirm callback finds a payment the member never resumes.** On a row naming no request, in a
+status the confirmation settles, `confirmPaymentFromCallback` reads the stored order_ref the same way
+(`readByOrderRef`) and records a payment found made. A payment Lydia says was made that this service
+cannot record is an ERROR ("paid, nothing records it, refund owed"), rethrown so core's callback is
+retried. A cancel callback now writes the origin that cancelled even on such a row: `provider` is
+resumable again (the order_ref is read before any resume), `manager` stays a decision.
+
+A row written before this change records no order_ref and stays not resumable (fail closed). The
+`not-found` answer of Lydia's `request/state` by order_ref is the error code the boutique already
+relies on (`LYDIA_STATE_NOT_FOUND`); that it behaves the same for a form's order_ref is read on dev.
 
 **The premise an orphan rests on**: a request Lydia created that the row does not name dies at Lydia
 before the hold that issued it ends - its lifetime is the hold minus `PAYMENT_REQUEST_EXPIRY_MARGIN_SECONDS`
@@ -3204,6 +3314,42 @@ answers, 8 still waiting, 3 expired.
   (migration 179 twice and its backfill, the due query's every exclusion, the claim won once and
   refused on a validated answer, again after a release).
 
+### The managers are told cash waits (owner, 2026-12-01, migration 191)
+
+Cash answers (`pending_cash`) wait for a manager to validate them, and nothing said so but the
+responses' pill. The owner's answer, "Oui, sobrement" ([decisions](../../decisions/owner-decisions-of-2026-12-01.md)):
+
+- **Who**: the form's managers as `managesForm` admits them - the owner of a personal form, the
+  association's members whose OWN rights carry `MANAGE_FORMS` - minus the super-admins and global
+  administrators (`formManagerRecipients`, `stale-open-forms.ts`, the set the question put to a form
+  left open uses).
+- **What**: ONE bell row of type `form_cash_pending` per form, actor `system` / `Canari`, the form's
+  title as text, `meta.toldAt` the claim it belongs to ("des réponses en espèces attendent votre
+  validation sur ..."). No number: one written in the row would be frozen while the queue moves (review
+  of #4346). A tap opens the form's responses. **No push**: the bell's unread count is
+  the badge. Push category `null`, bell gate below.
+- **At most once per Paris day, from durable state**: `forms."cashPendingToldAt"` (migration 191). The
+  existing daily sweep at 09:30 Paris (`PaymentQueueNoticeScheduler`, `payment-queue-notice.scheduler.ts`)
+  reads the forms due (`CASH_PENDING_DUE_SQL`, `cash-pending-notice.ts`: not deleted, its association
+  not archived, cash waiting, and either never told, or told on an EARLIER Paris day AND an answer waits
+  that was not waiting then - the claim records the waiting set in `forms."cashPendingToldIds"`; an
+  answer's `updatedAt` is NOT used, since the member's cash reminder and its release move it),
+  then claims each with a conditional `UPDATE ... RETURNING` (`FOR UPDATE SKIP LOCKED`) in the same
+  transaction as its rows: two sweeps at once tell it once, a failed write rolls the claim back. A try
+  and a transaction per form, and a try per queue: a cash queue that cannot be read costs the
+  delegation backfill nothing, and the reverse. A queue nothing arrived in is not announced every
+  morning.
+- **It leaves when the queue does**: the bell gate (`BELL_ROW_GATE.form_cash_pending`,
+  `bell-row-gates.ts`) draws a row only while the form is not deleted nor its association archived,
+  still has cash waiting, the row
+  is the LATEST written (`cashPendingToldAt = meta.toldAt`), and the reader still manages the form.
+- **Floor** `1.8.5` (`PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION`).
+- **Tests**: `payment-queue-notices.integration.spec.ts` on PostgreSQL (the recipients and the count, once
+  a day and only when an answer arrived - not when one was merely written again -, one row drawn at a
+  time, two concurrent sweeps, cleared when the queue empties, a deleted form and an archived
+  association ignored, one queue's failed read leaving the other); `NotificationRow.svelte.test.ts`,
+  `notificationTarget.test.ts` (the responses link).
+
 ### The native payer's return: read on resume, and an https return on Android (2026-11-13)
 
 **What broke (owner, production, Android store app 1.6.10).** "Payer" opened Lydia's payer page in the phone's DEFAULT BROWSER (`navigateExternal`, the opener plugin); the owner paid THERE, and the browser never brought him back to Canari. He switched back by hand to a form page exactly as he had left it: nothing said the payment was in progress or done. The payment was recorded by the confirm callback 43 s later - only the payer's view was wrong.
@@ -3239,6 +3385,7 @@ A row that `markPaid` settles `paid_over_capacity` owes a refund nobody was told
 
 - **At most once, from the row.** `fulfilPayment` runs on every settle AND every replay; for a `paid_over_capacity` row it claims `organiserNotifiedAt` (migration 102, schema only) through the same `claimFulfilment` / `releaseFulfilment` pair as the two flags of 084 - a conditional `UPDATE ... WHERE "organiserNotifiedAt" IS NULL` exactly one caller wins - then writes the notice, and RELEASES the flag if writing it threw, so the next replay of the same payment retries it. A replayed callback, the payer's return racing the callback, or two settles at once write it once. No clock anywhere. The money path itself is unchanged: the status decision and the two older effects are as they were, the alert is a third effect after them.
 - **P3, residual and accepted: a released flag is retried ONLY when the SAME payment confirmation is replayed.** Nothing sweeps `paid_over_capacity` rows with a NULL `organiserNotifiedAt`, so when the write fails and no replay of that confirmation ever comes, the alert is lost and the one trace is the ERROR line `alertOrganisersOnce` writes ("not written - released for the next replay"). The WARN of `markPaid` and the pill on the responses are still there.
+- **Who can refund is told to refund it (owner, 2026-12-01, "Les deux, texte adapté", [decisions](../../decisions/owner-decisions-of-2026-12-01.md)).** The members of the association whose Business TOOK the payment (the answer's `lydiaVendorToken` against `HELD_BUSINESSES_SQL`, so a delegate's payment names the receiver) whose own rights carry BOTH `MANAGE_PAYOUT_ACCOUNT` and `MANAGE_PRODUCTS` (`REFUNDER_FLAGS`, `refundersOfBusiness`) get `form_paid_over_capacity_refund` ("remboursez ce paiement"), `postId` = the taker, `meta {formId, submissionId, delegated}` (`delegated` = the taker is the receiver of the form's association's delegation), one row per person and payment; a tap opens the taker's purchases, or its delegation section for a delegate's payment ([the gap there](../../backlog.d/the-receiver-cannot-refund-a-delegates-payment-from-the-screen.md)). The row leaves once the answer is no longer `paid_over_capacity` or the taker no longer holds the Business (the bell gate). Same push key as the managers', opening the notifications list. The managers below keep their notice, reworded "un remboursement est dû, voyez avec la trésorerie", written to EVERY manager with `meta.submissionId`; **a person in both sets sees the refund notice only** on a `1.8.5` build (`withoutSupersededManagerRows`, `frontend/src/lib/notifications/supersededRows.ts`), the managers' row on an older one, and is pushed once. Both sets are written in ONE transaction, so a throw leaves neither and the claim is released. A Business no association holds, or a taker with nobody holding both rights, is said at WARN and the managers are still told. Floor `1.8.5` for the refund type.
 - **Who: the owner, plus the association's members whose OWN rights carry `MANAGE_FORMS`** (`AssociationsService.listFlagHolders`). **Decided by the user (2026-10-22, #2228): the BDE super-admins are NOT included, and neither is a global administrator as such** - minimisation: a notification must lead to a page its recipient can open, and the tap opens `/forms`, which lists the reader's own forms and those of associations where they hold `MANAGE_FORMS` themselves (`FormsService.list`). If a BDE supervision is wanted later, it is a separate summary, not this notice. Not the payer.
 - **What: the form's title, nothing else** - no payer, no amount (a lock screen is read by whoever holds the phone). One bell row per recipient, type `form_paid_over_capacity`, `postId` = the form, actor `system` / `Canari`; one push per recipient, `contentKey` `form_paid_over_capacity` with the title as its only argument, filed under the EXISTING `forms` category (`push-category.ts`: a new category id is a switch older clients cannot draw), no icon. `FormOrganiserAlertService` (`apps/social-service/src/forms/organiser-alert.service.ts`) owns the who and the what; the claim is `FormsService.alertOrganisersOnce`.
 - **Where a tap lands: that form's responses.** They are an accordion on `/forms`, not a page, so the server writes the explicit deep link `fr.emse.canari://form-responses/<formId>` (`FORM_RESPONSES_TARGET` in `push-target.ts`, checked BEFORE the plain `form/<id>` that opens the page answering the form), `appRouteForDeepLink` and `notificationHref` both answer `/forms?responses=<formId>` (`frontend/src/lib/forms/responsesLink.ts`), and the list opens that accordion once it has loaded and scrolls to it. A form the list does not hold is said by `Log.i('forms.responsesLink', ...)` (so it reaches the in-app log a device reading sees) and nothing opens.
@@ -4052,7 +4199,7 @@ Tests: `form-results.spec.ts` (every family's shape, the floor's boundary at 4 a
 
 ## The order bar rests on the bottom of the screen (2026-11-07)
 
-Measured on dev 1.6.6-alpha.4: the grid's order bar (`ProductGridOrderBar`) floated at 65-80 % of the height with the next card visible under it. Cause: `position: sticky; bottom: 0` stops at the scroll container's PADDING edge, and `.page-scroll-wrap` reserved `--bottom-nav-reserve` (4rem + safe area) on every page, including `/f/:id` which renders no bottom navigation. `pageScrollPaddingClass` (`$lib/components/layout/pageScrollPadding.ts`) now applies the reserve only where `routes/+layout.svelte` mounts the app chrome (`!isLoginPage`). The guest wrapper clears the home indicator with `max(0.75rem, var(--safe-area-inset-bottom))`. Inside the app the member page's bar rests on the reserve's edge, and since 2026-11-07 that edge IS the navigation's top (owner: "la coller a la navigation"): the reserve had stayed 4rem after #648 cut the bar to 3rem, so it was 1rem of nothing; both now read `--bottom-nav-height` (`app.css`), the reserve adding the bar's 1px border and the safe area. Pinned by `pageScrollPadding.test.ts` and the wrapper test in `f/[id]/page.productGrid.svelte.test.ts`.
+Measured on dev 1.6.6-alpha.4: the grid's order bar (`ProductGridOrderBar`) floated at 65-80 % of the height with the next card visible under it. Cause: `position: sticky; bottom: 0` stops at the scroll container's PADDING edge, and `.page-scroll-wrap` reserved `--bottom-nav-reserve` (4rem + safe area) on every page, including `/f/:id` which renders no bottom navigation. `pageScrollPaddingClass` (`$lib/components/layout/pageScrollPadding.ts`) now applies the reserve only where `routes/+layout.svelte` mounts the app chrome (`!isLoginPage`). The guest wrapper clears the home indicator with `max(0.75rem, var(--safe-area-inset-bottom))`. **A bar that must stay on the tab bar while the page scrolls is `sticky bottom-0`, NOT `bottom-(--bottom-nav-reserve)`** (measured in the shell at 390 x 844, 2026-11-28: the wrapper's padding edge is already the tab bar's top, so a reserve offset counts the bar twice; `fixed` is not an option, the wrapper's `will-change: transform` is its containing block). Add `-mb-(--page-column-top)` to rest on the bar at the END of the page too. Inside the app the member page's bar rests on the reserve's edge, and since 2026-11-07 that edge IS the navigation's top (owner: "la coller a la navigation"): the reserve had stayed 4rem after #648 cut the bar to 3rem, so it was 1rem of nothing; both now read `--bottom-nav-height` (`app.css`), the reserve adding the bar's 1px border and the safe area. Pinned by `pageScrollPadding.test.ts` and the wrapper test in `f/[id]/page.productGrid.svelte.test.ts`.
 
 ## The question put to a form left open (owner, 2026-11-21, migration 180)
 
@@ -4094,6 +4241,13 @@ the claim (`STALE_OPEN_CLAIM_SQL`: ONE due form `FOR UPDATE SKIP LOCKED`, stampe
 that writes its bell rows, so two replicas or a re-run cannot ask a form twice and a process dying mid-way
 loses no question) and the read both the card and the bell row's gate
 use (`staleOpenAskedSql`, so they clear together).
+
+**Neither stamp is part of a draft's fingerprint** (migration 185, 2026-11-25). `FORM_FINGERPRINT_SQL`
+excludes both: the job and "Garder ouvert" write them, never an edit, and while they were hashed a stamp
+landing under an open edit draft made it read "the form changed since" (409 `FORM_CHANGED_SINCE_REVISION`)
+with no content changed. The migration is data only: a draft whose base is the OLD-rule fingerprint, with
+each stamp either as it is or as NULL (the four combinations), takes the new one; a draft whose content
+really moved stays reported. `form-draft-revision.integration.spec.ts` proves both.
 
 - **Asked once.** A form with `staleAskedAt` set is never asked again by the passing of time.
 - **"Keep open" silences it until a new answer arrives** (decided: "for good" would silence a form that
@@ -4148,3 +4302,154 @@ case, the release on a failed notice, "keep open" and the card's read; runs in C
 integration file), the bell gate in `bell-target-rows.integration.spec.ts`, `forms.service.close.spec.ts`
 (the two routes), `closingSuggestion.test.ts`, `FormSaveBar.svelte.test.ts` and `page.draft.svelte.test.ts`
 (the offer, once, either answer), `FormStaleOpenCard.svelte.test.ts`, `FormsManagerList.svelte.test.ts`.
+
+## A capped form may hold a seat for 10 minutes behind "Reserver ma place" (owner, 2026-11-17, migration 186)
+
+A seat of a capped form is counted at submit, under the form's lock, so a person filling a long form could
+lose the last seat to a faster submitter. A signed-in person may now ASK for the seat first.
+
+**The mechanism.** `form_seat_holds` (migration 186): one row per account and form (`formId`, `userId`,
+`heldAt`), schema only. Charter principle 1 (your messages are yours) and the anonymity promise decide its
+shape: a hold is an INTENTION of one signed-in person, so it exists on a named form only (an anonymous form
+refuses it `SEAT_HOLD_NOT_AVAILABLE`, as does an uncapped one), and a guest of a public form submits as before.
+
+- **Counted, not swept.** `countSeatsTaken` (`seat-hold.ts`) = the rows `seatHoldingWhere` names + the live holds
+  (`heldAt` younger than `SEAT_HOLD_SECONDS`, 10 minutes) of everybody but the caller. It is the ONE count the
+  capacity checks of a submit, a resume, a switch to cash, a hold and a promotion read, so a hold that expires
+  frees its seat with no sweep. A person's hold never counts against themselves; the page's `formFull` and the
+  public count read it the same way (`countActiveSubmissions`), and a waiting list never makes the form full to
+  a person holding a live hold (`isFormFull`): the seat they see free IS their hold, which every promotion
+  counts as taken, so the answers behind them wait for another one. A late payment (`markPaid`) does NOT count holds:
+  a hold is an intention, the money is already received.
+- **One per person and form, a second press is the same hold.** `POST forms/:id/seat-hold` answers
+  `{ secondsLeft }` from the database clock and keeps the clock of a live hold (an upsert whose conflict
+  branch restarts only a lapsed one). `DELETE forms/:id/seat-hold` gives it back (idempotent).
+- **Under the form lock, after the waiting list.** The hold takes the seat lock, lets the first in line take every
+  free place (`promoteFromWaitlist`, as a submit does), refuses `FORM_FULL` when none is left, and refuses a
+  person who already answers a one-answer form (`ALREADY_ANSWERED`).
+- **The submit spends it**: in the transaction that stores the answer, after the capacity check, the caller's
+  hold row is deleted (a refusal rolls the delete back). A lapsed hold whose seat was taken meanwhile finds the
+  form full, like anyone.
+- **The sweep only tidies and promotes.** `expireLapsedSeatHolds` (5-minute tick of `forms-reminder.scheduler.ts`,
+  its own `try`) deletes the dead rows one form at a time under the seat lock and promotes the waiting list into
+  the places they freed in the same transaction (`hold-expiry`; a release by the person is `hold-release`).
+  It is not load-bearing for capacity.
+- **The page** (`seatHold.ts`, `routes/forms/[id]/+page.svelte`): "Réserver ma place" is offered to a signed-in
+  person on an open capped named form with a seat free (`seatHoldOffered`; the server re-checks each rule), then a
+  countdown card with "Libérer ma place", then the expired state ("la place a peut-être été prise", "Réserver à
+  nouveau"). The countdown runs on `performance.now()` from the seconds the server answered, never from a wall
+  clock. `check` carries `seatHold: { secondsLeft } | null`.
+- **Erasure**: `form_seat_holds.userId` is deleted with the account (`account-erasure.ts`).
+
+**Tests.** `seat-hold.integration.spec.ts` (PostgreSQL; CI's `test-social-integration`): migration 186 twice and
+the cascade, a second press, the holder against everybody else, the submit spending it, expiry with no sweep and
+the sweep, a lapsed hold restarting, the release, two presses for the last seat, the sweep promoting the first in
+line, the refusals, the erasure statement; the mocked service specs answer the hold count 0; `seatHold.test.ts`
+for the offer rule and the countdown. The reading on a phone is a backlog entry.
+
+## "Tester l'envoi" in the preview (owner, 2026-11-17; built 2026-11-26)
+
+**Why.** An organiser who wanted to try a form moved its opening to "now", and everyone who had pressed
+the bell was told it was open ([engagement](../../engagement.md), L30). The preview shut the send button, so
+the only way to try the send was to open the form. Charter: principle 1 (the bell is the reader's, a
+test must never ring it) and principle 3 (no notification for the organiser's convenience).
+
+**What it is.** In a PREVIEW (`isPreview`: a draft, or the unpublished revision of a published form) a
+secondary "Tester l'envoi" button sits beside the shut send button. It runs the send's own client-side refusals, each ONE
+implementation in `routes/forms/[id]/+page.svelte`: `refusedWhileUploading` (a file still travelling) and
+`answerHoldsNothingBack` (required questions, the order across the grids, an anonymous form's declared fields).
+It does NOT judge what the preview cannot mean (the opening window, the sign-in) nor what only the server knows.
+It then says, in the sticky bar,
+"Test reussi ... Rien n'a ete enregistre ... personne n'a ete prevenu", with the total the answer would be
+charged. The report disappears the moment the answer changes (it is keyed on the answer as the send
+would carry it). The form is NOT opened and nothing is sent: `submitForm` is never called.
+
+**Decision (reversible, lead): no marker row, no migration.** The entry proposed a `submissions` column
+marking a TEST row, which every reader of the table (seats, exports, the list, the organiser alerts, the
+payment callbacks, the refund sweep, the reconciliation) would have to skip: one missed reader counts a
+test as a real answer. And the preview of a DRAFT or of unpublished edits would need the server to judge
+the REVISION, which the submit path reads from the published row only. The same observable promise - no
+seat, no export, no alert, no notification, nobody told - is kept by sending nothing at all, so no
+reader can miss it. What it does not test: the rules only the server knows (capacity, audience, a closed
+combination) and a sandbox payment. If the owner later wants a sandbox payment tried from the preview, the
+marker design above is still the way, and its audit must enumerate every reader of `submissions` first.
+
+**Tests.** `routes/forms/[id]/page.preview.svelte.test.ts` (offered in a preview only; a complete answer
+passes and sends nothing; a required question left empty is refused as the send refuses it).
+The reading on a phone is a backlog entry.
+
+## Duplicating a form (G-DUP, owner, 2026-11-30)
+
+**Why.** Every yearly event rebuilt last year's form by hand, prices and grid included
+([audit](../../forms-capability-audit-2026-11-06.md), G-DUP). Charter: principle 7 (simplicity: one
+action, no rebuilding) and principle 2 (nothing of the original is touched).
+
+**What it is.** "Dupliquer" in the "..." menu of a row of the management list (`FormRowMenu`, so `/forms` and an
+association's "Formulaires" tab alike) calls `POST /api/forms/:id/duplicate` and opens the copy's editor. The
+copy is a DRAFT: nobody can answer it before its manager publishes it. The editor itself has no duplicate
+action (a decision of the lead, reversible: the list is where a manager looks for what to do with a form).
+
+**Who.** Exactly whoever may edit the original: `assertFormManager` (a global admin; MANAGE_FORMS on the
+association; the owner of a personal form), else 403. The copy belongs to the CALLER, in the original's
+association (`createNew` then asks MANAGE_FORMS on it as for any create). An archived original is 404.
+
+**What is copied (decision of the lead, reversible).** Every question and block with NEW ids (questions and
+options; a matrix's rows are labels), and the references that point at them follow: `dependsOn` / `dependsValue`, `showIf`,
+`submitCondition` and a pricing dimension naming a question or its options. The prices (`basePrice`, the
+price matrix), the priced grids (a grid's own row and column ids are scoped to it and kept, a price key is
+built from them), the audience, anonymity, the open-by-URL switch (`isPublic`), payment configuration and methods, cotisation grant,
+quota and waiting-list switch, "answer several times", "edit an answer", the guest and respondent fields,
+the cash expiry and the file retention.
+
+**What is never copied.** Answers, payments, seat holds, waiting-list rows, results, bell subscribers and every
+per-answer state: the copy reads no `submissions` row at all (`forms.service.duplicate.spec.ts` asserts it).
+The dates (`opensAt`, `closedAt`) are cleared, last year's dates being the wrong ones by construction. The
+banner (its own route, its own media id, cleared on its own) is not copied; the manager sets one on the copy.
+
+**The source is what the manager sees.** When the editor holds an unpublished revision (a draft's work
+lives there), that revision is copied, validated as its publication would; otherwise the form as stored.
+
+**The title** is written by the CLIENT (`duplicateTitle`: "{title} (copie)" / "{title} (copy)"), because
+only it knows the reader's language; the original is shortened, never the mark, past 255 characters. The body
+also carries a `clientCreateId` minted per click, so a duplicate whose answer was lost, sent again, answers the
+copy it made (the create's own idempotence, `formCreatedWith`); a duplicate of an unchanged source is otherwise a new copy.
+
+**Validation.** The copy is built as the CREATE a manager would have sent and goes through `create`, hence
+the same rules as any save (shape, options, public and cotisation configuration, grids): a form that is no
+longer valid is refused with the save's own coded error, never cloned silently. The payment readiness
+(Lydia) is judged at publication, as for any draft.
+
+**Images: each question image is COPIED, not shared (decision of the lead, reversible).** An image is a public
+media asset cited from `items[].imageUrl`, and `form_item_images` is the allowlist of what a form may cite:
+a save may cite only an image bound to ITS form. Its release is counted by citations, so sharing the blob
+would not have tied the two lifetimes together (it is deleted only once no form cites it) - but the copy's
+FIRST later edit would be refused (`QUESTION_IMAGE_NOT_YOURS`: the row is bound to the original), which is
+a defect, and loosening the allowlist is a worse trade than a copy. So `duplicate` reads each distinct image
+from the media service (`FormItemImagesService.fetchPublic`), uploads it again as an asset of its own, records
+it unbound for the caller (the create binds it), and cites the copy. A failure on any image deletes the copies
+already made and refuses the whole duplicate with 503 `FORM_DUPLICATE_IMAGE_COPY_FAILED` (the page says
+nothing was created): a copy that silently lost a picture is found a day late. A refused create releases the
+copies the same way, and so does a create that answered ANOTHER form (two requests sharing a
+`clientCreateId`: the loser's create returns the winner's form, whose copies are the winner's, so the loser's are
+released - `releaseUncited` re-reads the citations under the lock and never takes one a form cites).
+
+**An image that cannot be copied is a REFUSAL naming its question, not a skipped image (decision of the lead,
+reversible).** An image the media service no longer holds (404, 410), that is not an image, or is above
+`QUESTION_IMAGE_COPY_MAX_BYTES` (the re-upload's own cap: 2 MiB plus the envelope; `fetchPublic` reads under
+that `maxContentLength`) is a fact about THAT image, so retrying never helps: the duplicate answers 422
+`FORM_DUPLICATE_IMAGE_UNAVAILABLE` with the question's id in the ORIGINAL (`itemId`), the page names the
+question and says to remove the image from the original and duplicate again. Skipping it would hand the manager a
+copy that silently lost a picture; the 503 `FORM_DUPLICATE_IMAGE_COPY_FAILED` ("try again") is kept for the
+failures that are worth a retry (the media service down, the upload refused).
+
+**Ids are rewritten by field, not by value.** `remapIds` rewrites a string only in a field that carries an id of
+a question or option (`id`, `dependsOn`, `dependsValue`, `questionId`, `optionIds`, a bucket's `values`), and
+only when it is in the map; ids are whatever the client minted (a UUID today, a short token in an older
+form), so a label or a description that happens to equal one is never touched. The title sent is trimmed, and
+cut by whole characters.
+
+**Tests.** `forms.service.duplicate.spec.ts` (new ids and same questions and prices; a draft with no date; a
+non-editor and a global admin; the unpublished revision as source; no submission touched; image copied and cited; an image failure
+creates nothing, a gone image names its question; the copies released when the create is refused or lost a race to its key; a repeated key answers the copy), `form-duplicate.spec.ts` (id remapping at depth, a grid
+left alone, a label never rewritten, no old id left in a rich fixture, the exact columns read, the create's input), `form-item-images.fetch.spec.ts` (the bound, the typed unavailable image), `forms/duplicate.test.ts` and the "duplicate" block of
+`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)).

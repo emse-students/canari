@@ -14,6 +14,7 @@
 /* A mention token in a decrypted body: the one user the extension can name, and everybody else. */
 "notif.mention.you" = "vous";
 "notif.mention.someone" = "quelqu'un";
+"notif.mention.everyone" = "tous";
 
 /* Server-composed pushes, moved here 2026-08-19: social-service sends a `contentKey` and at most a
    name and one fragment, and this process writes the sentence in the language chosen in the app. */
@@ -83,6 +84,10 @@
 "notif.social.admin_profile_correction.body" = "Une personne demande une correction de son profil.";
 "notif.social.admin_report.title" = "Nouveau signalement";
 "notif.social.admin_report.body" = "Un contenu ou une personne a été signalé.";
+"notif.social.admin_alumni_duplicate.title" = "Doublon Alumni à rattacher";
+"notif.social.admin_alumni_duplicate.body" = "Un compte créé par Alumni ressemble à un compte existant.";
+"notif.social.community_nickname_report.title" = "Pseudo signalé";
+"notif.social.community_nickname_report.body" = "Un pseudo a été signalé dans une de vos communautés.";
 "notif.social.booking_cancelled.title" = "%@ a annulé une réservation";
 "notif.social.booking_cancelled.body" = "Elle n'aura pas lieu";
 "notif.social.booking_withdrawn.title" = "%@ a quitté votre réservation";
@@ -147,6 +152,8 @@
 "notif.event.pending.body" = "« %1$@ » doit être revalidé : ses dates ont changé";
 "notif.event.pending_coorganiser.title" = "Événement à revalider";
 "notif.event.pending_coorganiser.body" = "« %1$@ » doit être revalidé : une association a accepté de co-organiser";
+"notif.event.coorganiser_accepted.title" = "Co-organisation acceptée";
+"notif.event.coorganiser_accepted.body" = "Une association a accepté de co-organiser « %1$@ »";
 
 /* A device was added to the user's own account, read from a signed MLS commit the extension
    merged in memory (2026-10-22). */

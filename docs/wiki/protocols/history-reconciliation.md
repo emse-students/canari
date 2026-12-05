@@ -920,6 +920,85 @@ itself and asks only about a new person):
 | Pins and read marks (the bundle's `state`) | METADATA only, accepted: the pin register (ids, pinned or not, a date) and the read watermarks travel even when every message is withheld; no content, and a pin naming a message the newcomer never received points at nothing |
 | A reply, a reaction or an edit sent AFTER the arrival about an earlier message | a reply carries its quoted `preview`, ACCEPTED as on WhatsApp (review of #2800, 2026-10-31); a reaction carries an id only; an edit of a message the receiver does not hold is refused (`mutationIsAuthorised`, no owner) |
 | Media by id | the blob is ciphertext; its key (CEK) travels only inside the message that carries it |
+| A member's history grant (owner, 2026-11-25) | the ONE exception, never silent: a member's press, a notice every member reads, the granter's own messages from a date it chose, sealed to the newcomer's ask; gaps still withheld ([below](#a-member-may-send-their-history-to-a-newcomer-owner-2026-11-25)) |
+
+### A member may send their history to a newcomer (owner, 2026-11-25)
+
+**The decision** ([owner, 2026-11-25, item 5](../decisions/owner-decisions-of-2026-11-25.md)): under
+the notice that added someone to a private group, any member may press "Envoyer l'historique des
+messages" and send the newcomer what THEIR device holds, from a date they choose (24 h, 7 days, 30
+days, everything, or a calendar date). Every member sees "A a envoyé à X l'historique des messages
+échangés depuis : <date>" with an "En savoir plus". It is an explicit exception to the section
+above, whose default stands: nothing is sent unless a member presses. **Charter principle 1, *your
+messages are yours*** ([principes](../../principes.md)): the press hands over the OTHER members'
+messages too, so it is never silent - the grant IS the notice every member reads - and the server
+still sees ciphertext only. Private groups only: communities keep `shared`/`joined`, a 1:1 has no
+add path, "Mes notes" has nobody to add.
+
+**Built 2026-11-26 on the existing exchange, not beside it** (`historyGrant.ts`). The join push
+cannot carry it (it answers no ask, so it is not sealed and carries no message since 2026-11-17),
+and three layers drop a newcomer's past on purpose - the answerer's filter on the reader's
+`withheld` windows, the receiver's own drop, the server's stream. So:
+
+1. **The grant** - a VISIBLE system frame `historyGranted` (`sendVisibleNotice`: the acting device
+   writes its own row under the same id), naming the newcomer, the granting DEVICE (`user:device`)
+   and `since` (server-clock ms, `0` = everything). Every member draws it (`noticeText`, Paraglide
+   `chat_system_history_granted[_all]`), live and from the archive. Refused - no notice - when the
+   granter's user is not the MLS-verified sender or, the delivery naming the sending device, not
+   that device; a grant to oneself, a malformed one and one outside a private group are refused too.
+   The granter records the grant durably BEFORE it leaves (`ACCOUNT_KEY.historyGrantsIssued`, a
+   64-entry FIFO), so a reload between the press and the ask still answers it.
+2. **The newcomer's sealed ask** - each device of the newcomer that reads, LIVE, a grant naming its
+   user sends `history_grant_ask` once its mailbox drained: its digest, a fresh `requestId` and
+   `answerKey` (rule 1 of the seal), `to` = the granting device, the `grantId`, and `since` = the
+   later of the grant's date and its own history window. The ask is kept WITH the grant
+   (`HistoryAsk.grant`). A replayed grant asks nothing: it was live once.
+3. **The granter's answer** - only the device the ask names answers, and only against a grant IT
+   recorded, in that conversation, to the asker's user (`issuedGrantFor`; anything else is refused
+   at error). The answer is the ordinary diff (`answerHistoryDigest`), sealed and addressed, filtered
+   on the newcomer's OWN `withheld` windows with the span before their first arrival cut to start at
+   the grant's date (`liftArrivalSpan`). **Every gap stays withheld** - a Remove holds against a
+   re-add exactly as before - and the lift applies only to a reader the server names (`?for=`); a
+   reader older than us keeps the unlifted superset.
+4. **The receiver's lift** - `takeAddressedAsk` takes an answer to a grant ask from the granting
+   device ALONE (`not-the-granter` otherwise), and only then does the bundle handler pass the grant's
+   date to `dropOwnExcludedMessages`. Every other answer - the elected responder's, a scrollback
+   page, the join push - keeps the full pre-arrival drop. The merge dedupes by id and places by the
+   server time, as for any bundle.
+
+**The open design points, settled with the reversible option (lead, 2026-11-26):**
+
+- **Two members both send:** each press is its own grant and its own notice; the newcomer asks each
+  granter, and the second answer adds only what the first did not (the diff runs against the store
+  the first one filled). Nothing coordinates them.
+- **A size bound for "everything":** none beyond what every answer has - the asker's history window
+  (`historyRangeStartFor`) and the chunking of `sendBundleChunks` (200 messages a frame, the windows
+  read again per chunk). "Everything" is everything the granter holds within the newcomer's window.
+- **What the newcomer sees while it arrives:** the notice, then the messages landing in place as each
+  chunk is merged - no separate progress state.
+- **"En savoir plus"** is a disclosure under the notice (`chat_history_grant_explainer`), not a link
+  to a page: it says what was sent, by whom, and that the server saw nothing.
+- **The button** is drawn under a `memberAdded` notice only, for an added user who is still on the
+  roster and is not the viewer, in a ready private group, and only while the served client floor
+  draws the notice (`canOfferHistoryTo`; "Mixed versions" below). A member's further
+  device is added by itself and draws no `memberAdded`, so a new device of an existing member is
+  never offered it - it restores its own history.
+
+**Mixed versions - the grant waits for a floor (lead, 2026-11-27, reversible).** An older client
+ignores both frames (an unknown system event is acked silently): an older newcomer receives nothing,
+which is the decided default. But an older MEMBER draws no notice either, and the notice every member
+reads is the very condition the exception rests on - **charter principle 1, *your messages are
+yours*** ([principes](../../principes.md)): a hand-over of the other members' messages that some of
+them cannot see is a silent one. So the button is offered only while the server's `minClientVersion`
+(the `/api/version` answer the client already reads, `getAppVersionCheck`) is at or above
+`HISTORY_GRANT_NOTICE_FIRST_VERSION` (`1.8.3-alpha.1`, the first build that draws `historyGranted`):
+`floorDrawsGrantNotice`, inside `canOfferHistoryTo`, so the press path is gated by the same predicate;
+an unknown floor offers nothing, and the decision is logged at debug once per value. The receiving
+and answering paths are not gated - a grant can only exist once the floor allows it. Until the floor
+is raised the button does not show: production to `1.8.3`, dev to `1.8.3-alpha.1`. A pre-release orders below its stable, so dev's floor names the alpha. The admin floor accepts `x.y.z-alpha.N` for that reason. **What a grant ask does
+not survive:** a reload of the
+newcomer's page between its ask and the answer (the ask and its secret live in memory; the answer
+is then refused `no-open-ask`) - the member presses again.
 
 ### A Remove holds against a later re-add - the answering peer withholds the window (decided by the user, 2026-10-14)
 
@@ -1538,7 +1617,8 @@ Converges without tombstones, and stays bounded - a place/remove cycle does not 
 **Shipped.** `messageReactions.ts` holds the whole rule: `applyReaction` for one frame,
 `mergeReactions` for a peer's set, both last-write-wins on `at`, and `activeReactions` for what the
 UI renders. Equal timestamps keep what is already held, so replaying a frame onto its own result is
-a no-op rather than a flip. The rule it replaces adopted a bundle's reactions **only when the
+a no-op rather than a flip - except that a removal beats a placement of the same instant
+(`supersedes`, 2026-12-03), so two devices meeting both in opposite orders hold the same one. The rule it replaces adopted a bundle's reactions **only when the
 receiver had none**, so a removal never reached anyone holding a stale placement.
 
 Three consequences worth stating, because each one was a bug in the old shape:
@@ -1555,6 +1635,41 @@ Three consequences worth stating, because each one was a bug in the old shape:
   too, so a device at the cap silently refused a frame another device accepted - a permanent
   divergence produced by the very mechanism meant to prevent one. A frame that reached the group is
   a fact; the cap now limits only what the user may place.
+
+#### A copy of the reactions is joined, never assigned (2026-12-03)
+
+**The report** (production, 1.8.5): in a group, several members saw a thumbs-up vanish that nobody
+took back. The owner's hypothesis was a new device whose sync overwrote other state; the wire state
+does not support it - a peer's copy, however stale, merges by `mergeReactions` and an ABSENT pair
+removes nothing anywhere. What did lose reactions was local, on the device that showed the loss:
+
+- the screen draws a message's reactions from `messageReactions` (`ReactionsByConversation`) alone,
+  and about twenty writers set that slot. Several set it from a copy read off the STORE - the boot
+  restore's first page and its reload after the archive replay (`conversations.ts`), a settled row
+  (`showSettled`), an upgraded preview. Since 1.8.4 (#4215) a catch-up applies a reaction to memory
+  at once and HOLDS its stored write until the window closes (`catchupWrites.ts`), so a reload read in
+  that window is older than memory, and assigning it erased the reaction that had just arrived. #4215
+  fixed one reader (`loadMessagesPage` in `useConversations`, `openMidDrain` test) and not the others;
+- `writeLocalMutation` (a reaction, an edit or a deletion by this user) wrote memory's list OVER the
+  stored row's, so once memory had lost a pair the next act on that message erased it at rest too -
+  no reload brought it back, and this device's history answers no longer carried it.
+
+**The rule now:** a reaction list is a last-write-wins set per pair and a removal is an entry of its
+own, so no correct copy ever needs to DROP a pair. `ReactionsByConversation.set` therefore JOINS
+(`mergeReactions`, the read untracked) instead of assigning; `writeLocalMutation` joins onto the row it
+folds and hands what the row then holds back to the screen; and the outbox's whole-row write after a
+send that found no row (`persistSent`) is an INSERT (`saveMessagesIfAbsent`), folding onto a row
+stored in its window instead of replacing it. The order the writers run in no longer matters, and no
+writer can be the one that forgot. Only `delete` (the message gone) and `clear` (the session) remove.
+Pinned by `heldReactionRaces.test.ts` (the real ledger racing the real boot restore and the real
+settlement - both fail on the assigning `set`), `reactionsByConversation.test.ts`,
+`useMessaging.mutationsReachTargets.svelte.test.ts` and `outbox.test.ts`.
+
+**Not measurable server-side:** a reaction frame is MLS ciphertext with no type the server keeps, so
+the affected population is "every device that booted into a catch-up carrying reactions on 1.8.4 or
+later". A pair lost on screen only came back at the next open of the conversation; one burned in by a
+later act of the same device stays lost on that device: reconciliation does not repair a reaction,
+the digest names ids only (see "What is still open" below).
 
 ### Deletion purges
 
@@ -2381,6 +2496,74 @@ carries a `[HISTORY]` warning naming what was lost, since 2026-08-16:
 | Store unreadable before the batch write | An `isDeleted` / `isEdited` flag set by an already-seen event is overwritten with the original body |
 | The post-save mutation pass | Replayed reactions, deletes and edits are not stored, and it says how many of each |
 
+### A group this device does not hold is not walked (2026-12-05)
+
+**The defect** (principle 2, the essential is never lost). `replayConversationHistory` read
+`holdsGroupState` at entry only for the stale-gap check, and walked an unheld group anyway: it opened
+a decrypt session (on the web the global MLS mutex and a whole-client snapshot shipped to a worker),
+offered every frame to mls-core, which refused each with `Group not found`, and the refusal reached
+the catch-all, whose `finally` marked the row seen and moved the stream cursor past it. For a device
+ADMITTED whose Welcome had not landed yet, that consumed rows that were about to become readable:
+
+1. the device is admitted at epoch N; a peer sends M1 at N;
+2. the device's replay runs before its Welcome lands: M1's row is marked seen, the cursor passes it;
+3. the Welcome lands, and the replay it fires starts after M1.
+
+M1 then existed here only through the mailbox or a peer re-sending it. The live path answered the
+same fact the other way round: `dispositionOfUnreadableFrame` refuses the ACK of a frame that "may
+still become readable - the join has not landed". Seen on the 2026-12-04 web readings as ~500
+`History msg error: Error: Group not found` lines per fresh device
+([entry](../backlog.d/p3-noise-met-during-the-2026-12-04-web-readings.md)).
+
+**The fix.** A replay of an unheld group returns at entry: no page fetched (the head pin
+included), no mailbox barrier, no session, no row consumed, no cursor moved, one line -
+`[HISTORY] <group>... archive replay not run (held: false)`. The line states the fact and not a cause:
+a join in flight, a state dropped on a removal and a group never joined look the same from here. The
+cold-start batch (`loadExistingConversations`) primes only the groups this pass walks, since a page
+primed for another would be fetched to be dropped; its `[CATCHUP] batch history` line counts the ones
+not asked. A row at `lifecycle: 'removed'` is not replayed by that pass at all - what is on disk is all
+there will ever be, the predicate `loadDiscussionHistory` already applies on an open.
+
+**An UNKNOWN held set is not "not held".** `IMlsService.heldGroupsKnown()` is false while the listing
+that fills `getLocalGroups` has not succeeded (the native cache after a failed start-up listing, a
+client not created yet), and nothing may be decided from a group's absence then. The replay does not
+walk - walking would refuse and consume the frames of groups the device may well hold - and says
+`held: unknown - the group listing failed` at `error`, never `held: false`; the cold-start pass says it
+ONCE for all its conversations and calls no replay. No re-listing is attempted here: the manager's
+listing is private to the native service, which re-lists on its own paths (a recovery's
+`afterStateOpened`, a failed forget), and the next replay after that reads the known set.
+
+**Every consumed row moves the cursor in the walk that consumed it.** The cursor update sat after the
+row's `try`/`finally`, and every arm that consumes a row leaves the `try` by `continue` - so a decrypted
+row moved the cursor only on the next replay, through the already-seen check, and each walk refetched
+its predecessor's page. It is now in the `finally` (`advancePast`), with the seen mark it goes with.
+
+**The replay that reads M1 runs on the landing, not on a later open.** Every processed Welcome of a
+conversation group calls `answerWelcomeProcessed` (`sessionAuth.ts`), which reconciles a fresh join
+and then asks a FORCED history load of the group - forced so a load already in flight, started against
+a state that did not hold the group, is not taken for it, and asked even when the row write or the
+reconciliation before it throws (the throw is logged). The walk starts at the untouched cursor and
+reads M1. Pinned by `history.unheldGroup.test.ts` (the first replay fetches and consumes nothing, the
+one after the landing decrypts M1, records it spent and stores its row; an unknown held set walks
+nothing), `welcomeProcessedReplay.test.ts` (the landing asks the forced load, a throw before it
+included) and `welcomeLandingReplay.wiring.test.ts` (from the registered handler through both shells'
+`options` to `replayConversationHistory`, past the probe a non-forced load stops at). An external join needs nothing more: it lands at the epoch of its own
+commit, so no archived frame of the group becomes readable at its landing that was not readable
+already.
+
+**Rows already consumed this way in the field: no repair is built, because two paths already carry
+them.** (a) The mailbox: a live frame of a group the device does not hold is kept unacknowledged
+(`handleUnknownGroup` returns `false`) and handed over once the Welcome installs, so where the queue
+still held M1 it was read live, and only its archive row was consumed - nothing is missing. (b) Where
+the queue no longer held it, the fresh join's reconciliation (`reconcileGroup`, run for every
+installed Welcome) compares the store with a member, and M1, sent after the admission, is inside the
+newcomer's membership interval ([A new member receives nothing from before their
+arrival](#a-new-member-receives-nothing-from-before-their-arrival-decided-by-the-user-2026-10-21)),
+so the member's answer carries it.
+
+**What stays open.** A group dropped DURING a walk (a removal landing mid-page) still reaches the
+catch-all; its frames are unreadable for good either way, since a re-admission lands at a later epoch.
+
 ### And on the SERVER side, a `[HISTORY]` line names who asked
 
 Every `[HISTORY]` and `[HISTORY_BATCH]` line opens with `user=<u> device=<d>` since 2026-09-16.
@@ -2494,7 +2677,7 @@ With the product owner, 2026-08-12. Each replaced an alternative rejected for th
 | Announcing a drain (2026-08-13) | **Raised from the decrypted buffer, at 5 real messages** | `pendingCount` at drain start: it counts ciphertexts, and nothing can classify a frame before decrypting it - so a reconnect carrying nine probes and no messages announced a synchronisation for four seconds |
 | Holding the socket through a short background | **Rejected** | The app would ACK over the WebSocket while backgrounded, cancelling the deferred FCM fallback, and nothing establishes the web `Notification` is delivered from a backgrounded WebView |
 | **When a connection sweeps every group (2026-08-13, REVERSES "asking on every connection")** | **Only when the server could have dropped something**: no record of an earlier connection (new or restored store), or an absence at least as long as the server's 90-day retention. Otherwise no sweep at all - `connectionSweepDecision` | Unconditional, which is what shipped: cheap in frames and still wrong. Nine groups meant nine probes and their answers on a server carrying no other traffic, and the receiving side counts frames BEFORE decrypting them, so its own housekeeping read as an arriving backlog - a banner and a locked composer for two people talking. The three gaps were re-enumerated and only one needs a peer asked: a frame that could not be applied already triggers its own group (`handleUnreadableFrame`, `sawUnreadableFrame`) and is deliberately left unacked; a frame that never arrived is still in the server's queue and is redelivered; only a frame the server no longer holds needs a sweep, and nothing local witnesses that. **This is a heal, so it runs on evidence** |
-| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). One retry pass covers both: `retryDeferredReconciliations` | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
+| **An ask that cannot be attempted (2026-08-13)** | **Deferred with its blocker, never dropped** - one map keyed by group, holding `no-peer-online` or `no-probe-sender`, discharged by whichever edge lifts it (a peer returning, or the session installing its sender). One retry pass covers both: `retryDeferredReconciliations`. **A group waiting for a peer waits on its OWN tree** (`waitForAMember`, one wait per group, armed by the session's `setPeerWaitArmer`, 2026-11-28): the users of the group's tree through `whenAnyComesOnline` (as `graine/repair.ts` parks a seed ask), and this account's other devices on it through their live frames (`noteOwnDeviceLive`), which presence cannot report. Membership is what the device holds (`getLocalGroups`); a tree read that fails leaves the group deferred. The session's presence edge used to retry every waiting group for whoever it watched: 57 edges, 114 `no member online`, no probe sent (owner web log `1.8.3`) | Dropping it with a log line, which is what shipped for `no-probe-sender`. **This is the fault that kept a production DM permanently broken** - see [A group that could not heal](#a-group-that-could-not-heal). Routing each reason to its own edge was also rejected: a group deferred under one reason and discharged only by the other's edge is exactly how this gap stayed open |
 
 ---
 
@@ -2564,6 +2747,15 @@ Two properties it is held to, both learnt above:
   fires on an interval. A group joined after the audit ran is indistinguishable from one deferred
   during it, and costs exactly one probe, once, ever - cheaper than a second durable record of when
   each group was joined.
+
+**Generation 2 (2026-11-26) is the heal for the v23 rebuild of `1.8.1`**, which lost the whole
+message table of some Tauri devices on their first open: their connection and audit records survived
+the table, so they swept nothing, audited nothing, and asked none of the peers who still hold every
+row. One probe per group, once, fleet-wide. **And the records now name the store they were written
+against** (`IStorage.messageStoreIncarnation`): a message table made anew has a new incarnation, and a
+record of another one is no evidence about it - the next table loss raises its own sweep without a
+bump. The decision, the cost and what a peer must hold:
+[local-store-rebuild](../frontend/local-store-rebuild.md#the-history-records-did-not-know-the-table-was-gone-decided-2026-11-26).
 
 What the audit does NOT do: it is not a guarantee. A group whose every peer is offline at each
 connection stays owed, and is asked once per connection - one probe, for the one group that genuinely
@@ -3126,8 +3318,13 @@ no longer writes on its own microtask, it registers with the same checkpoint-bou
 EVERY fingerprint now becomes durable with the checkpoint holding its advance and never before it. Found
 through cost rather than correctness - a drain awaits between frames, so the microtask re-stringified the
 whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-12.md#findings-5-9-and-10---built-2026-10-17-draft-pr-perfpk13-message-storage)).
-One path still writes `mls.bin` outside `persistCheckpoint` - Tauri's `live-ahead` resume persist - and
-leaves its marks for the next checkpoint: the survivable direction, a re-accusation if killed in between.
+Since 2026-12-02 two app-side writes that left their marks for the next checkpoint go through the
+checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
+([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+**Two native writers still export `mls.bin` without ledgers or the row holds**, possibly during a drain
+(they take a checkpoint turn, so at least never under a stale key):
+`oublier_key_packages` and `generer_key_packages_et_persister`
+([backlog](../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would

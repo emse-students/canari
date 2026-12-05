@@ -1,3 +1,4 @@
+import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
@@ -35,7 +36,7 @@ import type {
   PendingMutationReseal,
   PendingMutationWrite,
 } from './types';
-import { FeedPageUnreadableError, StoreWriteRefusedError } from './types';
+import { FeedPageUnreadableError, StoreWriteRefusedError, isPendingGroupExitKind } from './types';
 import {
   joinPendingMutation,
   pendingMessageTag,
@@ -79,6 +80,7 @@ import { fromBase64, toBase64 } from '$lib/utils/hex';
 import {
   SCHEMA_VERSION,
   PENDING_MUTATIONS_ORDER_INDEX_STATEMENT,
+  DELETED_CONVERSATIONS_TABLE_STATEMENT,
   PENDING_MUTATIONS_TABLE_STATEMENT,
   conversationAwaitingAdmissionStatement,
   conversationServerReadWatermarksStatement,
@@ -87,6 +89,7 @@ import {
   conversationNameRankStatements,
   conversationKindStatement,
   conversationServerLastMessageAtStatement,
+  conversationHasRealMessageStatement,
   conversationNameSyncStatement,
   conversationLocalReadSeedStatement,
   CONVERSATION_LOCAL_READ_SEED_VALUE,
@@ -97,6 +100,7 @@ import {
   MESSAGE_ID_INDEX_STATEMENT,
   MESSAGES_REKEY_MISSING_COUNT,
   MESSAGES_REKEY_STAGING,
+  MessageRekeyRefusedError,
   messageRekeySteps,
   messagesKeyedByConversation,
   messagesTableStatement,
@@ -111,6 +115,14 @@ import {
   outboxServerErrorsStatement,
   outboxUnavailableAnswersStatement,
 } from './sqliteMigrations';
+import { executeOwnTransaction, settleRetainedTables } from './sqliteRetained';
+import {
+  newStoreIncarnation,
+  STORE_INCARNATION_KEEP_STATEMENT,
+  STORE_INCARNATION_MINT_STATEMENT,
+  STORE_INCARNATION_READ_STATEMENT,
+  STORE_META_TABLE_STATEMENT,
+} from './storeIncarnation';
 import { announceConversationStored } from './conversationStored';
 import {
   compareStoredOrder,
@@ -208,6 +220,18 @@ function base64ToUint8(val: unknown): Uint8Array {
 }
 
 /**
+ * The schema run in flight per database path, so two `init()`s of the same file never interleave.
+ *
+ * `getStorage` shares one open per user, but it is not the only way two runs can meet: a cached open
+ * that `closeCachedStore` forgets while it is still running, then a new `getStorage`, starts a second
+ * one beside it. And a schema run is not a read: the v23 rebuild drops and renames tables, and two of
+ * them interleaved on 2026-11-25 dropped a table the other had just filled
+ * (`docs/wiki/frontend/local-store-rebuild.md`). So the file's schema has ONE executor per process,
+ * decided here, where the statements are - not by every caller remembering to share.
+ */
+const schemaRuns = new Map<string, Promise<void>>();
+
+/**
  * IStorage implementation backed by the Tauri SQL plugin (SQLite).
  * Used on Tauri desktop and mobile builds.  Binary fields (iv, salt, cipherText) are stored
  * as base64-encoded TEXT columns rather than BLOBs to work around a Tauri SQL serialisation
@@ -219,12 +243,14 @@ export class SqliteStorage implements IStorage {
   private readonly dbPath: string;
   /** The bytes of queued attachments: IndexedDB, never the SQL bridge (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
+  private readonly userId: string;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
   private readonly orderKeyDerivations = new OrderKeyDerivations();
 
   /** Create a storage instance for the given user. Call init() before using. */
   constructor(userId: string) {
     this.dbPath = `sqlite:canari_${userId}.db`;
+    this.userId = userId;
     this.blobs = new OutboxBlobStore(userId);
   }
 
@@ -248,7 +274,52 @@ export class SqliteStorage implements IStorage {
     await this.blobs.close();
   }
 
+  /**
+   * Opens the file and brings its schema to {@link SCHEMA_VERSION} - ONE AT A TIME PER FILE in this
+   * process, whoever asks ({@link schemaRuns}).
+   */
   async init(): Promise<void> {
+    const before = schemaRuns.get(this.dbPath);
+    if (before) {
+      console.warn(
+        `[SQLite] a second schema run on ${this.dbPath} was asked while one is in flight - it waits for that one to settle`
+      );
+    }
+    const run = (before ?? Promise.resolve()).then(
+      () => this.openAndMigrate(),
+      () => this.openAndMigrate()
+    );
+    schemaRuns.set(this.dbPath, run);
+    try {
+      await run;
+    } finally {
+      if (schemaRuns.get(this.dbPath) === run) schemaRuns.delete(this.dbPath);
+    }
+  }
+
+  /**
+   * Closes THIS file's pool and loads a fresh one in its place (`PoolRecycler`, `sqliteRetained.ts`): what a script
+   * holding its own `BEGIN` asks for when it fails, so no transaction it left open survives on a
+   * pooled connection. The close names the path - a bare `close()` closes every pool of the plugin.
+   */
+  private readonly recyclePool = async (): Promise<void> => {
+    console.warn(
+      `[SQLite] a script holding its own transaction failed - recycling the pool of ${this.dbPath}`
+    );
+    const Database = (await import('@tauri-apps/plugin-sql')).default;
+    try {
+      await this.db?.close(this.dbPath);
+    } catch (e) {
+      // The load below replaces the pool whatever the close did; the line says why it may linger.
+      console.warn(
+        `[SQLite] the failed pool could not be closed before its replacement: ${String(e)}`
+      );
+    }
+    this.db = await Database.load(this.dbPath);
+  };
+
+  /** The body of {@link init}; never called but through it. */
+  private async openAndMigrate(): Promise<void> {
     const Database = (await import('@tauri-apps/plugin-sql')).default;
     this.db = await Database.load(this.dbPath);
 
@@ -273,6 +344,11 @@ export class SqliteStorage implements IStorage {
     // "Echec replay historique ... database is locked").
     await this.db.execute('PRAGMA busy_timeout=5000');
 
+    // FIRST, before anything reads or writes a table: a copy a migration set aside and could not yet
+    // release - a kill, or a defect its proof caught - is restored from and released here
+    // (`sqliteRetained.ts`, charter principle 2). One read of `sqlite_master` when there is none.
+    await settleRetainedTables(this.db, this.recyclePool);
+
     // Schema: conversations carry their lifecycle state (active|pending|removed).
     // Older databases (with an `is_ready` column) are migrated in v4 below.
     await this.db.execute(`
@@ -294,18 +370,38 @@ export class SqliteStorage implements IStorage {
                 name_rename_at   INTEGER,
                 name_renamed_by  TEXT,
                 kind             TEXT,
-                server_last_message_at INTEGER
+                server_last_message_at INTEGER,
+                has_real_message INTEGER
             )
         `);
 
     // TEXT (base64) columns for iv/cipher_text.
     // The old schema used BLOB columns, which caused the Tauri SQL plugin to
     // serialise Uint8Array values as JSON text "[1,2,3]" → unreadable after restart.
-    // No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key
+    // No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key
     // (no PBKDF2 derivation needed per message).
     // Keyed by `(conversation_id, id)` since v23 (`messagesTableStatement`): an older file keeps
     // its single-column key until the v23 rebuild below.
     await this.db.execute(messagesTableStatement('messages'));
+
+    // THE TABLE'S INCARNATION (`IStorage.messageStoreIncarnation`): minted when `messages` did not
+    // exist before the statement above - a new file, or a table something removed - and kept for as
+    // long as the table lives. A file older than this field gets one too, once.
+    await this.db.execute(STORE_META_TABLE_STATEMENT);
+    const messagesWereThere = preExistingTables.includes('messages');
+    const rebuildUnderWay = preExistingTables.includes(MESSAGES_REKEY_STAGING);
+    if (!messagesWereThere && !fresh && !rebuildUnderWay) {
+      // Not a new file and no rebuild to resume from: the rows this file held are GONE. Said at
+      // error - it is the one place a table loss is visible - and the new incarnation is what makes
+      // the next connection ask the peers for them.
+      console.error(
+        '[SQLite] the messages table was ABSENT from a file that is not new - its rows are gone; a new incarnation makes the next connection compare every group'
+      );
+    }
+    await this.db.execute(
+      messagesWereThere ? STORE_INCARNATION_KEEP_STATEMENT : STORE_INCARNATION_MINT_STATEMENT,
+      [newStoreIncarnation()]
+    );
 
     await this.db.execute(MESSAGE_CONVERSATION_INDEX_STATEMENT);
     // The page read's index (`idx_messages_conv_order`, on `order_at`) and the pending rows' index are
@@ -397,6 +493,11 @@ export class SqliteStorage implements IStorage {
     await this.db.execute(PENDING_MUTATIONS_TABLE_STATEMENT);
     await this.db.execute(PENDING_MUTATIONS_ORDER_INDEX_STATEMENT);
 
+    // The conversations this device DELETED (`wasConversationDeleted`): the one durable fact that tells
+    // a native mirror line naming a conversation never stored here yet from one naming a conversation
+    // the member removed. Created by every open, fresh or not, like `feed_pages`; empty until a delete.
+    await this.db.execute(DELETED_CONVERSATIONS_TABLE_STATEMENT);
+
     // A database created by the statements above has no history to migrate. Stamp it at the
     // current version and skip every branch below: they are written against schemas this file
     // never had, and running them is how "no such column: salt" broke every fresh install.
@@ -448,7 +549,7 @@ export class SqliteStorage implements IStorage {
 
     if (currentVersion < 5) {
       // v4→v5: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-      // All encrypted rows are dropped — messages will be re-fetched from the server
+      // All encrypted rows are dropped - messages will be re-fetched from the server
       // and re-encrypted with the device key. Conversations (plaintext) are preserved.
       await this.db.execute('DELETE FROM messages');
       await this.db.execute('DELETE FROM outbox');
@@ -705,6 +806,12 @@ export class SqliteStorage implements IStorage {
       console.info('[SQLite] conversations server_last_message_at column added');
       await this.db.execute(addServerLast);
     }
+    // EVERY OPEN too: "a real message was ever stored" (`ConversationMeta.hasRealMessage`).
+    const addHasReal = conversationHasRealMessageStatement(rankColumns.map((c) => String(c.name)));
+    if (addHasReal) {
+      console.info('[SQLite] conversations has_real_message column added');
+      await this.db.execute(addHasReal);
+    }
 
     // EVERY OPEN, not a migration: a build older than v16 that opened this file meanwhile wrote its
     // rows with no order key (`MESSAGE_ORDER_MISSING_INDEX_STATEMENT`), and no page would reach
@@ -727,13 +834,17 @@ export class SqliteStorage implements IStorage {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = $1",
       [MESSAGES_REKEY_STAGING]
     );
+    const indexes: any[] = await this.db.select(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'messages' AND sql IS NOT NULL"
+    );
     const state = {
       keyed: messagesKeyedByConversation(info),
       staging: staged.length > 0,
       columns: info.map((c) => String(c.name)),
+      indexes: indexes.map((r) => String(r.name)),
     };
     const steps = messageRekeySteps(state);
-    if (steps.copy.length === 0) return;
+    if (steps.swap === null) return;
     const before: any[] = await this.db.select('SELECT COUNT(*) AS n FROM messages');
     console.info(
       `[SQLite] Migration v22->v23: keying ${Number(before[0]?.n ?? 0)} message row(s) by their conversation${state.staging ? ' (resuming a rebuild a kill interrupted)' : ''}`
@@ -743,15 +854,27 @@ export class SqliteStorage implements IStorage {
     const unproven = Number(missing[0]?.n ?? 0);
     if (unproven !== 0) {
       console.error(
-        `[SQLite] Migration v22->v23: ${unproven} message row(s) are not in the staging table after the copy - the old table is KEPT`
+        `[SQLite] Migration v22->v23: REFUSED - ${unproven} message row(s) are not in the staging table after the copy; the old table is KEPT`
       );
-      throw new Error(`messages rekey: ${unproven} row(s) not copied - old table kept`);
+      throw new MessageRekeyRefusedError(`${unproven} row(s) not copied - old table kept`);
     }
-    for (const statement of steps.drop) await this.db.execute(statement);
+    // The swap re-proves both facts INSIDE its own transaction (`messageRekeySteps`): the count
+    // above explains a refusal, the guards in the swap are what make the drop safe.
+    try {
+      await executeOwnTransaction(this.db, steps.swap, this.recyclePool);
+    } catch (e) {
+      console.error(
+        `[SQLite] Migration v22->v23: the swap REFUSED or failed and rolled back - both tables are left as they were for the next open: ${String(e)}`
+      );
+      throw new MessageRekeyRefusedError(`swap refused: ${String(e)}`);
+    }
     const after: any[] = await this.db.select('SELECT COUNT(*) AS n FROM messages');
     console.info(
       `[SQLite] Migration v22->v23: ${Number(after[0]?.n ?? 0)} message row(s) now keyed by (conversation, id)`
     );
+    // The old table was set aside, not dropped: proved against the new one, restored from if it is
+    // not whole, and released only then (`sqliteRetained.ts`).
+    await settleRetainedTables(this.db, this.recyclePool);
   }
 
   // -- Conversations -------------------------------------------------------
@@ -759,9 +882,9 @@ export class SqliteStorage implements IStorage {
   /** Upsert a conversation metadata row (INSERT OR REPLACE). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
     await this.db.execute(
-      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
+      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
         CONVERSATION_LOCAL_READ_SEED_VALUE +
-        ', $12, $13, $14, $15, $16, $17, $18)',
+        ', $12, $13, $14, $15, $16, $17, $18, $19)',
       [
         conv.id,
         conv.name,
@@ -781,10 +904,33 @@ export class SqliteStorage implements IStorage {
         conv.nameRenamedBy ?? null,
         conv.kind === 'self' ? 'self' : null,
         conv.serverLastMessageAt ?? null,
+        conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
       ]
     );
+    await this.clearDeletedMark(conv);
     // What waits for this row acts now (a native mirror line naming it, `conversationStored.ts`).
     announceConversationStored(conv.id);
+  }
+
+  /**
+   * A row written for a conversation that is not `removed` ends its "deleted here" mark: the member
+   * is in it again (a Welcome, a discovery, a restore). The `removed` stub the mirror recreates for
+   * a reply to a deleted conversation keeps it - it is the deletion's own trace, not a return.
+   */
+  private async clearDeletedMark(conv: ConversationMeta): Promise<void> {
+    if (conv.lifecycle === 'removed') return;
+    await this.db.execute('DELETE FROM deleted_conversations WHERE conversation_id = $1', [
+      conv.id,
+    ]);
+  }
+
+  /** See {@link IStorage.wasConversationDeleted}. */
+  async wasConversationDeleted(id: string): Promise<boolean> {
+    const rows: any[] = await this.db.select(
+      'SELECT 1 AS hit FROM deleted_conversations WHERE conversation_id = $1 LIMIT 1',
+      [id]
+    );
+    return rows.length > 0;
   }
 
   /**
@@ -818,7 +964,7 @@ export class SqliteStorage implements IStorage {
         ...(typeof r.name_renamed_by === 'string' ? { nameRenamedBy: r.name_renamed_by } : {}),
       }),
       // JSON TEXT, validated on the way out: an unreadable value reads as nothing owed.
-      ...nameSyncField(parseNameSync(r.name_sync)),
+      ...nameSyncField(parseNameSync(r.name_sync, r.id)),
       // NULL is a state of its own here (no seed: a backup import or an older build), never read as 0.
       localReadSeed: parseLocalReadSeed(r.local_read_seed),
       // "Mes notes", or nothing: any other value is an ordinary conversation.
@@ -827,6 +973,10 @@ export class SqliteStorage implements IStorage {
       ...(Number(r.server_last_message_at) > 0
         ? { serverLastMessageAt: Number(r.server_last_message_at) }
         : {}),
+      // NULL is "never stated" (a legacy row), a state of its own: neither true nor false.
+      ...(r.has_real_message === null || r.has_real_message === undefined
+        ? {}
+        : { hasRealMessage: Number(r.has_real_message) === 1 }),
     };
   }
 
@@ -856,6 +1006,10 @@ export class SqliteStorage implements IStorage {
   async deleteConversation(id: string): Promise<void> {
     await this.deleteMessagesForConversation(id);
     await this.db.execute('DELETE FROM conversations WHERE id = $1', [id]);
+    await this.db.execute(
+      'INSERT OR IGNORE INTO deleted_conversations (conversation_id) VALUES ($1)',
+      [id]
+    );
   }
 
   /** Delete all messages (and the mutations awaiting them) for a conversation; the row is kept. */
@@ -925,7 +1079,7 @@ export class SqliteStorage implements IStorage {
    * Encrypt and persist a batch of messages wrapped in a single SQLite transaction.
    * Binary iv/cipherText are stored as base64 TEXT to avoid a Tauri SQL plugin
    * serialisation bug where BLOB bindings are read back as JSON arrays on restart.
-   * No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key.
+   * No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key.
    */
   async saveMessages(msgs: StoredMessage[], deviceKeyB64: string): Promise<void> {
     // Every write through this class passes here - `saveMessage` and `updateMessage` both delegate
@@ -1524,6 +1678,12 @@ export class SqliteStorage implements IStorage {
     return report;
   }
 
+  /** See {@link IStorage.messageStoreIncarnation}. */
+  async messageStoreIncarnation(): Promise<string | null> {
+    const rows: Array<{ value: string }> = await this.db.select(STORE_INCARNATION_READ_STATEMENT);
+    return rows[0]?.value ?? null;
+  }
+
   /** Rows held for `conversationId`, counted on `idx_messages_conv` - nothing is decrypted. */
   async countMessages(conversationId: string): Promise<number> {
     const rows: Array<{ n: number }> = await this.db.select(
@@ -1712,7 +1872,7 @@ export class SqliteStorage implements IStorage {
     await this.db.execute(
       // An imported row keeps the seed state it was exported with; one from before the column is
       // NULL and covers nothing: only the v20 migration writes a seed, and no load seeds a row.
-      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)',
+      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)',
       [
         conv.id,
         conv.name,
@@ -1732,8 +1892,10 @@ export class SqliteStorage implements IStorage {
         conv.nameRenamedBy ?? null,
         conv.kind === 'self' ? 'self' : null,
         conv.serverLastMessageAt ?? null,
+        conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
       ]
     );
+    await this.clearDeletedMark(conv);
     announceConversationStored(conv.id);
   }
 
@@ -2083,10 +2245,14 @@ export class SqliteStorage implements IStorage {
 
   /** See {@link IStorage.sweepOutboxBlobs}. */
   async sweepOutboxBlobs(): Promise<number> {
-    const removed = await this.blobs.sweep(async () => {
-      const rows: any[] = await this.db.select('SELECT id FROM outbox');
-      return rows.map((r) => String(r.id));
-    });
+    const removed = await this.blobs.sweep(
+      async () => {
+        const rows: any[] = await this.db.select('SELECT id FROM outbox');
+        return rows.map((r) => String(r.id));
+      },
+      Date.now(),
+      () => heldSalonAttachmentIds(this.userId)
+    );
     return removed.length;
   }
 
@@ -2110,10 +2276,10 @@ export class SqliteStorage implements IStorage {
     // than leaving the row alone. Anything unrecognised is skipped, which keeps the row for a build
     // that does know it.
     return rows
-      .filter((r) => r.kind === 'delete' || r.kind === 'leave')
+      .filter((r) => isPendingGroupExitKind(r.kind))
       .map((r) => ({
         groupId: String(r.group_id),
-        kind: r.kind as 'delete' | 'leave',
+        kind: r.kind as PendingGroupExit['kind'],
         requestedAt: Number(r.requested_at) || 0,
       }));
   }
@@ -2464,8 +2630,8 @@ export class SqliteStorage implements IStorage {
   // -- Misc ----------------------------------------------------------------
 
   /**
-   * Delete every row from the messages, conversations, outbox, graine, owed-exit, distribution and
-   * feed-page tables, then the outbox blob store (account reset / testing). Rejects with
+   * Delete every row from the messages, conversations, outbox, graine, owed-exit, distribution,
+   * feed-page, pending-mutation and deleted-conversation tables, then the outbox blob store (account reset / testing). Rejects with
    * `OutboxBlobClearError` when only the blob store failed - every table is empty by then.
    */
   async clear(): Promise<void> {
@@ -2483,6 +2649,9 @@ export class SqliteStorage implements IStorage {
     await this.db.execute('DELETE FROM feed_pages');
     // A mutation waiting for a message of the account goes with the account.
     await this.db.execute('DELETE FROM pending_mutations');
+    // So do the conversations it deleted: a mark left behind would fail the next account's shade
+    // reply to a conversation it shares with this one, before that conversation's row is written.
+    await this.db.execute('DELETE FROM deleted_conversations');
     // LAST, and only once every row above is gone: a separate database that may refuse to open
     // must not be able to skip the deletes of the seeds (see `clearOutboxBlobsLast`).
     await clearOutboxBlobsLast(this.blobs);

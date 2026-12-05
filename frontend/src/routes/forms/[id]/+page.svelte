@@ -24,12 +24,22 @@
     getMyEditableAnswers,
     resumeSubmissionPayment,
     leaveWaitlist,
+    holdSeat,
+    releaseSeatHold,
     switchSubmissionToCash,
     type CashSwitchReply,
     type EditableAnswer,
     type Form,
+    type FormItem,
     type ResumableAnswer,
   } from '$lib/forms/api';
+  import {
+    clearAnswersDraft,
+    keepAnswersDraft,
+    loadAnswersDraft,
+    selectionsTouched,
+  } from '$lib/forms/answersDraft';
+  import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { failedPaymentOffer } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
@@ -40,6 +50,13 @@
     waitlistRankText,
     type WaitlistView,
   } from '$lib/forms/waitlist';
+  import {
+    holdCountdownText,
+    holdEndsAt,
+    holdSecondsLeft,
+    seatHoldOffered,
+    type SeatHoldView,
+  } from '$lib/forms/seatHold';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import {
     cursusSlicesOf,
@@ -158,6 +175,12 @@
   const isClosed = $derived(win.closed);
   const reminder = useFormReminder(() => formId ?? '');
   let selections = $state<Record<string, any>>({});
+  /**
+   * The empty answers of the form being filled, once its typed ones are KEPT on the device (owner,
+   * 2026-11-30, offline rule - `$lib/forms/answersDraft`); `null` while nothing may be kept (a preview,
+   * an answer already given, a form not read). Set where the load decides the member is answering.
+   */
+  let answersDraftBase = $state<Record<string, any> | null>(null);
   let submitted = $state(false);
   let paymentPending = $state(false);
   /**
@@ -207,6 +230,16 @@
   /** Which send the payer's e-mail prompt is for: a new answer, or the resume of the released one. */
   let payerPromptFor = $state<'submit' | 'resume'>('submit');
   let formFull = $state(false);
+  /**
+   * The caller's seat hold ("Reserver ma place"): when it ends on the browser's monotonic clock
+   * (`performance.now()`, from the seconds the server answered), or null with none. `holdLapsed` says
+   * a hold this page had ran out, so the card offers it again and warns the seat may be gone.
+   */
+  let holdEndsAtMs = $state<number | null>(null);
+  let holdLapsed = $state(false);
+  let holdBusy = $state(false);
+  /** The monotonic "now" the countdown reads, advanced once a second while a hold is live. */
+  let holdNowMs = $state(0);
   /**
    * This submitter's slices of the pricing grid, from the server: one per distinct cursus (D32), the
    * page showing the cheapest (`fillPriceState`). A slice's `pricing` is null when the form has one
@@ -430,6 +463,8 @@
     form = null;
     win.clear();
     selections = {};
+    answersDraftBase = null;
+    answersRestore = null;
     submitted = false;
     ownAnswers = null;
     shownAnswer = null;
@@ -445,6 +480,8 @@
     cashSwitchable = null;
     payerPromptFor = 'submit';
     formFull = false;
+    holdEndsAtMs = null;
+    holdLapsed = false;
     slices = NO_PRICING_SLICE;
     missingAnswer = null;
     hiddenItemIds = [];
@@ -574,6 +611,7 @@
       submitted = hasSubmitted;
       formFull = full;
       resumable = submission.resumable ?? null;
+      adoptSeatHold(submission.seatHold);
       adoptWaitlist(submission);
       cashSwitchable = submission.cashSwitchable ?? null;
       slices = cursusSlicesOf(submission);
@@ -592,6 +630,8 @@
       if (offersAnswerEdit(f, !!userId, serverFormAnswerEdit())) void loadEditableAnswers(f.id);
       const own = ownAnswersOf(submission.myAnswers);
       ownAnswers = own;
+      // An account that already answered keeps no draft of a new answer.
+      if (hasSubmitted) clearAnswersDraft(f.id);
       if (hasSubmitted && own) {
         // Their own answer, read-only, whether or not the form lets them change it.
         shownAnswer = f.allowMultipleSubmissions
@@ -614,6 +654,12 @@
             err
           );
         }
+      } else {
+        // Answering: what was typed before and never sent comes back (a failed send, a kill). Nothing
+        // is kept until a restore has been attempted WITH the device key: a cold start can load the
+        // form before the key arrives, and a save then would overwrite the kept answers.
+        answersRestore = { formId: f.id, items: f.items, empty: initialSelections(f.items) };
+        await restoreAnswersDraft(stale);
       }
     } catch (e: any) {
       if (stale()) return;
@@ -677,9 +723,18 @@
     return form ? price.total : 0;
   }
 
+  /** The answer as the send would carry it: what a test of the send was run on. */
+  const answerKey = $derived(JSON.stringify(visibleAnswers(visibleItems, selections)));
+  /** The preview's last accepted test; shown only while the answer is still the one it judged. */
+  let testSendReport = $state<{ key: string; total: number } | null>(null);
+  const shownTestReport = $derived(testSendReport?.key === answerKey ? testSendReport : null);
+
   /** What a question's card says after a refused send: why, while it is still unanswered. */
   function questionError(item: { id: string }): string | null {
     if (!missingAnswer || missingAnswer.itemId !== item.id) return null;
+    // A FORMAT fault is raised on an answer that IS typed: it stays said while that answer stands
+    // (the edit clears it), where a missing-answer sentence goes once the question is answered.
+    if (missingAnswer.kind === 'format') return missingAnswerMessage(missingAnswer);
     const answered = visibleItems.find((i) => i.id === item.id);
     return answered && isItemAnswered(answered, selections[item.id])
       ? null
@@ -906,19 +961,125 @@
     });
   });
 
+  /**
+   * The send's refusal while a file is still travelling, ONE implementation for the real send and the
+   * preview's test. Refused, not queued: an optional file question would otherwise go out empty
+   * while the member believes the file is attached. True when it refused (and said so).
+   */
+  function refusedWhileUploading(): boolean {
+    if (uploadingFiles.size === 0) return false;
+    Log.d('FormView', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
+    error = m.form_file_wait_upload();
+    return true;
+  }
+
+  /**
+   * Judges the answer as the send does - a required question, the order across the grids, what an
+   * anonymous form asks to be declared - and says the first problem where the reader is looking
+   * (the question's own card, brought into view). ONE judgement for the real send and the preview's
+   * "Tester l'envoi", so the test passes none of the answer-content refusals a send makes (the upload wait is
+   * `refusedWhileUploading`, shared the same way). True when nothing holds the answer back.
+   */
+  async function answerHoldsNothingBack(): Promise<boolean> {
+    const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
+    missingAnswer = missing;
+    if (missing?.itemId === null) {
+      // An empty ORDER is the form's, no card's: said once, announced, and brought into view.
+      Log.d('FormView', 'submit held: the order across the grids is empty');
+      error = '';
+      await revealOrderMissing();
+      return false;
+    }
+    if (missing) {
+      // Said on the question's own card, which is brought into view: the bar is far from it.
+      error = '';
+      Log.d('FormView', `submit held: required question ${missing.itemId} (${missing.kind})`);
+      document
+        .getElementById(`q-${missing.itemId}`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return false;
+    }
+    // What an anonymous form asks to be declared, said on its own fields, brought into view.
+    const declaredMissing = firstDeclaredProblem(askedDeclared, declared);
+    if (declaredMissing) {
+      declaredChecked = true;
+      error = '';
+      Log.d('FormView', `submit held: declared ${declaredMissing} missing or invalid`);
+      document
+        .getElementById('declared-identity')
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * The preview's "Tester l'envoi" (owner, 2026-11-17): the send's own judgement on the answer as it
+   * stands, and the total it would charge. Nothing is sent, stored or announced.
+   */
+  async function testSend() {
+    if (!form || !preview) return;
+    Log.d('FormView', 'test send in the preview');
+    error = '';
+    if (refusedWhileUploading() || !(await answerHoldsNothingBack())) {
+      testSendReport = null;
+      return;
+    }
+    testSendReport = { key: answerKey, total: calculateTotal() };
+    Log.d('FormView', `test send accepted: total ${testSendReport.total}`);
+  }
+
+  /** The form being answered whose kept answers are not restored yet (see {@link restoreAnswersDraft}). */
+  let answersRestore: { formId: string; items: FormItem[]; empty: Record<string, any> } | null =
+    null;
+
+  /**
+   * Puts the kept answers back, once, and only with the device key in hand; until then nothing is
+   * saved (`answersDraftBase` stays `null`). Re-run by the effect below when the key arrives.
+   */
+  async function restoreAnswersDraft(stale: () => boolean = () => false): Promise<void> {
+    const pending = answersRestore;
+    if (!pending) return;
+    const key = globalSession.deviceKeyB64;
+    if (!key) {
+      Log.d('FormView', `answers of ${pending.formId}: device key not here yet - restore waits`);
+      return;
+    }
+    answersRestore = null;
+    const kept = await loadAnswersDraft(pending.formId, pending.items, pending.empty, key);
+    if (stale() || form?.id !== pending.formId) return;
+    if (kept && !selectionsTouched(pending.empty, $state.snapshot(selections))) {
+      selections = kept;
+      Log.d('FormView', `answers of ${pending.formId} restored from the device`);
+      showToast(m.local_draft_restored(), 'info');
+    } else if (kept) {
+      Log.w(
+        'FormView',
+        `answers of ${pending.formId}: typed before the restore - the typed ones win`
+      );
+    }
+    answersDraftBase = pending.empty;
+  }
+
+  $effect(() => {
+    if (globalSession.deviceKeyB64 && answersRestore) void restoreAnswersDraft();
+  });
+
+  /** Every typed change is kept on the device while the member is answering (see `answersDraftBase`). */
+  $effect(() => {
+    const base = answersDraftBase;
+    const current = $state.snapshot(selections);
+    if (!base || !form || editing || submitted || preview) return;
+    void keepAnswersDraft(form.id, base, current, globalSession.deviceKeyB64);
+  });
+
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting) return;
     if (preview) {
       Log.d('FormView', 'submit held: a preview sends nothing');
       return;
     }
-    if (uploadingFiles.size > 0) {
-      // Refused, not queued: an optional file question would otherwise go out empty while the
-      // member believes the file is attached.
-      Log.d('FormView', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-      error = m.form_file_wait_upload();
-      return;
-    }
+    if (refusedWhileUploading()) return;
     if (isNotOpenYet) {
       error = form.opensAt
         ? m.form_view_error_not_open({ date: formatFormOpensAt(form.opensAt) })
@@ -935,35 +1096,7 @@
       return;
     }
 
-    const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
-    missingAnswer = missing;
-    if (missing?.itemId === null) {
-      // An empty ORDER is the form's, no card's: said once, announced, and brought into view.
-      Log.d('FormView', 'submit held: the order across the grids is empty');
-      error = '';
-      await revealOrderMissing();
-      return;
-    }
-    if (missing) {
-      // Said on the question's own card, which is brought into view: the bar is far from it.
-      error = '';
-      Log.d('FormView', `submit held: required question ${missing.itemId} (${missing.kind})`);
-      document
-        .getElementById(`q-${missing.itemId}`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      return;
-    }
-    // What an anonymous form asks to be declared, said on its own fields, brought into view.
-    const declaredMissing = firstDeclaredProblem(askedDeclared, declared);
-    if (declaredMissing) {
-      declaredChecked = true;
-      error = '';
-      Log.d('FormView', `submit held: declared ${declaredMissing} missing or invalid`);
-      document
-        .getElementById('declared-identity')
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      return;
-    }
+    if (!(await answerHoldsNothingBack())) return;
     if (editing) {
       // A change neither prices nor pays: the payment steps below are not reached.
       await saveEdit();
@@ -994,6 +1127,9 @@
         // The form is full and its list open: the answer waits in line if no place freed meanwhile.
         ...(joinOffered ? { joinWaitlist: true } : {}),
       });
+      // The server holds the answer now (sent, waiting or at the checkout): the device copy is done.
+      answersDraftBase = null;
+      clearAnswersDraft(form.id);
       if (res.waiting) {
         // In line, nothing charged: the page stays, with the rank and the way out of the list.
         Log.d('FormView', `answer put on the waiting list at rank ${res.waitlistRank}`);
@@ -1022,6 +1158,9 @@
         await navigateExternal(res.checkoutUrl);
       } else {
         submitted = true;
+        // The answer took the seat the hold kept: the server spent the hold with it.
+        holdEndsAtMs = null;
+        holdLapsed = false;
         // The previous request of this answer was found PAID while settling it: no new one.
         successMessage = res.alreadyPaid
           ? m.form_view_submission_already_paid()
@@ -1039,6 +1178,113 @@
       if (refusalCode(e) === FORM_RESPONDENT_FIELDS_CHANGED) await reloadFormKeepingAnswers();
     } finally {
       submitting = false;
+    }
+  }
+
+  /** Adopts the hold the server named (`check.seatHold`): its seconds left, counted on this page's clock. */
+  function adoptSeatHold(hold: SeatHoldView | null | undefined): void {
+    if (hold) {
+      holdNowMs = performance.now();
+      holdEndsAtMs = holdEndsAt(hold.secondsLeft, holdNowMs);
+      holdLapsed = false;
+      Log.d('FormView', `a seat is held for the caller, ${hold.secondsLeft}s left`);
+    } else {
+      holdEndsAtMs = null;
+    }
+  }
+
+  /** Seconds the live hold has left, 0 once it lapsed; null with no hold. */
+  const holdSecondsRemaining = $derived(
+    holdEndsAtMs === null ? null : holdSecondsLeft(holdEndsAtMs, holdNowMs)
+  );
+
+  /**
+   * The countdown: ticks the page's monotonic clock once a second while a hold is live, and turns a
+   * lapsed hold into the "expired" state. Only DRAWS the hold: the server counted the seat free from
+   * the hold's own age, whatever this page shows.
+   */
+  $effect(() => {
+    if (holdEndsAtMs === null) return;
+    const ends = holdEndsAtMs;
+    const tick = setInterval(() => {
+      holdNowMs = performance.now();
+      if (holdSecondsLeft(ends, holdNowMs) <= 0) {
+        Log.d('FormView', 'the seat hold ran out');
+        holdEndsAtMs = null;
+        holdLapsed = true;
+      }
+    }, 1000);
+    return () => clearInterval(tick);
+  });
+
+  /** Whether the card offers "Reserver ma place" (`seatHoldOffered`: the server re-checks each rule). */
+  const holdOffered = $derived(
+    seatHoldOffered({
+      maxSubmissions: form?.maxSubmissions,
+      anonymous: form?.anonymous,
+      signedIn: !!userId,
+      formFull,
+      submitted,
+      editing: !!editing,
+      closed: isClosed,
+      notOpenYet: isNotOpenYet,
+      maySubmit,
+      preview,
+      holding: holdEndsAtMs !== null,
+    })
+  );
+
+  /** "RESERVER MA PLACE": asks the server for the hold and starts its countdown. */
+  async function takeSeatHold(): Promise<void> {
+    if (!form || holdBusy) return;
+    const formShown = form.id;
+    holdBusy = true;
+    try {
+      const hold = await holdSeat(formShown);
+      if (form?.id !== formShown) return;
+      adoptSeatHold(hold);
+    } catch (e: unknown) {
+      const code = refusalCode(e);
+      Log.w(
+        'FormView',
+        `holding a seat refused status=${refusalStatus(e) ?? 'transport'} code=${code}`
+      );
+      showToast(formCodeMessage(code) ?? m.form_seat_hold_failed());
+      try {
+        const check = await checkSubmission(formShown);
+        if (form?.id !== formShown) return;
+        formFull = check.formFull;
+        adoptSeatHold(check.seatHold);
+      } catch (err) {
+        console.warn(
+          `[FormView] re-reading the form after a refused hold failed status=${refusalStatus(err) ?? 'transport'}`,
+          err
+        );
+      }
+    } finally {
+      holdBusy = false;
+    }
+  }
+
+  /** "LIBERER MA PLACE": gives the seat back, so somebody else may take it. */
+  async function giveSeatBack(): Promise<void> {
+    if (!form || holdBusy) return;
+    const formShown = form.id;
+    holdBusy = true;
+    try {
+      await releaseSeatHold(formShown);
+      if (form?.id !== formShown) return;
+      holdEndsAtMs = null;
+      holdLapsed = false;
+      showToast(m.form_seat_hold_released(), 'info');
+    } catch (e: unknown) {
+      Log.w(
+        'FormView',
+        `releasing the seat refused status=${refusalStatus(e) ?? 'transport'} code=${refusalCode(e)}`
+      );
+      showToast(m.form_seat_hold_release_failed());
+    } finally {
+      holdBusy = false;
     }
   }
 
@@ -1379,6 +1625,17 @@
 
 <!-- The send button, one markup for the plain bar and the order bar of a form with priced grids. -->
 {#snippet payButton()}
+  {#if preview}
+    <Button
+      variant="secondary"
+      class="shrink-0"
+      disabled={submitting}
+      data-testid="form-test-send"
+      onclick={() => void testSend()}
+    >
+      {m.form_test_send_button()}
+    </Button>
+  {/if}
   <Button
     variant="primary"
     class="shrink-0"
@@ -1728,6 +1985,55 @@
       </div>
     {/if}
 
+    <!-- ── "Reserver ma place": a seat kept for ten minutes, its countdown, and its expiry ── -->
+    {#if holdSecondsRemaining !== null}
+      <div
+        class="border-cn-border mb-4 flex flex-col gap-3 rounded-2xl border bg-(--cn-surface) px-5 py-4 sm:flex-row sm:items-center"
+        role="status"
+        data-testid="form-seat-hold"
+      >
+        <div class="min-w-0 flex-1">
+          <p class="text-text-main font-semibold">
+            {m.form_seat_hold_active({ time: holdCountdownText(holdSecondsRemaining) })}
+          </p>
+          <p class="text-text-muted mt-0.5 text-sm">{m.form_seat_hold_active_note()}</p>
+        </div>
+        <Button
+          variant="secondary"
+          class="shrink-0"
+          disabled={holdBusy}
+          onclick={() => void giveSeatBack()}
+        >
+          {m.form_seat_hold_release_button()}
+        </Button>
+      </div>
+    {:else if holdOffered}
+      <div
+        class="border-cn-border mb-4 flex flex-col gap-3 rounded-2xl border bg-(--cn-surface) px-5 py-4 sm:flex-row sm:items-center"
+        data-testid="form-seat-hold-offer"
+      >
+        <div class="min-w-0 flex-1">
+          {#if holdLapsed}
+            <p class="text-amber-warn-text font-semibold" role="status">
+              {m.form_seat_hold_expired()}
+            </p>
+          {:else}
+            <p class="text-text-main font-semibold">{m.form_seat_hold_title()}</p>
+          {/if}
+          <p class="text-text-muted mt-0.5 text-sm">{m.form_seat_hold_note()}</p>
+        </div>
+        <Button
+          variant="primary"
+          class="shrink-0"
+          disabled={holdBusy}
+          loading={holdBusy}
+          onclick={() => void takeSeatHold()}
+        >
+          {holdLapsed ? m.form_seat_hold_again_button() : m.form_seat_hold_button()}
+        </Button>
+      </div>
+    {/if}
+
     <!-- ── In line: the rank, and the way out of the list ── -->
     {#if ownStatus === WAITING_STATUS && waitlist?.rank}
       <div
@@ -1938,6 +2244,19 @@
       ? 'sticky bottom-0 z-50 md:pb-5'
       : ''}"
   >
+    {#if preview && shownTestReport}
+      <p
+        class="border-cn-border/60 bg-cn-surface text-text-main mb-2 rounded-2xl border px-4 py-3 text-sm shadow-lg"
+        data-testid="form-test-send-report"
+        role="status"
+      >
+        {shownTestReport.total > 0
+          ? m.form_test_send_ok_paid({
+              amount: formatCurrency(shownTestReport.total, form.currency),
+            })
+          : m.form_test_send_ok_free()}
+      </p>
+    {/if}
     <!-- AN ORDER IS TOTALLED WHERE IT IS PAID, from the first item (owner's mockup, 2026-11-06): a
          form with a priced grid keeps the bar stuck from the start, with the order's recap. -->
     {#if hasProductGrid && !readOnly && !priceUnavailable && !editing}

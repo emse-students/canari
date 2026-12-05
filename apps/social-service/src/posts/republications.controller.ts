@@ -110,6 +110,9 @@ export class RepublicationsController {
    * D38b: asks the AUTHOR of a personal post to let `associationId` republish it. Nothing is
    * visible until they accept; they are told at once. The administrator tier grants nothing here:
    * the caller must HOLD `POST_AS_ASSO` in that association.
+   *
+   * When the caller IS the author (D38b amended, 2026-11-29), asking is consenting: the
+   * republication is made at once and the answer is `{ status: 'applied', ... }`, never a request.
    */
   @HttpPost(':postId/republication-requests')
   async requestPersonal(

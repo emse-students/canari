@@ -5,6 +5,7 @@
     AssociationPermissionFlag,
     BDE_ONLY_FLAGS,
     hasPermissionFlag,
+    mayRemoveMember,
     offersBdeOnlyFlag,
   } from '$lib/associations/api';
   import { kindOffersFlag } from '$lib/associations/editSections';
@@ -30,9 +31,12 @@
      */
     kind?: Association['type'];
     /**
-     * The flags the viewer may grant or revoke (`grantableFlags`). Any other box is drawn as it
-     * stands but disabled: the server refuses a write that changes it either way
-     * (`MEMBER_FLAGS_BEYOND_GRANTER`). Defaults to none, so a caller that forgets it offers nothing.
+     * The flags the viewer may grant or revoke (`grantableFlags`). Any other box is NOT DRAWN
+     * (owner, 2026-12-01: hidden rather than greyed): the server refuses a write that changes it
+     * either way (`MEMBER_FLAGS_BEYOND_GRANTER`). The summary button still counts what the member
+     * HOLDS across every flag the kind offers, hidden ones included, so it stays truthful. When no
+     * box is drawn the summary is plain text, never a button opening an empty panel. Defaults to
+     * none, so a caller that forgets it offers nothing.
      */
     grantable?: number;
     /** `permissions` is omitted for a role-only rename, which leaves the bitmask untouched. */
@@ -105,6 +109,13 @@
     }
   });
 
+  /** The boxes the viewer may toggle: the only ones drawn. The summary below counts them all. */
+  const toggleableFlags = $derived(
+    FLAG_LABELS.filter(({ flag }) => hasPermissionFlag(grantable, flag))
+  );
+  /** An expand control is worth showing only when the panel has a box to tick. */
+  const canOpenPanel = $derived(canEditPermissions && toggleableFlags.length > 0);
+
   const permissionsCount = $derived(
     FLAG_LABELS.reduce((n, { flag }) => n + (hasPermissionFlag(permissions ?? 0, flag) ? 1 : 0), 0)
   );
@@ -167,53 +178,52 @@
             onRoleChange(member.userId, (e.target as HTMLInputElement).value, permissions)}
           class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm sm:w-36"
         />
-        <button
-          type="button"
-          disabled={!canEditPermissions}
-          onclick={() => (showPermissions = !showPermissions)}
-          class="border-cn-border text-text-main hover:border-accent/60 inline-flex flex-1 items-center justify-between gap-1.5 rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:w-44 sm:flex-none {showPermissions
-            ? 'border-accent/60 bg-accent/5'
-            : ''}"
-          aria-expanded={showPermissions}
-        >
-          {accessSummary}
-          <ChevronDown
-            size={14}
-            class="transition-transform {showPermissions ? 'rotate-180' : ''}"
-          />
-        </button>
-        <button
-          type="button"
-          onclick={() => onRemove(member.userId)}
-          class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
-          title={m.asso_member_remove_title()}
-        >
-          <Trash2 size={16} />
-        </button>
+        {#if canOpenPanel || !canEditPermissions}
+          <button
+            type="button"
+            disabled={!canOpenPanel}
+            onclick={() => (showPermissions = !showPermissions)}
+            class="border-cn-border text-text-main hover:border-accent/60 inline-flex flex-1 items-center justify-between gap-1.5 rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:w-44 sm:flex-none {showPermissions
+              ? 'border-accent/60 bg-accent/5'
+              : ''}"
+            aria-expanded={showPermissions}
+          >
+            {accessSummary}
+            <ChevronDown
+              size={14}
+              class="transition-transform {showPermissions ? 'rotate-180' : ''}"
+            />
+          </button>
+        {:else}
+          <span class="text-text-muted flex-1 px-1 py-2 text-sm sm:w-44 sm:flex-none">
+            {accessSummary}
+          </span>
+        {/if}
+        {#if mayRemoveMember(permissions ?? 0, grantable)}
+          <button
+            type="button"
+            onclick={() => onRemove(member.userId)}
+            class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors"
+            title={m.asso_member_remove_title()}
+          >
+            <Trash2 size={16} />
+          </button>
+        {/if}
       </div>
     {/if}
   </div>
 
-  {#if canEditPermissions && showPermissions}
+  {#if canOpenPanel && showPermissions}
     <div
       class="border-cn-border/40 grid grid-cols-1 gap-x-4 gap-y-2.5 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3"
     >
-      {#each FLAG_LABELS as { flag, label } (flag)}
-        {@const mayToggle = hasPermissionFlag(grantable, flag)}
-        <label
-          class="group flex items-center gap-2 {mayToggle
-            ? 'cursor-pointer'
-            : 'cursor-not-allowed opacity-50'}"
-          title={mayToggle ? undefined : m.asso_member_flag_not_grantable()}
-        >
+      {#each toggleableFlags as { flag, label } (flag)}
+        <label class="group flex cursor-pointer items-center gap-2">
           <input
             type="checkbox"
             checked={hasPermissionFlag(permissions ?? 0, flag)}
-            disabled={!mayToggle}
             onchange={() => toggleFlag(flag)}
-            class="border-cn-border accent-accent h-4 w-4 rounded {mayToggle
-              ? 'cursor-pointer'
-              : 'cursor-not-allowed'}"
+            class="border-cn-border accent-accent h-4 w-4 cursor-pointer rounded"
           />
           <span class="text-text-main group-hover:text-cn-dark text-sm transition-colors"
             >{label}</span

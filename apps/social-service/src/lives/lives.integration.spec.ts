@@ -72,6 +72,7 @@ import {
   LIVES_ERASURE_STATEMENTS,
   runErasureStatements,
 } from '../internal/account-erasure';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 /** The usage dashboard's daily count (`usage/usage-activity.ts`): the metrics it was told of. */
@@ -127,6 +128,11 @@ const CHAT_MENTIONS = readFileSync(
   'utf8'
 );
 const REELS = readFileSync(join(__dirname, '..', 'migrations', '069_posts_reels.sql'), 'utf8');
+/** Migration 194: the `association` end reason and the reported line's live owners (decisions 7, 18). */
+const ENDED_BY_ASSOCIATION = readFileSync(
+  join(__dirname, '..', 'migrations', '194_live_ended_by_its_association.sql'),
+  'utf8'
+);
 const LIVE_REPLAYS = readFileSync(
   join(__dirname, '..', 'migrations', '156_live_replays.sql'),
   'utf8'
@@ -524,6 +530,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(POSTER_PREVIOUS);
     await q(CHAT_MENTIONS);
     await q(CHAT_MENTIONS);
+    // A cut, a withdrawal, a removal and a replay's moderation read journal themselves (migration 195).
+    await createModerationJournal(ds);
+    await createModerationJournal(ds);
     // Core's switch (its migration 021), in the column the start reads, and the `posts` table
     // migration 156 extends with the replay shape - applied TWICE, as every file here.
     await q(
@@ -551,6 +560,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(REELS);
     await q(LIVE_REPLAYS);
     await q(LIVE_REPLAYS);
+    await q(ENDED_BY_ASSOCIATION);
+    await q(ENDED_BY_ASSOCIATION);
     process.env.LIVE_ENABLED = 'true';
     process.env[LIVE_KEY_ENCRYPTION_SECRET_ENV] = KEY_SECRET;
   });
@@ -574,6 +585,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(`DELETE FROM live_broadcast_withdrawals`);
     await q(`DELETE FROM live_chat_reported_lines`);
     await q(`DELETE FROM content_reports`);
+    await q(`DELETE FROM moderation_journal`);
     await q(`DELETE FROM live_rules_acceptances`);
     // Every member accepted the first-live rules, as a member who broadcast once has (L11); the
     // rules' own tests take an acceptance away.
@@ -597,6 +609,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       {
         mayAct: async (userId: string, associationId: string) =>
           mayActAs.has(`${userId}:${associationId}`),
+        mayActOnAny: async (userId: string, associationIds: string[]) =>
+          new Set(associationIds.filter((id) => mayActAs.has(`${userId}:${id}`))),
         // The REAL post moderation scope (`moderatedPostIds`, `BDE_MODERATED_POST_IDS_SQL`) on this
         // database: what the replay's moderation read asks.
         mayModeratePost: (userId: string, postId: string, opts?: { isGlobalAdmin?: boolean }) =>
@@ -651,7 +665,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await start();
       expect(usage.count.mock.calls).toEqual([['lives']]);
       usage.count.mockClear();
-      expect((await refusal(start())).code).toBe('LIVE_ALREADY_OPEN');
+      // A refused start (the title is checked before anything is written) counts nothing.
+      expect((await refusal(lives.start(ALICE, { key: 'short' }))).code).toBe('LIVE_KEY_INVALID');
       expect(usage.count).not.toHaveBeenCalled();
     });
 
@@ -680,14 +695,40 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       });
     });
 
-    it('holds ONE open live per broadcaster in the database, and frees it at the end', async () => {
+    it('holds ONE open live per broadcaster in the database, and a new start ends the previous one at once', async () => {
       const first = await start();
-      expect(await refusal(start())).toEqual({
-        status: HttpStatus.CONFLICT,
-        code: 'LIVE_ALREADY_OPEN',
-      });
-      await lives.end(ALICE, first.id);
+      await lives.ingest(ALICE, first.id, 0, segment(0));
+      // A page reloaded or a phone crashed mid-live: the same account starts again with no wait.
+      const second = await start();
+      expect(second.id).not.toBe(first.id);
+      const open = (await ds.query(
+        `SELECT id FROM lives WHERE "broadcasterId" = $1 AND "endedAt" IS NULL`,
+        [ALICE]
+      )) as { id: string }[];
+      expect(open).toEqual([{ id: second.id }]);
+      // The old live is ended by its broadcaster and purged like any end: its uploader is told so.
+      expect(
+        (await refusal(lives.ingest(ALICE, first.id, 1, segment(1)))).status
+      ).toBeGreaterThanOrEqual(400);
+      await lives.end(ALICE, second.id);
       await expect(start()).resolves.toBeDefined();
+    });
+
+    it('two starts of one account at the same moment leave ONE open live and a typed 409 for the loser', async () => {
+      await start();
+      const settle = (p: Promise<unknown>) =>
+        p.then(
+          () => 'started',
+          (e: { getResponse?: () => { code?: string } }) => e.getResponse?.().code
+        );
+      const outcomes = await Promise.all([start(), start()].map(settle));
+      const open = (await ds.query(
+        `SELECT id FROM lives WHERE "broadcasterId" = $1 AND "endedAt" IS NULL`,
+        [ALICE]
+      )) as unknown[];
+      expect(open).toHaveLength(1);
+      expect(outcomes.filter((o) => o === 'started').length).toBeGreaterThanOrEqual(1);
+      for (const o of outcomes) expect(['started', 'LIVE_ALREADY_OPEN']).toContain(o);
     });
 
     it('REFUSES A REMOVED VIEWER the key, the manifest and the listing - and only that viewer', async () => {
@@ -2705,6 +2746,24 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         ]);
       });
 
+      it("an association's live ended before its announcement was read is not announced to nobody - the race that once pushed `[]` (2026-11-13)", async () => {
+        await setUp();
+        // Segment 0 claims the live; its announcement is started but its read is HELD BACK by this
+        // test, so the end is the first to commit: the order the 2026-11-13 CI failure took by
+        // chance, taken here by construction. Before #3598 the audience joined the live's ROW, which
+        // the end's purge had deleted, so the association's push went out with `recipientIds: []`.
+        const live = await lives.start(ALICE, { key: KEY, associationId: ASSO });
+        await lives.ingest(ALICE, live.id, 0, segment(0));
+        await lives.announcementsSettled();
+        notices.length = 0;
+        await lives.end(ALICE, live.id);
+        expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
+        await expect(
+          announcer.announce(live.id, { broadcasterId: ALICE, associationId: ASSO })
+        ).resolves.toBeNull();
+        expect(notices).toEqual([]);
+      });
+
       it('an ARCHIVED association cannot go live, and one archived after its start is not announced', async () => {
         await setUp();
         await q(`UPDATE associations SET archived = true WHERE id = $1`, [ASSO]);
@@ -3665,6 +3724,27 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         newlyCut: true,
         priorCuts: 0,
       });
+      // ONE journal row, in the cut's transaction, naming the moderator and the place (decision 13);
+      // a repeat cut is no new act and writes none.
+      const journaled = () =>
+        q(
+          `SELECT act, "actedAs", "actorId", "placeAuthorId" FROM moderation_journal
+            WHERE "targetKind" = 'live' AND "targetId" = $1`,
+          [live.id]
+        );
+      expect(await journaled()).toEqual([
+        { act: 'live_cut', actedAs: 'moderator', actorId: MOD, placeAuthorId: ALICE },
+      ]);
+      await lives.cut(MOD, live.id, { reason: 'harassment' });
+      expect(await journaled()).toHaveLength(1);
+      // ...and one review per report the cut closed (BOB's and CAROL's), as staff closing by hand.
+      expect(
+        await q(
+          `SELECT count(*)::int AS n FROM moderation_journal
+            WHERE act = 'report_reviewed' AND "actorId" = $1 AND "placeAuthorId" = $2`,
+          [MOD, ALICE]
+        )
+      ).toEqual([{ n: 2 }]);
 
       // Purged at once: the segments, the row and every seat.
       expect(store.countFor(live.id)).toBe(0);
@@ -4517,6 +4597,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         liveId: live.id,
         messageId: bad.id,
         hidden: true,
+        closedReports: 0,
       });
       // Idempotent, and staff may too.
       await chat.hide(EVE, true, live.id, bad.id);
@@ -5246,6 +5327,282 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await refusal(reportLine(CAROL, line.id, 'une insulte 🐤'))).toEqual({
         status: HttpStatus.CONFLICT,
         code: 'ALREADY_REPORTED',
+      });
+    });
+
+    describe("an association's live is moderated by its co-holders (owner, 2026-11-15, decisions 7 and 18)", () => {
+      const OTHER_ASSO = '22222222-2222-4222-8222-222222222222';
+      const BDE_SE = '00000000-0000-4000-8000-0000000bde01';
+      /** ALICE broadcasts for ASSO; CAROL holds it too; DAVE holds another association. */
+      const associationLive = async () => {
+        await q(
+          `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, 'ICM', ${SE})`,
+          [ASSO]
+        );
+        mayActAs.add(`${ALICE}:${ASSO}`);
+        mayActAs.add(`${CAROL}:${ASSO}`);
+        mayActAs.add(`${DAVE}:${OTHER_ASSO}`);
+        return lives.start(ALICE, { key: KEY, associationId: ASSO });
+      };
+      const status = async (reportId: string) =>
+        (
+          (await q(`SELECT status, "reviewedBy" FROM content_reports WHERE id = $1`, [
+            reportId,
+          ])) as { status: string; reviewedBy: string | null }[]
+        )[0];
+      /** The journal, oldest first: `act:actor:capacity:place association`. */
+      const journal = async () =>
+        (
+          (await q(
+            `SELECT act, "actorId", "actedAs", "placeAssociationId"::text AS assoc
+               FROM moderation_journal ORDER BY "createdAt", id`
+          )) as { act: string; actorId: string; actedAs: string; assoc: string | null }[]
+        ).map((r) => `${r.act}:${r.actorId}:${r.actedAs}:${r.assoc}`);
+
+      it('a co-holder ends it, removes a viewer and hides a line; another holder and a personal live answer 404; no cut is recorded', async () => {
+        const live = await associationLive();
+        const line = await say(BOB, live.id, 'une ligne');
+        // The screen is served the capability: the co-holder draws the controls, a viewer does not.
+        await expect(lives.get(CAROL, live.id)).resolves.toMatchObject({ viewerSpeaksFor: true });
+        await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ viewerSpeaksFor: false });
+        expect((await lives.listOpen(CAROL)).map((l) => l.viewerSpeaksFor)).toEqual([true]);
+        expect((await lives.listOpen(BOB)).map((l) => l.viewerSpeaksFor)).toEqual([false]);
+
+        // A holder of ANOTHER association: the 404 of a live that does not exist, everywhere.
+        const NOT_FOUND = { status: HttpStatus.NOT_FOUND, code: 'LIVE_NOT_FOUND' };
+        expect(await refusal(lives.removeViewer(DAVE, live.id, BOB))).toEqual(NOT_FOUND);
+        expect(await refusal(chat.hide(DAVE, false, live.id, line.id))).toEqual(NOT_FOUND);
+        expect(await refusal(lives.end(DAVE, live.id))).toEqual(NOT_FOUND);
+
+        // The co-holder: never themselves, never the broadcaster, anyone else.
+        expect((await refusal(lives.removeViewer(CAROL, live.id, CAROL))).code).toBe(
+          'LIVE_VIEWER_IS_SELF'
+        );
+        expect((await refusal(lives.removeViewer(CAROL, live.id, ALICE))).code).toBe(
+          'LIVE_VIEWER_IS_BROADCASTER'
+        );
+        await expect(lives.removeViewer(CAROL, live.id, BOB)).resolves.toEqual({
+          liveId: live.id,
+          viewerId: BOB,
+        });
+        await expect(chat.hide(CAROL, false, live.id, line.id)).resolves.toEqual({
+          liveId: live.id,
+          messageId: line.id,
+          hidden: true,
+          closedReports: 0,
+        });
+
+        // A member's own live: the association's holders are nobody there.
+        const own = await start(EVE);
+        expect(await refusal(lives.removeViewer(CAROL, own.id, BOB))).toEqual(NOT_FOUND);
+        expect(await refusal(lives.end(CAROL, own.id))).toEqual(NOT_FOUND);
+
+        // The end: the place's own act - its reason says the association, no strike is recorded.
+        await expect(lives.end(CAROL, live.id)).resolves.toMatchObject({
+          endReason: 'association',
+        });
+        expect(await q(`SELECT 1 FROM live_cuts`)).toEqual([]);
+        // Each act is the co-holder's, as its bureau (decision 13); a repeated end is no new act.
+        await lives.end(CAROL, live.id).catch(() => undefined);
+        expect(await journal()).toEqual([
+          `live_viewer_removed:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_ended:${CAROL}:bureau:${ASSO}`,
+        ]);
+      });
+
+      it('after the end, the bureau hides a line that still stands and closes NO report; staff close reports, never on their own line; a personal broadcaster keeps the 410', async () => {
+        const MOD = '9'.repeat(64);
+        const live = await associationLive();
+        const first = await say(BOB, live.id, 'premiere');
+        const second = await say(BOB, live.id, 'deuxieme');
+        const quiet = await say(BOB, live.id, 'calme');
+        const spare = await say(EVE, live.id, 'encore');
+        // The broadcaster's own line, reported: a holder must not close the reports on their own words.
+        const hers = await say(ALICE, live.id, 'la mienne');
+        const r1 = await reportLine(EVE, first.id, 'premiere', live.id);
+        const r2 = await reportLine(EVE, second.id, 'deuxieme', live.id);
+        const rHers = await reportLine(EVE, hers.id, 'la mienne', live.id);
+        // The kept line names the live's owners, so it keeps a regulator past the purge (194).
+        expect(
+          await q(
+            `SELECT DISTINCT "liveAssociationId"::text AS a, "liveBroadcasterId" AS b FROM live_chat_reported_lines`
+          )
+        ).toEqual([{ a: ASSO, b: ALICE }]);
+
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        // Staff with no open report on the line: the 410 of the end.
+        expect(await refusal(chat.hide(MOD, true, live.id, quiet.id))).toEqual({
+          status: HttpStatus.GONE,
+          code: 'LIVE_ENDED',
+        });
+        // The bureau hides a line that still stands, reported or not, and closes nothing: the same
+        // answer either way, so the hide tells it nothing of a report.
+        for (const line of [quiet, first]) {
+          await expect(chat.hide(CAROL, false, live.id, line.id)).resolves.toEqual({
+            liveId: live.id,
+            messageId: line.id,
+            hidden: true,
+            closedReports: 0,
+          });
+        }
+        expect(await q(`SELECT sealed FROM live_chat_messages WHERE id = $1`, [first.id])).toEqual([
+          { sealed: null },
+        ]);
+        await expect(status(r1.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        // A holder who is ALSO staff, on a line with no open report: hidden as the bureau, not the
+        // 410 staff alone would get.
+        await expect(chat.hide(CAROL, true, live.id, spare.id)).resolves.toEqual({
+          liveId: live.id,
+          messageId: spare.id,
+          hidden: true,
+          closedReports: 0,
+        });
+        // The broadcaster, a holder, on their own reported line and their own live: hidden, the
+        // report still pending - the evidence stays with staff.
+        await expect(chat.hide(ALICE, false, live.id, hers.id)).resolves.toMatchObject({
+          closedReports: 0,
+        });
+        await expect(status(rHers.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        // Staff close the report of the line the bureau hid.
+        await expect(chat.hide(FRANK, true, live.id, first.id)).resolves.toMatchObject({
+          closedReports: 1,
+        });
+        await expect(status(r1.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: FRANK });
+        // The bureau's hides are journaled as the bureau's; staff's review as staff's, with the place.
+        expect(await journal()).toEqual([
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${CAROL}:bureau:${ASSO}`,
+          `live_chat_line_hidden:${ALICE}:bureau:${ASSO}`,
+          `report_reviewed:${FRANK}:moderator:${ASSO}`,
+        ]);
+
+        // Purged: the bureau has nothing left that stands (the 404 of a live that does not exist,
+        // the report untouched); the BDE governing the broadcaster's space still finds the live
+        // through the kept line, and closes the second line's report.
+        store.failPurge = false;
+        await sweeper.sweepOnce();
+        expect(await q(`SELECT 1 FROM lives WHERE id = $1`, [live.id])).toEqual([]);
+        expect((await refusal(chat.hide(CAROL, false, live.id, second.id))).code).toBe(
+          'LIVE_NOT_FOUND'
+        );
+        await expect(status(r2.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        // The association's parent BDE, governing the broadcaster's space (WP-D2's publisher scope).
+        await q(`DELETE FROM associations WHERE id = $1`, [ASSO]);
+        await q(
+          `INSERT INTO associations (id, name, "parentAssociationId") VALUES ($1, 'BDE SE', NULL), ($2, 'Asso', $1)`,
+          [BDE_SE, ASSO]
+        );
+        await q(`UPDATE spaces SET "bdeAssociationId" = $1 WHERE formation = 'ICM'`, [BDE_SE]);
+        await q(
+          `INSERT INTO association_members ("associationId", "userId", permissions) VALUES ($1, $2, $3)`,
+          [BDE_SE, MOD, AssociationPermissionFlag.MODERATE]
+        );
+        try {
+          const scoped = await realModerationScope.mayModerateLive(MOD, live.id);
+          expect(scoped).toBe(true);
+          await expect(chat.hide(MOD, scoped, live.id, second.id)).resolves.toMatchObject({
+            hidden: true,
+          });
+          await expect(status(r2.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: MOD });
+          // Reviewed after the purge: the place still comes from the kept line (migration 194).
+          expect((await journal()).slice(-1)[0]).toBe(`report_reviewed:${MOD}:moderator:${ASSO}`);
+          // Nothing left open on the live: the 404 of a live that does not exist, even to staff.
+          expect((await refusal(chat.hide(MOD, true, live.id, quiet.id))).code).toBe(
+            'LIVE_NOT_FOUND'
+          );
+        } finally {
+          await q(`UPDATE spaces SET "bdeAssociationId" = NULL`);
+        }
+
+        // The platform admin, on another association live ended with an open report.
+        const again = await associationLive();
+        const third = await say(BOB, again.id, 'troisieme');
+        const r3 = await reportLine(EVE, third.id, 'troisieme', again.id);
+        store.failPurge = true;
+        await lives.end(CAROL, again.id);
+        await expect(chat.hide(FRANK, true, again.id, third.id)).resolves.toMatchObject({
+          hidden: true,
+        });
+        await expect(status(r3.id)).resolves.toEqual({ status: 'reviewed', reviewedBy: FRANK });
+
+        // A member's OWN live: its broadcaster is not named by decision 18 and keeps the 410.
+        const own = await start(EVE);
+        const said = await say(BOB, own.id, 'perso');
+        await reportLine(CAROL, said.id, 'perso', own.id);
+        await lives.end(EVE, own.id);
+        expect((await refusal(chat.hide(EVE, false, own.id, said.id))).code).toBe('LIVE_ENDED');
+        takeLogged('warn', /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: /, 3);
+      });
+
+      it("migration 194's backfill names the owners from the live, else its cut, leaves a purged uncut live NULL, and is idempotent", async () => {
+        const MOD = '9'.repeat(64);
+        const open = await associationLive();
+        const cut = await start(EVE);
+        const gone = await start(DAVE);
+        const onOpen = await reportLine(EVE, (await say(BOB, open.id, 'a')).id, 'a', open.id);
+        const onCut = await reportLine(CAROL, (await say(BOB, cut.id, 'b')).id, 'b', cut.id);
+        const onGone = await reportLine(CAROL, (await say(BOB, gone.id, 'c')).id, 'c', gone.id);
+        await lives.cut(MOD, cut.id, { reason: 'spam' });
+        // Rows kept before the migration: no owners. Then the cut live and the uncut one are purged.
+        await q(
+          `UPDATE live_chat_reported_lines SET "liveAssociationId" = NULL, "liveBroadcasterId" = NULL`
+        );
+        await q(`DELETE FROM lives WHERE id = ANY($1::uuid[])`, [[cut.id, gone.id]]);
+        const owners = async () =>
+          Object.fromEntries(
+            (
+              (await q(
+                `SELECT "reportId"::text AS r, "liveAssociationId"::text AS a, "liveBroadcasterId" AS b
+                   FROM live_chat_reported_lines`
+              )) as { r: string; a: string | null; b: string | null }[]
+            ).map((row) => [row.r, [row.a, row.b]])
+          );
+        await q(ENDED_BY_ASSOCIATION);
+        const once = await owners();
+        expect(once).toEqual({
+          [onOpen.id]: [ASSO, ALICE],
+          [onCut.id]: [null, EVE],
+          [onGone.id]: [null, null],
+        });
+        // A replay (the deploy re-runs a file whose successor failed) changes nothing.
+        await q(ENDED_BY_ASSOCIATION);
+        expect(await owners()).toEqual(once);
+      });
+
+      it('staff never close the reports on their OWN line: 403, the report still pending', async () => {
+        const live = await associationLive();
+        // BOB, a moderator of this live here (staff), wrote the line and is reported for it.
+        const own = await say(BOB, live.id, 'ma ligne');
+        const r = await reportLine(EVE, own.id, 'ma ligne', live.id);
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        expect(await refusal(chat.hide(BOB, true, live.id, own.id))).toEqual({
+          status: HttpStatus.FORBIDDEN,
+          code: 'LIVE_CHAT_OWN_LINE',
+        });
+        await expect(status(r.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        takeLogged('warn', /refused the reports on their own line/);
+        takeLogged('warn', /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: /);
+      });
+
+      it("an INSTITUTION's holder hides a student's line after the end and decides no report (decision 3)", async () => {
+        await q(`INSERT INTO associations (id, name, type) VALUES ($1, 'Ecole', 'institution')`, [
+          ASSO,
+        ]);
+        const live = await associationLive();
+        const student = await say(BOB, live.id, 'une ligne');
+        const r = await reportLine(EVE, student.id, 'une ligne', live.id);
+        store.failPurge = true;
+        await lives.end(ALICE, live.id);
+        await expect(chat.hide(CAROL, false, live.id, student.id)).resolves.toMatchObject({
+          hidden: true,
+          closedReports: 0,
+        });
+        await expect(status(r.id)).resolves.toEqual({ status: 'pending', reviewedBy: null });
+        takeLogged('warn', /^\[LIVE\] [0-9a-f-]{36}: purge at end failed, the sweep retries: /);
       });
     });
 

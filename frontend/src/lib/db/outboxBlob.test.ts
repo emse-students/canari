@@ -8,6 +8,7 @@
  * rewrites the file.
  */
 import 'fake-indexeddb/auto';
+import { forceCloseDatabase as forceClose } from 'fake-indexeddb';
 import { IndexedDbStorage } from './indexeddb';
 import { SqliteStorage } from './sqlite';
 import { attachFakeOutboxSql } from '../../test/outboxSqlFake';
@@ -25,6 +26,10 @@ import { encryptData } from '$lib/encryption';
 import { toBase64 } from '$lib/utils/hex';
 import { OutboxEnqueueError, isEnqueueQuotaFailure } from '$lib/utils/chat/outbox';
 import type { OutboxEntry } from './types';
+import type { IdbConnection } from './idbConnection';
+
+/** The spec's forced close (the system closing a connection), typed for a DOM `IDBDatabase`. */
+const forceCloseDatabase = (db: IDBDatabase): void => forceClose(db as never);
 
 const KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 let n = 0;
@@ -323,6 +328,44 @@ describe('migration: a row queued before blobs existed', () => {
   });
 });
 
+/**
+ * THE NIGHT IN THE BACKGROUND (a 1.8.3 iPhone log): iOS closed the WebView's connection to the blob
+ * store, the cached handle refused every put, and a media send handed the file back to the composer
+ * ("Echec de l'envoi du media"). The put now commits on a reopened connection.
+ */
+describe('a connection the system closed', () => {
+  const connectionOf = (store: OutboxBlobStore) =>
+    (store as unknown as { connection: IdbConnection }).connection;
+
+  it('a put after the close-pending flag (no event yet) commits, and the bytes read back', async () => {
+    const store = new OutboxBlobStore(uid());
+    await store.put('m0', pattern(64));
+    (await connectionOf(store).open()).close();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const bytes = pattern(4096);
+    const key = await store.put('m1', bytes);
+
+    expect(sameBytes(await store.get('m1', key), bytes)).toBe(true);
+    await store.close();
+    vi.restoreAllMocks();
+  });
+
+  it('a put after the close event commits on a fresh connection', async () => {
+    const store = new OutboxBlobStore(uid());
+    await store.put('m0', pattern(64));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    forceCloseDatabase(await connectionOf(store).open());
+
+    const bytes = pattern(4096);
+    const key = await store.put('m1', bytes);
+
+    expect(sameBytes(await store.get('m1', key), bytes)).toBe(true);
+    await store.close();
+    vi.restoreAllMocks();
+  });
+});
+
 describe('IndexedDbStorage (web build): same contract', () => {
   async function open() {
     const storage = new IndexedDbStorage(uid());
@@ -340,8 +383,9 @@ describe('IndexedDbStorage (web build): same contract', () => {
     expect(sameBytes((await storage.getOutboxEntry('m1', KEY))?.media?.fileBytes, bytes)).toBe(
       true
     );
+    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
     const row: any = await new Promise((resolve) => {
-      const req = (storage as any).db.transaction('outbox').objectStore('outbox').get('m1');
+      const req = db.transaction('outbox').objectStore('outbox').get('m1');
       req.onsuccess = () => resolve(req.result);
     });
     expect(row.cipherText.length).toBeLessThan(1024);
@@ -522,6 +566,7 @@ describe('account reset: rows first, the blob store LAST, and a blob failure ski
     'DELETE FROM distribution_groups',
     'DELETE FROM feed_pages',
     'DELETE FROM pending_mutations',
+    'DELETE FROM deleted_conversations',
   ];
 
   it('SQLite: a blob store that will not open still lets every table be emptied, then rejects typed', async () => {
@@ -558,7 +603,7 @@ describe('account reset: rows first, the blob store LAST, and a blob failure ski
     const storage = new IndexedDbStorage(uid());
     await storage.init();
     await storage.saveOutboxEntry(mediaEntry('m1', pattern(100)), KEY);
-    const db = (storage as unknown as { db: IDBDatabase }).db;
+    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
     const graineCount = () =>
       new Promise<number>((resolve, reject) => {
         const req = db.transaction('graine').objectStore('graine').count();

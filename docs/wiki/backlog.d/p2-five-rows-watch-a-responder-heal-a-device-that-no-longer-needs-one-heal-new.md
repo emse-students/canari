@@ -2,6 +2,10 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
 Open: the rung needs a fixture that puts the subject in "owed a Welcome" rather than "holds a seat"; the
 window that returned once on 2026-09-08 is unexplained, so the entry stands
 ([measurements](../protocols/campaign-measured-defects.md#five-rows-watch-a-responder-heal-a-device-that-no-longer-needs-one-2026-09-06-2026-09-07)).

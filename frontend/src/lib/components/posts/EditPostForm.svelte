@@ -3,6 +3,13 @@
   import { Log } from '$lib/utils/Log';
   import { showToast } from '$lib/stores/toast.svelte';
   import {
+    clearLocalDraft,
+    isDraftRecord,
+    dropStaleLocalDraft,
+    keepOrClearLocalDraft,
+    loadLocalDraft,
+  } from '$lib/utils/localDraft';
+  import {
     POST_ATTACHMENTS_MAX,
     admitAttachments,
     attachmentCapNotice,
@@ -33,6 +40,7 @@
   import { trimComposerText } from '$lib/utils/markdown/composerText';
   import { m } from '$lib/paraglide/messages';
   import { linkableEventPickerOptions } from '$lib/utils/time';
+  import { linkableEventsForAuthor } from '$lib/posts/postEventLink';
   import PollSection from './PollSection.svelte';
   import PostComposerBar from './PostComposerBar.svelte';
   import StudentsOnlySwitch from './StudentsOnlySwitch.svelte';
@@ -91,6 +99,20 @@
 
   let { post, authToken = '', onSaved, onCancel }: Props = $props();
 
+  const EDIT_DRAFT_KIND = 'post-edit';
+  /** The stored shape of the edit draft: the text alone (media and poll are not kept). */
+  function readEditDraft(raw: unknown): { markdown: string; base: string } | null {
+    return isDraftRecord(raw) && typeof raw.markdown === 'string' && typeof raw.base === 'string'
+      ? { markdown: raw.markdown, base: raw.base }
+      : null;
+  }
+
+  /** An explicit cancel throws the edit away - and its device copy with it. */
+  function cancelEdit() {
+    clearLocalDraft(EDIT_DRAFT_KIND, post.id);
+    onCancel();
+  }
+
   /**
    * A reel's caption is the only thing an edit may change (`assertReelEditShape`, docs/wiki/services/reels.md):
    * the form sends the caption alone, draws no attachment chip and no media strip, and takes no dropped
@@ -100,7 +122,18 @@
   const reel = untrack(() => isReel(post));
 
   // --- Text ---
-  let markdown = $state(untrack(() => post.markdown ?? ''));
+  // What was typed and never saved (a failed save, a kill, a lost network) comes back, device-side
+  // (`$lib/utils/localDraft`, owner 2026-11-30): the server's text only when no draft differs from it.
+  // A draft typed against a text the server has since changed is DROPPED, never laid over the newer one.
+  const keptEdit = untrack(() => {
+    const draft = loadLocalDraft(EDIT_DRAFT_KIND, post.id, readEditDraft);
+    if (draft && draft.base !== (post.markdown ?? '')) {
+      dropStaleLocalDraft(EDIT_DRAFT_KIND, post.id);
+      return null;
+    }
+    return draft;
+  });
+  let markdown = $state(untrack(() => keptEdit?.markdown ?? post.markdown ?? ''));
 
   // --- Media ---
   // Existing media already uploaded: show with PostMedia, removable.
@@ -174,7 +207,14 @@
   let linkableCalendarEvents = $state<AssociationCalendarEvent[]>([]);
   let loadingLinkableEvents = $state(false);
   const linkableEventOptions = $derived(
-    linkableEventPickerOptions(linkableCalendarEvents, loadingLinkableEvents)
+    linkableEventPickerOptions(
+      linkableEventsForAuthor(
+        linkableCalendarEvents,
+        post.associationId ?? null,
+        post.linkedCalendarEventId
+      ),
+      loadingLinkableEvents
+    )
   );
   // --- "Entre étudiants" (owner, 2026-11-04, decision 5: changed after publication, both ways) ---
   let studentsOnly = $state(untrack(() => post.studentsOnly === true));
@@ -220,7 +260,22 @@
 
   const mediaService = new MediaService();
 
+  /** Every change of the text is kept on the device while it differs from the saved post. */
+  $effect(() => {
+    const text = markdown;
+    keepOrClearLocalDraft(
+      EDIT_DRAFT_KIND,
+      post.id,
+      { markdown: text, base: post.markdown ?? '' },
+      text !== (post.markdown ?? '')
+    );
+  });
+
   onMount(async () => {
+    if (keptEdit) {
+      Log.d('POST_EDITOR', `edit of ${post.id.slice(0, 8)} restored from the device`);
+      showToast(m.local_draft_restored(), 'info');
+    }
     if (!currentAuthToken) {
       try {
         currentAuthToken = await getToken();
@@ -407,6 +462,7 @@
 
       // Revoke new previews now that upload succeeded.
       newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
+      clearLocalDraft(EDIT_DRAFT_KIND, post.id);
       onSaved(updated);
     } catch (err) {
       if (isVideoPrepareError(err) && err.fault === 'aborted') {
@@ -416,7 +472,9 @@
       }
       // Accused, not debug-logged: this is the one failure an editor reports (see CreatePostForm).
       console.error('[POST_EDITOR] save failed', err);
-      errorMessage = publishFailureMessage(err, m.post_edit_save_error());
+      errorMessage = publishFailureMessage(err, m.post_edit_save_error(), {
+        associationName: post.association?.name,
+      });
     } finally {
       videoPreparation.finish();
       saving = false;
@@ -666,7 +724,7 @@
       {#snippet action()}
         <button
           type="button"
-          onclick={onCancel}
+          onclick={cancelEdit}
           class="text-text-muted hover:text-text-main focus-visible:ring-accent/50 shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition-colors outline-none focus-visible:ring-2"
         >
           {m.common_cancel_button()}

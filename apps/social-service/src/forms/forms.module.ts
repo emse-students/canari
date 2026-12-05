@@ -10,6 +10,7 @@ import { Submission } from './entities/submission.entity';
 import { FormReminder } from './entities/form-reminder.entity';
 import { OpeningReminder } from '../openings/entities/opening-reminder.entity';
 import { FormRespondent } from './entities/form-respondent.entity';
+import { FormSeatHold } from './entities/form-seat-hold.entity';
 import { FormAnswerHeld } from './entities/form-answer-held.entity';
 import { FormAnonymousTailReleased } from './entities/form-anonymous-tail-released.entity';
 import { FormFile } from './entities/form-file.entity';
@@ -19,6 +20,7 @@ import { FormFilesService } from './form-files.service';
 import { FormOrganiserAlertService } from './organiser-alert.service';
 import { FormFileRetentionScheduler } from './form-file-retention.scheduler';
 import { StaleOpenFormScheduler } from './stale-open-form.scheduler';
+import { PaymentQueueNoticeScheduler } from './payment-queue-notice.scheduler';
 import { AnonymousAnswerReleaseScheduler } from './anonymous-answer-release.scheduler';
 import { AssociationsModule } from '../associations/associations.module';
 import { FormReminderScheduler } from './forms-reminder.scheduler';
@@ -42,6 +44,8 @@ import { LydiaReconciliationScheduler } from './lydia-reconciliation.scheduler';
       FormReminder,
       OpeningReminder,
       FormRespondent,
+      // A seat held behind "Reserver ma place" (migration 186).
+      FormSeatHold,
       // An anonymous answer waiting for its batch (migration 178).
       FormAnswerHeld,
       FormAnonymousTailReleased,
@@ -67,6 +71,8 @@ import { LydiaReconciliationScheduler } from './lydia-reconciliation.scheduler';
     FormReminderScheduler,
     FormFileRetentionScheduler,
     StaleOpenFormScheduler,
+    // The cash answers waiting and the delegation requests' backfill (owner, 2026-12-01).
+    PaymentQueueNoticeScheduler,
     AnonymousAnswerReleaseScheduler,
     LydiaReconciliationService,
     LydiaReconciliationScheduler,

@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 Conversations refresh their leaves and drop revoked devices
 ([mls-protocol](../protocols/mls-protocol.md#the-periodic-leaf-refresh)). Two halves are deferred for
 key groups, and they are NOT the same question:

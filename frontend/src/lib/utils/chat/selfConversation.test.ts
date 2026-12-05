@@ -8,6 +8,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';
 
+// The title asks for the own profile once when it has no name yet (`selfConversationTitle`): no network here.
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  resolveUserDisplayName: vi.fn(async () => null),
+}));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalMessaging: {
     isMessageCatchupActive: false,
@@ -83,7 +88,7 @@ describe('the row of "Mes notes"', () => {
     );
     expect(pres).toEqual({
       conversationType: 'self',
-      contactId: SELF_GROUP,
+      contactId: ME,
       displayName: selfConversationTitle('', ME),
       displayNameResolved: true,
     });
@@ -381,5 +386,34 @@ describe('the loss notice of "Mes notes"', () => {
         },
       })
     ).toBe('unknown');
+  });
+});
+
+describe('resolveStoredConversationPresentation (the home widget baseline)', () => {
+  it('draws a stored notes row as the account itself, never as a group with its own id', async () => {
+    const { resolveStoredConversationPresentation } = await import('./conversations');
+    const meta = {
+      id: 'group-uuid-1',
+      name: 'Canari Stuff',
+      lifecycle: 'active',
+      updatedAt: 1,
+      kind: 'self',
+    } as unknown as Parameters<typeof resolveStoredConversationPresentation>[0];
+    const pres = resolveStoredConversationPresentation(meta, 'user-1');
+    expect(pres.conversationType).toBe('self');
+    expect(pres.contactId).toBe('user-1');
+  });
+
+  it('keeps an ordinary named group a group', async () => {
+    const { resolveStoredConversationPresentation } = await import('./conversations');
+    const meta = {
+      id: 'group-uuid-2',
+      name: 'Team',
+      lifecycle: 'active',
+      updatedAt: 1,
+    } as unknown as Parameters<typeof resolveStoredConversationPresentation>[0];
+    const pres = resolveStoredConversationPresentation(meta, 'user-1');
+    expect(pres.conversationType).toBe('group');
+    expect(pres.displayName).toBe('Team');
   });
 });

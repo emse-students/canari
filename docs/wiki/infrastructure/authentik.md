@@ -170,9 +170,44 @@ script runs compose under `env -i`):
    same minute, would not; the cause was not read, since that means opening `.env`) - so a
    pre-release would have refused here until the test stack was recreated on its current version by
    hand, done on 2026-11-20 ([the order](#the-order-the-hand-step-then-the-merge)); a stack that
-   drifts again is refused the same way, and the refusal names the exact hand command. **Up to
+   drifts again is refused the same way, and the refusal names the exact hand command.
+   **One difference is carried, not refused: an ENVIRONMENT staged in the `.env`, in DECLARED names,
+   whose values the OTHER container already runs** (owner, 2026-11-30). The case: a secret written into production's `.env` on 2026-11-28 for
+   the worker, which the 1.8.3 deploy recreated; the server, which never needed it, kept running the
+   older environment, so every later dry run of the server says `Recreate` - and the first stable
+   would have stopped at its cache step. When compose would recreate a container, the runner reads the
+   NAMES that differ between what it runs and what compose renders from the files now (`docker
+   inspect` and `docker image inspect` `.Config.Env`, `docker compose config --format json`, compared
+   inside `jq`; values never printed, never in an argument), then PROVES nothing else differs: compose's
+   own dry run, handed a private override that gives the container exactly the environment it runs
+   (`env_file: !reset []`, `environment: !override`, every `$` doubled), must say `Running` - so no
+   other field of the compose file, no field interpolated from the `.env` (a port) and not the image
+   differ (verified on a toy stack: an added variable passes, a changed `command` or an interpolated
+   label does not). The override holds every value of the container's environment, so it is written in
+   the run's 0700 dump directory (never a shared `/tmp`) by the shell whose `on_signal` deletes it,
+   never inside a `$(...)`, and the retention always selects one a SIGKILL left. **A differing name is
+   carried only when all three hold:** it is declared in `infrastructure/authentik/.env.example` -
+   **THE ONE LIST** of MiConnect stack variables, which `authentik-release.test.sh` holds to contain
+   every `${NAME}` compose.yml interpolates, every name a blueprint reads and the cache timeouts; it
+   is not a security setting (`# never-carried:` lines: `AUTHENTIK_COOKIE_SAMESITE`,
+   `AUTHENTIK_SECURE`, `AUTHENTIK_VERSION`); and **the value the recreated container would get is
+   EXACTLY the one its sibling (server for worker, worker for server, the same `.env`) runs right
+   now, healthy** - compared inside `jq` with the sibling's `.Config.Env`. So a release only brings a
+   container up to what production already runs. A hand-staged ROTATION is never carried: a new
+   `AUTHENTIK_SECRET_KEY` would sign everyone out, a new `PG_PASS` lock authentik out of its database,
+   a new CAS or MiGallery secret change a client in another repository uncoordinated - and the `.env`
+   backup, taken after such a change, could not undo it. Each stays refused, named with its reason and
+   the hand step (recreate on the host, check, re-run). An edit of a declared name in the host compose
+   file's own `environment:` block passes the compose proof like a `.env` line; it is carried only
+   when the sibling already runs that value, which makes the distinction moot. **Known behaviour, not
+   a defect** (review of #4282): a declared name removed by hand from BOTH the `.env` and the sibling
+   container counts as "sibling" and is carried - the recreated container then runs without it, which
+   is exactly what the sibling already runs, as the rule intends. **Up to
    here everything is read-only, and that is `deploy-stack.sh preflight`**, which both release jobs run
-   first and the daily `drift` job runs every morning. Then **the root disk's ceiling**: the shared
+   first and the daily `drift` job runs every morning. **The preflight asks the dry run EVERY time,
+   whatever the release would decide** (2026-11-30; before, a no-op or a record stopped it there): the
+   stable's cache step recreates server and worker even when the version does not move, so a staged
+   change it would refuse shows in the morning's `MiConnect production preflight`, before a release. Then **the root disk's ceiling**: the shared
    host's root filesystem must stay at or under 85 % (the `hosts` report's `DISK_FAIL_PERCENT`,
    [host-updates](host-updates.md#the-root-disk)) with the new image - estimated by the size of the image
    it replaces, an authentik release of the same line, so shared layers make the real download smaller
@@ -359,12 +394,15 @@ read-only reports that run independently, and one write:
   **A drift with a known cause is a warning until its date, and red after it**: each one is a row of
   `infrastructure/deploy/image-drift-known.txt` (project, service, the EXACT running image, an expiry
   date, the backlog entry), printed at the top of every report and as a `KNOWN ... until <date>`
-  warning. Only that image of that service passes; anything else about it is still a `DRIFT`. The
-  rows today:
+  warning. Only that image of that service passes; anything else about it is still a `DRIFT`. **A
+  service pinned and deliberately not running yet** is a row with `absent` in place of the running
+  image (2026-11-26): it holds only while nothing of that service runs - once it runs it is compared
+  like any other - and reads `KNOWN <service> absent ... until <date>`. The rows today:
 
   | Project | Service | Running | Until | Why |
   | --- | --- | --- | --- | --- |
   | `miconnect-test` | `postgresql` | `postgres:16-alpine` | 2026-12-31 | the test stack is not on PostgreSQL 18 yet ([backlog](../backlog.d/miconnect-compose-file-is-not-deployed.md)) |
+  | `miconnect-test`, `miconnect` | `gate` | `absent` | 2026-12-31 | the in-app browser gate (#4103) is pinned in `compose.yml` but put in by hand, and only once every sibling site gates itself - the rollout order the owner decided ([hand step](../frontend/leaving-in-app-browsers.md#miconnect-in-production---the-hand-step), [backlog](../backlog.d/p1-meta-in-app-browsers-are-left-not-used.md)) |
 - **Blueprints** (`infrastructure/authentik/blueprint-drift.sh`): the `prod-released` tree's
   `apply-blueprints.sh dry-run` against production - one transaction, rolled back, the very call every
   pre-release makes - red on any change. The worker is found by its compose labels (project
@@ -517,7 +555,7 @@ has taken it, and is deleted then - so the names older pages quote are kept here
 | policies | `Validate promo year`, `is-student`, `Merge attributes` | `miconnect-enrollment-validate-promo`, `-is-student`, `-merge-status` |
 | prompt stages | `Request School Status`, `Request Promo & Formation` | `miconnect-enrollment-ask-status`, `-ask-promo`, then (WP2, 2026-10-01) `-ask-affiliations`, `-ask-cursus` |
 | enrolment flows | `miconnect-enrollment-cas`, `miconnect-enrollment-alumni` | ONE flow, `miconnect-enrollment`, bound to both sources (WP2); the alumni flow and the prompt `-prompt-status` are deleted |
-| redirect stage | `Archives MINO logout redirect` | `miconnect-logout-redirect-archives` |
+| redirect stage | `Archives MINO logout redirect` | `miconnect-logout-redirect-archives`, then (2026-11-27, Archives MINO retired) `miconnect-logout-redirect-mino`, pointed at the wiki ([mino-access](mino-access.md#archives-mino-is-retired-2026-11-27)) |
 | flow (slug) | `mino-provider-invalidation-flow` | `miconnect-invalidation-mino` |
 | providers | `Archives MINO`, `Canari`, ..., `Provider for Sky` | `miconnect-<application slug>` |
 
@@ -678,10 +716,10 @@ listed at the end.
 | D43 the membership read | the same mapping, `miconnect-alumni-authentication` | the mapping carries `alumni_read = {cotisant, read_on}` (Paris date) under a key of its own, because the enrolment's cursus page REPLACES the prompt's `attributes`; the enrolment stores it as `attributes.alumni`; the Alumni source's OWN sign-in flow (`miconnect-alumni-authentication`: a user write, then the login) stores it at every later sign-in, its policy `miconnect-alumni-keep-only-the-read` reducing the prompt data to that one key IN PLACE, so a CAS account is never renamed. A `cotisant` other than `"1"`/`"0"` writes nothing and logs at warning: the last read keeps its date and expires with its year |
 | D47 routing page | `20-enrollment.yaml`, order 5-6 | `miconnect-enrollment-alumni-route`, bound on `miconnect-enrollment-from-alumni` (the plan's source is `alumni`): "I have a working School account" -> the redirect stage `miconnect-enrollment-alumni-to-cas` to the CAS-only sign-in `miconnect-auth-cas` (`40-authentication.yaml`), then the link flow `miconnect-alumni-link` with the authorization as `next`; the identity Alumnforce asserted is parked in the session and linked after the CAS with no second Alumnforce sign-in (owner, 2026-11-25, [sign-in paths](miconnect-sign-in-paths.md)); "I have none" -> the two usual pages. The CAS never sees it |
 | D44 link step | `45-consent.yaml`, `miconnect-authorization` order 30 and 40 | see below |
-| D42-D43 cotisant gate | `60-applications.yaml` | policy `miconnect-access-window-post-or-cotisant` + group `acces-<app>` on `migallery` and `cercle`, `policy_engine_mode: any` - the shape WP5 describes (D15), for these two apps only; WP5 extends it, it does not replace it. Their providers offer no refresh grant, which would bypass it ([below](#the-refresh-grant-is-closed-on-gated-providers-181)) |
+| D42-D43 cotisant gate | `60-applications.yaml` | policy `miconnect-access-window-post-or-cotisant` + group `acces-<app>` on `migallery` and `cercle`, and on `mino-wiki` since 2026-11-27 (owner: the SAME policy, its own group `acces-mino-wiki`, plus a third binding admitting the wiki's `mino-*` roles, [mino-access](mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle-owner-2026-11-27)), `policy_engine_mode: any` - the shape WP5 describes (D15), for these three apps only; WP5 extends it, it does not replace it. Their providers offer no refresh grant, which would bypass it ([below](#the-refresh-grant-is-closed-on-gated-providers-181)) |
 | claim `alumni_linked` | `10-mappings.yaml`, Canari's three providers | `miconnect-claim-alumni-linked`, scope `profile`: a boolean, true when the account holds a `UserSourceConnection` to `alumni`. Only Canari receives it (banner); the name is shared with core-service |
 | D49 link confirmation | `30-sources.yaml` | LIVE since the source is `POST_AUTO` (read 2026-11-23): see below |
-| D48 the merge, at sign-in | `30-sources.yaml`, `miconnect-alumni-authentication` order 1 | deny stage `miconnect-alumni-merge-refused` behind policy `miconnect-alumni-merge-or-refuse` (re-evaluated, `failure_result: true`): no mark on the pending user -> skipped; a mark Canari wrote (`attributes.alumni_merge_into`) that holds -> the Alumni connection moves onto the target and the duplicate is deleted in one transaction, the plan's pending user becomes the target, the person lands signed in as it; moved only if the target holds a CAS link, its name is the name Alumnforce asserts at THIS sign-in (folded as core-service's `normalizeName`), and the duplicate still carries the mark the sign-in began with (owner, 2026-11-24, D51), journalled as an Event `custom_alumni_merge`; a mark that does not hold -> nothing changes, `[ALUMNI_MERGE]` at error, an Event `custom_alumni_merge_refused`, the deny page ("contacte un administrateur"); a mark whose target no longer exists -> cleared, an ordinary sign-in. What must hold is in the blueprint's comment; `test-enrollment-flow.py` step M drives the merge, a hyphenated name, eleven refusals, a changed mark (`mark_changed`), the orphan and an orphan whose mark changed (kept) |
+| D48 the merge, at sign-in | `30-sources.yaml`, `miconnect-alumni-authentication` order 1 | deny stage `miconnect-alumni-merge-refused` behind policy `miconnect-alumni-merge-or-refuse` (re-evaluated, `failure_result: true`): no mark on the pending user -> skipped; a mark Canari wrote (`attributes.alumni_merge_into`) that holds -> the Alumni connection moves onto the target and the duplicate is deleted in one transaction, the plan's pending user becomes the target, the person lands signed in as it; moved only if the target holds a CAS link, its name is the name Alumnforce asserts at THIS sign-in (folded as core-service's `normalizeName`), and the duplicate still carries the mark the sign-in began with (owner, 2026-11-24, D51), journalled as an Event `custom_alumni_merge` (as built, deleted with the duplicate by `gdpr_compliance`: [D57](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183), fixed in `1.8.3`); a mark that does not hold -> nothing changes, `[ALUMNI_MERGE]` at error, an Event `custom_alumni_merge_refused`, the deny page ("contacte un administrateur"); a mark whose target no longer exists -> cleared, an ordinary sign-in. What must hold is in the blueprint's comment; `test-enrollment-flow.py` step M drives the merge, a hyphenated name, eleven refusals, a changed mark (`mark_changed`), the orphan and an orphan whose mark changed (kept) |
 
 **The link step (D44) sits in the authorization flow, and why.** It is the one flow EVERY
 application sign-in passes, and it runs signed in - which the link needs: authentik links an
@@ -759,8 +797,8 @@ line - would have opened it. Neither site refreshes: MiGallery, Le Cercle and Sk
 authorization code (`grant_type: 'authorization_code'`) and never send a refresh grant (read in their
 sources on 2026-11-25).
 
-**The rule: a provider whose application carries a policy binding offers no refresh.** `miconnect-migallery`
-and `miconnect-cercle` list `authorization_code` alone (`50-providers.yaml`), and carry no
+**The rule: a provider whose application carries a policy binding offers no refresh.** `miconnect-migallery`,
+`miconnect-cercle` and, since its gate (2026-11-27), `miconnect-mino-wiki` list `authorization_code` alone (`50-providers.yaml`), and carry no
 `offline_access` mapping. The grant type is refused first, at the parse, before the token is even looked
 up (`token/base.py:74-76`, `invalid_grant` with the cause `grant_type_not_configured`), so a refresh token
 that exists - planted, or minted under an older configuration - is refused too. A site that needs a
@@ -768,7 +806,7 @@ longer session signs in again through the authorization, where the gate decides.
 
 **Guarded by `test-refresh-gate.py`** (run by `test-blueprints.sh`, after the apply, on the instance
 itself): every application with a policy binding (expired ones included) has a provider with no
-`refresh_token` grant type and no `offline_access` mapping, MiGallery and Le Cercle among them (and the
+`refresh_token` grant type and no `offline_access` mapping, MiGallery, Le Cercle and MinoWiki among them (and the
 Reseau console, gated by its group since 2026-11-25); a refresh
 token planted on each is refused `400 invalid_grant` with nothing minted; and the control, the same token
 with the grant type put back for one request, refreshes - the hole the rule closes, since the planted
@@ -1000,14 +1038,15 @@ read from the host a client asks: the old name `auth.canari-emse.fr` still answe
 
 | Application (slug) | Provider | `client_id` | Who may enter | Refresh grant |
 |---|---|---|---|---|
-| Archives MINO (`archives`) | `miconnect-archives` | `SJ8aeGmN...` | anybody signed in | yes |
 | Canari (`canari`, `canari-dev`, `canari-local`) | `miconnect-canari`, `-canari-dev`, `-canari-local` | [below](#the-three-canari-providers-and-what-each-one-lets-a-client-come-back-to) | anybody signed in (dev and local: hidden tiles, not gated) | yes |
 | Cercle (`cercle`) | `miconnect-cercle` | `7s6QrKeD...` | the cotisant gate OR `acces-cercle` (D43) | no |
 | MiGallery (`migallery`) | `miconnect-migallery` | `GMU5F3Dn...` | the cotisant gate OR `acces-migallery` (D43) | no |
-| MinoWiki (`mino-wiki`) | `miconnect-mino-wiki` | `nep2XHic...` | anybody signed in | yes |
-| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the group `acces-reseau` ONLY | no |
+| MinoWiki (`mino-wiki`) | `miconnect-mino-wiki` | `nep2XHic...` | the cotisant gate OR `acces-mino-wiki` OR a `mino-*` group (D43, since 2026-11-27) | no |
+| Réseau MDE (`reseau`) | `miconnect-reseau` | `muAU7MIl...` | the groups `acces-reseau` (admin) and `acces-reseau-lecture` (read-only) ONLY | no |
 | Sky (`sky`) | `miconnect-sky` | `JJqZZbhI...` | anybody signed in | yes |
 
+Archives MINO (`archives`, `miconnect-archives`) is RETIRED (owner, 2026-11-27): `state: absent` entries
+delete its application and provider at the next stable ([mino-access](mino-access.md#archives-mino-is-retired-2026-11-27)).
 A `client_id` is not a secret (it travels in every authorization URL); the client SECRETS are in no
 file ([below](#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)).
 
@@ -1027,16 +1066,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   `name`, giving `firstName`/`lastName`). **`profile` is the console's OWN mapping,
   `miconnect-claim-reseau-profile`, not authentik's managed one**, which would send the name of EVERY
   group the person belongs to: it gives `name`, `given_name`, `preferred_username` and `groups`, the
-  last filtered to `["acces-reseau"]`. Nothing of the profile, the cursus, the school status, the
+  last filtered to the console's two groups, `acces-reseau` and `acces-reseau-lecture`: the claim is how
+  the console tells its admin role from its read-only one. Nothing of the profile, the cursus, the school status, the
   e-mail or any other membership (the id_token read in CI, for a member who holds another group too).
   `sub` is pinned to `hashed_user_id`, as on the three site providers. **`hashed_user_id` is not
   pairwise**: the same person has the same `sub` at every provider of this instance, so two services
   could join their records on it. Accepted (lead, 2026-11-25, on the security review): authentik
   2026.8 offers no pairwise subject mode, and every other mode it offers (uuid, username, e-mail) is
   as stable across services and more readable.
-- **The group `acces-reseau` alone admits**: one policy binding, order 0, no expression policy,
-  engine mode `all` (with one binding `any` and `all` agree; under `all` a binding added later can only
-  narrow who enters). The binding names `enabled: true` and `negate: false`, authentik's defaults,
+- **The groups `acces-reseau` and `acces-reseau-lecture` alone admit** (two roles since 2026-12-01,
+  owner: admin and read-only): one group binding each, orders 0 and 1, no expression policy, engine
+  mode `any`. It was `all` while there was one binding (with one binding they agree, and under `all` a
+  binding added later could only narrow who enters); with two group bindings `all` would demand BOTH
+  groups, so `any`, which admits exactly their union since every binding of the application is a group
+  binding. Each binding names `enabled: true` and `negate: false`, authentik's defaults,
   because an application with no enabled binding admits every account: a binding deleted, disabled or
   negated by hand is then a change the daily drift dry run reports and the next stable writes back
   (`test-blueprints.sh` plants the deletion and the disabling and reads each in the dry run).
@@ -1044,12 +1087,20 @@ The Rootz association's supervision console of the MDE network, a Python server 
   services (MiGallery, Le Cercle) and WP5 extends the SHAPE (a group `acces-<app>` per application),
   not the cotisant rule, to the others; an association's operator console is admitted by its operators'
   names alone. A person outside the group is refused at the authorization and is not shown the tile.
-- **The group is in the blueprint, its members are not.** An authentik administrator adds each Rootz
-  operator to `acces-reseau` by hand (Directory > Groups > `acces-reseau` > Users); no apply touches the
-  membership, and removing someone takes effect at their next sign-in.
-- **The terms flow, like every provider.** The notice of `45-consent.yaml` lists the services it names
-  by example and does not name this one; adding it is a new terms version, which asks every account
-  again, so it is the owner's call and was not taken here.
+- **The groups are in the blueprint, their members are not.** An authentik administrator adds each Rootz
+  operator to `acces-reseau` or `acces-reseau-lecture` by hand (Directory > Groups > the group > Users);
+  no apply touches the membership, and removing someone takes effect at their next sign-in.
+- **The terms flow, like every provider.** The notice of `45-consent.yaml` does not name the console,
+  by the owner's decision (2026-11-25, [item 12](../decisions/owner-decisions-of-2026-11-25.md)): an
+  internal tool for a few hand-picked operators. The full text of `/legal/miconnect` names it since its
+  minor revision of 2026-11-27, which asked nobody again
+  ([decisions](../decisions/owner-decisions-of-2026-11-27.md)).
+- **The `groups` claim sees DIRECT membership only.** The mapping asks
+  `request.user.groups.filter(name=...)` for each of the two groups, the user's own groups: a member
+  admitted through a CHILD group of one of them passes the binding (authentik's group binding follows
+  the hierarchy) but receives `groups: []`. Harmless while every operator is added to one of the two
+  groups itself, as the step above says; since the console reads its role from the claim, operators
+  added through a sub-group would need the mapping to walk the parents (`all_groups()`).
 - **Its client secret** is generated by authentik when the first stable that carries the provider
   applies the blueprints, lives in MiConnect's database only, and reaches the console's host by a
   pipe, never a message ([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client of the Reseau console").
@@ -1061,11 +1112,32 @@ another application - to a person the console's group never admitted - verifies 
 alone; only `aud` and `iss` say it was issued for the console.
 
 `test-blueprints.sh` asserts all of it on a built instance (`RESEAU-APP-OK`): the fields, the mappings,
-the one binding, and, driven, a person outside the group refused by authentik's access-denied answer and
+the two bindings, and, driven, a person in neither group refused by authentik's access-denied answer and
 not listed, a member listed and given a code redeemed with the secret and the verifier only, into an
 id_token whose issuer ends in `/application/o/reseau/`, whose `sub` is the hashed user id and whose
-`groups` is `acces-reseau` alone. `test-refresh-gate.py` probes its
+`groups` is `acces-reseau` alone, and a read-only member given a code whose `groups` is
+`acces-reseau-lecture` alone. `test-refresh-gate.py` probes its
 closed refresh grant like the other gated providers'.
+
+#### Jeu BDE: made by hand, kept, written down as it runs (owner, 2026-11-30)
+
+An administrator created the application `jeu-bde` and its provider `miconnect-jeu-bde` in the admin
+on 2026-11-29; the daily drift review found them the next day, and the owner KEPT them. They are in
+`50-providers.yaml` and `60-applications.yaml` exactly as production runs them, so the repo describes
+production and a later hand change to them shows in the drift dry run - not as a design of ours. They
+differ from our sites, and the blueprint keeps every difference: authentik's DEFAULT
+`openid`/`email`/`profile` mappings (the account's real e-mail), claims in the id_token, no policy
+binding (every account may sign in), no authentication flow of its own, one strict loopback redirect
+(`http://localhost:5173/auth/callback`, a development server). Its **client secret** is not named, like
+every provider's: authentik generated it on production and no apply touches it - `test-blueprints.sh`
+gives every provider a secret before its second apply and `test-secrets-kept.py` checks each survives
+([MIGRATION](../../../infrastructure/MIGRATION.md#3-github-secrets), the row "MiConnect client \"Jeu BDE\"").
+Its grants are the code AND the refresh token (`refresh_token_validity: days=30`, unlike the gated
+providers whose refresh grant is closed): with no binding there is no removal from a group for a refresh
+to outlive. **Sending the real address is a MATERIAL change of the MiConnect terms** (lead, 2026-11-30,
+[decisions](../decisions/owner-decisions-of-2026-11-30.md) item 11), folded into the `1.8.4` stable's one
+re-acceptance (version `2026-11-30`; the notice, the page and register M1 name it). Tightening it (a
+real redirect, our mappings, a gate) is its owner's call.
 
 ### The three Canari providers, and what each one lets a client come back to
 
@@ -1389,6 +1461,26 @@ and `authentik/flows/stage.py` at the `version/2026.8.0` tag, not assumed):
   "You've logged out of Canari" - the MiConnect session SURVIVES. So the three Canari providers run
   `miconnect-invalidation-signout` (`40-authentication.yaml`), which binds authentik's own
   `default-invalidation-logout` (a `user_logout` stage).
+- **`canari-passing-leave`** (`40-authentication.yaml`, 2026-12-04) binds the same logout stage, then
+  a static redirect stage to the school CAS's logout. Named by no provider: only a passing
+  computer's sign-out reaches it by URL, when MiConnect's end-session cannot come back
+  ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
+  `test-end-session.py` drives it and pins that no stage asks anything.
+- **The brand names its logout, `default-invalidation-flow`** (`70-brand.yaml`, 2026-12-04). Left
+  unset, `/flows/-/default/invalidation/` takes the first invalidation flow by slug the request may
+  run (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug) - which `canari-passing-leave` would
+  have become, signing every user out of the CAS. `test-end-session.py` asserts the resolution.
+  **Naming it is also a fallback for providers, and that changes one case**: in the pinned
+  `2026.8.6` image, the OIDC end-session view takes `provider.invalidation_flow or
+  brand.flow_invalidation` (`end_session.py`, and the same expression in SAML SLO `sp_slo.py` and
+  WS-Federation; the LDAP unbind slug and the session-end page's "sign out of authentik" link read
+  the brand flow too). A provider with NO invalidation flow, which answered `404` while the brand's
+  was unset, now runs `default-invalidation-flow` - a full MiConnect sign-out. Every
+  blueprint-managed provider names its own (`50-providers.yaml`: the three Canari providers
+  `miconnect-invalidation-signout`, the wiki `miconnect-invalidation-mino`, the five others
+  `default-provider-invalidation-flow`; the archives entry is `state: absent`), so none is
+  affected. Providers made by hand outside the blueprints were not listed: production was not read
+  for this.
 - **A `post_logout_redirect_uri` is refused without an `id_token_hint`** once the provider lists any
   `logout` redirect URI, and refused unless it matches one exactly (strict). The hint's expiry is
   NOT checked. Hence core-service returns MiConnect's id_token from `/api/auth/oidc/callback`, and
@@ -1408,7 +1500,10 @@ loses either, or the flow loses its logout stage.
 wiki ask again at their next sign-in (whether the wiki and the Archives, which carry a
 `logout_uri`, are also told by back-channel was not measured). And the school CAS keeps ITS OWN session: the next sign-in may go through CAS
 without a password, as the same CAS account. Choosing another CAS identity is CAS's sign-out, which
-Canari does not call.
+an ordinary Canari sign-out does not call. **A passing-computer ending does** (2026-12-04): MiConnect's
+end-session, then `https://cas.emse.fr/cas/logout`, which answers on its own page (it follows no
+`service` return); the Alumni (SAML) session is not ended
+([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
 
 **Applying it is a production write to the identity provider, owed to the user.** Like every
 blueprint change it is applied by the next STABLE release; a pre-release only dry-runs it. Until it
@@ -1485,7 +1580,8 @@ printed in full (the rollback):**
   flow all nine providers share. It now lives in `mino-provider-invalidation-flow`, set on
   `Archives MINO` and `MinoWiki` only; the default flow is stageless again, as its blueprint ships
   it. No application calls `end-session` today except, presumably, those two, so the reach of the
-  defect was the MINO pair's siblings.
+  defect was the MINO pair's siblings. (Since 2026-11-27 the stage is `miconnect-logout-redirect-mino`,
+  pointed at the wiki: the archives are retired, [mino-access](mino-access.md#archives-mino-is-retired-2026-11-27).)
 
 **Found and left, each with its reason:**
 
@@ -1505,15 +1601,15 @@ printed in full (the rollback):**
   info). **Applied the same day**: the file copied to `<miconnect-dir>/` (the previous one kept as
 `compose.yml.bak-2026-09-29`), `docker compose up -d`, both containers read back `info`, the
 `/authorize` probe answered `302` to `miconnect-auth` and no warning or error followed.
-- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, OPEN, a request
-  is with the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
+- **Some CAS returns reach MiConnect with no code and no state (measured 2026-09-29, closed 2026-12-02; a request had gone
+  to the DSI)**: `State check failed` on the OAuth callback, from a BARE callback URL (no `code`,
   no `state`), i.e. the CAS sends the browser to the callback without answering the authorization
   request. The first reading ("1 in 6 users") was an over-count: about half of the failures are
   non-browser callers (server-to-server probes, the school's own test of the replaced callback), the
   rest are real browsers, where the flow heals itself once on most clients and a client CAN stay out
   after repeated failures. The log stops at a NUL byte, so nothing after the container restart can be
   counted and the events table records only successes. Nothing was changed on MiConnect or the CAS.
-  Open: [backlog](../backlog.d/p2-some-cas-returns-reach-miconnect-with-no-code-and-no-state-and-a-client-can.md).
+  Closed by the owner 2026-12-02, no change on our side: [cas-callback-state](cas-callback-state.md#closed-again-by-the-project-owner-2026-12-02-no-change-on-our-side).
 - The CAS source sends no PKCE although the CAS advertises `S256`; application launch URLs still name
   `mitv.fr` and `canari-emse.fr` hosts; names mix French and English (`Personnel de l'école`,
   `School Worker`, `Provider for Sky`); the Cercle's tokens live 30 s / 2 min where every other
@@ -1584,12 +1680,12 @@ decide from it, is measured on [profiles-and-access](../profiles-and-access.md#1
 
 ## See also
 
-- [`services/core-service.md`](../services/core-service.md) — OIDC callback, JWT issuance, auth verification
-- [`architecture.md`](../architecture.md) — Auth flow diagram, per-request auth
-- [`infrastructure/nginx.md`](nginx.md) — `auth_request` configuration
-- [`infrastructure/backup.md`](backup.md) — Backup and restore procedures
-- [`infrastructure/MIGRATION.md`](../../../infrastructure/MIGRATION.md) — Server bootstrap and migration
-- [`cas-callback-state.md`](cas-callback-state.md) — a CAS sign-in that returns with no `code` and no `state`: cause, setting, measurements
+- [`services/core-service.md`](../services/core-service.md) - OIDC callback, JWT issuance, auth verification
+- [`architecture.md`](../architecture.md) - Auth flow diagram, per-request auth
+- [`infrastructure/nginx.md`](nginx.md) - `auth_request` configuration
+- [`infrastructure/backup.md`](backup.md) - Backup and restore procedures
+- [`infrastructure/MIGRATION.md`](../../../infrastructure/MIGRATION.md) - Server bootstrap and migration
+- [`cas-callback-state.md`](cas-callback-state.md) - a CAS sign-in that returns with no `code` and no `state`: cause, setting, measurements
 
 ## The terms of use are a stage of the authorization flow (2026-10-16)
 
@@ -1599,7 +1695,7 @@ collection of name and first name, as one required tick, for new AND existing ac
 > **THE HOLD ON PRODUCTION WAS LIFTED ON 2026-11-20** (it was held 2026-10-17 to 2026-11-20, and per
 > provider since 2026-11-18). `blueprints/45-consent.yaml` builds the flow on every instance, and
 > `50-providers.yaml` names it as the authorization flow of **every provider** (eight then, nine with
-> `miconnect-reseau` since 2026-11-25: `miconnect-archives`, `-canari`, `-canari-dev`, `-canari-local`,
+> `miconnect-reseau` since 2026-11-25, eight again since `miconnect-archives` was retired on 2026-11-27: `-canari`, `-canari-dev`, `-canari-local`,
 > `-cercle`, `-migallery`, `-mino-wiki`, `-reseau`, `-sky`), so the next stable's `apply-blueprints.sh apply` makes production ask: **a
 > person sees the terms page ONCE, at their next MiConnect authorization, whichever service starts
 > it, and never again for that version.** The lift came after the web reading (2026-11-17), the
@@ -1665,11 +1761,14 @@ collection of name and first name, as one required tick, for new AND existing ac
   (prompt, then user write) are bound to the policy `miconnect-consent-needed`, which is true while
   the stored version differs from the current one - so each version is asked once, for all services.
 - **The version is a literal in TWO places** in that file (the policy, the hidden prompt) and the
-  `updated` date of `frontend/src/routes/legal/miconnect/+page.svelte`. Change the text => change all
-  three, or the stage re-asks forever / never - plus `VERSION` in `test-consent-flow.py` and
-  `CONSENT_VERSION` in core-service's `miconnect-reader.client.ts`.
+  `acceptedVersion` of `frontend/src/routes/legal/miconnect/+page.svelte`. A MATERIAL change of the
+  text => change all three, or the stage re-asks forever / never - plus `VERSION` in
+  `test-consent-flow.py` and `CONSENT_VERSION` in core-service's `miconnect-reader.client.ts`.
   `check-consent-version.sh`, the first step of `test-blueprints.sh` in CI, fails while the five
-  disagree.
+  disagree, or while the page's `updated` is earlier than the version. **A MINOR revision moves
+  `updated` alone and asks nobody** (owner, 2026-11-27, [decisions](../decisions/owner-decisions-of-2026-11-27.md));
+  the notice the stage shows is two sentences and the link, and changes with no version: it is read at
+  every display of the stage.
 - **Driven, not only applied** (`test-consent-flow.py`, run by `test-blueprints.sh` in CI): a real
   password sign-in, then `/application/o/authorize/` on every provider. It proves the notice and
   link reach the challenge, a POST without the tick is refused and writes nothing, the tick writes
@@ -1683,6 +1782,78 @@ collection of name and first name, as one required tick, for new AND existing ac
   from the server-side definition, never from the POST, so a client cannot forge the version (a
   forged version and date in the POST are asserted ignored), and the write keeps every other
   attribute (`profile`, `school_status`, `promo`, `formation` asserted unchanged).
+- **No flow page when nothing is owed (2026-11-29).** The owner saw the page "Conditions
+  d'utilisation de MiConnect" flash at every sign-in, its title reading `d&#x27;utilisation`. It was
+  not the stage: it was the flow page's LOADING CARD, which prints the flow's title before the first
+  challenge arrives (`FlowExecutor.renderLoading`, `globalAK().flow.title`). Two causes, measured
+  read-only on production that night:
+  - **Every authorization loaded the flow page.** The four bindings were `evaluate_on_plan: false`,
+    `re_evaluate_policies: true`: always in the plan, decided at execution. authentik's authorize view
+    answers with the code ITSELF only when the plan holds nothing but its fulfilment stage and no
+    binding carries a re-evaluation marker (`FlowPlan.requires_flow_executor`, `flows/planner.py`);
+    otherwise it sends the browser to `/if/flow/miconnect-authorization/`, which skipped the stages
+    server-side and redirected - after the loading card had painted. Now every binding is
+    `evaluate_on_plan: true` (re-evaluation kept, for what happens once a stage IS in the plan): a
+    person who owes nothing never sees a flow page. The handoff gate is unchanged (it reads binding
+    names, not these flags).
+  - **A plan-time decision needs fresh caches - THE DANGER IS A STALE PLAN THAT OMITS A STAGE.**
+    authentik caches a flow plan per flow and account (not per session) and a policy result per
+    session and account, 300 s each by default, and saving the account invalidates neither. A cached
+    plan that holds a stage only costs a flash (the stage is re-evaluated and skipped). A cached plan
+    that LEFT ONE OUT lets the person past it: an administrator impersonating X builds a stageless plan
+    keyed on X, which X's own authorization then replays without the terms or the Alumni block; a
+    session already reminded caches a plan with no reminder, which another session of the same account
+    replays; a plan built before a date boundary (1 September, 1 February) replays after it. **With
+    the variables missing, that staleness is not a 300 s accident but the permanent behaviour.** So
+    `AUTHENTIK_CACHE__TIMEOUT_FLOWS` and `AUTHENTIK_CACHE__TIMEOUT_POLICIES` are `"0"` on server and
+    worker (django's 0 = stored already expired, never served): every plan reads the account as it
+    is, no clock decides. MiConnect's volume makes the uncached evaluation free; application access
+    policies (the cotisant gate) are fresh too.
+  - **The release puts them there, and refuses its blueprints without them (owner, 2026-11-30).** The
+    host's compose file is not the runner's to write, its `.env` is (and compose hands it to server
+    and worker). A stable's `serve-prod` runs `deploy-stack.sh set-caches` after the version and
+    before the blueprints: both lines set to `0` in the `.env` (backed up first, rewritten in place
+    like the tag line), server and worker recreated on the tag they run ONLY when that changed
+    something or a container does not run with them (sign-in down about a minute, once), the deploy's
+    after-checks; a failure puts the `.env` back, recreates on it and fails the job. Then
+    `deploy-stack.sh caches` is the GATE: it refuses unless `docker inspect` of BOTH containers shows
+    both at `0`, so the apply step, which runs only when every step above succeeded, never reaches a
+    caching MiConnect. The morning preflight (gate 8's job) WARNS while they are missing (the stable
+    writes them), and the daily `drift` job warns until a stable carrying this step is released, then
+    fails red if they disappear. Postgres reads the same `.env` and ignores them; nothing here
+    restarts it (a hand `docker compose up -d` of the whole stack would, once). **NOTHING STAGED BY
+    HAND RIDES ALONG:** before it writes, `set-caches` asks the version deploy's own question
+    (`refuse_unseen_changes`, step 2 of the deploy above): a difference of the environment alone, in
+    declared names (the cache lines among them), is carried by its recreate and named in the log; any
+    other difference is refused with the same hand step.
+  - **The test MiConnect (`miconnect-test`, the pre-release's stack) keeps authentik's 300 s caches.**
+    Only `serve-prod` runs `set-caches`; the test stack's host compose file and `.env` are not changed
+    by any release. So a reading on dev may still meet a stale plan within 300 s of an acceptance or a
+    session change - that is the test stack's state, NOT production's behaviour, and the Docker rig
+    (compose.yml) runs uncached like production.
+  - **Two authorizations at once in one session.** authentik keeps ONE plan per session
+    (`authentik/flows/plan`): an authorization started in a second tab overwrites the first tab's plan,
+    and a silent one (nothing owed) also clears it once it redirects - the first tab's flow page then
+    has no plan to run. authentik's own behaviour, as before this change (two flow pages already
+    overwrote each other); not fixed here, written down.
+  - **The title.** `flows/templates/if/flow.html` writes `"title": "{{ flow_title }}"` into a `<script>`,
+    so Django's HTML escape turns `'` into `&#x27;`, which a JS string keeps literally - not an
+    encoding fault: the stored text is clean UTF-8 (read on production, no mojibake marker in any
+    consent prompt). Every flow title we write uses U+2019 for the apostrophe. Of the three titles set
+    by hand on 2026-09-25 that still held an ASCII one, `default-authenticator-totp-setup` is the
+    configure flow of the live TOTP stage, offered under the MFA settings, so its title is now in
+    `40-authentication.yaml`; `default-request` and `default-source-enrollment` are named by nothing
+    on production (no source, brand, stage or binding outside their own; read 2026-11-30) and are left.
+
+  Held by `.github/scripts/tests/miconnect-flow-shell.test.mjs` (the four flags, the two cache
+  settings, no escapable character in a blueprint flow title) and driven by `test-consent-flow.py`:
+  step 0 reads every flow page's served title, step 4 asserts the authorize endpoint answers with the
+  code at once in the same session right after the acceptance, step 6 the same for every provider,
+  step 9 after the reminder; `authentik-release.test.sh` drives `set-caches` and `caches` against
+  its fake stack (written once, nothing restarted a second time, a failed recreate puts the `.env`
+  back, values never printed) and asserts the step precedes the apply. **By hand, only outside a
+  release:** `apply-blueprints.sh` alone must NOT be run while `deploy-stack.sh caches --project
+  miconnect` fails - the blueprints without the variables are the permanent stale-plan state above.
 - **Never in an impersonated session.** There `request.user` is the person impersonated, so an
   administrator was shown the terms and their tick would have landed on THAT account (driven
   2026-10-16). `miconnect-consent-needed` returns false when the session carries

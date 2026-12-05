@@ -114,7 +114,9 @@ describe('/notifications, the new-device alert', () => {
     const target = await render();
     expect(unreadDeviceNoticeCount()).toBe(0);
     expect(target.querySelector('[data-device-notice]')).not.toBeNull();
-    expect(target.querySelector('[data-device-notice] .bg-accent')).not.toBeNull();
+    expect(
+      target.querySelector('[data-device-notice] [data-unread-dot-slot]:not(.invisible)')
+    ).not.toBeNull();
     expect(
       JSON.parse(localStorage.getItem(ACCOUNT_KEY.deviceNotices('alice')) ?? '{}')
     ).toMatchObject({
@@ -129,7 +131,9 @@ describe('/notifications, the new-device alert', () => {
     document.body.innerHTML = '';
     const again = await render();
     expect(again.querySelector('[data-device-notice]')).not.toBeNull();
-    expect(again.querySelector('[data-device-notice] .bg-accent')).toBeNull();
+    expect(
+      again.querySelector('[data-device-notice] [data-unread-dot-slot]:not(.invisible)')
+    ).toBeNull();
   });
 
   it('opening the list asks the server which alerted devices were revoked since', async () => {
@@ -199,5 +203,12 @@ describe('a refused own device', () => {
 
     const target = await render();
     expect(target.querySelectorAll('[data-device-notice]')).toHaveLength(0);
+  });
+});
+
+describe('/notifications, scrollbar gutter', () => {
+  it('opts its scroller into a stable gutter, so a filter that shortens the list moves nothing', async () => {
+    const target = await render();
+    expect(target.querySelector('[data-scrollbar-gutter-stable]')).not.toBeNull();
   });
 });

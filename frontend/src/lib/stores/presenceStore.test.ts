@@ -12,6 +12,7 @@ import {
   whenAnyComesOnline,
 } from './presenceStore';
 import { TransportFailureError } from '$lib/utils/transportFailure';
+import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 
 /** What `/api/version` said about `POST /api/presence`: `null` is "no answer yet". */
 const capability = vi.hoisted(() => ({ presencePost: true as boolean | null }));
@@ -79,6 +80,23 @@ describe('a poll that gets no answer', () => {
     watchUsers(['user-a']);
     await checkPresenceNow();
     expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+    log.mockRestore();
+  });
+});
+
+describe('a beat the session ending cancelled', () => {
+  it.each([
+    ['expired', () => new SessionExpiredError()],
+    ['signing out', () => new SignOutInProgressError('request')],
+  ])('says one line and no error when the session is %s', async (_name, make) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    fetchMock.mockImplementation(() => Promise.reject(make()));
+    watchUsers(['user-a']);
+    await checkPresenceNow();
+    expect(error).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('session ended'));
     error.mockRestore();
     log.mockRestore();
   });
@@ -232,6 +250,20 @@ describe('whenAnyComesOnline', () => {
   it('starts polling the users it waits on', () => {
     whenAnyComesOnline(['bob'], vi.fn());
     expect(idsOfCall(fetchMock.mock.calls[0] ?? [])).toEqual(['bob']);
+  });
+
+  it('stops polling them once it fires or is cancelled, and leaves a hold someone else has', async () => {
+    const cancel = whenAnyComesOnline(['bob', 'carol'], vi.fn());
+    whenAnyComesOnline(['dave'], vi.fn());
+    watchUsers(['carol']); // a presence dot on screen
+    cancel();
+    presenceMap.set({ dave: true }); // the second waiter fires
+    await checkPresenceNow(); // the poll the first watch started, coalesced
+
+    fetchMock.mockClear();
+    await checkPresenceNow();
+
+    expect(fetchMock.mock.calls.flatMap((call) => idsOfCall(call))).toEqual(['carol']);
   });
 });
 

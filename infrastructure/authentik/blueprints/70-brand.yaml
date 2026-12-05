@@ -443,8 +443,15 @@ entries:
       branding_default_flow_background: "no_background.png"
       flow_authentication: !Find [authentik_flows.flow, [slug, "miconnect-auth"]]
       # Unset on this brand, where a fresh one points at the defaults - so /if/user/ has no settings
-      # flow to offer, and a brand-level logout falls back to the provider's own.
-      flow_invalidation: null
+      # flow to offer.
+      # THE BRAND'S LOGOUT IS NAMED, NEVER LEFT TO A LOOKUP (2026-12-04). With none set, authentik's
+      # `/flows/-/default/invalidation/` (/if/user/'s "Sign out", and any application sending its
+      # people there) takes the FIRST invalidation-designated flow by slug that the request may run
+      # (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug): `canari-passing-leave` sorts before
+      # `default-invalidation-flow`, and would have signed every MiConnect user out of the school CAS.
+      # Named here, which is what the lookup resolved to before that flow existed - no change for
+      # anyone. test-end-session.py asserts the resolution.
+      flow_invalidation: !Find [authentik_flows.flow, [slug, "default-invalidation-flow"]]
       flow_request: null
       flow_user_settings: null
       default_application: !Find [authentik_core.application, [slug, "canari"]]

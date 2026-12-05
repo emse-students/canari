@@ -16,6 +16,8 @@ import {
   VaultOwnerUnprovenError,
   LocalStateNotReadyError,
   isMlsManagerAbsent,
+  isMlsReloadUnreadable,
+  MlsReloadFailedError,
   MlsSessionVacantError,
   type MlsInitOptions,
 } from '$lib/mls-client';
@@ -65,7 +67,12 @@ import {
 } from './notificationReport';
 import { pushOutcomeForReport, reconcilePushRegistration } from './PushNotificationService';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
-import { toBase64, toHex, type MlsStateWriteLatch } from '$lib/utils/hex';
+import {
+  MlsCheckpointNotWrittenError,
+  toBase64,
+  toHex,
+  type MlsStateWriteLatch,
+} from '$lib/utils/hex';
 import type { StateLedgerChanges } from '$lib/mls-client/stateLedgers';
 import { noteFrameKept } from '$lib/mls-client/keptKeyGroupFrames';
 import { isTauriRuntime } from '$lib/utils/openExternal';
@@ -144,6 +151,13 @@ type SealOutcome =
 type ReloadOutcome = 'reloaded' | 'nothing-on-disk' | 'epoch-regression' | 'live-ahead';
 
 /**
+ * The close code a LEAVING page sends (RFC 6455 "going away"). The patched websocket plugin
+ * (`src-tauri/patches/tauri-plugin-websocket`, `GOING_AWAY`) stops forwarding frames on a connection
+ * closed with it: the number is the contract between the two, change both or neither.
+ */
+export const PAGE_LEAVING_CLOSE_CODE = 1001;
+
+/**
  * MLS service implementation for Tauri (mobile/desktop).
  * Delegates all cryptographic operations to the native Rust side via `invoke()`.
  */
@@ -168,6 +182,8 @@ export class TauriMlsService extends BaseMlsService {
   }
   /** The `pagehide` listener releasing the native socket with its page (see `connect`). */
   private _pageHideHandler: (() => void) | null = null;
+  /** True only while the `pagehide` release runs: the document dies, so nothing may wait on it. */
+  private pageLeaving = false;
   /** The `pageshow` listener asking for a new socket when the page SURVIVED its `pagehide`. */
   private _pageShowHandler: (() => void) | null = null;
   private wsUnlisten: (() => void) | null = null;
@@ -408,7 +424,12 @@ export class TauriMlsService extends BaseMlsService {
       this._pageHideHandler = () => {
         if (!this.ws) return;
         console.log('[WS] page leaving - releasing the native socket and its listener channel');
-        this.pauseSocket();
+        this.pageLeaving = true;
+        try {
+          this.pauseSocket();
+        } finally {
+          this.pageLeaving = false;
+        }
       };
       window.addEventListener('pagehide', this._pageHideHandler);
       // A `pagehide` the page SURVIVES (a bfcache entry restored, a navigation that did not
@@ -545,6 +566,21 @@ export class TauriMlsService extends BaseMlsService {
       this.deviceRevokedCallback?.();
       return;
     }
+    if (msgType === 'pin_reset_elsewhere') {
+      // The account's PIN was reset from another device, which purged this device's footprint. The
+      // session, if it is still unlocked on a PIN-derived key, re-seals its history under the new PIN
+      // (owner, 2026-12-02). The frame is sent once: a device that misses it finds the reset on its
+      // next reconnect or return to the screen (`pinResetElsewhereSuspected`).
+      console.warn('[WS RCV] pin_reset_elsewhere - the account PIN was reset on another device');
+      this.pinResetElsewhereCallback?.();
+      return;
+    }
+    if (msgType === 'key_packages_low') {
+      // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
+      // up now rather than at the next connection.
+      this.routeKeyPackagesLow(parsed);
+      return;
+    }
     if (msgType === 'welcome_request') {
       const requesterUserId = (parsed.requesterUserId as string) || '';
       const requesterDeviceId = (parsed.requesterDeviceId as string) || '';
@@ -606,11 +642,28 @@ export class TauriMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the native WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws) {
+    if (this.ws && this.claimDeparture(this.ws)) {
       this.ws.send(JSON.stringify({ type: 'disconnect' })).catch(() => {
         // Best-effort - ignore if the socket is already closing
       });
     }
+  }
+
+  /**
+   * Whether this sender may say `disconnect` on `ws`, recorded AT THE DECISION, before the plugin has
+   * accepted the frame - unlike the web, which records after its synchronous `send`.
+   *
+   * Recording on acceptance would bring the duplicate back: the native `send` settles a tick or more
+   * later, and the second sender of one departure runs in the same task (the `pagehide` release right
+   * after the departure's frame), so it would ask before the first answer came and send again. And a
+   * frame the plugin REFUSES is a connection it has already dropped (`Trying to work with closed
+   * connection`), on which no later frame can be accepted either - so consuming the claim there loses
+   * nothing a retry could have delivered.
+   */
+  private claimDeparture(ws: object): boolean {
+    if (this.departureAlreadySaid(ws)) return false;
+    this.noteDepartureSaid(ws);
+    return true;
   }
 
   /**
@@ -667,6 +720,37 @@ export class TauriMlsService extends BaseMlsService {
     this.wsUnlisten?.();
     this.wsUnlisten = null;
     this.ws = null;
+    if (this.pageLeaving) {
+      // THE DOCUMENT IS DYING, SO BOTH CALLS GO OUT NOW. The release below waits for the frame's
+      // acceptance before it asks for the native disconnect, and a page that has gone never runs
+      // that continuation: the plugin's reader then kept the connection and answered every gateway
+      // frame into the dead page's channel, `[TAURI] Couldn't find callback id N` every ~15 s
+      // after a reload (iPhone 12, 1.8.2-alpha.8, a language switch: 7 lines in 90 s). The two
+      // invocations are not awaited (the page is gone once this returns), so their order at the plugin is
+      // not guaranteed: an answer to the frame that beat the close would still be forwarded, but it needs a
+      // server round trip against two local IPC calls issued back to back. No watcher is registered, since nobody
+      // is left to read what it would learn.
+      // Not a second time on a socket the page's departure already said it on (`claimDeparture`).
+      const frame = this.claimDeparture(ws)
+        ? ws.send(JSON.stringify({ type: 'disconnect' }))
+        : Promise.resolve();
+      // A CLOSE CODED 1001 ("going away"), NOT `disconnect()`'s 1000: the plugin's reader mutes the
+      // connection on it, so the server's answer to this very close - which arrives after the page is
+      // gone - is not forwarded into the dead page's channel (`Couldn't find callback id`, one line
+      // per reload on the iPhone 12, 1.8.3-alpha.1). Closing with 1000 still left one.
+      const release = ws.send({
+        type: 'Close',
+        data: { code: PAGE_LEAVING_CLOSE_CODE, reason: 'page leaving' },
+      });
+      void frame.catch((e: unknown) =>
+        console.log(`[WS] page leaving: the disconnect frame was not accepted (${String(e)})`)
+      );
+      void release.catch((e: unknown) =>
+        console.log(`[WS] page leaving: the native release was refused (${String(e)}) - released.`)
+      );
+      console.log('[WS] Page leaving - disconnect frame and native release sent together.');
+      return;
+    }
     // THE SEND IS THE PROBE. A socket the OS closed under a backgrounding app delivers no `Close`
     // (the listener of a live one would have nulled `this.ws`), but its `send` REJECTS - and the
     // plugin has already dropped such a connection, so `disconnect()` on it can only answer
@@ -680,7 +764,13 @@ export class TauriMlsService extends BaseMlsService {
     const unwatch = ws.addListener((msg: WsMessage) => {
       if (msg.type === 'Close') closedNatively = true;
     });
-    void ws.send(JSON.stringify({ type: 'disconnect' })).then(
+    // A socket its departure was already said on skips the frame, so this path has NO probe of its
+    // own: whether that earlier send was accepted is not known here. It goes straight to the release,
+    // and a refused release is read below as the peer having ended the connection already.
+    const said = this.claimDeparture(ws)
+      ? ws.send(JSON.stringify({ type: 'disconnect' }))
+      : Promise.resolve();
+    void said.then(
       () => {
         if (closedNatively) {
           unwatch();
@@ -1125,8 +1215,14 @@ export class TauriMlsService extends BaseMlsService {
    * active first, so background engines stop writing before it reads, and refuses any reload
    * that would regress a live group's epoch.
    *
-   * A missing device key means there is nothing to decrypt with -- skip rather than throw, since
-   * this runs on every resume and a failure here must not break the resume sequence.
+   * A FAILURE IS CLASSIFIED AT ITS THROW, AND NEVER SWALLOWED (review of #4249). Until then every
+   * failure but a vacant slot was logged and resolved, so the resume carried on over a warm state the
+   * background engines may have overtaken. Now: a missing device key (once the native cache has been
+   * asked for it) and a saved state this key cannot open (`MLS_RELOAD_UNREADABLE`) cannot pass by
+   * retrying - reported to `reportMlsSessionLost`, the session reopens at the PIN gate, and this
+   * rejects with {@link MlsSessionVacantError}; anything else rejects with
+   * {@link MlsReloadFailedError}, and the resume stops with the hand-off still held, owed again.
+   * Only a reload that answered ends the hand-off ({@link releaseHandOff}).
    *
    * THE REFUSAL IS DECIDED IN RUST, UNDER THE MANAGER LOCK, AND THIS METHOD ONLY ACTS ON IT.
    * `reload_is_monotonic` grades group EPOCHS, and what a send or a decrypted frame moves is a
@@ -1140,13 +1236,20 @@ export class TauriMlsService extends BaseMlsService {
    *
    * `live-ahead` OBLIGES US to persist the live state: that is what makes the NEXT resume safe and
    * the only ordering under which a background engine starting later reads a state that is not
-   * already behind. Web keeps its own counter (`installUnlessOvertaken`) because its swap runs
+   * already behind. It is written THROUGH {@link persistCheckpoint} - rows before ratchet, and the
+   * ledgers in the same write - once the hand-off is released. Web keeps its own counter (`installUnlessOvertaken`) because its swap runs
    * off-thread; the two stay separate for that reason, not for lack of a shared one.
    */
   override async reloadStateFromDisk(): Promise<void> {
     if (!this._deviceKeyB64) {
-      console.warn('[MLS][Tauri] reloadStateFromDisk skipped - no device key in session.');
-      return;
+      // Biometric mode holds no key in the WebView: the native cache is asked first.
+      const resolved = await this.resolveSessionDeviceKey().catch((e: unknown) => {
+        throw new MlsReloadFailedError(e);
+      });
+      if (!resolved) {
+        reportMlsSessionLost('resume found no device key');
+        throw new MlsSessionVacantError(new Error('no device key in this session'));
+      }
     }
     // THE INDEX GOES BEFORE THE SWAP: a send racing the reload re-reads the state (or is refused by
     // it natively) instead of trusting an index of the state being replaced.
@@ -1166,15 +1269,45 @@ export class TauriMlsService extends BaseMlsService {
         // background Welcome whose answer it never read): settled like this session's own.
         this.settleAfterStateReplaced();
       } else if (outcome === 'live-ahead') {
-        console.warn(
-          '[MLS][Tauri] Resume reload SKIPPED: the live manager holds a send or a decrypted frame that mls.bin does not - reloading would put the ratchet back. Persisting the live state instead.'
-        );
-        await this.persistState(this._deviceKeyB64).catch((e) => {
+        // AFTER A HAND-OFF THIS IS AN ACCUSATION, NOT A SKIP: every MLS operation was parked from the
+        // leave's export to this reload (`holdForHandOff`), so an advance here came through a path
+        // the hand-off does not gate - and the persist below erases whatever the background engines
+        // did meanwhile. Without a hand-off (none was taken) it is the known skip.
+        const line =
+          '[MLS][Tauri] Resume reload SKIPPED: the live manager holds a send or a decrypted frame that mls.bin does not - reloading would put the ratchet back. Persisting the live state instead.';
+        if (this.isHandedOff) {
+          console.error(
+            `${line} The state was handed off at the leave, so an UNGATED path advanced the ratchet after its export.`
+          );
+        } else console.warn(line);
+        // THE HAND-OFF ENDS FIRST, THEN THE LIVE STATE IS WRITTEN AS A CHECKPOINT (review of #3851).
+        // It used to be a bare `persistState`, outside both holds of rows before ratchet: it waited
+        // neither for a frame between its decrypt and its row (`RowsOwedLedger`) nor stored the
+        // buffered rows first, so it could make durable an advance whose row was only in memory -
+        // and it staged no ledger, so the advance landed without its seen marks (a re-accusation at
+        // the next cold start). `persistCheckpoint` takes both holds in their order and stages the
+        // ledgers in the same write. Released BEFORE it, because a row mark could otherwise wait on
+        // an operation the hand-off parks while the checkpoint waits on that mark: the reload has
+        // answered, so the parked work runs against the live state, and the checkpoint takes it too.
+        this.releaseHandOff(`resume reload: ${outcome}`);
+        await this.persistCheckpoint().catch((e) => {
+          // REFUSED KEEPS ITS MEANING: a refusal at `rows` leaves the file behind the frames whose
+          // rows are not stored, which the server still lists - the next checkpoint writes the rest.
+          // That refusal was said at ERROR where it was decided (`holdRowsForExport`): one line.
+          if (e instanceof MlsCheckpointNotWrittenError && e.step === 'rows') {
+            console.info(
+              '[MLS][Tauri] The live state after a skipped reload is not written yet: its rows come first (said above)'
+            );
+            return;
+          }
           console.error('[MLS][Tauri] Persist of the live state after a skipped reload failed:', e);
         });
+        return;
       } else {
         console.log(`[MLS][Tauri] Resume reload not applied (${outcome}) - live state kept.`);
       }
+      // The reload answered: the state the background engines left is the current one.
+      this.releaseHandOff(`resume reload: ${outcome}`);
     } catch (e) {
       if (isMlsManagerAbsent(e)) {
         // NO NATIVE SESSION UNDER A RESUMING ONE: a teardown ran (a sign-out, a failed install or
@@ -1185,9 +1318,13 @@ export class TauriMlsService extends BaseMlsService {
         reportMlsSessionLost('resume found no native session');
         throw new MlsSessionVacantError(e);
       }
-      // Non-fatal: the warm state stays in place. Losing the reload risks clobbering a background
-      // advance, so this must be loud even though it does not abort the resume.
-      console.error('[MLS][Tauri] reloadStateFromDisk failed:', e);
+      if (isMlsReloadUnreadable(e)) {
+        // The saved state does not open with this session's key: no retry changes that.
+        reportMlsSessionLost('resume could not open the saved state');
+        throw new MlsSessionVacantError(e);
+      }
+      console.error('[MLS][Tauri] reloadStateFromDisk failed - the resume stops and is owed:', e);
+      throw new MlsReloadFailedError(e);
     }
   }
 
@@ -1358,9 +1495,17 @@ export class TauriMlsService extends BaseMlsService {
     return true;
   }
 
-  protected async changeDeviceKeyImpl(newDeviceKeyB64: string): Promise<void> {
+  protected async changeDeviceKeyImpl(
+    newDeviceKeyB64: string,
+    _latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
+  ): Promise<void> {
+    // The ledgers ride the same command, applied before its export (`stateLedgers.ts`).
+    await this.persistState(newDeviceKeyB64, ledgers);
+    // MOVED ONLY ONCE THE RE-SEAL LANDED (review of #4375): set before it, a rejected write left this
+    // field on the new key while the disk, the vault and the checkpoint key stayed on the old one,
+    // and the next key-package forget sealed `mls.bin` under a key nothing could open at the resume.
     this._deviceKeyB64 = newDeviceKeyB64;
-    await this.persistState(newDeviceKeyB64);
 
     // Always regenerate the keystore key for background push, regardless of the biometric flag.
     // The keystore key is required for FCM decryption even without biometrics.
@@ -1483,14 +1628,22 @@ export class TauriMlsService extends BaseMlsService {
       `[MLS][Tauri] generateKeyPackage native batch path needed=${needed}${counted ? '' : ' (no count - fallback only)'}`
     );
 
-    // Single native command: generate fallback + OTKPs + persist encrypted state.
-    const nativeBatch = await invoke<NativeKeyPackageBatchResult>(
-      'generer_key_packages_et_persister',
-      {
-        deviceKeyB64,
-        count: needed,
+    // Single native command: generate fallback + OTKPs + persist encrypted state. IN A SHARED
+    // CHECKPOINT TURN, with the key read inside it (`inSharedCheckpointTurn`): the caller's key may be
+    // one a re-seal is moving away from, and this command seals `mls.bin` with what it is handed.
+    const nativeBatch = await this.inSharedCheckpointTurn(() => {
+      const keyAtWrite = this._deviceKeyB64;
+      // Only a key that MOVED is said: biometric mode asks with '' and seals under the session key.
+      if (deviceKeyB64 && keyAtWrite !== deviceKeyB64) {
+        console.log(
+          '[MLS][Tauri] generateKeyPackage: the key changed since the round was asked - sealing under the current one'
+        );
       }
-    );
+      return invoke<NativeKeyPackageBatchResult>('generer_key_packages_et_persister', {
+        deviceKeyB64: keyAtWrite,
+        count: needed,
+      });
+    });
     const dated = (kp: NativeDatedKeyPackage): DatedKeyPackage => ({
       bytes: Uint8Array.from(kp.public),
       notAfterSecs: kp.notAfterSecs,
@@ -1498,13 +1651,8 @@ export class TauriMlsService extends BaseMlsService {
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);
 
-    // Publish the static fallback KP (always refreshed on connection).
-    await this.publishKeyPackage(fallback);
-
-    // Bulk-publish new pool prekeys if any.
-    if (poolPackages.length > 0) {
-      await this.publishKeyPackages(poolPackages);
-    }
+    // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.
+    await this.publishMintedRound(fallback, poolPackages);
 
     return fallback;
   }
@@ -1524,10 +1672,13 @@ export class TauriMlsService extends BaseMlsService {
    * measurement was taken on.
    */
   protected async forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number> {
-    return invoke<number>('oublier_key_packages', {
-      deviceKeyB64: this._deviceKeyB64,
-      keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
-    });
+    // In a shared checkpoint turn, the key read inside it: see `generateKeyPackageImpl`.
+    return this.inSharedCheckpointTurn(() =>
+      invoke<number>('oublier_key_packages', {
+        deviceKeyB64: this._deviceKeyB64,
+        keyPackages: publicKeyPackages.map((kp) => Array.from(kp)),
+      })
+    );
   }
 
   /**

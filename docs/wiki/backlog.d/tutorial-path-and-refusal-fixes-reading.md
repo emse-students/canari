@@ -1,0 +1,20 @@
+## P3 - read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
+
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+Fixes of the 1.8.4-alpha.1 readings ([minesweeper](../frontend/modules/minesweeper.md#the-tutorial-path-owner-2026-11-27)), none of which could be confirmed off a device. The readings that close this entry, on the first alpha carrying them:
+
+- iPhone 12: Games > Learn opens AT ITS TOP (the "Games" back link visible under the header, the title at its normal place), and stays so.
+- iPhone 12: the solved screen's "Retour au parcours" is pinned and clears the tab bar, at scroll 0 and at the end.
+- Mi 9T: on the basics tab node 2 no longer overlaps Le Pic.
+- Mi 9T: the HEIC refusal notice (`image_not_cleanable`) disappears when a valid GIF is picked next.
+
+PASS when all four hold. Delete this file on PASS.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T, dark theme, [sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): the Mi 9T's first bullet PASSES, the HEIC bullet is not read.** On the basics tab (2 of 5 done) the current node 2 sits clear of Le Pic, who stands beside it on the path with a gap and no overlap; the two done nodes are green checks, the locked ones grey, the lesson bar and the "Continuer" button are above the tab bar. The HEIC refusal notice cleared by a valid GIF needs a picked file (off limits for this lane). Left: the iPhone's two bullets and the HEIC/GIF bullet.

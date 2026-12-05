@@ -8,6 +8,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
   Inject,
@@ -26,10 +27,11 @@ import {
   writablePermissions,
 } from './collection-policy';
 import {
-  assertInstitutionMemberWrite,
+  assertInstitutionReachFlagsByPlatformAdmin,
   assertWithinGrantCeiling,
   grantCeiling,
   LAST_MEMBER_MANAGER,
+  logInstitutionMemberWrite,
   logSuperAdminExcludedGrant,
   type GranterStanding,
   type MemberGranter,
@@ -43,7 +45,9 @@ import {
 } from '../common/secret-box';
 import { HttpService } from '@nestjs/axios';
 import { InjectRepository } from '@nestjs/typeorm';
+import { stampDelegationRequest, tellDelegationRequest } from './delegation-request-notice';
 import { assertCotisationModeClearable } from './members-only-gate';
+import { lockAssociationsReachedByCoorganisation } from './association-delete-lock';
 import { isUUID } from 'class-validator';
 import { In, IsNull, Not, Repository, type EntityManager, type SelectQueryBuilder } from 'typeorm';
 import { randomBytes, hkdfSync } from 'crypto';
@@ -158,12 +162,11 @@ import {
   type PresentableEventRow,
 } from './event-presentation';
 import { AssociationCalendarEventCoOwner } from './entities/association-calendar-event-co-owner.entity';
+import { POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION } from './post-event-link';
 import { deriveCotisationTag } from './cotisation-tag.util';
 import {
-  RESERVED_SLUGS,
   SLUG_EXHAUSTED,
   SLUG_MAX_ATTEMPTS,
-  SLUG_PATTERN,
   isSlugUniqueViolation,
   slugCandidates,
 } from './association-slug.util';
@@ -202,8 +205,8 @@ import { RedisService } from '../common/redis/redis.service';
 import {
   NotificationPushFailedError,
   PostNotificationsService,
-  SYSTEM_ACTOR_NAME,
 } from '../posts/post-notifications.service';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import {
   ASSOCIATIONS_UNDER_BDE_AGENDA_RIGHT_SQL,
@@ -292,6 +295,8 @@ import {
   eventWriteSide,
   partnerOrganiserOnlyRefusal,
   type EventWriteSide,
+  eventRewriteRefusal,
+  isKindDecisionOnly,
 } from './event-write-side';
 import {
   EVENT_REOPEN_NOTIFICATION_TYPE,
@@ -385,7 +390,7 @@ function toMillis(value: Date | string | null): number | null {
  */
 /**
  * The tier a caller writing to an existing event was established at, by the controller's single
- * `assertMayWriteEvent`. Global admins act across associations, and so does a caller whose `isBde`
+ * `assertMayRegulateEvent`. Global admins act across associations, and so does a caller whose `isBde`
  * is set - which since WP6c step 2 means "may validate THIS event" (`mayValidateEvent`: the BDE of
  * a space the event association reaches), never "is a BDE somewhere". Everybody else was checked
  * against the association in the URL and may act only on events it owns or co-owns.
@@ -839,43 +844,11 @@ export class AssociationsService {
       // Refused before any write: an association or a list addresses a campus, never everyone.
       assertAudienceAllowedForType(dto.type ?? 'association', normaliseRules(placement.audiences));
     }
-    const explicitSlug = dto.slug?.trim() ? dto.slug : null;
-    if (explicitSlug !== null && !SLUG_PATTERN.test(explicitSlug)) {
-      throw new BadRequestException(
-        'Slug must start with a letter or digit and contain only lowercase letters, digits, and hyphens (2-50 chars)'
-      );
-    }
-    if (explicitSlug !== null && RESERVED_SLUGS.has(explicitSlug)) {
-      throw new BadRequestException('This slug is reserved');
-    }
     // The logo is normally set by the upload path; a value sent here is held to the same allowlist.
     const logoUrl = dto.logoUrl?.trim() ? dto.logoUrl.trim() : null;
     if (logoUrl !== null) {
       assertAssociationImageUrl(logoUrl);
       await assertNotQuestionImage(this.assoRepo, logoUrl);
-    }
-
-    if (explicitSlug !== null) {
-      // An old client's own slug: refused when taken, as before. The unique index still arbitrates
-      // a race between this read and the insert.
-      const existing = await this.assoRepo.findOne({ where: { slug: explicitSlug } });
-      if (existing) {
-        throw new BadRequestException('An association with this slug already exists');
-      }
-      try {
-        return await this.insertAssociation(
-          dto,
-          explicitSlug,
-          logoUrl,
-          userId,
-          isGlobalAdmin,
-          placement
-        );
-      } catch (err) {
-        if (!(await isSlugUniqueViolation(err, this.catalogQuery))) throw err;
-        this.logger.warn(`[slug] explicit slug ${explicitSlug} was taken between check and insert`);
-        throw new BadRequestException('An association with this slug already exists');
-      }
     }
 
     // DERIVED: each candidate is its own transaction, because a unique violation aborts the one it
@@ -1242,10 +1215,10 @@ export class AssociationsService {
   /**
    * Inserts ONE membership row: the ONE place a member is written, whether by `addMember` or by a
    * placement's first admin. The bitmask is narrowed to what the kind may hold; the GRANTER is judged
-   * here, so no caller can skip it - the institution rule (`assertInstitutionMemberWrite`) and the
-   * grant ceiling (`member-flag-ceiling.ts`), then the audit line of a super-admin's excluded grant.
-   * The placement passes its platform admin, whose ceiling is every flag but who is still held to
-   * the institution rule. The roster never crosses the review cohort's boundary.
+   * here, so no caller can skip it - the grant ceiling (`member-flag-ceiling.ts`, one rule for every
+   * kind, an institution included since 2026-12-02), then the audit line of a super-admin's excluded
+   * grant. The placement passes its platform admin, whose ceiling is every flag. The roster never
+   * crosses the review cohort's boundary.
    */
   private async insertMembership(
     manager: EntityManager,
@@ -1257,8 +1230,14 @@ export class AssociationsService {
   ): Promise<AssociationMember> {
     const permissions = writablePermissions(association.type, member.permissions);
     const ctx = { associationId: association.id, what };
-    assertInstitutionMemberWrite(this.logger, association.type, granter, 0, permissions, ctx);
-    const standing = await this.judgeMemberFlags(granter, association.id, 0, permissions, what);
+    const standing = await this.judgeMemberFlags(
+      granter,
+      association.id,
+      association.type,
+      0,
+      permissions,
+      what
+    );
     await assertRosterStaysOnOneSide(manager, association.id, member.userId);
     const saved = await manager.save(
       manager.create(AssociationMember, {
@@ -1271,6 +1250,14 @@ export class AssociationsService {
       })
     );
     logSuperAdminExcludedGrant(this.logger, standing, 0, permissions, ctx);
+    logInstitutionMemberWrite(
+      this.logger,
+      association.type,
+      granter.isGlobalAdmin,
+      0,
+      permissions,
+      ctx
+    );
     return saved;
   }
 
@@ -1647,8 +1634,11 @@ export class AssociationsService {
       // co-organisation decision's `KEY SHARE`, which waited on them (`40P01`). `FOR UPDATE`, not
       // `FOR NO KEY UPDATE`: only the former conflicts with `KEY SHARE`. The account erasure takes
       // its associations first too (`ERASURE_ASSOCIATION_LOCK_SQL`), so the two never cross.
-      await manager.query(`SELECT 1 FROM associations WHERE id = $1 FOR UPDATE`, [id]);
-      this.logger.debug(`[ASSO] DELETE ${id}: association locked`);
+      // AND every association its events' co-organisation reaches, in id order, in the same
+      // statement: two deletes of associations that co-organise each other's events crossed their
+      // cascades (`40P01`) when each held only its own row (`association-delete-lock.ts`).
+      const held = await lockAssociationsReachedByCoorganisation(manager, id);
+      this.logger.debug(`[ASSO] DELETE ${id}: ${held} association(s) locked in id order`);
       await this.assertMayReleaseDependents(manager, id, isGlobalAdmin);
       // Its Lydia cashier rows go with it (ON DELETE CASCADE), and with them every membership: a
       // Tresorier, a Vendeur or a Responsable's other number still live would keep its rights at
@@ -2058,8 +2048,8 @@ export class AssociationsService {
 
   /**
    * Adds a user to an association with the given role and permission bitmask. Throws if they are
-   * already a member; the rights a granter may hand out and the institution rule are judged in
-   * `insertMembership`, the one writer.
+   * already a member; the rights a granter may hand out are judged in `insertMembership`, the one
+   * writer.
    */
   async addMember(dto: AddMemberDto & { associationId: string }, granter: MemberGranter) {
     const { associationId, userId } = dto;
@@ -2107,9 +2097,9 @@ export class AssociationsService {
 
   /**
    * Updates a member's role label and/or permission bitmask. Blocks removal of all flags from the
-   * last admin, unless bypassLastAdmin is true (global admin or BDE). Refuses an institution's
-   * member to anyone but the platform admin, and a bitmask that changes a flag `granter` does not
-   * hold - granted OR revoked (`member-flag-ceiling.ts` says why both).
+   * last admin, unless bypassLastAdmin is true (global admin or BDE). Refuses a bitmask that changes
+   * a flag `granter` does not hold - granted OR revoked (`member-flag-ceiling.ts` says why both) -
+   * whatever the kind, an institution included.
    */
   async updateMemberRole(
     associationId: string,
@@ -2131,10 +2121,6 @@ export class AssociationsService {
       ? writablePermissions(kind, membership.permissions)
       : membership.permissions;
     if (permissions !== undefined && kind) permissions = writablePermissions(kind, permissions);
-    assertInstitutionMemberWrite(this.logger, kind, opts.granter, before, permissions ?? before, {
-      associationId,
-      what: 'updateMemberRole',
-    });
     let flagWrite: { before: number; standing: GranterStanding } | null = null;
     if (permissions !== undefined) {
       flagWrite = {
@@ -2142,6 +2128,7 @@ export class AssociationsService {
         standing: await this.judgeMemberFlags(
           opts.granter,
           associationId,
+          kind,
           before,
           permissions,
           'updateMemberRole'
@@ -2198,18 +2185,25 @@ export class AssociationsService {
         what: 'updateMemberRole',
       });
     }
+    logInstitutionMemberWrite(
+      this.logger,
+      kind,
+      opts.granter.isGlobalAdmin,
+      before,
+      permissions ?? before,
+      { associationId, what: 'updateMemberRole' }
+    );
     return { ...membership, ...changes };
   }
 
   /**
    * Removes a member from the association. Blocks removal of the last admin, unless bypassLastAdmin
-   * is true (global admin or BDE), and an institution's member to anyone but the platform admin or
-   * the member itself. HELD TO THE GRANT CEILING like a revocation: removing a member takes away
-   * every flag it holds, and a remover that could part with a member above its own rights could
-   * re-add them with 0 and strip what it may not revoke. So a target holding a flag beyond the
-   * remover's ceiling needs a super-admin or the platform admin. Leaving (removing oneself, which
-   * `leaveAssociation` is) is judged by neither the institution rule nor the ceiling, an
-   * institution included; only the last-member-manager guard applies.
+   * is true (global admin or BDE). HELD TO THE GRANT CEILING like a revocation: removing a member
+   * takes away every flag it holds, and a remover that could part with a member above its own rights
+   * could re-add them with 0 and strip what it may not revoke. So a target holding a flag beyond the
+   * remover's ceiling needs a super-admin or the platform admin (an institution has no super-admin:
+   * the platform admin). Leaving (removing oneself, which `leaveAssociation` is) is not judged by the
+   * ceiling; only the last-member-manager guard applies.
    */
   async removeMember(
     associationId: string,
@@ -2230,22 +2224,16 @@ export class AssociationsService {
     if (!membership) {
       throw new NotFoundException('Member not found');
     }
-    // LEAVING (the "Quitter" button, `leaveAssociation`), an institution included: the institution
-    // rule and the ceiling judge a write on SOMEONE ELSE; removing oneself writes no right onto
-    // anyone. Only the last-member-manager guard below can refuse it.
+    // LEAVING (the "Quitter" button, `leaveAssociation`): the ceiling judges a write on SOMEONE
+    // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
+    // can refuse it.
     const leaving = opts.granter.userId === targetUserId;
+    const kind = leaving ? null : await this.kindOf(associationId);
     if (!leaving) {
-      assertInstitutionMemberWrite(
-        this.logger,
-        await this.kindOf(associationId),
-        opts.granter,
-        membership.permissions,
-        0,
-        { associationId, what: 'removeMember' }
-      );
       await this.judgeMemberFlags(
         opts.granter,
         associationId,
+        kind,
         membership.permissions,
         0,
         'removeMember'
@@ -2281,6 +2269,19 @@ export class AssociationsService {
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
+    }
+    if (!leaving) {
+      logInstitutionMemberWrite(
+        this.logger,
+        kind,
+        opts.granter.isGlobalAdmin,
+        membership.permissions,
+        0,
+        {
+          associationId,
+          what: 'removeMember',
+        }
+      );
     }
     // The reverse of `addMember`'s sweep: the posts the membership opened (D21) must leave the feed.
     await this.invalidatePostListCaches();
@@ -2349,8 +2350,8 @@ export class AssociationsService {
    * THE "QUITTER" BUTTON (owner, 2026-11-03): every member may leave an association from its page
    * without asking anyone, except its last holder of `MANAGE_MEMBERS` (`LAST_MEMBER_MANAGER`). It
    * acts on the caller's OWN row only - the target is the vouched identity, never a parameter - so
-   * it is `removeMember` with the caller as both remover and removed: no ceiling, no institution
-   * rule, and no BDE bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
+   * it is `removeMember` with the caller as both remover and removed: no ceiling, and no BDE
+   * bypass of the last-manager guard (a leaver speaks for itself, not as a BDE).
    */
   async leaveAssociation(associationId: string, userId: string) {
     this.logger.debug(`leaveAssociation: association=${associationId} user=${userId.slice(0, 8)}`);
@@ -2383,10 +2384,21 @@ export class AssociationsService {
   private async judgeMemberFlags(
     granter: MemberGranter,
     associationId: string,
+    kind: Association['type'] | null,
     before: number,
     after: number,
     what: string
   ): Promise<GranterStanding> {
+    // An institution's BDE-only flags are the platform admin's alone, holder or not (2026-12-02):
+    // judged first, so the refusal names that rule and not the ceiling.
+    assertInstitutionReachFlagsByPlatformAdmin(
+      this.logger,
+      kind,
+      granter.isGlobalAdmin,
+      before,
+      after,
+      { associationId, what }
+    );
     const standing = await this.granterStanding(granter, associationId);
     const ceiling = grantCeiling(standing);
     this.logger.debug(
@@ -2662,8 +2674,8 @@ export class AssociationsService {
   }
 
   /**
-   * Ensures a post may reference a validated agenda event (same association).
-   * Returns the event id or null when omitted.
+   * Ensures a post may reference a validated agenda event: one its association ORGANISES or
+   * CO-ORGANISES (`post-event-link.ts`). Returns the event id or null when omitted.
    *
    * With `manager` (the post write's transaction, `PostsService.saveWithEventLink`) the event row is
    * read `FOR SHARE`, which conflicts with the `FOR NO KEY UPDATE` a presentation switch holds
@@ -2681,17 +2693,29 @@ export class AssociationsService {
     }
     const repo = manager?.getRepository(AssociationCalendarEvent) ?? this.calendarRepo;
     const ev = await repo.findOne({
-      where: {
-        id: eventId.trim(),
-        associationId: associationId.trim(),
-        status: AssociationCalendarEventStatus.Validated,
-      },
+      where: { id: eventId.trim(), status: AssociationCalendarEventStatus.Validated },
       ...(manager ? { lock: { mode: 'pessimistic_read' as const } } : {}),
     });
     if (!ev) {
-      throw new BadRequestException(
-        'Agenda event not found, not validated yet, or belongs to another association'
-      );
+      throw new BadRequestException('Agenda event not found or not validated yet');
+    }
+    if (ev.associationId !== associationId.trim()) {
+      const coOrganiser = await (
+        manager?.getRepository(AssociationCalendarEventCoOwner) ?? this.coOwnerRepo
+      ).findOne({
+        where: { eventId: ev.id, associationId: associationId.trim() },
+        select: { id: true },
+      });
+      if (!coOrganiser) {
+        this.logger.log(
+          `[AGENDA] post link refused: event ${sanitizeLog(ev.id.slice(0, 8))} is neither organised nor co-organised by ${sanitizeLog(associationId.trim().slice(0, 8))}`
+        );
+        throw new BadRequestException({
+          code: POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION,
+          message:
+            'An agenda event can be linked only to a post of the association that organises it or of one that co-organises it',
+        });
+      }
     }
     // A post is published in its association's name, so linking a neutral event would name the
     // owner the presentation hides (event-presentation.ts). Typed, for the composer's sentence.
@@ -2907,7 +2931,7 @@ export class AssociationsService {
   /**
    * Which of `ownerIds` (the owners of the neutral rows on a page) `viewer` may read unmasked
    * (`event-presentation.ts`): exactly the callers who may WRITE such an event
-   * (`assertMayWriteEvent`), so a steward never edits an event they cannot see. A platform admin
+   * (`assertMayRegulateEvent`), so a steward never edits an event they cannot see. A platform admin
    * every owner; otherwise `PROPOSE_EVENT` through `mayActOnAny` (the member bitmask AND the BDE
    * `MANAGE_ASSO` super-admin, the same three tiers as `mayAct`) plus the BDE agenda right (who
    * validates them); an anonymous reader none. Batched: two queries whatever the page holds.
@@ -3052,9 +3076,13 @@ export class AssociationsService {
    */
   private restrictAnonymousToPublicReach(
     qb: SelectQueryBuilder<AssociationCalendarEvent>,
-    opts: { viewer?: CalendarViewer; signedEvent?: boolean } | undefined
+    opts: { viewer?: CalendarViewer; signedEvent?: boolean; spaceReader?: boolean } | undefined
   ): void {
     if (opts?.viewer?.userId?.trim() || opts?.viewer?.isGlobalAdmin || opts?.signedEvent) return;
+    if (opts?.spaceReader) {
+      this.logger.debug("[AGENDA] a space's own sheet: its students' events kept, no viewer");
+      return;
+    }
     this.logger.debug('[AGENDA] anonymous read: events for students or staff withheld');
     qb.andWhere(`(e."reachPublic" IS NULL OR e."reachPublic" = 'all')`);
   }
@@ -3235,15 +3263,58 @@ export class AssociationsService {
   }
 
   /**
-   * THE ONE RULE FOR EVERY WRITE ON AN EXISTING EVENT, routed through association `associationId`:
-   * a global admin, VALIDATE_EVENTS in the BDE governing the EVENT's association (read from the row),
-   * or PROPOSE_EVENT in `associationId` through `mayAct`. Which events that last tier reaches is
-   * `findCalendarEventForAssociation`'s: the organiser's, or an ACCEPTED co-organiser's (D39).
-   * Returns the tier, which the cross-association paths need, and the SIDE the caller writes from
-   * (`eventWriteSide`, E2): a partner's text and poster are open, its date, partner list and delete
-   * are not. A platform admin and a governing validator write from the organiser side, unchanged.
+   * THE RIGHT TO REWRITE AN EXISTING EVENT (its text, date, place, poster, form link), owner,
+   * 2026-11-15, decision 8: PROPOSE_EVENT held as a MEMBER of `associationId` - the organiser, or an
+   * accepted co-organiser writing through its own association (`findCalendarEventForAssociation`
+   * decides which events that reaches; the partner's narrower side is `writeSideOf`). Read through
+   * the member's own flags (`mayAct` with `withoutGoverningBde`), so NEITHER the platform admin NOR
+   * the parent BDE's super-admin passes: the super-admin may make itself a member, a visible act and
+   * the whole answer (decision 12). A refusal is the typed 403 `CALENDAR_EVENT_REWRITE_ORGANISER_ONLY`,
+   * for any caller. The returned tier is never a cross tier. An update carrying only `kind` is the
+   * validator's own decision, not a rewrite (`isKindDecisionOnly`): `assertMayRegulateEvent` judges it.
    */
-  async assertMayWriteEvent(
+  async assertMayRewriteEvent(
+    userId: string,
+    isGlobalAdmin: boolean,
+    associationId: string,
+    eventId: string,
+    update?: object
+  ): Promise<{ isGlobalAdmin: boolean; isBde: boolean; side: EventWriteSide }> {
+    const holds = await this.mayAct(
+      userId,
+      associationId,
+      AssociationPermissionFlag.PROPOSE_EVENT,
+      {
+        withoutGoverningBde: true,
+      }
+    );
+    if (holds) {
+      const side = await this.writeSideOf(eventId, associationId, false);
+      this.logger.debug(
+        `[PERM] event rewrite allowed: ${sanitizeLog(userId.slice(0, 8))} on ${sanitizeLog(eventId.slice(0, 8))} from the ${side} side`
+      );
+      return { isGlobalAdmin: false, isBde: false, side };
+    }
+    if (update && isKindDecisionOnly(update)) {
+      return this.assertMayRegulateEvent(userId, isGlobalAdmin, associationId, eventId);
+    }
+    this.logger.log(
+      `[PERM] event rewrite refused: ${sanitizeLog(userId.slice(0, 8))} is no PROPOSE_EVENT member of ${sanitizeLog(associationId.slice(0, 8))} (admin=${isGlobalAdmin})`
+    );
+    throw eventRewriteRefusal();
+  }
+
+  /**
+   * THE RULE FOR REGULATING AN EXISTING EVENT, routed through association `associationId` (delete,
+   * the co-organiser reads): a global admin, VALIDATE_EVENTS in the BDE governing the EVENT's
+   * association (read from the row), or PROPOSE_EVENT in `associationId` through `mayAct`. Which
+   * events that last tier reaches is `findCalendarEventForAssociation`'s: the organiser's, or an
+   * ACCEPTED co-organiser's (D39). Returns the tier, which the cross-association paths need, and the
+   * SIDE the caller writes from (`eventWriteSide`, E2). **It is NOT the right to REWRITE**
+   * (`assertMayRewriteEvent`): a validator, a parent super-admin and the platform admin regulate
+   * another body's event and never change its text.
+   */
+  async assertMayRegulateEvent(
     userId: string,
     isGlobalAdmin: boolean,
     associationId: string,
@@ -3589,6 +3660,24 @@ export class AssociationsService {
   }
 
   /**
+   * Refuses (typed 403) unless `userId` moderates `targetUserId` AS A PERSON: the door
+   * (`isContentModerator`, else `MODERATOR_REQUIRED`), then the scoped predicate (`mayModerateUser`,
+   * else the classified `refuseModeration`). What core-service asks over the internal channel before
+   * a BDE moderator erases a bio - the same answer the mute gets.
+   */
+  async assertModeratesUser(
+    userId: string,
+    targetUserId: string,
+    opts?: { isGlobalAdmin?: boolean }
+  ): Promise<void> {
+    if (!(await this.isContentModerator(userId, opts))) {
+      await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+    }
+    if (await this.mayModerateUser(userId, targetUserId, opts)) return;
+    await this.refuseModeration(userId, { kind: 'user', id: targetUserId });
+  }
+
+  /**
    * May `userId` moderate (delete) comment `commentId` under post `postId`? A platform admin always; a
    * BDE `MODERATE` holder when the post is in its scope AND the comment itself is published by a
    * person or an association it moderates (`bdeModeratesCommentSql`) - never a comment in an
@@ -3783,7 +3872,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<Set<string>> {
     return (await this.actOnAny(userId, associationIds, flag, opts)).granted;
   }
@@ -3832,7 +3921,7 @@ export class AssociationsService {
     userId: string | undefined,
     associationIds: string[],
     flag: AssociationPermissionFlag,
-    opts?: { isGlobalAdmin?: boolean }
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
   ): Promise<{
     granted: Set<string>;
     rows: { associationId: string; permissions: number }[];
@@ -3863,7 +3952,7 @@ export class AssociationsService {
     // The super-admin tier is scoped per association too: the associations among `unique` that a BDE
     // where the caller holds MANAGE_ASSO governs - never all of them because it governs some.
     const governed =
-      (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
+      !opts?.withoutGoverningBde && (flag & SUPER_ADMIN_EXCLUDED_FLAGS) === 0
         ? new Set(
             await this.associationsUnderBdeFlag(userId, AssociationPermissionFlag.MANAGE_ASSO)
           )
@@ -4161,8 +4250,21 @@ export class AssociationsService {
       selection?: SpaceSelection;
       /** The one-event `.ics` link, signed for that event: no public is withheld from it. */
       signedEvent?: boolean;
+      /**
+       * THE SPACE'S OWN SHEET (a month calendar, `CalendarMonthsService.spaceEvents`): what a
+       * STUDENT reader of the selected space is shown, whoever asks - no viewer, so no membership,
+       * read grant or staff reach of the editor widens it; the selection's predicate already
+       * withholds a "staff" event, and a "students" one is kept. Needs a full selection.
+       */
+      spaceReader?: boolean;
     }
   ) {
+    // FAIL CLOSED (review of #4342): `spaceReader` lifts the anonymous restriction, so without BOTH
+    // halves of a selection to narrow it, it would hand every space's students' events to its caller.
+    if (opts?.spaceReader && !(opts.selection?.campus && opts.selection?.formation)) {
+      this.logger.error('[AGENDA] a space-reader feed asked without a full selection - refused');
+      throw new InternalServerErrorException('A space-reader feed needs a campus and a formation');
+    }
     const defaultRange = AssociationsService.defaultCalendarFeedRange();
     const from = fromIso?.trim() ? new Date(fromIso.trim()) : defaultRange.from;
     const to = toIso?.trim() ? new Date(toIso.trim()) : defaultRange.to;
@@ -4457,6 +4559,37 @@ ${rejectionReason}`
     } catch (err) {
       this.logger.warn(
         `[EVENT_REOPENED] ${sanitizeLog(ev.id.slice(0, 8))} (${reason}): the parties were not told`,
+        err instanceof Error ? err.stack : String(err)
+      );
+    }
+  }
+
+  /**
+   * A partner ACCEPTED to co-organise an event that was already PENDING (WP-COORG-ACCEPT-NOTICE):
+   * nothing returned to the queue, so the validators are told nothing new - only the event's parties
+   * (the `PROPOSE_EVENT` holders of the organiser and of each accepted partner, the acceptor's
+   * included) learn who joined. NEVER REJECTS, like `announceEventReopened`: it runs after a commit
+   * that must stay a success.
+   */
+  async announceCoorganiserAccepted(ev: ReopenedEvent, actorId: string): Promise<void> {
+    try {
+      const partyIds = await this.eventPartyIds(ev);
+      const written = await this.notifications.createNotifications({
+        recipientIds: [...partyIds],
+        type: 'event_coorganiser_accepted',
+        postId: ev.associationId,
+        actorId,
+        text: ev.title,
+        // `eventId`: what the bell re-asks at every read (`BELL_ROW_GATE`, `eventPartySql`).
+        meta: { eventId: ev.id },
+        pushData: { associationId: ev.associationId, action: 'pending' },
+      });
+      this.logger.log(
+        `[COORG_ACCEPTED] ${sanitizeLog(ev.id.slice(0, 8))}: ${written} party notice(s) written (accepted by ${sanitizeLog(actorId.slice(0, 8))})`
+      );
+    } catch (err) {
+      this.logger.warn(
+        `[COORG_ACCEPTED] ${sanitizeLog(ev.id.slice(0, 8))}: the parties were not told`,
         err instanceof Error ? err.stack : String(err)
       );
     }
@@ -6513,7 +6646,7 @@ ${rejectionReason}`
           recipientId: id,
           type: LYDIA_PAYMENTS_PAUSED_TYPE,
           postId: holder.id,
-          actorId: 'system',
+          actorId: SYSTEM_ACTOR_ID,
           actorName: SYSTEM_ACTOR_NAME,
           associationId: null,
           associationLogoUrl: null,
@@ -7379,20 +7512,6 @@ ${rejectionReason}`
     }
   }
 
-  /** Whether a Business key is stored - the ONLY thing the panel ever learns about it. */
-  async isLydiaBusinessKeySet(id: string): Promise<boolean> {
-    // The MANAGED Business's key: on a bridge whose historical account collects, the enrolled
-    // one's - the historical account is invisible to the managers, even as a flag.
-    const rows: Array<{ set: boolean }> = await this.assoRepo.query(
-      `SELECT (CASE WHEN b.state = 'historical' THEN b."standbyKeyCiphertext"
-                    ELSE a."lydiaBusinessKeyCiphertext" END IS NOT NULL) AS "set"
-         FROM associations a ${bridgeJoinSql()} WHERE a.id = $1`,
-      [id]
-    );
-    if (rows.length === 0) throw new NotFoundException('Association not found');
-    return rows[0].set === true;
-  }
-
   /**
    * The DECRYPTED Business private token of the Business `vendorToken` names, for core-service to
    * verify a Lydia callback, read a request's state or refund a payment with (internal route only):
@@ -7691,10 +7810,24 @@ ${rejectionReason}`
     const withheld = await this.assoRepo.manager.transaction(async (manager) => {
       const child = await this.lockAssociation(manager, associationId);
       const wasApproved = isDelegating(child);
+      // The same request asked again (a second tap) is not a new one: its receiver was told once.
+      const samePending =
+        child.paymentDelegationStatus === 'pending' &&
+        child.paymentParentAssociationId === parentAssociationId;
       await manager.update(Association, associationId, {
         paymentParentAssociationId: parentAssociationId,
         paymentDelegationStatus: 'pending',
       });
+      if (!samePending) {
+        // A NEW request: stamped and told to the receiver in this transaction, so it is told if and
+        // only if it exists (owner, 2026-12-01, `delegation-request-notice.ts`).
+        await tellDelegationRequest(manager, {
+          childId: associationId,
+          childName: child.name,
+          receiverId: parentAssociationId,
+          requestedAt: await stampDelegationRequest(manager, associationId),
+        });
+      }
       return wasApproved ? this.withholdIfStranded(manager, child, 'delegation re-requested') : 0;
     });
     if (withheld > 0) await this.invalidatePostListCaches();
@@ -7713,6 +7846,8 @@ ${rejectionReason}`
       await manager.update(Association, associationId, {
         paymentParentAssociationId: null,
         paymentDelegationStatus: null,
+        // The request is gone, and its receiver's notice with it (`delegationRequestPendingSql`).
+        paymentDelegationRequestedAt: null,
       });
       return wasApproved ? this.withholdIfStranded(manager, child, 'delegation cancelled') : 0;
     });
@@ -7925,6 +8060,7 @@ ${rejectionReason}`
         await manager.update(Association, childId, {
           paymentParentAssociationId: null,
           paymentDelegationStatus: null,
+          paymentDelegationRequestedAt: null,
         });
         return {
           wasApproved: approved,

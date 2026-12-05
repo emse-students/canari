@@ -116,6 +116,11 @@
     scheduled?: boolean;
     /** After an edit was saved: the strip re-reads the post's schedule (moved, or published now). */
     onEdited?: (post: PostEntity) => void;
+    /**
+     * Show the post's whole text, with no "Voir plus" - the post's own page (owner inventory,
+     * 2026-11-26: it still clamped at 8 lines). A feed keeps the fold.
+     */
+    fullContent?: boolean;
   }
 
   let {
@@ -129,6 +134,7 @@
     focusNonce = 0,
     scheduled: scheduledProp = false,
     onEdited,
+    fullContent = false,
   }: Props = $props();
 
   // Local mutable copy - updated directly after interactions to avoid a full list reload.
@@ -591,7 +597,16 @@
   }
 
   /** Which republication dialog is open (D38, and D38b's request to an author), or `null`. */
-  let republishMode = $state<'republish' | 'propose' | 'request' | null>(null);
+  let republishMode = $state<'republish' | 'propose' | 'request' | 'own' | null>(null);
+
+  /**
+   * The reader wrote this personal post: "Demander a republier" becomes "Republier en tant que..."
+   * (D38b amended, 2026-11-29) - the same served gate and route, which republishes at once for its
+   * author. A label, never a gate: the server alone says whether the entry shows.
+   */
+  const ownPersonalPost = $derived(
+    !!currentUserId && !localPost.associationId && localPost.authorId === currentUserId
+  );
 
   /**
    * Re-reads the post after a republication changed it. The "Republie par" line and the three
@@ -792,7 +807,8 @@
               !replay &&
               !scheduled}
             pendingRequests={waitingRequests}
-            onRequestRepublication={() => (republishMode = 'request')}
+            ownPost={ownPersonalPost}
+            onRequestRepublication={() => (republishMode = ownPersonalPost ? 'own' : 'request')}
             onWithdrawRequest={withdrawRequest}
             canRepost={localPost.canRepost === true && !replay && !scheduled}
             repostedByMe={localPost.repostedByMe === true}
@@ -840,6 +856,7 @@
           <PostContent
             post={localPost}
             {authToken}
+            {fullContent}
             likerId={currentUserId.trim() || undefined}
             attachedForms={attachedFormsView}
           />
@@ -947,6 +964,8 @@
       onLikeComment={(id) => void thread.like(id)}
       onEditComment={(id, text) => thread.edit(id, text)}
       onDeleteComment={(id) => thread.remove(id)}
+      onHideComment={(id) => thread.setHidden(id, true)}
+      onRestoreComment={(id) => thread.setHidden(id, false)}
       onReport={handleReportComment}
       onLoadOlder={() => thread.loadMore()}
       hasMoreComments={thread.hasMore}

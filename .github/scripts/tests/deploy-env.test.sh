@@ -301,6 +301,16 @@ else
   fail "LYDIA_RECONCILE_ENABLED renders prod='$reconcile_prod' dev='$reconcile_dev' - production must be false, dev true"
 fi
 
+# THE MAIL RELAY SWITCH, by the same rule: production stays off until RENATER's per-IP limits are
+# measured and the egress address exempted (docs/wiki/mail-client.md D12).
+relay_prod="$(port_of "$TMP/ports-prod.env" MAIL_RELAY_ENABLED)"
+relay_dev="$(port_of "$TMP/ports-dev.env" MAIL_RELAY_ENABLED)"
+if [ "$relay_prod" = "false" ] && [ "$relay_dev" = "true" ]; then
+  pass "MAIL_RELAY_ENABLED renders false on production and true on dev"
+else
+  fail "MAIL_RELAY_ENABLED renders prod='$relay_prod' dev='$relay_dev' - production must be false, dev true"
+fi
+
 # AND NEITHER ESTATE MAY ASK FOR A PORT THE SHARED HOST HAS ALREADY GIVEN AWAY. The loop above
 # asserts that prod and dev do not collide with EACH OTHER, which is what the 2026-09-01 defect was
 # - and it is not what the 2026-09-25 outage was. Production asked for 8080, another local service

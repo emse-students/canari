@@ -69,6 +69,21 @@ export interface CommunityNicknameDto {
 }
 
 /**
+ * One pending report of a community nickname, as the community's moderators read it
+ * (`GET /channels/workspaces/:id/nickname-reports`): the person named, the reported version's text
+ * while it is still the one shown (null once changed or cleared), the reason. Never the reporter.
+ */
+export interface ReportedNicknameDto {
+  reportId: string;
+  userId: string;
+  nickname: string | null;
+  setBy: string | null;
+  reason: string;
+  details: string | null;
+  createdAt: string;
+}
+
+/**
  * A community's ONE live invite link. The bounds travel with the token because a link a human can
  * reason about has to show what bounds it - a token alone cannot say whether it expires.
  */
@@ -207,6 +222,11 @@ export interface SendChannelMessageDto {
    * notification level without decrypting. Exposes WHO is mentioned (never the content).
    */
   mentionedUserIds?: string[];
+  /**
+   * The text calls every member (`@tous`). The server vouches for it - and rings every member at
+   * `mentions` - only when the sender holds the moderation grant; otherwise it stays text.
+   */
+  mentionsEveryone?: boolean;
   /** True for a message that must never notify - a reaction. The server pushes nothing for it. */
   silent?: boolean;
   /**
@@ -366,12 +386,18 @@ export interface ChannelMessageRow {
    * the client decodes it like any other, and a reaction frame is routed to the reaction store.
    */
   silent?: boolean;
+  /**
+   * The server vouched for this row's `@tous` (the sender held the moderation grant when it was
+   * sent). Optional because the field is newer than the route; absent is not vouched.
+   */
+  mentionsEveryone?: boolean;
 }
 
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusal';
 import { readApiJson } from '$lib/utils/apiJson';
 import { Log } from '$lib/utils/Log';
+import { readBaseStoreAnswer, type BaseStoreAnswer } from '$lib/mls-client/baseStoreAnswer';
 import { ReadMarkTargetGoneError } from '$lib/utils/chat/salonReadMarkQueue';
 
 /**
@@ -679,7 +705,8 @@ export class ChannelService {
    * Publishes a GroupInfo this device just committed on a scope's distribution group.
    *
    * Monotonic server-side: `{ stored: false }` means a newer base epoch is already published and
-   * this one was declined, which is the mechanism working, not a failure.
+   * this one was declined, which is the mechanism working, not a failure. `refused` names the one
+   * cause the server types: a base ahead of the group ({@link readBaseStoreAnswer}).
    *
    * `deviceId` is not bookkeeping: publishing is how the device that CREATED the MLS group gets
    * into the group's delivery roster. Nothing else ever would - the roster is written by the commit
@@ -691,7 +718,7 @@ export class ChannelService {
     groupInfoBase64: string,
     baseEpoch: number,
     deviceId: string
-  ): Promise<{ stored: boolean }> {
+  ): Promise<BaseStoreAnswer> {
     const res = await this.fetchWithAuth(`${this.distributionGroupUrl(scope)}/group-info`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -699,7 +726,7 @@ export class ChannelService {
     });
     await this.handleError(res);
     // A portal's 2xx published nothing: `NotFromApiError`, never a `{ stored }` verdict.
-    return (await readApiJson(res, 'POST distribution group-info')) as { stored: boolean };
+    return readBaseStoreAnswer(await readApiJson(res, 'POST distribution group-info'));
   }
 
   /**
@@ -1432,9 +1459,27 @@ export class ChannelService {
     return res.json();
   }
 
+  /** The pending nickname reports of a community, for its moderators (a 403 for anyone else). */
+  async listReportedNicknames(workspaceId: string): Promise<ReportedNicknameDto[]> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-reports`
+    );
+    await this.handleError(res);
+    return res.json();
+  }
+
+  /** A community moderator dismisses one pending nickname report of that community. */
+  async dismissReportedNickname(workspaceId: string, reportId: string): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/nickname-reports/${encodeURIComponent(reportId)}/dismiss`,
+      { method: 'POST' }
+    );
+    await this.handleError(res);
+  }
+
   /**
    * Sets (or, with `null`, clears) `userId`'s nickname in a community. The server re-checks the
-   * moderation grant and answers typed refusals (`NICKNAME_REQUIRES_MODERATION`, `USER_BLOCKED`,
+   * moderation grant and answers typed refusals (`NICKNAME_REQUIRES_MODERATION`, `NICKNAME_ACTOR_MUTED`, `USER_BLOCKED`,
    * `nickname_too_long`, `NICKNAME_TARGET_NOT_MEMBER`), read through `refusalCode`.
    */
   async setCommunityNickname(

@@ -78,3 +78,39 @@ export const COMMUNITY_DEBRIS = [/^C\d+( [a-z]+)? COMM\d+-[0-9a-z]+$/, /^RM\d+[a
 
 /** True when `name` is a community a runner minted, and therefore one a sweep may delete. */
 export const isCommunityDebris = (name) => COMMUNITY_DEBRIS.some((r) => r.test(name));
+
+/**
+ * THE LIVE GROUPS A SWEEP MAY TAKE, chosen by what is DURABLE - never by the server's name column.
+ *
+ * Since sealed names the server stores NO name for a group (`dm_groups.name` is NULL), so a sweep that
+ * filtered `isGroupDebris(row.name)` matched nothing and reported a clean estate. A group is now a
+ * candidate only when BOTH hold: the campaign ledger recorded its id (`mintRowGroup` writes it the
+ * moment the server answers) AND the name the ledger recorded beside it has a throwaway shape
+ * (`isGroupDebris`) - the id is ownership, the shape is the allowlist, and neither alone suffices. The
+ * name a sweep types into the UI is the ledger's. A server that still stores a name (the local estate)
+ * must agree with the ledger's, or the row is left alone.
+ *
+ * What is NOT taken is returned too, so a caller can SAY it: a live group nobody recorded is a person's.
+ *
+ * @param {{id: string, name: string|null}[]} liveRows live group rows of `dm_groups`
+ * @param {{kind: string, id?: string|null, name?: string|null}[]} entries the campaign ledger
+ * @returns {{take: {id: string, name: string}[], unowned: {id: string}[], shapeless: {id: string, name: string}[]}}
+ */
+export function groupDebrisRows(liveRows, entries) {
+  const nameById = new Map();
+  for (const e of entries) if (e.kind === 'group' && e.id && e.name) nameById.set(e.id, e.name);
+  const owned = new Set(entries.filter((e) => e.kind === 'group' && e.id).map((e) => e.id));
+  const take = [];
+  const unowned = [];
+  const shapeless = [];
+  for (const r of liveRows) {
+    if (!owned.has(r.id)) {
+      unowned.push({ id: r.id });
+      continue;
+    }
+    const name = nameById.get(r.id) ?? null;
+    if (name && isGroupDebris(name) && (!r.name || r.name === name)) take.push({ id: r.id, name });
+    else shapeless.push({ id: r.id, name: name ?? '(no name recorded)' });
+  }
+  return { take, unowned, shapeless };
+}

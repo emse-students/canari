@@ -26,11 +26,11 @@ The core-service is the authentication and user management hub. It:
 
 ### Sessions (`auth_sessions`)
 
-One row per long-lived login — one browser, one phone, one desktop app. The row is what makes
+One row per long-lived login - one browser, one phone, one desktop app. The row is what makes
 revocation possible at all: before it existed the refresh token was a self-describing 7-day bearer
 credential, `logout` only cleared the cookie (revoking nothing), a stolen cookie minted a fresh
 7 days on every use in parallel with the real user, and the single lever available was rotating
-`JWT_SECRET` — which signs every user out of all six services at once.
+`JWT_SECRET` - which signs every user out of all six services at once.
 
 **The access token is never looked up by the services.** Making it a row would add a database round
 trip to every service. So the row backs the **refresh** token, and `/api/auth/verify` - nginx's
@@ -44,7 +44,7 @@ chat-delivery calls to end a revoked device's sessions (`InternalSessionsControl
 [sessions](../sessions.md#an-access-token-is-only-as-alive-as-its-session-2026-10-25).
 
 **The row also names the MLS device it belongs to** (`deviceId`, nullable), written once per app
-start after the client unlocks MLS — the first moment it can say which device it is. It is the only
+start after the client unlocks MLS - the first moment it can say which device it is. It is the only
 join between a login, which lives here, and a device, which lives in the delivery service; without it
 the security settings could list both and never say which row on one was which row on the other.
 Binding also enforces **at most one live session per device**: see
@@ -59,10 +59,10 @@ The refresh JWT carries two new claims:
 | `sid` | The session row. Stable for the life of the login. |
 | `jti` | The **only** refresh token that row currently accepts. Rotated on every refresh. |
 
-Verifying the signature is therefore no longer enough to be let in — the token must also name a
+Verifying the signature is therefore no longer enough to be let in - the token must also name a
 live session **and** be the one that session expects.
 
-#### Replay detection, and the grace window that keeps it honest
+#### Replay detection, and the grace that keeps it honest
 
 A `jti` that is neither current nor freshly rotated has already been spent, which means the cookie
 exists in two places. The session is **destroyed**, not merely refused: logging the event and
@@ -72,9 +72,13 @@ succeeds and the alarm is decorative. Le Cercle shipped that weaker version and 
 
 That rule cannot be applied naively. Two tabs of the same browser share one cookie, so a
 double refresh is routine: exactly one wins, and the loser presents a token one generation old
-through no fault of anyone. `previousTokenId` + `rotatedAt` keep the replaced token acceptable for
-`ROTATION_GRACE_SECONDS` (60 s), during which the server hands back the **current** token without
-rotating again. Only a token older than that, or reused after the window, counts as theft.
+through no fault of anyone, and a phone whose rotation answer was lost comes back hours later with
+the token it sent. `previousTokenId` keeps the replaced token answerable - the server hands back the
+**current** token without rotating again - until `tokenReceivedAt` records that the current one was
+RECEIVED: the first use of an access token whose `rti` claim names it (migration 038, since
+2026-12-02; a 60 s clock until then, and still for a refresh that does not declare `receipt=1` - an
+old web bundle or native build). Only a token two rotations old, or the previous one after that
+receipt, counts as theft ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)).
 
 The rotation itself is a single conditional `UPDATE ... WHERE "tokenId" = :presented`, so the race
 is settled by the database rather than by a read-then-write in the service.
@@ -83,8 +87,8 @@ is settled by the database rather than by a read-then-write in the service.
 
 A refresh token issued before this table existed carries no `sid`. Refusing it would sign every
 logged-in user out on the deploy, so `POST /api/auth/refresh` opens a session for it instead. The
-branch grants nothing new — the token is still signature-valid and unexpired, i.e. worth exactly
-what it was worth the day before — and no legacy token can exist more than one refresh TTL (7 days)
+branch grants nothing new - the token is still signature-valid and unexpired, i.e. worth exactly
+what it was worth the day before - and no legacy token can exist more than one refresh TTL (7 days)
 after the release. **Safe to delete after 2026-08-12.**
 
 #### A refresh token is not an access token
@@ -97,7 +101,7 @@ routes.
 Those routes authenticate their caller from the Bearer token **in the controller**, not through
 `NginxAuthGuard`: nginx serves `/api/auth` unauthenticated and deliberately blanks `X-User-Id`
 there, so the guard would refuse every request. The refresh cookie rides along too (its path is
-`/api/auth`) and is read for one purpose only — flagging which row is the caller's own.
+`/api/auth`) and is read for one purpose only - flagging which row is the caller's own.
 
 ## Routes
 
@@ -153,9 +157,10 @@ guards: a malformed path is refused whoever asks.
 | GET | `/api/users/batch?ids=a,b,c` | JWT | Public profiles for up to 100 ids in ONE query ([why](#one-request-for-a-list-the-client-already-holds)) |
 | GET | `/api/users/:id/avatar` | avatar token (`?t=`) or internal secret ([sessions](../sessions.md#the-avatar-token)) | Proxy the user's MiGallery photo ([three outcomes](#the-avatar-proxy)) |
 | POST | `/api/users` | global admin | Create user manually; an id that has a row, or whose erasure is running, is a `409` |
-| GET | `/api/users/me/notes` | JWT | Get caller's notepad ciphertext (+ `legacyNotes` once, pre-encryption) |
-| PUT | `/api/users/me/notes` | JWT | Store caller's notepad ciphertext; clears the legacy plaintext |
-| GET | `/api/users/me/notes-key` | JWT | Caller's notepad key (32 bytes hex), generated on first use |
+| GET | `/api/users/me/notes` | JWT | Get caller's notepad ciphertext (+ `legacyNotes` once, pre-encryption); `410 NOTEPAD_MOVED` when none is held |
+| PUT | `/api/users/me/notes` | JWT | Store caller's notepad ciphertext over a notepad still held; clears the legacy plaintext; `410 NOTEPAD_MOVED` otherwise |
+| GET | `/api/users/me/notes-key` | JWT | Caller's notepad key (32 bytes hex), generated on first use; `410 NOTEPAD_MOVED` when no notepad is held |
+| POST | `/api/users/me/notes/moved` | JWT | Delete the notepad of `{ digest }` once moved into "Mes notes" (`410 NOTEPAD_MOVED` none held, `409 NOTEPAD_CHANGED` another one held) |
 | GET | `/api/users/:id` | JWT | Get public profile (`me` resolves to caller) |
 | PATCH | `/api/users/me` | JWT | Update caller's profile |
 | DELETE | `/api/users/me` | JWT | Deactivate at once and queue a guaranteed erasure in every service ([account-erasure](../account-erasure.md)) |
@@ -540,12 +545,12 @@ PostgreSQL (`auth_db`). Main tables:
 | `auth_sessions` | `id` (= `sid`), `userId` (FK CASCADE), `tokenId` (= current `jti`), `previousTokenId`, `rotatedAt`, `createdAt`, `lastUsedAt`, `expiresAt`, `userAgent`, `lastIp`, `deviceId` |
 | `restore_credentials` | `id` (credential id), `userId` (FK CASCADE), `sessionId` (UNIQUE, FK `auth_sessions` CASCADE), `publicKey`, `counter`, `cloudBackup`, `createdAt` - [account-restore](../account-restore.md) |
 | `restore_challenges_spent` | `nonce`, `expiresAt` - written only after a verified assertion, swept hourly |
-| `platform_config` | `maintenanceEnabled`, `maintenanceMessage`, `minClientVersion`, `paymentProvider`, `callsMode` (`calls_mode`, migration 014: `off` / `audio` / `audio_video`, default `off`, enforced by chat-delivery-service on every call request), `livesMode` (`lives_mode`, migration 015: `off` / `on`, default `off`, enforced by social-service on every live route and relayed to media-service's segment routes - [lives](lives.md#the-two-switches-live_enabled-and-lives_mode)), `checkpointSkipMode` (`checkpoint_skip_mode`, migration 020: `off` / `on`, default `off`, enforced by no service - published by `/api/version` as `checkpointSkip.mode` and obeyed by the client's MLS state persister, [the decision](../open-questions.md#decided-2026-11-07-lead-owners-delegation-build-with-k100-behind-checkpoint_skip_mode-off-flip-after-the-dev-readings-below))), `liveReplaysMode` (`live_replays_mode`, migration 021: `off` / `on`, default `off`, read by social-service at a live's START and fixed on the live row - [live-replays](../live-replays.md); published as `liveReplays.mode`), `groupCallsMode` (`group_calls_mode`, migration 022: `off` / `mesh`, default `off`, read by chat-delivery-service at a group call's `initiate` - [calls](../frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13); published as `calls.groupMode`), `callRelay` (`call_relay`, migration 023: `none` / `call-service`, `cloudflare` added by 026 ([WP-GC3](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)), default `none`, read by chat-delivery-service at a group call's `initiate` - [calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13); published as `calls.relay`) |
+| `platform_config` | `maintenanceEnabled`, `maintenanceMessage`, `minClientVersion`, `paymentProvider`, `callsMode` (`calls_mode`, migration 014: `off` / `audio` / `audio_video`, default `off`, enforced by chat-delivery-service on every call request), `livesMode` (`lives_mode`, migration 015: `off` / `on`, default `off`, enforced by social-service on every live route and relayed to media-service's segment routes - [lives](lives.md#the-two-switches-live_enabled-and-lives_mode)), `checkpointSkipMode` (`checkpoint_skip_mode`, migration 020: `off` / `on`, default `off`, enforced by no service - published by `/api/version` as `checkpointSkip.mode` and obeyed by the client's MLS state persister, [the decision](../open-questions.md#decided-2026-11-07-lead-owners-delegation-build-with-k100-behind-checkpoint_skip_mode-off-flip-after-the-dev-readings-below))), `liveReplaysMode` (`live_replays_mode`, migration 021: `off` / `on`, default `off`, read by social-service at a live's START and fixed on the live row - [live-replays](../live-replays.md); published as `liveReplays.mode`), `mailMode` (`mail_mode`, migration 033: `off` / `on`, default `off`, a DISPLAY switch for the Mail tab, published as `mail.mode`; it does NOT gate the web relay, which is chat-gateway's `MAIL_RELAY_ENABLED`), `groupCallsMode` (`group_calls_mode`, migration 022: `off` / `mesh`, default `off`, read by chat-delivery-service at a group call's `initiate` - [calls](../frontend/modules/calls.md#group-calls---the-mesh-server-half-wp-gc2-2026-11-13); published as `calls.groupMode`), `callRelay` (`call_relay`, migration 023: `none` / `call-service`, `cloudflare` added by 026 ([WP-GC3](../frontend/modules/calls.md#the-cloudflare-relay-wp-gc3-server-half-2026-11-16)), default `none`, read by chat-delivery-service at a group call's `initiate` - [calls](../frontend/modules/calls.md#the-relay-leg-wp-gc4-2026-11-13); published as `calls.relay`) |
 | `platform_announcements` | `title_fr/en`, `body_fr/en`, `min_client_version`, `max_client_version`, `active`, `created_by` |
-| `platform_announcement_seen` | `announcement_id` (FK CASCADE), `user_id` — PK is the pair |
-| `help_seen` | `user_id` (varchar 255), `help_id` (one of `libs/contracts/help-ids.json`), `seen_at` — PK is the pair; migration 019, erased with the account |
+| `platform_announcement_seen` | `announcement_id` (FK CASCADE), `user_id` - PK is the pair |
+| `help_seen` | `user_id` (varchar 255), `help_id` (one of `libs/contracts/help-ids.json`), `seen_at` - PK is the pair; migration 019, erased with the account |
 
-`auth_sessions` rows are swept hourly, and any row past `expiresAt` is refused before it is swept —
+`auth_sessions` rows are swept hourly, and any row past `expiresAt` is refused before it is swept -
 the sweep is housekeeping, never a security boundary. `userAgent` and `lastIp` exist so the owner
 can recognise a session that is not theirs; they are shown to nobody else, never used for
 authorization, and die with the row. The IP is taken from the **last** `X-Forwarded-For` entry, not
@@ -680,8 +685,14 @@ only.
 
 ### Personal notepad
 
+**RETIRED INTO "MES NOTES" (2026-11-26, `1.8.2`).** Each client moves its account's notepad into the
+end-to-end conversation with itself and then deletes it here (`users/notepad.ts`, `moveNotes`); no
+notepad is created any more. The order, the idempotence and the routes' `410` are in
+[chat](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22); what
+follows describes the storage while a notepad has not moved yet.
+
 Stored as opaque AES-256-GCM ciphertext (base64) under a per-user key, the same envelope an
-association's `notesCiphertext` uses — `encryptVaultNote`/`decryptVaultNote` are shared, not copied.
+association's `notesCiphertext` uses - `encryptVaultNote`/`decryptVaultNote` are shared, not copied.
 The key lives in `users.notesKey`, is generated on first use and is served only to its owner, so a
 database dump alone cannot read a notepad.
 

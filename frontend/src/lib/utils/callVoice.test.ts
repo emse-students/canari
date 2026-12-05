@@ -49,6 +49,43 @@ describe('starting the call voice', () => {
     expect(logs.join('\n')).toContain('waiting for a tap');
   });
 
+  // Owner's 1.8.3 log: "voice did not start ... interrupted by a call to pause()" then "voice playing".
+  it('reads an abort superseded by a newer start as interrupted, silently', async () => {
+    let rejectFirst: (e: unknown) => void = () => {};
+    let calls = 0;
+    const el = {
+      play: () =>
+        ++calls === 1 ? new Promise<void>((_, rej) => (rejectFirst = rej)) : Promise.resolve(),
+    };
+    const first = startCallVoice(el, 'stream');
+    expect(await startCallVoice(el, 'tap')).toBe('playing');
+    rejectFirst(new DOMException('interrupted', 'AbortError'));
+    expect(await first).toBe('interrupted');
+    expect(logs.join('\n')).not.toContain('did not start');
+  });
+
+  it('reads an abort after the sink was released (source cleared) as interrupted, and says so', async () => {
+    const el = {
+      srcObject: null,
+      play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
+    };
+    expect(await startCallVoice(el, 'stream')).toBe('interrupted');
+    expect(logs.join('\n')).toContain('voice start ended by the sink');
+    expect(logs.join('\n')).not.toContain('did not start');
+  });
+
+  // The OS or the WebView paused the sink during a live call (audio focus, a GSM call, a route
+  // change): the source is still attached, nothing of ours explains it, so it is said.
+  it('reads an abort on a paused element WITH a live source as aborted (retryable), and logs it', async () => {
+    const el = {
+      paused: true,
+      srcObject: {} as MediaProvider,
+      play: () => Promise.reject(new DOMException('interrupted', 'AbortError')),
+    };
+    expect(await startCallVoice(el, 'stream')).toBe('aborted');
+    expect(logs.join('\n')).toContain('voice did not start (stream)');
+  });
+
   it('reads any other rejection as failed, and logs it', async () => {
     const broken = {
       play: () => Promise.reject(new DOMException('no source', 'NotSupportedError')),

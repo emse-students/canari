@@ -43,7 +43,12 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalNotifs: {},
 }));
 
+// The account's settings, answered: this file is not about them (`test/answeredPreferences.ts`).
+vi.mock('$lib/notifications/preferencesApi', async (orig) =>
+  (await import('../../test/answeredPreferences')).answeringTheDefault(orig)
+);
 const { useMessaging } = await import('./useMessaging.svelte');
+await (await import('../../test/answeredPreferences')).answerPreferences();
 type MessagingContext = import('./useMessaging.svelte').MessagingContext;
 import type { Conversation } from '$lib/types';
 import type { NativeMessageNotification } from '$lib/utils/nativeNotification';
@@ -123,7 +128,13 @@ describe('what a batch of messages IS decides whether it notifies', () => {
     const native = sendSystemNotification.mock.calls[0][4] as NativeMessageNotification;
     expect(native.covers).toBe(2);
     expect(native.announced).toHaveLength(2);
-    expect(native.announced[1]).toEqual({ senderId: native.senderId, at: native.sentAt });
+    // With the server's instant: on Android a message whose push could not be read is recorded by
+    // that instant alone, so a catch-up must carry it to be recognised (re-review of #4340).
+    expect(native.announced[1]).toEqual({
+      senderId: native.senderId,
+      at: native.sentAt,
+      serverAt: native.serverAt,
+    });
   });
 
   it('stays silent for a restore, however new the rows look to this device', async () => {

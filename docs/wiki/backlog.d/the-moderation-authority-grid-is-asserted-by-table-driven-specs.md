@@ -1,6 +1,6 @@
 ## The moderation authority grid is asserted by one table-driven spec per service (owner, 2026-11-15)
 
-target: 1.9.0
+target: 1.9.1
 
 **What.** [moderation-authority](../moderation-authority.md) is the one copy of who may do what to
 whom. Nothing checks it against the code, so it would drift. Write it as ONE table-driven spec per
@@ -19,7 +19,7 @@ on the REAL predicates (never a mock of `mayModeratePost`):
 
 **This entry lands the spec with TODAY's answers wherever today already meets the target**, and
 writes every GAP as an `it.todo` naming its tag. A gap is defined on the page, countably: **every grid
-cell carrying a bracketed tag** (`[HIDE]`, `[NICK]`, `[LIVE]`, `[AGENDA]`,
+cell carrying a bracketed tag** (`[HIDE]`, `[NICK]`, `[LIVE]`,
 `[MUTE]`, `[JOURNAL]`, `[NOTICE]`, `[BIO]`, `[AUTOHIDE]`, `[MLS]`; the page defines what a tag is),
 one `it.todo` per tag of the cell. So a gap is visible in the test report, never a silent pass.
 Each work package turns its rows into real assertions in the pull
@@ -31,3 +31,5 @@ added to the page without a test - or a test without a row - fails `make test-ci
 
 **Proof.** The two specs and the parity guard pass on `main`, and the parity guard asserts that the
 number of `it.todo` rows per tag equals the number of grid cells carrying that tag on the page.
+
+_2026-11-30: the `[BIO]` rows are no longer a gap: the bio erasure is built and asserted by `bio-erasure.spec.ts` (core-service), `internal-moderation.controller.spec.ts` and the `assertModeratesUser` case of `bde-moderation.integration.spec.ts` (social-service). The grid spec, when written, takes them as rows rather than as `it.todo`._

@@ -10,8 +10,8 @@
  * counts".
  *
  * The tables are read straight out of the shared database, as this service already reads `users`:
- * `profile_correction_requests` is core-service's (its migration 010), the two others are this
- * service's.
+ * `profile_correction_requests` (core migration 010) and `alumni_duplicate_flags` (core migration
+ * 031, with `alumni_merges`, 028-029) are core-service's, the two others are this service's.
  */
 
 /**
@@ -26,6 +26,22 @@ export function isGlobalAdminSql(user: string): string {
 /** Profile correction request row `r` still waits for an admin: `pending` (an `applying` claim is in hand). */
 export function profileCorrectionPendingSql(r: string): string {
   return `${r}.status = 'pending'`;
+}
+
+/**
+ * Alumni duplicate flag `f` (core's `alumni_duplicate_flags`) still waits for an admin: no later
+ * reading found it gone or no longer matching (`resolvedAt`), and no merge of it stands - one MARKED
+ * (the admin has answered, MiConnect carries it out at the next sign-in) or COMPLETED. A merely
+ * REQUESTED row (a "Rattacher" interrupted before its mark was written) answers nothing yet, so the
+ * item stays; a CANCELLED merge does not count either, so a duplicate whose mark was withdrawn waits
+ * again, exactly as the page lists it again. ONE definition: the count, the bell gate and the
+ * announcement read it, and `AlumniDuplicateQueue.reconcile` converges the table on what the page
+ * lists, so the two cannot disagree for longer than one reading.
+ */
+export function alumniDuplicatePendingSql(f: string): string {
+  return `(${f}."resolvedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM alumni_merges aq_m
+      WHERE aq_m."duplicateUuid" = ${f}."duplicateUuid"::text AND aq_m."cancelledAt" IS NULL
+        AND (aq_m."markedAt" IS NOT NULL OR aq_m."completedAt" IS NOT NULL)))`;
 }
 
 /** Report row `r` still waits for a moderator: neither reviewed nor dismissed. */
@@ -43,22 +59,34 @@ function sameSubjectSql(r: string, s: string): string {
   return `${r}."contentType" = ${s}."contentType" AND ${r}."contentId" = ${s}."contentId"`;
 }
 
-/** Report row `r` was ANNOUNCED: an `admin_report` bell row names it (`AdminQueuesService`). */
-function reportAnnouncedSql(r: string): string {
+/**
+ * The two notices a report is announced by (owner, 2026-12-01): `admin_report` to the admins and the
+ * moderators of its scope, `community_nickname_report` to the moderators of a reported nickname's
+ * community. Each is owed, and covers, for ITS OWN readers only: a notice one kind of regulator holds
+ * never stands for the other's.
+ */
+export type ReportNoticeType = 'admin_report' | 'community_nickname_report';
+
+/** Report row `r` was ANNOUNCED by a `type` notice: a bell row of that type names it (`AdminQueuesService`). */
+function reportAnnouncedSql(r: string, type: ReportNoticeType): string {
   return `EXISTS (SELECT 1 FROM post_notifications aq_n
-      WHERE aq_n.type = 'admin_report' AND aq_n."postId" = ${r}.id::text)`;
+      WHERE aq_n.type = '${type}' AND aq_n."postId" = ${r}.id::text)`;
 }
 
 /**
- * The notice that announced report `report` (a SQL expression naming a report id, a uuid) is still
- * owed to the admins: a report about the same subject waits - the announced one itself, an older one
- * nothing had announced, or a newer one filed before the subject's NEXT announcement. A report filed
+ * The `type` notice that announced report `report` (a SQL expression naming a report id, a uuid) is
+ * still owed: a report about the same subject waits - the announced one itself, an older one nothing
+ * had announced, or a newer one filed before the subject's NEXT `type` announcement. A report filed
  * after a later announcement belongs to that one, so an old notice whose own reports were all handled
  * never comes back when its subject is reported again: each notice answers for its own stretch of
  * reports, read from the reports and the notices themselves. `except` (a uuid expression) is left out
  * of the waiting reports - the report being filed, asking whether a notice already covers it.
  */
-export function reportNoticeOwedSql(report: string, except = 'NULL::uuid'): string {
+export function reportNoticeOwedSql(
+  report: string,
+  type: ReportNoticeType,
+  except = 'NULL::uuid'
+): string {
   return `EXISTS (SELECT 1 FROM content_reports aq_rep
       JOIN content_reports aq_open ON ${sameSubjectSql('aq_open', 'aq_rep')}
       WHERE aq_rep.id = ${report} AND ${reportPendingSql('aq_open')}
@@ -67,21 +95,26 @@ export function reportNoticeOwedSql(report: string, except = 'NULL::uuid'): stri
           WHERE ${sameSubjectSql('aq_next', 'aq_rep')}
             AND (aq_next."createdAt", aq_next.id) > (aq_rep."createdAt", aq_rep.id)
             AND (aq_next."createdAt", aq_next.id) <= (aq_open."createdAt", aq_open.id)
-            AND ${reportAnnouncedSql('aq_next')}))`;
+            AND ${reportAnnouncedSql('aq_next', type)}))`;
 }
 
 /**
- * Report `$1` (uuid) is already COVERED by a notice still on the admins' bells: another report about
- * its subject was announced and that notice is still owed for a report other than `$1`
- * ({@link reportNoticeOwedSql}). Asked from what was written, never from the age of other reports, so
- * a subject that waited before the notices existed, or whose announcement failed, is announced by its
- * next report. Run under the subject's advisory lock (`AdminQueuesService.announceReport`), so two
- * reports filed at once write one notice. Answers `covered`.
+ * Which of the candidates `$2` (varchar[]) ALREADY HOLD a `type` notice about report `$1`'s (uuid)
+ * subject that is still owed for a report other than `$1` ({@link reportNoticeOwedSql}) - so five
+ * reports on one post are one notice on each regulator's bell, while a regulator who holds none (one
+ * named since, one whose notice failed, the admins once a community has nobody left to judge) is told.
+ * Asked per reader and per type, from what was written, never from the age of other reports: a notice
+ * only stands for the readers whose bells hold it. Run under the subject's advisory lock
+ * (`AdminQueuesService.announceReport`), so two reports filed at once write one notice. Answers
+ * `uid`.
  */
-export const REPORT_ALREADY_ANNOUNCED_SQL = `SELECT EXISTS (SELECT 1 FROM content_reports me
+export function reportAlreadyToldSql(type: ReportNoticeType): string {
+  return `SELECT DISTINCT n."recipientId" AS uid FROM content_reports me
     JOIN content_reports ann ON ${sameSubjectSql('ann', 'me')} AND ann.id <> me.id
-    WHERE me.id = $1::uuid AND ${reportAnnouncedSql('ann')}
-      AND ${reportNoticeOwedSql('ann.id', '$1::uuid')}) AS covered`;
+    JOIN post_notifications n ON n.type = '${type}' AND n."postId" = ann.id::text
+    WHERE me.id = $1::uuid AND n."recipientId" = ANY($2::varchar[])
+      AND ${reportNoticeOwedSql('ann.id', type, '$1::uuid')}`;
+}
 
 /**
  * The transaction-scoped advisory lock of report `$1`'s subject: announcing a report reads whether

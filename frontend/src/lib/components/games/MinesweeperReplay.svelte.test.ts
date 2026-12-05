@@ -8,7 +8,6 @@ import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vites
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { fitCellSize } from '$lib/minesweeper/replay';
 
 const api = vi.hoisted(() => ({ fetchReplay: vi.fn() }));
 vi.mock('$lib/minesweeper/api', async (importOriginal) => ({
@@ -92,6 +91,21 @@ describe('MinesweeperReplay', () => {
     expect(document.querySelectorAll('[data-cell]')).toHaveLength(64);
   });
 
+  it('tells a moderator a game the server did not see begin, and says nothing otherwise', async () => {
+    api.fetchReplay.mockResolvedValue({ ...GAME, witnessed: false });
+    await open();
+    expect(document.querySelector('[data-testid="replay-unwitnessed"]')?.textContent).toContain(
+      "n'a pas vu"
+    );
+
+    for (const witnessed of [true, null, undefined]) {
+      document.body.innerHTML = '';
+      api.fetchReplay.mockResolvedValue({ ...GAME, witnessed });
+      await open();
+      expect(document.querySelector('[data-testid="replay-unwitnessed"]')).toBeNull();
+    }
+  });
+
   it('shows the board after the move the scrubber is on, forwards and backwards', async () => {
     api.fetchReplay.mockResolvedValue(GAME);
     await open();
@@ -147,22 +161,23 @@ describe('MinesweeperReplay', () => {
     localStorage.clear();
   });
 
-  describe('fitting the grid to its stage', () => {
-    const sizes = { width: 0, height: 0 };
+  describe('zooming and panning the board as a spectator', () => {
+    const sizes = { width: 400, height: 600 };
+    const proto = HTMLElement.prototype;
+    const originals = ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'].map(
+      (key) => [key, Object.getOwnPropertyDescriptor(proto, key)] as const
+    );
     let observed: (() => void) | null = null;
-    const originals = {
-      width: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
-      height: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight'),
-    };
     beforeEach(() => {
-      Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-        configurable: true,
-        get: () => sizes.width,
-      });
-      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-        configurable: true,
-        get: () => sizes.height,
-      });
+      // The stage is 400 x 600; the board layer is 8 cells of 28 px plus gaps: 231 px square.
+      const dims: Record<string, () => number> = {
+        clientWidth: () => sizes.width,
+        clientHeight: () => sizes.height,
+        offsetWidth: () => 231,
+        offsetHeight: () => 231,
+      };
+      for (const [key, get] of Object.entries(dims))
+        Object.defineProperty(proto, key, { configurable: true, get });
       vi.stubGlobal(
         'ResizeObserver',
         class {
@@ -177,54 +192,100 @@ describe('MinesweeperReplay', () => {
     afterEach(() => {
       vi.unstubAllGlobals();
       observed = null;
-      for (const [key, desc] of [
-        ['clientWidth', originals.width],
-        ['clientHeight', originals.height],
-      ] as const) {
-        if (desc) Object.defineProperty(HTMLElement.prototype, key, desc);
-        else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+      for (const [key, desc] of originals) {
+        if (desc) Object.defineProperty(proto, key, desc);
+        else delete (proto as unknown as Record<string, unknown>)[key];
       }
     });
 
-    const cellSize = () =>
-      document
-        .querySelector<HTMLElement>('[data-testid="replay-board"]')!
-        .style.getPropertyValue('--ms-cell');
+    const layer = () =>
+      document.querySelector<HTMLElement>('[data-testid="replay-stage"] > div') as HTMLElement;
+    const stage = () => document.querySelector<HTMLElement>('[data-testid="replay-stage"]')!;
+    /** A wheel event at a point (happy-dom's WheelEvent ignores the coordinates of its init). */
+    const wheel = (deltaY: number, x = 200, y = 200) => {
+      const e = new WheelEvent('wheel', { deltaY, cancelable: true });
+      Object.defineProperties(e, { clientX: { value: x }, clientY: { value: y } });
+      stage().dispatchEvent(e);
+    };
+    const scaleOf = () => Number(/scale\(([\d.]+)\)/.exec(layer().style.transform)?.[1]);
 
-    it('draws the cells at the size that makes the whole grid fit the measured stage, padding and gap included', async () => {
-      sizes.width = 396;
-      sizes.height = 636;
+    it('draws the board at the game cell size, inside a transformed layer, and fits it to the stage', async () => {
       api.fetchReplay.mockResolvedValue(GAME);
       await open();
-      // The stage is 396 x 636; the viewer keeps 16 px of padding and 1 px between cells.
-      expect(cellSize()).toBe(`${fitCellSize(396 - 16, 636 - 16, 8, 8, 1)}px`);
-    });
-
-    it('refits when the stage changes (a rotation), and reaches the board with the new size', async () => {
-      sizes.width = 396;
-      sizes.height = 636;
-      api.fetchReplay.mockResolvedValue(GAME);
-      await open();
-      const before = cellSize();
-      sizes.width = 120;
-      sizes.height = 120;
       observed?.();
       flushSync();
-      expect(cellSize()).not.toBe(before);
-      expect(cellSize()).toBe(`${fitCellSize(120 - 16, 120 - 16, 8, 8, 1)}px`);
+      const board = document.querySelector<HTMLElement>('[data-testid="replay-board"]')!;
+      expect(board.className).toContain('[--ms-cell:1.75rem]');
+      // Fitted: the 231 px board fills the 400 px wide stage, less the 8 px insets (scale (400-16)/231).
+      expect(scaleOf()).toBeCloseTo(384 / 231, 2);
     });
 
-    it('draws its padding and gap from the same numbers the fit uses', async () => {
-      sizes.width = 396;
-      sizes.height = 636;
+    it('refits when the stage changes (a rotation) while the view is still the automatic fit', async () => {
       api.fetchReplay.mockResolvedValue(GAME);
       await open();
-      expect(
-        document.querySelector<HTMLElement>('[data-testid="replay-stage"]')!.style.padding
-      ).toBe('8px');
-      expect(document.querySelector<HTMLElement>('[data-testid="replay-board"]')!.style.gap).toBe(
-        '1px'
-      );
+      observed?.();
+      flushSync();
+      const portrait = scaleOf();
+      sizes.width = 800;
+      sizes.height = 300;
+      observed?.();
+      flushSync();
+      // Landscape: the height (300 - 16) now limits the 231 px board.
+      expect(scaleOf()).toBeCloseTo(284 / 231, 2);
+      expect(scaleOf()).not.toBeCloseTo(portrait, 2);
+      sizes.width = 400;
+      sizes.height = 600;
+    });
+
+    it('zooms with the wheel around the pointer, and never past the game bounds', async () => {
+      api.fetchReplay.mockResolvedValue(GAME);
+      await open();
+      observed?.();
+      flushSync();
+      const fit = scaleOf();
+      wheel(-200, 100, 100);
+      flushSync();
+      expect(scaleOf()).toBeGreaterThan(fit);
+      for (let i = 0; i < 40; i++) wheel(-400, 100, 100);
+      flushSync();
+      expect(scaleOf()).toBe(3);
+    });
+
+    it('pans with a drag, and no input plays a move: the clock, the count and the cells stay as they were', async () => {
+      api.fetchReplay.mockResolvedValue(GAME);
+      await open();
+      observed?.();
+      flushSync();
+      scrub(1500);
+      const before = document.querySelector('[data-testid="replay-board"]')!.innerHTML;
+      wheel(-300);
+      flushSync();
+      const moved = layer().style.transform;
+      const pointer = (type: string, x: number, y: number) =>
+        stage().dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            pointerType: 'mouse',
+            clientX: x,
+            clientY: y,
+            button: 0,
+            bubbles: true,
+          })
+        );
+      // A drag over a cell, a click on a cell, and a right click: none of them reaches the engine.
+      stage().setPointerCapture = () => {};
+      pointer('pointerdown', 200, 200);
+      pointer('pointermove', 150, 120);
+      pointer('pointerup', 150, 120);
+      flushSync();
+      expect(layer().style.transform).not.toBe(moved);
+      document.querySelector<HTMLElement>('[data-cell="1"]')!.click();
+      document
+        .querySelector<HTMLElement>('[data-cell="2"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(text('replay-count')).toBe('Coup 2 / 4');
+      expect(document.querySelector('[data-testid="replay-board"]')!.innerHTML).toBe(before);
     });
   });
 });

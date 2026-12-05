@@ -30,7 +30,7 @@ vi.mock('$lib/utils/apiFetch', () => ({
 
 import AdminEntityCreateForm from './AdminEntityCreateForm.svelte';
 import { SocialApiError, ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN } from '$lib/associations/api';
-import { firstAdminPresetFor } from '$lib/associations/editSections';
+import { adminPresetFor } from '$lib/associations/editSections';
 import { m } from '$lib/paraglide/messages';
 import { pickUser } from '../../../../test/pickUser';
 import { adoptTransitionAnimations } from '../../../../test/adoptTransitionAnimations';
@@ -135,7 +135,7 @@ it('sends the spaces ticked as rules, and the picked first admin with the admin 
   expect(payload.audiences).toEqual([{ formation: null, campus: 'saint-etienne' }]);
   expect(payload.firstAdmin).toEqual({
     userId: 'r2',
-    permissions: firstAdminPresetFor('association'),
+    permissions: adminPresetFor('association'),
   });
 });
 

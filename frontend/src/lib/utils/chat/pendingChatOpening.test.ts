@@ -24,7 +24,9 @@ import {
   requestDirectConversationWith,
   type OpeningStorage,
 } from './pendingChatOpening';
-import { PENDING_CONTACT_KEY } from './selectionAcrossReload';
+import { PENDING_CONTACT_KEY, requestConversationOpening } from './selectionAcrossReload';
+import { TAB_ID } from '../tabIdentity';
+import type { SelectionCause } from './selectionCause';
 
 const PEER = 'b3c1f0aa-0000-4000-8000-00000000beef';
 const ME = 'me-0000';
@@ -47,6 +49,7 @@ function chatPage(signedIn = ME) {
   const conversations = new SvelteMap<string, Record<string, unknown>>();
   let settled = false;
   let selected: string | null = null;
+  let selectedFrom: SelectionCause | null = null;
   const mlsService = {
     getUserGroups: vi.fn(async () => []),
     fetchUserDevices: vi.fn(async (uid: string) =>
@@ -74,11 +77,13 @@ function chatPage(signedIn = ME) {
     sendWelcome: vi.fn(async () => {}),
     deleteGroupOnServer: vi.fn(async () => {}),
   };
-  const selectConversation = (key: string) => {
+  const selectConversation = (key: string, from: SelectionCause = 'tap') => {
     selected = key;
+    selectedFrom = from;
   };
   const storage = memoryStorage();
   const onRefused = vi.fn();
+  const logs: string[] = [];
   /** Replaced by a case to make the DM path throw instead of answering. */
   let startDirect: ((peerUserId: string) => Promise<ConversationOutcome>) | null = null;
   const land = () =>
@@ -87,6 +92,7 @@ function chatPage(signedIn = ME) {
       userId: signedIn,
       sourcesSettled: () => settled,
       hasConversation: (key) => conversations.has(key),
+      selectedKey: () => selected,
       selectConversation,
       startDirectConversation: (peerUserId) =>
         startDirect?.(peerUserId) ??
@@ -97,14 +103,15 @@ function chatPage(signedIn = ME) {
           deviceKeyB64: 'k',
           historyBaseUrl: 'https://example.invalid',
           conversations: conversations as never,
-          selectConversation,
+          selectConversation: (key) => selectConversation(key, 'pending-open'),
           saveConversation: async () => {},
           log: () => {},
         }),
       onRefused,
-      log: () => {},
+      log: (line) => void logs.push(line),
     });
   return {
+    logs,
     conversations,
     mlsService,
     storage,
@@ -114,6 +121,15 @@ function chatPage(signedIn = ME) {
       settled = true;
     },
     selected: () => selected,
+    selectedFrom: () => selectedFrom,
+    /** A selection that went through no selection call - a landing preview. */
+    preselect: (key: string) => {
+      selected = key;
+    },
+    /** The DM path answers its DM without selecting it: its turn yielded to a newer gesture. */
+    answerUnselected: (key: string) => {
+      startDirect = async () => ({ ok: true, key });
+    },
     throwOnStart: (e: Error) => {
       startDirect = async () => {
         throw e;
@@ -152,6 +168,21 @@ describe("a profile's Message button", () => {
     expect(page.selected()).toBe('g-existing-dm');
     expect(page.mlsService.createRemoteGroup).not.toHaveBeenCalled();
     expect(page.storage.size()).toBe(0);
+  });
+
+  it('says "created, not selected" when the reader picked another conversation while it ran', async () => {
+    const page = chatPage();
+    existingDm(page);
+    page.settle();
+    page.preselect('g-picked-meanwhile');
+    page.answerUnselected('g-existing-dm');
+
+    requestDirectConversationWith(ME, PEER, page.storage);
+    await page.land();
+
+    expect(page.selected()).toBe('g-picked-meanwhile');
+    expect(page.logs.some((l) => l.includes('created, not selected'))).toBe(true);
+    expect(page.logs.some((l) => l.includes('opened as'))).toBe(false);
   });
 
   it('waits for the restore when pressed before the map holds the DM, then opens it', async () => {
@@ -245,7 +276,7 @@ describe('a DM ask that cannot be honoured is said, never lost silently', () => 
     const page = chatPage();
     existingDm(page);
     page.settle();
-    page.storage.setItem(PENDING_CONTACT_KEY, 'g-other-convo');
+    requestConversationOpening('g-other-convo', page.storage);
 
     requestDirectConversationWith(ME, PEER, page.storage);
     await page.land();
@@ -259,16 +290,73 @@ describe('a DM ask that cannot be honoured is said, never lost silently', () => 
 });
 
 describe('a conversation asked by key (mini panel, multi-tab reload)', () => {
-  it('is selected once the map is settled', async () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('the mini panel ask opens as soon as its row exists, as it is', async () => {
+    const page = chatPage();
+    // A selection left from before the navigation: an explicit ask is applied over it.
+    page.preselect('g-previous');
+    requestConversationOpening('g-existing-dm', page.storage);
+
+    expect(await page.land()).toBeNull();
+    existingDm(page);
+    await page.land();
+
+    expect(page.selected()).toBe('g-existing-dm');
+    expect(page.selectedFrom()).toBe('pending-open');
+    expect(page.storage.size()).toBe(0);
+  });
+
+  it('the reload-carried one lands as soon as its row is seeded, before the map settles', async () => {
+    const page = chatPage();
+    page.storage.setItem(
+      PENDING_CONTACT_KEY,
+      JSON.stringify({ kind: 'restore', key: 'g-existing-dm', load: TAB_ID })
+    );
+
+    expect(await page.land()).toBeNull();
+    expect(page.storage.size()).toBe(1);
+
+    existingDm(page);
+    await page.land();
+    expect(page.selected()).toBe('g-existing-dm');
+    expect(page.selectedFrom()).toBe('reload-restore');
+  });
+
+  it('the reload-carried one never replaces a selection this load already made', async () => {
+    const page = chatPage();
+    existingDm(page);
+    page.preselect('g-landing-preview');
+    page.storage.setItem(
+      PENDING_CONTACT_KEY,
+      JSON.stringify({ kind: 'restore', key: 'g-existing-dm', load: TAB_ID })
+    );
+
+    await page.land();
+    expect(page.selected()).toBe('g-landing-preview');
+    expect(page.storage.size()).toBe(0);
+  });
+
+  it('is said and dropped once the settled map does not hold it', async () => {
+    const page = chatPage();
+    requestConversationOpening('g-not-here', page.storage);
+    page.settle();
+
+    await page.land();
+    expect(page.selected()).toBeNull();
+    expect(page.storage.size()).toBe(0);
+  });
+
+  it('drops a value this build did not write (a bare key), never guessing its kind', async () => {
     const page = chatPage();
     existingDm(page);
     page.storage.setItem(PENDING_CONTACT_KEY, 'g-existing-dm');
 
     expect(await page.land()).toBeNull();
     expect(page.selected()).toBeNull();
-
-    page.settle();
-    await page.land();
-    expect(page.selected()).toBe('g-existing-dm');
+    expect(page.storage.size()).toBe(0);
   });
 });

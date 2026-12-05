@@ -48,6 +48,11 @@ const RAW_TABLES = [
   // Removed from this list BY the drop migration
   // (docs/wiki/backlog.d/drop-the-global-association-categories.md).
   'association_categories',
+  // Migration 188's ledger of the Alumni duplicates already told: a MiConnect uuid and two dates, no
+  // account. Core's erasure deletes the FLAG; the ledger row follows at the NEXT announce (its sweep),
+  // not in the erasure itself - and a flag that comes back has a new incarnation (`flaggedAt`), so
+  // the stale row never skips it (register M1).
+  'alumni_duplicate_announcements',
   'read_grants',
   'read_grant_journal',
   // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.
@@ -75,6 +80,10 @@ const RAW_TABLES = [
   'form_drafts',
   // Migration 155's dismissed follow suggestions (engagement WP-5): the reader, and a person target.
   'follow_suggestion_dismissals',
+  // Migration 192's seen markers of the admin queues: the staff member, and an item id.
+  'admin_queue_seen',
+  // Migration 195's moderation journal: the actor, the place's author or the person acted on.
+  'moderation_journal',
   // Migration 156's replay cap evictions (docs/wiki/live-replays.md): a live id, byte counts and a
   // date, no account - and pruned at 30 days by the live sweep.
   'live_replay_cap_evictions',
@@ -91,6 +100,10 @@ const RAW_TABLES = [
   // Migration 159 (engagement WP-9): the activity setting and the told-once ledger.
   'user_activity_settings',
   'post_engagement_notices',
+  // Migration 190's month calendars (docs/wiki/frontend/modules/calendar.md): a space, a month, its
+  // settings and media references (an id and its key) - no account; they go with their space.
+  'calendar_month_projects',
+  'calendar_month_publications',
 ];
 
 const SRC = join(__dirname, '..');

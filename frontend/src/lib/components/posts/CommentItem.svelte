@@ -17,6 +17,8 @@
     ChevronDown,
     ChevronUp,
     CornerDownRight,
+    Eye,
+    EyeOff,
     Flag,
     Pencil,
     Send,
@@ -25,6 +27,7 @@
   } from '@lucide/svelte';
   import { tick } from 'svelte';
   import SvelteMarkdown from '@humanspeak/svelte-markdown';
+  import Button from '$lib/components/ui/Button.svelte';
   import CommentMedia from './CommentMedia.svelte';
   import CommentLikeButton from './CommentLikeButton.svelte';
   import CommentAuthorAvatar from './CommentAuthorAvatar.svelte';
@@ -71,6 +74,10 @@
     onEditStart?: () => void;
     onEdit: (commentId: string, text: string) => Promise<void>;
     onDelete: (commentId: string) => Promise<void>;
+    /** Hides this comment (the server's `canHide`: the post's publisher, on another's comment). */
+    onHide?: (commentId: string) => Promise<void>;
+    /** Shows a hidden comment again (the server's `canRestore`). */
+    onRestore?: (commentId: string) => Promise<void>;
     onReport?: (commentId: string) => void;
     /**
      * READ-ONLY: the reader may read this thread but not act in it - a moderator (a platform
@@ -96,6 +103,8 @@
     onEditStart,
     onEdit,
     onDelete,
+    onHide,
+    onRestore,
     onReport,
     readOnly = false,
     canLike = true,
@@ -117,6 +126,14 @@
    * not remove still answer it. It draws one line in place of its author, text, media and actions.
    */
   const removedByModeration = $derived(comment.removedByModeration === true);
+  /**
+   * A HIDDEN comment this reader may not read (decisions 5 and 17): a trace like a tombstone, no
+   * author, text or action - the reply under it still draws. One this reader may restore is drawn
+   * whole, marked, with the restore control; its writer reads it as any comment.
+   */
+  const hiddenTrace = $derived(comment.hidden === true && !comment.canRestore);
+  const hiddenForReaders = $derived(comment.hidden === true && comment.canRestore === true);
+  const trace = $derived(removedByModeration || hiddenTrace);
   const replies = $derived(isReply ? [] : comments.filter((c) => c.parentId === comment.id));
 
   // --- Text: the five-line clamp and "voir plus" ---------------------------------------------
@@ -189,8 +206,8 @@
     <CommentAuthorAvatar {comment} />
   {/snippet}
 
-  {#if removedByModeration}
-    <!-- No author is drawn for a tombstone: the server serves none. -->
+  {#if trace}
+    <!-- No author is drawn for a tombstone or a hidden trace: the server serves none. -->
   {:else if authorHref}
     <a
       href={authorHref}
@@ -209,6 +226,12 @@
         data-testid="comment-removed-by-moderation"
       >
         {m.post_comment_removed_by_moderation()}
+      </p>
+    {:else if hiddenTrace}
+      <p class="text-text-muted px-2 py-1 text-xs italic" data-testid="comment-hidden-trace">
+        {comment.hiddenBy === 'reports'
+          ? m.post_comment_hidden_by_reports()
+          : m.post_comment_hidden_by_author()}
       </p>
     {:else if editing}
       <!-- Inline edit mode. -->
@@ -246,8 +269,19 @@
       <div
         class="w-fit max-w-full rounded-3xl bg-black/5 px-3.5 py-2 dark:bg-white/10 {isFocused
           ? 'ring-accent/60 ring-2'
-          : ''}"
+          : ''} {hiddenForReaders ? 'opacity-60' : ''}"
       >
+        {#if hiddenForReaders}
+          <span
+            class="text-text-muted text-2xs mb-0.5 flex items-center gap-1 font-semibold"
+            data-testid="comment-hidden-mark"
+          >
+            <EyeOff size={11} />
+            {comment.hiddenBy === 'reports'
+              ? m.post_comment_hidden_mark_reports()
+              : m.post_comment_hidden_mark_author()}
+          </span>
+        {/if}
         {#if authorHref}
           <a
             href={authorHref}
@@ -266,7 +300,7 @@
         {#if isReply}
           <!-- "In reply to" badge on rendered replies. -->
           {@const parentComment = comments.find((c) => c.id === comment.parentId)}
-          {#if parentComment && !parentComment.removedByModeration}
+          {#if parentComment && !parentComment.removedByModeration && !(parentComment.hidden && !parentComment.canRestore)}
             <span
               class="text-text-muted text-2xs mb-1 flex items-center gap-1 font-semibold opacity-75"
             >
@@ -303,13 +337,17 @@
           {/if}
         {/if}
         {#if comment.media && authToken}
-          <CommentMedia media={comment.media} {authToken} />
+          <CommentMedia
+            media={comment.media}
+            {authToken}
+            info={{ senderName: authorName, sentAt: comment.createdAt }}
+          />
         {/if}
       </div>
     {/if}
 
-    <!-- A tombstone has no actions: it can be neither answered, edited, deleted nor liked here. -->
-    {#if !removedByModeration}
+    <!-- A tombstone or a hidden trace has no actions: it can be neither answered, edited, deleted nor liked here. -->
+    {#if !trace}
       <div class="mt-1 flex items-center gap-x-4 px-2">
         <span
           class="text-text-muted text-2xs font-bold opacity-80"
@@ -343,6 +381,30 @@
             >
               <Pencil size={12} strokeWidth={2.5} />
             </button>
+          {/if}
+          {#if comment.canHide && onHide && !readOnly}
+            <Button
+              variant="ghost"
+              size="compact"
+              icon
+              onclick={() => void onHide?.(comment.id)}
+              aria-label={m.post_comment_hide_label()}
+              title={m.post_comment_hide_label()}
+            >
+              <EyeOff size={12} strokeWidth={2.5} />
+            </Button>
+          {/if}
+          {#if comment.canRestore && onRestore}
+            <Button
+              variant="ghost"
+              size="compact"
+              icon
+              onclick={() => void onRestore?.(comment.id)}
+              aria-label={m.post_comment_restore_label()}
+              title={m.post_comment_restore_label()}
+            >
+              <Eye size={12} strokeWidth={2.5} />
+            </Button>
           {/if}
           {#if comment.canDelete}
             <button
@@ -412,6 +474,8 @@
               {onEditStart}
               {onEdit}
               {onDelete}
+              {onHide}
+              {onRestore}
               {onReport}
               {readOnly}
               {canLike}

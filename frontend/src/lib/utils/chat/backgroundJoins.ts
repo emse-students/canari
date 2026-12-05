@@ -75,6 +75,15 @@ export function takeBackgroundJoined(groupId: string): boolean {
 }
 
 /**
+ * Whether `groupId` was joined in the background at this start and its redelivered Welcome not yet
+ * seen - read WITHOUT taking it ({@link takeBackgroundJoined} keeps that for the Welcome handler). A
+ * caller about to undo a join (`answeredBySeat`) reads it beside the engine's own state.
+ */
+export function wasJoinedInBackground(groupId: string): boolean {
+  return joinedInBackground.has(groupId);
+}
+
+/**
  * Forgets `groupId` in the native ledger: the PAGE installed its Welcome itself, so whatever a
  * background engine noted for it is stale - a join whose `mls.bin` write was refused, or that the
  * page's own persist erased (review of #3777, P2-2). Left there, the next start would find the group

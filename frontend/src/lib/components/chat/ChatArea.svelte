@@ -70,6 +70,8 @@
   import {
     countUnreadBelow,
     countingReadPoint,
+    pillCountingPoint,
+    type PillBaseline,
     dmReadAnchorId,
     seenByAnchors,
   } from '$lib/utils/chat/readState';
@@ -114,6 +116,7 @@
   } from '$lib/utils/chat/scrollAnchors';
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import { isUnopenableHere } from '$lib/utils/chat/noHolder.svelte';
+  import { isAskedAsANewPerson } from '$lib/utils/chat/newPersonAsk.svelte';
   import { mayPinMessage, type PinStanding } from '$lib/utils/chat/pinPermission';
   import type { MediaLoudness } from '$lib/video/loudnessMeter';
   import {
@@ -146,6 +149,11 @@
     onMessageChange: (value: string) => void;
     /** A writer bound to the draft of the conversation open now (an edit gives its draft back there). */
     bindDraftWriter: () => (text: string) => void;
+    /**
+     * The key the open conversation's draft is stored under (not always its id: a DM's is its map
+     * key). An edit registers under it, so a text restored for that draft finds the edit.
+     */
+    draftKey?: string | null;
     /** Callback to submit the composed message. */
     onSend: () => void;
     /** Optional callback emitting throttled typing start/stop signals. */
@@ -201,6 +209,8 @@
     onGroupSetImage?: (mediaId: string) => void;
     /** Callback to delete the group conversation. */
     onGroupDelete?: () => void;
+    /** Deletes "Mes notes" after a confirmation (its header's one action besides search and media). */
+    onDeleteSelfConversation?: () => void;
     /** Callback to remove the conversation locally when it was deleted by another participant. */
     onGroupDeleteLocally?: () => void;
     /** A conversation this device can no longer open (D5): a new group with the same people. */
@@ -262,6 +272,13 @@
      * call to place again, in this conversation. Absent where no call can be placed from here.
      */
     onCallBack?: () => void;
+    /**
+     * Whether a `memberAdded` notice offers "Envoyer l'historique des messages" for this added user
+     * (`canOfferHistoryTo`, the newcomer predicate). Absent where no grant can be made from here.
+     */
+    offerHistoryTo?: (userId: string) => boolean;
+    /** Opens the history grant for `userId` (`HistoryGrantDialog`). */
+    onSendHistory?: (userId: string) => void;
     /** When set, only users whose IDs are in this list appear in @mention suggestions. */
     mentionRoster?: MentionRosterMember[];
     /**
@@ -282,6 +299,8 @@
     pendingFiles?: PendingMediaFile[];
     /** Callback to remove a staged file by its index. */
     onRemovePendingFile?: (index: number) => void;
+    photoHd?: boolean;
+    onTogglePhotoHd?: (hd: boolean) => void;
     /** A picked video being re-encoded before it is staged - handed to the composer. */
     videoPreparation?: VideoPreparationState;
     /** Callback to start an audio-only call. */
@@ -332,6 +351,7 @@
     isChannel = false,
     onMessageChange,
     bindDraftWriter,
+    draftKey = null,
     onSend,
     onTyping,
     onSendGif,
@@ -356,6 +376,7 @@
     onGroupRename,
     onGroupSetImage,
     onGroupDelete,
+    onDeleteSelfConversation,
     onGroupDeleteLocally,
     onStartAgainWithSamePeople,
     onHideUnopenable,
@@ -379,10 +400,14 @@
     authToken = '',
     onJoinChannel,
     onCallBack,
+    offerHistoryTo,
+    onSendHistory,
     onFilesSelected,
     onSendVoiceNote,
     pendingFiles = [],
     onRemovePendingFile,
+    photoHd = false,
+    onTogglePhotoHd,
     videoPreparation,
     onStartAudioCall,
     onStartVideoCall,
@@ -410,8 +435,14 @@
   // docs/wiki/protocols/mls-availability-no-holder.md): no base it can use, nothing on its way, no
   // member device online. Decided ONLY by `noHolder.svelte.ts` on one answer - never by a clock - so
   // a slow Welcome or an Add in flight keeps the waiting text, and any later answer takes it back.
+  // A NEW PERSON'S ASK (slice 3 of the admission fix-forward): this device holds no leaf of the
+  // account in the group's tree and asked a member, whose Add is its only door - so neither "it
+  // happens by itself" nor "it cannot be opened here" is true. Typed by `requestReAdd`'s answer.
+  const askedAsANewPerson = $derived(
+    waitingToBeAdded && !!conversation && isAskedAsANewPerson(conversation.id)
+  );
   const unopenableHere = $derived(
-    waitingToBeAdded && !!conversation && isUnopenableHere(conversation.id)
+    waitingToBeAdded && !askedAsANewPerson && !!conversation && isUnopenableHere(conversation.id)
   );
   // THE JOINER'S OWN ASK, opened: nothing in the thread was ever readable here, so say what it waits
   // for rather than leave an empty thread and a live composer with no explanation.
@@ -1248,6 +1279,13 @@
    */
   const pinStanding = $derived<PinStanding>({ inChannel: isChannel, canModerate });
 
+  /**
+   * Whether the composer offers `@tous` (owner, 2026-11-25): in a group every member may call
+   * everyone; in a salon only a reader with the moderation grant - the same grant the server checks
+   * before it vouches for the call (`ChannelService.sendMessage`), so the offer and the honour agree.
+   */
+  const mentionEveryone = $derived(isChannel ? canModerate : (chatView?.isGroup ?? false));
+
   function pinnedPreview(messageId: string): string | null {
     const msg = chatView?.conversation.messages.find((x) => x.id === messageId);
     if (!msg) return null;
@@ -1355,6 +1393,13 @@
   /** Groups hidden above the render window (older messages). */
   let _hiddenGroupCount = $derived(renderWindow.start);
   /**
+   * THE MARKS AS THEY STOOD WHEN THE READER LEFT THE LIVE END (`pillCountingPoint`). Taken by the
+   * effect below on the first run away from the bottom of a conversation, dropped on the way back
+   * or on another conversation: the open window marks every arrival read, so counting against the
+   * live marks drew an arrow with no number after a catch-up into a scrolled-up thread.
+   */
+  let pillBaseline = $state<PillBaseline | null>(null);
+  /**
    * HOW MANY MESSAGES THE READER HAS NOT READ - the app's own definition, a watermark that advances.
    *
    * The badge used to show `messageGroups.length - windowEnd`, the count of groups the component
@@ -1370,8 +1415,30 @@
     if (isNearBottom) return 0;
     const convo = chatView?.conversation;
     if (!convo) return 0;
-    const mine = countingReadPoint(convo, currentUserId.trim().toLowerCase());
+    const mine = pillCountingPoint(
+      countingReadPoint(convo, currentUserId.trim().toLowerCase()),
+      pillBaseline,
+      convo.id
+    );
     return countUnreadBelow(messageRows, lastVisibleAnchor, mine.stamped, mine.server);
+  });
+  $effect(() => {
+    const conversationId = conversation?.id ?? '';
+    if (isNearBottom || !conversationId) {
+      if (pillBaseline) pillBaseline = null;
+      return;
+    }
+    untrack(() => {
+      if (pillBaseline?.conversationId === conversationId) return;
+      const convo = chatView?.conversation;
+      if (!convo) return;
+      const point = countingReadPoint(convo, currentUserId.trim().toLowerCase());
+      pillBaseline = { conversationId, stamped: point.stamped, server: point.server };
+      Log.d(
+        'CHAT_VIEW',
+        `${conversationId.slice(0, 12)} pill baseline frozen at stamped=${point.stamped} server=${point.server}`
+      );
+    });
   });
   /**
    * Show the loading skeleton ONLY when there is genuinely nothing to render yet (cold
@@ -1493,9 +1560,14 @@
       readerInput?.declare();
       // Instant, never smooth: see `scrollMessageIntoList` for the anchor write that cancelled it.
       scrollMessageIntoList(chatContainer, targetElement);
-      targetElement.classList.add('chat-message-jump-highlight');
+      // The outline follows the BUBBLE's own corners, never the row (header, quote chip and
+      // reactions would be boxed in a rectangle). A row with no bubble - a system notice, a channel
+      // invite card - is its own shape, so it carries the outline itself.
+      const outlined =
+        targetElement.querySelector<HTMLElement>('[data-message-bubble]') ?? targetElement;
+      outlined.classList.add('chat-message-jump-highlight');
       setTimeout(() => {
-        targetElement.classList.remove('chat-message-jump-highlight');
+        outlined.classList.remove('chat-message-jump-highlight');
       }, 1800);
     }
   }
@@ -1634,6 +1706,7 @@
     getText: () => messageText,
     setText: (text) => onMessageChange(text),
     bindDraftWriter: () => bindDraftWriter(),
+    conversationKey: () => draftKey,
     save: (messageId, text) => onEdit?.(messageId, text),
   });
 
@@ -2175,6 +2248,7 @@
         {onGroupRename}
         {onGroupSetImage}
         {onGroupDelete}
+        {onDeleteSelfConversation}
         {onGroupLeave}
         {onGroupRemoveMember}
         {onStartAudioCall}
@@ -2471,6 +2545,8 @@
             {onForward}
             {onJoinChannel}
             {onCallBack}
+            {offerHistoryTo}
+            {onSendHistory}
             onNavigateToMessage={navigateToMessage}
             {onReact}
             {onVotePoll}
@@ -2613,6 +2689,11 @@
             <LoaderCircle size={16} class="shrink-0 animate-spin" />
             <span>{heldNotice}</span>
           </div>
+        {:else if askedAsANewPerson}
+          <div class="chat-send-notice is-pending" role="status" data-new-person-ask-notice>
+            <LoaderCircle size={16} class="shrink-0 animate-spin" />
+            <span>{m.chat_asked_as_new_person_notice()}</span>
+          </div>
         {:else if waitingToBeAdded}
           <div class="chat-send-notice is-pending" role="status" data-own-device-key>
             <LoaderCircle size={16} class="shrink-0 animate-spin" />
@@ -2638,6 +2719,8 @@
         <ChatComposer
           {messageText}
           {mentionRoster}
+          {mentionEveryone}
+          {conversationId}
           {onMessageChange}
           {onTyping}
           {onSendGif}
@@ -2659,6 +2742,8 @@
           {onSendVoiceNote}
           {pendingFiles}
           {onRemovePendingFile}
+          {photoHd}
+          {onTogglePhotoHd}
           {videoPreparation}
           notice={sendError || heldNotice || waitingToBeAdded || waitingForAMember
             ? sendNotice

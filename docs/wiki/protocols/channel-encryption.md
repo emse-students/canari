@@ -438,10 +438,10 @@ and the request then say something true. A page whose every seed is held registe
   with a log line and draws nothing.
 - **The repair re-read stays, and it is not the same path.** `announceGraineRepair` re-reads a salon
   when a SEED is stored for it - the only path for rows dropped outside a gated load (a live row
-  that arrived before its seed, an answer a peer sends minutes later, a salon decoded on an earlier
-  link). The deferred pass is the only path that reports a seed still missing AFTER the drain, which
-  no seed arrival would ever announce. When both fire for one salon (a seed of the drain stored
-  for a salon whose load deferred rows), the cost is one extra page fetch, never a false warning or
+  whose seed its key group had not been sent yet, an answer a peer sends minutes later, a salon
+  decoded on an earlier link). The deferred pass is the only path that reports a seed still
+  missing AFTER the drain, which no seed arrival would ever announce. When both fire for one salon
+  (a seed of the drain stored for a salon whose load deferred rows), the cost is one extra page fetch, never a false warning or
   a dropped row.
 - The whole-history search uses the same discriminator WITHOUT the wait: it is one answer to one
   query, so it searches the rows it can open, leaves the deferred ones unwarned and unasked (the
@@ -457,6 +457,37 @@ and the request then say something true. A page whose every seed is held registe
   vote never rewound by an older page), `salonRemovals.test.ts` and `pollStore.svelte.test.ts`
   (the two orderings), and `useChannelWorkspaces.svelte.test.ts` (a live removal noted with no row
   on screen).
+
+**A LIVE SALON MESSAGE WAITS FOR THE SAME DRAIN (2026-12-03).** The page rule above left the live
+path out: `handleChannelEvent` opened a `channel.message.created` frame the moment the socket
+delivered it, while the key group's queue could still be applying the frame that carries its seed.
+Owner's web log `1.8.3` (2026-11-28), reproduced on dev on 2026-12-03 with W2's CPU throttled: the
+key-group frame is `Processing` at 46.445, the salon message arrives at 46.488 and is declared
+`no seed for session ... (repairable)` at 46.491, its badge is asked of the server, and the seed
+lands at 46.505 - the message is drawn only by the re-read that landing announced, and Graine then
+says the seed `arrived with this device's own backlog`. What made the two paths overlap: the live
+verdict was taken with no regard for the queue, though its state was known. **The live open now
+goes through `openSalonFrameAfterItsKeys` (`salonReadGate.ts`)**: a frame whose seed is held opens
+at once; one whose seed is missing while the key group drains (`salonKeysNow` read before the open
+AND after it fails, so a seed frame that began applying during the open's own await counts) is
+opened again after `drained()` - the same event the page waits on. Only then does the handler
+decide: drawn, or unreadable with the repair asked and the badge decided (section 4.5's
+`onSalonArrivalUncounted`), so the badge follows the read instead of preceding it. A missing seed
+with the key group drained is decided at once, as before. Safe to wait: the socket dispatcher runs
+beside the MLS queue (`void handleChannelEvent`), never inside a key-group frame. **What the wait
+must not undo**: a `channel.message.deleted` during the wait can only mark rows already drawn (the
+server hard-deletes), and the frame may then be parked in the catch-up buffer, an orphan buffer or a
+kept batch and drawn by a flush seconds later. So every live removal is recorded in a session ledger
+(`wasSalonRowRemoved`, `salonRemovals.ts`, forgotten at sign-out) that the handler AND both writers
+read - `addMessageToChat` and `batchAddMessages`, where every buffered path ends - and a removed row
+is never drawn back, whichever path it took. A frame dropped as removed takes this device's
+unconfirmed copy of it too (`awaitingServerId`, keyed by the client UUID): the author deleted it
+from another device, and the removal named a server id no row here carried. A salon left during the wait drops the frame undecided -
+not drawn, not reported, no seed asked, no badge. A waited frame lands at its place,
+because the chat orders by the server's `createdAt` (`insertMessageOrdered`), not by arrival. The
+first read of the key group is silent (`groupDrainedNow`): it runs for every live message, and only
+a wait that happens is logged (`[CHANNEL] live message x of y waits ...`, then `opened again after
+its key group - drained`). Pinned by `channelEventHandler.seedInQueue.test.ts`.
 
 ### 4.6 Ordering rule: remove, THEN distribute
 
@@ -4016,7 +4047,9 @@ through `storeIncomingSeed`. The webview mirroring a held session (`store_graine
 through the push filter either.
 
 **WARN, not ERROR, on purpose.** The key group's durable log still replays v1 frames that honest
-clients distributed before the floor moved, and an honest answerer relays every v1 session it holds.
+clients distributed before the floor moved, and an honest answerer before `1.8.2` relays every v1
+session it holds (one at `1.8.2` relays none: `seedsTheAskerMayRead` drops them before anything else,
+2026-11-25, [legacy-compatibility](../legacy-compatibility.md#no-date-yet---the-graine-v1-reader-a-salon-row-with-no-signature-under-a-session-with-no-endorsement)).
 So one refusal accuses nobody. The `createdAt` it prints is the sender's own claim and decides
 nothing. It is there so a reader can tell an old replay from a fresh mint.
 

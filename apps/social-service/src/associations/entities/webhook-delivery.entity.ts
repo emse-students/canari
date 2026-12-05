@@ -7,6 +7,16 @@ import { Entity, Column, PrimaryGeneratedColumn, CreateDateColumn, Index } from 
  * which is why the admin retry button looked dead: a successful retry inserted a `delivered` row
  * and left the original `failed` one in the list, and a failed retry simply added a second failure.
  *
+ * `parked` is a delivery the Cercle ACCEPTED for a member who has never signed in there: it holds the
+ * top-up and credits it at their first sign-in. Not a failure - off the failure ladder and out of the
+ * failure list - but not settled either: the sweep re-sends it every `CERCLE_PARKED_RESEND_MS` until
+ * the Cercle answers 200 (the credit is on the balance, new or duplicate), which makes it
+ * `delivered`, or answers an HTTP error (a 410, a 4xx, a 5xx), which moves it to `failed`. A re-send
+ * that does not get through leaves it parked. Never garbage-collected while parked.
+ *
+ * Every status change is a CONDITIONAL write (`ProductsService.settleDelivery`): nothing ever writes
+ * over `delivered`.
+ *
  * Failures are retried automatically on a backoff (`nextAttemptAt`), and manually from the admin
  * dashboard once the reason has been fixed.
  */
@@ -29,7 +39,7 @@ export class WebhookDelivery {
   paymentIntentId: string;
 
   @Column({ length: 20, default: 'pending' })
-  status: 'pending' | 'delivered' | 'failed';
+  status: 'pending' | 'delivered' | 'parked' | 'failed';
 
   @Column({ type: 'int', default: 0 })
   attemptCount: number;

@@ -74,6 +74,7 @@ import {
 } from '$lib/utils/hex';
 import MlsKeyPackageWorker from '../workers/mlsKeyPackage.worker?worker';
 import { BaseMlsService } from './BaseMlsService';
+import { isPageLeaving, onPageDeparture } from '$lib/utils/pageUnload';
 import { beginBootSpan, endBootSpan } from '$lib/mls-client/bootBenchmark';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -117,46 +118,32 @@ export class WebMlsService extends BaseMlsService {
   private readonly useEncryptWorker = import.meta.env.VITE_MLS_ENCRYPT_WORKER !== 'false';
 
   /**
-   * `true` from the moment this document starts leaving until `pageshow` brings it back.
-   *
    * A SOCKET THE BROWSER TORE DOWN BECAUSE THE PAGE IS LEAVING IS NOT A CONNECTION THAT WAS LOST.
+   *
    * The two are indistinguishable at `onclose`: both arrive as code 1006 with no reason, so the
-   * handler warned and scheduled a reconnect for a document that no longer exists.
+   * handler warned and scheduled a reconnect for a document that no longer exists. The user's Firefox
+   * export of 2026-09-16 settled that the close can land BEFORE `pagehide`, so the earliest fact is
+   * the one read: `isPageLeaving()` (`utils/pageUnload.ts`, true from `beforeunload` until the page
+   * proves it stayed), or a `pagehide` this document has had and no `pageshow` since ({@link pageHidden}:
+   * the back/forward cache, or an engine with no `beforeunload`).
    *
-   * ## Why it listens for TWO events, measured 2026-09-16
-   *
-   * It listened for `pagehide` alone, on the stated assumption that `pagehide` fires before the
-   * socket is torn down. **That assumption is false where it mattered.** The user's Firefox export
-   * of 2026-09-16 was taken on `0.18.8`, and this guard has shipped since `v0.18.4` - yet both
-   * reloads in it still open with `[WS] Disconnected. Code: 1006` and `Connection lost. Retrying in
-   * 1s...`, so the close reached `onclose` while this flag was still false. Nothing had removed the
-   * listeners either: `destroy()` has no caller in the application.
-   *
-   * What that export DID settle is whose lines they are. The second reload stamps them `+15269ms` -
-   * 15.2 s into the PREVIOUS document's life, by `performance.now()` - and only then does the new
-   * document's clock start at zero. They belong to the page being unloaded, always did, and are
-   * attributable at a glance only because #742 stamps every line.
-   *
-   * So the flag is set at the EARLIEST point a navigation is known rather than the latest.
-   * Measured in Chrome on a local rig (`beforeunload` -> `pagehide` -> `visibilitychange:hidden`,
-   * 5 ms apart, and **no `close` event delivered at all** - Chrome never had this symptom). Firefox
-   * cannot be driven from here, so the ordering of its close against `beforeunload` is REASONED, not
-   * measured: the teardown follows the decision to navigate, and `beforeunload` is that decision.
-   * **One reload of a shipped build settles it, and that check is owed.**
-   *
-   * Registering `beforeunload` does not cost the back/forward cache - `unload` is the listener that
-   * disqualifies a page, and this file registers none.
-   *
-   * It is a FLAG SET BY AN EVENT, not a timer: the only thing it changes is that a close arriving
-   * after it is silent and schedules nothing.
+   * BUT A `beforeunload` IS NOT A DEPARTURE (review of #4251): a prompt answered "Stay" or a `mailto:`
+   * link leaves the page running. It used to hold a flag only a `pageshow` cleared, so a close in that
+   * window - and every real network drop for the rest of the page's life - scheduled no reconnect. Now
+   * a close while the page may be leaving is REMEMBERED here, and reconnected the moment the page
+   * proves it stayed (`onPageDeparture`'s `stayed`) or is shown again ({@link reconnectAfterStaying}).
    */
-  private pageIsHiding = false;
+  private closedWhileLeaving = false;
+  /** A `pagehide` reached this document and no `pageshow` has followed it. */
+  private pageHidden = false;
   /**
-   * The one handler behind both `beforeunload` and `pagehide` - the same answer to the same
-   * question, so it is written once and registered twice.
+   * A reconnect was asked for since the last close - by {@link reconnectAfterStaying} or by the page
+   * becoming visible - and no socket has opened since: the two proofs ask once between them.
    */
-  private _pageLeavingHandler: (() => void) | null = null;
+  private stayReconnectAsked = false;
+  private _pageHideHandler: (() => void) | null = null;
   private _pageShowHandler: (() => void) | null = null;
+  private _stopDepartureWatch: (() => void) | null = null;
 
   constructor() {
     super('web');
@@ -457,10 +444,15 @@ export class WebMlsService extends BaseMlsService {
     // tab becomes visible or the network comes back after a gap.
     if (!this._visibilityHandler && typeof document !== 'undefined') {
       this._visibilityHandler = () => {
+        // ONE ASK PER CLOSE (review of #4251): `visible` is also a proof the page stayed, so
+        // `onPageDeparture`'s `stayed` may have asked already - a second ask is a "Reconnect request
+        // dropped" line with nothing behind it.
         if (
           document.visibilityState === 'visible' &&
-          (!this.ws || this.ws.readyState !== WebSocket.OPEN)
+          (!this.ws || this.ws.readyState !== WebSocket.OPEN) &&
+          !this.stayReconnectAsked
         ) {
+          this.stayReconnectAsked = true;
           this.disconnectCallback?.();
         }
       };
@@ -474,26 +466,23 @@ export class WebMlsService extends BaseMlsService {
     }
 
     // THE PAGE LEAVING AND THE NETWORK DROPPING ARRIVE AT `onclose` AS THE SAME EVENT, so the
-    // discriminator is carried from where it is KNOWN - and from the EARLIEST place it is known,
-    // which is why `beforeunload` is listened for beside `pagehide`. See {@link pageIsHiding} for
-    // the export that showed `pagehide` alone arriving too late. `pageshow` fires when a bfcache
-    // restore brings the same document back - at which point the socket is gone for real and the
-    // reconnect is exactly what is wanted, so it is asked for here rather than left to the next
-    // visibility change.
-    if (!this._pageLeavingHandler && typeof window !== 'undefined') {
-      this._pageLeavingHandler = () => {
-        this.pageIsHiding = true;
+    // discriminator is carried from where it is KNOWN - see {@link closedWhileLeaving}. `pageshow`
+    // fires when a bfcache restore brings the same document back - at which point the socket is gone
+    // for real and the reconnect is exactly what is wanted, so it is asked for here rather than left
+    // to the next visibility change.
+    if (!this._pageHideHandler && typeof window !== 'undefined') {
+      this._pageHideHandler = () => {
+        this.pageHidden = true;
       };
       this._pageShowHandler = () => {
-        this.pageIsHiding = false;
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          console.log('[WS] page restored from the back/forward cache - reconnecting');
-          this.disconnectCallback?.();
-        }
+        this.pageHidden = false;
+        this.reconnectAfterStaying('page shown again', true);
       };
-      window.addEventListener('beforeunload', this._pageLeavingHandler);
-      window.addEventListener('pagehide', this._pageLeavingHandler);
+      window.addEventListener('pagehide', this._pageHideHandler);
       window.addEventListener('pageshow', this._pageShowHandler);
+      this._stopDepartureWatch = onPageDeparture({
+        stayed: () => this.reconnectAfterStaying('the page stayed after its beforeunload', false),
+      });
     }
 
     // Same-origin cookie often works; passing JWT in the query matches Tauri and
@@ -537,6 +526,7 @@ export class WebMlsService extends BaseMlsService {
         clearTimeout(timeout);
         resolved = true;
         this.noteSocketOpened();
+        this.stayReconnectAsked = false;
         this.startHeartbeat();
         console.log(`[WS] Connected to Chat Gateway - device=${sanitizeForLog(deviceId)}`);
         resolve();
@@ -564,11 +554,17 @@ export class WebMlsService extends BaseMlsService {
           );
         } else {
           this.clearHeartbeat();
-          // A close that follows `pagehide` is the browser tearing this document down. There is
-          // nothing to warn about and nobody left to reconnect for - `pageshow` reconnects if the
-          // document comes back from the bfcache, and a real navigation takes the whole client with
-          // it. Returning here is what removes the two opening lines of every reload's console.
-          if (this.pageIsHiding) return;
+          // A new close is a new need: the next proof that the page is here may ask for it.
+          this.stayReconnectAsked = false;
+          // A close while the page may be leaving is the browser tearing this document down -
+          // or a drop the page will want back if it stays. Nothing to warn about now, and it is
+          // REMEMBERED: the proof the page stayed reconnects it ({@link reconnectAfterStaying}), and a
+          // real navigation takes the whole client with it. Returning here is what removes the two
+          // opening lines of every reload's console.
+          if (isPageLeaving() || this.pageHidden) {
+            this.closedWhileLeaving = true;
+            return;
+          }
           console.warn(
             `[WS] Disconnected. Code: ${event.code}, Reason: ${event.reason || 'no reason'}`
           );
@@ -655,6 +651,21 @@ export class WebMlsService extends BaseMlsService {
       this.deviceRevokedCallback?.();
       return;
     }
+    if (msg.type === 'pin_reset_elsewhere') {
+      // The account's PIN was reset from another device, which purged this device's footprint. The
+      // session, if it is still unlocked on a PIN-derived key, re-seals its history under the new PIN
+      // (owner, 2026-12-02). The frame is sent once: a device that misses it finds the reset on its
+      // next reconnect or return to the screen (`pinResetElsewhereSuspected`).
+      console.warn('[WS RCV] pin_reset_elsewhere - the account PIN was reset on another device');
+      this.pinResetElsewhereCallback?.();
+      return;
+    }
+    if (msg.type === 'key_packages_low') {
+      // A claim left this device's one-time pool below half (delivery service, 2026-12-03): top it
+      // up now rather than at the next connection.
+      this.routeKeyPackagesLow(msg);
+      return;
+    }
     if (msg.type === 'welcome_request') {
       const requesterUserId = (msg.requesterUserId as string) || '';
       const requesterDeviceId = (msg.requesterDeviceId as string) || '';
@@ -727,17 +738,34 @@ export class WebMlsService extends BaseMlsService {
     }
   }
 
+  /**
+   * The page is still here: a socket that closed while it might have been leaving is reconnected,
+   * once. `evenWithoutClose` (a `pageshow`) also reconnects a socket that is not open although no
+   * close was heard - a restore from the back/forward cache may deliver none. A second proof before
+   * the socket opens asks nothing again.
+   */
+  private reconnectAfterStaying(why: string, evenWithoutClose: boolean): void {
+    const down = !this.ws || this.ws.readyState !== WebSocket.OPEN;
+    const owed = this.closedWhileLeaving || (evenWithoutClose && down);
+    this.closedWhileLeaving = false;
+    if (!owed || !down || this.stayReconnectAsked) return;
+    this.stayReconnectAsked = true;
+    console.log(`[WS] ${why} - reconnecting the socket that closed meanwhile`);
+    this.disconnectCallback?.();
+  }
+
   /** Releases Web-specific resources: terminates the key package worker. */
   protected override destroyPlatformResources(): void {
     if (this.keyPackageWorker) {
       this.keyPackageWorker.terminate();
       this.keyPackageWorker = null;
     }
-    if (this._pageLeavingHandler) {
-      window.removeEventListener('beforeunload', this._pageLeavingHandler);
-      window.removeEventListener('pagehide', this._pageLeavingHandler);
-      this._pageLeavingHandler = null;
+    if (this._pageHideHandler) {
+      window.removeEventListener('pagehide', this._pageHideHandler);
+      this._pageHideHandler = null;
     }
+    this._stopDepartureWatch?.();
+    this._stopDepartureWatch = null;
     if (this._pageShowHandler) {
       window.removeEventListener('pageshow', this._pageShowHandler);
       this._pageShowHandler = null;
@@ -746,9 +774,13 @@ export class WebMlsService extends BaseMlsService {
 
   /** Sends a disconnect control frame over the browser WebSocket so the gateway removes the presence key immediately. */
   sendDisconnect(): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    const ws = this.ws;
+    if (ws && ws.readyState === WebSocket.OPEN && !this.departureAlreadySaid(ws)) {
       try {
-        this.ws.send(JSON.stringify({ type: 'disconnect' }));
+        ws.send(JSON.stringify({ type: 'disconnect' }));
+        // Recorded only once the browser took the frame: `send` is synchronous here, so a send that
+        // threw leaves the socket free for the next sender to try.
+        this.noteDepartureSaid(ws);
       } catch {
         // Best-effort - ignore if the socket is already closing
       }
@@ -1110,8 +1142,12 @@ export class WebMlsService extends BaseMlsService {
    */
   protected async changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void> {
+    // IN THIS TURN, BEFORE THE EXPORT, as `writeCheckpoint` does: the re-sealed state carries the
+    // ledgers beside the ratchets they describe (`stateLedgers.ts`).
+    if (ledgers) this.client.apply_app_ledgers(JSON.stringify(ledgers));
     const newState = await this.saveState(newDeviceKeyB64);
     const outcome = await saveMlsState(this.userId, newState, latch);
     if (outcome !== 'written') {
@@ -1282,13 +1318,8 @@ export class WebMlsService extends BaseMlsService {
       console.warn('[MLS] key package checkpoint failed:', e);
     }
 
-    // Publish the static fallback KP (always refreshed on connection).
-    await this.publishKeyPackage(fallback);
-
-    // Bulk-publish new pool prekeys if any.
-    if (poolPackages.length > 0) {
-      await this.publishKeyPackages(poolPackages);
-    }
+    // The fallback (always refreshed on connection), then the pool; a pool never sent is forgotten.
+    await this.publishMintedRound(fallback, poolPackages);
 
     return fallback;
   }
@@ -1650,7 +1681,7 @@ export class WebMlsService extends BaseMlsService {
         decryptPage: (msgs) => seq.decryptPage(msgs),
         finish: async () => {
           try {
-            await seq.finish();
+            return await seq.finish();
           } finally {
             // The sequential path mutates the live client in place: no snapshot, so no swap and no
             // rewind - nothing here can rewind a ratchet.
@@ -1685,20 +1716,22 @@ export class WebMlsService extends BaseMlsService {
              * Refusing costs nothing: the decrypted plaintexts were already handed to the caller,
              * so only the catch-up's ratchet advance is thrown away, and the next replay redoes it.
              */
-            // The verdict is not read here because a REFUSAL reports itself: `installUnlessOvertaken`
-            // warns with the reason before returning false, so a caller storing the boolean would be
-            // a second place to keep the same fact - which is what the field deleted with this line
-            // was, written five times and read nowhere.
-            await this.installUnlessOvertaken(
+            // The REFUSAL reports itself (`installUnlessOvertaken` warns with the reason); the verdict
+            // is handed to the walk, which publishes its seen marks only for an installed advance
+            // (`publishWalkMarks`) - a mark for a discarded advance skips frames nobody read.
+            return await this.installUnlessOvertaken(
               `catch-up (${groupId.slice(0, 8)}…)`,
               mutationsAtSnapshot,
               () => this.reloadClientFromPlainState(finalState)
             );
           }
+          // Nothing decrypted: the live client already holds everything this session touched.
+          return true;
         } catch (e) {
           // A page or finalize failed: leave the live client at the untouched snapshot
           // (worker mode never mutates it). The conversation is retried on the next catch-up.
           console.warn('[MLS] decrypt session finalize failed, live client left at snapshot:', e);
+          return false;
         } finally {
           this.endCatchUp(groupId);
           session.dispose();
@@ -1845,13 +1878,19 @@ export class WebMlsService extends BaseMlsService {
   }
 
   /**
-   * WASM client wrapper - drops the private bundles the server reported purging.
+   * WASM client wrapper - drops private bundles no peer can hold (a confirmed purge, a pool never
+   * sent), and WRITES the smaller state when it removed anything.
    *
-   * The web state is saved by the caller's ordinary checkpoint rather than here: unlike the
-   * native path there is no separate blob to write, and `forget_key_packages` has already marked
-   * the snapshot dirty so the next save carries the smaller store.
+   * `forget_key_packages` only marks the snapshot dirty, and nothing guaranteed a save followed:
+   * the unsent-pool forget runs on a round that FAILED, after which no checkpoint is owed, so the
+   * reload would bring the forgotten bundles back - the native twin persists for the same reason.
+   * A forget that removed nothing writes nothing.
    */
   protected async forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number> {
-    return this.client.forget_key_packages(publicKeyPackages) as number;
+    const forgotten = this.client.forget_key_packages(publicKeyPackages) as number;
+    if (forgotten > 0) {
+      await persistMlsStructuralCheckpoint({ mlsService: this });
+    }
+    return forgotten;
   }
 }

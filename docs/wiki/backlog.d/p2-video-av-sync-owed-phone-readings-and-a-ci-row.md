@@ -1,6 +1,14 @@
 ## P2 - a video's sound ran ahead of its picture: fixed (holes restored, a constant 30 fps), owed the phones' own readings and a CI row
 
-target: 1.10.0
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 The owner's report of 2026-11-06 is explained and fixed: Chrome's audio decoder closed the holes of
 the source's audio track, so an encoded output's sound ran early by the sum of the holes, 0.845 s by

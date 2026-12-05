@@ -13,9 +13,10 @@ import {
   Logger,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository, type EntityManager } from 'typeorm';
+import { In, IsNull, Raw, Repository, type EntityManager } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { Form } from './entities/form.entity';
@@ -41,7 +42,7 @@ import {
 } from './form-window';
 import { formsAskedStillOpen, keepFormOpen } from './stale-open-forms';
 import { FORM_DRAFT, FORM_PUBLISHED, respondentFormWhere, type FormStatus } from './form-status';
-import { managesForm } from './form-ownership';
+import { managesForm, rewritesForm } from './form-ownership';
 import {
   FORM_CHANGED_SINCE_REVISION,
   FORM_DRAFT_CONFLICT,
@@ -72,6 +73,7 @@ import {
   PENDING_HOLD_CUTOFF_SQL,
   PAYMENT_REQUEST_LIFETIME_SECONDS,
   PREVIOUS_PAYMENT_OPEN,
+  PREVIOUS_PAYMENT_UNVERIFIED,
   ALREADY_ANSWERED,
   answerHoldingWhere,
   pickShownAnswer,
@@ -86,6 +88,11 @@ import {
   lockFormSeats,
   overCapacityFirst,
   seatHoldingWhere,
+  countSeatsTaken,
+  countLiveSeatHolds,
+  SEAT_HOLD_SECONDS,
+  SEAT_HOLD_NOT_AVAILABLE,
+  LIVE_SEAT_HOLD_SQL,
   toRequestState,
   type RequestState,
 } from './seat-hold';
@@ -93,6 +100,8 @@ import {
   PAYMENT_IN_PROGRESS,
   PAYMENT_NOT_RESUMABLE,
   PAYMENT_PRICE_CHANGED,
+  ISSUE_UNKNOWN_STUCK_TAG,
+  ISSUE_UNKNOWN_UNREADABLE_TAG,
   oldRequestSettleable,
   resumableWhere,
   resumeRowRefusal,
@@ -148,7 +157,14 @@ import {
   isTold,
 } from '../openings/opening-reminders';
 import { FormRespondent } from './entities/form-respondent.entity';
-import { CreateFormDto, SubmitFormDto } from './dto/form.dto';
+import { CreateFormDto, DuplicateFormDto, SubmitFormDto } from './dto/form.dto';
+import {
+  FORM_DUPLICATE_IMAGE_COPY_FAILED,
+  FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+  duplicateInput,
+  inputFromForm,
+  trimmedOrNull,
+} from './form-duplicate';
 import axios from 'axios';
 import * as ExcelJS from 'exceljs';
 import { safeWorksheetName } from '../utils/worksheet-name';
@@ -207,6 +223,7 @@ import { PurchaseRecordService } from '../users/purchase-record.service';
 import { receivedStatus } from '../users/entities/purchase-record.entity';
 import { PricingFactsService } from '../pricing/pricing-facts.service';
 import { toManagerView, toSubmitterView, type OwnAnswerView } from './submission.projection';
+import { respondentGroupRefusal, respondentIds } from './form-respondents';
 import {
   askedFields,
   askedGuestFields,
@@ -312,6 +329,8 @@ import { PAYMENTS_DISABLED_MESSAGE } from '../associations/payment-delegation.ut
 import { FormOrganiserAlertService } from './organiser-alert.service';
 import {
   FormItemImagesService,
+  QuestionImageUnavailableError,
+  questionImageId,
   questionImageIds,
   questionImageUrl,
 } from './form-item-images.service';
@@ -561,6 +580,13 @@ export const FORM_OPENING_NOTIFIES = 'FORM_OPENING_NOTIFIES';
 export const FORM_ASSOCIATION_NOT_YOURS = 'FORM_ASSOCIATION_NOT_YOURS';
 
 /**
+ * The 403 refusing to REWRITE a form (its text, questions, images) to anyone but the organiser's own
+ * `MANAGE_FORMS` members or a personal form's owner (owner, 2026-11-15, decision 8): the platform
+ * admin and a parent BDE's super-admin regulate (close, delete, read the answers), never rewrite.
+ */
+export const FORM_REWRITE_OWNER_ONLY = 'FORM_REWRITE_OWNER_ONLY';
+
+/**
  * The 400 refusing to move a draft to an association that is not one: an id that is no UUID, or
  * names no association (`forms."associationId"` carries no foreign key, so nothing else would).
  */
@@ -642,6 +668,10 @@ export const WAITLIST_NO_PAYMENT_PATH = 'WAITLIST_NO_PAYMENT_PATH';
  * roughly forty in flight, well inside the pool, for a page that is a handful of forms in practice.
  */
 export const FORM_SUMMARIES_CONCURRENCY = 6;
+
+/** What a read of an unnamed request by its order_ref answers when it decided nothing: the reason,
+ * and the cause when Lydia could not be asked at all (a transient failure, not a stuck request). */
+type UnpaidRead = { reason: string; unreadableCause?: string };
 
 @Injectable()
 export class FormsService {
@@ -1272,8 +1302,10 @@ export class FormsService {
    */
   async list(ownerId?: string) {
     if (!ownerId) {
+      // The unscoped list is the platform admin's: it regulates and rewrites nothing (decision 8).
       return this.withAssociationNames(
-        await this.formRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'DESC' } })
+        await this.formRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'DESC' } }),
+        () => false
       );
     }
     const managedAssociations = await this.associationsService.associationsWhereUserHasFlag(
@@ -1327,7 +1359,19 @@ export class FormsService {
     const merged = [...byId.values()].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-    return this.withAssociationNames(merged);
+    // The pencil is the gate's own answer (`rewritesForm`): a personal form's owner, or a MEMBER holding
+    // MANAGE_FORMS - asked through the SAME `mayAct` tiers as the gate (the kind's exclusions
+    // included, `withoutGoverningBde`), so the pencil never lies; the super-admin tier that listed a
+    // form above does not draw it.
+    const rewritable = await this.associationsService.mayActOnAny(
+      ownerId,
+      [...new Set(merged.map((f) => f.associationId).filter((id): id is string => !!id))],
+      AssociationPermissionFlag.MANAGE_FORMS,
+      { withoutGoverningBde: true }
+    );
+    return this.withAssociationNames(merged, (f) =>
+      f.associationId ? rewritable.has(f.associationId) : f.ownerId === ownerId
+    );
   }
 
   /** The display names of the associations these forms name, by association id. */
@@ -1338,9 +1382,10 @@ export class FormsService {
   /**
    * Attaches `associationName` to every form that names an association, and
    * `hasUnpublishedChanges` - whether an unpublished revision holds edits (migration 146): the list
-   * marks it, and its "Voir le formulaire" opens the preview of those edits.
+   * marks it, and its "Voir le formulaire" opens the preview of those edits. `canRewrite` is what the
+   * reader may rewrite (`rewritesForm`), served so the pencil is drawn apart from the bin.
    */
-  private async withAssociationNames(forms: Form[]) {
+  private async withAssociationNames(forms: Form[], canRewrite: (form: Form) => boolean) {
     const ids = forms.map((f) => f.id);
     const [names, changed, asked] = await Promise.all([
       this.associationNamesOf(forms),
@@ -1353,6 +1398,8 @@ export class FormsService {
       hasUnpublishedChanges: changed.has(form.id),
       // The question put to a form left open is still waiting for its answer (`stale-open-forms.ts`).
       staleOpenAsk: asked.has(form.id),
+      // Served per reader, never derived by the client: the pencil beside the bin (decision 8).
+      canRewrite: canRewrite(form),
       windowState: formWindowState(form),
     }));
   }
@@ -1509,8 +1556,18 @@ export class FormsService {
    * `pending` only while it is younger than the hold (`seatHoldingWhere`) - and the anonymous answers
    * waiting for their batch (`anonymous-answer-batches.ts`), which are answers like the others.
    */
-  private async countActiveSubmissions(form: Pick<Form, 'id' | 'anonymous'>): Promise<number> {
-    if (!form.anonymous) return this.submissionRepo.count({ where: seatHoldingWhere(form.id) });
+  private async countActiveSubmissions(
+    form: Pick<Form, 'id' | 'anonymous' | 'maxSubmissions'>,
+    exceptUserId?: string | null
+  ): Promise<number> {
+    // The live "Reserver ma place" holds of the other people are seats taken as well - on a capped
+    // form only (an uncapped one holds none), and never an anonymous one (`holdSeat` refuses it).
+    if (!form.anonymous) {
+      const answers = await this.submissionRepo.count({ where: seatHoldingWhere(form.id) });
+      return form.maxSubmissions
+        ? answers + (await countLiveSeatHolds(this.submissionRepo, form.id, exceptUserId))
+        : answers;
+    }
     // Both counts from ONE snapshot: a release between two reads would count its batch twice (held
     // in the first, stored in the second) or not at all.
     return this.submissionRepo.manager.transaction('REPEATABLE READ', async (m) => {
@@ -1525,11 +1582,26 @@ export class FormsService {
    * them, `waitlist.ts`), never a newcomer's; with nobody waiting it is the plain seat count.
    */
   private async isFormFull(
-    form: Pick<Form, 'id' | 'anonymous' | 'maxSubmissions'>
+    form: Pick<Form, 'id' | 'anonymous' | 'maxSubmissions'>,
+    holderUserId?: string | null
   ): Promise<boolean> {
     if (!form.maxSubmissions) return false;
-    const free = form.maxSubmissions - (await this.countActiveSubmissions(form));
+    // A person's own hold is their seat: the form is never full to the one who holds it.
+    const free = form.maxSubmissions - (await this.countActiveSubmissions(form, holderUserId));
     if (free <= 0) return true;
+    // ...and no waiting answer competes for it: the seat the holder sees free IS their hold, which
+    // the list was promoted around (`holdSeat` promotes before it holds, every promotion counts the
+    // hold as taken). Without this a person who held the last seat read "full" as soon as anybody
+    // joined the list behind them, while their submit still took the seat.
+    if (holderUserId && !form.anonymous) {
+      const held = await this.seatHoldSecondsLeft(form.id, holderUserId);
+      if (held !== null) {
+        this.logger.debug(
+          `[HOLD] ${formTag(form)}: not full to ${holderUserId.slice(0, 8)}, who holds a seat (${held}s left)`
+        );
+        return false;
+      }
+    }
     const waiting = await this.submissionRepo.count({
       where: { formId: form.id, paymentStatus: WAITING },
     });
@@ -1623,6 +1695,33 @@ export class FormsService {
     if (await this.managesForm(form, { userId, isGlobalAdmin })) return form;
     throw new ForbiddenException('You are not allowed to manage this form');
   }
+
+  /**
+   * Throws (typed 403 `FORM_REWRITE_OWNER_ONLY`) unless the caller may REWRITE the form
+   * (`rewritesForm`): what an edit of its text, questions or images asks, where `assertFormManager`
+   * is what regulating it asks (close, delete, read the answers). Returns the form.
+   */
+  async assertFormRewriter(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
+    const form = await this.formRepo.findOne({ where: { id: formId } });
+    if (!form) throw new NotFoundException('Form not found');
+    if (await rewritesForm(form, { userId }, this.mayActFor)) return form;
+    this.logger.log(
+      `[FORMS] rewrite of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not its organiser's own member (admin=${isGlobalAdmin})`
+    );
+    throw new ForbiddenException({
+      code: FORM_REWRITE_OWNER_ONLY,
+      message:
+        "Only the organising association's members allowed to manage its forms, or a personal form's owner, may rewrite a form.",
+    });
+  }
+
+  /** `mayAct` of the associations service, in the shape the ownership rules take. */
+  private readonly mayActFor = (
+    userId: string,
+    associationId: string,
+    flag: AssociationPermissionFlag,
+    opts?: { isGlobalAdmin?: boolean; withoutGoverningBde?: boolean }
+  ) => this.associationsService.mayAct(userId, associationId, flag, opts);
 
   /**
    * Whether `viewer` manages `form`: a global admin; for an ASSOCIATION's form, MANAGE_FORMS on that
@@ -1728,7 +1827,147 @@ export class FormsService {
   }
 
   /**
-   * Updates a form's metadata and items. Gated by `assertFormManager`.
+   * DUPLICATES a form (owner, 2026-11-30): a DRAFT copy of its questions, prices, grid and settings,
+   * for the caller, in the same association - no answer, payment, seat, date or banner (`forms.md`).
+   * Gated by `assertFormManager` (whoever may edit the original), then judged by the create's own
+   * rules (`create`): a form that is no longer valid is refused, never cloned silently. The source is
+   * the editor's unpublished revision when it holds one (a draft's work lives there), else the form
+   * as stored. Each question image is COPIED to an asset of its own: `form_item_images` allows a form
+   * to cite only an image bound to it, so a shared blob could not be kept by the copy's next save.
+   * `dto.clientCreateId` makes it idempotent, as a create. Returns `{ id }`.
+   */
+  async duplicate(
+    formId: string,
+    dto: DuplicateFormDto,
+    userId: string,
+    isGlobalAdmin: boolean,
+    authorization: string | undefined
+  ): Promise<{ id: string }> {
+    const label = formId.slice(0, 8);
+    this.logger.log(`[FORMS] duplicate ${label} asked by user=${userId.slice(0, 8)}`);
+    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    if (form.deletedAt) throw new NotFoundException('Form not found');
+    const revision = await readFormDraft(this.formRepo.manager, formId);
+    const source = revision.document
+      ? ((await this.validatedRevision(revision.document)) as unknown as Record<string, unknown>)
+      : inputFromForm(form);
+    this.logger.log(
+      `[FORMS] duplicate ${label}: copying ${revision.document ? 'its unpublished revision' : 'the stored form'}`
+    );
+    const input = duplicateInput(source, {
+      title: dto.title,
+      ownerId: userId,
+      // A revision may have moved a draft to another association (or to none): the copy follows what
+      // the manager sees. An empty or blank id is none, as the create reads it.
+      associationId: trimmedOrNull(
+        'associationId' in source ? source.associationId : form.associationId
+      ),
+      clientCreateId: dto.clientCreateId,
+    });
+    // A repeat of a duplicate already made answers it, before any image is copied again.
+    if (dto.clientCreateId) {
+      const existing = await this.formCreatedWith(input, dto.clientCreateId);
+      if (existing) return { id: existing.id };
+    }
+    const copied = await this.copyQuestionImages(
+      input.items,
+      source.items as { id?: string }[],
+      userId,
+      authorization,
+      label
+    );
+    try {
+      const created = await this.create({ ...input, items: copied.items }, isGlobalAdmin);
+      this.logger.log(`[FORMS] duplicate ${label} made draft ${created.id.slice(0, 8)}`);
+      // Two requests sharing a key both copied: the loser's create answers the WINNER's form, which
+      // cites the winner's copies, so the loser's are cited by nobody. Release what the answered form
+      // does not cite (a release re-reads the citations under the image's lock, so it never takes
+      // a copy a form cites).
+      const cited = new Set(questionImageIds(created.items));
+      const stray = copied.ids.filter((id) => !cited.has(id));
+      if (stray.length > 0) {
+        this.logger.warn(
+          `[FORMS] duplicate ${label}: ${stray.length} image copy(ies) not cited by draft ${created.id.slice(0, 8)} (a concurrent request with the same key won) - released`
+        );
+        await this.formItemImages.releaseUncited(stray, 'duplicate lost a race to its own key');
+      }
+      return { id: created.id };
+    } catch (err) {
+      this.logger.warn(
+        `[FORMS] duplicate ${label} refused after ${copied.ids.length} image copy(ies): ${err instanceof Error ? err.message : String(err)}`
+      );
+      await this.formItemImages.releaseUncited(copied.ids, 'duplicate refused');
+      throw err;
+    }
+  }
+
+  /**
+   * `items` with every question image replaced by a copy of its own (one per distinct image, shared
+   * by the questions that cite it), recorded unbound for `userId` so the create binds it. A failure
+   * on any image deletes the copies already made and refuses the whole duplicate (503): a copy that
+   * silently lost a picture is the quiet failure a manager finds a day late.
+   */
+  private async copyQuestionImages<T>(
+    items: T[],
+    originals: { id?: string }[],
+    userId: string,
+    authorization: string | undefined,
+    label: string
+  ): Promise<{ items: T[]; ids: string[] }> {
+    const sources = questionImageIds(items);
+    if (sources.length === 0) return { items, ids: [] };
+    if (!authorization?.startsWith('Bearer ')) {
+      throw new BadRequestException('Missing authorization header');
+    }
+    const copies = new Map<string, string>();
+    try {
+      for (const sourceId of sources) {
+        const file = await this.formItemImages.fetchPublic(sourceId);
+        const mediaId = await this.associationsService.uploadPublicImage(
+          file,
+          authorization,
+          'content'
+        );
+        try {
+          await this.formItemImages.record(mediaId, null, userId);
+        } catch (err) {
+          await this.formItemImages.deleteUnrecorded(mediaId);
+          throw err;
+        }
+        copies.set(sourceId, mediaId);
+      }
+    } catch (err) {
+      this.logger.error(
+        `[FORMS] duplicate ${label}: image copy ${copies.size + 1}/${sources.length} failed, ${copies.size} already made are released: ${err instanceof Error ? err.message : String(err)}`
+      );
+      await this.formItemImages.releaseUncited([...copies.values()], 'duplicate image copy failed');
+      if (err instanceof QuestionImageUnavailableError) {
+        const at = items.findIndex(
+          (i) => questionImageId((i as { imageUrl?: unknown } | null)?.imageUrl) === err.mediaId
+        );
+        // The ORIGINAL's id (the copy's is new): the page finds the question in the form it listed.
+        const question = originals[at] as { id?: string; label?: string } | undefined;
+        throw new UnprocessableEntityException({
+          code: FORM_DUPLICATE_IMAGE_UNAVAILABLE,
+          message: `The image of question "${question?.label ?? '?'}" is gone, is not an image or is too large to copy; nothing was duplicated.`,
+          itemId: question?.id,
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: FORM_DUPLICATE_IMAGE_COPY_FAILED,
+        message: 'A question image could not be copied; nothing was duplicated. Try again.',
+      });
+    }
+    const moved = items.map((item) => {
+      const sourceId = questionImageId((item as { imageUrl?: unknown } | null)?.imageUrl);
+      const target = sourceId ? copies.get(sourceId) : undefined;
+      return target ? ({ ...(item as object), imageUrl: questionImageUrl(target) } as T) : item;
+    });
+    return { items: moved, ids: [...copies.values()] };
+  }
+
+  /**
+   * Updates a form's metadata and items. Gated by `assertFormRewriter` (the organiser's own members, never a regulator).
    *
    * `inTransaction`: the caller's transaction, which this edit's write joins - publishing an
    * unpublished revision applies it and empties the revision as ONE commit (`publishChanges`). The
@@ -1742,7 +1981,7 @@ export class FormsService {
     inTransaction?: EntityManager,
     confirmedAskers: number | null = null
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
 
     // Publishing is its own route, and a published form never goes back to draft: a status sent
     // with an edit is refused rather than ignored (a dropped field is a save that did something else).
@@ -2079,7 +2318,7 @@ export class FormsService {
    * `assertFormManager`: a respondent never reads a revision.
    */
   async getDraft(formId: string, userId: string, isGlobalAdmin: boolean): Promise<FormDraftState> {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     return readFormDraft(this.formRepo.manager, formId);
   }
@@ -2098,7 +2337,7 @@ export class FormsService {
     userId: string,
     isGlobalAdmin: boolean
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     if (!isStorableDraftDocument(document)) {
       this.logger.log(
@@ -2132,7 +2371,7 @@ export class FormsService {
    * question images only the discarded document cited are released after the commit.
    */
   async discardDraft(formId: string, revision: number, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const outcome = await this.formRepo.manager.transaction(async (m) => {
       const current = await readFormDraft(m, formId, true);
@@ -2169,7 +2408,7 @@ export class FormsService {
     overwrite = false,
     confirmedAskers: number | null = null
   ) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const citedBefore = questionImageIds(form.items);
     const outcome = await this.formRepo.manager.transaction(async (m) => {
@@ -2360,10 +2599,10 @@ export class FormsService {
    * date IN THE FUTURE on an open form, apart from the revision like "Clore" (the end is not part of
    * it). A past or present instant is a close and is refused (400 `FORM_CLOSING_DATE_PAST`: the
    * button "Fermer" is for that); an end that does not fall after the opening is refused by
-   * `assertWindowOrdered`. The same rights as an edit (`assertFormManager`).
+   * `assertWindowOrdered`. The same rights as an edit (`assertFormRewriter`: a closing date is the form window, decision 8).
    */
   async setClosingDate(formId: string, closedAt: Date, userId: string, isGlobalAdmin: boolean) {
-    const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
     if (form.deletedAt) throw new NotFoundException('Form not found');
     const now = new Date();
     if (Number.isNaN(closedAt.getTime())) {
@@ -2748,9 +2987,16 @@ export class FormsService {
     if (!(await this.claimFulfilment(submissionId, 'organiserNotifiedAt'))) return;
     try {
       // A payer in line keeps their place, so the managers are told a refund is owed only if they
-      // are never promoted - not that one is owed now.
+      // are never promoted - not that one is owed now. Who can refund is read from the Business the
+      // answer's request was issued to (`select: false` on the answer).
+      const issued = await this.submissionRepo.findOne({
+        where: { id: submissionId },
+        select: { id: true, lydiaVendorToken: true },
+      });
       await this.organiserAlert.tell(form, {
         payerInLine: await this.payerWaitsInLine(submission),
+        submissionId,
+        vendorToken: issued?.lydiaVendorToken ?? null,
       });
     } catch (e) {
       this.logger.error(
@@ -2865,6 +3111,12 @@ export class FormsService {
      * older than it, which the page reads as "not served" and draws what it drew before.
      */
     myAnswers?: OwnAnswerView[];
+    /**
+     * The caller's live seat hold on this capped form ("Reserver ma place", migration 186): the
+     * seconds it has left, read from the database clock, or null when they hold none. Absent from a
+     * server older than it, which the page reads as "no hold offered".
+     */
+    seatHold?: { secondsLeft: number } | null;
   }> {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
     if (!form)
@@ -2882,8 +3134,8 @@ export class FormsService {
         ...(withAnswers ? { myAnswers: [] } : {}),
       };
 
-    // Check global capacity independently of per-user state
-    const formFull = await this.isFormFull(form);
+    // Check global capacity independently of per-user state (but for the caller's own hold)
+    const formFull = await this.isFormFull(form, userId);
 
     const facts = await this.factsFor(form, userId);
     // Every distinct cursus slice goes to the page, which totals each live (D32, `form-quote.ts`);
@@ -2918,6 +3170,7 @@ export class FormsService {
         cursusSlices,
         resumable: null,
         cashSwitchable: null,
+        seatHold: await this.seatHoldOf(form, userId),
         ...(withAnswers
           ? {
               myAnswers: form.anonymous
@@ -3003,6 +3256,7 @@ export class FormsService {
       cursusSlices,
       resumable: released.resumable,
       cashSwitchable: released.cashSwitchable,
+      seatHold: await this.seatHoldOf(form, userId),
       ...(withAnswers ? { myAnswers: this.ownAnswerViews(form, ownRows) } : {}),
     };
   }
@@ -3034,6 +3288,7 @@ export class FormsService {
         paymentRequestId: true,
         stripeSessionId: true,
         lydiaVendorToken: true,
+        lydiaOrderRef: true,
         answers: true,
         lines: true,
         priceLockedItemIds: true,
@@ -3291,6 +3546,21 @@ export class FormsService {
     // transaction below, after the answer, never before. A request that cannot be settled refuses
     // the retry (`PREVIOUS_PAYMENT_OPEN`) rather than leave two payable requests for one answer.
     const previous = reuses ? await this.submissionRepo.findOne(liveRow()) : null;
+    // AN OLDER ROW OF THIS PERSON THAT MAY HOLD AN UNNAMED REQUEST (past its hold, naming none, an
+    // order_ref recorded before its call - a failed or crashed issue): READ at Lydia before this
+    // submit opens a second payment for the same person. Found paid it is recorded and this is
+    // answered `alreadyPaid`; open or unreadable, `PREVIOUS_PAYMENT_UNVERIFIED`; free, the order_ref is
+    // dropped and the submit goes on.
+    // Deterministic from the rows, never from a callback that may have been lost.
+    if (reuses && input.userId) {
+      const paidId = await this.settleOlderUnnamedRows(id, input.userId, previous?.id);
+      if (paidId) {
+        // The caller's OWN live row is still settled (D2) before answering: its named request must
+        // not stay payable beside the older payment just found made.
+        if (previous) await this.settleOpenRequest(previous, form);
+        return { submissionId: paidId, alreadyPaid: true };
+      }
+    }
     // ONE ANSWER PER PERSON, checked FIRST, before any side effect: an answer that already counts
     // refuses here, before the settle below cancels anything at Lydia. Repeated under the lock.
     const oneAnswer = !form.anonymous && !guest && !form.allowMultipleSubmissions && !!input.userId;
@@ -3422,8 +3692,9 @@ export class FormsService {
 
         if (form.maxSubmissions && !holdsSeat) {
           // An anonymous answer waiting for its batch holds its place like a stored one.
+          // The live holds of OTHER people count as taken; this person's own is their seat.
           const count =
-            (await manager.count(Submission, { where: seatHoldingWhere(id) })) +
+            (await countSeatsTaken(manager, id, input.userId)) +
             (form.anonymous ? await heldAnswerCount(manager, id) : 0);
           if (count >= form.maxSubmissions) {
             if (!mayWait) throw formRefusal(FORM_FULL, 'Form is full');
@@ -3432,6 +3703,14 @@ export class FormsService {
               `[WAITLIST] submit on ${formTag(form)}: full (${count}/${form.maxSubmissions}) - the answer joins the waiting list`
             );
           }
+        }
+        // The person's own seat hold is spent by their answer, in this transaction: the answer takes
+        // the seat the hold kept (a refusal below rolls the delete back with it).
+        if (input.userId && !guest && !form.anonymous && form.maxSubmissions) {
+          await manager.query(`DELETE FROM form_seat_holds WHERE "formId" = $1 AND "userId" = $2`, [
+            id,
+            input.userId,
+          ]);
         }
         // PP5, under the form lock like the capacity count: two submits from one visitor queue here,
         // so the fourth sees the three before it. Counted from the rows that still WAIT - an online
@@ -3551,6 +3830,10 @@ export class FormsService {
                 : null,
             paymentRequestId: null,
             stripeSessionId: null,
+            // The request ids go, so the order_ref and Business that named an EARLIER attempt go
+            // with them: a stored order_ref must only ever come from the CURRENT attempt's `intend`.
+            lydiaOrderRef: null,
+            lydiaVendorToken: null,
             paymentCancelOrigin: null,
             waitlistOrder: order,
           };
@@ -3585,6 +3868,9 @@ export class FormsService {
           // retry refuse instead of issuing a third one (`settleOpenRequest`).
           existingPending.paymentRequestId = null;
           existingPending.stripeSessionId = null;
+          // With the ids, the order_ref and Business of that old request (see `intend`).
+          existingPending.lydiaOrderRef = null;
+          existingPending.lydiaVendorToken = null;
           existingPending.paymentStatus = 'pending';
           existingPending.paymentCancelOrigin = null;
           savedSubmission = await manager.save(existingPending);
@@ -3767,20 +4053,20 @@ export class FormsService {
     }
     const form = await this.formRepo.findOne({ where: respondentFormWhere(row.formId) });
     if (!form) throw new NotFoundException('Form not found');
-    await this.assertRespondentReach(form, callerId);
-    // A promoted answer owing its payment is a REGISTRATION already (`waitlist.ts`): like a payment
-    // in progress when the form closes, it is paid whatever the window says now.
-    if (row.paymentStatus !== PAYMENT_DUE) assertFormOpen(form);
-
     // Whether a `pending` row still holds its seat: the one clock, the database's, read from the row.
     const holdLive = livePendingWhere(form.id, { id: submissionId });
-    // Whether the request the row names can be settled: its Business is never read by default.
+    // Whether the request the row names can be settled: its Business and order_ref are never read
+    // by default.
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     // An anonymous form keeps no payer, and a form taking several answers is never offered a resume
@@ -3794,6 +4080,28 @@ export class FormsService {
             settleable
           );
     if (refusal) throw this.resumeRefused(submissionId, row.paymentStatus, refusal);
+    // A row naming no request but holding an order_ref (`intend`): its issuing call may have left
+    // a payable request - after a failure, or a crash between the call and the write that names
+    // it. READ at Lydia BEFORE any guard below can refuse: a payment found made is recorded
+    // whatever the form's window, audience or price say now (`markPaid`'s late-payment rules), never
+    // refused into a charge nothing records.
+    if (!row.paymentRequestId && !row.stripeSessionId && business?.lydiaOrderRef) {
+      if (
+        (await this.settleIssueUnknown(
+          row,
+          business.lydiaOrderRef,
+          business.lydiaVendorToken ?? ''
+        )) === 'paid'
+      ) {
+        return { submissionId, alreadyPaid: true };
+      }
+    }
+    // The guards come AFTER that read: they refuse a member the form no longer admits, never a
+    // payment already made.
+    await this.assertRespondentReach(form, callerId);
+    // A promoted answer owing its payment is a REGISTRATION already (`waitlist.ts`): like a payment
+    // in progress when the form closes, it is paid whatever the window says now.
+    if (row.paymentStatus !== PAYMENT_DUE) assertFormOpen(form);
     // An answer given since (a fresh submit after this one was released) refuses BEFORE anything is
     // cancelled at Lydia. Repeated under the lock.
     await this.assertNoOtherAnswer(this.submissionRepo.manager, form.id, callerId, row.id);
@@ -3807,7 +4115,8 @@ export class FormsService {
     // Who may answer, and at what price, judged NOW and before anything is cancelled at Lydia.
     await this.assertResumeQuote(form, row, callerId, 'resume');
     // The old request, settled at Lydia before anything new exists. A row naming none (its request
-    // was never issued, `releaseUnissuedRow`) has nothing payable to settle.
+    // was never issued, `releaseUnissuedRow`) has nothing payable to settle - unless it holds an
+    // order_ref, read above (`settleIssueUnknown`).
     if (row.paymentRequestId || row.stripeSessionId) {
       const settled = await this.settleOpenRequest(row, form);
       if (settled === 'paid') {
@@ -3850,6 +4159,7 @@ export class FormsService {
         const changed =
           locked.paymentRequestId !== row.paymentRequestId ||
           locked.stripeSessionId !== row.stripeSessionId ||
+          locked.paymentCancelOrigin !== row.paymentCancelOrigin ||
           !!locked.cashSwitchClaimId;
         // The ids are checked unchanged just below, so the request's Business read above still holds.
         const lockedRefusal = resumeRowRefusal(
@@ -3868,7 +4178,7 @@ export class FormsService {
         // The capacity, as a fresh submit counts it: this row holds no seat, so it needs one free -
         // unless it is a promoted answer within its hold, whose seat is its own.
         if (form.maxSubmissions && !ownSeat) {
-          const count = await manager.count(Submission, { where: seatHoldingWhere(form.id) });
+          const count = await countSeatsTaken(manager, form.id, callerId);
           if (count >= form.maxSubmissions) {
             this.logger.log(
               `[Forms] resumePayment ${submissionId} refused: ${formTag(form)} is full (${count}/${form.maxSubmissions})`
@@ -3882,6 +4192,10 @@ export class FormsService {
           paymentStatus: 'pending',
           paymentRequestId: null,
           stripeSessionId: null,
+          // The order_ref and Business of the request just settled go with its ids: a stored
+          // order_ref on a row naming no request is the CURRENT attempt's, and only that.
+          lydiaOrderRef: null,
+          lydiaVendorToken: null,
           paymentSettledBy: null,
           paymentCancelOrigin: null,
           paymentRequestedAt: () => 'now()',
@@ -3981,17 +4295,45 @@ export class FormsService {
       });
     }
 
-    // Whether the request the row names can be settled: its Business is never read by default.
+    // Whether the request the row names can be settled: its Business and order_ref are never read
+    // by default.
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     if (cashSwitchRowRefusal(row, settleable)) {
       throw this.cashSwitchRefused(submissionId, `${row.paymentStatus} (settleable=${settleable})`);
+    }
+    // A row naming NO request but holding an order_ref (a failed or crashed issue, `intend`) may have
+    // a payable request at Lydia: READ it before anything moves - found paid it is recorded and the
+    // answer is "already paid"; still open or unreadable, the switch is refused. Never a switch to
+    // cash over a request that may be paid (a lost callback would then charge twice).
+    if (!row.paymentRequestId && !row.stripeSessionId && business?.lydiaOrderRef) {
+      // A `pending` row still within its hold is a payment being issued right now: read for a
+      // payment made, never reported as stuck.
+      const withinHold =
+        row.paymentStatus === 'pending' &&
+        (await this.submissionRepo.count({
+          where: livePendingWhere(form.id, { id: submissionId }),
+        })) > 0;
+      if (
+        (await this.settleIssueUnknown(
+          row,
+          business.lydiaOrderRef,
+          business.lydiaVendorToken ?? '',
+          { withinHold, clearWhenFree: true }
+        )) === 'paid'
+      ) {
+        return { submissionId, alreadyPaid: true };
+      }
     }
     const userId = guest ? undefined : caller.userId;
     // One answer per person, before anything is cancelled at Lydia. Repeated under the lock.
@@ -4234,7 +4576,7 @@ export class FormsService {
             this.onlineCollects
           );
           // The capacity, as a fresh submit counts it: this row holds no seat, so it needs one free.
-          const count = await manager.count(Submission, { where: seatHoldingWhere(form.id) });
+          const count = await countSeatsTaken(manager, form.id, who.userId);
           if (count >= form.maxSubmissions) {
             this.logger.log(
               `[Forms] switchToCash ${submissionId} refused: ${formTag(form)} is full (${count}/${form.maxSubmissions})`
@@ -4714,8 +5056,40 @@ export class FormsService {
           },
           internalCoreRequestConfig()
         );
+      // THE ORDER_REF AND THE BUSINESS ARE WRITTEN BEFORE THE CALL, durably: a call that fails after
+      // it was sent (`issue-unknown`) may have left a payable request the row does not name, and
+      // only this pair finds it again at Lydia (`settleIssueUnknown`). Conditional on the row still
+      // being the one this issue was opened for; a write that matches nothing is a path that moved
+      // the row, which the named write below then refuses as it always has.
+      const intend = async (orderRef: string, account: string | undefined) => {
+        // No Business, no read: a form with no account to collect on records nothing, and an
+        // unknown outcome on it stays fail-closed (`oldRequestSettleable`).
+        if (!account) return;
+        const written = await this.submissionRepo.update(
+          {
+            id: submissionId,
+            paymentStatus: 'pending',
+            paymentRequestId: IsNull(),
+            stripeSessionId: IsNull(),
+          },
+          { lydiaOrderRef: orderRef, lydiaVendorToken: account }
+        );
+        if (written?.affected === 0) {
+          // The row is no longer the one this issue was opened for: nothing is SENT, since a request
+          // that no stored order_ref names could never be found again.
+          this.logger.warn(
+            `[Forms] submission ${submissionId}: moved before its order_ref ${orderRef} could be recorded - ` +
+              `NO request sent (a request the row does not name could never be read back)`
+          );
+          throw this.issueWithdrawn(opts.issuedFor);
+        }
+        this.logger.debug(
+          `[Forms] submission ${submissionId}: order_ref ${orderRef} recorded before the call`
+        );
+      };
       let res;
       try {
+        await intend(idempotencyKey, connectAccountId);
         sent = true;
         res = await issueOn(connectAccountId, idempotencyKey);
       } catch (err: unknown) {
@@ -4743,6 +5117,7 @@ export class FormsService {
         connectAccountId = historical;
         idempotencyKey = formOrderRef(submissionId);
         reverted = false;
+        await intend(idempotencyKey, connectAccountId);
         res = await issueOn(connectAccountId, idempotencyKey);
       }
 
@@ -4793,19 +5168,7 @@ export class FormsService {
             orderRef: idempotencyKey,
             connectAccountId: connectAccountId ?? null,
           });
-          // Worded for the path that issued it: a resume's answer is no longer resumable, a fresh
-          // submit's answer changed under it (nothing was charged, the form is to be reloaded).
-          throw new ConflictException(
-            opts.issuedFor === 'resume'
-              ? {
-                  code: PAYMENT_NOT_RESUMABLE,
-                  message: 'This answer is no longer waiting for an online payment.',
-                }
-              : {
-                  code: PAYMENT_ISSUE_WITHDRAWN,
-                  message: 'Your answer changed while its payment was being prepared.',
-                }
-          );
+          throw this.issueWithdrawn(opts.issuedFor);
         }
       }
 
@@ -4833,6 +5196,25 @@ export class FormsService {
       }
       throw mapCorePaymentError(err, this.logger, 'Forms');
     }
+  }
+
+  /**
+   * The 409 of an issue whose row moved under it, worded for the path that issued it: a resume's
+   * answer is no longer resumable, a fresh submit's answer changed under it (nothing was charged,
+   * the form is to be reloaded).
+   */
+  private issueWithdrawn(issuedFor: string | undefined): ConflictException {
+    return new ConflictException(
+      issuedFor === 'resume'
+        ? {
+            code: PAYMENT_NOT_RESUMABLE,
+            message: 'This answer is no longer waiting for an online payment.',
+          }
+        : {
+            code: PAYMENT_ISSUE_WITHDRAWN,
+            message: 'Your answer changed while its payment was being prepared.',
+          }
+    );
   }
 
   /**
@@ -5146,6 +5528,275 @@ export class FormsService {
   }
 
   /**
+   * Reads EVERY older row of the person on a form that names no request but holds an order_ref
+   * (`intend`) - `pending` PAST ITS HOLD (enforced in the query; a live row is refused as the
+   * payment in progress and never read), `expired` or
+   * `cancelled` - before a fresh submit opens another payment. All are read, so one cannot hide
+   * another: a payment found made is recorded (the id of the first is answered `alreadyPaid`), a row
+   * still open or unreadable refuses the submit, and a row read `free` (dead, never payable again)
+   * has its order_ref and Business dropped, so it stops being a candidate and is not read again by
+   * every later submit. Answers the id of the paid row, or null when the submit may proceed.
+   */
+  private async settleOlderUnnamedRows(
+    formId: string,
+    userId: string,
+    exceptId: string | undefined
+  ): Promise<string | null> {
+    const base = {
+      formId,
+      userId,
+      paymentMethod: IsNull(),
+      paymentRequestId: IsNull(),
+      stripeSessionId: IsNull(),
+    };
+    const select = {
+      id: true,
+      formId: true,
+      userId: true,
+      paymentStatus: true,
+      paymentRequestedAt: true,
+      lydiaOrderRef: true,
+      lydiaVendorToken: true,
+    } as const;
+    // READ FIRST, BEFORE `held`, and that order is the determinism: each query has its own `now()`, so
+    // a pending row whose hold lapses between the two is in BOTH sets (and answers `OPEN`, a retry
+    // later finds it held), never in NEITHER (which would open a second payment over its request).
+    // A live row of the person that is not the caller's own reused one (a double submit: the other
+    // press created it after this one read `previous`): the payment IN PROGRESS, never read here.
+    const live = (
+      await this.submissionRepo.find({
+        where: { ...base, ...livePendingWhere(formId, { userId }) },
+      })
+    ).filter((r) => r.id !== exceptId);
+    // THE HOLD IS IN THE QUERY: a `pending` candidate must be past its hold. A row still live may be
+    // mid-call (its order_ref written, its request not yet landed at Lydia): a read would find
+    // nothing, and dropping its ref would lose the only way to find what that call may leave.
+    const held = (
+      await this.submissionRepo.find({
+        where: [
+          { ...base, paymentStatus: In(['expired', 'cancelled']) },
+          {
+            ...base,
+            paymentStatus: 'pending',
+            paymentRequestedAt: Raw((column) => `${column} <= ${PENDING_HOLD_CUTOFF_SQL}`),
+          },
+        ],
+        select,
+      })
+    ).filter((r) => r.id !== exceptId && !!r.lydiaOrderRef && !!r.lydiaVendorToken);
+    let paidId: string | null = null;
+    let blocked: { row: Submission; orderRef: string; read: UnpaidRead } | null = null;
+    for (const row of held) {
+      this.logger.debug(
+        `[Forms] submit: an older answer ${row.id} may hold an unnamed request - read at Lydia first`
+      );
+      const read = await this.readByOrderRef(
+        row.id,
+        row.lydiaOrderRef!,
+        row.lydiaVendorToken!,
+        'submit',
+        { clearWhenFree: true }
+      );
+      if (read === 'paid') paidId ??= row.id;
+      else if (read !== 'free') blocked ??= { row, orderRef: row.lydiaOrderRef!, read };
+    }
+    if (paidId) return paidId;
+    if (live.length > 0) {
+      throw this.previousPaymentOpen(
+        live[0].id,
+        'another press of this person has a payment being issued right now'
+      );
+    }
+    if (blocked) throw await this.paymentUnverified(blocked.row, blocked.orderRef, blocked.read);
+    return null;
+  }
+
+  /**
+   * An EARLIER request past its hold that still reads open, unknown or unreadable: a counted WARN
+   * naming the row and how long it has been stuck (`ISSUE_UNKNOWN_STUCK_TAG`, the age on the
+   * DATABASE clock) and the typed 409 `PREVIOUS_PAYMENT_UNVERIFIED`, which promises no wait. The way
+   * out is the form's organisers (they may delete the row once it is `expired`); there is no manager
+   * notice for it - the only organiser notice of forms is the over-capacity alert, whose type and
+   * wording mean "a refund is owed", and a new type would be a new channel.
+   */
+  private async paymentUnverified(
+    row: Submission,
+    orderRef: string,
+    read: UnpaidRead
+  ): Promise<ConflictException> {
+    const refusal = new ConflictException({
+      code: PREVIOUS_PAYMENT_UNVERIFIED,
+      message: 'A previous payment of this answer could not be verified with Lydia.',
+    });
+    if (read.unreadableCause !== undefined) {
+      // ONE line, and not a stuck request: Lydia could not be asked (a transient outage of core or
+      // Lydia). The next try asks again.
+      this.logger.warn(
+        `${ISSUE_UNKNOWN_UNREADABLE_TAG} submission ${row.id}: the read of ${orderRef} failed ` +
+          `(${read.unreadableCause}) - refused, to be read again on the next try`
+      );
+      return refusal;
+    }
+    let stuckMinutes: number | null = null;
+    try {
+      const [aged] = (await this.submissionRepo.manager.query(
+        `SELECT round(EXTRACT(EPOCH FROM (now() - "paymentRequestedAt")) / 60) AS "ageMinutes" FROM submissions WHERE id = $1`,
+        [row.id]
+      )) as Array<{ ageMinutes: string | number | null }>;
+      stuckMinutes = aged?.ageMinutes == null ? null : Math.max(0, Number(aged.ageMinutes));
+    } catch (err: unknown) {
+      // The age is only a figure for the report, but a failing database read is a defect: accused.
+      this.logger.error(
+        `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the age of the stuck request could not be read (${err instanceof Error ? err.message : String(err)})`
+      );
+    }
+    this.logger.warn(
+      `${ISSUE_UNKNOWN_STUCK_TAG} submission ${row.id}: the request ${orderRef} still reads ` +
+        `${read.reason} at Lydia, ${stuckMinutes ?? 'an unknown number of'} minutes after its ` +
+        `payment was started - refused until it ends or a manager deletes the row`
+    );
+    return refusal;
+  }
+
+  /**
+   * Settles the request a row naming NONE may still hold at Lydia, before a new one is issued: its
+   * issuing call failed after it was sent, or the process died between the call and the write that
+   * names the request (`issue-unknown` or not - the order_ref, written BEFORE the call by
+   * `issueOnlineRequest`, is the evidence, never the origin). Lydia is asked for the state of the
+   * request carrying that order_ref (`payments/request-state`, by `orderRef`):
+   *
+   * - `not-found` (the call never reached Lydia), `declined` or `cancelled-or-expired`: nothing can
+   *   be paid, `free` - a new request may go;
+   * - `paid`: the answer is recorded paid (`markPaid`, settled by the order_ref) and NO new request
+   *   is issued (`paid`);
+   * - `open`, `unknown`, or any failure to read: `PREVIOUS_PAYMENT_OPEN`. An open request is never
+   *   cancelled here (the read names no request id to cancel by): it dies on its own within
+   *   `PAYMENT_REQUEST_LIFETIME_SECONDS`, shorter than the seat hold, so the next try finds it
+   *   expired. One that does NOT die is a counted WARN naming the row and how long it has been
+   *   stuck (`ISSUE_UNKNOWN_STUCK_TAG`), never a silent refusal.
+   *
+   * Idempotence comes from the row (the order_ref it holds) and from Lydia's word, never a clock.
+   */
+  private async settleIssueUnknown(
+    row: Submission,
+    orderRef: string,
+    connectAccountId: string,
+    opts: { withinHold: boolean; clearWhenFree?: boolean } = { withinHold: false }
+  ): Promise<'free' | 'paid'> {
+    // `clearWhenFree` is the CALLER's: a resume clears the ref itself with the ids it clears, and a
+    // row still within its hold must keep its ref (a read before its call lands finds nothing).
+    const read = await this.readByOrderRef(row.id, orderRef, connectAccountId, 'resume', {
+      clearWhenFree: !!opts.clearWhenFree && !opts.withinHold,
+    });
+    if (read === 'free' || read === 'paid') return read;
+    if (opts.withinHold) {
+      // Still within its hold, an open request is the payment IN PROGRESS, not a stuck one: only a
+      // payment found made matters here, and nothing is accused - and the member is told to wait.
+      if (read.unreadableCause !== undefined) {
+        // `readByOrderRef` no longer logs it: ONE line here carries the cause.
+        this.logger.warn(
+          `${ISSUE_UNKNOWN_UNREADABLE_TAG} submission ${row.id}: the read of ${orderRef} failed ` +
+            `(${read.unreadableCause}) - refused, to be read again on the next try`
+        );
+      }
+      throw this.previousPaymentOpen(row.id, `the request ${orderRef} is ${read.reason}`);
+    }
+    throw await this.paymentUnverified(row, orderRef, read);
+  }
+
+  /**
+   * A request read dead can never be paid: its order_ref and Business are dropped, so the row stops
+   * being read, and an `issue-unknown` origin - what that request made unknown - goes with it.
+   * CONDITIONAL on the row still naming no request and still holding THIS order_ref (a newer attempt's
+   * is never dropped). Only a caller whose row is past its hold asks for it (`clearWhenFree`): on a
+   * row still being issued, a read before the call lands would find nothing and drop the very ref the
+   * call needs.
+   */
+  private async dropSettledOrderRef(submissionId: string, orderRef: string): Promise<void> {
+    // ONE statement: the ref, the Business and the `issue-unknown` origin go together or not at all.
+    const dropped = await this.submissionRepo.update(
+      {
+        id: submissionId,
+        paymentRequestId: IsNull(),
+        stripeSessionId: IsNull(),
+        lydiaOrderRef: orderRef,
+      },
+      {
+        lydiaOrderRef: null,
+        lydiaVendorToken: null,
+        paymentCancelOrigin: () =>
+          `CASE WHEN "paymentCancelOrigin" = 'issue-unknown' THEN NULL ELSE "paymentCancelOrigin" END`,
+      }
+    );
+    if (dropped?.affected) {
+      this.logger.log(
+        `[Forms] submission ${submissionId}: ${orderRef} read dead - dropped, the row is no longer read`
+      );
+    }
+  }
+
+  /**
+   * The ONE read of a request by the order_ref a row holds, and the recording of a payment it finds
+   * made (`markPaid`, settled by the order_ref; the origin is cleared). Answers `free` (nothing can
+   * be paid), `paid` (recorded) or `{ reason }` (open, unknown, unreadable: nothing decided). A
+   * payment Lydia says was made that this service cannot record is accused at ERROR - "paid,
+   * nothing records it, refund owed" - and rethrown, so a callback is retried and a resume refuses
+   * loudly instead of leaving a charge no row carries.
+   */
+  private async readByOrderRef(
+    submissionId: string,
+    orderRef: string,
+    connectAccountId: string,
+    by: string,
+    opts: { clearWhenFree: boolean } = { clearWhenFree: false }
+  ): Promise<'free' | 'paid' | UnpaidRead> {
+    this.logger.debug(`[Forms] ${by} ${submissionId}: reading the unnamed request by ${orderRef}`);
+    let state: RequestState | 'not-found';
+    let raw = '';
+    try {
+      const { data } = await axios.post(
+        coreUrl('payments/request-state'),
+        { orderRef, connectAccountId },
+        internalCoreRequestConfig()
+      );
+      state = data?.state === 'not-found' ? 'not-found' : toRequestState(data?.state);
+      raw = typeof data?.raw === 'string' ? data.raw : '';
+    } catch (err: unknown) {
+      // NOT logged here: the caller that refuses on it says it ONCE, as an unreadable read and not
+      // as a request stuck open (`paymentUnverified`).
+      return {
+        reason: 'unreadable',
+        unreadableCause: err instanceof Error ? err.message : String(err),
+      };
+    }
+    if (state === 'not-found') {
+      this.logger.log(`[Forms] ${by} ${submissionId}: Lydia holds no request with ${orderRef}`);
+      if (opts.clearWhenFree) await this.dropSettledOrderRef(submissionId, orderRef);
+      return 'free';
+    }
+    if (state !== 'paid') {
+      if (SETTLED_REFUSED_REQUEST_STATES.has(state)) {
+        this.logger.log(`[Forms] ${by} ${submissionId}: the unnamed request is already ${state}`);
+        if (opts.clearWhenFree) await this.dropSettledOrderRef(submissionId, orderRef);
+        return 'free';
+      }
+      return { reason: `${state} (code ${raw})` };
+    }
+    this.logger.log(`[Forms] ${by} ${submissionId}: the unnamed request WAS PAID (${orderRef})`);
+    try {
+      await this.markPaid(submissionId, orderRef);
+      await this.submissionRepo.update(submissionId, { paymentCancelOrigin: null });
+    } catch (err: unknown) {
+      this.logger.error(
+        `[Forms] ${by} submission ${submissionId}: request ${orderRef} is PAID at Lydia and nothing ` +
+          `records it (${err instanceof Error ? err.message : String(err)}) - paid, nothing records it, refund owed`
+      );
+      throw err;
+    }
+    return 'paid';
+  }
+
+  /**
    * `settleOpenRequest`'s conversation with the provider, and NOTHING written: `free` (the request
    * can no longer be paid) or `paid` (it was - the CALLER records it), else `PREVIOUS_PAYMENT_OPEN`.
    * Writes nothing so a caller may hold the submission's row lock across it (`switchToCash`): a
@@ -5312,6 +5963,17 @@ export class FormsService {
       }
       return;
     }
+    // Nothing exists at Lydia: the order_ref and Business recorded before the call name nothing, and
+    // are dropped so the row is not read at Lydia for a request that never was.
+    await this.submissionRepo.update(
+      {
+        id: submissionId,
+        paymentStatus: 'pending',
+        paymentRequestId: IsNull(),
+        stripeSessionId: IsNull(),
+      },
+      { lydiaOrderRef: null, lydiaVendorToken: null }
+    );
     const head = await this.submissionRepo.findOne({
       where: { id: submissionId },
       select: { id: true, promotedAt: true },
@@ -5384,6 +6046,64 @@ export class FormsService {
     if (sub.paymentStatus === 'pending') {
       // Settles the request at Lydia and moves the row to `cancelled`, or marks it paid.
       await this.cancelSubmission(submissionId, callerId, isGlobalAdmin);
+    }
+    // A row naming no request but holding an order_ref is READ at Lydia before it is deleted: the
+    // order_ref goes with the row, and with it the only way to find a payment made on it. Found
+    // paid it is recorded and the delete refused as a paid answer; open or unreadable, refused.
+    const held = await this.submissionRepo.findOne({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        formId: true,
+        paymentRequestId: true,
+        stripeSessionId: true,
+        lydiaOrderRef: true,
+        lydiaVendorToken: true,
+      },
+    });
+    if (
+      held &&
+      !held.paymentRequestId &&
+      !held.stripeSessionId &&
+      held.lydiaOrderRef &&
+      held.lydiaVendorToken
+    ) {
+      const read = await this.readByOrderRef(
+        submissionId,
+        held.lydiaOrderRef,
+        held.lydiaVendorToken,
+        'manager delete'
+      );
+      if (read === 'paid') {
+        throw new ConflictException({
+          code: FORM_ANSWER_PAID,
+          message: 'This answer was paid: refund or cancel it instead of deleting it.',
+        });
+      }
+      if (read !== 'free') {
+        // Within the hold the request is a payment IN PROGRESS; past it, one that cannot be verified.
+        // The cause of an unreadable read is logged ONCE here (`readByOrderRef` no longer logs it).
+        const withinHold =
+          (await this.submissionRepo.count({
+            where: livePendingWhere(held.formId, { id: submissionId }),
+          })) > 0;
+        if (read.unreadableCause !== undefined) {
+          this.logger.warn(
+            `${ISSUE_UNKNOWN_UNREADABLE_TAG} submission ${submissionId}: the read of its request failed ` +
+              `(${read.unreadableCause}) - the delete is refused`
+          );
+        }
+        if (withinHold) {
+          throw this.previousPaymentOpen(
+            submissionId,
+            `its unnamed request ${read.unreadableCause !== undefined ? 'could not be read' : 'is not settled'} at Lydia`
+          );
+        }
+        throw new ConflictException({
+          code: PREVIOUS_PAYMENT_UNVERIFIED,
+          message: 'A previous payment of this answer could not be verified with Lydia.',
+        });
+      }
     }
     // Under the form's seat lock, and the first in line promoted into the seat it frees IN THE SAME
     // TRANSACTION: a failed promotion keeps the answer (a deleted WAITING answer frees no seat, and
@@ -5852,13 +6572,32 @@ export class FormsService {
     }
     const business = await this.submissionRepo.findOne({
       where: { id: submissionId },
-      select: { id: true, lydiaVendorToken: true },
+      select: { id: true, lydiaVendorToken: true, lydiaOrderRef: true },
     });
     const settleable = oldRequestSettleable(
-      { ...row, lydiaVendorToken: business?.lydiaVendorToken ?? null },
+      {
+        ...row,
+        lydiaVendorToken: business?.lydiaVendorToken ?? null,
+        lydiaOrderRef: business?.lydiaOrderRef ?? null,
+      },
       !!form.associationId
     );
     if (cashSwitchRowRefusal(row, settleable)) return false;
+    // A row naming no request but holding an order_ref is offered once it is PAST ITS HOLD, and Lydia
+    // is not asked here: the receipt page POLLS this method, so a read would repeat on every poll.
+    // The switch route reads the order_ref once (`switchToCash`): dead, it is dropped and the switch
+    // goes on; open or unknown, it refuses. A row still being issued is not offered.
+    if (
+      !row.paymentRequestId &&
+      !row.stripeSessionId &&
+      business?.lydiaOrderRef &&
+      row.paymentStatus === 'pending' &&
+      (await this.submissionRepo.count({
+        where: livePendingWhere(form.id, { id: submissionId }),
+      })) > 0
+    ) {
+      return false;
+    }
     try {
       await this.assertResumeQuote(form, row, undefined, 'check');
     } catch (err: unknown) {
@@ -5954,7 +6693,27 @@ export class FormsService {
       'confirm callback',
       CALLBACK_CONFIRMABLE_PAYMENT_STATUSES
     );
-    if (!sessionId) return { outcome: `nothing-to-read (${submission.paymentStatus})` };
+    if (!sessionId) {
+      // A row naming NO request may still hold one at Lydia: its order_ref was recorded before the
+      // call (`intend`). The callback is the trigger that finds a payment nobody would otherwise
+      // read, the member never resuming.
+      const ref = await this.unnamedOrderRefOf(submission, CALLBACK_CONFIRMABLE_PAYMENT_STATUSES);
+      if (ref) {
+        const read = await this.readByOrderRef(
+          submissionId,
+          ref,
+          callback.vendorToken,
+          'confirm callback'
+        );
+        if (typeof read !== 'string' && read.unreadableCause !== undefined) {
+          this.logger.warn(
+            `[Forms] confirm callback ${submissionId}: the read of ${ref} failed (${read.unreadableCause}) - answered unreadable, Lydia retries`
+          );
+        }
+        return { outcome: typeof read === 'string' ? `by-order-ref:${read}` : read.reason };
+      }
+      return { outcome: `nothing-to-read (${submission.paymentStatus})` };
+    }
     return {
       outcome: await this.settleFromProvider(
         submissionId,
@@ -5983,6 +6742,29 @@ export class FormsService {
         `that is not the one its request was issued to (${issuer ? 'another account' : 'the row records none'}) - nothing written`
     );
     return false;
+  }
+
+  /**
+   * The order_ref of a row naming NO request, when it is in a status the confirmation may settle:
+   * recorded before the issuing call (`issueOnlineRequest`'s `intend`) and so the only way to find
+   * what that call may have left at Lydia. Null for a row that names a request, or holds none.
+   */
+  private async unnamedOrderRefOf(
+    submission: Submission,
+    statuses: ReadonlySet<string>
+  ): Promise<string | null> {
+    if (
+      submission.paymentRequestId ||
+      submission.stripeSessionId ||
+      !statuses.has(submission.paymentStatus)
+    ) {
+      return null;
+    }
+    const held = await this.submissionRepo.findOne({
+      where: { id: submission.id },
+      select: { id: true, lydiaOrderRef: true },
+    });
+    return held?.lydiaOrderRef ?? null;
   }
 
   /**
@@ -6234,15 +7016,10 @@ export class FormsService {
         if (holdFromPromotion && !submission.promotedAt) {
           throw new Error(`submission ${submissionId} moved to ${to} carries no promotedAt`);
         }
-        // A row kept `pending` after an issue whose outcome is unknown keeps that origin through its
-        // cancel: a request may still be payable at Lydia, so it must never become resumable.
-        if (cancelledBy && submission.paymentCancelOrigin !== 'issue-unknown') {
-          submission.paymentCancelOrigin = cancelledBy;
-        } else if (cancelledBy) {
-          this.logger.log(
-            `[Forms] submission ${submissionId} cancelled by ${cancelledBy}, kept issue-unknown: never resumable`
-          );
-        }
+        // The origin is the one that cancelled, `issue-unknown` included: a row that may hide an
+        // unnamed request is READ at Lydia by its order_ref before any resume (`resumePayment`), so a
+        // cancel Lydia itself proved needs no sticky origin - and a manager's stays a decision.
+        if (cancelledBy) submission.paymentCancelOrigin = cancelledBy;
         await manager.save(submission);
         if (holdFromPromotion) {
           // In SQL, on the database's own clock: `paymentRequestedAt` is a `timestamp` and
@@ -6413,6 +7190,168 @@ export class FormsService {
     }
     this.logger.log(`[WAITLIST] ${submissionId.slice(0, 8)} left the waiting list by its member`);
     return { ok: true };
+  }
+
+  /**
+   * THE CALLER'S SEAT HOLD ("Reserver ma place", owner 2026-11-17, migration 186): takes - or finds,
+   * a second press answers the SAME hold, its clock unrestarted - a seat of a capped form for
+   * `SEAT_HOLD_SECONDS`, so a person filling a long form does not lose the last seat to a faster
+   * submitter. One per account and form. The seat is counted under the form's lock like every
+   * capacity decision (`countSeatsTaken`, the person's own hold excepted), after the waiting list took
+   * the places free to it; a full form refuses `FORM_FULL`. A form that holds none (uncapped, or
+   * anonymous: a hold names its holder, which an anonymous form refuses to keep) is a typed 400
+   * `SEAT_HOLD_NOT_AVAILABLE`; one the person already answers is `ALREADY_ANSWERED`. Answers the
+   * seconds left, read from the database clock: the page counts down from it, never from a wall clock.
+   */
+  async holdSeat(formId: string, userId: string): Promise<{ secondsLeft: number }> {
+    const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
+    if (!form) throw new NotFoundException('Form not found');
+    if (!form.maxSubmissions || form.anonymous) {
+      this.logger.debug(
+        `[HOLD] hold refused on ${formTag(form)}: capped=${!!form.maxSubmissions} anonymous=${form.anonymous}`
+      );
+      throw formRefusal(SEAT_HOLD_NOT_AVAILABLE, 'This form holds no seat.');
+    }
+    assertFormOpen(form);
+    this.assertMaySubmit(form, await this.factsFor(form, userId));
+    await this.assertRespondentReach(form, userId);
+    const capacity = form.maxSubmissions;
+    let promotedHere: PromotedAnswer[] = [];
+    const secondsLeft = await this.submissionRepo.manager.transaction(
+      'READ COMMITTED',
+      async (manager) => {
+        await this.assertAssociationLiveUnderLock(manager, form, 'submit');
+        await lockFormSeats(manager, formId);
+        // The places free to the waiting list go to it BEFORE a hold counts one, as a submit does.
+        promotedHere = await promoteFromWaitlist(
+          manager,
+          formId,
+          'submit',
+          this.logger,
+          this.onlineCollects
+        );
+        if (!form.allowMultipleSubmissions) {
+          await this.assertNoOtherAnswer(manager, formId, userId, undefined);
+        }
+        const taken = await countSeatsTaken(manager, formId, userId);
+        if (taken >= capacity) {
+          this.logger.log(`[HOLD] hold refused on ${formTag(form)}: full (${taken}/${capacity})`);
+          throw formRefusal(FORM_FULL, 'Form is full');
+        }
+        // A live hold keeps its clock (a second press is the same hold); a lapsed one restarts.
+        const [row] = (await manager.query(
+          `INSERT INTO form_seat_holds ("formId", "userId") VALUES ($1, $2)
+           ON CONFLICT ("formId", "userId") DO UPDATE
+              SET "heldAt" = CASE WHEN form_seat_holds.${LIVE_SEAT_HOLD_SQL}
+                                  THEN form_seat_holds."heldAt" ELSE clock_timestamp() END
+           RETURNING ceil(extract(epoch FROM "heldAt" + make_interval(secs => ${SEAT_HOLD_SECONDS}) - clock_timestamp()))::int AS "secondsLeft"`,
+          [formId, userId]
+        )) as Array<{ secondsLeft: number }>;
+        this.logger.log(
+          `[HOLD] ${formTag(form)}: seat held for ${userId.slice(0, 8)} (${taken + 1}/${capacity}, ${row.secondsLeft}s left)`
+        );
+        return Math.max(0, row.secondsLeft);
+      }
+    );
+    await this.tellPromoted(promotedHere);
+    return { secondsLeft };
+  }
+
+  /**
+   * The caller gives their seat hold back ("Liberer ma place"). Idempotent: no hold is a no-op. A seat
+   * given back frees a place, so the first in line is promoted into it under the same lock.
+   */
+  async releaseSeatHold(formId: string, userId: string): Promise<{ ok: true }> {
+    let promoted: PromotedAnswer[] = [];
+    await this.submissionRepo.manager.transaction('READ COMMITTED', async (manager) => {
+      await lockFormSeats(manager, formId);
+      const [gone] = (await manager.query(
+        `DELETE FROM form_seat_holds WHERE "formId" = $1 AND "userId" = $2 RETURNING "formId"`,
+        [formId, userId]
+      )) as [unknown[], number];
+      if (gone.length === 0) return;
+      this.logger.log(
+        `[HOLD] form ${formId.slice(0, 8)}: ${userId.slice(0, 8)} released their seat`
+      );
+      promoted = await promoteFromWaitlist(
+        manager,
+        formId,
+        'hold-release',
+        this.logger,
+        this.onlineCollects
+      );
+    });
+    await this.tellPromoted(promoted);
+    return { ok: true };
+  }
+
+  /** The caller's live hold on a capped, named form as the page reads it, or null. */
+  private async seatHoldOf(
+    form: Pick<Form, 'id' | 'maxSubmissions' | 'anonymous'>,
+    userId: string
+  ): Promise<{ secondsLeft: number } | null> {
+    if (!form.maxSubmissions || form.anonymous) return null;
+    const secondsLeft = await this.seatHoldSecondsLeft(form.id, userId);
+    return secondsLeft === null ? null : { secondsLeft };
+  }
+
+  /** The seconds the caller's live hold has left on the form, or null when they hold no seat. */
+  private async seatHoldSecondsLeft(formId: string, userId: string): Promise<number | null> {
+    const rows = (await this.submissionRepo.query(
+      `SELECT ceil(extract(epoch FROM "heldAt" + make_interval(secs => ${SEAT_HOLD_SECONDS}) - now()))::int AS "secondsLeft"
+         FROM form_seat_holds WHERE "formId" = $1 AND "userId" = $2 AND ${LIVE_SEAT_HOLD_SQL}`,
+      [formId, userId]
+    )) as Array<{ secondsLeft: number }>;
+    return rows[0] ? Math.max(0, rows[0].secondsLeft) : null;
+  }
+
+  /**
+   * Deletes the seat holds past their ten minutes and promotes the waiting list into the places they
+   * freed, ONE FORM AT A TIME under its seat lock (a failure on one form is logged and leaves its
+   * rows for the next run). NOT LOAD-BEARING FOR CAPACITY: every count reads a hold's own age, so a
+   * late run only delays a promotion and tidies dead rows. Idempotent from the rows.
+   */
+  async expireLapsedSeatHolds(): Promise<number> {
+    const forms = (await this.submissionRepo.query(
+      `SELECT DISTINCT "formId" FROM form_seat_holds WHERE NOT (${LIVE_SEAT_HOLD_SQL})`
+    )) as Array<{ formId: string }>;
+    let expired = 0;
+    for (const { formId } of forms) {
+      try {
+        const { deleted, promoted } = await this.submissionRepo.manager.transaction(
+          'READ COMMITTED',
+          async (manager) => {
+            await lockFormSeats(manager, formId);
+            const [rows] = (await manager.query(
+              `DELETE FROM form_seat_holds WHERE "formId" = $1 AND NOT (${LIVE_SEAT_HOLD_SQL}) RETURNING "userId"`,
+              [formId]
+            )) as [unknown[], number];
+            return {
+              deleted: rows.length,
+              promoted:
+                rows.length > 0
+                  ? await promoteFromWaitlist(
+                      manager,
+                      formId,
+                      'hold-expiry',
+                      this.logger,
+                      this.onlineCollects
+                    )
+                  : [],
+            };
+          }
+        );
+        expired += deleted;
+        await this.tellPromoted(promoted);
+      } catch (e: unknown) {
+        this.logger.error(
+          `[HOLD] expiry on form ${formId.slice(0, 8)} FAILED - its holds stay for the next run`,
+          e
+        );
+      }
+    }
+    if (expired > 0) this.logger.log(`[HOLD] Deleted ${expired} lapsed seat hold(s)`);
+    return expired;
   }
 
   /**
@@ -7004,6 +7943,49 @@ export class FormsService {
   }
 
   /**
+   * The accounts that answered a NAMED, INTERNAL form, for a group made of them (owner, 2026-11-19;
+   * `form-respondents.ts`). The caller has already asserted the form manager - whoever reads the
+   * named answers. An anonymous or public form is refused here, whatever the client drew, and an
+   * account the `users` table no longer holds is COUNTED in `departed`, never listed.
+   */
+  async respondentsForGroup(formId: string): Promise<{
+    respondents: { id: string; firstName: string | null; lastName: string | null }[];
+    departed: number;
+  }> {
+    const form = await this.formRepo.findOne({ where: { id: formId } });
+    if (!form) throw new NotFoundException('Form not found');
+    const refusal = respondentGroupRefusal(form);
+    if (refusal) {
+      this.logger.log(`[FORMS] respondents of form ${formId.slice(0, 8)} refused: ${refusal}`);
+      throw new ConflictException({
+        code: refusal,
+        message: 'The respondents of this form cannot be grouped.',
+      });
+    }
+    const ids = respondentIds(
+      await this.submissionRepo.find({
+        select: { userId: true, paymentStatus: true },
+        where: { formId },
+        order: { createdAt: 'ASC' },
+      })
+    );
+    const found: { id: string; firstName: string | null; lastName: string | null }[] =
+      ids.length === 0
+        ? []
+        : await this.submissionRepo.manager.query(
+            `SELECT id, "firstName", "lastName" FROM users WHERE id = ANY($1)`,
+            [ids]
+          );
+    const byId = new Map(found.map((row) => [row.id, row]));
+    const respondents = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+    const departed = ids.length - respondents.length;
+    this.logger.debug(
+      `[FORMS] respondents of form ${formId.slice(0, 8)}: ${respondents.length} listed, ${departed} departed`
+    );
+    return { respondents, departed };
+  }
+
+  /**
    * The per-question results of a form (G-RESULTS), aggregated by SQL over the counted answers -
    * never by shipping the answers (`form-results.ts`, which carries the rules: what counts, the
    * stated denominator, the anonymity floor). The caller has already asserted the form manager.
@@ -7316,7 +8298,7 @@ export class FormsService {
     isGlobalAdmin: boolean,
     authorization: string | undefined
   ) {
-    const form = await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    const form = await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
       throw new BadRequestException('Missing authorization header');
     }
@@ -7343,7 +8325,7 @@ export class FormsService {
     isGlobalAdmin: boolean,
     authorization: string | undefined
   ): Promise<{ imageUrl: string }> {
-    if (formId !== null) await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    if (formId !== null) await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
       throw new BadRequestException('Missing authorization header');
     }
@@ -7366,7 +8348,7 @@ export class FormsService {
 
   /** Removes the banner image from a form. */
   async clearImage(formId: string, callerId: string, isGlobalAdmin: boolean) {
-    await this.assertFormManager(formId, callerId, isGlobalAdmin);
+    await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     await this.formRepo.update(formId, { imageMediaId: null, imageUrl: null });
     return this.formRepo.findOne({ where: { id: formId } });
   }

@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
 Six of the eight images run as a non-root user since 2026-11-11, asserted by
 `.github/scripts/tests/image-user.test.mjs` ([cicd](../cicd.md#container-images-are-scanned-2026-10-23)).
 The two left are in that test's `ROOT_ALLOWED`, each blocked by something a `USER` line cannot fix:

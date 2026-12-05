@@ -24,6 +24,8 @@ import {
   loginErrorCode,
   type LoginErrorCode,
   provesLocalStateExists,
+  offersDeviceRestart,
+  refineSealedStateFailure,
 } from './loginErrors';
 import { ServerUnreachableError } from '$lib/utils/fetchOrUnreachable';
 
@@ -32,7 +34,10 @@ const EVERY_CODE: LoginErrorCode[] = [
   'pin_mismatch',
   'local_state_unopenable',
   'local_state_sealed_under_old_pin',
+  'local_state_sealed_before_reset',
+  'reseal_owed_elsewhere',
   'keystore_empty',
+  'biometric_dismissed',
   'device_revoked',
   'server_unreachable',
   'state_written_by_another_tab',
@@ -81,6 +86,10 @@ describe('isExpectedLoginOutcome', () => {
     expect(isExpectedLoginOutcome('keystore_empty')).toBe(true);
   });
 
+  it('and a dismissed biometric sheet, which is a user choosing the keypad', () => {
+    expect(isExpectedLoginOutcome('biometric_dismissed')).toBe(true);
+  });
+
   it('and a server nobody could reach - a train tunnel is not a defect', () => {
     expect(isExpectedLoginOutcome('server_unreachable')).toBe(true);
   });
@@ -106,7 +115,10 @@ describe('isExpectedLoginOutcome', () => {
       'pin_mismatch',
       'local_state_unopenable',
       'local_state_sealed_under_old_pin',
+      'local_state_sealed_before_reset',
+      'reseal_owed_elsewhere',
       'keystore_empty',
+      'biometric_dismissed',
       'server_unreachable',
       'state_written_by_another_tab',
     ]);
@@ -137,6 +149,8 @@ describe('provesLocalStateExists - is this device new, which is a different ques
     expect(EVERY_CODE.filter(provesLocalStateExists)).toEqual([
       'local_state_unopenable',
       'local_state_sealed_under_old_pin',
+      'local_state_sealed_before_reset',
+      'reseal_owed_elsewhere',
       'hardware_key_unavailable',
     ]);
   });
@@ -192,5 +206,69 @@ describe('hardwareKeyLoginFailure - "lost" only when the read PROVES the key gon
     expect(source).not.toContain("new LoginFailure('hardware_key_unavailable'");
     expect(source).not.toContain('new LocalizedError(m.auth_hardware_key_unavailable())');
     expect(source.match(/throw hardwareKeyLoginFailure\(/g)?.length).toBe(5);
+  });
+});
+
+describe('a state sealed before a PIN reset elsewhere (owner, 2026-12-02)', () => {
+  it('proves a state exists, is an ordinary outcome, and offers the restart', () => {
+    expect(provesLocalStateExists('local_state_sealed_before_reset')).toBe(true);
+    expect(isExpectedLoginOutcome('local_state_sealed_before_reset')).toBe(true);
+    expect(offersDeviceRestart('local_state_sealed_before_reset')).toBe(true);
+  });
+
+  it('offers NO old-PIN recovery - the salt that PIN derived its key with is gone', () => {
+    expect(isRecoverableWithOldPin('local_state_sealed_before_reset')).toBe(false);
+  });
+});
+
+describe('refineSealedStateFailure - reset elsewhere or changed elsewhere, from the two salts', () => {
+  const sealed = () => new LoginFailure('local_state_sealed_under_old_pin', 'old pin');
+  const unopenable = () => new LoginFailure('local_state_unopenable', 'unopenable');
+
+  it('a state sealed under another salt becomes the reset failure, with its own sentence', () => {
+    const logs: string[] = [];
+    for (const failure of [sealed(), unopenable()]) {
+      const refined = refineSealedStateFailure(failure, 'reset_elsewhere', (l) => logs.push(l));
+      expect(refined.code).toBe('local_state_sealed_before_reset');
+      expect(refined.message).toBe(m.auth_local_state_sealed_before_reset());
+    }
+    expect(logs).toHaveLength(2);
+  });
+
+  it('the same salt keeps the failure as it was - the old PIN may still open it', () => {
+    const failure = sealed();
+    expect(refineSealedStateFailure(failure, 'changed_elsewhere', () => {})).toBe(failure);
+  });
+
+  it('no record keeps the failure and SAYS it could not tell', () => {
+    const logs: string[] = [];
+    const failure = unopenable();
+    expect(refineSealedStateFailure(failure, 'unknown', (l) => logs.push(l))).toBe(failure);
+    expect(logs.join('\n')).toContain('WARN');
+  });
+
+  it('never touches a failure that is not about a sealed state', () => {
+    const failure = new LoginFailure('pin_mismatch', 'nope');
+    expect(refineSealedStateFailure(failure, 'reset_elsewhere', () => {})).toBe(failure);
+  });
+});
+
+describe('a state another tab is still re-sealing (review of #4381)', () => {
+  it('offers neither the restart nor the old-PIN recovery - that tab finishes the move', () => {
+    expect(offersDeviceRestart('reseal_owed_elsewhere')).toBe(false);
+    expect(isRecoverableWithOldPin('reseal_owed_elsewhere')).toBe(false);
+    expect(provesLocalStateExists('reseal_owed_elsewhere')).toBe(true);
+    expect(isExpectedLoginOutcome('reseal_owed_elsewhere')).toBe(true);
+  });
+
+  it('wins over a reset elsewhere, with its own sentence', () => {
+    const refined = refineSealedStateFailure(
+      new LoginFailure('local_state_sealed_under_old_pin', 'old pin'),
+      'reset_elsewhere',
+      () => {},
+      true
+    );
+    expect(refined.code).toBe('reseal_owed_elsewhere');
+    expect(refined.message).toBe(m.auth_reseal_owed_elsewhere());
   });
 });

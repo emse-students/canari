@@ -113,10 +113,10 @@ export const ADDRESSED_HISTORY_CAPABILITY = 'addressed-history-1';
 export const JOIN_ASK_CAPABILITY = 'join-ask-1';
 
 /**
- * The capability this build declares because it routes the admin badges' frame
- * (`admin.queues.changed`, `channelEventHandler.ts`). social-service names it on that frame and the
- * gateway delivers it only to the sessions that declared it - so a build older than the badges never
- * meets it. The same literal is `ADMIN_QUEUES_CAPABILITY` in social-service and the gateway.
+ * LEGACY (docs/wiki/legacy-compatibility.md): the capability the admin badges' frame used to be gated
+ * on. The gateway and social-service no longer read it (the gate went with the 1.8.3 floor), but a
+ * server rolled back to 1.8.3, or one not yet deployed beside a 1.8.4 store build, still filters that
+ * frame on it - so this build keeps declaring it for one more release. Removed at floor >= 1.8.4.
  */
 export const ADMIN_QUEUES_CAPABILITY = 'admin-queues-1';
 

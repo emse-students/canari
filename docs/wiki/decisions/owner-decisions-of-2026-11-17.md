@@ -103,14 +103,14 @@ the counts.
   when the form is opened is refused (every browser that opens it blocks a seat, and a script can hold
   every seat of a public form); a 10-minute hold behind an explicit "Réserver ma place" button, one per
   signed-in person with a countdown, is the design kept: *"Plus tard (1.8.0)"*
-  ([entry](../backlog.d/a-capped-form-holds-a-seat-behind-a-reserve-button.md)).
+  ([entry](../frontend/modules/forms.md#a-capped-form-may-hold-a-seat-for-10-minutes-behind-reserver-ma-place-owner-2026-11-17-migration-186)).
 - **An organiser's test no longer notifies the people who asked** (seen on production that day: an
   opening moved to "now" for a test sent the opening reminder to everyone who had pressed the bell).
   *"A + B + affichage, en 1.7.1"*: (A) a "Tester l'envoi" in the preview, a test submission counted
   nowhere and the form not opened; (B) moving the opening earlier asks first, naming how many people
   asked to be told; (display) the reminder names the association (its logo) and the form's title.
   Refused: (C) notifying only once the link "was distributed", which nothing can know
-  ([entry](../backlog.d/p2-an-organiser-test-of-a-form-notifies-everyone-who-asked.md), `1.7.1`).
+  ([built](../frontend/modules/forms.md#tester-lenvoi-in-the-preview-owner-2026-11-17-built-2026-11-26), `1.7.1`).
 - **A form notifies only the people who pressed its bell.** *"Je ne pense pas que les formulaires
   doivent notifier les gens (sauf quand ils ont cliqué sur la cloche du formulaire)."* A form's opening
   writes no row for the association's followers any more; only an "asked" row ("Me prévenir") gets
@@ -118,7 +118,7 @@ the counts.
   entry, with a defect found that day: an opening moved later after it fired leaves the follower rows
   stamped as told, so the real opening tells nobody - every kind's moved opening must re-arm what has
   not really opened; that day's case was repaired by hand on production with the owner's yes
-  ([entry](../backlog.d/p2-an-organiser-test-of-a-form-notifies-everyone-who-asked.md), `1.7.1`).
+  ([built](../frontend/modules/forms.md#tester-lenvoi-in-the-preview-owner-2026-11-17-built-2026-11-26), `1.7.1`).
 
 ### The evening (the owner present)
 

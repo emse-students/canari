@@ -116,7 +116,10 @@ export function fakeLockManager(onGrant?: () => void) {
   let heldQueries: Array<() => void> | null = null;
   const query = () => {
     const state = {
-      held: [...locks].filter(([, lock]) => lock.holder !== null).map(([name]) => ({ name })),
+      // `clientId` names the holding DOCUMENT, as the browser's record does.
+      held: [...locks].flatMap(([name, lock]) =>
+        lock.holder ? [{ name, clientId: `client-${lock.holder.owner}` }] : []
+      ),
       pending: [...locks].flatMap(([name, lock]) => lock.queue.map(() => ({ name }))),
     };
     return new Promise<typeof state>((resolve) => {
@@ -192,6 +195,8 @@ export async function openDocument(
      * wait; the lock hold it registers on a later grant is on the window (`unload` dispatches it).
      */
     pending?: boolean;
+    /** Imports the module and runs NO election - a page that stops at its login screen. */
+    noElection?: boolean;
   } = {}
 ): Promise<Doc> {
   const id = nextDocumentId++;
@@ -200,13 +205,11 @@ export async function openDocument(
 
 async function loadDocument(
   id: number,
-  opts: { reloadsOnDemotion?: boolean; pending?: boolean }
+  opts: { reloadsOnDemotion?: boolean; pending?: boolean; noElection?: boolean }
 ): Promise<Doc> {
   vi.resetModules();
-  const mod = await import('./tabLeader');
-  // Imported in the same module generation, so it reads THIS document's election.
-  const auth = await import('./stateAuthority');
-  const holds = await import('./leadHolds');
+  // Recorded from BEFORE the import: `utils/pageUnload.ts` - this document's own instance, which
+  // decides its departure for the election - listens from its first import.
   const listeners: Array<{ type: string; fn: Listener }> = [];
   const docAdd = vi
     .spyOn(document, 'addEventListener')
@@ -216,6 +219,10 @@ async function loadDocument(
     .spyOn(window, 'addEventListener')
     .mockImplementation(((type: string, fn: Listener) =>
       listeners.push({ type, fn })) as typeof window.addEventListener);
+  const mod = await import('./tabLeader');
+  // Imported in the same module generation, so it reads THIS document's election.
+  const auth = await import('./stateAuthority');
+  const holds = await import('./leadHolds');
   const doc: Doc = {
     id,
     mod,
@@ -243,12 +250,14 @@ async function loadDocument(
   });
   // What the login does right after the election, before it reads the state (`sessionAuth`): it
   // loads with the answer it was handed.
-  doc.elected = mod
-    .initTabLeadershipAsync((m) => doc.logs.push(m))
-    .then((lead) => {
-      auth.noteMlsStateLoaded(lead);
-      return lead;
-    });
+  if (!opts.noElection) {
+    doc.elected = mod
+      .initTabLeadershipAsync((m) => doc.logs.push(m))
+      .then((lead) => {
+        auth.noteMlsStateLoaded(lead);
+        return lead;
+      });
+  }
   if (!opts.pending) {
     await doc.elected;
     await settle();
@@ -309,4 +318,13 @@ export class FakeBroadcastChannel {
 export async function deliverBroadcasts(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await settle();
+}
+
+/**
+ * The document LEAVES, as a real unload delivers it: `beforeunload`, then the `pagehide` (not
+ * `persisted`) that confirms it (`utils/pageUnload.ts`). A `beforeunload` alone is not a departure.
+ */
+export function leavePage(doc: Doc): void {
+  doc.fire('beforeunload');
+  doc.fire('pagehide', { persisted: false });
 }

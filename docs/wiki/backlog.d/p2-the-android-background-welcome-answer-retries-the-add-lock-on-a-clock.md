@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
 _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
@@ -24,3 +26,5 @@ documents for a busy lock at commit time), with no sleep.
 **Closes with:** a JVM test in `android-tests/.../BackgroundWelcomeAnswerTest.kt` (the lock step
 extracted into `BackgroundWelcomeAnswer`, as the settle step is) asserting that a refused acquire
 makes exactly one request, sleeps nothing and stages nothing; and the Android build green.
+
+_2026-11-29, owner's 1.8.3 Android log:_ two `processReceivedWelcomeBackground: join failed` lines (group prefixes `7267a013`, `cc3af0a0`, 14:01 and 17:43 local), each followed by a posted notification and no retry line. The log carries no cause (the 1.8.4 typed background-join cause, #4217, adds it); read them against this entry's add-lock path once the cause is named.

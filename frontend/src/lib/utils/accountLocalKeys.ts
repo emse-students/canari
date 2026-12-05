@@ -32,10 +32,23 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
+   * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
+   */
+  visitorAccount: (userId: string) => `canari.visitor.account.${userId}`,
+  /** `visitorSession.ts`: an ordinary sign-in took the account's passing device over, until bound. */
+  visitorTakeover: (userId: string) => `canari.visitor.takeover.${userId}`,
+  /**
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
   pinProven: (userId: string) => `canari_pin_proven:v1:${userId}`,
+  /**
+   * `pinSaltSealedUnder.ts`: the fingerprint of the account PIN salt this device's local state was
+   * last opened under - not a secret (the server serves the salt), the fact that tells a PIN reset
+   * elsewhere from a PIN changed elsewhere.
+   */
+  pinSaltSealedUnder: (userId: string) => `canari_pin_salt_sealed_under:v1:${userId}`,
   /**
    * `BaseMlsService.retireAbandonedDevices`: this install's OWN previous device ids, abandoned by a
    * rotation and not yet confirmed deleted on the server - a JSON array, emptied as each delete lands.
@@ -64,10 +77,33 @@ export const ACCOUNT_KEY = {
   postCommentDraft: (userId: string, postId: string) =>
     `canari_post_comment_draft:${userId}:${postId}`,
   /**
+   * `localDraft.ts`: what the account was typing on one screen (`<kind>:<scope>`) and no server holds
+   * yet - one key per screen and target. Called with `''` it is the prefix every sign-out erases.
+   */
+  localDraft: (userId: string, slot: string) => `canari_local_draft:v1:${userId}:${slot}`,
+  /**
+   * `sealedDraftStore.ts`: what the account is typing that is personal text, SEALED under the device
+   * key (form answers). Called with `''` it is the prefix every sign-out erases and a key change re-seals.
+   */
+  sealedLocalDraft: (userId: string, slot: string) =>
+    `canari_sealed_local_draft:v1:${userId}:${slot}`,
+  /**
+   * `mail/mailLocalDraft.ts`: a mail being written, SEALED under the device key (a school mail is
+   * private text). Its slot names the mailbox. Called with `''` it is the prefix the mailbox sign-out,
+   * a closed mailbox and every Canari sign-out erase.
+   */
+  mailLocalDraft: (userId: string, slot: string) => `canari_mail_local_draft:v1:${userId}:${slot}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
   workspaceSnapshot: (userId: string) => `canari_workspace_snapshot:v1:${userId}`,
+  /**
+   * `notificationPreferences.svelte.ts`: the last notification settings the server ANSWERED for the
+   * account, in the read's wire shape - decided on when a later read fails or the session is offline.
+   * Called with `''` it is the prefix every sign-out erases.
+   */
+  notificationPreferences: (userId: string) => `canari_notification_preferences:v1:${userId}`,
   /** `deviceKeyGate.ts`: the device-key change epoch. */
   deviceKeyEpoch: (userId: string) => `canari-device-key-epoch:${userId}`,
   /** `conversations.ts`: the archived conversation ids (lower-cased, as it always was). */
@@ -93,6 +129,27 @@ export const ACCOUNT_KEY = {
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
   /**
+   * `chat/historyAddressing.ts`: the admissions whose inviter's push this device still awaits (group,
+   * inviter), so a page started after the Welcome accepts the push the admission solicited.
+   */
+  historyJoinAsks: (userId: string) => `mls_history_join_asks:v1:${userId}`,
+  /**
+   * `chat/historyAddressing.ts`: the request ids of the history asks this device made and that no
+   * answerer closed yet - ids only, never the key that opens an answer, which stays in page memory.
+   */
+  historyAsksMade: (userId: string) => `mls_history_asks_made:v1:${userId}`,
+  /**
+   * `chat/notepadMigration.ts`: the server has said this account holds no notepad (moved, or never
+   * written), so later sessions ask nothing. Wiped with the account: the next sign-in asks once more.
+   */
+  notepadMoved: (userId: string) => `canari.notepad-moved.${userId}`,
+  /**
+   * `chat/historyGrant.ts`: the history grants this device ISSUED to a newcomer (owner, 2026-11-25) -
+   * what it answers the newcomer's grant ask from, so a reload between the press and the ask still
+   * answers it.
+   */
+  historyGrantsIssued: (userId: string) => `mls_history_grants_issued:v1:${userId}`,
+  /**
    * `graine/admissionGate.ts`: what this device recorded by itself about who is admitted - per
    * community the roots and the admissions it verified. Other members' ids, written by this
    * account's device.
@@ -113,6 +170,19 @@ export const ACCOUNT_KEY = {
    * the one key here whose content alone makes leaving it behind a leak.
    */
   salonUnsent: (userId: string) => `canari.salon-unsent.${userId.toLowerCase()}`,
+  /**
+   * `salonUnsent.ts`: the FILE entries of the unsent ledger (a salon attachment kept for a restart: its
+   * descriptor and the key that opens the bytes in the outbox blob store), apart from the texts so a
+   * build that predates them never reads one as an empty text (lower-cased).
+   */
+  salonUnsentFiles: (userId: string) => `canari.salon-unsent-files.${userId.toLowerCase()}`,
+  /**
+   * `chat/owedWrites.ts`: the writes owed to the server whatever the page's life - a salon edit, a
+   * salon reaction, a moderation report - each with its client id and payload (lower-cased). Content
+   * of the account's own composing, so the deletion erases it; a sign-out keeps it, owed to that
+   * account's next session and never sent under another.
+   */
+  owedWrites: (userId: string) => `canari.owed-writes.${userId.toLowerCase()}`,
   /** `salonReadMarkQueue.ts`: the salon read marks still owed to the server (lower-cased). */
   salonReadMarks: (userId: string) => `canari.salonReadMarks.${userId.toLowerCase()}`,
   /**
@@ -182,6 +252,23 @@ export const ACCOUNT_KEY = {
    */
   backupOwedAfterKeyMove: (userId: string) => `canari_backup_owed_after_key_move:v1:${userId}`,
   /**
+   * `mail/sealedMailPassword.ts`: the school mailbox's password, SEALED under the device key, kept
+   * only when the user ticked "remember" (docs/wiki/mail-client.md D6). Erased with the mail data
+   * when the mailbox is closed (D8, `mail/mailLocalData.ts`).
+   */
+  mailSealedPassword: (userId: string) => `canari_mail_sealed_password:v1:${userId}`,
+  /**
+   * `mail/mailWatchCursor.ts`: the new-mail watcher's high-water mark - the mailbox address and the
+   * highest inbox item id already considered, never a subject or a sender - so a message is notified
+   * once across restarts (lot 4). Erased with the mail data (D8).
+   */
+  mailWatchCursor: (userId: string) => `canari_mail_watch_cursor:v1:${userId}`,
+  /**
+   * `mail/mailWatchSwitch.svelte.ts`: whether this account wants new-mail notifications on THIS
+   * device ("Notifications de nouveaux mails", off by default). Erased with the mail data (D8).
+   */
+  mailNotifications: (userId: string) => `canari_mail_notifications:v1:${userId}`,
+  /**
    * `guidance/seenHelps.svelte.ts`: the first-time helps this account has seen, and those whose
    * record the server has not acknowledged yet - help ids only. The server's `help_seen` is the
    * truth; this is the optimistic copy that keeps a help from replaying offline.
@@ -224,6 +311,8 @@ export const ACCOUNT_KEY = {
     `history_last_connected:${userId}:${deviceId}`,
   /** `historyReconcile.ts`: the history audit generation of this device. */
   historyAudit: (userId: string, deviceId: string) => `history_audit:${userId}:${deviceId}`,
+  /** `historyReconcile.ts`: the groups asked within a sweep that was cut short. */
+  openSweep: (userId: string, deviceId: string) => `history_open_sweep:${userId}:${deviceId}`,
   /** `notReadyRegistry.ts`: since when one group has been not-ready-and-recoverable. */
   notReadySince: (userId: string, groupId: string) => `mls_not_ready_since:${userId}:${groupId}`,
   /** `WebMlsService` / `TauriMlsService`: the name this device announces for the account. */
@@ -235,6 +324,16 @@ export const ACCOUNT_KEY = {
    * JSON array of `userId:deviceId`, keyed by this device because the pins are its own.
    */
   refusedDevices: (userId: string, deviceId: string) => `mls_refused_devices:${userId}:${deviceId}`,
+  /**
+   * `minesweeper/pendingSubmits.ts`: the won ranked games whose submit the server has not ANSWERED -
+   * challenge id and the timed move log, resent until answered.
+   */
+  minesweeperPendingSubmits: (userId: string) => `canari_minesweeper_pending_submits:v1:${userId}`,
+  /**
+   * `minesweeper/spareChallenge.ts`: the ONE ranked challenge this device holds in advance, so a
+   * ranked game can start offline - its id and seed, no secret (the seed is the client's to see).
+   */
+  minesweeperSpareChallenge: (userId: string) => `canari_minesweeper_spare_challenge:v1:${userId}`,
 } as const;
 
 /** The Tauri store (`@tauri-apps/plugin-store`) that mirrors {@link ACCOUNT_KEY}`.lastActive`. */
@@ -263,7 +362,10 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.visitorAccount(userId),
+    ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
+    ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
     ACCOUNT_KEY.owedRemovalNotices(userId),
@@ -275,13 +377,20 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
     ACCOUNT_KEY.workspaceSnapshot(userId),
+    ACCOUNT_KEY.notificationPreferences(userId),
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.historyJoinAsks(userId),
+    ACCOUNT_KEY.historyAsksMade(userId),
+    ACCOUNT_KEY.notepadMoved(userId),
+    ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
+    ACCOUNT_KEY.salonUnsentFiles(userId),
+    ACCOUNT_KEY.owedWrites(userId),
     ACCOUNT_KEY.salonReadMarks(userId),
     ACCOUNT_KEY.dmReadMarks(userId),
     ACCOUNT_KEY.dmServerReadMarks(userId),
@@ -299,6 +408,11 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.restoreKeyRegistered(userId),
     ACCOUNT_KEY.backupRecoveryCode(userId),
     ACCOUNT_KEY.backupOwedAfterKeyMove(userId),
+    ACCOUNT_KEY.mailSealedPassword(userId),
+    ACCOUNT_KEY.mailWatchCursor(userId),
+    ACCOUNT_KEY.mailNotifications(userId),
+    ACCOUNT_KEY.minesweeperPendingSubmits(userId),
+    ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];
 }
 
@@ -312,11 +426,15 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.retryCipher(userId, ''),
     ACCOUNT_KEY.lastConnected(userId, ''),
     ACCOUNT_KEY.historyAudit(userId, ''),
+    ACCOUNT_KEY.openSweep(userId, ''),
     ACCOUNT_KEY.notReadySince(userId, ''),
     ACCOUNT_KEY.deviceName(userId, ''),
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),
     ACCOUNT_KEY.postCommentDraft(userId, ''),
+    ACCOUNT_KEY.localDraft(userId, ''),
+    ACCOUNT_KEY.sealedLocalDraft(userId, ''),
+    ACCOUNT_KEY.mailLocalDraft(userId, ''),
   ];
 }
 

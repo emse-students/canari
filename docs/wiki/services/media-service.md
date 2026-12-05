@@ -13,7 +13,7 @@ The media-service is the encrypted blob store. It:
 - Exposes download endpoints (authenticated for private blobs, public for profile images).
 - Supports both single-shot uploads and chunked uploads for large files.
 - Auto-resizes public images (logos, avatars) to 256x256 WebP on upload.
-- Never decrypts content — the client provides AES-256-GCM ciphertext; the encryption key travels inside the MLS ciphertext.
+- Never decrypts content - the client provides AES-256-GCM ciphertext; the encryption key travels inside the MLS ciphertext.
 
 ## Encryption model
 
@@ -79,6 +79,72 @@ kept it and revoked the second one's URL, which the loader returned anyway. Two 
 joinable (one download); `sharedPooledLoad` returns what `retain` returns, never the URL it revoked.
 The 2026-10-02 fix above covered the QUEUED half of the same teardown; this is the RUNNING half.
 
+### The cached ciphertext has a cap: 500 MB by default, LRU, never a sole copy (1.8.2)
+
+Owner, 2026-11-22 ([decisions](../decisions/owner-decisions-of-2026-11-22.md), items 8 and 9; charter
+principles 2 then 1, [principes](../../principes.md)): `canari-media-ciphertext-v1` was unbounded. The
+member picks 250 MB, **500 MB (default)**, 1 GB or unlimited in Settings, Storage
+(`SettingsStorageSection.svelte`; the pick is per device, `localStorage`). Three files:
+
+- `mediaCacheCap.ts` - the choices, the pick and `planEviction`, PURE: least recently used first,
+  among the copies the server **confirmed within 30 days** (`SERVER_HOLD_WINDOW_MS`), nothing else.
+- `mediaCacheLedger.ts` - what each copy weighs, when it was last used and when the server last
+  confirmed it, in a second bucket `canari-media-ledger-v1` (one body-less response per copy, the
+  facts in headers, same key). Loaded into memory once. `enforceMediaCacheCap` runs after every
+  download (event-driven, coalesced, no timer) and when the member changes the pick.
+- the callers: `mediaBlobCache.ts` records a write, a hit and an eviction; `mediaTouch.ts` records the
+  server's ACKNOWLEDGED touch as a confirmation; `clearMediaCache` deletes the ledger bucket too.
+
+**How the device knows a copy is the sole one.** It does not ask the server (owner: no re-touch before
+an eviction). It knows when the server last CONFIRMED holding the object: the download that wrote the
+copy, or the acknowledged touch a cache hit reports (once per object per day). A copy confirmed within
+the window is held by the server for certain, so evicting it costs a re-download. Every other copy -
+confirmed longer ago, never confirmed (a copy an older build wrote has a record with `confirmedAt`
+0 until its first acknowledged touch), or whose record was lost - may be the ONLY one left and stays,
+**even above the cap**: the log says how far over (`[MEDIA_CAP]`). A hit's recency is stored once a
+day, like the touch, so the order is exact to the day after a reload.
+
+**The window is the server's to name (1.8.3).** The idle window is an admin setting (1-3650 days, 90 by
+default, [retention-settings](../retention-settings.md)) the client cannot read, so `POST /api/media/touch`
+answers `{ refreshed, windows }`: per live object, how long the server keeps it from now - the idle window
+it was stamped with (`idleRetentionMs`, else the default), the time left to a chat hold or a pending TTL
+(reading does not move those), or `null` when no sweep ever takes it (`MediaService.holdWindows`). The ledger
+records it beside `confirmedAt` (`holdWindowMs`, header `x-canari-window`) and `isHeldByServer` compares
+against it. The 30-day constant remains only for a record with no answer: a copy a download confirmed
+(a download names no window) or a server that predates the field. An id a server that names windows LEAVES OUT
+(unknown, purged: it holds nothing for it) has its confirmation withdrawn, so the copy is a sole copy the cap
+never takes (`recordServerConfirmed`; review of #4171). `mediaCacheCap.test.ts` pins the order, that
+a sole copy stays and the answered window against the constant; `mediaCacheLedger.test.ts` the same through a
+fake Cache Storage, a legacy copy included; `media.service.touch.spec.ts` the answers.
+
+### Why a device stays over its cap, and what the log says about it (2026-11-28)
+
+**Measured** (owner's web log, `1.8.3`, two days): 110 `[MEDIA_CAP]` lines, one per download, all
+`1 cached media evicted (LRU), 736 kept as possibly sole, 753716399 bytes still over the cap` - the
+over-cap figure did not move, so each pass evicted exactly the copy the download had just written.
+The ~730 possibly-sole copies are the copies an older build wrote (no record, so `confirmedAt` 0)
+plus copies whose confirmation aged past the window without a hit. Together they outweigh the 500 MB
+cap by ~750 MB, so the room left for evictable copies is zero.
+
+**Is "possibly sole" too wide? No, by decision.** A copy is possibly sole exactly when the device does
+not KNOW the server still holds it, and decision 9 of 2026-11-22 forbids asking (no re-touch before
+an eviction). Narrowing the set would mean evicting a copy whose server half may be purged - the loss
+charter principle 2 forbids. The count does fall on its own: a copy the member opens again is
+touched, confirmed and becomes evictable (736 to 724 over the two days).
+
+**Is the cap wrong for such a device? It does what it was decided to do, at a cost.** Because sole
+copies count against the cap, a device whose sole copies alone exceed it keeps NO new copy: every
+download is written, then evicted by the pass it triggers, and the next view downloads it again.
+Whether sole copies should sit outside the budget (the cap bounding only what it may evict) changes
+the meaning of the member's pick, so it is parked as a question for the owner:
+[open-questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap-parked-2026-11-28).
+
+**The log says the state, not each eviction.** `sayCapStateOnChange` (`mediaCacheLedger.ts`) writes
+one line when the cache crosses the cap, when the count of possibly-sole copies moves, and when it
+comes back under, each carrying the LRU evictions counted since the previous line. A cache that never
+crosses the cap says nothing. `mediaCacheLedger.test.ts` pins it (five downloads over the cap, one
+line; back under, one more).
+
 ## Routes
 
 | Method | Path                                   | Auth              | Description                                                                                                                                                                      |
@@ -109,6 +175,9 @@ The 2026-10-02 fix above covered the QUEUED half of the same teardown; this is t
 | POST | `/api/media/internal/poster-release` | `INTERNAL_SECRET` | `{mediaIds}` - a CLAIMED poster to `ephemeral`; any other class is refused and untouched |
 | POST | `/api/media/internal/public-asset-delete` | `INTERNAL_SECRET` | `{mediaIds}` - delete PUBLIC assets (`publicAsset: true`) and nothing else; a tombstoned id answers `deleted`, any other refused untouched. social-service's question-image release ([forms](../frontend/modules/forms.md#a-questions-image-2026-11-06)) |
 | GET | `/api/media/internal/poster-list` | `INTERNAL_SECRET` | every claimed poster and its space, for social-service's hourly reconciliation |
+| POST | `/api/media/internal/calendar-sheet-claim` | `INTERNAL_SECRET` | `{mediaIds, ownerId, spaceId}` - `calendar-sheet` on `ownerId`'s fresh `calendar-sheet-pending` upload, bound to `calendar:<spaceId>`; idempotent for that space ([calendar](../frontend/modules/calendar.md#a-month-is-a-saved-project-and-publishing-it-freezes-two-files)) |
+| POST | `/api/media/internal/calendar-sheet-release` | `INTERNAL_SECRET` | `{mediaIds}` - a CLAIMED month object to `ephemeral`; any other class is refused and untouched |
+| GET | `/api/media/internal/calendar-sheet-list` | `INTERNAL_SECRET` | every claimed month object and its binding, for social-service's hourly reconciliation |
 | POST   | `/api/media/internal/reel-purge`       | `INTERNAL_SECRET` | `{items:[{mediaId, ownerId}], reason}` - on the owner's say-so, one outcome per id (`deleted`/`released`/`absent`/`refused`/`failed`); `reason`: `moderation` purges every hold, `author`/`retention` release the post's; absent = an older social-service (legacy shim), any other value `400` ([holds](#holds-one-file-for-the-feed-and-the-chats-rc-14-2026-11-01)) |
 | POST   | `/api/media/internal/chat-reel-purge`  | `INTERNAL_SECRET` | `{items:[{mediaId, ownerId}]}` - a salon moderator's purge: deleted only when `ownerId` (the row's author) uploaded it AND a chat holds it; every hold ends, tombstone `reel_moderated` (`410`) |
 | POST   | `/api/media/internal/form-file`        | `INTERNAL_SECRET` | multipart `file` + `ownerId`: store a form answer's PLAINTEXT file as class `form-file` ([form-file](#the-form-file-class-plaintext-read-by-the-server-only-2026-10-15)) |
@@ -119,7 +188,7 @@ The 2026-10-02 fix above covered the QUEUED half of the same teardown; this is t
 | POST   | `/api/media/internal/live-list`        | `INTERNAL_SECRET` | `{liveIds}` - one id per `live/<liveId>/` folder (a delimiter listing), for social-service's orphan reaper, which purges a folder with no live row behind it; runs whatever the switch says |
 | GET    | `/api/media/public/live/:liveId/:name` | none (ciphertext) | One sealed live segment, by the name its manifest gave; reached once per segment, the nginx `live_segments` cache answers every other viewer, and nginx owns its Cache-Control; 404 unless `LIVE_ENABLED`, and 404 for any path but the canonical lower-case one ([lives](lives.md#serving-a-segment-from-the-nginx-cache-wp-l4)) |
 
-(`retention-class` refuses `reel`: that class is only ever set through its owner, and `chat-reel`, `reel-pending`, `form-file` and the three poster classes: they are attached at the upload that creates the object, or by the poster claim. Every CLIENT upload route refuses `form-file`, `poster` and `poster-association` with a 400, and `retention-class` never moves a claimed poster.)
+(`retention-class` refuses `reel`: that class is only ever set through its owner, and `chat-reel`, `reel-pending`, `form-file`, the three poster classes and the two month-sheet classes: they are attached at the upload that creates the object, or by a claim. Every CLIENT upload route refuses `form-file` and every CLAIMED class (`poster`, `poster-association`, `calendar-sheet`) with a 400, and `retention-class` never moves a claimed object. The poster and month-sheet claims are ONE mechanism, two families (`CLAIM_FAMILIES`): separate classes, so each family's reconcile lists and releases only its own.)
 
 Neither `DELETE` is reachable by a client. `:id` is called by
 `AssociationsService.deleteMediaBestEffort` (logos, event images, documents, form banners) and
@@ -297,6 +366,8 @@ community image (`channel_workspaces`) was unclassified, uploaded before `upload
 | `poster-pending` | the client at upload of a booking space's POSTER, and nothing else ([bookings-chantier](../bookings-chantier.md#wp-b6-as-built---file-answers-the-poster-the-purge-the-export-2026-10-18)) | **by AGE: 48 h from upload**, unless claimed | takes it |
 | `poster` | social-service's `internal/poster-claim`, proven by `ownerId`, bound to ONE space; moved out by `internal/poster-release` alone | keeps | takes it |
 | `poster-association` | the same claim, for an entity's space | keeps | **keeps** |
+| `calendar-sheet-pending` | the client at upload of a month's photo, PDF or PNG, and nothing else ([calendar](../frontend/modules/calendar.md#a-month-is-a-saved-project-and-publishing-it-freezes-two-files)) | **by AGE: 48 h from upload**, unless claimed | takes it |
+| `calendar-sheet` | social-service's `internal/calendar-sheet-claim`, proven by `ownerId`, bound to ONE space; moved out by `internal/calendar-sheet-release` alone | keeps | **keeps** (the month is the space's, not the uploader's) |
 | none           | an old client, anything before 2026-10-01, an entry re-created after an index loss                                          | **keeps**                                    | takes it         |
 
 - **The client's `encryptAndUpload` takes the class as a REQUIRED argument**, so no new call site

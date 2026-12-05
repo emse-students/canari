@@ -164,7 +164,7 @@ for (const port of ports) {
 }
 if (!adminerService) fail('the adminer service was not found in the production compose');
 
-// THE IMAGE IS UPSTREAM'S, WITH `libpq` UPGRADED, BUILT BY THE RELEASE (owner, 2026-11-13): the scan reads
+// THE IMAGE IS UPSTREAM'S, WITH `libxml2` UPGRADED, BUILT BY THE RELEASE (owner, 2026-11-13): the scan reads
 // the built image, so production must run exactly that one. Temporary - docs/wiki/legacy-compatibility.md.
 const ownImage = /^\s*image:\s*\$\{REGISTRY:-ghcr\.io\}\/\$\{IMAGE_PREFIX:-emse-students\/canari\}\/adminer:\$\{TAG:-latest\}\s*$/m;
 if (!ownImage.test(adminerService)) {
@@ -187,8 +187,13 @@ if (from.length !== 1 || !/^FROM\s+adminer:[\w.-]+@sha256:[0-9a-f]{64}$/.test(fr
   fail(`Dockerfile.adminer must have ONE stage, FROM upstream adminer pinned by tag and digest (got ${from.join(' | ')})`);
 }
 const runs = adminerDockerfile.filter((l) => /^RUN\s/i.test(l));
-if (runs.length !== 1 || runs[0] !== "RUN apk upgrade --no-cache libpq libxml2 && apk info -e 'libpq>=18.7-r0' && apk info -e 'libxml2>=2.13.9-r3'") {
-  fail(`Dockerfile.adminer may only upgrade libpq and libxml2 (got ${runs.join(' | ')})`);
+// The one RUN is an exact allowlist of upgrades, each asserted at its fixed version: libxml2 (2026-11-13) and
+// OpenSSL for CVE-2026-124709 (2026-12-01) then CVE-2026-107494 (2026-12-02, 3.5.10-r0), and busybox/ssl_client
+// for CVE-2026-140044 (2026-12-02, 1.37.0-r32), none yet in upstream adminer.
+const ADMINER_RUN =
+  "RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32'";
+if (runs.length !== 1 || runs[0] !== ADMINER_RUN) {
+  fail(`Dockerfile.adminer may only upgrade libxml2, OpenSSL and busybox, exactly (got ${runs.join(' | ')})`);
 }
 if (adminerDockerfile.at(-1) !== 'USER adminer') {
   fail('Dockerfile.adminer must end as the user the upstream image runs as, `USER adminer`');
@@ -196,7 +201,7 @@ if (adminerDockerfile.at(-1) !== 'USER adminer') {
 if (!/\[adminer\]="\.\/infrastructure\/local\/Dockerfile\.adminer"/.test(read('.github', 'workflows', 'build.yml'))) {
   fail('build.yml does not build Dockerfile.adminer, so no release pushes the image production runs');
 }
-// A cached `apk upgrade` layer could carry an old libpq while the scan builds fresh (review of #3442).
+// A cached `apk upgrade` layer could carry an old libxml2 while the scan builds fresh (review of #3442).
 // A plain OR of `matrix.name == '<name>'` terms, one of them adminer: `... && false` must not pass.
 const noCacheTerms = read('.github', 'workflows', 'build.yml')
   .match(/^\s*no-cache:\s*\$\{\{\s*(matrix\.name == '[\w-]+'(?:\s*\|\|\s*matrix\.name == '[\w-]+')*)\s*\}\}\s*$/m)?.[1]

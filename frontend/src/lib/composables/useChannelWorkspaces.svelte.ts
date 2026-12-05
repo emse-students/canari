@@ -50,6 +50,13 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { applyChannelEdit, revertChannelEdit } from '$lib/utils/chat/channelEdit';
 import { deliverSalonWrite, nothingLeftTheDevice } from '$lib/utils/chat/salonOwed';
+import { forgetOwedWritesFor } from '$lib/utils/chat/owedWrites';
+import {
+  OWED_SALON_EDIT,
+  OWED_SALON_REACTION,
+  type SalonEditPayload,
+  type SalonReactionPayload,
+} from '$lib/utils/chat/owedWriteHandlers';
 import { applyChannelReactionFrame, getChannelReactions } from '$lib/stores/reactionStore.svelte';
 import {
   activeReactions,
@@ -62,7 +69,10 @@ import { m } from '$lib/paraglide/messages';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { channelMemberAddedData } from '$lib/utils/chat/channelNotice';
 import { notifyReaction } from '$lib/utils/chat/reactionNotify';
-import { describeCommunityRefusal } from '$lib/utils/chat/communityErrors';
+import {
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from '$lib/utils/chat/communityErrors';
 import {
   ensureCommunityDistributionGroup,
   enterPrivateSalonGroup,
@@ -95,6 +105,7 @@ import {
   type SettledListing,
 } from '$lib/utils/graine/salonSendGate';
 import { abandonMlsReadyWaiters, whenMlsReady } from '$lib/composables/session/mlsReadiness';
+import { abandonCatchUpWaiters, clearPendingCallAccept } from '$lib/stores/pendingCallAccept';
 import {
   readWorkspaceSnapshot,
   serializeWorkspaceSnapshot,
@@ -105,6 +116,8 @@ import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listing
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 /** One channel entry shown in the sidebar under its workspace. */
 export interface ChannelSidebarItem {
@@ -190,7 +203,7 @@ export interface ChannelWorkspaceContext {
   /** Removes a conversation from IndexedDB (optional - skipped during boot). */
   deleteConversation?: (id: string) => Promise<void>;
   /** Selects a conversation in the UI. */
-  selectConversation: (id: string) => void;
+  selectConversation: (id: string, from: SelectionCause) => void;
   /** Returns (or lazily initialises) the MLS service instance - required for key distribution. */
   ensureMls?: () => IMlsService | Promise<IMlsService>;
   /**
@@ -202,7 +215,7 @@ export interface ChannelWorkspaceContext {
    * and already treats a failure as "the member misses one key, their next request fetches it".
    * Typing the answer here would invite a second reading of it that nothing would act on.
    */
-  startDirectConversation?: (targetUserId: string, opts?: { silent?: boolean }) => Promise<unknown>;
+  startDirectConversation?: (targetUserId: string, opts: { silent: true }) => Promise<unknown>;
   /** Returns the conversation ID currently visible in the chat panel. */
   getSelectedConversationId?: () => string | null;
   /**
@@ -241,6 +254,9 @@ export type WorkspacePurgeContext = Pick<
 
 /** What may list the communities again after a listing gave up (`retryFailedListing`). */
 export type ListingRetryTrigger = 'reconnect' | 'foreground';
+
+/** The salon row fields a live event can change, and so the ones a listing must not overwrite with an older answer. */
+const HEARD_CHANNEL_FIELDS = ['name', 'canWrite', 'writePolicy'] as const;
 
 /** What started a listing: a direct call (post-login, a join), or a retry trigger. */
 type ListingOrigin = 'direct' | ListingRetryTrigger;
@@ -450,7 +466,7 @@ export function useChannelWorkspaces() {
       // predates it; drawing it back would resurrect what the member just saw go.
       const slug = workspaceSlugOf(workspace);
       if (slug !== null && removedSinceRequest(ctx, 'community', slug, epochAtRequest)) continue;
-      const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
+      const sidebarWorkspace = upsertWorkspaceFromDto(workspace, epochAtRequest);
       const workspaceId = sidebarWorkspace.workspaceDbId;
       if (!workspaceId) continue;
       validWorkspaceSlugs.add(sidebarWorkspace.id);
@@ -600,14 +616,18 @@ export function useChannelWorkspaces() {
         validChannelConversationIds.push(channelConversationId);
       }
       // THE LISTING'S OWN WRITE, not a live fact: it goes past the ledger.
-      upsertChannelRow(sidebarWorkspace.id, {
-        id: channelConversationId,
-        name: channel.name,
-        isPrivate,
-        hasAccess: viewerHasAccess,
-        canWrite: channel.viewerCanWrite !== false,
-        ...writeFieldsOf(channel),
-      });
+      upsertChannelRow(
+        sidebarWorkspace.id,
+        {
+          id: channelConversationId,
+          name: channel.name,
+          isPrivate,
+          hasAccess: viewerHasAccess,
+          canWrite: channel.viewerCanWrite !== false,
+          ...writeFieldsOf(channel),
+        },
+        epochAtRequest
+      );
 
       // AN UNJOINED SALON GETS NO CONVERSATION, and that is the point: a conversation row is what
       // every read path keys off, and this viewer may not read it. The sidebar row exists so the
@@ -923,12 +943,14 @@ export function useChannelWorkspaces() {
   function classifyApiError(error: unknown): {
     status?: number;
     code?: string;
+    permissions: string[];
     detail: string | null;
   } {
     if (error instanceof ChannelApiError) {
       return {
         status: error.status,
         code: error.code ?? undefined,
+        permissions: permissionsOfRefusalBody(error.message),
         detail: readErrorDetail(error.message),
       };
     }
@@ -937,7 +959,7 @@ export function useChannelWorkspaces() {
     // message is English and is not a sentence for a reader - it used to be interpolated straight
     // into `channel_action_error_generic`, so a `TypeError: x is not a function` was shown to a
     // member as the reason their community would not load.
-    return { detail: null };
+    return { permissions: [], detail: null };
   }
 
   /**
@@ -962,10 +984,10 @@ export function useChannelWorkspaces() {
     // THE USER IS SIGNING OUT: the action stopped because of what they chose, so no error toast is
     // raised over the sign-out. The session line is still returned, for the log and an inline field.
     if (error instanceof SignOutInProgressError) return m.channel_action_error_session({ action });
-    const { status, code, detail } = classifyApiError(error);
+    const { status, code, permissions, detail } = classifyApiError(error);
 
     // A typed refusal is answered from its code, which is more precise than any status.
-    const coded = describeCommunityRefusal(code);
+    const coded = describeCommunityRefusal(code, permissions);
     if (coded) {
       if (toast) showToast(coded, 'error');
       return coded;
@@ -1042,7 +1064,10 @@ export function useChannelWorkspaces() {
   }
 
   /** Inserts a new workspace sidebar entry or updates the matching one if it already exists. Returns the sidebar entry. */
-  function upsertWorkspaceFromDto(workspace: WorkspaceDto): ChannelSidebarWorkspace {
+  function upsertWorkspaceFromDto(
+    workspace: WorkspaceDto,
+    askedAt?: number
+  ): ChannelSidebarWorkspace {
     const workspaceId = workspace.id ?? workspace._id;
     const workspaceSlug =
       workspaceSlugOf(workspace) ?? `workspace-${crypto.randomUUID().slice(0, 8)}`;
@@ -1066,14 +1091,19 @@ export function useChannelWorkspaces() {
       if (!existing.avatarUserId) {
         existing.avatarUserId = workspace.name || workspaceSlug;
       }
-      if (workspace.imageMediaId !== undefined) existing.imageMediaId = workspace.imageMediaId;
-      if (workspace.viewerCanManage !== undefined)
+      // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED IS NEWER THAN THE LISTING'S ROW (a role change,
+      // a cover or history change): the answer predates it, so that field keeps the live value.
+      const heardAfter = (field: string) =>
+        askedAt !== undefined && ledger.fieldHeardSince(workspaceId, field, askedAt);
+      if (workspace.imageMediaId !== undefined && !heardAfter('imageMediaId'))
+        existing.imageMediaId = workspace.imageMediaId;
+      if (workspace.viewerCanManage !== undefined && !heardAfter('viewerCanManage'))
         existing.viewerCanManage = workspace.viewerCanManage;
-      if (workspace.viewerCanModerate !== undefined)
+      if (workspace.viewerCanModerate !== undefined && !heardAfter('viewerCanModerate'))
         existing.viewerCanModerate = workspace.viewerCanModerate;
-      if (workspace.viewerCanManageChannels !== undefined)
+      if (workspace.viewerCanManageChannels !== undefined && !heardAfter('viewerCanManageChannels'))
         existing.viewerCanManageChannels = workspace.viewerCanManageChannels;
-      if (workspace.historyVisibility !== undefined) {
+      if (workspace.historyVisibility !== undefined && !heardAfter('historyVisibility')) {
         existing.historyVisibility = adoptHistoryVisibility(
           workspaceId,
           workspace.historyVisibility
@@ -1123,15 +1153,28 @@ export function useChannelWorkspaces() {
    * This is the LISTING's write. Anything else that draws a salon - a creation here, an event heard
    * on the socket - goes through {@link addChannelToWorkspace}, which also dates it for the prune.
    */
-  function upsertChannelRow(workspaceSlug: string, channel: ChannelSidebarItem) {
+  function upsertChannelRow(workspaceSlug: string, channel: ChannelSidebarItem, askedAt?: number) {
     const idx = channelWorkspaces.findIndex((item) => item.id === workspaceSlug);
     if (idx === -1) return;
     const workspace = channelWorkspaces[idx];
     const at = workspace.channels.findIndex((item) => item.id === channel.id);
+    // A FIELD HEARD LIVE AFTER THE LISTING WAS ASKED (a rename, a write verdict) is newer than the
+    // listing's row: it is left out of the merge, so the older answer cannot overwrite it.
+    const answered: Partial<ChannelSidebarItem> = { ...channel };
+    if (at !== -1 && askedAt !== undefined) {
+      for (const field of HEARD_CHANNEL_FIELDS) {
+        if (ledger.fieldHeardSince(channel.id, field, askedAt)) {
+          delete answered[field];
+          console.info(
+            `[WORKSPACE-LOAD] kept ${field} of ${channel.id}: heard live after the listing was asked (tick ${askedAt})`
+          );
+        }
+      }
+    }
     const channels =
       at === -1
         ? [...workspace.channels, channel]
-        : workspace.channels.map((item, i) => (i === at ? { ...item, ...channel } : item));
+        : workspace.channels.map((item, i) => (i === at ? { ...item, ...answered } : item));
 
     channelWorkspaces = [
       ...channelWorkspaces.slice(0, idx),
@@ -1534,6 +1577,11 @@ export function useChannelWorkspaces() {
     resetSalonSendGate();
     const abandoned = abandonMlsReadyWaiters('signed out');
     if (abandoned > 0) log(`[WORKSPACE-LOAD] signed out: ${abandoned} key-group wait(s) abandoned`);
+    // A call's wait for its group re-reads on the next catch-up: never the next account's.
+    const catchUps = abandonCatchUpWaiters('signed out');
+    if (catchUps > 0) log(`[CallAccept] signed out: ${catchUps} catch-up wait(s) abandoned`);
+    // An answer from the ring the signed-out account left pending is not the next account's.
+    clearPendingCallAccept('signed out');
     // A gesture this tab handed to the main tab belongs to the session that just ended: never run
     // for the next one (`tabCommitDelegation.ts`).
     const handedOver = abandonDelegatedCommits('signed out');
@@ -1848,6 +1896,12 @@ export function useChannelWorkspaces() {
   ): Promise<ChannelSidebarWorkspace> {
     const slug = slugifyWorkspace(nameRaw.trim());
     if (!slug) throw new Error('Invalid community name.');
+    // The reader's gesture: its first salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new community',
+      from: 'channel-autoselect',
+      releaseLanding: true,
+    });
 
     const workspace = await service.createWorkspace({ slug, name: nameRaw.trim() });
     const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
@@ -1925,8 +1979,11 @@ export function useChannelWorkspaces() {
     // Auto-select the first channel (usually "general")
     const freshWorkspace = channelWorkspaces.find((w) => w.id === sidebarWorkspace.id);
     if (freshWorkspace && freshWorkspace.channels.length > 0) {
-      selectedChannelConversationId = freshWorkspace.channels[0].id;
-      ctx.selectConversation(freshWorkspace.channels[0].id);
+      const first = freshWorkspace.channels[0].id;
+      turn.select(first, 'channel-autoselect', () => {
+        selectedChannelConversationId = first;
+        ctx.selectConversation(first, 'channel-autoselect');
+      });
     }
     return freshWorkspace ?? sidebarWorkspace;
   }
@@ -1961,6 +2018,12 @@ export function useChannelWorkspaces() {
     // authority on what is refused (empty, too long, control characters).
     const normalizedChannelName = nameRaw.trim();
     if (!normalizedChannelName) return;
+    // The reader's gesture: the salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new salon',
+      from: 'group-create',
+      releaseLanding: true,
+    });
 
     try {
       const createdChannel = await service.createChannel({
@@ -1998,8 +2061,6 @@ export function useChannelWorkspaces() {
         });
       }
 
-      selectedChannelConversationId = channelId;
-
       ctx.conversations.set(
         channelId,
         buildConversationRow({
@@ -2010,7 +2071,10 @@ export function useChannelWorkspaces() {
         })
       );
       await ctx.saveConversation(channelId);
-      ctx.selectConversation(channelId);
+      turn.select(channelId, 'group-create', () => {
+        selectedChannelConversationId = channelId;
+        ctx.selectConversation(channelId, 'group-create');
+      });
       ctx.log(`Channel created: ${channelId} (${visibility})`);
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_create(), error));
@@ -2088,64 +2152,62 @@ export function useChannelWorkspaces() {
       }
 
       if (ctx.ensureMls && ctx.startDirectConversation) {
-        const previousSelection = ctx.getSelectedConversationId?.() ?? null;
-        try {
-          await ctx.startDirectConversation(memberId, { silent: true });
-          // The LIVE DM just opened, never a retired one with the same member: an invitation
-          // written into a deleted conversation reaches nobody.
-          const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
+        // NOTHING IS SELECTED, AND NOTHING IS PUT BACK: the DM is found or created `silent`, so the
+        // reader's selection is never borrowed. A put-back here re-selected, after every await of
+        // the invitation, the conversation open at its start - over one the reader picked meanwhile.
+        await ctx.startDirectConversation(memberId, { silent: true });
+        // The LIVE DM just opened, never a retired one with the same member: an invitation
+        // written into a deleted conversation reaches nobody.
+        const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
 
-          if (directConvo) {
-            const mlsService = await ctx.ensureMls();
+        if (directConvo) {
+          const mlsService = await ctx.ensureMls();
 
-            // Send a channel_invitation message, visible in the DM conversation
-            const inviterId = currentUserId();
-            if (inviterId) {
-              const getName = await resolveDisplayNames([memberId, inviterId]);
-              const invitationMsg = encodeAppMessage(
-                mkSystem(
-                  'channel_invitation',
-                  JSON.stringify({
+          // Send a channel_invitation message, visible in the DM conversation
+          const inviterId = currentUserId();
+          if (inviterId) {
+            const getName = await resolveDisplayNames([memberId, inviterId]);
+            const invitationMsg = encodeAppMessage(
+              mkSystem(
+                'channel_invitation',
+                JSON.stringify({
+                  channelId,
+                  channelName: channelDisplayName,
+                  workspaceName: workspaceDisplayName,
+                  workspaceImageMediaId,
+                  inviterId,
+                  inviterName: getName(inviterId),
+                  inviteeId: memberId,
+                  inviteeName: getName(memberId),
+                })
+              )
+            );
+            try {
+              // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
+              await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
+              // MLS never hands a device back its own application message, so the inviter's
+              // copy of the card would never appear on THIS device. Insert it locally; their
+              // other devices build the same envelope from the incoming event.
+              await ctx.addMessageToChat?.(
+                'system',
+                serializeEnvelope(
+                  mkChannelInviteSentEnvelope(
                     channelId,
-                    channelName: channelDisplayName,
-                    workspaceName: workspaceDisplayName,
-                    workspaceImageMediaId,
-                    inviterId,
-                    inviterName: getName(inviterId),
-                    inviteeId: memberId,
-                    inviteeName: getName(memberId),
-                  })
-                )
+                    workspaceDisplayName || channelDisplayName,
+                    workspaceDisplayName,
+                    getName(memberId),
+                    workspaceImageMediaId
+                  )
+                ),
+                directConvo[0],
+                { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
               );
-              try {
-                // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
-                await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
-                // MLS never hands a device back its own application message, so the inviter's
-                // copy of the card would never appear on THIS device. Insert it locally; their
-                // other devices build the same envelope from the incoming event.
-                await ctx.addMessageToChat?.(
-                  'system',
-                  serializeEnvelope(
-                    mkChannelInviteSentEnvelope(
-                      channelId,
-                      workspaceDisplayName || channelDisplayName,
-                      workspaceDisplayName,
-                      getName(memberId),
-                      workspaceImageMediaId
-                    )
-                  ),
-                  directConvo[0],
-                  { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
-                );
-              } catch (err) {
-                console.warn('[Channel Invite] Failed to send invitation message:', err);
-              }
+            } catch (err) {
+              console.warn('[Channel Invite] Failed to send invitation message:', err);
             }
-          } else {
-            throw new Error('Private MLS conversation not found after creation');
           }
-        } finally {
-          if (previousSelection) ctx.selectConversation(previousSelection);
+        } else {
+          throw new Error('Private MLS conversation not found after creation');
         }
       }
 
@@ -2339,6 +2401,12 @@ export function useChannelWorkspaces() {
     if (!channelConversationId || !messageId) return;
     try {
       await service.deleteChannelMessage(channelConversationId, messageId);
+      // What was owed for a message that no longer exists (its edit, its reactions) is not sent.
+      const owner = currentUserId();
+      if (owner) {
+        forgetOwedWritesFor(owner, OWED_SALON_EDIT, messageId);
+        forgetOwedWritesFor(owner, OWED_SALON_REACTION, `${messageId}:`);
+      }
       markChannelMessageDeleted(channelConversationId, messageId, ctx);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
     } catch (error) {
@@ -2416,6 +2484,20 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] edit of ${messageId.slice(0, 8)} outcome unknown, kept on screen`);
         }
         ctx.log(toUiActionError(m.channel_action_message_edit(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_EDIT,
+          target: messageId,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            text,
+            editedAt,
+          } satisfies SalonEditPayload,
+        },
       }
     );
   }
@@ -2509,6 +2591,24 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] reaction outcome unknown, local pill kept: the server may hold it`);
         }
         ctx.log(toUiActionError(m.channel_action_message_react(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_REACTION,
+          target: `${messageId}:${emoji}`,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            emoji,
+            at,
+            removed: standing,
+            targetAuthorId: ctx.conversations
+              .get(channelConversationId)
+              ?.messages.find((msg) => msg.id === messageId)?.senderId,
+          } satisfies SalonReactionPayload,
+        },
       }
     );
   }
@@ -2747,6 +2847,20 @@ export function useChannelWorkspaces() {
     permissions: string[];
   }) {
     const verdicts = event.canWriteByPolicy;
+    // DATED PER FIELD: a listing asked before this event carries the old role, and must not give a
+    // demoted administrator their controls back.
+    ledger.fieldHeard(event.workspaceId, 'viewerCanManage');
+    if (event.canManageChannels !== undefined)
+      ledger.fieldHeard(event.workspaceId, 'viewerCanManageChannels');
+    if (event.canModerate !== undefined) ledger.fieldHeard(event.workspaceId, 'viewerCanModerate');
+    if (verdicts) {
+      for (const ws of channelWorkspaces) {
+        if (ws.workspaceDbId !== event.workspaceId) continue;
+        for (const ch of ws.channels) {
+          if (ch.writePolicy) ledger.fieldHeard(ch.id, 'canWrite');
+        }
+      }
+    }
     channelWorkspaces = channelWorkspaces.map((ws) =>
       ws.workspaceDbId === event.workspaceId
         ? {
@@ -2773,6 +2887,38 @@ export function useChannelWorkspaces() {
   }
 
   /**
+   * Applies a `channel.updated` event to the sidebar row: a rename, a write verdict, a write policy,
+   * each only when the event carried it. Dated per field so a listing already in flight cannot
+   * overwrite it with its older answer.
+   */
+  function handleChannelUpdated(event: {
+    channelId: string;
+    name?: string;
+    viewerCanWrite?: boolean;
+    writePolicy?: ChannelWritePolicy;
+  }) {
+    const id = `channel_${event.channelId}`;
+    if (event.name) ledger.fieldHeard(id, 'name');
+    if (typeof event.viewerCanWrite === 'boolean') ledger.fieldHeard(id, 'canWrite');
+    if (event.writePolicy) ledger.fieldHeard(id, 'writePolicy');
+    channelWorkspaces = channelWorkspaces.map((ws) => ({
+      ...ws,
+      channels: ws.channels.map((ch) =>
+        ch.id === id
+          ? {
+              ...ch,
+              ...(event.name ? { name: event.name } : {}),
+              ...(typeof event.viewerCanWrite === 'boolean'
+                ? { canWrite: event.viewerCanWrite }
+                : {}),
+              ...(event.writePolicy ? { writePolicy: event.writePolicy } : {}),
+            }
+          : ch
+      ),
+    }));
+  }
+
+  /**
    * The server refused a post in this salon by its write policy: the row's `canWrite` was stale.
    * The refusal IS the server's verdict for this viewer, so the composer goes, replaced by the line
    * saying who may write - instead of offering again a control the next post would be refused by.
@@ -2781,6 +2927,8 @@ export function useChannelWorkspaces() {
     channelConversationId: string,
     policy: Exclude<ChannelWritePolicy, 'everyone'>
   ) {
+    ledger.fieldHeard(channelConversationId, 'canWrite');
+    ledger.fieldHeard(channelConversationId, 'writePolicy');
     channelWorkspaces = channelWorkspaces.map((ws) => ({
       ...ws,
       channels: ws.channels.map((ch) =>
@@ -2873,6 +3021,8 @@ export function useChannelWorkspaces() {
         )
       );
     }
+    if (event.imageMediaId !== undefined) ledger.fieldHeard(event.workspaceId, 'imageMediaId');
+    if (visibility !== undefined) ledger.fieldHeard(event.workspaceId, 'historyVisibility');
     channelWorkspaces = channelWorkspaces.map((ws) =>
       ws.workspaceDbId === event.workspaceId
         ? {
@@ -2989,6 +3139,7 @@ export function useChannelWorkspaces() {
     setRoleLabel,
 
     handleWorkspaceUpdated,
+    handleChannelUpdated,
     /** Applies an incoming real-time workspace-deleted event (an admin deleted the community). */
     handleWorkspaceDeleted,
     /** Applies an incoming real-time removal of THIS user from a community (admin kick). */

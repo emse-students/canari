@@ -55,7 +55,9 @@
     return peers[0] ?? null;
   });
   const peerName = $derived(visible ? peer?.displayName || m.call_label() : '');
-  const statusText = $derived(callStatusText(call.kind, call.duration, peer?.displayName));
+  const statusText = $derived(
+    callStatusText(call.kind, call.duration, peer?.displayName, call.connectingWaitsFor)
+  );
   /** An OS holding a microphone, either side, in place of the timer while it lasts. */
   const micNotice = $derived(
     callMicNotice(call.kind, call.localMicSuspended, call.peerMicSuspended, peerName)
@@ -116,6 +118,7 @@
       ? 'bg-neutral-700'
       : 'bg-emerald-700'}"
     data-testid="call-banner"
+    data-app-banner
     role="region"
     aria-label={m.call_banner_region_label()}
   >

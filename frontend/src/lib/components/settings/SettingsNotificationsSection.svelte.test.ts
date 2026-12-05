@@ -31,11 +31,13 @@ async function settle() {
 }
 
 const switchOf = (category: string) =>
-  document.querySelector<HTMLButtonElement>(`[data-category="${category}"] button[role="switch"]`)!;
+  document.querySelector<HTMLInputElement>(`[data-category="${category}"] input[type="checkbox"]`)!;
 
 beforeEach(() => {
   vi.clearAllMocks();
   notificationPreferences.reset();
+  // The screen is reached only signed in: the sign-in bound the store before it could open.
+  notificationPreferences.bind('signed-in-account', { offline: false });
   api.fetchNotificationPreferences.mockResolvedValue({
     disabled: [],
     unknownDisabled: [],
@@ -60,11 +62,11 @@ async function render() {
 describe('SettingsNotificationsSection', () => {
   it('draws one switch per category, all on by default', async () => {
     await render();
-    expect(document.querySelectorAll('button[role="switch"]')).toHaveLength(
+    expect(document.querySelectorAll('[data-category] input[type="checkbox"]')).toHaveLength(
       NOTIFICATION_CATEGORIES.length
     );
     for (const c of NOTIFICATION_CATEGORIES) {
-      expect(switchOf(c).getAttribute('aria-checked')).toBe('true');
+      expect(switchOf(c).checked).toBe(true);
     }
   });
 
@@ -77,8 +79,8 @@ describe('SettingsNotificationsSection', () => {
       groupCalls: {},
     });
     await render();
-    expect(switchOf('posts').getAttribute('aria-checked')).toBe('false');
-    expect(switchOf('messages').getAttribute('aria-checked')).toBe('true');
+    expect(switchOf('posts').checked).toBe(false);
+    expect(switchOf('messages').checked).toBe(true);
   });
 
   it('writes the choice to the server when a switch is flipped', async () => {
@@ -86,7 +88,7 @@ describe('SettingsNotificationsSection', () => {
     switchOf('reactions').click();
     await settle();
     expect(api.saveDisabledCategories).toHaveBeenCalledWith(['reactions'], [], []);
-    expect(switchOf('reactions').getAttribute('aria-checked')).toBe('false');
+    expect(switchOf('reactions').checked).toBe(false);
   });
 
   it('a Suggestions change forgets the follow suggestions read for the old choice; another does not', async () => {
@@ -107,11 +109,11 @@ describe('SettingsNotificationsSection', () => {
     expect(push.checked).toBe(false);
     // Switch on the right, like its neighbours (no icon tile in Notifications).
     expect(push.closest('label')?.lastElementChild).toBe(push.parentElement);
-    expect(switchOf('suggestions').getAttribute('aria-checked')).toBe('true');
+    expect(switchOf('suggestions').checked).toBe(true);
     push.click();
     await settle();
     expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['suggestions']);
-    expect(switchOf('suggestions').getAttribute('aria-checked')).toBe('true');
+    expect(switchOf('suggestions').checked).toBe(true);
     // One gesture switches both off.
     switchOf('suggestions').click();
     await settle();
@@ -128,7 +130,7 @@ describe('SettingsNotificationsSection', () => {
     await render();
     switchOf('forms').click();
     await settle();
-    expect(switchOf('forms').getAttribute('aria-checked')).toBe('true');
+    expect(switchOf('forms').checked).toBe(true);
     expect(document.body.textContent).toContain(m.settings_notifications_save_error());
   });
 

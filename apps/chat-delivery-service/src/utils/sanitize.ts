@@ -49,7 +49,17 @@ export function parseLeafIdentity(value: unknown): LeafIdentity | null {
  * `canonical_identity`, so the server and the clients agree on what "the same device" means.
  */
 export function canonicalDeviceKey(userId: string, deviceId: string): string {
-  return `${userId.toLowerCase()}:${deviceId}`;
+  return `${asciiLowercase(userId)}:${deviceId}`;
+}
+
+/**
+ * ASCII letters lowercased and nothing else touched - Rust's `to_ascii_lowercase` and the client's
+ * `canonicalUserId` (`frontend/src/lib/mls-client/leafIdentity.ts`). `String.toLowerCase` folds
+ * non-ASCII letters too (`'Ä'` -> `'ä'`), so a key built with it could name a device the client and
+ * `mls-core` read as another one.
+ */
+export function asciiLowercase(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /**

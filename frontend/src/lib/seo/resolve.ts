@@ -56,6 +56,8 @@ export const PRIVATE_PREFIXES = [
   '/institutions',
   '/lists',
   '/login',
+  // The school mailbox (D10): a signed-in reader's own mail.
+  '/mail',
   '/notifications',
   '/profile',
   '/settings',
@@ -148,6 +150,8 @@ const PAGE_TITLES: Record<string, () => string> = {
   '/camera': () => m.reels_camera_title(),
   '/login': () => m.seo_login_title(),
   '/directory': () => m.directory_heading(),
+  // The dev-only preview of the mail screens (a 404 in every build).
+  '/dev/mail-preview': () => m.mail_title(),
   '/documents': () => m.reviewer_docs_title(),
   '/events': () => m.events_heading(),
   '/forms/cancel': () => m.form_cancel_title(),
@@ -223,6 +227,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
   // One game's replay: a page of its own, named for what it is, never for the score id it carries.
   if (path.startsWith('/games/replay/')) {
     return appPageSeo(path, m.minesweeper_replay_open());
+  }
+
+  // One lesson of the tutorial: named for the tutorial, never for the lesson id it carries.
+  if (path.startsWith('/games/tutorial/')) {
+    return appPageSeo(path, m.minesweeper_tutorial_title());
   }
 
   // A settings section is a page of its own, named for what it holds.

@@ -62,6 +62,12 @@ export interface InboundReaction {
    */
   changed: boolean;
   /**
+   * Whether the frame was parked because its message is held nowhere yet (`ReactionFrameOutcome.parked`).
+   * Optional: only the MLS path parks; absent reads false. A parked frame has `changed` false and is
+   * NOT a replay.
+   */
+  parked?: boolean;
+  /**
    * The reacted-to message's author: the row this device holds (screen, then store), else the author
    * the frame STATES (`ReactionMsg.target_author_id`, the reactor's own claim, the one its push to the
    * author already rests on). Null only when neither answers.
@@ -144,6 +150,12 @@ export function inboundReactionVerdict(
     return { kind: 'not-mine', why: 'not a reaction to my message' };
   }
   if (reaction.removed) return { kind: 'refused', why: 'a removal, which is never news' };
+  if (reaction.parked) {
+    return {
+      kind: 'refused',
+      why: 'parked: it arrived before its message and settles when the message lands',
+    };
+  }
   if (!reaction.changed) {
     return { kind: 'refused', why: 'a replay or an older state than the one held' };
   }
@@ -218,7 +230,7 @@ export function reactionNotificationKey(conversationKey: string): string {
  * left TWO entries in the iPhone's Notification Center, where the Android shade replaces the line.
  * The slot is what a notification REPLACES, and a reactor's newer reaction to the same message
  * replaces their older one
- * ([backlog](../../../../../docs/wiki/backlog.d/p3-a-second-reaction-to-the-same-message-stacks-on-the-iphone.md)).
+ * ([read on the iPhone](../../../../../docs/wiki/device-verification.md#the-iphone-12-readings-of-2026-11-26-evening-182-build-100800209-five-iphone-entries-and-a-read-withheld-until-the-first-touch)).
  * The page's post and the push of the same reaction still share it, so they are still one.
  *
  * THE REACTED-TO MESSAGE, NEVER THE CONVERSATION: the server sends this hash to Apple on the

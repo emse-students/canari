@@ -52,6 +52,7 @@ function run(preserveMessagesOf: string | null) {
     beginBulkIngest: vi.fn(),
     endBulkIngest: vi.fn(),
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getDismissedGroups: vi.fn(async () => ({ kind: 'listed' as const, groupIds: [] })),
     isDistributionGroup: vi.fn(() => false),
     notifyConversationRowsSeeded: vi.fn(),

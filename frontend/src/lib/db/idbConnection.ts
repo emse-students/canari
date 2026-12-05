@@ -1,0 +1,347 @@
+import { Log } from '$lib/utils/Log';
+
+// ---------------------------------------------------------------------------
+// ONE OWNER FOR EVERY CACHED IndexedDB CONNECTION.
+//
+// WHY. Every IndexedDB store of the app used to cache its `IDBDatabase` promise for the lifetime of
+// the page and never ask whether the connection was still alive. The SYSTEM may close a connection
+// under a page that is still running: iOS does it to a WebView suspended for hours (a 1.8.3 iPhone
+// log, after ~8 h in the background), and a browser does it when site data is cleared. The cached
+// handle then answers every `db.transaction()` with `InvalidStateError: ... The database connection
+// is closing` until a cold start - and on the send path that is EVERY message: the send ratchet's
+// count (`noteFrameEmitted`) does not commit, so no frame is posted, and a queued media's bytes
+// (`OutboxBlobStore.put`) are refused.
+//
+// THE MECHANISM, AND WHY IT TERMINATES. A connection is dropped from the cache the moment it is
+// known closed - its `close` event (the system's forced close), its `versionchange` event (another
+// document upgrading or deleting the database), or a `db.transaction()` that throws because the
+// connection is closing. The last one is the window the event cannot cover: the close-pending flag
+// is set before the `close` event is delivered, so a transaction asked in between throws. That throw
+// is classified WHERE IT HAPPENS, as {@link IdbConnectionClosedError}, and {@link IdbConnection.transaction}
+// answers it by reopening EXACTLY ONCE: a fresh connection that is closed again before its first
+// transaction is a store the system refuses, and that is reported typed, never retried. No clock,
+// no loop.
+//
+// TWO CLOSES ARE NOT THE SYSTEM'S, AND NEITHER REOPENS. A close by the OWNER (`close()`: a wipe, a
+// sign-out) is told apart from the system's by durable state, never timing: a generation counter
+// read when the transaction began, so a transaction that raced the owner's close is refused typed
+// instead of re-creating the database the owner is about to delete. A DELETE by another document
+// (`versionchange` with `newVersion === null`) ENDS the connection by default: every later open is
+// refused until the owner readmits it (`IdbConnection.readmit`), because an `indexedDB.open` CREATES
+// a database it does not find, and a store reopened after a wipe would bring back what was wiped.
+//
+// A BLOCKED OPEN REJECTS, IT DOES NOT WAIT. Before this helper only the message store handled
+// `onblocked`; the small stores' opens simply never settled while another tab held an older
+// version. They all sit at their first schema version, so a block needs a future upgrade with a
+// stale tab open - and a rejected open is a typed failure the caller already handles, where a hung
+// one stalled the send path with nothing logged.
+//
+// See docs/wiki/frontend/offline-and-weak-network.md section 13.10.
+// ---------------------------------------------------------------------------
+
+/**
+ * Why a connection refused a transaction - a type the caller branches on, never a message.
+ *
+ * - `closed`: found closed at the throw; the cache is dropped and the NEXT call reopens.
+ *   {@link IdbConnection.transaction} answers it itself by reopening once.
+ * - `closed-again`: the one reopen was closed too, before its first transaction - the system is
+ *   refusing the store, not merely suspending the page.
+ * - `closed-by-owner`: the owner's `close()` landed while this transaction was being begun.
+ * - `deleted`: another document deleted the database; nothing reopens it until a readmit.
+ */
+export type IdbClosedReason = 'closed' | 'closed-again' | 'closed-by-owner' | 'deleted';
+
+/**
+ * A `db.transaction()` was refused because the connection is closed (or closing), classified at the
+ * throw from the DOMException's NAME - a type, never its message - and carrying WHY as
+ * {@link IdbClosedReason}.
+ */
+export class IdbConnectionClosedError extends Error {
+  constructor(
+    readonly dbName: string,
+    readonly reason: IdbClosedReason,
+    cause: unknown
+  ) {
+    super(`the IndexedDB connection to ${idbLogName(dbName)} is closed (${reason})`, { cause });
+    this.name = 'IdbConnectionClosedError';
+  }
+}
+
+/**
+ * What a `versionchange` asks of this document's connection: `close` (let go; the next call
+ * reopens), `end` (let go and refuse every open until {@link IdbConnection.readmit}) or `keep`.
+ */
+export type IdbVersionChangeAnswer = 'close' | 'end' | 'keep';
+
+/**
+ * A database name as a log line may carry it: an account id in the name is cut to its first eight
+ * characters, as every other log line of the app does (the in-app log does not redact ids).
+ */
+export function idbLogName(name: string): string {
+  return name.replace(/_([^_]{8})[^_]+$/, '_$1...');
+}
+
+/** The database one {@link IdbConnection} owns: its name, its schema and its lifecycle hooks. */
+export interface IdbConnectionSpec {
+  /** The database name. */
+  readonly name: string;
+  /** The schema version this build asks for. */
+  readonly version: number;
+  /**
+   * The schema migration, run inside the `versionchange` transaction of an open that needs one.
+   * `oldVersion` is 0 on a database that did not exist.
+   */
+  upgrade(
+    db: IDBDatabase,
+    tx: IDBTransaction,
+    oldVersion: number,
+    event: IDBVersionChangeEvent
+  ): void;
+  /**
+   * Another document is upgrading (`newVersion` set) or deleting (`null`) the database. Without the
+   * hook an upgrade is answered `close` and a delete `end` - both let a wipe's `deleteDatabase`
+   * complete instead of blocking on this connection, and a deleted database is never re-created by
+   * this document. The hook does its own logging and side effects (a reload).
+   */
+  onVersionChange?(event: IDBVersionChangeEvent): IdbVersionChangeAnswer;
+  /**
+   * The open is BLOCKED by another document holding an older version. Returns the error the open
+   * rejects with; without it the open rejects with a plain error naming the database.
+   */
+  onBlocked?(): Error;
+  /** Wraps a failed open's error; without it the request's own error is rethrown. */
+  openError?(cause: DOMException | null): Error;
+  /** A connection opened (a registry that must reach every open connection adds itself here). */
+  onOpen?(): void;
+  /** The connection was dropped, by a close, a system close or a versionchange. */
+  onDrop?(): void;
+}
+
+/**
+ * True for the refusal of a `db.transaction()` on a connection that is closed or closing.
+ *
+ * `InvalidStateError` is also what `transaction()` throws while an upgrade transaction runs on the
+ * connection - which never happens here: a connection is handed out only after `onsuccess`, when its
+ * upgrade has finished, so the name names the closed connection and nothing else.
+ */
+function isClosedConnectionThrow(e: unknown): boolean {
+  return (
+    typeof e === 'object' && e !== null && (e as { name?: unknown }).name === 'InvalidStateError'
+  );
+}
+
+/**
+ * The cached connection to ONE database, reopened when the system closes it.
+ *
+ * Never hands out a connection known closed: the cache is dropped on `close`, on `versionchange`
+ * (when answered `close`) and on a classified closed throw. {@link transaction} is the entry point
+ * every store should use; {@link open} is for a caller that must hold the handle across its own
+ * synchronous code (a migration of a store that cannot be rewritten in one change).
+ */
+export class IdbConnection {
+  private pending: Promise<IDBDatabase> | null = null;
+  private live: IDBDatabase | null = null;
+  /** Bumped by every owner `close()`: a transaction begun under an older value raced it. */
+  private ownerCloses = 0;
+  /** Another document deleted the database (answered `end`): no open until {@link readmit}. */
+  private ended = false;
+
+  constructor(private readonly spec: IdbConnectionSpec) {}
+
+  /** The database name, for a caller's own log lines. */
+  get name(): string {
+    return this.spec.name;
+  }
+
+  /** Whether a connection is open and not known closed (an open in flight does not count). */
+  get isOpen(): boolean {
+    return this.live !== null;
+  }
+
+  /** Whether another document deleted the database and this connection refuses to reopen it. */
+  get isEnded(): boolean {
+    return this.ended;
+  }
+
+  /**
+   * The owner says the database may be opened again after a delete ended this connection (the
+   * account was signed in here again). Nothing else clears {@link isEnded}.
+   */
+  readmit(): void {
+    if (!this.ended) return;
+    Log.i('idbConnection.readmit', { db: idbLogName(this.spec.name) });
+    this.ended = false;
+  }
+
+  /**
+   * The cached connection, opening one when none is cached or the cached one was dropped.
+   * @throws IdbConnectionClosedError (`deleted`) once a delete ended this connection
+   */
+  open(): Promise<IDBDatabase> {
+    if (this.ended) {
+      return Promise.reject(new IdbConnectionClosedError(this.spec.name, 'deleted', null));
+    }
+    if (this.pending) return this.pending;
+    Log.d('idbConnection.open', { db: idbLogName(this.spec.name), version: this.spec.version });
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(
+          new Error(`IndexedDB is not available in this runtime (${idbLogName(this.spec.name)})`)
+        );
+        return;
+      }
+      const req = indexedDB.open(this.spec.name, this.spec.version);
+      req.onupgradeneeded = (event) => {
+        this.spec.upgrade(req.result, req.transaction!, event.oldVersion, event);
+      };
+      req.onblocked = () => {
+        Log.w('idbConnection.blocked', { db: idbLogName(this.spec.name) });
+        reject(
+          this.spec.onBlocked?.() ??
+            new Error(`the open of ${idbLogName(this.spec.name)} is blocked by another document`)
+        );
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        // Opened after this cache was dropped (a close raced the open): not ours to hand out.
+        if (this.pending !== opening) {
+          db.close();
+          reject(new IdbConnectionClosedError(this.spec.name, 'closed-by-owner', null));
+          return;
+        }
+        db.onclose = () => {
+          Log.w('idbConnection.closedBySystem', {
+            db: idbLogName(this.spec.name),
+            note: 'the system closed this connection - the next transaction reopens it',
+          });
+          this.drop(db);
+        };
+        db.onversionchange = (event) => {
+          const answer =
+            this.spec.onVersionChange?.(event) ?? (event.newVersion === null ? 'end' : 'close');
+          Log.i('idbConnection.versionchange', {
+            db: idbLogName(this.spec.name),
+            newVersion: event.newVersion,
+            answer,
+          });
+          if (answer === 'keep') return;
+          // Ended BEFORE the drop, so nothing the drop wakes can reopen in between.
+          if (answer === 'end') this.ended = true;
+          this.drop(db);
+        };
+        this.live = db;
+        this.spec.onOpen?.();
+        resolve(db);
+      };
+      req.onerror = () => {
+        Log.w('idbConnection.openFailed', {
+          db: idbLogName(this.spec.name),
+          error: String(req.error),
+        });
+        reject(this.spec.openError?.(req.error) ?? req.error);
+      };
+    });
+    this.pending = opening;
+    // A FAILED OPEN IS NOT REMEMBERED: the next call opens again. A blocked open that still succeeds
+    // later finds the cache no longer its own and closes itself.
+    opening.catch(() => {
+      if (this.pending === opening) this.pending = null;
+    });
+    return opening;
+  }
+
+  /**
+   * A transaction on the live connection. A connection the SYSTEM closed, found AT THE THROW, is
+   * dropped and reopened ONCE; the fresh one refusing too surfaces `closed-again`. A close by the
+   * owner during the call (`closed-by-owner`) and a delete (`deleted`) are refused, never reopened.
+   */
+  async transaction(
+    stores: string | string[],
+    mode: IDBTransactionMode,
+    options?: IDBTransactionOptions
+  ): Promise<IDBTransaction> {
+    // Read BEFORE the open: an owner close after this point is one this transaction raced.
+    const generation = this.ownerCloses;
+    const first = await this.open();
+    try {
+      return this.begin(first, stores, mode, options);
+    } catch (e) {
+      if (!(e instanceof IdbConnectionClosedError)) throw e;
+      if (this.ended) throw new IdbConnectionClosedError(this.spec.name, 'deleted', e);
+      if (this.ownerCloses !== generation) {
+        Log.d('idbConnection.closedByOwner', { db: idbLogName(this.spec.name), mode });
+        throw new IdbConnectionClosedError(this.spec.name, 'closed-by-owner', e);
+      }
+      Log.w('idbConnection.reopen', {
+        db: idbLogName(this.spec.name),
+        mode,
+        note: 'the cached connection was closed under this document - reopening it once',
+      });
+    }
+    const second = await this.open();
+    if (this.ownerCloses !== generation) {
+      throw new IdbConnectionClosedError(this.spec.name, 'closed-by-owner', null);
+    }
+    try {
+      return this.begin(second, stores, mode, options);
+    } catch (e) {
+      if (!(e instanceof IdbConnectionClosedError)) throw e;
+      Log.w('idbConnection.closedAgain', {
+        db: idbLogName(this.spec.name),
+        note: 'the reopened connection was closed again before its first transaction',
+      });
+      throw new IdbConnectionClosedError(this.spec.name, 'closed-again', e.cause);
+    }
+  }
+
+  /** Releases the connection; a later call opens a new one. Safe on a connection never opened. */
+  async close(): Promise<void> {
+    // Counted even with nothing cached: a transaction between its open and its begin holds a handle.
+    this.ownerCloses++;
+    const pending = this.pending;
+    if (!pending) return;
+    Log.d('idbConnection.close', { db: idbLogName(this.spec.name) });
+    this.pending = null;
+    const db = this.live;
+    this.live = null;
+    if (db) {
+      db.close();
+      this.spec.onDrop?.();
+      return;
+    }
+    // An open in flight: it sees the dropped cache on success and closes itself.
+    await pending.then(
+      () => undefined,
+      () => undefined
+    );
+  }
+
+  /**
+   * `db.transaction()` on a handle the caller already holds, its closed-connection refusal
+   * classified at the throw: the cache is dropped and `closed` is thrown, so the NEXT call reopens.
+   * Public for a caller that cannot go through {@link transaction} (the web message store's sites).
+   */
+  begin(
+    db: IDBDatabase,
+    stores: string | string[],
+    mode: IDBTransactionMode,
+    options?: IDBTransactionOptions
+  ): IDBTransaction {
+    try {
+      return db.transaction(stores, mode, options);
+    } catch (e) {
+      if (!isClosedConnectionThrow(e)) throw e;
+      this.drop(db);
+      throw new IdbConnectionClosedError(this.spec.name, 'closed', e);
+    }
+  }
+
+  /** Forgets `db` if it is still the cached connection, and closes it. A stale event is ignored. */
+  private drop(db: IDBDatabase): void {
+    if (this.live !== db) return;
+    this.live = null;
+    this.pending = null;
+    db.close();
+    this.spec.onDrop?.();
+  }
+}

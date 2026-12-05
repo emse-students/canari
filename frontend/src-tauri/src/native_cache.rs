@@ -69,6 +69,9 @@ pub(crate) enum Purpose {
     /// the app's stores seal, in a file the extension reads and writes with the app shut.
     #[cfg(any(target_os = "ios", test))]
     AnnouncedLedger,
+    /// The `groups` of `group_names.json` (`commands/group_names.rs`): the names this account's
+    /// groups carry on the device, which the server is never told (sealed names, slice B).
+    GroupNames,
 }
 
 impl Purpose {
@@ -82,6 +85,7 @@ impl Purpose {
             Purpose::QuickReply => b"canari/native-cache/v1/quick-reply",
             #[cfg(any(target_os = "ios", test))]
             Purpose::AnnouncedLedger => b"canari/native-cache/v1/announced-ledger",
+            Purpose::GroupNames => b"canari/native-cache/v1/group-names",
         }
     }
 }
@@ -348,9 +352,8 @@ pub(crate) fn seal_legacy_seed_mirror(
 /// step that failed is logged and retried by the next process.
 #[cfg(mobile)]
 pub(crate) fn migrate_legacy_files(data_dir: &std::path::Path, key: &CacheKey) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.load(Ordering::Acquire) {
+    use std::sync::atomic::Ordering;
+    if LEGACY_PASS_DONE.load(Ordering::Acquire) {
         return;
     }
     log::debug!("[NATIVE_CACHE] legacy plaintext pass");
@@ -395,30 +398,19 @@ pub(crate) fn migrate_legacy_files(data_dir: &std::path::Path, key: &CacheKey) {
     #[cfg(target_os = "ios")]
     remove_legacy_channel_keys(data_dir);
     if !failed {
-        DONE.store(true, Ordering::Release);
+        LEGACY_PASS_DONE.store(true, Ordering::Release);
     }
 }
 
-/// Keeps one native cache file out of iCloud and computer backups (iOS); nothing anywhere else -
-/// Android excludes its whole data domain in `data_extraction_rules.xml`, desktop writes no cache.
-///
-/// Per FILE and after EVERY write: the writers replace the file by an atomic rename, a new inode,
-/// and the flag does not travel with the name. Since 1.7.2 the DIRECTORIES holding these files are
-/// excluded whole at every launch (`backup_exclusion`), which makes this per-file pass redundant;
-/// it is kept until the iPhone reading proves the directory flag holds, then deleted (mobile wiki,
-/// "Nothing local travels to another phone"). A failure is logged and changes nothing
-/// else: the file is sealed whichever way, so a backup of it carries ciphertext under a key that
-/// does not travel.
-pub(crate) fn exclude_from_backup(path: &std::path::Path) {
-    #[cfg(target_os = "ios")]
-    if let Err(e) = ios_exclude_from_backup(path) {
-        log::error!(
-            "[NATIVE_CACHE] {} not excluded from backups: {e}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        );
-    }
-    #[cfg(not(target_os = "ios"))]
-    let _ = path;
+/// Set once [`migrate_legacy_files`] passed in this process.
+#[cfg(mobile)]
+static LEGACY_PASS_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether this process still owes [`migrate_legacy_files`] its pass - the one reason a take with
+/// nothing to take still needs the cache key (`take_fcm_cache`).
+#[cfg(mobile)]
+pub(crate) fn legacy_pass_owed() -> bool {
+    !LEGACY_PASS_DONE.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Runs `body` with `[NSURL fileURLWithPath:path]` and the `NSURLIsExcludedFromBackupKey` constant,

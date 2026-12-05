@@ -56,6 +56,20 @@ export const POST_ACTIVITY_QUIET_MIN_CLIENT_VERSION = '1.7.0';
 export const ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.7.1';
 
 /**
+ * The first build that draws the Alumni duplicate notice (`admin_alumni_duplicate`) and opens its
+ * deep-link host: the third admin queue notice.
+ */
+export const ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION = '1.8.3';
+
+/**
+ * The first build that draws a reported community nickname's notice to that community's moderators
+ * (`community_nickname_report`, owner, 2026-12-01) and composes its push key. A moderator on an older
+ * build is told nothing until they update: their community still reaches the report through "Modifier
+ * les pseudos", and the admins are the recourse only for a community with no moderator at all.
+ */
+export const COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION = '1.8.5';
+
+/**
  * The first build that draws the question put to a form left open (`form_stale_open`, owner,
  * 2026-11-21): the bell row and the card of the managers' list.
  */
@@ -66,6 +80,21 @@ export const FORM_STALE_OPEN_MIN_CLIENT_VERSION = '1.8.0';
  * and the push key of a promotion, and the fill page that asks to join the list.
  */
 export const FORM_WAITLIST_MIN_CLIENT_VERSION = '1.8.0';
+
+/**
+ * The first build that draws the notice of a co-organisation accepted on an event still waiting for
+ * validation (`event_coorganiser_accepted`, WP-COORG-ACCEPT-NOTICE): the bell row and the push key.
+ */
+export const COORGANISER_ACCEPTED_MIN_CLIENT_VERSION = '1.8.2';
+
+/**
+ * The first build that draws the three payment-queue notices (owner, 2026-12-01): the refund owed to
+ * who can make it (`form_paid_over_capacity_refund`), a payment delegation request told to its
+ * receiver (`delegation_requested`) and the cash answers waiting for a form's managers
+ * (`form_cash_pending`). Bell rows only - the refund notice's push is the organiser alert's existing
+ * key - so no push key of their own.
+ */
+export const PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.8.5';
 
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
@@ -133,6 +162,9 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   // A new item in a global admin's queue (owner, 2026-11-18): the first build that draws it.
   admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  // A reported nickname, told to its community's moderators (owner, 2026-12-01).
+  community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
   // The heir of a Lydia Responsable hand-over (2026-11-20): the first build that draws it. The
   // `1.7.2` pre-releases already out do not, and a floor compares the version core only.
   lydia_responsable_handed_over: '1.7.3',
@@ -142,10 +174,15 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   // The question put to a form left open (owner, 2026-11-21): the first build that draws it. A bell
   // row only, no push, so no push key.
   form_stale_open: FORM_STALE_OPEN_MIN_CLIENT_VERSION,
+  event_coorganiser_accepted: COORGANISER_ACCEPTED_MIN_CLIENT_VERSION,
   // The one notice of the waiting list, a promotion (owner, 2026-11-23): the first build that draws it.
   form_waitlist_promoted: FORM_WAITLIST_MIN_CLIENT_VERSION,
   // The same promotion on a paid online form, whose place is held for the payment (`payment_due`).
   form_waitlist_promoted_payment_due: FORM_WAITLIST_MIN_CLIENT_VERSION,
+  // The payment queues (owner, 2026-12-01): the first build that draws them.
+  form_paid_over_capacity_refund: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  delegation_requested: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  form_cash_pending: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
 } as const satisfies Readonly<Record<string, string | null>>;
 
 /** A type a bell row may carry: one whose floor is declared above, and nothing else. */
@@ -209,6 +246,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',
   event_pending_coorganiser: '1.6.3',
+  event_coorganiser_accepted: COORGANISER_ACCEPTED_MIN_CLIENT_VERSION,
   social_friend_reaction: '1.6.9',
   social_friend_comment: '1.6.9',
   social_live_mention: '1.6.9',
@@ -221,6 +259,8 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_campus_trend_video: CAMPUS_TREND_MIN_CLIENT_VERSION,
   social_admin_profile_correction: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   social_admin_report: ADMIN_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  social_admin_alumni_duplicate: ALUMNI_DUPLICATE_NOTICE_MIN_CLIENT_VERSION,
+  social_community_nickname_report: COMMUNITY_NICKNAME_REPORT_MIN_CLIENT_VERSION,
 };
 
 /**

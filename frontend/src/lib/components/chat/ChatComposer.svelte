@@ -17,7 +17,9 @@
     Plus,
     Check,
     Camera,
+    Sparkles,
   } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import CameraOverlay from '$lib/components/reels/CameraOverlay.svelte';
   import { chatReelAllowed } from '$lib/reels/chatReelWriter';
   import GlassMenuButton, {
@@ -74,6 +76,7 @@
   import type { PendingMediaFile } from '$lib/media';
   import type { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
   import VideoPreparationProgress from '$lib/components/shared/VideoPreparationProgress.svelte';
+  import { pickCopy, watchNativePickCopy } from '$lib/utils/chat/pickCopyState.svelte';
   import { mediaAspectStyle } from '$lib/utils/mediaLayout';
   import { isTauriRuntime } from '$lib/utils/openExternal';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
@@ -144,6 +147,8 @@
      * tap (reels-in-chat section 22, path 2); ignored by a photo-only camera.
      */
     cameraTarget?: { id: string; name: string } | null;
+    /** The conversation this composer writes to: the @mention picker closes when it changes. */
+    conversationId?: string | null;
     /**
      * Sends a finished recording immediately, as its own message.
      *
@@ -158,10 +163,19 @@
     pendingFiles?: PendingMediaFile[];
     /** Callback to remove a staged file by its index. */
     onRemovePendingFile?: (index: number) => void;
+    /** HD toggle of the staged photos (off by default); shown only when a photo can grow. */
+    photoHd?: boolean;
+    /**
+     * Asks for the HD state `hd` for the photos of this send. The parent re-encodes the staged photos
+     * and answers through `photoHd`; the switch never assumes its own tap succeeded.
+     */
+    onTogglePhotoHd?: (hd: boolean) => void;
     /** A picked video being re-encoded before it joins `pendingFiles` - drawn with its cancel. */
     videoPreparation?: VideoPreparationState;
     /** The conversation's members, suggested locally by the @mention picker. */
     mentionRoster?: MentionRosterMember[];
+    /** Whether the picker offers `@tous` here (`ChatArea`'s `mentionEveryone`). */
+    mentionEveryone?: boolean;
     /**
      * A line ABOUT the send (its refusal, or what it waits for), drawn at the top of the composer
      * stack. Inside the footer on purpose: the footer's measured height is the thread's
@@ -190,11 +204,15 @@
     onFilesSelected,
     reelMessages = false,
     cameraTarget = null,
+    conversationId = null,
     onSendVoiceNote,
     pendingFiles = [],
     onRemovePendingFile,
+    photoHd = false,
+    onTogglePhotoHd,
     videoPreparation,
     mentionRoster,
+    mentionEveryone = false,
     notice,
     nicknameScope = null,
   }: Props = $props();
@@ -859,6 +877,11 @@
     });
   });
 
+  /** The Android file chooser's copy of a large pick is drawn below as one line. */
+  onMount(() => {
+    watchNativePickCopy();
+  });
+
   /** The emoji picker's first screen is fetched once the composer has painted and the thread is idle, so opening it (here or on a reaction) paints at once. */
   onMount(() => {
     whenIdleAfterPaint(() => {
@@ -1013,6 +1036,18 @@
         oncancel={() => videoPreparation.cancel()}
       />
     {/if}
+    <!-- A picked file being copied by the Android app before the page can read it. -->
+    {#if pickCopy.reading !== null}
+      <p
+        class="bg-cn-bg text-cn-dark mb-2 rounded-lg px-3 py-2 text-sm font-semibold"
+        aria-live="polite"
+        data-testid="pick-copy-progress"
+      >
+        {pickCopy.reading.percent === null
+          ? m.chat_media_reading()
+          : m.chat_media_reading_percent({ percent: pickCopy.reading.percent })}
+      </p>
+    {/if}
     <!-- Pending file attachments. -->
     {#if pendingFiles.length > 0}
       <!--
@@ -1038,6 +1073,21 @@
           <div class="text-text-muted text-2xs mb-2 px-1 font-bold">
             {m.chat_pending_files_count({ pendingFiles: pendingFiles.length })}
           </div>
+          {#if onTogglePhotoHd && pendingFiles.some((entry) => entry.source)}
+            <Button
+              variant={photoHd ? 'primary' : 'soft'}
+              class="mb-2 min-h-11"
+              aria-describedby="photo-hd-hint"
+              data-testid="photo-hd-toggle"
+              role="switch"
+              aria-checked={photoHd}
+              onclick={() => onTogglePhotoHd(!photoHd)}
+            >
+              <Sparkles size={12} strokeWidth={2.5} />
+              {m.chat_photo_hd_label()}
+            </Button>
+            <span id="photo-hd-hint" class="sr-only">{m.chat_photo_hd_hint()}</span>
+          {/if}
           <!--
           THE ROW'S PADDING IS THE OVERHANG'S ROOM. A scroll container (`overflow-y-auto` forces
           `overflow-x` to clip too) cuts whatever leaves its padding box, and the recording tile's
@@ -1339,6 +1389,8 @@
           bind:this={mentionComposer}
           value={messageText}
           {mentionRoster}
+          {mentionEveryone}
+          mentionScope={conversationId}
           onchange={handleMessageChange}
           class="min-w-0 flex-1"
           editorClass="chat-composer-textarea"

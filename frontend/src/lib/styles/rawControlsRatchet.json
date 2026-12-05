@@ -4,11 +4,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/admin/PresenceLineChart.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/admin/access/ReadGrantCard.svelte": {
     "button": 1,
     "select": 0,
@@ -829,11 +824,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/profile/ProfileNotepadSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/profile/ProfileRoleHistorySection.svelte": {
     "button": 4,
     "select": 0,
@@ -943,11 +933,6 @@
     "button": 3,
     "select": 0,
     "input": 1
-  },
-  "src/lib/components/settings/SettingsNotificationsSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/settings/SettingsPreferencesSection.svelte": {
     "button": 7,
@@ -1250,9 +1235,9 @@
     "input": 0
   },
   "src/routes/posts/+page.svelte": {
-    "button": 6,
+    "button": 5,
     "select": 0,
-    "input": 1
+    "input": 0
   },
   "src/routes/posts/[postId]/+page.svelte": {
     "button": 1,

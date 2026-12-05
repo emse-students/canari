@@ -36,6 +36,12 @@ object BackgroundWelcomeAnswer {
          * a push (2026-10-31). A refusal of this target, not of the bytes' epoch.
          */
         AWAITING_ADMISSION("awaiting_admission"),
+        /**
+         * The target's seat already holds what this Add would give it: it joined, or its admission's
+         * Welcome is still queued for it. The ask the phone answered is a stale copy; nothing advanced,
+         * and the same bytes would be refused again for that target.
+         */
+        ADMIT_REDUNDANT("admit_redundant"),
         /** No device is registered under the Welcome's target. */
         WELCOME_TARGET_UNKNOWN("welcome_target_unknown"),
         /** The Welcome's target is not on the roster, or not entitled to the key group. */
@@ -144,7 +150,8 @@ object BackgroundWelcomeAnswer {
             // are not offered for it again (`target-refused-known`).
             outcome.reason == Refusal.WELCOME_TARGET_UNKNOWN ||
                 outcome.reason == Refusal.WELCOME_TARGET_NOT_MEMBER ||
-                outcome.reason == Refusal.AWAITING_ADMISSION ->
+                outcome.reason == Refusal.AWAITING_ADMISSION ||
+                outcome.reason == Refusal.ADMIT_REDUNDANT ->
                 Settlement.Clear(null, null, targetRefused = true)
             else -> Settlement.Clear(null, null)
         }
@@ -205,6 +212,18 @@ object BackgroundWelcomeAnswer {
     fun prepareRefusalLevel(token: String?): Level =
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
+    /**
+     * The refusals of the PRE-LOCK read (`welcome_request_refused_before_the_lock`, `background.rs`)
+     * that are the ordinary course of a push: a new person (`newcomer`, or `newcomer-known` from the
+     * ledger) and the state being someone else's right now. An exact set, never a prefix: a token
+     * this build was not taught is said louder, not folded into the quiet ones.
+     */
+    private val ORDINARY_PRE_LOCK_REFUSALS =
+        setOf("newcomer", "newcomer-known", "foreground-active", "warm-process")
+
+    /** Whether a pre-lock refusal is said quietly (debug) rather than at info. */
+    fun preLockRefusalIsOrdinary(token: String): Boolean = token in ORDINARY_PRE_LOCK_REFUSALS
+
     private const val ALREADY_SETTLED = "already-settled"
     private const val ACCEPTED_NOT_HELD = "accepted-not-held"
 
@@ -256,6 +275,9 @@ object BackgroundWelcomeAnswer {
             Refusal.AWAITING_ADMISSION ->
                 "REFUSED awaiting_admission - the target's seat is a link's ask, answered only by a member; " +
                     "the Add is cleared, not answered again from this mls.bin"
+            Refusal.ADMIT_REDUNDANT ->
+                "REFUSED admit_redundant - the target's seat already holds this answer (joined, or its Welcome " +
+                    "is queued); a stale ask - the Add is cleared, not answered again from this mls.bin"
             Refusal.WELCOME_TARGET_UNKNOWN, Refusal.WELCOME_TARGET_NOT_MEMBER ->
                 "REFUSED ${outcome.token} - the server does not admit this target; the Add is cleared, " +
                     "not answered again from this mls.bin"

@@ -145,6 +145,49 @@ export const POSTER_CLAIM_WINDOW_MS = DAY_MS;
 export const POSTER_PENDING_TTL_MS = 2 * POSTER_CLAIM_WINDOW_MS;
 /** The classes a CLAIMED poster carries; only {@link MediaService.releasePosters} moves them. */
 export const POSTER_CLASSES: ReadonlySet<string> = new Set(['poster', 'poster-association']);
+/**
+ * The class a CLAIMED month calendar object carries (social-service, `calendar-months`): a space's
+ * published PDF and PNG and the photo its months draw on. Only {@link MediaService.releaseCalendarSheets}
+ * moves it out.
+ */
+export const CALENDAR_SHEET_CLASSES: ReadonlySet<string> = new Set(['calendar-sheet']);
+
+/**
+ * A FAMILY OF CLAIMED OBJECTS: uploaded `pending` by the one client field that names it, swept by
+ * age unless a service claims it into one of `claimed`, bound to one key (`claimedFor`), then kept
+ * until that service releases it. Booking posters were the first; the month calendar is the second,
+ * and shares every rule - one implementation, two tables of names.
+ */
+export interface ClaimFamily {
+  /** The class the client names at upload. */
+  pending: RetentionClass;
+  /** The classes a claim may set; only the family's release moves an object out of them. */
+  claimed: ReadonlySet<string>;
+  /** How the logs name it. */
+  label: string;
+}
+
+/** The claim families, by name - see {@link ClaimFamily}. */
+export const CLAIM_FAMILIES = {
+  poster: { pending: 'poster-pending', claimed: POSTER_CLASSES, label: 'Poster' },
+  'calendar-sheet': {
+    pending: 'calendar-sheet-pending',
+    claimed: CALENDAR_SHEET_CLASSES,
+    label: 'Calendar sheet',
+  },
+} as const satisfies Record<string, ClaimFamily>;
+export type ClaimFamilyName = keyof typeof CLAIM_FAMILIES;
+
+/** Every class a family's claim sets: refused at upload and by `internal/retention-class`. */
+export const CLAIMED_CLASSES: ReadonlySet<string> = new Set([
+  ...POSTER_CLASSES,
+  ...CALENDAR_SHEET_CLASSES,
+]);
+
+/** Every class a family's upload names: swept by age ({@link POSTER_PENDING_TTL_MS}) when unclaimed. */
+export const PENDING_CLAIM_CLASSES: ReadonlySet<string> = new Set(
+  Object.values(CLAIM_FAMILIES).map((f) => f.pending)
+);
 /** Purged metadata entries (tombstones) are removed from the index after this delay. */
 const META_TOMBSTONE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 /** How long the record of an erased owner outlives the latest erasure call - see {@link erasedOwnerKeptMs}. */
@@ -259,6 +302,13 @@ export interface MediaStorageStats {
    */
   posterCount: number;
   posterBytes: number;
+  /**
+   * Month calendar objects, pending and claimed (`calendar-sheet-pending`, `calendar-sheet`): a
+   * space's published PDF and PNG and its months' photos. Pending ones are swept by age; claimed
+   * ones go when social-service releases them.
+   */
+  calendarSheetCount: number;
+  calendarSheetBytes: number;
   /**
    * Live objects carrying no class at all: everything stored before the sweep became an allowlist
    * (2026-10-01), and every upload from a client too old to name its surface. The sweep may not
@@ -467,6 +517,12 @@ export const REEL_PURGE_REASONS: ReadonlySet<string> = new Set<ReelPurgeReason>(
  *   which touches nothing else. `poster-association` survives its uploader's erasure, as an
  *   association document does; `poster` goes with it.
  *
+ * - `calendar-sheet-pending` / `calendar-sheet` - a space's MONTH CALENDAR objects (its published PDF
+ *   and PNG, and the photo its months draw on), the same rules as the posters' through one claim
+ *   family ({@link CLAIM_FAMILIES}): uploaded pending by the month editor alone, swept by age
+ *   unless `internal/calendar-sheet-claim` binds it to ONE space, kept while claimed, moved out only
+ *   by `internal/calendar-sheet-release`. It survives its uploader's erasure: it is the space's.
+ *
  * None of them is `publicAsset`: that flag also opens `GET /media/public/:id` (no JWT), so reusing
  * it would put ciphertext on an unauthenticated route.
  */
@@ -480,7 +536,9 @@ export type RetentionClass =
   | 'form-file'
   | 'poster-pending'
   | 'poster'
-  | 'poster-association';
+  | 'poster-association'
+  | 'calendar-sheet-pending'
+  | 'calendar-sheet';
 
 export const RETENTION_CLASSES: ReadonlySet<string> = new Set<RetentionClass>([
   'ephemeral',
@@ -493,6 +551,8 @@ export const RETENTION_CLASSES: ReadonlySet<string> = new Set<RetentionClass>([
   'poster-pending',
   'poster',
   'poster-association',
+  'calendar-sheet-pending',
+  'calendar-sheet',
 ]);
 
 /** The class whose objects are plaintext readable by social-service alone - see {@link RetentionClass}. */
@@ -1342,6 +1402,39 @@ export class MediaService {
   }
 
   /**
+   * How long the server keeps each LIVE object from now, for the touch answer: the window a client
+   * may count on before the sweep could take it (the media cache cap's sole-copy rule,
+   * docs/wiki/services/media-service.md). `null` = no sweep ever takes it (an `archive`, a public
+   * asset, an unclassified entry); a number = ms from now until its own clock could run out - the
+   * idle window an `ephemeral` object was stamped with (the clock was just restarted by the touch),
+   * or the time left to a chat hold or a pending TTL, which reading does not move. Unknown, purged
+   * and malformed ids are absent: the server holds nothing for them. Keys are UUIDs (checked), so
+   * a plain object cannot be polluted.
+   */
+  holdWindows(mediaIds: string[], now = Date.now()): Record<string, number | null> {
+    const windows: Record<string, number | null> = {};
+    for (const mediaId of mediaIds) {
+      if (!UUID_REGEX.test(mediaId)) continue;
+      const entry = this.meta.items[mediaId];
+      if (!entry || entry.purgedAt) continue;
+      if (!this.isSweepable(entry)) {
+        windows[mediaId] = null;
+      } else if (entry.holds?.chat) {
+        windows[mediaId] = Math.max(0, entry.holds.chat.dueAt - now);
+      } else if (entry.retentionClass === 'chat-reel') {
+        windows[mediaId] = Math.max(0, entry.createdAt + CHAT_REEL_RETENTION_MS - now);
+      } else if (entry.retentionClass === 'reel-pending') {
+        windows[mediaId] = Math.max(0, entry.createdAt + PENDING_REEL_TTL_MS - now);
+      } else if (PENDING_CLAIM_CLASSES.has(entry.retentionClass ?? '')) {
+        windows[mediaId] = Math.max(0, entry.createdAt + POSTER_PENDING_TTL_MS - now);
+      } else {
+        windows[mediaId] = entry.idleRetentionMs ?? RETENTION_MS;
+      }
+    }
+    return windows;
+  }
+
+  /**
    * Sets the retention class of existing objects.
    *
    * Callers are all social-service, which owns the rows that cite an object. `'archive'` and
@@ -1379,10 +1472,11 @@ export class MediaService {
         );
         continue;
       }
-      // A claimed poster keeps its class: only `releasePosters` moves it, once no space cites it.
-      if (POSTER_CLASSES.has(entry.retentionClass ?? '')) {
+      // A claimed object (a poster, a calendar sheet) keeps its class: only its family's release
+      // moves it, once nothing cites it.
+      if (CLAIMED_CLASSES.has(entry.retentionClass ?? '')) {
         this.logger.warn(
-          `media ${mediaId}: a claimed poster keeps its class - ${retentionClass} refused`
+          `media ${mediaId}: a claimed object keeps its class - ${retentionClass} refused`
         );
         continue;
       }
@@ -1647,32 +1741,73 @@ export class MediaService {
   /**
    * Claims a booking space's POSTER for the member setting it (social-service, WP-B6): moves the
    * object to `poster` (a personal space) or `poster-association` (an entity's) and binds it to
-   * `spaceId`, ONLY when it is that member's own fresh `poster-pending` upload.
-   *
-   * Ids are not secrets, and what a space does with its poster later is destructive (the release
-   * hands it to the idle sweep) or protective (`poster-association` outlives its uploader's erasure).
-   * So the claim is the reels' rule (`claimReels`), narrowed to "an upload MADE FOR THIS":
-   * - the entry's recorded uploader is `ownerId` (none recorded: refused, never on trust);
-   * - its class is `poster-pending`, which only a poster upload names - a post's image, an
-   *   association document, a reel, a form file or a chat photo is refused, even the member's own,
-   *   so removing a poster can never release an object another surface still shows (review of #2045);
-   * - it was uploaded less than {@link POSTER_CLAIM_WINDOW_MS} ago (the sweep takes it after
-   *   {@link POSTER_PENDING_TTL_MS}, so a claim never meets an object the sweep is about to take);
-   * - not purged, not a public asset.
-   *
-   * IDEMPOTENT FOR ITS OWN SPACE: an object already claimed in `retentionClass` FOR `spaceId` by the
-   * same owner is answered claimed again with nothing changed - a double submit, or a save retried
-   * after its answer was lost. Claimed for any other space, it is refused: one poster, one space.
+   * `spaceId`, ONLY when it is that member's own fresh `poster-pending` upload - the rule is
+   * {@link claimInFamily}.
    *
    * @returns the ids claimed and the ids refused.
    */
-  async claimPosters(
+  claimPosters(
     mediaIds: string[],
     ownerId: string,
     spaceId: string,
     retentionClass: 'poster' | 'poster-association',
     nowMs = Date.now()
   ): Promise<{ claimed: string[]; refused: string[] }> {
+    return this.claimInFamily('poster', mediaIds, ownerId, spaceId, retentionClass, nowMs);
+  }
+
+  /**
+   * Claims a space's MONTH CALENDAR objects (social-service, `calendar-months`: a published PDF or
+   * PNG, or a month's photo) as `calendar-sheet`, bound to `binding` (the space), ONLY when each is
+   * the member's own fresh `calendar-sheet-pending` upload - the rule is {@link claimInFamily}.
+   */
+  claimCalendarSheets(
+    mediaIds: string[],
+    ownerId: string,
+    binding: string,
+    nowMs = Date.now()
+  ): Promise<{ claimed: string[]; refused: string[] }> {
+    return this.claimInFamily(
+      'calendar-sheet',
+      mediaIds,
+      ownerId,
+      binding,
+      'calendar-sheet',
+      nowMs
+    );
+  }
+
+  /**
+   * THE CLAIM OF A FAMILY ({@link CLAIM_FAMILIES}): moves each object to `retentionClass` and binds it
+   * to `binding`, ONLY when it is `ownerId`'s own fresh upload of the family's pending class.
+   *
+   * Ids are not secrets, and what the citing row does with the object later is destructive (the
+   * release hands it to the idle sweep) or protective (a claimed class outlives its uploader's
+   * erasure). So the claim is the reels' rule (`claimReels`), narrowed to "an upload MADE FOR THIS":
+   * - the entry's recorded uploader is `ownerId` (none recorded: refused, never on trust);
+   * - its class is the family's pending one, which only that upload field names - a post's image, an
+   *   association document, a reel, a form file or a chat photo is refused, even the member's own,
+   *   so a release can never hand the sweep an object another surface still shows (review of #2045);
+   * - it was uploaded less than {@link POSTER_CLAIM_WINDOW_MS} ago (the sweep takes it after
+   *   {@link POSTER_PENDING_TTL_MS}, so a claim never meets an object the sweep is about to take);
+   * - not purged, not a public asset.
+   *
+   * IDEMPOTENT FOR ITS OWN BINDING: an object already claimed in `retentionClass` FOR `binding` by
+   * the same owner is answered claimed again with nothing changed - a double submit, or a save
+   * retried after its answer was lost. Claimed for any other binding, it is refused.
+   */
+  private async claimInFamily(
+    family: ClaimFamilyName,
+    mediaIds: string[],
+    ownerId: string,
+    binding: string,
+    retentionClass: RetentionClass,
+    nowMs: number
+  ): Promise<{ claimed: string[]; refused: string[] }> {
+    const { pending, claimed: claimedClasses, label } = CLAIM_FAMILIES[family];
+    if (!claimedClasses.has(retentionClass)) {
+      throw new Error(`${label} claim: '${retentionClass}' is not a class of this family`);
+    }
     const claimed: string[] = [];
     const refused: string[] = [];
     let changed = false;
@@ -1688,26 +1823,23 @@ export class MediaService {
         refused.push(mediaId);
         continue;
       }
-      if (entry.retentionClass === retentionClass && entry.claimedFor === spaceId) {
+      if (entry.retentionClass === retentionClass && entry.claimedFor === binding) {
         claimed.push(mediaId);
         continue;
       }
-      if (
-        entry.retentionClass !== 'poster-pending' ||
-        nowMs - entry.createdAt > POSTER_CLAIM_WINDOW_MS
-      ) {
+      if (entry.retentionClass !== pending || nowMs - entry.createdAt > POSTER_CLAIM_WINDOW_MS) {
         refused.push(mediaId);
         continue;
       }
       entry.retentionClass = retentionClass;
-      entry.claimedFor = spaceId;
+      entry.claimedFor = binding;
       changed = true;
       claimed.push(mediaId);
     }
     if (changed) await this.persistMetadata();
     if (refused.length > 0) {
       this.logger.warn(
-        `Poster claim by ${ownerId}: ${refused.length} object(s) refused (unknown, purged, public, not theirs, not a poster upload, older than ${POSTER_CLAIM_WINDOW_MS} ms, or another space's)`
+        `${label} claim by ${ownerId}: ${refused.length} object(s) refused (unknown, purged, public, not theirs, not a ${pending} upload, older than ${POSTER_CLAIM_WINDOW_MS} ms, or bound elsewhere)`
       );
     }
     return { claimed, refused };
@@ -1715,16 +1847,36 @@ export class MediaService {
 
   /**
    * Releases CLAIMED posters to the idle sweep (`ephemeral`) - social-service's
-   * `releaseUncitedPosters`, once no space cites them. THE ALLOWLIST IS THE CLASS: only an object in
-   * {@link POSTER_CLASSES} moves, so an id naming anything else - a post's image, a document - is
-   * refused and left alone, whatever the caller believed.
+   * `releaseUncitedPosters`, once no space cites them. See {@link releaseInFamily}.
    */
-  async releasePosters(mediaIds: string[]): Promise<{ released: string[]; refused: string[] }> {
+  releasePosters(mediaIds: string[]): Promise<{ released: string[]; refused: string[] }> {
+    return this.releaseInFamily('poster', mediaIds);
+  }
+
+  /**
+   * Releases CLAIMED month calendar objects to the idle sweep - social-service's `calendar-months`,
+   * once no month of their space cites them. See {@link releaseInFamily}.
+   */
+  releaseCalendarSheets(mediaIds: string[]): Promise<{ released: string[]; refused: string[] }> {
+    return this.releaseInFamily('calendar-sheet', mediaIds);
+  }
+
+  /**
+   * THE RELEASE OF A FAMILY: THE ALLOWLIST IS THE CLASS. Only an object in the family's claimed
+   * classes moves (to `ephemeral`, which the idle sweep takes in its own time), so an id naming
+   * anything else - a post's image, a document, another family's object - is refused and left
+   * alone, whatever the caller believed.
+   */
+  private async releaseInFamily(
+    family: ClaimFamilyName,
+    mediaIds: string[]
+  ): Promise<{ released: string[]; refused: string[] }> {
+    const { claimed, label } = CLAIM_FAMILIES[family];
     const released: string[] = [];
     const refused: string[] = [];
     for (const mediaId of new Set(mediaIds)) {
       const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
-      if (!entry || entry.purgedAt || !POSTER_CLASSES.has(entry.retentionClass ?? '')) {
+      if (!entry || entry.purgedAt || !claimed.has(entry.retentionClass ?? '')) {
         refused.push(mediaId);
         continue;
       }
@@ -1735,7 +1887,7 @@ export class MediaService {
     if (released.length > 0) await this.persistMetadata();
     if (refused.length > 0) {
       this.logger.warn(
-        `Poster release: ${refused.length} object(s) refused (unknown, purged or not a claimed poster)`
+        `${label} release: ${refused.length} object(s) refused (unknown, purged or not a claimed ${label.toLowerCase()})`
       );
     }
     return { released, refused };
@@ -1746,9 +1898,23 @@ export class MediaService {
    * reads to release a poster no space cites (a save that crashed between its claim and its commit).
    */
   listPosters(): Array<{ mediaId: string; spaceId: string | null }> {
+    return this.listFamily('poster');
+  }
+
+  /**
+   * Every CLAIMED month calendar object and the binding it was claimed for - what social-service's
+   * `calendar-months` reconciliation reads to release one no month cites: a publish that died
+   * between its claim and its commit, or every object of a DELETED space (its rows cascade away).
+   */
+  listCalendarSheets(): Array<{ mediaId: string; spaceId: string | null }> {
+    return this.listFamily('calendar-sheet');
+  }
+
+  private listFamily(family: ClaimFamilyName): Array<{ mediaId: string; spaceId: string | null }> {
+    const { claimed } = CLAIM_FAMILIES[family];
     const out: Array<{ mediaId: string; spaceId: string | null }> = [];
     for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-      if (!entry.purgedAt && POSTER_CLASSES.has(entry.retentionClass ?? '')) {
+      if (!entry.purgedAt && claimed.has(entry.retentionClass ?? '')) {
         out.push({ mediaId, spaceId: entry.claimedFor ?? null });
       }
     }
@@ -2739,6 +2905,8 @@ export class MediaService {
       liveSegmentBytes: liveSegments.reduce((sum, segment) => sum + segment.size, 0),
       posterCount: 0,
       posterBytes: 0,
+      calendarSheetCount: 0,
+      calendarSheetBytes: 0,
       unclassifiedCount: 0,
       unclassifiedBytes: 0,
       retentionMs: RETENTION_MS,
@@ -2815,6 +2983,14 @@ export class MediaService {
       ) {
         stats.posterCount += 1;
         stats.posterBytes += object.size;
+        continue;
+      }
+      if (
+        entry.retentionClass === CLAIM_FAMILIES['calendar-sheet'].pending ||
+        CALENDAR_SHEET_CLASSES.has(entry.retentionClass ?? '')
+      ) {
+        stats.calendarSheetCount += 1;
+        stats.calendarSheetBytes += object.size;
         continue;
       }
       if (entry.retentionClass === 'reel-pending') {
@@ -3331,7 +3507,7 @@ export class MediaService {
       (entry.retentionClass === 'ephemeral' ||
         entry.retentionClass === 'chat-reel' ||
         entry.retentionClass === 'reel-pending' ||
-        entry.retentionClass === 'poster-pending') &&
+        PENDING_CLAIM_CLASSES.has(entry.retentionClass ?? '')) &&
       !this.isPublicAssetEntry(entry)
     );
   }
@@ -3353,7 +3529,7 @@ export class MediaService {
     if (entry.retentionClass === 'reel-pending') {
       return entry.createdAt + PENDING_REEL_TTL_MS < now;
     }
-    if (entry.retentionClass === 'poster-pending') {
+    if (PENDING_CLAIM_CLASSES.has(entry.retentionClass ?? '')) {
       return entry.createdAt + POSTER_PENDING_TTL_MS < now;
     }
     return entry.lastAccessAt < now - (entry.idleRetentionMs ?? RETENTION_MS);
@@ -3370,7 +3546,8 @@ export class MediaService {
     return (
       this.isPublicAssetEntry(entry) ||
       entry.retentionClass === 'association' ||
-      entry.retentionClass === 'poster-association'
+      entry.retentionClass === 'poster-association' ||
+      CALENDAR_SHEET_CLASSES.has(entry.retentionClass ?? '')
     );
   }
 

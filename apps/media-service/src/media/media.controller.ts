@@ -76,7 +76,8 @@ import {
   boundedSharp,
   FORM_FILE_MAX_BYTES,
   isRetentionClass,
-  POSTER_CLASSES,
+  CLAIMED_CLASSES,
+  PENDING_CLAIM_CLASSES,
   SERVER_READ_ONLY_CLASS,
   type FormFilePurgeOutcome,
   type MediaStorageStats,
@@ -154,12 +155,13 @@ const RETENTION_CLASS_MAX_IDS = 500;
  * it would mint an object nobody tracks, kept for ever and readable by nobody. A CLAIMED poster's
  * class (`poster`, `poster-association`) is refused too: only `internal/poster-claim` sets it, on
  * a `poster-pending` upload, and a client minting `poster-association` would keep its object past
- * its own erasure, bound to no space.
+ * its own erasure, bound to no space. A claimed month calendar class (`calendar-sheet`) likewise:
+ * only `internal/calendar-sheet-claim` sets it.
  */
 export function clientRetentionClass(value: unknown): RetentionClass | undefined {
   if (
     value === SERVER_READ_ONLY_CLASS ||
-    (typeof value === 'string' && POSTER_CLASSES.has(value))
+    (typeof value === 'string' && CLAIMED_CLASSES.has(value))
   ) {
     throw new BadRequestException(`class '${String(value)}' is not a client upload class`);
   }
@@ -707,13 +709,13 @@ export class MediaController {
     // age - a claimed reel's blob deleted under its live post.
     // `form-file` likewise: only `internal/form-file` creates one, with its uploader.
     // The poster classes likewise: `poster-pending` at upload, the claimed ones by
-    // `internal/poster-claim` with an owner and a space.
+    // `internal/poster-claim` with an owner and a space; the calendar sheet classes the same way.
     if (
       retentionClass === 'chat-reel' ||
       retentionClass === 'reel-pending' ||
       retentionClass === SERVER_READ_ONLY_CLASS ||
-      retentionClass === 'poster-pending' ||
-      POSTER_CLASSES.has(retentionClass)
+      PENDING_CLAIM_CLASSES.has(retentionClass) ||
+      CLAIMED_CLASSES.has(retentionClass)
     ) {
       throw new BadRequestException(
         `class '${retentionClass}' is set by the upload that creates the object`
@@ -883,6 +885,57 @@ export class MediaController {
   } {
     assertInternalSecret(internalSecret);
     return { posters: this.mediaService.listPosters() };
+  }
+
+  // ---------------------------------------------------------------------------
+  // POST /media/internal/calendar-sheet-claim|release, GET calendar-sheet-list - month calendars
+  // ---------------------------------------------------------------------------
+  /**
+   * Sole consumer: social-service's `CalendarMonthsService`, inside the transaction that stores a
+   * month's photo or publication. PROVES each object is the member's own fresh
+   * `calendar-sheet-pending` upload and binds it to the space (`spaceId`); the rule is
+   * {@link MediaService.claimCalendarSheets}.
+   */
+  @Post('internal/calendar-sheet-claim')
+  async claimCalendarSheets(
+    @Body() body: { mediaIds?: unknown; ownerId?: unknown; spaceId?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ claimed: string[]; refused: string[] }> {
+    assertInternalSecret(internalSecret);
+    const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
+    if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
+      throw new BadRequestException('ownerId must be a non-empty string');
+    }
+    if (typeof body.spaceId !== 'string' || body.spaceId.length === 0) {
+      throw new BadRequestException('spaceId must be a non-empty string');
+    }
+    return this.mediaService.claimCalendarSheets(ids, body.ownerId, body.spaceId);
+  }
+
+  /**
+   * Releases claimed month calendar objects to the idle sweep. Sole consumer: social-service's
+   * `CalendarMonthsService`, once no month cites them; the class allowlist is
+   * {@link MediaService.releaseCalendarSheets}.
+   */
+  @Post('internal/calendar-sheet-release')
+  async releaseCalendarSheets(
+    @Body() body: { mediaIds?: unknown },
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{ released: string[]; refused: string[] }> {
+    assertInternalSecret(internalSecret);
+    return this.mediaService.releaseCalendarSheets(this.boundedIds(body?.mediaIds, 'mediaIds'));
+  }
+
+  /**
+   * Every claimed month calendar object and its space. Sole consumer: social-service's
+   * `CalendarMonthsService.reconcileOnce`.
+   */
+  @Get('internal/calendar-sheet-list')
+  listCalendarSheets(@Headers('x-internal-secret') internalSecret: string | undefined): {
+    sheets: Array<{ mediaId: string; spaceId: string | null }>;
+  } {
+    assertInternalSecret(internalSecret);
+    return { sheets: this.mediaService.listCalendarSheets() };
   }
 
   // ---------------------------------------------------------------------------
@@ -1246,7 +1299,7 @@ export class MediaController {
   async touch(
     @Body() body: { mediaIds?: unknown },
     @Req() req: Request
-  ): Promise<{ refreshed: number }> {
+  ): Promise<{ refreshed: number; windows: Record<string, number | null> }> {
     this.verifyToken(req);
 
     const ids = body?.mediaIds;
@@ -1260,10 +1313,11 @@ export class MediaController {
       throw new BadRequestException(`mediaIds must hold at most ${TOUCH_MAX_IDS} entries`);
     }
 
-    const refreshed = await this.mediaService.touch(
-      ids.filter((id): id is string => typeof id === 'string')
-    );
-    return { refreshed };
+    const strings = ids.filter((id): id is string => typeof id === 'string');
+    const refreshed = await this.mediaService.touch(strings);
+    // Per id, how long the server keeps the object from now (`null`: no sweep takes it), so the
+    // client's cache cap compares a copy's confirmation to the window it was really given.
+    return { refreshed, windows: this.mediaService.holdWindows(strings) };
   }
 
   // ---------------------------------------------------------------------------

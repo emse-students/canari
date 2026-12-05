@@ -12,7 +12,7 @@ const logger = new Logger('UserResourceThrottlerGuard');
  * resource so. `:checkoutId` is read before `:id`
  * because a checkout route carries both, and the association alone would put two attempts in one
  * bucket. For a route each call of which spends the PLATFORM's provider tokens (`confirm-payment`
- * asks Lydia's `request/state`) or writes a secret (`PUT associations/:id/lydia-business-key`), so a
+ * asks Lydia's `request/state`) or writes a secret (the Lydia callback key), so a
  * loop - a stuck tab, a script - cannot drive it, while two answers of one person, or two people,
  * never share a bucket. Only behind `NginxAuthGuard`, which guarantees the header.
  */

@@ -123,7 +123,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
     announce(true, link(Y.group));
     messageLands();
     expect(r.marked).toEqual([X.key]);
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     messageLands();
     expect(r.marked).toEqual([X.key]);
@@ -134,7 +134,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
   it('the landing published before the edge: X is not marked, Y is', () => {
     const r = open(X.key);
     announce(false);
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     announce(true, link(Y.group));
     messageLands();
@@ -146,7 +146,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
   it('Y already SELECTED before the edge: Y is read at the edge, nothing is held', () => {
     const r = open(X.key);
     announce(false);
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     landingSelects(r, Y); // the landing ran while the app was still in the background
     announce(true, link(Y.group));
@@ -160,7 +160,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
     announce(true, link(X.group));
     expect(r.marked).toEqual([X.key, X.key]);
     // The landing sees X already on screen and leaves its target pending: still read.
-    notifNav.navigate(X.group);
+    notifNav.navigate(X.group, 'tap');
     flushSync();
     messageLands();
     expect(r.marked).toEqual([X.key, X.key, X.key]);
@@ -176,7 +176,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
   it('a landing published BEFORE the edge and then abandoned releases X', () => {
     const r = open(X.key);
     announce(false);
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     announce(true, link(Y.group));
     expect(r.marked).toEqual([X.key]);
@@ -189,9 +189,9 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
     const r = open(X.key);
     announce(false);
     announce(true, link(Y.group));
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
-    notifNav.navigate('grp-zoe');
+    notifNav.navigate('grp-zoe', 'tap');
     flushSync();
     messageLands();
     expect(r.marked).toEqual([X.key]);
@@ -205,7 +205,7 @@ describe('a resume that opens a chat link for Y, with X left open (keys are not 
     const r = open(X.key);
     announce(false);
     announce(true, link(Y.group));
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     expect(r.marked).toEqual([X.key]);
     notifNav.clear();
@@ -425,7 +425,7 @@ describe('a tap on a notification the PAGE raised (the plugin, iOS), with X left
     routePageNotificationTap(
       id === null ? { notification: null } : { notification: { id } },
       posted,
-      (t) => notifNav.navigate(t)
+      (t) => notifNav.navigate(t, 'tap')
     );
   // The listener these taps come through is registered (`armPageTapListener` resolved); the page
   // that never registered one is `resumeOpening.pageTapListener.svelte.test.ts`.
@@ -457,6 +457,21 @@ describe('a tap on a notification the PAGE raised (the plugin, iOS), with X left
     expect(r.marked).toEqual([X.key, Y.key]);
   });
 
+  it('a tap on a page notification that is not a conversation (a new mail) opens what it names', () => {
+    const opened: number[] = [];
+    const opens = new Map([[42, () => opened.push(42)]]);
+    const publish = vi.fn();
+    expect(routePageNotificationTap({ notification: { id: 42 } }, posted, publish, opens)).toBe(
+      'landed'
+    );
+    expect(opened).toEqual([42]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(routePageNotificationTap({ notification: { id: 7 } }, posted, publish, opens)).toBe(
+      'landed'
+    );
+    expect(publish).toHaveBeenCalledWith(Y.group);
+  });
+
   it.each([
     ['no identity', null],
     ['a notification this session did not post', 99],
@@ -486,7 +501,7 @@ describe('a tap on a notification the PAGE raised (the plugin, iOS), with X left
     announce(false);
     announce(true, PAGE_NOTIFICATION_OPENING);
     routePageNotificationTap({ notification: { id: 3 } }, new Map([[3, X.group]]), (t) =>
-      notifNav.navigate(t)
+      notifNav.navigate(t, 'tap')
     );
     flushSync();
     expect(r.marked).toEqual([X.key, X.key]);
@@ -501,7 +516,7 @@ describe('a cold start from a tap', () => {
     announce(false); // the page loads in the background, a launch by the tap, nothing selected
     const r = open(null);
     announce(true, opening);
-    notifNav.navigate(Y.group);
+    notifNav.navigate(Y.group, 'tap');
     flushSync();
     landingSelects(r, Y);
     messageLands();

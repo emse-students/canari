@@ -1,7 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { lookup } from 'node:dns/promises';
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { isIP } from 'node:net';
+import { decode as decodeEntities } from 'html-entities';
 import {
   Agent,
   fetch as undiciFetch,
@@ -236,6 +237,9 @@ export function ssrfSafeLookup(
   });
 }
 
+/** Joins a provider and an author in a link preview description: a middle dot with one space each side. */
+export const PREVIEW_SEPARATOR = ' · ';
+
 /**
  * ONE BUDGET FOR EVERY OUTBOUND PREVIEW FETCH, AND EVERY MECHANISM THAT CAN ENFORCE IT AGREES.
  *
@@ -321,30 +325,20 @@ export function ssrfSafeFetch(
 }
 
 /**
- * Decodes a safe subset of HTML entities (`&amp;`, `&quot;`, `&apos;`, `&#39;`, `&#x27;`)
- * found in link-preview metadata fields. Intentionally excludes `&lt;` and `&gt;` to
- * prevent double-unescape attacks (CWE-116) where `&amp;lt;` would otherwise become `<`.
+ * The ONE place a page's markup text becomes plain text: decodes the full HTML5 named-entity set
+ * and decimal / hex numeric references, exactly once (so `&amp;rsquo;` yields the literal
+ * `&rsquo;`, never `'`). An unknown entity stays as written. The result is plain text: the card
+ * renders it as text, so a decoded `&lt;script&gt;` is shown and never executed.
+ *
+ * @param scope - `attribute` for a tag attribute (browser rule: a legacy entity without its `;`
+ * is left alone when followed by `=` or an alphanumeric), `body` for element text.
  */
-export function decodeHtmlEntity(value: unknown): string {
+export function decodeHtmlEntity(
+  value: unknown,
+  scope: 'attribute' | 'body' = 'attribute'
+): string {
   const normalized = typeof value === 'string' ? value : '';
-  // Plain-text link preview fields: decode a small set once. Omit &lt; / &gt; so one pass cannot
-  // turn &amp;lt;… into angle brackets (CWE-116 / double-unescape patterns).
-  return normalized.replace(/&(amp|quot|apos);|&#39;|&#x27;/gi, (full, named?: string) => {
-    if (named !== undefined)
-      switch (named.toLowerCase()) {
-        case 'amp':
-          return '&';
-        case 'quot':
-          return '"';
-        case 'apos':
-          return "'";
-        default:
-          return full;
-      }
-    const low = full.toLowerCase();
-    if (low === '&#39;' || low === '&#x27;') return "'";
-    return full;
-  });
+  return decodeEntities(normalized, { level: 'html5', scope });
 }
 
 /** Parses all `<meta>` tags from an HTML string and returns their attributes as key/value maps. */
@@ -376,10 +370,20 @@ export function extractMetaContent(html: string, key: string): string | null {
   return null;
 }
 
+/**
+ * The User-Agent of every outbound preview request. It names Canari's bot honestly, inside the
+ * browser-shaped frame some sites require: Canva answers a bare `CanariLinkPreview/1.0` (and a
+ * `Mozilla/5.0 (compatible; ...)` without a `Safari/` token) with its "Unsupported client" shell,
+ * and the real Open Graph tags to anything carrying `Safari/537.36` (measured 2026-11-30, Canva
+ * only). It is a browser-shaped frame (AppleWebKit/Safari tokens) carrying our bot name and contact URL.
+ */
+export const LINK_PREVIEW_USER_AGENT =
+  'Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36';
+
 /** Extracts and trims the text content of the first `<title>` element, or returns `null` if absent. */
 export function extractTitle(html: string): string | null {
   const match = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-  return match ? decodeHtmlEntity(match[1].trim()) : null;
+  return match ? decodeHtmlEntity(match[1].trim(), 'body') : null;
 }
 
 /** Parses all `<link>` tags from an HTML string and returns their attributes as key/value maps. */
@@ -617,7 +621,7 @@ export async function fetchOEmbedData(
       redirect: 'manual',
       signal,
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
       },
     });
@@ -690,7 +694,7 @@ export function mergeOEmbedIntoPayload(
   let description = payload.description;
   if (!description && oembed.authorName) {
     description = oembed.providerName
-      ? `${oembed.providerName} • ${oembed.authorName}`
+      ? `${oembed.providerName}${PREVIEW_SEPARATOR}${oembed.authorName}`
       : oembed.authorName;
   }
 
@@ -719,28 +723,65 @@ export function mergeOEmbedIntoPayload(
 }
 
 const GALLERY_HOST = 'gallery.mitv.fr';
+/** An Immich album id, exactly. */
+const GALLERY_ALBUM_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GALLERY_ALBUM_RE = /^\/albums\/([0-9a-f-]+)\/?$/i;
 
 /**
- * Fetches a link-preview payload for a MiGallery album URL.
+ * The wide (1200x630) cover a card draws large, for every album whatever its visibility.
  *
- * Uses `MIGALLERY_API_URL` / `MIGALLERY_API_KEY` from the environment to call the
- * authenticated `/api/albums/[id]/info` endpoint - works for all visibility
- * levels (unlisted, authenticated, private).
+ * The hero banner is about 640 CSS px wide, so the 400px square cover that fills the tile is
+ * upscaled about three times there (the visibly pixelated card of 2026-11-26). MiGallery serves
+ * BOTH covers without a key for every album, private included - an external site embeds one from an
+ * `<img>`, which carries no key (MiGallery's `og-cover/+server.ts` and its wiki,
+ * `albums-and-permissions.md`, "Covers and OG"). Withholding the wide one from a private album
+ * therefore protected nothing - the square of the same photo was already on the card - and left
+ * the one card the owner asked for (2026-11-27: private albums show their preview, cover included)
+ * pixelated.
+ */
+export function galleryWideCoverFor(origin: string, albumId: string): string {
+  return `${origin}/api/albums/${albumId}/og-cover`;
+}
+
+/** The card MiGallery's `GET /api/albums/[id]/preview` answers: these four fields, nothing else. */
+interface MiGalleryAlbumPreview {
+  name?: string;
+  date?: string | null;
+  location?: string | null;
+  visibility?: string;
+  /** Set on a 404 only, by the route itself, when the ALBUM is unknown. */
+  code?: string;
+}
+
+/** The `code` MiGallery's preview route puts on the 404 of an unknown album. */
+const MIGALLERY_ALBUM_NOT_FOUND = 'album_not_found';
+
+const galleryLogger = new Logger('LinkPreview');
+
+/** Whether the absent key was already reported by this process (it cannot change while it lives). */
+let galleryKeyMissingReported = false;
+
+/**
+ * Fetches a link-preview payload for a MiGallery album URL, for EVERY visibility, private included.
  *
- * ONE RULE, TWO KINDS OF THING: an image is public and needs no key, a metadata
- * read does. MiGallery serves every album's cover unauthenticated whatever its
- * visibility - an external site embeds one from an `<img>`, which carries no
- * key - so the image URL here is MiGallery's own public one, fetched like any
- * other preview image by the SSRF-guarded proxy. Only this call holds the key,
- * because `/info` is the one thing that stays gated.
+ * Reads MiGallery's `GET /api/albums/[id]/preview` with `MIGALLERY_API_URL` / `MIGALLERY_API_KEY`
+ * (a READ-scoped key): name, date, location and visibility, never the album's grant lists. It used
+ * to read `/api/albums/[id]/info`, which also returns those lists and became the staff's in
+ * MiGallery v2.23.1: the read key got `403 Write or Admin scope required`, this function returned
+ * null without a word, and every album link fell to the HTML of a page that sends an anonymous
+ * reader to sign in - the generic MiGallery card, measured on production 2026-11-27.
  *
- * The URL is built from `targetUrl.origin`, never from `MIGALLERY_API_URL`: that
- * variable may name an internal address, and this string is handed to a browser
- * and re-validated as an external URL before anything fetches it.
+ * ONE RULE, TWO KINDS OF THING: an image is public and needs no key, a metadata read does. The
+ * cover URL is MiGallery's own public one (see {@link galleryWideCoverFor}), fetched like any other
+ * preview image by the SSRF-guarded proxy, so the key never leaves this service.
  *
- * Returns `null` when the URL is not a recognised album link or the API call fails.
- * The returned object has the same shape as `buildLinkPreviewPayload`.
+ * The URL is built from `targetUrl.origin`, never from `MIGALLERY_API_URL`: that variable may name
+ * an internal address, and this string is handed to a browser and re-validated as an external URL
+ * before anything fetches it.
+ *
+ * Returns `null` when the URL is not an album link, and when MiGallery did not give the card - then
+ * the caller reads the page itself, which is a FALLBACK: every such branch logs at a level that
+ * accuses, with the status, so a degraded card is never silent again.
  */
 export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
   url: string;
@@ -754,61 +795,95 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
   if (!match) return null;
 
   const albumId = match[1];
+  // Only an exact UUID (an Immich album id, which is all MiGallery ever names) is placed in the path
+  // sent with the key: the loose path pattern above also matches `---` or `abc`, and no string a
+  // message chose should decide which MiGallery route the key reaches.
+  if (!GALLERY_ALBUM_ID_RE.test(albumId)) return null;
+  // NEVER THE ALBUM ID IN A LOG LINE: for an unlisted album the id IS the bearer link, and a log
+  // is read by people the link was never sent to. The host and the outcome say all a reader needs.
   const galleryBaseUrl = (process.env.MIGALLERY_API_URL || `https://${GALLERY_HOST}`).replace(
     /\/$/,
     ''
   );
   const apiKey = process.env.MIGALLERY_API_KEY || '';
 
-  if (!apiKey) return null;
+  if (!apiKey) {
+    // A state of the estate read from its environment, fixed for the life of the process: said
+    // once, not once per link, or a key-less estate writes the same line for every album it meets.
+    if (!galleryKeyMissingReported) {
+      galleryKeyMissingReported = true;
+      galleryLogger.warn(
+        '[LINK_PREVIEW] MIGALLERY_API_KEY is not set: every MiGallery album card falls back to the page'
+      );
+    }
+    return null;
+  }
 
+  let res: Response;
+  let data: MiGalleryAlbumPreview;
   try {
-    const res = await fetch(`${galleryBaseUrl}/api/albums/${albumId}/info`, {
+    res = await fetch(`${galleryBaseUrl}/api/albums/${albumId}/preview`, {
       method: 'GET',
       headers: {
-        'user-agent': 'CanariLinkPreview/1.0',
+        'user-agent': LINK_PREVIEW_USER_AGENT,
         accept: 'application/json',
         'x-api-key': apiKey,
       },
       signal: AbortSignal.timeout(4000),
     });
-
-    if (!res.ok) return null;
-
-    const data = (await res.json()) as {
-      album?: { name?: string; date?: string | null; location?: string | null };
-    };
-
-    const album = data.album;
-    if (!album?.name) return null;
-
-    const descParts: string[] = [];
-    if (album.date) {
-      try {
-        const d = new Date(album.date + 'T12:00:00');
-        descParts.push(
-          d.toLocaleDateString('fr-FR', {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-          })
-        );
-      } catch {
-        descParts.push(album.date);
-      }
-    }
-    if (album.location) descParts.push(album.location);
-
-    return {
-      url: targetUrl.toString(),
-      title: album.name.slice(0, 180),
-      description: descParts.join(' · '),
-      image: `${targetUrl.origin}/api/albums/${albumId}/og-cover`,
-      siteName: 'MiGallery',
-    };
-  } catch {
+    data = (await res.json().catch(() => ({}))) as MiGalleryAlbumPreview;
+  } catch (error) {
+    galleryLogger.warn(
+      `[LINK_PREVIEW] MiGallery album preview unreachable, falling back to the page: ${String(errorCause(error) ?? error)}`
+    );
     return null;
   }
+
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      galleryLogger.error(
+        `[LINK_PREVIEW] MiGallery refused the album preview (${res.status}): MIGALLERY_API_KEY must hold the read scope - falling back to the page`
+      );
+    } else if (res.status === 404 && data.code === MIGALLERY_ALBUM_NOT_FOUND) {
+      galleryLogger.warn('[LINK_PREVIEW] MiGallery knows no such album (/albums/{uuid}, 404)');
+    } else if (res.status === 404) {
+      // A 404 WITHOUT the route's own code is the 404 of a MiGallery that has no such route yet.
+      galleryLogger.warn(
+        '[LINK_PREVIEW] MiGallery has no preview route yet (404 on /api/albums/[id]/preview) - falling back to the page'
+      );
+    } else {
+      galleryLogger.warn(
+        `[LINK_PREVIEW] MiGallery album preview answered ${res.status} - falling back to the page`
+      );
+    }
+    return null;
+  }
+
+  if (!data.name) {
+    galleryLogger.warn(
+      '[LINK_PREVIEW] MiGallery album preview carried no name - falling back to the page'
+    );
+    return null;
+  }
+
+  const descParts: string[] = [];
+  if (data.date) {
+    const d = new Date(data.date + 'T12:00:00');
+    descParts.push(
+      Number.isNaN(d.getTime())
+        ? data.date
+        : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+    );
+  }
+  if (data.location) descParts.push(data.location);
+
+  return {
+    url: targetUrl.toString(),
+    title: data.name.slice(0, 180),
+    description: descParts.join(' · '),
+    image: galleryWideCoverFor(targetUrl.origin, albumId),
+    siteName: 'MiGallery',
+  };
 }
 
 /** Returns true when `hostname` is one of the known YouTube domains (`youtube.com`, `youtu.be`, etc.). */
@@ -848,7 +923,7 @@ export async function fetchYouTubeOEmbed(
     method: 'GET',
     signal,
     headers: {
-      'user-agent': 'CanariLinkPreview/1.0',
+      'user-agent': LINK_PREVIEW_USER_AGENT,
       accept: 'application/json',
     },
   });
@@ -866,7 +941,7 @@ export async function fetchYouTubeOEmbed(
   return {
     url: targetUrl.toString(),
     title: data.title.slice(0, 180),
-    description: data.author_name ? `YouTube • ${data.author_name}` : 'YouTube',
+    description: data.author_name ? `YouTube${PREVIEW_SEPARATOR}${data.author_name}` : 'YouTube',
     image: data.thumbnail_url ?? '',
     siteName: 'YouTube',
   };

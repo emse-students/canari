@@ -1,10 +1,18 @@
 ## P2 - on the iPhone the page twice read a doubled keyboard inset (602 px) after a rise and stopped painting, the native "+" stranded mid-screen (2026-11-24)
 
-target: 1.8.2
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+
+_2026-11-26: moved to 1.8.3 when 1.8.2 shipped; nothing of it was reachable on the `1.8.2` sitting either._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
-**Found while reading [the composer stands still while the keyboard rises](reading-owed-the-composer-stands-still-while-the-keyboard-rises.md) on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)). Fixed by `fix/ios-keyboard-reveal-and-inset` (below), unread on a phone. A defect of its own, in a DM, with the keyboard raised by tapping the composer.
+**Found while reading the composer standing still while the keyboard rises (that entry closed 2026-11-25, `1.8.2-alpha.1`, 4 of 4 rises clean on the iPhone 12) on the iPhone 12, `1.8.0-alpha.6`** ([sitting](../device-verification.md#the-readings-of-2026-11-24-180-alpha6-iphone-12-the-dm-thread-again-the-composer-the-ios-27-sdk-build-the-broadcasters-column-the-voice-note-the-sign-out-row)). Fixed by `fix/ios-keyboard-reveal-and-inset` (below), unread on a phone. A defect of its own, in a DM, with the keyboard raised by tapping the composer.
 
 **What was seen.**
 
@@ -20,7 +28,7 @@ _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
 **The fix (`fix/ios-keyboard-reveal-and-inset`): the shell is the one authority over the keyboard's room.** `CanariDetachWebKitKeyboardInset` removes WebKit's four inset-and-scroll keyboard observers from the WebView (public `removeObserver:name:object:`, once per WebView, from the first activation and from every keyboard change), so the keyboard is taken off the page once, by the frame the shell sets. **WebKit's reveal of the focused field goes with them** (review of #4058: its `RevealFocusedElementDeferrer` waits for a will-show only the detached `_keyboardWillShow:` fulfils), so the page is the one reveal in the iOS shell: `scrollFocusedFieldIntoView` now covers every field there but the composer (`pageRevealsField`; outside the iOS shell `.app-layout` stays the engine's). A WebView that heard a keyboard before the detach logs an ERROR with its inset. The settled report gains `inset bottom=` (the scroll view's own bottom inset), 0 when the shell is alone. Verified by compiling only, which proves nothing about running; a text test (`iosKeyboardRiseHandoff.test.ts`) holds the four removals and the kept did-show.
 
-**The reading that closes it, on the iPhone 12, on the first alpha that carries the fix.** Ten rises by tapping the composer of a DM, streamed: no frame with the native "+" away from the web composer or the web layer unpainted; every `[CHAT_VIEW]` line reads `keyboard open 301px` (never 602); every syslog `keyboard settled` line with the keyboard up reads `native offset=0.0` and `inset bottom=0.0`; no `[nativeGlassPiece] ... compensating a document scroll` line. The detach line reads `scroll view inset bottom 0.0`, never the `detached too late` ERROR. **And the reveal, now the page's alone:** a fresh focus of a field low in a scrollable form (an association form or a post's form, the field below the keyboard's top before the tap) ends with the field visible above the keyboard; the PIN change dialog's second and third fields end visible above the keyboard and its footer; a comment box and a field inside a modal likewise; a search field at the top of the main page does not jump. **And the main page holds under a reveal:** focus a field in an `.app-layout` sheet while it is still sliding in - the main page behind it does not shift, and the in-app log has no `the main page shifted: .page-scroll-wrap|.app-layout scrolled to N` WARN (the witness the page now keeps in the iOS shell). Then this entry is deleted, with the "+" half of [the composer entry](reading-owed-the-composer-stands-still-while-the-keyboard-rises.md).
+**The reading that closes it, on the iPhone 12, on the first alpha that carries the fix.** Ten rises by tapping the composer of a DM, streamed: no frame with the native "+" away from the web composer or the web layer unpainted; every `[CHAT_VIEW]` line reads `keyboard open 301px` (never 602); every syslog `keyboard settled` line with the keyboard up reads `native offset=0.0` and `inset bottom=0.0`; no `[nativeGlassPiece] ... compensating a document scroll` line. The detach line reads `scroll view inset bottom 0.0`, never the `detached too late` ERROR. **And the reveal, now the page's alone:** a fresh focus of a field low in a scrollable form (an association form or a post's form, the field below the keyboard's top before the tap) ends with the field visible above the keyboard; the PIN change dialog's second and third fields end visible above the keyboard and its footer; a comment box and a field inside a modal likewise; a search field at the top of the main page does not jump. **And the main page holds under a reveal:** focus a field in an `.app-layout` sheet while it is still sliding in - the main page behind it does not shift, and the in-app log has no `the main page shifted: .page-scroll-wrap|.app-layout scrolled to N` WARN (the witness the page now keeps in the iOS shell). Then this entry is deleted (the "+" half of the composer entry was read clean and closed on `1.8.2-alpha.1`).
 
 **2026-11-25, `1.8.1-alpha.2` (iPhone 12): the inset half PASS, the reveal rows still owed.** Ten rises
 by tapping the composer of a DM: every `[CHAT_VIEW]` line read `keyboard open 301px`, never 602; every
@@ -45,3 +53,53 @@ valid reproduction. Nothing was focused in a sheet: the syslog held four `keyboa
 `compensating a document scroll`, and the in-app log no `the main page shifted` WARN. **Stays open:** a
 human finger or a frame-stream capture is needed, and the owner is to be asked whether to close the row
 as unreachable by tooling.
+
+**2026-11-30, the lead's call on the last row** (owner rule of 2026-11-18: a reading that needs a
+human hand and is not a regression goes to the next alpha): the row "a field focused in a sheet still
+sliding in" is KEPT for a human finger and read on the next alpha's sitting; it is not closed as
+unreachable, and no question is put to the owner for it.
+
+**2026-11-30, `fix/ios-doubled-keyboard-inset`: the frame is the keyboard's one inset on both sides
+([mobile](../frontend/mobile.md#the-window-layout-the-keyboard-and-the-orientation-lock)).** #4058
+removed the second SOURCE (WebKit's observers). This change removes what let a surviving inset do
+harm, and adds a report for it:
+- **Why the screen stayed blank.** `CanariClampDocumentScroll`'s range added the scroll view's
+  bottom inset, so WebKit's 301 kept the document scrolled one keyboard up (`offset=301.0`) and the
+  view showed the empty space under the page. The range is now the content's alone. A settle that
+  still finds a bottom inset logs `ERROR a second keyboard inset survives the settle`.
+- **The page reads the frame alone** (`readShellFrame`): in the iOS shell a visual viewport below the
+  layout is reported (`ERROR a second keyboard inset`) and never followed. The hand-off is spent only
+  by the layout viewport.
+- **The 602 itself was read in the LAYOUT viewport.** Layout 496 with visual 195 is the double-report
+  shape and would have read 301. So every settle tells the page the frame's height
+  (`canariKeyboardSettled`). The page checks that its layout moved as far as the frame since the last
+  clean settle at that width. If not, it logs `ERROR the layout viewport left the shell's frame` with
+  the frame, layout and visual heights. Neither witness judges a rotation, a height change it did not
+  settle, or a reading with no keyboard in play.
+- **A hand-off is never left unspent** (a fast focus then blur, one resize): the shell sends
+  `canariImeTarget(0)` on every fall, and the page drops a held hand-off on a fall or a settle.
+
+**The reading, on the iPhone 12, on the first alpha that carries this** (this branch adds no new
+reading; it re-runs the inset half and adds log checks):
+1. Ten rises by tapping the composer of a DM, the same as on `1.8.1-alpha.2`: every `[CHAT_VIEW]`
+   line reads `keyboard open 301px`. Every syslog `keyboard settled` line reads `native offset=0.0`
+   and `inset bottom=0.0`. The "+" stays level with the composer.
+2. The in-app log export has no `a second keyboard inset` line, no `the layout viewport left the
+   shell's frame` line and no `outlived its frame` line. The syslog has no `ERROR a second keyboard
+   inset survives the settle` line, and no `scroll view off its content` line with a non-zero `inset
+   bottom`.
+3. A height change while open (switch to the emoji keyboard and back) and a fall: the same lines
+   are absent, and the composer lands on the keyboard each time.
+4. A rotation with the keyboard up (portrait to landscape and back, in the DM): the same lines are
+   absent, and the composer sits on the keyboard in both orientations.
+5. A fast focus then blur: tap the composer and, before the keyboard has finished rising, tap the
+   thread to dismiss it - five times. The page ends full height each time, with the composer on the
+   screen's bottom edge and no blank band. The same lines are absent.
+6. If any of these ERRORs does appear, the run is not a pass. Its numbers say which viewport carried
+   the second inset. Record them here before anything else.
+
+The row a field focused in a sheet still sliding in stays owed (above) and is read in the same
+sitting. Then this entry is deleted.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12, [sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Items 1, 2 and 3 PASS: 16 rises, every `[CHAT_VIEW]` line `keyboard open 301px`, every `keyboard settled` at `native offset=0.0` and `inset bottom=0.0`, no `a second keyboard inset` / `left the shell's frame` / `outlived its frame` / `survives the settle`; the emoji keyboard read `overlap=388 -> webview height 456` and settled clean, the composer on it with no gap. **Item 4 (rotation) BLOCKED:** WDA answers `Unable To Rotate Device`. **Item 5 (fast focus then blur) PARTIAL:** five touch sequences (tap, 120 ms, tap the thread) left the page at full height each time, but no keyboard event was raised at all, so the hand-off was not exercised; it needs a real finger. The sheet row is still owed. Keep the entry for items 4 and 5 and the sheet.

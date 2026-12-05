@@ -302,13 +302,14 @@ impl InstallGuard {
     /// the drop's level ([`StateLoadRefusal::is_keystore_key_unavailable`],
     /// [`StateLoadRefusal::is_sealed_under_another_key`]), never its message.
     fn refused(&mut self, refusal: &StateLoadRefusal) {
-        self.outcome = if refusal.is_keystore_key_unavailable() {
-            InstallOutcome::NoKeystoreKey
-        } else if refusal.is_sealed_under_another_key() {
-            InstallOutcome::SealedUnderAnotherKey
-        } else {
-            InstallOutcome::Refused
-        };
+        self.outcome =
+            if refusal.is_keystore_key_unavailable() || refusal.is_keystore_prompt_dismissed() {
+                InstallOutcome::NoKeystoreKey
+            } else if refusal.is_sealed_under_another_key() {
+                InstallOutcome::SealedUnderAnotherKey
+            } else {
+                InstallOutcome::Refused
+            };
     }
 
     /// The session this attempt's selection claimed - every step after the selection needs it.
@@ -867,9 +868,10 @@ pub(crate) async fn generer_key_packages_et_persister(
         // days, to replace one that was still perfectly good - 269 of them on the Mi 9T measured on
         // 2026-09-09, 9% of a 3051-bundle keystore.
         //
-        // Rotation is now the package's OWN lifetime: `existing_last_resort_key_package` returns
-        // `None` once nothing valid is left, and only then does this mint. Every 84 days rather than
-        // every time the socket comes back, which is a cadence a reader can state.
+        // Rotation is now a property of the package: `existing_last_resort_key_package` returns
+        // `None` once no held package has HALF its lifetime left, and only then does this mint -
+        // every 42 days rather than every time the socket comes back, and early enough that the row
+        // the server serves never dies before its device's next round (2026-12-03).
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())

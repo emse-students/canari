@@ -268,6 +268,8 @@ export function terminalFailureCause(entry: OutboxEntry): string {
       return 'the server refused it for good when the background service sent it (a final 4xx)';
     case 'not_encryptable':
       return 'the background service could not encrypt it for good (group not held here, device removed, or a malformed frame)';
+    case 'conversation_deleted':
+      return 'it was typed in a notification for a conversation this device deleted (never sent)';
     case 'unrecorded':
       return 'the background service marked it unsendable (its build recorded no cause)';
     case undefined:
@@ -321,13 +323,31 @@ function isSendAnswer(e: unknown): boolean {
 }
 
 /**
- * The queued attachment cannot be read on THIS device: its row failed to load, or it holds no bytes
- * while still owing an upload. Typed, so the outbox never decides "local" from a message.
+ * The queued attachment cannot be read on THIS device: its row failed to load, or a raw take holds no
+ * bytes to prepare. Typed, so the outbox never decides "local" from a message. An ordinary
+ * attachment with no bytes is {@link OutboxAttachmentEmptyError}, permanent rather than counted.
  */
 export class LocalAttachmentError extends Error {
   constructor(why: string, cause?: unknown) {
     super(why, { cause });
     this.name = 'LocalAttachmentError';
+  }
+}
+
+/**
+ * A queued attachment that still owes its upload HOLDS NO BYTE: there is nothing to send, and no
+ * retry, reload or network can give it any - the file was read empty before it was queued (an
+ * Android picker's `content://` view read at the Send tap, P1 of 1.8.1; see `ownPickedFile.ts`).
+ *
+ * PERMANENT, CLASSIFIED AT THE THROW. It is deliberately NOT a {@link LocalAttachmentError}: that
+ * type is COUNTED as a maybe-passing local failure (a decode the renderer refused) and climbed the
+ * ladder for eight attempts, which is how a member saw a picked photo retry six times before they
+ * withdrew it. This one fails the entry for good at its first meeting, with a line in the thread.
+ */
+export class OutboxAttachmentEmptyError extends Error {
+  constructor(readonly declaredSize: number) {
+    super(`the queued attachment holds no bytes to upload (declared ${declaredSize})`);
+    this.name = 'OutboxAttachmentEmptyError';
   }
 }
 
@@ -768,6 +788,21 @@ export interface OutboxController {
   /** Drain the outbox. Gated on tab leadership here, not by the caller. Coalesces concurrent calls. */
   flush: () => Promise<void>;
   /**
+   * THE MLS STATE IS HANDED TO THE BACKGROUND ENGINES (a mobile app leaving the screen): from now on
+   * this process encrypts nothing - no flush starts a lane, and a running lane stops before its next
+   * attempt - and this resolves once every lane has ended its attempt in flight. The leave awaits it
+   * BEFORE its checkpoint, so the exported state holds every ratchet advance this process made, and
+   * none is made after it: a warm send after the export and a native drain from that export would
+   * both spend the same generation, which the peer refuses as `SecretReuseError` (review of #4249).
+   * Durable for the controller's life, not a clock: only {@link takeBack} lifts it.
+   */
+  handOff: () => Promise<void>;
+  /**
+   * The return has reloaded the state the background engines may have advanced, and reconciled what
+   * they sent: this process drains the queue again, at once if a flush was held meanwhile.
+   */
+  takeBack: () => void;
+  /**
    * ONE GROUP BECAME SENDABLE (a Welcome installed, an external join landed): every entry of it held
    * for that repair skips its backoff ONCE - the `resuming` mark a reconnect gives `transportHeld` -
    * and the queue is drained. An ALLOWLIST: only entries of `conversationId` whose last hold was the
@@ -873,6 +908,12 @@ interface UploadTask {
    * then fails takes the ladder like any message (review of #2061).
    */
   sendDue: boolean;
+  /**
+   * The quote the file answers, read from the FULL row when the transfer started. The lane meets the
+   * entry again through the queue's slim read, which leaves a media row's payload (so its quote)
+   * undecoded: without this the send, the row and the proto were all built with no `replyTo`.
+   */
+  replyTo?: OutboxEntry['replyTo'];
 }
 
 /**
@@ -1137,6 +1178,25 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
   const laneWake = new Map<string, () => void>();
   let disposed = false;
   let backoffTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set by `handOff`, lifted by `takeBack`: this process encrypts nothing meanwhile. */
+  let handedOff = false;
+  /** A flush or a lane was held by the hand-off: `takeBack` owes the queue a flush. */
+  let heldByHandOff = false;
+  /** The hold is said once per hand-off - every trigger meanwhile would repeat the same fact. */
+  let saidHandOffHold = false;
+
+  /** Whether the hand-off holds `what` now; said once per hand-off, and remembered for `takeBack`. */
+  function heldForHandOff(what: string): boolean {
+    if (!handedOff) return false;
+    heldByHandOff = true;
+    if (!saidHandOffHold) {
+      saidHandOffHold = true;
+      log(
+        `[OUTBOX] ${what} held - the MLS state is handed to the background engines until the return reloads it; the queue is kept (said once per hand-off).`
+      );
+    }
+    return true;
+  }
 
   /**
    * The ONE wait on the tab election, shared by every flush that arrives while it is undecided.
@@ -1920,26 +1980,39 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       return;
     }
     const releaseRowWrite = beginConversationRowWrite(holderKey);
+    // AN INSERT, NEVER A REPLACE: a row another writer stored since the fold above (a reaction's
+    // held catch-up write, a re-delivery) is folded onto instead, so its reactions are kept - the
+    // copy on screen may be older than the store (`history-reconciliation.md`, "joined, never
+    // assigned").
     await storage
-      .saveMessage(
-        {
-          id: m.id,
-          conversationId: liveConvId,
-          senderId: m.senderId,
-          content: m.content,
-          timestamp: m.timestamp instanceof Date ? m.timestamp.getTime() : Number(m.timestamp),
-          reactions,
-          serverTimestamp: m.serverTimestamp,
-          isDeleted: m.isDeleted,
-          isEdited: m.isEdited,
-          ...(m.editedAt ? { editedAt: m.editedAt.getTime() } : {}),
-          ...(proofs.authorship ? { authorship: proofs.authorship } : {}),
-          ...(proofs.editProof ? { editProof: proofs.editProof } : {}),
-          ...(proofs.deleteProof ? { deleteProof: proofs.deleteProof } : {}),
-          ...(proofs.restoredUnverified ? { restoredUnverified: true } : {}),
-        },
+      .saveMessagesIfAbsent(
+        [
+          {
+            id: m.id,
+            conversationId: liveConvId,
+            senderId: m.senderId,
+            content: m.content,
+            timestamp: m.timestamp instanceof Date ? m.timestamp.getTime() : Number(m.timestamp),
+            reactions,
+            serverTimestamp: m.serverTimestamp,
+            isDeleted: m.isDeleted,
+            isEdited: m.isEdited,
+            ...(m.editedAt ? { editedAt: m.editedAt.getTime() } : {}),
+            ...(proofs.authorship ? { authorship: proofs.authorship } : {}),
+            ...(proofs.editProof ? { editProof: proofs.editProof } : {}),
+            ...(proofs.deleteProof ? { deleteProof: proofs.deleteProof } : {}),
+            ...(proofs.restoredUnverified ? { restoredUnverified: true } : {}),
+          },
+        ],
         deviceKey()
       )
+      .then(async (written) => {
+        if (written.has(messageId)) return;
+        log(
+          `[OUTBOX] ${messageId.slice(0, 8)}… a row was stored under ${liveConvId.slice(0, 8)}… since the fold - this send is folded onto it`
+        );
+        await foldSend();
+      })
       .catch((e) => log(`[OUTBOX] Persist sent ${messageId.slice(0, 8)}… failed: ${String(e)}`))
       .finally(releaseRowWrite);
   }
@@ -2161,6 +2234,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       conversationIds,
       settled: null,
       sendDue: false,
+      ...(entry.replyTo ? { replyTo: entry.replyTo } : {}),
     };
     uploadTasks.set(entry.id, task);
     const control = new AbortController();
@@ -2523,6 +2597,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       | 'too-large'
       | 'refused'
       | 'unpreparable'
+      | 'empty-attachment'
       | 'removed'
       | 'expired'
       | 'take-lost'
@@ -2590,6 +2665,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         cause === 'too-large' ||
         cause === 'refused' ||
         cause === 'unpreparable' ||
+        cause === 'empty-attachment' ||
         cause === 'expired' ||
         cause === 'take-lost' ||
         cause === 'over-budget' ||
@@ -2609,9 +2685,11 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
                   ? m.outbox_reel_over_budget()
                   : cause === 'over-daily-limit'
                     ? m.upload_over_daily_limit()
-                    : cause === 'unpreparable' && notice
-                      ? notice
-                      : m.outbox_upload_refused();
+                    : cause === 'empty-attachment'
+                      ? m.outbox_attachment_empty()
+                      : cause === 'unpreparable' && notice
+                        ? notice
+                        : m.outbox_upload_refused();
         await deps
           .addMessageToChat?.('system', line, entry.conversationId, { isSystem: true })
           .catch((e: unknown) =>
@@ -3166,8 +3244,15 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // ITS UPLOAD ENDED IN THIS PAGE LIFE: the task holds the payload, bytes dropped, with the ref to
     // send - so the row is not read a second time, and a ref whose row write failed is still sent
     // (that loss costs a second upload only after a kill).
+    // ITS QUOTE COMES BACK WITH IT: the slim row this entry was read as holds no `replyTo`, and a file
+    // sent as a reply went out - and was stored - as a plain photo (seen on the iPhone after a cold
+    // start, 2026-11-27: the peer never had the quote either).
     if (entry.kind === 'media' && task?.settled?.ok)
-      entry = { ...entry, media: task.settled.media };
+      entry = {
+        ...entry,
+        media: task.settled.media,
+        ...(entry.replyTo || !task.replyTo ? {} : { replyTo: task.replyTo }),
+      };
 
     // THE PAYLOAD OF AN ATTACHMENT IS READ HERE AND NOWHERE EARLIER: the queue read returns a media
     // entry as its scheduling columns only, because decoding the file is what froze a Pixel 6a once
@@ -3369,7 +3454,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           uploadPhase = true;
           if (!deps.uploadMedia) throw new Error('uploadMedia callback not provided');
           if (!media.fileBytes || media.fileBytes.length === 0) {
-            throw new LocalAttachmentError('the queued attachment holds no bytes to upload');
+            throw new OutboxAttachmentEmptyError(media.size);
           }
           // CHECK AND CLAIM WITH NO AWAIT BETWEEN THEM (the running-task check at the top is many
           // awaits back): two passes of one lane must never start two transfers of one file.
@@ -3661,6 +3746,16 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     if (e instanceof OutboxPrepareRefusedError) {
       return failPermanently(entry, terminalId, 'unpreparable', e.notice);
     }
+    // AN ATTACHMENT WITH NO BYTE CANNOT BE SENT, BY ANYONE, EVER: failed for good at its first
+    // meeting, with its line in the thread - never the ladder, which retried one six times (P1,
+    // 1.8.1). It accuses: an entry is never queued without its bytes, so reaching this is an
+    // enqueue path that skipped the proof (`ownPickedFile`).
+    if (e instanceof OutboxAttachmentEmptyError) {
+      const line = `[OUTBOX] ${entry.id.slice(0, 8)}… media entry in ${terminalId.slice(0, 8)}… holds NO BYTES (declared ${e.declaredSize}) - it was queued without its file; failed for good`;
+      console.error(line);
+      log(line);
+      return failPermanently(entry, terminalId, 'empty-attachment');
+    }
     if (refusal) {
       const detail = `${entry.kind} entry${entry.media ? ` (${entry.media.size} bytes)` : ''}`;
       const line = `[OUTBOX] ${entry.id.slice(0, 8)}… upload REFUSED (${refusal}: ${String(e).slice(0, 120)}) - ${detail} in ${terminalId.slice(0, 8)}…: no retry can succeed, giving up`;
@@ -3932,6 +4027,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // (promoteOfflineSession calls back here the moment it does). Attempting anyway is not merely
     // wasted - every entry takes a failed attempt and a longer backoff for a send that never had a
     // chance, so the queue is slowest exactly when connectivity returns.
+    if (heldForHandOff('Flush')) return;
     if (connectivity.isOffline) {
       log('[OUTBOX] Flush skipped - offline; the queue is kept intact for the next reconnect.');
       return;
@@ -4016,6 +4112,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     );
     for (;;) {
       if (disposed) return;
+      if (heldForHandOff(`lane ${conversationId.slice(0, 8)}…`)) return;
       laneRerun.delete(conversationId);
       const queue = await readQueue('flush');
       const entries = queue.filter((e) => e.conversationId === conversationId);
@@ -4039,6 +4136,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       // naming it) is not attempted - it would reference a message the peers never received.
       const heldBack = new Set<string>();
       for (const entry of entries) {
+        // The hand-off stops the lane BETWEEN attempts: the one in flight ends, no other starts.
+        if (heldForHandOff(`lane ${conversationId.slice(0, 8)}…`)) return;
         if (dependsOnAny(entry, heldBack)) {
           heldBack.add(entry.id);
           log(`[OUTBOX] ${entry.id.slice(0, 8)}… waits: it depends on a parked message`);
@@ -5506,6 +5605,40 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       return runFlush();
     },
 
+    async handOff(): Promise<void> {
+      handedOff = true;
+      saidHandOffHold = false;
+      // A lane waiting for an upload would otherwise send once it ends: woken now, it stops.
+      for (const wake of laneWake.values()) wake();
+      if (lanes.size > 0) {
+        log(
+          `[OUTBOX] Handing the MLS state off - ${lanes.size} lane(s) end their attempt in flight first.`
+        );
+      }
+      // Re-read each round: a flush that passed its gate before the hand-off may still claim a
+      // lane, which stops at its first check - so this ends.
+      for (let running = [...lanes.values()]; running.length > 0; running = [...lanes.values()]) {
+        await Promise.allSettled(running);
+      }
+      // THEN THE MLS SEAM: the outbox is only one of the paths that advance the ratchet. Every other
+      // one - a group action's send, a history answer, a commit, a frame's decrypt - is parked there
+      // until the return's reload (`BaseMlsService.holdForHandOff`).
+      await mlsService.holdForHandOff();
+    },
+
+    takeBack(): void {
+      // The reload has already ended the MLS hold; ended here too, so no path leaves it held.
+      mlsService.releaseHandOff('the outbox is taken back');
+      if (!handedOff) return;
+      handedOff = false;
+      const owed = heldByHandOff;
+      heldByHandOff = false;
+      log(
+        `[OUTBOX] The MLS state is back in this process - ${owed ? 'the flush held meanwhile runs now' : 'nothing was held'}.`
+      );
+      if (owed) void runFlush();
+    },
+
     resumeGroup(conversationId: string): Promise<void> {
       readyAnnouncements.set(conversationId, (readyAnnouncements.get(conversationId) ?? 0) + 1);
       let resumed = 0;
@@ -5831,7 +5964,7 @@ export function getOutbox(): OutboxController | null {
  * | `promoteOfflineSession` step 4 | a session unlocked offline now has a token AND a socket |
  * | `sessionAuth`'s `onGroupReady`, through {@link resumeOutboxGroup} | one GROUP became sendable; the network never changed |
  * | `sessionAuth` after `initializeConnection` | login finished, which is not a reconnection |
- * | `MainChatPage` leaving the screen, under `holdWhileLeaving` | the iOS background task must last until the owed read marks' send SETTLES; the enqueue hands nobody its end, and this coalesces with it |
+ * | `MainChatPage`'s leaving delivery, run by the leave sequence before the hand-off, under `holdWhileLeaving` | the iOS background task must last until the owed read marks' send SETTLES; the enqueue hands nobody its end, and this coalesces with it |
  *
  * **THE FUSION THAT LOOKS OBVIOUS IS A REGRESSION, AND IT IS THE FIRST THING ANYONE WILL REACH
  * FOR.** `connectivity.onReconnect` binds a flush to `isOffline` clearing, so binding one to

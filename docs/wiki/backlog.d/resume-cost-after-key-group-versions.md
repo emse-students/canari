@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
 The owner's Android log (1.7.1, 2026-11-19..22, 131 resumes) named three costs per resume; the first,
 the key-group passes of unchanged communities, is closed by the key-group versions
 ([offline-and-weak-network](../frontend/offline-and-weak-network.md#a-return-re-reads-the-key-group-only-of-a-community-that-changed-2026-11-22)).

@@ -28,6 +28,13 @@ pub(crate) struct AppState {
 /// account's manager and never waits for a new one.
 pub(crate) const MLS_MANAGER_ABSENT: &str = "MLS_MANAGER_ABSENT";
 
+/// The leading code of a resume reload whose `mls.bin` THIS SESSION'S KEY CANNOT OPEN: the key does
+/// not decode, or the file does not decrypt or parse under it. Retrying cannot change that, so the
+/// WebView reopens the session at the PIN gate (`isMlsReloadUnreadable`, `TauriMlsService`); every
+/// other reload failure (a lock, a read) may pass and is retried. Same convention as
+/// [`MLS_MANAGER_ABSENT`]: the token is the contract, never the sentence after it.
+pub(crate) const MLS_RELOAD_UNREADABLE: &str = "MLS_RELOAD_UNREADABLE";
+
 /// The error string of [`MLS_MANAGER_ABSENT`], built in one place so every command says it the same way.
 pub(crate) fn manager_absent_error() -> String {
     format!("{MLS_MANAGER_ABSENT}: no MLS session is installed in this process")

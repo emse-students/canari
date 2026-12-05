@@ -33,27 +33,27 @@ Canari - décision explicite, pas une simplification par défaut.
 ## Carte d'impact Stripe actuelle (établie par exploration, référence pour tout le reste)
 
 Stripe est intégralement encapsulé dans `apps/core-service/src/payment/` (SDK, webhook, env vars) et
-n'est **jamais** appelé directement par `social-service`, le frontend, ou les services Rust — ceux-ci
+n'est **jamais** appelé directement par `social-service`, le frontend, ou les services Rust - ceux-ci
 passent par les endpoints REST internes de `payment.controller.ts`. C'est la seule frontière à
 traverser : ni le schéma DB de `social-service` (au-delà d'un rename de colonnes), ni le webhook vers
 Le Cercle, ni les routes frontend n'ont besoin de changer de forme, seulement de fournisseur.
 
 Trois primitives à remapper :
-1. **Paiement one-off** (formulaires, boutique, cotisations, posts payants) — Checkout Session
+1. **Paiement one-off** (formulaires, boutique, cotisations, posts payants) - Checkout Session
    `mode: payment` / PaymentIntent direct -> **C2B `request/do`**.
 2. **Marketplace / sous-marchand** (association = Stripe Connect Standard account, destination
    charge `transfer_data.destination`, + la "délégation de paiement" à deux niveaux qui est en réalité
    juste Canari choisissant QUEL compte cible passer à Stripe par appel, pas du routing imbriqué côté
    Stripe) -> **C2B Marketplace** (`business/create`, `business/add-cashier`, permissions par vendeur,
-   + cibler le bon `vendor_token`/Business par requête — à confirmer que Lydia accepte ça sans lien
+   + cibler le bon `vendor_token`/Business par requête - à confirmer que Lydia accepte ça sans lien
    parent-enfant pré-déclaré de son côté).
-3. **Carte enregistrée + débit off-session** (`chargeWithSavedMethod`, Stripe Customer + PaymentMethod)
-   — **aucun équivalent Lydia confirmé**. Question ouverte prioritaire (voir liste Lydia ci-dessous);
+3. **Carte enregistrée + débit off-session** (`chargeWithSavedMethod`, Stripe Customer + PaymentMethod) :
+   **aucun équivalent Lydia confirmé**. Question ouverte prioritaire (voir liste Lydia ci-dessous);
    Lydia est un produit à dominante app-driven (B2C = "envoi d'argent", C2B mentionne un "bouton de
    paiement Lydia"), donc le modèle pourrait être "approbation dans l'app" plutôt que "charge silencieuse
-   serveur-à-serveur" — à trancher avec Lydia avant de coder cette partie.
+   serveur-à-serveur" - à trancher avec Lydia avant de coder cette partie.
 
-Pas d'abonnements Stripe, pas de factures, pas de remboursements existants aujourd'hui — rien à
+Pas d'abonnements Stripe, pas de factures, pas de remboursements existants aujourd'hui - rien à
 migrer sur ces points, mais le remboursement est une question à poser (gap existant, pas introduit par
 la migration).
 
@@ -64,7 +64,7 @@ Introduire une interface `PaymentProvider` dans `core-service` (nouveau fichier,
 `PaymentService` aujourd'hui (onboarding, création de requête de paiement, statut de compte, solde,
 lien de dashboard, charge sur moyen enregistré, vérification de webhook). `PaymentService` devient
 l'orchestrateur qui appelle l'implémentation active ; `StripePaymentProvider` est l'extraction pure de
-l'existant (refactor sans changement de comportement — étape livrable et testable seule).
+l'existant (refactor sans changement de comportement - étape livrable et testable seule).
 
 ### Mapping confirmé Stripe -> Lydia (spec lue en entier, plus aucune supposition sur les champs)
 
@@ -92,23 +92,23 @@ document externe, seulement les deux points listés dans le Livrable A.
 Renommage des identifiants Stripe-spécifiques vers des noms génériques (`stripeCustomerId` ->
 `paymentCustomerId`, `stripeAccountId` -> `paymentAccountId`, `stripeSessionId` -> `paymentRequestId`,
 `stripePaymentIntentId` -> `paymentReference`, `stripeOnboardingComplete` -> `paymentOnboardingComplete`)
-via une migration TypeORM dédiée dans `social-service` et `core-service` — pas de shim de compat
+via une migration TypeORM dédiée dans `social-service` et `core-service` - pas de shim de compat
 (CLAUDE.md : pas de renames "pour compat", pas de code mort). Ce renommage traverse tous les fichiers
 listés dans la carte d'impact ci-dessus ; ils sont déjà inventoriés, pas besoin de les re-découvrir.
 
 ## Phasage
 
-**Phase 0 — Prérequis (bloquant, avant toute ligne de code Lydia)**
+**Phase 0 - Prérequis (bloquant, avant toute ligne de code Lydia)**
 - Récupérer auprès de l'utilisateur : PDF produit C2B / C2B Marketplace / B2C, contenu réel de
   `doc/api/` (copier-coller ou export), et la liste de documents KYC référencée dans le mail
   ("business/add-cashier ... la liste des documents présents ici").
 - Obtenir un compte Lydia Pro + accès homologation pour la plateforme Canari, et au moins un Business
-  de test (pour rejouer la discipline de test déjà en place dans ce repo — comptes de test dédiés,
+  de test (pour rejouer la discipline de test déjà en place dans ce repo - comptes de test dédiés,
   jamais de vraies données).
 - Poser la liste de questions Lydia ci-dessous ; les réponses déterminent si Phase 2 se fait à
   l'identique ou avec un scope réduit sur les deux points "à préserver à tout prix".
 
-**Phase 1 — Extraction de l'interface — FAIT**
+**Phase 1 - Extraction de l'interface - FAIT**
 - `payment-provider.interface.ts`, `stripe-payment-provider.ts` (extraction pure), `payment.service.ts`
   refactoré en orchestrateur. Comportement observable inchangé - les 8 tests `payment/*` existants
   passent tels quels, plus le reste de la suite (90/90), typecheck, lint, format tous verts.
@@ -121,7 +121,7 @@ listés dans la carte d'impact ci-dessus ; ils sont déjà inventoriés, pas bes
   respectifs, inchangés) et interroge `PlatformService.getConfig()` à chaque appel pour savoir lequel
   est actif.
 
-**Phase 2 — `LydiaPaymentProvider`** (partiellement fait ; le reste dépend de decisions/reponses ci-dessous)
+**Phase 2 - `LydiaPaymentProvider`** (partiellement fait ; le reste dépend de decisions/reponses ci-dessous)
 - **Fait** : `request/do` pour le chemin one-off (`createCheckoutSession`), `request/state` pour la
   relecture de session (`retrieveSession`), utilitaire de signature MD5 (`lydia-signature.ts`, testé
   contre l'exemple PHP de la doc). `request/do` ne nécessite AUCUNE signature (confirmé par la doc :
@@ -210,25 +210,25 @@ listés dans la carte d'impact ci-dessus ; ils sont déjà inventoriés, pas bes
   `recipient` = email/tel de l'utilisateur connu, exactement comme le flux Checkout hébergé déjà en
   place pour un nouvel achat sans carte enregistrée - le code s'en trouve simplifié, pas complexifié.
 - Minimum de montant, devise, idempotence : repris des réponses Lydia (Stripe impose 50 centimes,
-  `forms.service.ts:428-435` — la valeur Lydia remplace cette constante, pas la logique).
+  `forms.service.ts:428-435` - la valeur Lydia remplace cette constante, pas la logique).
 
-**Phase 3 — Webhook**
+**Phase 3 - Webhook**
 - Remplacer `stripe.webhooks.constructEvent` par le schéma de signature Lydia (à documenter dès qu'on
   l'a). Le fan-out interne (marquer submission payée, fulfillment produit, `dispatchCercleWebhook`)
   reste identique en forme ; seul le nom du champ d'idempotence change
-  (`stripePaymentIntentId` -> `paymentReference`), et Le Cercle ne voit qu'une chaîne opaque unique —
+  (`stripePaymentIntentId` -> `paymentReference`), et Le Cercle ne voit qu'une chaîne opaque unique -
   aucune coordination avec le mainteneur du Cercle nécessaire tant que le champ reste une string unique par transaction.
 
-**Phase 4 — Frontend**
+**Phase 4 - Frontend**
 - `stripeCallbacks.ts` -> nom générique, cible de redirection Lydia à la place de Checkout.
 - Pages légales (`cgu`, `privacy`) : remplacer la mention de sous-traitant Stripe par Lydia.
 - Copie UI ("Stripe Connect" -> "compte Lydia Pro") dans les écrans d'admin association.
 - Supprimer la variable `STRIPE_PUBLISHABLE_KEY`/`VITE_STRIPE_PUBLISHABLE_KEY` (déjà morte aujourd'hui,
-  jamais consommée) sauf si Lydia impose une clé publique pour un widget carte inline — dans ce cas,
+  jamais consommée) sauf si Lydia impose une clé publique pour un widget carte inline - dans ce cas,
   par défaut on garde le modèle "redirection hébergée" actuel (comme le fallback 3DS déjà en place dans
   `PaymentModal.svelte:84-85`) plutôt que d'introduire un widget inline, sauf si Lydia n'offre que ça.
 
-**Phase 5 — Bascule**
+**Phase 5 - Bascule**
 - Comportement derrière le switch admin `platform_config.paymentProvider`, testé de bout en bout en homologation avec de
   vrais achats de test (même discipline que la campagne cross-client : observation systématique, pas
   seulement l'assertion).
@@ -239,7 +239,7 @@ listés dans la carte d'impact ci-dessus ; ils sont déjà inventoriés, pas bes
   (`payments.md`, `cotisations.md`, `services/core-service.md`, `architecture.md`, `glossary.md`,
   `api-surface.md`), `CHANGELOG.md`.
 
-## Livrable A — Questions à poser à Lydia
+## Livrable A - Questions à poser à Lydia
 
 La spec technique complète (56 pages) répond déjà à l'essentiel de ce qui aurait dû être demandé -
 champs, signature, webhooks, permissions, erreurs sont tous documentés et intégrés au tableau
@@ -284,11 +284,11 @@ ci-dessus. **2026-09-18 : cinq des huit points ci-dessous sont désormais répon
   l'état - à demander explicitement, avec la fréquence de renvoi éventuelle du webhook en cas
   d'échec.
 
-## Livrable B — Ce que l'association doit organiser
+## Livrable B - Ce que l'association doit organiser
 
 - **Gouvernance des comptes Business** : qui, pour chaque club/association actuellement onboardé sur
   Stripe Connect, a l'autorité légale de signer l'ouverture d'un compte Lydia Pro (représentant
-  légal) — organiser la collecte avant la bascule, pas après.
+  légal) - organiser la collecte avant la bascule, pas après.
 - **Campagne de collecte KYC** : dès que la liste de documents `business/add-cashier` est connue,
   relancer chaque association comme lors de l'onboarding Stripe initial ; sans ça, certaines ne
   pourront plus encaisser au jour de bascule.
@@ -296,7 +296,7 @@ ci-dessus. **2026-09-18 : cinq des huit points ci-dessous sont désormais répon
   et déclencher les virements (payout) avant la désactivation de Stripe, sous peine de perdre l'accès
   à ces fonds.
 - **Adoption utilisateur / app Lydia** : contrairement à Stripe (carte bancaire pure web), Lydia est
-  fondamentalement app-driven (B2C = "envoi d'argent", bouton/app de confirmation) — évaluer si les
+  fondamentalement app-driven (B2C = "envoi d'argent", bouton/app de confirmation) - évaluer si les
   utilisateurs (étudiants, adhérents) ont déjà l'app, sinon prévoir un plan de communication/onboarding
   avant la bascule, pas un simple changelog.
 - **Validation légale** : mise à jour des CGU/politique de confidentialité (sous-traitant de paiement)
@@ -309,7 +309,7 @@ ci-dessus. **2026-09-18 : cinq des huit points ci-dessous sont désormais répon
 
 Aucune implémentation de code Lydia concret n'est possible avant Phase 0. Une fois les documents
 reçus : rejouer en homologation un achat réel de bout en bout (formulaire payant, produit boutique,
-onboarding d'un Business de test, webhook de confirmation observé et pas seulement asserté — la règle
+onboarding d'un Business de test, webhook de confirmation observé et pas seulement asserté - la règle
 "un feu vert n'est pas un système qui fonctionne" de CLAUDE.md s'applique ici comme partout ailleurs),
 puis étendre la discipline de campagne cross-client existante avec un smoke-test paiement avant la
 bascule production.

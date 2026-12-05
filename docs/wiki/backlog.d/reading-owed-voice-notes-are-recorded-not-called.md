@@ -1,6 +1,16 @@
 ## Reading owed - voice notes are recorded, not captured as a phone call (both phones)
 
-target: 1.8.2
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+
+_2026-11-27: moved to 1.8.3 when 1.8.2 shipped._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
@@ -100,7 +110,7 @@ playback normalisation" is not a property of the law, so it cannot be closed by 
 target (-16 to -18, the lever named above, peak clamp kept). **Still open:** that call, the iPhone half (row 1's capture line shows no
 `noise`/`agc`, mono on the iPhone, rows 3, 6 and 7).
 
-**2026-11-22, `1.8.0-alpha.1` triage (readings rule).** Loudness is decided: the owner chose a playback law of its own for voice notes ([decisions](../decisions/owner-decisions-of-2026-11-22.md), item 6, [the entry](voice-notes-have-their-own-playback-loudness-law.md)), so row 3's loudness leaves this entry. Fix shipped in `1.7.3`, takeable now. Left for the next phone sitting: the iPhone's capture line (row 1) and mono file (row 3), row 6 on the iPhone and once on the Mi 9T, row 7 on the Mi 9T and once on the iPhone.
+**2026-11-22, `1.8.0-alpha.1` triage (readings rule).** Loudness is decided: the owner chose a playback law of its own for voice notes ([decisions](../decisions/owner-decisions-of-2026-11-22.md), item 6, [built in 1.8.2](../frontend/sounds.md#a-voice-note-is-a-recording-not-a-call-owner-2026-11-20)), so row 3's loudness leaves this entry. Fix shipped in `1.7.3`, takeable now. Left for the next phone sitting: the iPhone's capture line (row 1) and mono file (row 3), row 6 on the iPhone and once on the Mi 9T, row 7 on the Mi 9T and once on the iPhone.
 
 **2026-11-23, [`1.8.0-alpha.2`](../device-verification.md#the-readings-of-2026-11-23-180-alpha2-the-resume-with-salons-the-share-shortcuts-the-keyboard-on-a-photo-dm-the-inactive-iphone) (iPhone 12): row 7, the release that sends, is CLOSED, not takeable.** WDA cannot release a hold so that it sends; `VoiceRecorder.gesture.svelte.test.ts` covers the send on a plain release. Left: the iPhone half (rows 1, 3 and 6).
 
@@ -117,3 +127,10 @@ target (-16 to -18, the lever named above, peak clamp kept). **Still open:** tha
 **2026-11-25, `1.8.1-alpha.1` (iPhone 12): row 1 PASS again.** A note through the lock gesture in a DM: `capture as recording (call phase none)`, `the microphone reports unknown (ch=unreported): recorded through a one-channel downmix at 48000 Hz, context suspended`, `capture: echo=false noise=unsupported agc=unsupported rate=48000 size=unreported ch=unsupported rec=mono-downmix ... mime=audio/mp4 bps=192000`, `downmix context running`; no `downmix context did not start`, no field `undefined`; the audio session `ambient -> play-and-record` for the note and back to `ambient` at release. **Still owed, and only this:** the loudspeaker after a note (row 2), read by ear on the iPhone.
 
 **2026-11-25, `1.8.1-alpha.2` (Mi 9T): rows 1, 2, 6 and 7 PASS; row 3 still owed.** Capture line `echo=false noise=false agc=false ch=1 rec=as-granted`; `dumpsys audio` while holding: mode NORMAL, source CAMCORDER. A press through the permission prompt logged `the press was interrupted while arming (page hidden)` and recovered; a banner during a 12 s hold did not end it. **Still owed:** row 3 (loudness, spectral cutoff, Bluetooth headset): the notes were near-silent because no real sound reached the phone; it needs a voice or a source at the microphone, or the headset.
+
+**2026-11-25, `1.8.2-alpha.1` (written down 2026-11-30).** Mi 9T: rows 1 and 2 PASS, row 3 not taken.
+iPhone 12: row 1 PASS; row 3's container is now MONO (`channels=1`, it was 2 on `1.8.0-alpha.4`), the
+loudness comparison itself not taken; row 2 partial; rows 6 and 7 not taken that day (already closed on
+the iPhone on 2026-11-23). **Still owed:** row 3's sound on both phones.
+
+**2026-11-30, `1.8.4-alpha.6` ([Mi 9T sitting](../device-verification.md#the-mi-9t-readings-of-2026-11-30-afternoon-184-alpha6-build-100800406-photos-replies-jumps-links-the-sync-notice)): rows 1 and 2 PASS again, nothing new owed on the Mi 9T.** A 6.8 s and a 5.8 s note held in a dev DM: `capture as recording (call phase none)`, `the microphone reports one channel: recorded as granted`, `capture: echo=false noise=false agc=false rate=48000 size=16 ch=1 rec=as-granted device=unlabelled mime=audio/mp4 bps=128000`; `dumpsys audio` while holding: `Requested mode = MODE_NORMAL`, `Actual mode = MODE_NORMAL`; both notes sent (`encryptAndUpload: audio/mp4;codecs=opus`). Still owed: the iPhone's loudspeaker by ear (row 2).

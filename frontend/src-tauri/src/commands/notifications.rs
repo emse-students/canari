@@ -56,6 +56,10 @@
 /// message: `body` is then the emoji and `sender_*` the actor, and Kotlin posts the push's own
 /// reaction composition on `canari_reactions_v2` under `reaction:<groupId>` - the WebView raises it
 /// only while the app is in front with that conversation off screen, where the push is dropped.
+/// `announced` is EVERY message the banner stands for (empty for a reaction): a catch-up flush draws
+/// the last of N, and the Kotlin builder asks its announced set for all N and records them all -
+/// one of them nobody announced is enough to alert (review of #4340, 2026-12-01), as the iOS page
+/// asks `claim_message_announcement`. Handed over as one string ([`encode_announced`]).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn notify_native_message(
@@ -71,21 +75,24 @@ pub(crate) fn notify_native_message(
     author_proven: bool,
     is_group: Option<bool>,
     reaction: bool,
+    announced: Vec<AnnouncedMessageArg>,
 ) -> bool {
     #[cfg(target_os = "android")]
     {
         use jni::objects::{JObject, JValue};
 
+        let announced = encode_announced(&announced);
         with_native_builder(|env, class| {
-            // Built in one pass so that a failure names WHICH argument failed: five separate matches
-            // would say the same thing five times, and one shared message would say nothing.
-            let mut args = Vec::with_capacity(5);
+            // Built in one pass so that a failure names WHICH argument failed: six separate matches
+            // would say the same thing six times, and one shared message would say nothing.
+            let mut args = Vec::with_capacity(6);
             for (value, what) in [
                 (&group_id, "groupId"),
                 (&sender_id, "senderId"),
                 (&sender_name, "senderName"),
                 (&group_name, "groupName"),
                 (&body, "body"),
+                (&announced, "announced"),
             ] {
                 match env.new_string(value) {
                     Ok(s) => args.push(s),
@@ -120,7 +127,7 @@ pub(crate) fn notify_native_message(
             .call_static_method(
                 class,
                 "notifyMessageFromWebSocket",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJIZLjava/lang/Boolean;Z)Z",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJJIZLjava/lang/Boolean;ZLjava/lang/String;)Z",
                 &[
                     (&args[0]).into(),
                     (&args[1]).into(),
@@ -134,6 +141,7 @@ pub(crate) fn notify_native_message(
                     JValue::Bool(u8::from(author_proven)),
                     (&is_group_arg).into(),
                     JValue::Bool(u8::from(reaction)),
+                    (&args[5]).into(),
                 ],
             )
             .and_then(|v| v.z())
@@ -169,9 +177,23 @@ pub(crate) fn notify_native_message(
             author_proven,
             is_group,
             reaction,
+            announced,
         );
         false
     }
+}
+
+/// The wire form of a banner's messages for the Kotlin builder, `<at>:<serverAt>:<sender>` joined
+/// by `;`
+/// (`AlertedMessage.parseAnnounced` reads it). One string rather than a Java list: the JNI door is a
+/// static call with flat arguments, and a sender id is a UUID, which holds neither separator.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn encode_announced(messages: &[AnnouncedMessageArg]) -> String {
+    messages
+        .iter()
+        .map(|m| format!("{}:{}:{}", m.at, m.server_at, m.sender_id))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 /// Runs `call` against `CanariFirebaseMessagingService` on a thread attached to the JVM - the ONE
@@ -342,6 +364,329 @@ pub(crate) fn cancel_conversation_notifications(group_id: String, reason: String
     }
 }
 
+/// One notice banner's link as the shade listed it, and - on Android - the latest post time (ms)
+/// of the banners filed under it at that moment. The page hands it back unchanged to
+/// [`remove_delivered_notices`], which takes down only what was posted no later than that instant:
+/// the row the page marked seen and the banner it removes are the same notice. iOS carries no
+/// instant (`None`) and removes by link (`notice-seen.md` names that window).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedNotice {
+    deep_link: String,
+    posted_at: Option<i64>,
+}
+
+/// The line separator of a list of notice links on the native wire, both ways and on both
+/// platforms: `CanariNoticeBanners` (iOS) and `NoticeBannerTag.LINE_SEPARATOR` (Android) use it. A
+/// deep link is a URL, which holds no raw line feed or tab, so one string carries the list.
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android", test)),
+    allow(dead_code)
+)]
+const NOTICE_LINE_SEPARATOR: char = '\n';
+
+/// Android's field separator inside a line, `<postedAt>\t<deepLink>` (`NoticeBannerTag.FIELD_SEPARATOR`).
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+const NOTICE_FIELD_SEPARATOR: char = '\t';
+
+/// The links a native listing joined with [`NOTICE_LINE_SEPARATOR`]; empty pieces are dropped (iOS).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn split_notice_links(joined: &str) -> Vec<String> {
+    joined
+        .split(NOTICE_LINE_SEPARATOR)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `links` as the one string iOS splits back.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn join_notice_links(links: &[String]) -> String {
+    links.join(NOTICE_LINE_SEPARATOR.encode_utf8(&mut [0; 4]))
+}
+
+/// Android's listing (`NoticeBannerTag.encode`): one `<postedAt>\t<deepLink>` line per link. A line
+/// that does not parse is dropped and accused here - the banner it named stays.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn decode_listed_notices(encoded: &str) -> Vec<ListedNotice> {
+    let mut listed = Vec::new();
+    for line in encoded
+        .split(NOTICE_LINE_SEPARATOR)
+        .filter(|l| !l.is_empty())
+    {
+        match line
+            .split_once(NOTICE_FIELD_SEPARATOR)
+            .and_then(|(at, link)| Some((at.parse::<i64>().ok()?, link)))
+        {
+            Some((at, link)) if !link.is_empty() => listed.push(ListedNotice {
+                deep_link: link.to_owned(),
+                posted_at: Some(at),
+            }),
+            _ => log::error!(
+                "[NOTIF] a line of the Android notice listing does not parse ({} chars) - its banner stays",
+                line.len()
+            ),
+        }
+    }
+    listed
+}
+
+/// `notices` in Android's wire form, for `removeNoticeBannersFromWebView`. A notice without an
+/// instant cannot be bounded, so it is left out and accused: only Android's listing hands one out,
+/// always with its instant.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn encode_listed_notices(notices: &[ListedNotice]) -> String {
+    let mut lines = Vec::with_capacity(notices.len());
+    for notice in notices {
+        match notice.posted_at {
+            Some(at) => lines.push(format!("{at}{NOTICE_FIELD_SEPARATOR}{}", notice.deep_link)),
+            None => log::error!(
+                "[NOTIF] a notice asked off Android carries no post time - its banner is NOT taken down"
+            ),
+        }
+    }
+    lines.join(NOTICE_LINE_SEPARATOR.encode_utf8(&mut [0; 4]))
+}
+
+/// Android: the notice lines `CanariFirebaseMessagingService.noticeBannerLinksFromWebView` reads
+/// from the shade's tags and post times, still encoded; `None` when the builder was not reached or
+/// threw (accused there or here). Blocking: a binder call, run on a blocking thread by
+/// [`list_delivered_notices`].
+#[cfg(target_os = "android")]
+fn android_notice_links() -> Option<String> {
+    let mut encoded: Option<String> = None;
+    let reached = with_native_builder(|env, class| {
+        let value = match env
+            .call_static_method(
+                class,
+                "noticeBannerLinksFromWebView",
+                "()Ljava/lang/String;",
+                &[],
+            )
+            .and_then(|v| v.l())
+        {
+            Ok(value) => jni::objects::JString::from(value),
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] noticeBannerLinksFromWebView failed: {e} - the notice banners were NOT listed"
+                );
+                return false;
+            }
+        };
+        // Bound to a local so the borrow of `value` ends before it is dropped.
+        let read = env.get_string(&value).map(String::from);
+        match read {
+            Ok(s) => {
+                encoded = Some(s);
+                true
+            }
+            Err(e) => {
+                log::error!("[NOTIF] the notice listing is not a string: {e} - NOT listed");
+                false
+            }
+        }
+    });
+    encoded.filter(|_| reached)
+}
+
+/// Android: cancels the notice banners `encoded` names, each bounded by its listed post time
+/// (`CanariFirebaseMessagingService.removeNoticeBannersFromWebView`), before it returns. Blocking:
+/// run on a blocking thread by [`remove_delivered_notices`].
+#[cfg(target_os = "android")]
+fn android_remove_notice_links(encoded: &str) -> bool {
+    with_native_builder(|env, class| {
+        let links = match env.new_string(encoded) {
+            Ok(links) => links,
+            Err(e) => {
+                log::error!("[NOTIF] new_string failed: {e} - the seen notices' banners stay");
+                return false;
+            }
+        };
+        match env
+            .call_static_method(
+                class,
+                "removeNoticeBannersFromWebView",
+                "(Ljava/lang/String;)Z",
+                &[(&links).into()],
+            )
+            .and_then(|v| v.z())
+        {
+            // Kotlin logs how many it cancelled, and accuses a refusal there.
+            Ok(done) => done,
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] removeNoticeBannersFromWebView failed: {e} - the seen notices' banners stay"
+                );
+                false
+            }
+        }
+    })
+}
+
+/// The notice banners (social and form pushes) the system shade holds, one per link - what the page
+/// resolves with its own router to decide which ones it has seen (`noticeShade.ts`), and hands back
+/// unchanged to [`remove_delivered_notices`]. Empty off iOS and Android, and when the shade could not
+/// be read (accused where it failed).
+///
+/// iOS: the Notification Center answers through a completion handler, which resumes this command -
+/// no thread is held (this is not the main thread's to block) and no clock decides when it ends.
+///
+/// Android: each banner's TAG (`notice:<deepLink>`) and post time are read, and nothing else
+/// ([`android_notice_links`]). The notification plugin's `active()` was the listing until
+/// 2026-12-05: it read every extra of every notification with `Bundle.getString`, and Android 16's
+/// Boolean `android.reduced.images` made each call log a ClassCastException stack per notification.
+#[tauri::command]
+pub(crate) async fn list_delivered_notices() -> Vec<ListedNotice> {
+    #[cfg(target_os = "android")]
+    {
+        log::debug!("[NOTIF] listing the notice banners (Android shade, by tag)");
+        match tauri::async_runtime::spawn_blocking(android_notice_links).await {
+            Ok(Some(encoded)) => decode_listed_notices(&encoded),
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] the notice listing's thread ended without an answer: {e} - banners stay"
+                );
+                Vec::new()
+            }
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        use block2::RcBlock;
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use std::ffi::{c_char, CStr};
+        use std::sync::Mutex;
+
+        let Some(class) = AnyClass::get(c"CanariNoticeBanners") else {
+            log::error!(
+                "[NOTIF] CanariNoticeBanners is not loaded - the notice banners cannot be listed"
+            );
+            return Vec::new();
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<ListedNotice>>();
+        let tx = Mutex::new(Some(tx));
+        // The block (not Send) lives in this inner scope, which ends BEFORE the await: the command's
+        // future must be Send.
+        {
+            let block = RcBlock::new(move |joined: *mut AnyObject| {
+                let links = if joined.is_null() {
+                    Vec::new()
+                } else {
+                    // SAFETY: `joined` is the NSString the handler passes, alive for this call.
+                    let utf8: *const c_char = unsafe { msg_send![joined, UTF8String] };
+                    if utf8.is_null() {
+                        Vec::new()
+                    } else {
+                        // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
+                        // iOS removes by link and carries no instant (`ListedNotice`).
+                        split_notice_links(&unsafe { CStr::from_ptr(utf8) }.to_string_lossy())
+                            .into_iter()
+                            .map(|deep_link| ListedNotice {
+                                deep_link,
+                                posted_at: None,
+                            })
+                            .collect()
+                    }
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(links);
+                }
+            });
+            // SAFETY: `deliveredDeepLinksThen:` is a class method declared `+ (void)` taking one block in
+            // canari_push.mm; the block is copied by the callee and called once.
+            unsafe {
+                let _: () = msg_send![class, deliveredDeepLinksThen: &*block];
+            }
+        }
+        // The handler is the only sender: a dropped one (never called) ends the wait as an error.
+        rx.await.unwrap_or_else(|_| {
+            log::error!("[NOTIF] the notice listing was dropped without an answer - banners stay");
+            Vec::new()
+        })
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Takes down the banners of `notices`, as [`list_delivered_notices`] listed them - the page saw
+/// their notice. Returns whether the removal was asked; `false` for an empty ask (logged) and off iOS
+/// and Android.
+///
+/// iOS queues the removal on the Notification Center (`CanariNoticeBanners`), by link. Android
+/// cancels, on a blocking thread and before this returns ([`android_remove_notice_links`]), every
+/// banner whose TAG names one of the links AND that was posted no later than the listing saw: a
+/// banner posted after it announces a notice whose row the page has not marked seen, and stays.
+/// Matched by tag, so nothing but a notice's banner can go. ASYNC so the Android binder calls never
+/// run on the main thread.
+#[tauri::command]
+pub(crate) async fn remove_delivered_notices(notices: Vec<ListedNotice>) -> bool {
+    if notices.is_empty() {
+        log::warn!("[NOTIF] remove_delivered_notices asked with no notice - nothing taken down");
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    {
+        let count = notices.len();
+        let encoded = encode_listed_notices(&notices);
+        match tauri::async_runtime::spawn_blocking(move || android_remove_notice_links(&encoded))
+            .await
+        {
+            Ok(done) => done,
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] the removal's thread ended without an answer: {e} - {count} seen link(s), their banners may stay"
+                );
+                false
+            }
+        }
+    }
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use std::ffi::CString;
+
+        let deep_links: Vec<String> = notices.into_iter().map(|n| n.deep_link).collect();
+        let Ok(joined) = CString::new(join_notice_links(&deep_links)) else {
+            log::error!("[NOTIF] a notice link with a NUL byte - nothing taken down");
+            return false;
+        };
+        let (Some(class), Some(str_class)) = (
+            AnyClass::get(c"CanariNoticeBanners"),
+            AnyClass::get(c"NSString"),
+        ) else {
+            log::error!(
+                "[NOTIF] CanariNoticeBanners is not loaded - the seen notices' banners stay"
+            );
+            return false;
+        };
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: `stringWithUTF8String:` takes a NUL-terminated C string that outlives the call
+            // (`joined`), and `removeDeliveredWithDeepLinks:` is a class method declared `+ (BOOL)`
+            // taking one NSString in canari_push.mm; it only schedules work on the notification centre.
+            unsafe {
+                let ns: *mut AnyObject =
+                    msg_send![str_class, stringWithUTF8String: joined.as_ptr()];
+                let queued: bool = msg_send![class, removeDeliveredWithDeepLinks: ns];
+                log::debug!(
+                    "[NOTIF] taking down {} seen notice banner(s): queued={queued}",
+                    deep_links.len()
+                );
+                queued
+            }
+        })
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let _ = notices;
+        false
+    }
+}
+
 /// What the page's ask of the announced-messages ledger answered (`mobile::announced`).
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,14 +701,19 @@ pub(crate) struct MessageAnnouncement {
 }
 
 /// One message a page banner covers: its sender and its instant, the two halves of its key in the
-/// announced-messages ledger with the conversation (`mobile::announced::announce_key`).
+/// announced-messages ledger with the conversation (`mobile::announced::announce_key`) on iOS, and
+/// of its identity in the builder's announced set on Android (`AlertedMessage`).
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-// Read on iOS only, where the ledger is.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+// Read on iOS (the shared ledger) and on Android (the builder's announced set).
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub(crate) struct AnnouncedMessageArg {
     sender_id: String,
     at: i64,
+    /// The server's acceptance of the message (0 when unknown). Not part of the iOS key; Android
+    /// matches it against the line of a push it could not read, recorded by this instant alone.
+    #[serde(default)]
+    server_at: i64,
 }
 
 /// iOS: the page asks, BEFORE it raises the one banner covering `messages` of `conversation_id`,
@@ -531,14 +881,17 @@ pub(crate) fn write_avatar_mirror(
     Ok(())
 }
 
-/// The bytes of one face from the base64 the WebView sends; an undecodable string is refused by
-/// name rather than written as an empty or truncated file.
+/// The most bytes one face may carry. The WebView sends thumbnails of a few KB (7.5 KB measured on
+/// the Mi 9T); this is a bound on what a broken caller can make the app write, not a size target.
+#[cfg(any(target_os = "android", test))]
+const AVATAR_MAX_BYTES: usize = 1024 * 1024;
+
+/// The bytes of one face from the base64 the WebView sends (`crate::ipc_base64`); an undecodable or
+/// oversized string is refused by name rather than written as an empty or truncated file.
 #[cfg(any(target_os = "android", test))]
 fn decode_avatar_b64(data_b64: &str) -> Result<Vec<u8>, String> {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD
-        .decode(data_b64)
-        .map_err(|e| format!("{} chars that are not base64: {e}", data_b64.len()))
+    crate::ipc_base64::decode_bounded(data_b64, AVATAR_MAX_BYTES)
+        .map_err(|refusal| format!("{} chars refused: {refusal:?}", data_b64.len()))
 }
 
 /// Hands the bytes of a face the WebView has just drawn to the notification's cache (Android).
@@ -590,6 +943,7 @@ mod avatar_mirror_tests {
             vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10]
         );
         assert!(decode_avatar_b64("not base64!").is_err());
+        assert!(decode_avatar_b64(&"A".repeat(2 * super::AVATAR_MAX_BYTES)).is_err());
     }
 
     const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10];
@@ -633,5 +987,98 @@ mod avatar_mirror_tests {
         assert!(write_avatar_mirror(&dir, " ", JPEG).is_err());
         assert!(!dir.join("files/avatar_u1.jpg").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod announced_wire_tests {
+    use super::{encode_announced, AnnouncedMessageArg};
+
+    /// The form `AlertedMessage.parseAnnounced` reads (`AlertedMessageTest` parses this very string).
+    #[test]
+    fn joins_each_instant_and_sender_the_way_the_kotlin_builder_reads_them() {
+        let messages = vec![
+            AnnouncedMessageArg {
+                sender_id: "u-1".into(),
+                at: 1_000,
+                server_at: 1_100,
+            },
+            AnnouncedMessageArg {
+                sender_id: "u-2".into(),
+                at: 2_000,
+                server_at: 0,
+            },
+        ];
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1;2000:0:u-2");
+        assert_eq!(encode_announced(&[]), "");
+    }
+}
+
+#[cfg(test)]
+mod notice_link_wire_tests {
+    use super::{
+        decode_listed_notices, encode_listed_notices, join_notice_links, split_notice_links,
+        ListedNotice,
+    };
+
+    fn listed(link: &str, at: Option<i64>) -> ListedNotice {
+        ListedNotice {
+            deep_link: link.into(),
+            posted_at: at,
+        }
+    }
+
+    /// The form `CanariNoticeBanners` (iOS) reads back.
+    #[test]
+    fn an_ios_list_of_links_round_trips_through_its_one_string() {
+        let links = vec![
+            "fr.emse.canari://bookings".to_string(),
+            "fr.emse.canari://post/abc".to_string(),
+        ];
+        let joined = join_notice_links(&links);
+        assert_eq!(joined.lines().count(), 2);
+        assert_eq!(split_notice_links(&joined), links);
+        assert!(split_notice_links("").is_empty());
+    }
+
+    /// The form `NoticeBannerTag.encode` writes and `NoticeBannerTag.decode` reads
+    /// (`NoticeBannerTagTest` pins the same string).
+    #[test]
+    fn an_android_listing_round_trips_with_each_link_s_post_time() {
+        let wire = "1000\tfr.emse.canari://bookings\n2000\tfr.emse.canari://post/abc";
+        let notices = decode_listed_notices(wire);
+        assert_eq!(
+            notices,
+            vec![
+                listed("fr.emse.canari://bookings", Some(1000)),
+                listed("fr.emse.canari://post/abc", Some(2000)),
+            ]
+        );
+        assert_eq!(encode_listed_notices(&notices), wire);
+        assert!(decode_listed_notices("").is_empty());
+    }
+
+    #[test]
+    fn a_malformed_line_or_a_notice_without_an_instant_is_left_out() {
+        assert_eq!(
+            decode_listed_notices("x\tfr.emse.canari://a\n1\t\nno-tab\n5\tfr.emse.canari://b"),
+            vec![listed("fr.emse.canari://b", Some(5))]
+        );
+        assert_eq!(
+            encode_listed_notices(&[
+                listed("fr.emse.canari://a", None),
+                listed("fr.emse.canari://b", Some(5))
+            ]),
+            "5\tfr.emse.canari://b"
+        );
+    }
+
+    /// The page reads and sends back these fields (`noticeShade.ts`).
+    #[test]
+    fn a_listed_notice_crosses_to_the_page_in_camel_case() {
+        assert_eq!(
+            serde_json::to_string(&listed("fr.emse.canari://bookings", Some(7))).unwrap(),
+            r#"{"deepLink":"fr.emse.canari://bookings","postedAt":7}"#
+        );
     }
 }

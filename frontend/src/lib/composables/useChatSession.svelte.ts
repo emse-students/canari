@@ -38,6 +38,7 @@ import {
   endSessionImpl,
   endLostSessionImpl,
   settleSessionEndByRevocationImpl,
+  endVisitorSessionImpl,
   nativeStorageLoginImpl,
   biometricLoginImpl,
   resetDeviceAsFreshImpl,
@@ -48,6 +49,9 @@ import {
   releaseDeletedAccountImpl,
   recoverPinImpl,
   changePinImpl,
+  resealAfterResetElsewhereImpl,
+  resealAppliesImpl,
+  pinResetElsewhereSuspectedImpl,
 } from './session/sessionAuth';
 import {
   dismissBiometricPromptImpl,
@@ -204,7 +208,6 @@ export function useChatSession() {
     setDeviceKey: (v) => {
       deviceKeyB64 = v;
     },
-    getAuthToken: () => authToken,
     setAuthToken: (v) => {
       authToken = v;
     },
@@ -230,7 +233,7 @@ export function useChatSession() {
     setIsLoggedIn: (v) => {
       isLoggedIn = v;
       // The one writer of the flag is the one writer of the awaitable form (`mlsReadiness.ts`).
-      setMlsReady(v);
+      setMlsReady(v, v ? mlsHolder.current() : null);
       publishDelegationReadiness();
     },
     isWsConnected: () => isWsConnected,
@@ -330,8 +333,11 @@ export function useChatSession() {
     // A gesture this tab handed over as a follower is adopted by the page the reload starts, the
     // leader now, rather than removed as a closed tab's (`tabCommitDelegation.ts`).
     carryTabCommitRequesterAcrossReload();
-    rememberSelectionForReload(log);
-    setTimeout(() => window.location.reload(), 50);
+    // The open conversation is read at the reload, not before: a pick made meanwhile is the one kept.
+    setTimeout(() => {
+      rememberSelectionForReload(log);
+      window.location.reload();
+    }, 50);
     return true;
   }
 
@@ -384,14 +390,20 @@ export function useChatSession() {
     // live session, so no socket to close and no copy to drop - and no reload, which would throw the
     // member out of the keypad or the recovery screen. It rejoins the election at its next login.
     if (cause === 'session-cannot-serve') return;
-    tabLeaderSessionCb?.log('[TAB] Leadership released - reloading as follower.');
-    if (tabLeaderSessionCb) rememberSelectionForReload(tabLeaderSessionCb.log);
+    const cb = tabLeaderSessionCb;
+    cb?.log('[TAB] Leadership released - reloading as follower.');
     // THE SOCKET GOES NOW, not with the reload: a lock released by a FREEZE (`tabLeader.ts`) reloads
     // only once the page is resumed, and the frames queued meanwhile must reach the new leader, never
     // this copy. The pause detaches the handlers, so nothing more is read or acknowledged here.
     if (isLoggedIn) pauseConnectionImpl(ctx);
     if (typeof window === 'undefined') return;
-    const reload = () => setTimeout(() => window.location.reload(), 50);
+    // THE OPEN CONVERSATION IS READ AT THE RELOAD, after the drain below, not when the lead went: the
+    // reader may pick another meanwhile, and the newest pick is the one the next load restores.
+    const reload = () =>
+      setTimeout(() => {
+        if (cb) rememberSelectionForReload(cb.log);
+        window.location.reload();
+      }, 50);
     // NOT WHILE A DRAIN STILL HOLDS ROWS IN ITS UI BUFFER (second review of #3321). A checkpoint that
     // landed before the lead left may hold a frame's ratchet advance and its seen mark while the
     // frame's row is only stored when the drain's window closes: reloading in between loses the
@@ -440,7 +452,7 @@ export function useChatSession() {
     set pinIntent(v: PinIntent) {
       pinIntent = v;
     },
-    /** Device key (base64, 44 chars) derived from the PIN — used for MLS + local encryption. */
+    /** Device key (base64, 44 chars) derived from the PIN - used for MLS + local encryption. */
     get deviceKeyB64() {
       return deviceKeyB64;
     },
@@ -555,14 +567,21 @@ export function useChatSession() {
       if (callServiceMls === svc) return;
       callServiceMls = svc;
       log(isTauriRuntime() ? 'Initialised in TAURI mode' : 'Initialised in WEB mode (WASM)');
-      // The replaced service (an account switch) withdraws what it told the native ring, so its
-      // holder does not outlive it (`CallService.retireFromPageRing`).
-      callService?.retireFromPageRing();
-      callService = new CallService(svc);
+      // The replaced service (an account switch) ends its call locally and withdraws what it told
+      // the native ring, so neither outlives it, and it sends nothing more (`CallService.retire`).
+      callService?.retire('the session built a new call service over a new client');
+      // The session's CURRENT client, read at each use: an answer given at the PIN gate joins on the
+      // client the retried login brings up, never on the one this service was built beside - and
+      // only while the session holds the account it was built for (`CallServiceRetiredError`).
+      callService = new CallService(
+        () => ensureMls(),
+        () => userId || null
+      );
       callService.callState.subscribe((s: any) => (callState = s));
-      // An answer given on the ring joins once the socket's catch-up is done, whichever of the two
-      // comes second (`pendingCallAccept.ts`; calls.md, "An answer from the ring joins on the
-      // ring's facts").
+      // An answer given on the ring is handed to this service as soon as both it and the service
+      // exist, whichever comes second: the call screen shows at once, and only its keys wait for the
+      // call's own group to be proven current (`pendingCallAccept.ts`, `callGroupCurrent.ts`;
+      // calls.md, "The answer joins on its own group").
       setPendingCallAcceptHandler((why) => callService?.answerFromSystemSurface(why));
     },
     /** Returns the current MLS service instance, creating it lazily if needed. */
@@ -609,6 +628,15 @@ export function useChatSession() {
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
       account: string
     ) => settleSessionEndByRevocationImpl(ctx, cb, account),
+    /**
+     * Ends a passing-computer session on this browser (docs/wiki/visitor-sign-in.md): the one device
+     * reset, whose own sign-out ends the session (and so the device) on the server, then the account's
+     * passing mark goes. `account` is the leaving account.
+     */
+    endVisitorSession: (
+      cb: import('./session/sessionTypes').ChatSessionCallbacks,
+      account: string
+    ) => endVisitorSessionImpl(ctx, cb, account),
     /** Pauses WebSocket and clears background timers when the app is backgrounded. */
     pauseConnection: () => pauseConnectionImpl(ctx),
     /** Resumes WebSocket after app comes back to foreground. */
@@ -677,5 +705,22 @@ export function useChatSession() {
       newPin: string,
       onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
     ) => recoverPinImpl(ctx, cb, oldPin, newPin, onProgress),
+    /**
+     * The account PIN was RESET on another device: proves the new PIN, then re-seals this device's
+     * history from the in-memory key to the new one (owner, 2026-12-02, principle 2).
+     */
+    resealAfterResetElsewhere: (
+      newPin: string,
+      log: (msg: string) => void,
+      onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
+    ) => resealAfterResetElsewhereImpl(ctx, log, newPin, onProgress),
+    /** Whether this tab may offer the re-seal: the leader tab, on a PIN-derived key. */
+    resealApplies: (log: (msg: string) => void) => resealAppliesImpl(ctx, log),
+    /**
+     * Whether the account's PIN was reset since this state was sealed - asked on a reconnect and a
+     * return to the screen, since the `pin_reset_elsewhere` frame reaches only a connected device.
+     */
+    pinResetElsewhereSuspected: (log: (msg: string) => void) =>
+      pinResetElsewhereSuspectedImpl(ctx, log),
   };
 }

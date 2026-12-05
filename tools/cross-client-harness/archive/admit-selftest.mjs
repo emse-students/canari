@@ -8,7 +8,15 @@
  *   bun archive/admit-selftest.mjs
  */
 import {
+  admitCardFaults,
+  noLeafReadLines,
+  ADMIT_CARD_ROWS,
   ADMIT_ROWS,
+  acceptedCardOwn,
+  askLinesFor,
+  declinedCardOwn,
+  noLeafPremise,
+  seatRemovedLines,
   OLD_REF,
   admitRefusedFor,
   admittedOwn,
@@ -244,6 +252,46 @@ const done = (user = JU, group = G) => `LOG [MembersController] [ADD_MEMBER][add
 ok('routeEnrolments: a DONE about the joiner in the group counts, case-folded', routeEnrolments([done(JU.toUpperCase())], G, JU) === 1);
 ok('routeEnrolments: a DONE about another user or group does not', routeEnrolments([done('e'.repeat(64)), done(JU, 'other-group')], G, JU) === 0);
 ok('ADM-10 orders two different members', ADMIT_ROWS['ADM-10'].stale.approve !== ADMIT_ROWS['ADM-10'].stale.decline);
+
+// ── ADM-11 / ADM-12: the card for a seat that is not an ask ─────────────────────────────────────
+{
+  const U = 'a'.repeat(64);
+  ok('ADM-11 and ADM-12 are their own table, never ADMIT_ROWS (archive/admit.mjs plays only those)', Object.keys(ADMIT_CARD_ROWS).join() === 'ADM-11,ADM-12' && !ADMIT_ROWS['ADM-11'] && !ADMIT_ROWS['ADM-12']);
+  const G1 = '58c68fbb-1111-4000-8000-000000000001';
+  const G2 = '7a0e1c22-2222-4000-8000-000000000002';
+  const rules = admitCardFaults([G1, G2]);
+  ok('the witness keeps a commit from the server (request stage), one rule per row group, in order', rules.length === 2 && rules.every((r) => r.fault.startsWith('status-unsent ') && r.method === 'POST') && rules[0].bodyIncludes === G1 && rules[1].bodyIncludes === G2);
+  const readLine = (g) => `[READD] ${g.slice(0, 8)}... externalJoin -> no_leaf_of_user`;
+  ok('noLeafReadLines counts the new device reading no leaf in this group only', noLeafReadLines([readLine(G1), readLine(G2), `[READD] ${G1.slice(0, 8)}... externalJoin -> further_device`], G1) === 1);
+  const rows = ['ADM-11', 'ADM-12'];
+  const standing = { seat: { state: 'admitted', active: 0 } };
+  ok('premise: a revoked device, a standing seat, no active device', allOk(noLeafPremise({ revoked: { status: 200 }, after: { 'ADM-11': standing, 'ADM-12': standing }, rows })));
+  ok('premise breaks on a device still active (the S15 shape: added as a further device)', !allOk(noLeafPremise({ revoked: { status: 200 }, after: { 'ADM-11': standing, 'ADM-12': { seat: { state: 'admitted', active: 1 } } }, rows })));
+  ok('premise breaks on a seat gone with the revocation', !allOk(noLeafPremise({ revoked: { status: 200 }, after: { 'ADM-11': { seat: { state: 'absent', active: 0 } }, 'ADM-12': standing }, rows })));
+  ok('premise breaks on a refused revocation', !allOk(noLeafPremise({ revoked: { status: 403 }, after: { 'ADM-11': standing, 'ADM-12': standing }, rows })));
+  const G = 'ca1eaa75-0000-4000-8000-000000000000';
+  const ask = (user, group) => `[JOIN_REQUEST] ${user.slice(0, 8)}\u2026 asks to join ${group.slice(0, 8)}... - a member's answer is awaited`;
+  const asked = askLinesFor([ask(U, G), ask(U, '58c68fbb-0000'), ask('b'.repeat(64), G), `[JOIN_REQUEST] ${U} asks to join ${G.slice(0, 8)}... again (a new ask) - a member's answer is awaited`], U, G);
+  ok('askLinesFor counts the asks of this person in this group only (a shortened or a full id)', asked === 2);
+  const removed = `[JOIN_REQUEST] ${U} declined - their seat, not an invitation-link ask, is removed`;
+  const withdrawn = `[JOIN_REQUEST] ${U} declined - their seat is withdrawn`;
+  ok('seatRemovedLines counts the removed answer only, never a link ask withdrawn', seatRemovedLines([removed, withdrawn, removed.replace(U, 'b'.repeat(64))], U) === 1);
+  const dec = { card: 1200, asks: 1, seatLine: 1, seat: { state: 'absent', active: 0 }, external: 0, noLeaf: 1 };
+  ok('ADM-11 clean', allOk(declinedCardOwn(dec)));
+  ok('ADM-11 breaks on no card', !allOk(declinedCardOwn({ ...dec, card: null })));
+  ok('ADM-11 breaks on no ask raised for the group', !allOk(declinedCardOwn({ ...dec, asks: 0 })));
+  ok('ADM-11 breaks on a Decline read as a link ask withdrawn', !allOk(declinedCardOwn({ ...dec, seatLine: 0 })));
+  ok('ADM-11 breaks on a seat left standing', !allOk(declinedCardOwn({ ...dec, seat: { state: 'admitted', active: 0 } })));
+  ok('ADM-11 breaks on a device that built its own commit (slice 3: it asks)', !allOk(declinedCardOwn({ ...dec, external: 1 })));
+  ok('ADM-11 breaks on a device that never read its door (a silent witness proves nothing)', !allOk(declinedCardOwn({ ...dec, noLeaf: 0 })));
+  const acc = { card: 900, asks: 1, seat: { state: 'admitted', active: 1 }, listed: true, received: 1, external: 0, noLeaf: 2 };
+  ok('ADM-12 clean', allOk(acceptedCardOwn(acc)));
+  ok('ADM-12 breaks on no active seat', !allOk(acceptedCardOwn({ ...acc, seat: { state: 'admitted', active: 0 } })));
+  ok('ADM-12 breaks on not listed', !allOk(acceptedCardOwn({ ...acc, listed: false })));
+  ok('ADM-12 breaks on a device that built its own commit', !allOk(acceptedCardOwn({ ...acc, external: 2 })));
+  ok('ADM-12 breaks on a device that never read its door', !allOk(acceptedCardOwn({ ...acc, noLeaf: 0 })));
+  ok('ADM-12 breaks on the message missed, or read twice', !allOk(acceptedCardOwn({ ...acc, received: 0 })) && !allOk(acceptedCardOwn({ ...acc, received: 2 })));
+}
 
 if (failures) {
   console.error(`\n${failures} admission assertion(s) failed`);

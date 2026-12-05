@@ -103,11 +103,27 @@ describe('notificationTypesRenderableBy', () => {
 
   it('serves the trend to 1.6.10, a pre-release of it included', () => {
     expect(notificationTypesRenderableBy('1.6.10-alpha.1')).toContain('campus_trend');
-    // The build carrying the highest floor (the cash hold's notice and the question put to a form
-    // left open, 1.8.0) renders every type.
-    expect(notificationTypesRenderableBy('1.8.0')).toHaveLength(
+    // The build carrying the highest floor (the payment-queue notices and a community's nickname
+    // report, 1.8.5) renders every type.
+    expect(notificationTypesRenderableBy('1.8.5')).toHaveLength(
       Object.keys(NOTIFICATION_TYPE_MIN_CLIENT).length
     );
+  });
+
+  it('serves the three payment-queue notices from 1.8.5 only (owner, 2026-12-01)', () => {
+    for (const type of [
+      'form_paid_over_capacity_refund',
+      'delegation_requested',
+      'form_cash_pending',
+    ] as const) {
+      expect(notificationTypesRenderableBy('1.8.4')).not.toContain(type);
+      expect(notificationTypesRenderableBy('1.8.5')).toContain(type);
+    }
+  });
+
+  it('serves the accepted co-organisation of a pending event from 1.8.2 only', () => {
+    expect(notificationTypesRenderableBy('1.8.1')).not.toContain('event_coorganiser_accepted');
+    expect(notificationTypesRenderableBy('1.8.2-alpha.1')).toContain('event_coorganiser_accepted');
   });
 
   it("serves the cash hold's notice from 1.8.0 only (owner decision of 2026-11-21)", () => {
@@ -127,6 +143,22 @@ describe('notificationTypesRenderableBy', () => {
     expect(notificationTypesRenderableBy('1.7.0')).not.toContain('admin_report');
     expect(notificationTypesRenderableBy('1.7.1-alpha.1')).toEqual(
       expect.arrayContaining(['admin_profile_correction', 'admin_report'])
+    );
+  });
+
+  it('serves the Alumni duplicate notice from 1.8.3 only: it is a host and a row older builds lack', () => {
+    expect(notificationTypesRenderableBy('1.8.2')).not.toContain('admin_alumni_duplicate');
+    expect(notificationTypesRenderableBy('1.8.3-alpha.1')).toContain('admin_alumni_duplicate');
+    expect(PUSH_KEY_MIN_CLIENT.social_admin_alumni_duplicate).toBe(
+      NOTIFICATION_TYPE_MIN_CLIENT.admin_alumni_duplicate
+    );
+  });
+
+  it("serves a community's nickname report from 1.8.5 only: a type and a key older builds lack", () => {
+    expect(notificationTypesRenderableBy('1.8.4')).not.toContain('community_nickname_report');
+    expect(notificationTypesRenderableBy('1.8.5-alpha.1')).toContain('community_nickname_report');
+    expect(PUSH_KEY_MIN_CLIENT.social_community_nickname_report).toBe(
+      NOTIFICATION_TYPE_MIN_CLIENT.community_nickname_report
     );
   });
 

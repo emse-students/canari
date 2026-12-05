@@ -5,6 +5,7 @@
   import { POSTER_MIME_TYPES, setSpacePoster, type SpacePoster as Poster } from '$lib/bookings/api';
   import { describeBookingRefusal } from '$lib/bookings/refusals';
   import { MediaService, preparePostMedia } from '$lib/media';
+  import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
   import { getToken } from '$lib/stores/auth';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
@@ -105,7 +106,7 @@
       onChanged(next);
     } catch (e) {
       Log.i('BOOKINGS', `poster not set: ${String(e)}`);
-      error = describeBookingRefusal(e, m.bookings_poster_choose());
+      error = imageNotCleanableMessage(e) ?? describeBookingRefusal(e, m.bookings_poster_choose());
     } finally {
       busy = false;
     }

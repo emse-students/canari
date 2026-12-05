@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -10,6 +11,9 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
+import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -18,7 +22,9 @@ import {
   DirectoryUserRow,
 } from './dto/user.dto';
 import { applyFuzzyNameSearch } from './userSearch';
+import { AlumniMergeService } from './alumni-merge.service';
 import { cursusEntryFilter } from './cursus-filter';
+import { earliestCursus, type UserSearchRow } from './user-search-row';
 import { UserBlocksService } from './user-blocks.service';
 import {
   EMPTY_PROFILE,
@@ -28,6 +34,13 @@ import {
 } from './miconnect-profile';
 import { socialUrl } from '../internal/service-urls';
 import { RefusalCode, refusalBody } from '../common/refusal-codes';
+import {
+  HELD_NOTEPAD_SQL,
+  NotepadChangedException,
+  NotepadMovedException,
+  heldNotepad,
+  notepadDigest,
+} from './notepad';
 import { assertMintableUserId } from './user-id';
 import { UserIdTakenError, UserRowGoneError, updateUserColumns } from './user-write';
 import {
@@ -45,6 +58,14 @@ export class UsersService implements OnModuleInit {
   private readonly logger = new Logger(UsersService.name);
 
   private readonly internalSecret = process.env.INTERNAL_SECRET ?? '';
+
+  /**
+   * Told when an account is CREATED, to put an Alumni duplicate in the admins' queue the moment it
+   * appears. A property dependency, so the specs that build this service by hand need no new
+   * argument; `alumni-duplicate-queue.wiring.spec` holds that Nest refuses to boot without it.
+   */
+  @Inject(AlumniMergeService) private readonly alumniMerge?: AlumniMergeService;
+
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
@@ -143,13 +164,71 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
+   * Empties a person's bio (a moderator's erasure, owner 2026-11-15, decision 16) and RECORDS it: the
+   * `bio_erasures` row - the erased text, the actor, their role, the reason - and `bio = NULL` are ONE
+   * transaction, so there is never an erasure without its recoverable text nor a record of one that did
+   * not happen. The row is read `FOR UPDATE`, so two erasures cannot both record the same text. The
+   * column goes to NULL, never to a text, as one column-scoped update like every user write; a deleted
+   * row is the typed `UserRowGoneError` (404). A bio already empty writes nothing and answers `false`.
+   */
+  async eraseBio(
+    id: string,
+    record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      // The SAME per-subject lock `requestErasure` takes, before anything is read: an erasure of the
+      // account either committed before this (the row is gone: 404) or waits for it. Without it, one
+      // could run between the read and the insert and leave the erased text of a deleted account here.
+      await lockSubject(manager, id);
+      if ((await erasureStateIn(manager, id)) !== 'none') {
+        this.logger.log(`[users.eraseBio] user=${id} account being erased - nothing recorded`);
+        throw new BioErasureAccountBeingErasedError();
+      }
+      const rows: { bio: string | null }[] = await manager.query(
+        'SELECT bio FROM users WHERE id = $1 FOR UPDATE',
+        [id]
+      );
+      if (rows.length === 0) throw new UserRowGoneError(id);
+      const bio = rows[0].bio;
+      if (bio === null || bio.trim() === '') {
+        this.logger.debug(`[users.eraseBio] user=${id.slice(0, 8)} bio already empty`);
+        return false;
+      }
+      await manager.save(
+        BioErasure,
+        manager.create(BioErasure, {
+          targetUserId: id,
+          actorUserId: record.actorId,
+          actorRole: record.actorRole,
+          erasedBio: bio,
+          reason: record.reason,
+        })
+      );
+      await updateUserColumns(
+        manager.getRepository(User),
+        id,
+        { bio: null },
+        'users.eraseBio',
+        this.logger
+      );
+      return true;
+    });
+  }
+
+  /**
    * Returns the caller's personal notepad as stored: the ciphertext, plus the
    * legacy plaintext when the note predates encryption and has not been
-   * re-saved yet. Only one of the two is ever meaningful - the client re-saves
-   * a legacy note immediately, which clears it.
+   * re-saved yet. Only one of the two is ever meaningful.
+   *
+   * A caller holding NO notepad is answered 410 `NOTEPAD_MOVED` (`notepad.ts`): the notepad has moved
+   * into "Mes notes", so an empty one is not an empty notepad to edit but a route that has retired.
    */
   async getNotes(id: string): Promise<{ ciphertext: string; legacyNotes: string }> {
     const user = await this.findOne(id);
+    if (!heldNotepad(user)) {
+      this.logger.debug(`[NOTES] read by ${id.slice(0, 8)} - none held, answered NOTEPAD_MOVED`);
+      throw new NotepadMovedException();
+    }
     return {
       ciphertext: user.notesCiphertext ?? '',
       legacyNotes: user.notesCiphertext ? '' : (user.notes ?? ''),
@@ -160,15 +239,68 @@ export class UsersService implements OnModuleInit {
    * Persists the caller's notepad ciphertext, and drops the legacy plaintext:
    * once an encrypted copy exists, keeping the readable one would defeat the
    * whole change.
+   *
+   * ONLY OVER A NOTEPAD STILL HELD: an older build may keep editing one that has not moved yet, but
+   * none is CREATED any more, and none is written back after its move - the condition is in the same
+   * statement as the write, so a save racing the move either lands first (and the move, naming the
+   * digest it read, is refused `NOTEPAD_CHANGED`) or finds nothing and is answered `NOTEPAD_MOVED`.
    */
   async setNotes(id: string, ciphertext: string): Promise<void> {
-    await updateUserColumns(
-      this.userRepository,
-      id,
-      { notesCiphertext: ciphertext, notes: null },
-      'notes.set',
-      this.logger
-    );
+    const user = await this.findOne(id);
+    const [rows] = (await this.userRepository.query(
+      `UPDATE users SET "notesCiphertext" = $2, notes = NULL WHERE id = $1 AND ${HELD_NOTEPAD_SQL} IS NOT NULL RETURNING id`,
+      [user.id, ciphertext]
+    )) as [Array<{ id: string }>, number];
+    if (rows.length === 0) {
+      // Nothing written: the row went since its read (as `updateUserColumns` answers it), or it
+      // holds no notepad - moved, or never written.
+      if (!(await this.userRepository.findOne({ where: { id: user.id } }))) {
+        this.logger.warn(`[NOTES] user row gone since its read user=${id.slice(0, 8)} - not saved`);
+        throw new UserRowGoneError(id);
+      }
+      this.logger.log(
+        `[NOTES] save by ${id.slice(0, 8)} refused - no notepad held (moved, or never written)`
+      );
+      throw new NotepadMovedException();
+    }
+  }
+
+  /**
+   * Deletes the caller's notepad once it has been posted into "Mes notes" - only when `digest` names
+   * the notepad held NOW (`notepadDigest` of what `getNotes` served). The notepad, its legacy
+   * plaintext and its key go in ONE conditional statement: a save that lands between the mover's
+   * read and this call changes the held value, the condition fails, and nothing is deleted
+   * (`NOTEPAD_CHANGED`). None held is `NOTEPAD_MOVED` - another device of the account moved it first,
+   * which is the answer the mover wanted too.
+   *
+   * @returns once the notepad is gone; throws a typed refusal otherwise
+   */
+  async moveNotes(id: string, digest: string): Promise<void> {
+    const user = await this.findOne(id);
+    const held = heldNotepad(user);
+    if (!held) {
+      this.logger.log(`[NOTES] move by ${id.slice(0, 8)} - none held any more (moved already)`);
+      throw new NotepadMovedException();
+    }
+    if (notepadDigest(held) !== digest) {
+      this.logger.warn(
+        `[NOTES] move by ${id.slice(0, 8)} REFUSED - the digest names another notepad than the one held (saved since its read); nothing deleted`
+      );
+      throw new NotepadChangedException();
+    }
+    const [rows] = (await this.userRepository.query(
+      `UPDATE users SET notes = NULL, "notesCiphertext" = NULL, "notesKey" = NULL WHERE id = $1 AND ${HELD_NOTEPAD_SQL} = $2 RETURNING id`,
+      [user.id, held]
+    )) as [Array<{ id: string }>, number];
+    if (rows.length === 0) {
+      // Changed or moved between the read and the write: the re-read says which.
+      const again = heldNotepad(await this.findOne(id));
+      this.logger.warn(
+        `[NOTES] move by ${id.slice(0, 8)} lost a race - ${again ? 'saved since' : 'moved since'}; nothing deleted by this call`
+      );
+      throw again ? new NotepadChangedException() : new NotepadMovedException();
+    }
+    this.logger.log(`[NOTES] notepad of ${id.slice(0, 8)} moved into "Mes notes" - deleted here`);
   }
 
   /**
@@ -183,6 +315,13 @@ export class UsersService implements OnModuleInit {
    */
   async getOrCreateNotesKey(id: string): Promise<string> {
     const user = await this.findOne(id);
+    // No notepad held, no key served or minted: the notepad has moved (`notepad.ts`).
+    if (!heldNotepad(user)) {
+      this.logger.debug(
+        `[NOTES] key asked by ${id.slice(0, 8)} - none held, answered NOTEPAD_MOVED`
+      );
+      throw new NotepadMovedException();
+    }
     if (user.notesKey) return user.notesKey;
 
     const minted = randomBytes(32).toString('hex');
@@ -262,6 +401,8 @@ export class UsersService implements OnModuleInit {
       sameCursus(u.cursus ?? [], profile.cursus) &&
       JSON.stringify(u.posts ?? []) === JSON.stringify(profile.posts) &&
       (u.alumniLinked ?? null) === profile.alumniLinked &&
+      // An ungranted sign-in carries no class and so cannot change it (`MiconnectProfile.mailClass`).
+      (profile.mailClass === undefined || (u.mailClass ?? null) === profile.mailClass) &&
       (u.promo ?? null) === promo &&
       (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
@@ -286,18 +427,26 @@ export class UsersService implements OnModuleInit {
             `[OIDC_PROFILE_SHRANK] ${id.slice(0, 8)} lost ${[lostCampus && 'its campus', lostCursus && 'its whole cursus'].filter(Boolean).join(' and ')} at sign-in: the profile it signed in with opens no space`
           );
         }
-        Object.assign(changes, profile, { promo, formation });
+        const { mailClass, ...claimed } = profile;
+        Object.assign(changes, claimed, { promo, formation });
+        if (mailClass !== undefined) changes.mailClass = mailClass;
       }
       if (Object.keys(changes).length > 0) {
+        // The mail class alone joins the returned row only once it is WRITTEN: the callback hands
+        // the school address out only for a class that is stored, and the relay admits on the
+        // column (docs/wiki/mail-client-transport.md#eligibility). Every other claim joins it
+        // whatever the write did, as before the mail class existed: the sign-in answer reads them.
+        const { mailClass: classChange, ...otherChanges } = changes;
         try {
           await updateUserColumns(this.userRepository, id, changes, 'oidc.upsert', this.logger);
+          if (classChange !== undefined) Object.assign(user, { mailClass: classChange });
         } catch (err) {
           // The row is gone since the read: the caller refuses the sign-in, nothing is re-created.
           if (err instanceof UserRowGoneError) throw err;
           // Any other database refusal costs the refresh of the claims, never the sign-in.
           this.logger.warn(`OIDC upsert of ${id.slice(0, 8)} not saved: ${String(err)}`);
         }
-        Object.assign(user, changes);
+        Object.assign(user, otherChanges);
       }
       return user;
     }
@@ -310,7 +459,11 @@ export class UsersService implements OnModuleInit {
       promo,
       formation,
     });
-    return await this.userRepository.save(newUser);
+    const created = await this.userRepository.save(newUser);
+    // An account an Alumni sign-in created may be a duplicate that waits for an admin (the page
+    // reading is the witness when this fails); never awaited, never throws.
+    if (created.miconnectUuid) void this.alumniMerge?.flagNewAccount(created.miconnectUuid);
+    return created;
   }
 
   /**
@@ -422,12 +575,27 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
+   * Hides from every person picker the Canari account of an Alumni duplicate waiting for its merge
+   * (D56, profiles-and-access.md): from the moment the merge is REQUESTED until it is closed - by
+   * MiConnect's merge or by a cancel, which brings the account back - the duplicate is the same
+   * person as its target, and listing both showed two identical rows. Only the DUPLICATE side is
+   * hidden, never the target. `GET /users/batch` is not a picker and still resolves the id.
+   */
+  private applyMergingDuplicateVisibility(qb: SelectQueryBuilder<User>): void {
+    qb.andWhere(
+      `NOT EXISTS (SELECT 1 FROM alumni_merges merging WHERE merging."duplicateUuid" = user.miconnectUuid AND merging."completedAt" IS NULL)`
+    );
+  }
+
+  /**
    * Search users by displayName - case-insensitive, accent-insensitive, word-order-insensitive,
    * and typo-tolerant (trigram fuzzy matching). Results are ordered by closeness to the query.
    * Returns up to 10 results. The caller (requesterId) is included in results - callers that
    * must not target themselves (e.g. starting a DM) enforce that as a separate business rule.
+   * Each row carries its EARLIEST cursus entry's promo and formation, what the pickers show to
+   * tell two people of the same name apart (D56, `distinguishHomonyms` on the client).
    */
-  async search(query: string, requesterId?: string): Promise<Pick<User, 'id' | 'displayName'>[]> {
+  async search(query: string, requesterId?: string): Promise<UserSearchRow[]> {
     // `query` is typed `string`, but Express query parsing can yield an array or
     // object at runtime (e.g. `?q=a&q=b` -> string[], `?q[x]=1` -> object). Re-check
     // the runtime type before any string operation to prevent parameter-tampering
@@ -443,7 +611,7 @@ export class UsersService implements OnModuleInit {
 
     const qb = this.userRepository
       .createQueryBuilder('user')
-      .select(['user.id', 'user.displayName']);
+      .select(['user.id', 'user.displayName', 'user.promo', 'user.formation', 'user.cursus']);
 
     // Accent-insensitive, word-order-insensitive, typo-tolerant name matching + relevance ordering.
     const applied = applyFuzzyNameSearch(qb, query);
@@ -451,8 +619,14 @@ export class UsersService implements OnModuleInit {
 
     await this.applyReviewCohortVisibility(qb, requesterId);
     await this.applyBlockVisibility(qb, requesterId, 'search');
+    this.applyMergingDuplicateVisibility(qb);
 
-    return qb.take(10).getMany();
+    const rows = await qb.take(10).getMany();
+    return rows.map((u) => ({
+      id: u.id,
+      displayName: u.displayName ?? null,
+      ...earliestCursus(u),
+    }));
   }
 
   /**
@@ -533,6 +707,7 @@ export class UsersService implements OnModuleInit {
 
     await this.applyReviewCohortVisibility(qb, requesterId);
     await this.applyBlockVisibility(qb, requesterId, 'directory');
+    this.applyMergingDuplicateVisibility(qb);
 
     // With a name query, applyFuzzyNameSearch already ordered by relevance; otherwise sort by name.
     if (!hasNameQuery) {

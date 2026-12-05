@@ -1,6 +1,7 @@
 import { m } from '$lib/paraglide/messages';
 import { statusLabels } from './paymentStatus';
 import type { WaitlistView } from './waitlist';
+import type { SeatHoldView } from './seatHold';
 import type { AnswerWords } from './answerText';
 import type { PaymentRequestState } from './paymentReturn';
 import type { ProductGridLine, ProductGridPrices, ProductGridView } from './productGridContract';
@@ -258,6 +259,11 @@ export interface Form extends CreateFormPayload {
    * answers.
    */
   staleOpenAsk?: boolean;
+  /**
+   * Whether the reader may REWRITE this form (decision 8): the organiser's own members and a
+   * personal form's owner. The pencil follows it; the bin and the close do not (a regulator keeps them).
+   */
+  canRewrite: boolean;
 }
 
 /**
@@ -519,6 +525,26 @@ export async function uploadFormItemImage(
   return res.json();
 }
 
+/**
+ * "Dupliquer": a DRAFT copy of the form's questions and settings (never its answers or its dates),
+ * titled `title`. `clientCreateId` is minted per click, so a duplicate whose answer was lost and
+ * sent again answers the copy already made. Returns the copy's id.
+ */
+export async function duplicateForm(
+  id: string,
+  title: string,
+  clientCreateId: string
+): Promise<{ id: string }> {
+  Log.d('FORMS', `duplicating form ${id.slice(0, 8)}`);
+  const res = await apiFetch(`${socialUrl()}/api/forms/${id}/duplicate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title, clientCreateId }),
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to duplicate form');
+  return res.json();
+}
+
 /** Deletes a form entirely. */
 export async function deleteForm(id: string): Promise<{ ok: boolean }> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}`, { method: 'DELETE' });
@@ -675,6 +701,11 @@ export async function checkSubmission(
    * seat, nothing else answering for them). Absent from a server older than it: no action.
    */
   cashSwitchable?: ResumableAnswer | null;
+  /**
+   * The caller's live seat hold on this capped form ("Reserver ma place", `seatHold.ts`), or null.
+   * Absent from a server older than it: the page then offers no hold.
+   */
+  seatHold?: SeatHoldView | null;
   /**
    * The caller's own answers, newest first, each with the questions that fixed its price - only
    * when asked (`withAnswers`). Always empty on an anonymous form (its rows name nobody). Absent from
@@ -876,6 +907,23 @@ export async function getHeldAnswers(formId: string): Promise<{ held: number; ba
   return res.json();
 }
 
+/** The accounts that answered a named, internal form, as `GET /forms/:id/respondents` lists them. */
+export interface FormRespondents {
+  respondents: { id: string; firstName: string | null; lastName: string | null }[];
+  /** Respondents whose account no longer exists: counted, never listed. */
+  departed: number;
+}
+
+/**
+ * Who answered a form, to fill a new group's member picker (manager only). The server refuses an
+ * anonymous form (`FORM_RESPONDENTS_ANONYMOUS`) and a public one (`FORM_RESPONDENTS_PUBLIC`).
+ */
+export async function getFormRespondents(formId: string): Promise<FormRespondents> {
+  const res = await apiFetch(`${socialUrl()}/api/forms/${encodeURIComponent(formId)}/respondents`);
+  if (!res.ok) throw await refusal(res, 'Failed to fetch the respondents');
+  return res.json();
+}
+
 /** The payment state of the caller's own submission, read by the return page after Lydia. */
 export async function getSubmissionPayment(submissionId: string): Promise<{
   id: string;
@@ -928,6 +976,27 @@ export async function leaveWaitlist(submissionId: string): Promise<void> {
     { method: 'POST' }
   );
   if (!res.ok) throw await refusal(res, 'Leaving the waiting list failed');
+}
+
+/**
+ * "RESERVER MA PLACE": holds one seat of a capped form for the caller for ten minutes. A second press
+ * answers the same hold. A 400 `FORM_FULL` when no seat is free, `SEAT_HOLD_NOT_AVAILABLE` on a form
+ * that holds none, a 409 `ALREADY_ANSWERED` for a person who answered.
+ */
+export async function holdSeat(formId: string): Promise<SeatHoldView> {
+  const res = await apiFetch(`${socialUrl()}/api/forms/${encodeURIComponent(formId)}/seat-hold`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw await refusal(res, 'Holding a seat failed');
+  return (await res.json()) as SeatHoldView;
+}
+
+/** "LIBERER MA PLACE": gives the caller's seat hold back. Idempotent. */
+export async function releaseSeatHold(formId: string): Promise<void> {
+  const res = await apiFetch(`${socialUrl()}/api/forms/${encodeURIComponent(formId)}/seat-hold`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw await refusal(res, 'Releasing a seat failed');
 }
 
 /**

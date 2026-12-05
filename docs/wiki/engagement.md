@@ -17,7 +17,7 @@ a ranking, a suggestion or a notification that makes a reader's information hard
 whatever it does for engagement. That is why Campus and Associations are strictly chronological
 with nothing inserted, why Pour toi leads with the fresh posts of the people a reader follows before
 any suggestion, and why the post search gains filters by person and by association
-([backlog.d](backlog.d/post-search-filters-by-person-and-by-association.md); the global search was
+([backlog.d](backlog.d/reading-owed-the-post-search-filters-by-person-and-by-association.md); the global search was
 dropped by the owner on 2026-11-19 in its favour). Also in
 [design-reference](frontend/design-reference.md#0-the-product-principle-above-every-choice-owner-2026-11-10).
 
@@ -212,7 +212,7 @@ switches still silence it in one gesture. Principle 1 is untouched: the push car
      (`booking_cancelled`, `_withdrawn`, `_added`, `_reminder`, `_changed`, `_removed`), and the
      moderation, organiser and payment workflow (`repost_proposed`, `coorganise_proposed`,
      `event_proposed`, `event_validated`, `event_rejected`, `event_updated`, `event_deleted`,
-     `event_pending`, `event_pending_coorganiser`, `profile_correction_applied`,
+     `event_pending`, `event_pending_coorganiser`, `event_coorganiser_accepted`, `profile_correction_applied`,
      `profile_correction_refused`, `repost_personal_requested`, `repost_personal_accepted`,
      `repost_personal_refused`, `live_cut`, `live_suspended`, `live_withdrawn`, `live_reinstated`,
      `form_paid_over_capacity`, `lydia_payments_active`, `lydia_payments_paused`,
@@ -443,7 +443,7 @@ and is recorded here only; no package on this page builds it.
 | L27 | An agenda event "opens" when it is VALIDATED (`validateCalendarEvent`, in its lock's transaction), once. NOT announced: an event with a registration form (the form is the shotgun, and its publication tells the followers), a `break`, and a NEUTRAL event - not announced at all, rather than to its audience as "Nouvel événement sur le campus". The member who filed it is not told. | A neutral event must not be pushed under its BDE's name, and a campus-wide unnamed push to every reader is a new kind of notice nobody decided. Reversed in `announceEventOpening` (`associations.service.ts`). |
 | L28 | An ask re-arms the heads-up while the opening is still to come (not only beyond five minutes): an ask on a follower's row inside the last five minutes is told at the next tick, as a fresh ask always was. A moved opening re-arms an ASKED row's heads-up the same way. | Found by the integration spec: re-arming only beyond five minutes gave the same ask a heads-up or none depending on whether the reader followed. Reversed in `ASK_OPENING_SQL`, `followOpeningMove` and 152's trigger together. **Amended after the review of #3188:** the ask re-arms the OPENING's stamp the same way (an opening still to come is owed even on a row told of an earlier one - the target moved ahead after it opened), as `form_reminders`' upsert did on main; in `ASK_OPENING_SQL` and 152's trigger. |
 | L29 | A booking space is announced only when LISTED and an association's, at its creation and when its `opensAt` moves or it becomes listed; one with no `opensAt` (bookable at once) is announced at once, as a form published with no `opensAt`. A link-only space is never announced. **Amended after the second review of #3188: also when its `audience` is CLEARED** (a listed space that had one, L25 as amended, is announced once it has none; `ON CONFLICT DO NOTHING`, so saving it again tells nobody twice). | A link-only space is not meant to be found, and its name never reaches a lock screen (Q-R5). Reversed in `announceSpaceOpening` (`booking-spaces.service.ts`). |
-| L30 | **A form notifies only the people who pressed its bell (owner, 2026-11-17; charter principle 3, your attention is not for sale).** `FormsService` writes no follower row at a form's creation, publication or move; `DUE_OPENINGS_SQL` reads `followersTold` as false for a form, so a follower row an older build wrote is claimed at the opening and told nothing. Events and booking spaces keep L25-L29. **A moved opening RE-ARMS what has not really opened:** `followOpeningMove` also resets `notifiedOnOpen` (and an ask's heads-up) on a row already told when the opening moved to an instant still to come - found on production the same day: a form opened, was moved later, and the real opening told nobody. Moved to now or the past, a told row stays told. **A form that really opened and is later moved to the future tells everyone who asked again, at the new opening.** **Moving a published form's opening EARLIER asks first:** `publishChanges` / `update` count the rows not yet told (`countUntoldOpenings`, an ASKED row only for a form: a legacy follower row never will be told, so it is neither counted nor read as "will be told" by `isTold`, the bell included) and refuse `409 FORM_OPENING_NOTIFIES` with `askers` and `immediate` (the new opening is now or past: "tout de suite", else "à la nouvelle ouverture") unless `confirmOpeningNotify` equals the count the editor showed ("Publier et prévenir"; a count that moved is refused again, and the editor drops its confirmation when the opening field changes); later, a draft, or nobody waiting goes through. **An old client cannot confirm this one move until it updates:** it sends no count, so it gets the 409 as a generic error. Everything else it edits is unaffected. **The reminder names who and what:** the bell row and the push carry the association as the actor (name, logo) and the form's title (`formOpenContent`, `formOpeningSoonContent`), the generic "Canari" only for a personal form. **The phone composes them too (2026-11-23):** the push's picture is the association's logo id, built from the same row as the bell (`formReminderSubject`), and the Android and iOS composers of `form_open` / `form_opening_soon` name the association in the title and quote the form in the body (`*_named` strings), the fixed sentence standing for a form with neither - the alpha.2 push had both facts and rendered neither. **The booking-space and event openings had the same gap on the server side** (`pushContent` dropped the icon and the scheduler passed no `associationLogoMediaId`): both now push the association's logo too. The audit of every association-actor kind (association_post, association_repost, repost_proposed, repost_personal_requested, coorganise_proposed, live_started, the five booking notices) found them already carrying `pushIconOf`; the agenda's `event_*` notices name a member, not an association. Still owed: "Tester l'envoi", a test submission counted nowhere ([entry](backlog.d/p2-an-organiser-test-of-a-form-notifies-everyone-who-asked.md)). | A test by moving the opening to now pushed everyone who had pressed the bell on production (2026-11-17), and the owner does not want a form to notify anyone who did not ask. Reversed by writing the follower rows again in `FormsService` and `followersTold` true for a form, and by removing the guard in `assertEarlierOpeningConfirmed`. |
+| L30 | **A form notifies only the people who pressed its bell (owner, 2026-11-17; charter principle 3, your attention is not for sale).** `FormsService` writes no follower row at a form's creation, publication or move; `DUE_OPENINGS_SQL` reads `followersTold` as false for a form, so a follower row an older build wrote is claimed at the opening and told nothing. Events and booking spaces keep L25-L29. **A moved opening RE-ARMS what has not really opened:** `followOpeningMove` also resets `notifiedOnOpen` (and an ask's heads-up) on a row already told when the opening moved to an instant still to come - found on production the same day: a form opened, was moved later, and the real opening told nobody. Moved to now or the past, a told row stays told. **A form that really opened and is later moved to the future tells everyone who asked again, at the new opening.** **Moving a published form's opening EARLIER asks first:** `publishChanges` / `update` count the rows not yet told (`countUntoldOpenings`, an ASKED row only for a form: a legacy follower row never will be told, so it is neither counted nor read as "will be told" by `isTold`, the bell included) and refuse `409 FORM_OPENING_NOTIFIES` with `askers` and `immediate` (the new opening is now or past: "tout de suite", else "à la nouvelle ouverture") unless `confirmOpeningNotify` equals the count the editor showed ("Publier et prévenir"; a count that moved is refused again, and the editor drops its confirmation when the opening field changes); later, a draft, or nobody waiting goes through. **An old client cannot confirm this one move until it updates:** it sends no count, so it gets the 409 as a generic error. Everything else it edits is unaffected. **The reminder names who and what:** the bell row and the push carry the association as the actor (name, logo) and the form's title (`formOpenContent`, `formOpeningSoonContent`), the generic "Canari" only for a personal form. **The phone composes them too (2026-11-23):** the push's picture is the association's logo id, built from the same row as the bell (`formReminderSubject`), and the Android and iOS composers of `form_open` / `form_opening_soon` name the association in the title and quote the form in the body (`*_named` strings), the fixed sentence standing for a form with neither - the alpha.2 push had both facts and rendered neither. **The booking-space and event openings had the same gap on the server side** (`pushContent` dropped the icon and the scheduler passed no `associationLogoMediaId`): both now push the association's logo too. The audit of every association-actor kind (association_post, association_repost, repost_proposed, repost_personal_requested, coorganise_proposed, live_started, the five booking notices) found them already carrying `pushIconOf`; the agenda's `event_*` notices name a member, not an association. Built 2026-11-26: "Tester l'envoi" in the preview, which sends nothing ([forms](frontend/modules/forms.md#tester-lenvoi-in-the-preview-owner-2026-11-17-built-2026-11-26)). | A test by moving the opening to now pushed everyone who had pressed the bell on production (2026-11-17), and the owner does not want a form to notify anyone who did not ask. Reversed by writing the follower rows again in `FormsService` and `followersTold` true for a form, and by removing the guard in `assertEarlierOpeningConfirmed`. |
 | L9 | The opening reminders of forms, booking spaces and events share ONE table (`opening_reminders`, kind + target), replacing `form_reminders`. | One unique key `(kind, targetId, userId)` is what makes "one notification, never two" a constraint instead of a convention. |
 | L10 | Suggestion score = `4 * min(mutual, 10) + 3 * min(sharedAssociations, 3) + tier` (tier 3 same promo and formation, 2 same formation, 1 same campus), ties broken by id. | Deterministic and explainable from the card ("N en commun" carries the dominant term). The weights are one constant each. |
 | L11 | A suggestion card shows NO reason line besides "N en commun" and the faces. | A line "Promo 2027" or "Membre du BDE" would disclose a profile fact or a membership to someone who may not see it elsewhere; the count and the faces are what decision 4 chose to show. |
@@ -1236,12 +1236,33 @@ server.** The accepted limit: a post seen on another device is not recognised th
     the `removeDeliveredNotificationsWithIdentifiers` of
     [social-service](services/social-service.md). **Dropping the push outright needs the filtering
     entitlement** (`com.apple.developer.usernotifications.filtering`, which lets the extension return no
-    content); applying for it is an owner action, and with it the stamp and the cleanup go.
+    content); **requested 2026-11-30 by the Account Holder, awaiting Apple** - when granted: add the
+    entitlement to the NSE, then drop the blank-row cleanup path (the stamp and the cleanup go).
     `canari_push.mm` (the app-side twin that re-posts a background push) returns before it posts.
-- **Never silent**: a withheld trend is logged where the exported log keeps it and without the post id -
-  `[SEEN_TREND] bell: a campus trend row withheld` once per row (`console.log`), Android a RECORDED info
-  line (`Log.iRecorded`, the INFO stream the app log carries), iOS an `[CanariNSE] [SEEN_TREND]` notice and the
-  `seen-trend` outcome of `[NSE_OUTCOME]`, ObjC an `NSLog`.
+- **The push names its post in its DATA** (`pushData: { postId }` in `announceCampusTrend`): `pushNotice`
+  writes no row and reads no `postId` of its own, so until 1.8.3-alpha.1 the `postId` spread in beside the
+  others was dropped without a word - read on the Mi 9T (2026-11-27): a displayed post's trend still
+  raised a banner, no `[SEEN_TREND]` line, and the banner opened `fr.emse.canari://posts`, not the post.
+  The rows were right (they take `postId` themselves), which is why the bell half passed.
+  `campus-trend.integration.spec.ts` now asserts the push data.
+- **Never silent, and EVERY END IS NAMED** (2026-11-27): a bare `false` is what hid the missing `postId`.
+  Each native reader returns a VERDICT - `withheld`, `not-displayed`, `no-post-id`, `other-account`,
+  `signed-out`, `no-record`, `not-a-trend` (Android `SeenTrends.Verdict`, Swift `SeenTrendVerdict`, ObjC
+  `CanariSeenTrendVerdict`), the contract's `reason` per case - and logs every one reached by a trend,
+  without the post id: Android the withheld one as the RECORDED `[PUSH_SHOW] outcome=suppressed-seen-trend`,
+  each shown one as a recorded `[SEEN_TREND] a campus trend shown: <reason>`, and `no-post-id` as a WARN
+  that accuses the server's payload; iOS the same words as `[CanariNSE] [SEEN_TREND]` notices (and the
+  `seen-trend` outcome of `[NSE_OUTCOME]`), `no-post-id` at `.error` with `ERROR ... (server defect)`,
+  the NSE's level for a line accusing the server (there is no warning level in `os.Logger` the NSE
+  uses), ObjC as `NSLog` with the same `ERROR`. ONE line per decision: `no-record` is said by the
+  file's reader (absent, unreadable, no App Group) and not again. A push that is not a trend says
+  nothing: no decision is taken.
+- **The rows and the push share fields only through `SharedNoticeFields`** (`post-notifications.service.ts`):
+  an object built for both a row call and `pushNotice` is declared `satisfies` it, so a field only the
+  row reads (`postId`, `associationLogoUrl`) is a compile error there, not a field the push drops. The
+  campus trend and the booking notices use it. The bell logs `[SEEN_TREND] bell: a campus trend row withheld` once per row
+  (`console.log`). `seenTrendBlankRow.test.ts` pins every reason to both iOS spellings (nothing compiles
+  them on Windows, and the Swift contract test is not wired to a target).
 - **Proof**: `seenPosts.test.ts` (noting, pruning by age and by cap, the sealed body, and the shared
   contract cases), `seenPosts.svelte.test.ts` (the store: one account's, flush to the sealed copy and
   Rust, erase at sign-out), `postNotifStore.seenTrend.svelte.test.ts` (the bell filter and badge, the
@@ -1758,6 +1779,18 @@ A post header does not know whether its association is archived (the feed payloa
   or already withdrawn) is 404 `FOLLOW_REQUEST_NOT_FOUND`. The old `DELETE users/:userId/follow`
   stays for unfollowing and for old clients; every WP-2 surface withdraws through the new route, so a
   tap on "Demande envoyee" that raced an acceptance is never a silent unfollow.
+- **The feed page carries the same fact (2026-12-02, weak-network audit C2).** `GET /api/posts` adds
+  `authorFollow` (`accepted`, `pending` or `none`) to every row that serves a person author other than
+  the reader (`PostsService.withAuthorFollowFacts`, ONE `userFollowStatuses` call per page, so the
+  same answer as the batch route). It is added at SERVE time, on the cached page too, and never
+  stored with it. The client hands it to the ledger at the LIVE answer only
+  (`follows/servedFollows.ts`: keyed by the reader the page was asked for, consumed by the first chip
+  that asks, cleared by the ledger's reset), so the chips draw with the posts and a feed page costs no
+  `follow-statuses` request; a stored copy of a page never feeds it, and a row without the field (an
+  older server) asks as before. A held hint older than the page cache window (30 s) is discarded at take
+  time (the time only discards, never asserts). **Cost, deliberate:** a cache-hit serve now costs one
+  `user_follows` read (the fact must be fresh per serve). **Suggested posts** (`decorateListRows` via
+  `listSuggestedPosts`) do not carry the field; their chips ask as before.
 
 **The ledger** (`follows/followState.svelte.ts`) is the ONE source of truth in the session, and every
 writer goes through it: the chips, the profile page (`askPerson`, `withdrawPerson`, `leavePerson`,

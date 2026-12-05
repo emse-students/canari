@@ -1,6 +1,6 @@
 [package]
 name = "canari"
-version = "1.8.2-alpha.5"
+version = "1.9.0-alpha.1"
 description = "Le réseau des marteaux"
 authors = ["Léon Muselli / Jolan Boudin"]
 edition = "2021"
@@ -63,7 +63,15 @@ aes-gcm = "0.10"
 hkdf = "0.12"
 sha2 = "0.10"
 log = "0.4"
-tokio = { version = "1.0", features = ["rt", "rt-multi-thread", "net", "time", "macros"] }
+# The collation key of an unnamed group's label (NFD, combining marks removed), so a push drawn while
+# the app is dead orders the names as the app does - `mobile/unnamed_group_label.rs`. Already in the
+# lock through `stringprep` (sqlx); named here because it is now used directly.
+unicode-normalization = "0.1"
+# TCP keepalive on the mail socket (`commands/mail_socket.rs`, `KEEPALIVE_IDLE`): the kernel's own proof
+# that an idle connection's path is alive. Already in the lock through tokio; named here because it
+# is now used directly.
+socket2 = { version = "0.6", features = ["all"] }
+tokio = { version = "1.0", features = ["rt", "rt-multi-thread", "net", "time", "macros", "sync"] }
 
 [patch.crates-io]
 # tauri-plugin-keystore upstream only stores ONE secret behind a hardcoded English prompt. The
@@ -84,7 +92,8 @@ tauri-plugin-system-components = { path = "patches/tauri-plugin-system-component
 # (CALL-WS-V6, 2026-10-20). The local patch makes `Builder::new` REQUIRE a TCP connector, through
 # which the app's Happy Eyeballs connect (`src/happy_eyeballs.rs`) runs before the unchanged TLS
 # and WebSocket handshakes, and registers a connection's writer BEFORE answering its id (so a
-# `disconnect()` right after the id cannot miss it) - the `CANARI PATCH` hunks in `src/lib.rs`;
+# `disconnect()` right after the id cannot miss it), and rejects a failed TCP connect as the typed
+# object `{ kind: "connect", message }` so the page never reads a sentence - the `CANARI PATCH` hunks in `src/lib.rs`;
 # everything else is the published crate. A vendored fork: an upstream release is rebased by hand.
 tauri-plugin-websocket = { path = "patches/tauri-plugin-websocket" }
 # wry 0.57.1's Android main pipe (the channel every WebView call crosses to the main thread) can
@@ -131,9 +140,20 @@ bench-observables = []
 # Paused clock for the Happy Eyeballs race tests: virtual time, never the wall clock.
 tokio = { version = "1.0", features = ["test-util", "macros", "rt"] }
 
+# The mock runtime, so a command is tested through Tauri's own IPC with the body a platform really
+# delivers (`mail_socket.rs`: Android's JSON body, never a raw one). Not on Windows: a test binary
+# that builds a mock app links comctl32's subclassing calls, and the lib's test harness carries no
+# Common-Controls v6 manifest (tauri-build embeds it in the bins only), so it fails to LOAD
+# (STATUS_ENTRYPOINT_NOT_FOUND). The Linux CI job runs them.
+[target.'cfg(not(windows))'.dev-dependencies]
+tauri = { version = "2.12", features = ["test"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }
 log = "0.4"
+# The process logger's fallback sink (`process_logger.rs`): the same `android_logger::log` call the log
+# plugin's own stdout target makes, at the version it already locks.
+android_logger = "0.15"
 
 
 # `flock` for the Graine seed mirror (`commands::push::with_graine_mirror`). std's `File::lock`

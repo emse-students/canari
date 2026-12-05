@@ -332,12 +332,10 @@ describe('a waiting share at rest and in the logs', () => {
     return source.slice(from, source.indexOf(end, from + start.length));
   }
 
-  it('keeps both iOS manifests and the App Group inbox out of backups, and never flags the root', () => {
+  it('keeps the App Group inbox out of backups, flags no manifest file, and never flags the root', () => {
     const swiftWrite = body(swiftCapture, 'private func writePending(', 'private func deleteDir(');
-    // After the rename: the rename is a new inode, and the flag does not travel with the name.
-    expect(swiftWrite.indexOf('excludeFromBackup(URL(fileURLWithPath: target))')).toBeGreaterThan(
-      swiftWrite.indexOf('rename(staging.path, target) == 0')
-    );
+    // No per-file flag: the manifest lands in the flagged store, and a rename keeps the parent's.
+    expect(swiftWrite).not.toContain('excludeFromBackup');
     expect(swiftCapture).toContain('values.isExcludedFromBackup = true');
     const captureBody = body(swiftCapture, 'private func captureLocked(', 'static func isSafeId(');
     expect(captureBody).toContain('excludeFromBackup(inbox)');
@@ -350,9 +348,7 @@ describe('a waiting share at rest and in the logs', () => {
     expect(launchPass).toContain('label: APP_GROUP_LABEL,');
 
     const rustWrite = body(rustGroup, 'fn write_pending(', 'fn delete_share_dir(');
-    expect(rustWrite.indexOf('native_cache::exclude_from_backup(&target)')).toBeGreaterThan(
-      rustWrite.indexOf('std::fs::rename(&staging, &target)')
-    );
+    expect(rustWrite).not.toContain('exclude_from_backup');
   });
 
   it('bounds the text a share keeps, and counts what passes the bound as refused', () => {
@@ -533,6 +529,32 @@ describe('the conversation suggestions (lot S5, the iOS twin of Android sharing 
     // The same shape and bound as Android's `suggestedTarget`.
     expect(kotlinShare).toContain('id.startsWith("c:") && id.length in 3..200');
     expect(swiftRules).toContain('id.hasPrefix("c:") && (3...200).contains(id.count)');
+  });
+
+  it('drops a picked suggestion only when nobody is signed in, and leaves WHICH one to the page', () => {
+    // The one refusal: no whole push context. Its body has exactly two outcomes, false for a
+    // missing or empty id, and nothing else can refuse.
+    const usable = capture(
+      swiftRules,
+      /static func suggestionUsable\(signedInUserId: String\?\) -> Bool \{([\s\S]*?)\n {4}\}/
+    );
+    expect(usable.match(/return /g)?.length).toBe(2);
+    expect(usable).toContain('guard let me = signedInUserId else { return false }');
+    expect(usable).toContain('return !me.isEmpty');
+    // The picked hint goes through it and nothing else: the new account's own suggestions are
+    // never refused on the notification donations' owner (a leftover sender of a previous
+    // account preselects nothing in the page instead - `suggestionIfHeld`, shareTargets.test.ts).
+    const picked = capture(
+      swiftController,
+      /private func suggestedTarget\(\) -> String\? \{([\s\S]*?)\n {4}\}\n/
+    );
+    expect(picked).toMatch(
+      /guard ShareRules\.suggestionUsable\(signedInUserId: signedInUserId\(store\)\) else \{[\s\S]*?return nil\s*\}\s*return target\s*$/
+    );
+    expect(swiftController).not.toContain('message_donations_owner');
+    // The same proof of an account the notification extension reads: the context WHOLE.
+    expect(swiftController).toContain('store.appendingPathComponent("push_context.json")');
+    expect(swiftController).toContain('!baseUrl.isEmpty');
   });
 
   it('erases the suggestions at sign-out on iOS too, and the notification donations with them', () => {

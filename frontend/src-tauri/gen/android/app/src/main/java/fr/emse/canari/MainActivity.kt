@@ -1,5 +1,6 @@
 package fr.emse.canari
 
+import fr.emse.canari.mail.mailBridgeOrigins
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -169,17 +170,25 @@ class MainActivity : TauriActivity() {
         // While the in-app ring plays the screen stays on: a screen that timed out mid-ring would
         // read, at `onStop`, as the power button - which silences the call (CallRingPlayer).
         CallRingPlayer.screenHold = ringScreenHold
-        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
-        IncomingShare.sweepOrphansOnce(this)
         // A relaunch after a configuration change, or from the recents list, re-delivers the intent
         // that STARTED the task: taking it again would offer the same share twice.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
+        // (What the last process SHARED OUT waits for the first resume: see onResume.)
+        IncomingShare.sweepOrphansOnce(this)
+        // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
+        PickedFiles.sweepOnce(this)
         if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
         // An Answer on the native ring: written for the page to drain at mount, BEFORE onResume
         // ends the rings (and their records) - see CallRingAnswer.
         if (savedInstanceState == null && !fromHistory) CallRingAnswer.takeAnswer(this, intent)
+        // A mail notice tapped on a cold start leaves the mail watch's shown list (a tap sends no
+        // delete intent) - once: a re-delivered summary tap would empty the list of newer notices.
+        if (savedInstanceState == null && !fromHistory) MailShownNotices.onTapped(this, intent)
+        // A banner tapped to start the app leaves the shade with no delete intent: its record goes now.
+        if (savedInstanceState == null && !fromHistory) CanariFirebaseMessagingService.forgetTappedBanner(intent)
 
         // Request the notification permission natively on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -367,6 +376,12 @@ class MainActivity : TauriActivity() {
             webView.addJavascriptInterface(CallBridge.JsInterface(applicationContext), "canariCall")
             Log.d("MainActivity", "canariCall bridge registered (the call service is in this build)")
         }
+        // The new-mail watch (lot 4): the service that keeps its connection off screen, and the
+        // native builder of its notifications.
+        MailWatchBridge.attach(webView)
+        // A web message listener, not a JavaScript interface: only the app's own origin, top frame
+        // only. A debug build may load the dev server, whose origin is the developer's machine.
+        MailWatchBridge.register(webView, applicationContext, mailBridgeOrigins(BuildConfig.DEBUG, BuildConfig.MAIL_DEV_HOST))
         webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyEdgeExclusions() }
         holdDrawAcrossTurns(webView)
     }
@@ -735,12 +750,15 @@ class MainActivity : TauriActivity() {
          * THE PAGE'S GROUND, PAINTED UNDER THE WEBVIEW (2026-11-13, keyboard-and-send-motion.md).
          * The WebView is transparent, so the band the keyboard padding opens below it - visible
          * while the keyboard is still sliding over it - showed the launch background, a dark navy
-         * strip under a light page (owner's recording). The page sends, when it takes a keyboard
-         * target, the opaque colour painted where the keyboard will sit (`keyboardViewport`,
-         * `postGroundToNative`) - a conversation's grey, a full-bleed screen's black. Anything but
-         * `#rrggbb` is logged and ignored. Since 2026-11-14 the content is no longer padded, so no
-         * band opens under the page; the ground is kept for whatever strip the page itself leaves
-         * transparent while the keys move, and the ride's readings say whether one is ever seen.
+         * strip under a light page (owner's recording). The page sends the opaque colour painted at
+         * its bottom edge (`nativeGround.ts`) - a conversation's grey, a full-bleed screen's black,
+         * the tab bar's surface - on a keyboard rise AND on every other change of that surface (a
+         * settled route, a theme apply, the tab bar mounted or unmounted), only when it changed:
+         * posted once per rise, a conversation's grey outlived the conversation and showed under the
+         * feed's white bar wherever the WebView leaves the bottom inset uncovered (2026-11-26).
+         * Anything but `#rrggbb` is logged and ignored. Since 2026-11-14 the content is no longer
+         * padded, so no band opens under the page; the ground is kept for whatever strip the page
+         * itself leaves transparent.
          */
         @JavascriptInterface
         fun setGround(color: String) {
@@ -915,6 +933,10 @@ class MainActivity : TauriActivity() {
         // the foreground edge `onResume` sends next - onNewIntent always precedes onResume, so the
         // page learns it before it can read the conversation left on screen (owner, 2026-11-02).
         resumeOpening = if (intent.action == Intent.ACTION_VIEW) intent.dataString else null
+        // A mail notice tapped into a running app: it leaves the mail watch's shown list.
+        MailShownNotices.onTapped(this, intent)
+        // A banner tapped into a running app leaves the shade with no delete intent: its record goes now.
+        CanariFirebaseMessagingService.forgetTappedBanner(intent)
         if (IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
@@ -961,6 +983,10 @@ class MainActivity : TauriActivity() {
     override fun onResume() {
         super.onResume()
         isInForeground = true
+        // What an earlier process shared out, once per process - HERE because every door a share
+        // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
+        // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).
+        IncomingShare.sweepSharedOutOnce(this)
         // Off the main thread; the page is told once the fresh snapshot is on disk, so a permission
         // answered in the system dialog or a switch flipped in the settings reaches the server now.
         NotificationDeliveryState.writeAsync(this) {
@@ -976,6 +1002,9 @@ class MainActivity : TauriActivity() {
         }
         MlsBackgroundWorker.resetFailureFlag(this)
         OutboxRetryWorker.resetFailureFlag(this)
+        // The mail watch, from durable state: a copy sealed and nobody watching resumes the native
+        // watcher now, the one moment a foreground start is always allowed (MailWatchService.onAppOnScreen).
+        MailWatchService.onAppOnScreen(this)
         // No replay of a held frame runs beside the app's engine ([HeldFrameWorker]): its jobs are
         // cancelled, its frames KEPT (an app opened offline drains nothing) and handed back at onPause.
         // Off the main thread (a file read and a WorkManager call), AFTER `isInForeground = true`
@@ -1101,6 +1130,10 @@ class MainActivity : TauriActivity() {
         // the audio mode and a wake lock for a call that no longer exists.
         CallBridge.detach(webView)
         CallForegroundService.stopForPageGone(this)
+        // The mail watcher lives in this page too: with it gone, the service holds nothing.
+        // Only when THIS WebView was the page: a relaunched activity's page already attached, and an
+        // old page's going is not the watch's.
+        if (MailWatchBridge.detach(webView)) MailWatchService.stopForPageGone(this)
         Log.d(
             "MainActivity",
             "onDestroy: destroying the WebView (changingConfigurations=$isChangingConfigurations, finishing=$isFinishing)"

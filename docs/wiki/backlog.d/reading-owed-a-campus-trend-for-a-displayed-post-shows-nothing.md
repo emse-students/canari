@@ -1,6 +1,16 @@
 ## Reading owed - a campus trend for a post this device already displayed shows nothing, on both phones (2026-11-24)
 
-target: 1.8.2
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+
+_2026-11-27: moved to 1.8.3 when 1.8.2 shipped._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
@@ -22,3 +32,11 @@ _2026-11-25: moved to 1.8.1 when 1.8.0 shipped._
 **What closes it**: items 1, 2 and 5 pass on the Mi 9T AND the iPhone 12; item 4 is answered. A failure names the surface that did not obey (the service hook, the extension's file read, the App Group copy, or the writer's flush at background).
 
 **2026-11-25, `1.8.1-alpha.2` (Mi 9T): still deferred, it needs a dev trend fixture.** The fixture: a post over the trend threshold, followed likers, a reader under the daily and weekly caps, a control post, and a second account (for the sign-out check).
+
+**2026-11-27, `1.8.3-alpha.1` (Mi 9T): item 1 FAILED, item 2 passed, and the cause is the SERVER.** The trend push carried no `postId` (it was spread beside `pushNotice`'s fields and dropped), so `SeenTrends` could not recognise the displayed post - and said nothing, and the banner opened the feed. Fixed in the push data, every end of the device's decision now logged ([engagement](../engagement.md#a-campus-trend-for-a-post-this-device-already-displayed-shows-nothing-2026-11-24)). The reading is owed again on a build carrying that fix, **on BOTH phones** - the iOS readers had the same gap (no `postId`, so nothing was ever withheld there either), so no iOS item has been read at all yet:
+- **Mi 9T**: item 1 shows `[PUSH_SHOW] outcome=suppressed-seen-trend`; the banner of item 2 opens the post (`fr.emse.canari://post/<id>`) with a `[SEEN_TREND] a campus trend shown: not-displayed` line.
+- **iPhone 12**: items 1, 2 and 5 as written above (`[CanariNSE] [SEEN_TREND]` notices, the `seen-trend` outcome of `[NSE_OUTCOME]`), AND item 4 - the blank, passive row the extension delivers for a withheld trend is stamped `canariWithheld` and REMOVED by the app (gone after a foreground and when the app runs for a push; `blank notification(s) of withheld trends removed` in the log). The Mi 9T cannot answer item 4: Android drops the push outright.
+
+**2026-11-28, `1.8.3-alpha.3`:** NOT READ again, the dev trend fixture (above) still does not exist; nothing else changed.
+
+**2026-11-30, `1.8.4-alpha.6` (Mi 9T): NOT READ, and the fixture now exists on dev's Campus feed.** Posts "RD trend P2 (controle) - ne pas afficher sur les telephones avant sa tendance" and "RD trend P4 (lien) - a ouvrir par son lien seulement" are on the feed. This lane scrolled the Campus tab to reach an unrelated five-picture post and passed over the lower part of P4's card and the whole of P2's card for about ten seconds at 16:00. The native record did not grow (`[SEEN_TREND] mirrored 1 post(s) for the native readers, 1 held` before and after, the line the app logs every minute), so P2 does not look recorded as displayed, but the reader of the control should confirm that before trusting item 2.

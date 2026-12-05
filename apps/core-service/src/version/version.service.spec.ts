@@ -21,6 +21,8 @@ describe('VersionService', () => {
       livesMode: 'on',
       checkpointSkipMode: 'on',
       liveReplaysMode: 'on',
+      mailMode: 'on',
+      pushMode: 'wake',
       groupCallsMode: 'mesh',
       callRelay: 'none',
       retentionReelDays: 365,
@@ -58,6 +60,18 @@ describe('VersionService', () => {
     const out = await service.getVersion();
 
     expect(out.liveReplays).toEqual({ mode: 'on' });
+  });
+
+  it('publishes the mail switch, which only shows or hides the Mail tab', async () => {
+    const out = await service.getVersion();
+
+    expect(out.mail).toEqual({ mode: 'on' });
+  });
+
+  it('publishes the push switch, which the privacy policy renders (content-free push, reading 5)', async () => {
+    const out = await service.getVersion();
+
+    expect(out.push).toEqual({ mode: 'wake' });
   });
 
   it('publishes the retention durations in force, which the privacy policy renders', async () => {

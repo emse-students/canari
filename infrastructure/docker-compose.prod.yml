@@ -34,7 +34,7 @@ services:
     # the morning somebody rebuilt. `redis:alpine` is a FLOATING MAJOR - it was serving 8.8.0 on
     # 2026-09-01 and a `docker compose pull` could have moved it to 9 without a line changing
     # here. The tag before the `@` is documentation: the digest is what is fetched.
-    image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     restart: always
     # Bounded on purpose. Redis holds presence, rendezvous digests and history streams and was
     # running with maxmemory 0 / noeviction, i.e. unbounded growth on a 16 GB host - the forecast
@@ -190,6 +190,12 @@ services:
       # asked of chat-delivery and social-service over this network. Unset, every presence read is a 503.
       SOCIAL_SERVICE_URL: http://mesh:3014
       INTERNAL_SECRET: ${INTERNAL_SECRET:-}
+      # THE MAIL RELAY (/api/mail/relay, docs/wiki/mail-client-transport.md): OFF unless
+      # MAIL_RELAY_ENABLED is 1 (D12). It dials ONE upstream, and asks core-service whether an
+      # account is eligible; an ON that names anything else than one host:port stops the gateway.
+      MAIL_RELAY_ENABLED: ${MAIL_RELAY_ENABLED:-}
+      MAIL_RELAY_UPSTREAM: ${MAIL_RELAY_UPSTREAM:-partage.emse.fr:443}
+      CORE_SERVICE_URL: http://mesh:3012
       # THE CORS ALLOWLIST, AND THE ONLY SERVICE THAT READS IT. It was a `"*"` LITERAL here until
       # 2026-08-30, which beat anything in `.env` - so the list CD had been writing since the iOS
       # incident reached nothing, and this gateway answered every origin on earth. It is not `:-`
@@ -213,7 +219,8 @@ services:
   call-service:
     logging: *logging
     labels:
-      canari.deploy.replace: exclusive
+      canari.deploy.replace: overlap
+      canari.deploy.rotation: frontend:3004
     image: ${REGISTRY:-ghcr.io}/${IMAGE_PREFIX:-emse-students/canari}/call-service:${TAG:-latest}
     restart: always
     build:
@@ -241,6 +248,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+      start_interval: 2s
 
   # ─────────────────────────────────────────────────────
   # NODE.JS SERVICES (3010-3029 range)
@@ -346,7 +354,7 @@ services:
     logging: *logging
     labels:
       canari.deploy.replace: pinned
-    image: dxflrs/garage:v2.5.0
+    image: dxflrs/garage:v2.6.0
     restart: always
     command: ["/garage", "server", "--single-node", "--default-bucket"]
     ports:
@@ -483,6 +491,9 @@ services:
       # The read-only MiConnect account a handoff mint asks whether the user may enter the site
       # (F3-bound). Unset: every mint is refused HANDOFF_MICONNECT_UNAVAILABLE and the site opens plainly.
       MICONNECT_READER_TOKEN: ${MICONNECT_READER_TOKEN:-}
+      # The shared secret of MiConnect's push of a completed Alumni merge (D54). Unset: the hook refuses
+      # every push and the admin page's reading completes the merge, at warning.
+      MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET: ${MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET:-}
       # The /adminer/ route (database admin UI, global admins only). PRODUCTION ONLY: the dev compose
       # does not set it, so core-service issues no session there and the route does not exist.
       # It also needs INTERNAL_SHARED_SECRET (32+ characters) and refuses to open without it.
@@ -544,6 +555,12 @@ services:
       postgres:
         condition: service_started
       mesh:
+        condition: service_started
+      # THE DEPLOY REPLACES chat-delivery BEFORE core (`replace-modes.py` orders by depends_on):
+      # core's outbox calls chat-delivery routes a release may have just added (the passing-
+      # computer `visitor-end`, #4427), so a new core never drains against an old chat-delivery.
+      # docs/wiki/visitor-sign-in.md#rollout.
+      chat-delivery-service:
         condition: service_started
 
   # ─────────────────────────────────────────────────────

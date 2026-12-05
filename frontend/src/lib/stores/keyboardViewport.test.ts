@@ -15,7 +15,10 @@ import {
   revealBehavior,
   scrollFocusedFieldIntoView,
   pageRevealsField,
+  readShellFrame,
+  settledFrameMismatch,
   shiftedPageBox,
+  strayInsetJudged,
   type ViewportMeasurement,
 } from './keyboardViewport.svelte';
 import { readFileSync } from 'node:fs';
@@ -115,6 +118,113 @@ describe('computeSnapshot', () => {
   it('treats a scale barely above 1 as at rest, not zoomed', () => {
     const snap = computeSnapshot(measure({ scale: 1.005 }), baseline, IOS_THRESHOLD);
     expect(snap.zoomed).toBe(false);
+  });
+});
+
+describe("readShellFrame - the iOS shell frame is the keyboard's one inset (iPhone 12, 2026-11-24)", () => {
+  // The sitting's numbers: a 797 CSS px keyboard-free layout, a 301 pt keyboard, the frame 496 tall.
+  const shellBaseline = 797;
+  const keyboard = 301;
+  const framed = shellBaseline - keyboard;
+
+  it('reads the keyboard once when WebKit adds its own inset under the shrunk frame', () => {
+    // WebKit measured the keyboard against a frame still on its way (overlap 200, not 301): the
+    // visual viewport stands 200 below the layout, a shape the double report does not absorb.
+    const stray = 200;
+    const twice = measure({ winH: framed, vvHeight: framed - stray });
+    expect(computeSnapshot(twice, shellBaseline, IOS_THRESHOLD).keyboardHeight).toBe(
+      keyboard + stray
+    );
+    const { measurement, strayInsetPx } = readShellFrame(twice);
+    expect(strayInsetPx).toBe(stray);
+    const snap = computeSnapshot(measurement, shellBaseline, IOS_THRESHOLD);
+    expect(snap.keyboardHeight).toBe(keyboard);
+    expect(snap.shellHeight).toBe(framed);
+    expect(snap.viewportHeight).toBe(framed);
+    expect(keyboardInsetBottom(measurement, shellBaseline)).toBe(0);
+  });
+
+  it('reads the exact double (layout 496, visual 195) as 301 too, and reports the 301 it refused', () => {
+    // The raw path absorbs this one shape as a double report; the frame reading needs no shape.
+    const doubled = measure({ winH: framed, vvHeight: framed - keyboard });
+    expect(computeSnapshot(doubled, shellBaseline, IOS_THRESHOLD).keyboardHeight).toBe(keyboard);
+    const { measurement, strayInsetPx } = readShellFrame(doubled);
+    expect(strayInsetPx).toBe(keyboard);
+    expect(computeSnapshot(measurement, shellBaseline, IOS_THRESHOLD).keyboardHeight).toBe(
+      keyboard
+    );
+  });
+
+  it('reads the frame unchanged when the shell is alone', () => {
+    const alone = measure({ winH: framed, vvHeight: framed - 0.4 });
+    const { measurement, strayInsetPx } = readShellFrame(alone);
+    expect(strayInsetPx).toBe(0);
+    expect(computeSnapshot(measurement, shellBaseline, IOS_THRESHOLD).keyboardHeight).toBe(
+      keyboard
+    );
+  });
+
+  it("does not open a keyboard from WebKit's inset on a full-height frame", () => {
+    // The rise's first moment: WebKit insets before the shell has set the frame.
+    const { measurement, strayInsetPx } = readShellFrame(
+      measure({ winH: shellBaseline, vvHeight: framed, offsetTop: 12 })
+    );
+    expect(strayInsetPx).toBe(keyboard);
+    expect(measurement.offsetTop).toBe(0);
+    expect(computeSnapshot(measurement, shellBaseline, IOS_THRESHOLD).isOpen).toBe(false);
+  });
+
+  it('leaves a pinch-zoom as measured, so the snapshot still bails out on it', () => {
+    const zoomed = measure({ vvHeight: 400, scale: 2 });
+    expect(readShellFrame(zoomed)).toEqual({ measurement: zoomed, strayInsetPx: 0 });
+    expect(computeSnapshot(zoomed, shellBaseline, IOS_THRESHOLD).zoomed).toBe(true);
+  });
+});
+
+describe('strayInsetJudged - a second inset is judged only on a settled width, with a keyboard in play', () => {
+  const reading = (o: Partial<{ winW: number; vvWidth: number }> = {}) => ({
+    winW: 390,
+    vvWidth: 390,
+    winH: 496,
+    vvHeight: 195,
+    offsetTop: 0,
+    scale: 1,
+    ...o,
+  });
+
+  it('judges a reading whose widths agree while a keyboard is in play', () => {
+    expect(strayInsetJudged(reading(), true)).toBe(true);
+  });
+
+  it('never judges a rotation half-way (layout 390 wide, visual 844)', () => {
+    expect(strayInsetJudged(reading({ vvWidth: 844 }), true)).toBe(false);
+  });
+
+  it('never judges with no keyboard in play', () => {
+    expect(strayInsetJudged(reading(), false)).toBe(false);
+  });
+});
+
+describe("settledFrameMismatch - the layout viewport against the shell's settled frame", () => {
+  // iPhone 12 portrait: the frame 844 with the layout 797 (47 kept out at the top), a 301 pt keyboard.
+  const free = { width: 390, framePt: 844, layoutPx: 797 };
+
+  it('cannot judge without a reference, or across a rotation', () => {
+    expect(settledFrameMismatch(null, free)).toBeNull();
+    expect(
+      settledFrameMismatch(free, { width: 844, framePt: 390 - 301, layoutPx: 390 - 301 })
+    ).toBeNull();
+  });
+
+  it('is 0 when the layout moved exactly as the frame (a rise, a height change, a fall)', () => {
+    const risen = { width: 390, framePt: 543, layoutPx: 496 };
+    expect(settledFrameMismatch(free, risen)).toBe(0);
+    expect(settledFrameMismatch(risen, { width: 390, framePt: 456, layoutPx: 409.4 })).toBe(0);
+    expect(settledFrameMismatch(risen, free)).toBe(0);
+  });
+
+  it('names the 301 the layout viewport gave up beyond the frame (the 602 reading)', () => {
+    expect(settledFrameMismatch(free, { width: 390, framePt: 543, layoutPx: 195 })).toBe(301);
   });
 });
 

@@ -1,2 +1,2 @@
-version: 1.8.1
-"Mes notes" affiche votre photo et votre nom. Un reel dont la préparation est interrompue quand vous quittez l'application est gardé et repris au retour. Les onglets du fil restent lisibles avec un grand texte. Les dates du classement du Démineur sont plus courtes. Messages de groupe et historique plus fiables, notamment sur un nouvel appareil.
+version: 1.8.7
+Un simple toucher depuis Canari vous connecte à Sky et au Cercle. Une connexion sur un ordinateur de passage se termine désormais complètement à la déconnexion. Le retour depuis une publication partagée ramène à la conversation d'origine. Les republications d'une association préviennent les lecteurs qui n'avaient pas vu la publication. Les appels décrochés depuis la sonnerie se connectent plus vite, et le filtre de l'onglet Notifications ne décale plus le texte.

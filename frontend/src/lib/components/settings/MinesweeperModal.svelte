@@ -12,8 +12,6 @@
     type MinesweeperBoard,
   } from '$lib/minesweeper/game';
   import {
-    startMinesweeperChallenge,
-    submitMinesweeperChallenge,
     formatDurationMs,
     MinesweeperBannedError,
     MinesweeperUpdateRequiredError,
@@ -30,15 +28,32 @@
     type MinesweeperSettings,
   } from '$lib/minesweeper/settings';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
+  import {
+    deliverPendingSubmit,
+    flushPendingSubmits,
+    keepPendingSubmit,
+    onPendingSettled,
+    reportStarted,
+    type DeliveryOutcome,
+  } from '$lib/minesweeper/pendingSubmits';
+  import { acquireChallenge, prefetchSpareChallenge } from '$lib/minesweeper/spareChallenge';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { isTransportFailure } from '$lib/utils/transportFailure';
   import { findHint, type MinesweeperHint } from '$lib/minesweeper/hint';
   import {
     LEVEL_SPECS,
     loadMinesweeperLevel,
-    nextLevel,
+    loadMinesweeperUnranked,
+    playModeOf,
     saveMinesweeperLevel,
+    saveMinesweeperUnranked,
     type LevelSpec,
     type MinesweeperLevel,
+    type PlayMode,
   } from '$lib/minesweeper/levels';
+  import { playModeIcon, playModeLabel, playModeShortLabel } from '$lib/minesweeper/modeLabels';
+  import MinesweeperModeModal from '../games/MinesweeperModeModal.svelte';
+  import MinerLamp from '../games/MinerLamp.svelte';
   import type { TimedMove } from '$lib/minesweeper/replay';
   import MinesweeperCell from './MinesweeperCell.svelte';
   import {
@@ -48,25 +63,13 @@
     HAPTIC_WIN,
     haptic,
   } from '$lib/minesweeper/haptics';
-  import {
-    DOUBLE_TAP_SCALE,
-    MAX_SCALE,
-    clampView,
-    fitView,
-    glideStep,
-    minScaleFor,
-    releaseVelocity,
-    zoomAt,
-    type Insets,
-    type Sample,
-    type View,
-  } from '$lib/minesweeper/view';
+  import type { Insets } from '$lib/minesweeper/view';
+  import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
     ArrowLeft,
     Bomb,
+    ChevronUp,
     Flag,
-    Gauge,
-    Lightbulb,
     Pickaxe,
     RotateCcw,
     Settings,
@@ -75,9 +78,29 @@
     X,
   } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import { sideSafePadding } from '$lib/utils/sideSafeArea';
+  import { SAFE_LEFT, SAFE_RIGHT, sideSafePadding } from '$lib/utils/sideSafeArea';
+  import { loadFlagPrimary, saveFlagPrimary } from '$lib/minesweeper/controls';
+  import { cheatVerdict, createCheatWatch, watchMove, watchReveal } from '$lib/minesweeper/cheat';
+  import { springTrap } from '$lib/minesweeper/trap';
+  import {
+    createInputWitness,
+    INPUT_EVENTS,
+    isTrustedEvent,
+    noteShape,
+    pointerShape,
+    noteInput,
+    scriptedInput,
+    witnessDig,
+  } from '$lib/minesweeper/trust';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
+
+  interface Props {
+    /** Open the mode modal at once: the game was launched (the route sets it), so the mode is asked, not assumed. */
+    askMode?: boolean;
+  }
+
+  let { askMode = false }: Props = $props();
 
   /** The settings sheet, opened from the gear beside the leaderboard button. */
   let showSettings = $state(false);
@@ -95,22 +118,9 @@
     if (settings.haptics) haptic(pattern);
   }
 
-  /** Pointer movement (px) past which a pending tap/long-press is treated as a pan gesture instead. */
-  const PAN_THRESHOLD_PX = 10;
-  /** Two taps on the same cell within this window zoom instead of acting twice. */
-  const DOUBLE_TAP_MS = 280;
-  /** Base duration of the animated zoom a double-tap or a reset triggers; scaled by the animation setting. */
-  const VIEW_TRANSITION_BASE_MS = 220;
   const viewTransitionMs = $derived(animationMs(VIEW_TRANSITION_BASE_MS, settings.animations));
   /** Room kept free around the board for the floating controls (top bar, mode button). */
   const FIT_INSETS: Insets = { top: 64, right: 8, bottom: 88, left: 8 };
-  /**
-   * How far (px) a board larger than the screen may be dragged past its edge: the largest space the
-   * floating controls reserve, plus a little. It was a fixed 48, smaller than the 88 the bottom
-   * controls take, so the board could not be dragged clear of them (owner, 2026-11-14).
-   */
-  const PAN_MARGIN_PX =
-    Math.max(FIT_INSETS.top, FIT_INSETS.right, FIT_INSETS.bottom, FIT_INSETS.left) + 8;
 
   /**
    * The engine's board. The engine mutates it in place, so it is `$state.raw` (never proxied, never
@@ -125,34 +135,17 @@
   /** Where the long-press progress ring is drawn (viewport coordinates), null when none is pending. */
   let pressRing = $state<{ x: number; y: number } | null>(null);
 
-  const FLAG_PRIMARY_STORAGE_KEY = 'canari.minesweeper.flagPrimary';
-  const UNRANKED_STORAGE_KEY = 'canari.minesweeper.unranked';
-
-  function loadFlag(key: string): boolean {
-    if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(key) === '1';
-  }
-
-  function saveFlag(key: string, value: boolean) {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value ? '1' : '0');
-  }
-
   /** Control-inversion setting: when true, short press/left click flags (dig on revealed cells) and long press/right click digs. */
-  let flagPrimary = $state(loadFlag(FLAG_PRIMARY_STORAGE_KEY));
-  /** Play-unranked setting: when true, the first dig asks the server for NO challenge, so nothing is submitted. */
-  let unranked = $state(loadFlag(UNRANKED_STORAGE_KEY));
+  let flagPrimary = $state(loadFlagPrimary() ?? false);
+  /**
+   * Play-unranked setting: when true, the first dig asks the server for NO challenge, so nothing is
+   * submitted. A newcomer plays unranked (owner, 2026-11-26): the ranked board is the barrier to entry.
+   */
+  let unranked = $state(loadMinesweeperUnranked());
 
   function toggleFlagPrimary() {
     flagPrimary = !flagPrimary;
-    saveFlag(FLAG_PRIMARY_STORAGE_KEY, flagPrimary);
-  }
-
-  /** Only offered before the first dig: a game's ranking is decided when its board is generated. */
-  function toggleUnranked() {
-    // Also locked while the first dig's challenge request is in flight: the mode is being decided.
-    if (board.minesPlaced || firstClickBusy) return;
-    unranked = !unranked;
-    saveFlag(UNRANKED_STORAGE_KEY, unranked);
+    saveFlagPrimary(flagPrimary);
   }
 
   /**
@@ -162,21 +155,40 @@
    */
   let level = $state<MinesweeperLevel>(loadMinesweeperLevel());
 
-  /** The level picker: Libre only, before the first dig, like the ranked / Libre toggle. */
-  function cycleLevel() {
-    if (!unranked || board.minesPlaced || firstClickBusy) return;
-    level = nextLevel(level);
-    saveMinesweeperLevel(level);
-    console.debug('[minesweeper] level chosen', { level });
+  /** The mode of the game about to start: ranked, or the unranked level. */
+  const mode = $derived<PlayMode>(playModeOf(unranked, level));
+
+  /** The glyph of the pastille: the trophy for ranked, a plant that grows with the level. */
+  const ModeGlyph = $derived(playModeIcon(mode));
+
+  /**
+   * THE MODE MODAL (owner, 2026-11-27): one chooser, replacing the bottom sheet. It opens by itself when the game
+   * is LAUNCHED (`askMode`, which the `/games/play` route sets: the "Jouer" of the Games page, the tutorial's
+   * game link) and from the pastille, before the first dig. It used to open only at the very first game on a
+   * device, so a player with any history never saw it when pressing "Jouer" (owner, 2026-11-28).
+   */
+  let showModeModal = $state(untrack(() => askMode));
+  console.debug('[minesweeper] mode modal initial state', { open: untrack(() => askMode) });
+
+  /**
+   * Closing the modal without a pick (Escape, the scrim, the cross, Back, the tutorial link) STORES NOTHING and keeps the
+   * default the game started with (owner decision, 2026-11-27); the pastille asks again whenever the player wants.
+   */
+  function dismissModeModal() {
+    showModeModal = false;
   }
 
-  /** The label of a level, in the player's language. */
-  function levelLabel(l: MinesweeperLevel): string {
-    return l === 'beginner'
-      ? m.minesweeper_level_beginner()
-      : l === 'intermediate'
-        ? m.minesweeper_level_intermediate()
-        : m.minesweeper_level_expert();
+  /** "Jouer" in the mode modal: the ranked game, or an unranked one at a level. The grid is the same. */
+  function chooseMode(picked: PlayMode) {
+    showModeModal = false;
+    if (modeLocked) return;
+    unranked = picked !== 'ranked';
+    saveMinesweeperUnranked(unranked);
+    if (picked !== 'ranked') {
+      level = picked;
+      saveMinesweeperLevel(level);
+    }
+    console.debug('[minesweeper] mode chosen', { mode: picked });
   }
 
   /**
@@ -185,6 +197,13 @@
    * back. Plain, not reactive: the template never reads it.
    */
   let moves: TimedMove[] = [];
+  /**
+   * What a RANKED game has shown of a cheat (`cheat.ts`): its pace, and the reveals the numbers could not have
+   * told safe. A fresh one with every game; unranked games are not watched, nothing of them is submitted.
+   */
+  let cheatWatch = createCheatWatch();
+  /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
+  let inputWitness = createInputWitness();
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
   let rankedMode = $state(false);
@@ -236,9 +255,21 @@
   }
 
   /** Measured RTT of POST /challenges; sent on submit to size network credit. */
-  let challengeRoundTripMs = $state<number | undefined>(undefined);
   /** True while the first-dig challenge request is in flight, to guard against double-taps. */
   let firstClickBusy = $state(false);
+
+  /** A mode is decided when the board is generated: not after it, nor while its challenge is asked. */
+  const modeLocked = $derived(board.minesPlaced || firstClickBusy);
+
+  /** The tone of the overlay that is up (the mode modal's scrim or the game-over card's), or '' when none. */
+  const screenShade = $derived(
+    showModeModal && !modeLocked
+      ? 'bg-cn-scrim/55'
+      : board.status !== 'playing'
+        ? 'bg-black/50'
+        : ''
+  );
+
   /** Index of the cell whose first dig is being prepared (challenge fetch + generation), shown pressed meanwhile. */
   let pendingCell = $state<number | null>(null);
 
@@ -252,47 +283,20 @@
   /** Server-scored duration when submit succeeds; falls back to local elapsed. */
   let winDurationMs = $state<number | null>(null);
 
-  // --- Pan / zoom state for the game viewport -----------------------------
-  let viewportEl = $state<HTMLDivElement | null>(null);
-  let layerEl = $state<HTMLDivElement | null>(null);
-  let scale = $state(1);
-  let panX = $state(0);
-  let panY = $state(0);
-  /** Scale at which the whole board fits the screen; the floor of the zoom range on a small screen. */
-  let fitScale = $state(1);
-  /** False while the view is still the automatic fit, so a resize or rotation refits it; true once the player moved it. */
-  let viewAdjusted = false;
-  /** True for the short moment an animated zoom (double-tap, reset) is playing; every gesture cancels it. */
-  let viewTransition = $state(false);
-  let viewTransitionTimer: ReturnType<typeof setTimeout> | null = null;
+  // --- Pan / zoom: the shared viewport (`viewport.svelte.ts`, also the replay's) -----------------
+  const vp = new MinesweeperViewport({
+    insets: FIT_INSETS,
+    transitionMs: () => viewTransitionMs,
+    onViewGesture: (kind) => {
+      clearLongPressTimer();
+      if (kind === 'pan') longPressed = false;
+    },
+    onRelease: () => {
+      // A finger lifted before the long press fired is a tap, not a hold.
+      if (!longPressed) clearLongPressTimer();
+    },
+  });
 
-  /** True once a drag/pinch gesture has moved the view, so the trailing click/tap is swallowed. */
-  let justPanned = false;
-
-  let isPanning = false;
-  let panPointerId: number | null = null;
-  let panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
-  /** Recent positions of the dragging pointer, for the speed a flick leaves with. */
-  let panSamples: Sample[] = [];
-  let glideFrame: number | null = null;
-
-  let isPinching = false;
-  let pinchStartDist = 0;
-  let pinchStartScale = 1;
-  let pinchStartPanX = 0;
-  let pinchStartPanY = 0;
-  let pinchStartMid = { x: 0, y: 0 };
-
-  /** Pointers currently down on the viewport, keyed by pointerId (for pinch tracking). */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- imperative gesture state, read only in pointer handlers, never in the template
-  const activePointers = new Map<number, { x: number; y: number }>();
-
-  /** Single pointer that may turn into a pan if it moves past the threshold. */
-  let dragPointerId: number | null = null;
-  let dragOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
-  let lastPointerType = '';
-  /** Cell and time of the last tap that dug, to recognise a double-tap. */
-  let lastTap: { cell: number; at: number } | null = null;
   /** Cell under the pointer that is being held for a long press. */
   let pressedCell: number | null = null;
 
@@ -326,76 +330,17 @@
         : m.minesweeper_anim_off();
   }
 
-  // --- View: fit, bounds, animation ----------------------------------------
-
-  /** Viewport and board sizes in CSS px; the board's is its natural (untransformed) size. */
-  function geometry() {
-    if (!viewportEl || !layerEl) return null;
-    return {
-      viewport: { width: viewportEl.clientWidth, height: viewportEl.clientHeight },
-      board: { width: layerEl.offsetWidth, height: layerEl.offsetHeight },
-    };
-  }
-
-  /** Puts a view on screen, kept inside the bounds so the board can never be lost off-screen. Returns what was applied. */
-  function applyView(next: View): View {
-    const g = geometry();
-    const v = g ? clampView(next, g.viewport, g.board, PAN_MARGIN_PX) : next;
-    scale = v.scale;
-    panX = v.panX;
-    panY = v.panY;
-    viewAdjusted = true;
-    return v;
-  }
-
-  /** Runs a view change as a short animation; the next gesture cancels it. */
-  function animateView(change: () => void) {
-    if (viewTransitionMs === 0) {
-      // Animations off: the view just lands.
-      cancelViewTransition();
-      change();
-      return;
-    }
-    viewTransition = true;
-    change();
-    if (viewTransitionTimer) clearTimeout(viewTransitionTimer);
-    viewTransitionTimer = setTimeout(() => {
-      viewTransition = false;
-      viewTransitionTimer = null;
-    }, viewTransitionMs + 20);
-  }
-
-  function cancelViewTransition() {
-    if (viewTransitionTimer) clearTimeout(viewTransitionTimer);
-    viewTransitionTimer = null;
-    viewTransition = false;
-  }
-
-  /**
-   * Fits the whole board to the screen, as large as it goes, clear of the floating controls, and
-   * centres it. Reads the transform layer's natural size, so it must run after the DOM has settled
-   * following a board change.
-   */
-  function centerView() {
-    const g = geometry();
-    if (!g) return;
-    const fit = fitView(g.viewport, g.board, FIT_INSETS);
-    fitScale = fit.scale;
-    scale = fit.scale;
-    panX = fit.panX;
-    panY = fit.panY;
-    viewAdjusted = false;
-  }
-
   /**
    * Resets to a fresh, blank board. Mines aren't placed and no server challenge is
    * requested yet - both happen lazily on the first dig, via `digWithSeedIfNeeded`.
    */
   function startGame() {
     stopTimer();
-    stopGlide();
+    vp.stopGlide();
     clearLongPressTimer();
     moves = [];
+    cheatWatch = createCheatWatch();
+    inputWitness = createInputWitness();
     submitMessage = null;
     submitError = false;
     submitPending = false;
@@ -404,10 +349,9 @@
     winDurationMs = null;
     challengeId = null;
     rankedMode = false;
-    challengeRoundTripMs = undefined;
     firstClickBusy = false;
     pendingCell = null;
-    lastTap = null;
+    vp.resetTap();
     elapsedMs = 0;
     installBoard(createBoard(DEFAULT_CONFIG));
   }
@@ -415,7 +359,7 @@
   /** Waits for the DOM to settle after a board change, then fits/centers the viewport. */
   async function afterBoardChange() {
     await tick();
-    centerView();
+    vp.centerView();
   }
 
   function newGame() {
@@ -445,7 +389,6 @@
     installBoard(createBoard(spec.config, null, spec.generator, spec.targetScore));
     challengeId = null;
     rankedMode = false;
-    challengeRoundTripMs = undefined;
   }
 
   /** Logs what the board's generator did; a fall-back to an unproven layout is a warning, never silent. */
@@ -477,9 +420,11 @@
         startCasualBoard(LEVEL_SPECS[level]);
       } else {
         try {
-          const t0 = performance.now();
-          const challenge = await startMinesweeperChallenge();
-          challengeRoundTripMs = Math.round(performance.now() - t0);
+          // The spare this device holds in advance, so a ranked game starts offline; a fresh one from
+          // the server only when there is none (and then a failure is TOLD below).
+          const userId = currentUserId();
+          if (!userId) throw new Error('no signed-in account for a ranked game');
+          const challenge = await acquireChallenge(userId);
           // The server names the generator it will replay with; one that predates versions says nothing,
           // and replays with the first.
           installBoard(
@@ -489,11 +434,15 @@
           rankedMode = true;
           console.debug('[minesweeper] ranked challenge started', {
             challengeId: challenge.challengeId,
-            challengeRoundTripMs,
           });
+          // The first dig is REPORTED (durably: it is kept offline), so the server counts the game as
+          // played and never voids it; then the NEXT game's challenge is fetched in the background.
+          void reportStarted(userId, challenge.challengeId);
+          void prefetchSpareChallenge(userId);
         } catch (err) {
           console.debug('[minesweeper] ranked start failed, falling back to casual', err);
-          // A banned player is TOLD, not dropped into an unranked game without a word.
+          // EVERY failure is TOLD, never a silent unranked game: a start whose answer was lost may
+          // even have opened a challenge on the server, and the player must know this one is not ranked.
           if (err instanceof MinesweeperBannedError) {
             submitError = true;
             submitMessage = m.minesweeper_banned();
@@ -501,6 +450,18 @@
             // The ranking now needs a generator this build cannot make: say so, and play unranked.
             submitError = true;
             submitMessage = m.minesweeper_update_required();
+          } else {
+            // Offline is EXPECTED play (the spare covers a held one): debug. Anything else is a defect.
+            if (isTransportFailure(err)) {
+              console.debug(
+                '[minesweeper] ranked start failed offline, this game is not ranked',
+                err
+              );
+            } else {
+              console.warn('[minesweeper] ranked start failed, this game is not ranked', err);
+            }
+            submitError = true;
+            submitMessage = m.minesweeper_start_failed();
           }
           startCasualBoard(LEVEL_SPECS.expert);
         }
@@ -511,7 +472,7 @@
       dig(x, y);
       logGeneration();
       startTimer();
-      // Board size is unchanged — keep the player's framed pan/zoom.
+      // Board size is unchanged - keep the player's framed pan/zoom.
       await tick();
     } finally {
       firstClickBusy = false;
@@ -519,8 +480,46 @@
     }
   }
 
+  /** Tells the player how the server answered the CURRENT game's submit. */
+  function applyOutcome(outcome: DeliveryOutcome) {
+    // A first-dig report is not the win: nothing to tell.
+    if (outcome.kind === 'started') return;
+    if (outcome.kind === 'accepted') {
+      const result = outcome.result;
+      winDurationMs = result.durationMs;
+      winRank = result.rank;
+      winRanksGained = result.ranksGained;
+      submitError = false;
+      submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
+      console.debug('[minesweeper] submit accepted', result);
+      return;
+    }
+    submitError = true;
+    if (outcome.kind === 'unanswered') {
+      // No answer: the win is kept on this device and sent again, which the line says.
+      console.debug('[minesweeper] submit unanswered', outcome.error);
+      submitMessage = m.minesweeper_submit_pending();
+      return;
+    }
+    console.debug('[minesweeper] submit refused', outcome.error);
+    // 400 is the replay verdict (the specific line); any other answered status is worded from
+    // the TYPE the throw carries.
+    submitMessage =
+      outcome.status === 400
+        ? m.minesweeper_submit_fail()
+        : (describeApiRefusal(outcome.status, m.minesweeper_submit_action()) ??
+          m.minesweeper_submit_fail());
+  }
+
   async function submitRankedResult() {
     if (!challengeId) return;
+    const userId = currentUserId();
+    if (!userId) {
+      console.error('[minesweeper] ranked win with no signed-in account, not submitted');
+      submitError = true;
+      submitMessage = m.minesweeper_submit_fail();
+      return;
+    }
     // The game length IS the winning move's time: the server refuses a log that ends anywhere else.
     // Whole milliseconds, as Nest `IsInt` rejects floats.
     const claimedDurationMs = moves[moves.length - 1]?.t ?? 0;
@@ -528,35 +527,15 @@
       challengeId,
       moveCount: moves.length,
       claimedDurationMs,
-      challengeRoundTripMs,
     });
+    // DURABLE BEFORE SENT: it leaves this device only once the server has answered.
+    keepPendingSubmit(userId, { challengeId, moves, claimedDurationMs });
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
     try {
-      const result = await submitMinesweeperChallenge(
-        challengeId,
-        moves,
-        claimedDurationMs,
-        challengeRoundTripMs
-      );
-      winDurationMs = result.durationMs;
-      winRank = result.rank;
-      winRanksGained = result.ranksGained;
-      submitError = false;
-      submitMessage = m.minesweeper_submit_ok({ time: formatDurationMs(result.durationMs) });
-      console.debug('[minesweeper] submit accepted', result);
-    } catch (err) {
-      console.debug('[minesweeper] submit failed', err);
-      submitError = true;
-      // 400 is the replay verdict (the specific line); any other answered status is worded from
-      // the TYPE the throw carries, and no answer at all keeps the generic line.
-      const status = refusalStatus(err);
-      submitMessage =
-        status === 400
-          ? m.minesweeper_submit_fail()
-          : (describeApiRefusal(status, m.minesweeper_submit_action()) ??
-            m.minesweeper_submit_fail());
+      const outcome = await deliverPendingSubmit(userId, challengeId);
+      if (outcome) applyOutcome(outcome);
     } finally {
       submitPending = false;
     }
@@ -582,28 +561,49 @@
   onMount(() => {
     startGame();
     void afterBoardChange();
+    const userId = currentUserId();
+    // The browser's own input events, seen at the window before any handler: what a dig is judged against.
+    const seeInput = (e: Event) => {
+      const trusted = isTrustedEvent(e);
+      noteInput(inputWitness, trusted, performance.now());
+      const shape = pointerShape(e);
+      if (shape) noteShape(inputWitness, trusted, shape);
+    };
+    for (const type of INPUT_EVENTS)
+      window.addEventListener(type, seeInput, { capture: true, passive: true });
+    // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
+    // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
+    const stopSettled = onPendingSettled((settled) => {
+      if (
+        settled.userId === userId &&
+        settled.announce &&
+        settled.entry === 'submit' &&
+        settled.challengeId === challengeId
+      ) {
+        applyOutcome(settled.outcome);
+      }
+    });
+    if (userId) {
+      // Wins still owed go now, and the spare is topped up while online; neither blocks the board.
+      void flushPendingSubmits(userId, { stillSignedIn: () => currentUserId() === userId });
+      if (!unranked) void prefetchSpareChallenge(userId);
+    }
     return () => {
+      for (const type of INPUT_EVENTS)
+        window.removeEventListener(type, seeInput, { capture: true });
+      stopSettled();
       stopTimer();
-      stopGlide();
       clearLongPressTimer();
-      cancelViewTransition();
+      vp.dispose();
     };
   });
 
   /** Keeps the fit current when the screen changes (rotation, window resize, keyboard); refits only a view the player has not moved. */
   $effect(() => {
-    if (!viewportEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (!viewAdjusted) {
-        centerView();
-        return;
-      }
-      const g = geometry();
-      if (!g) return;
-      fitScale = fitView(g.viewport, g.board, FIT_INSETS).scale;
-      applyView({ scale, panX, panY });
-    });
-    observer.observe(viewportEl);
+    const el = vp.viewportEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => vp.refit());
+    observer.observe(el);
     return () => observer.disconnect();
   });
 
@@ -639,12 +639,30 @@
     pressedCell = null;
   }
 
+  /**
+   * THE TRAP (owner, 2026-12-02): a ranked game judged a cheat (`cheat.ts`: a pace, leaps or rhythm no hand holds, or reveals
+   * the numbers could not have told safe, past one chance in a million; or `trust.ts`: digs no trusted input came before) has a mine put under the cell it is
+   * about to open (`trap.ts`), so the game is lost the way an unlucky one is. Nothing is said, and the line below
+   * is deliberately plain: the console is where a cheater reads. The server judges the same evidence on the
+   * log it receives, which is what holds when this client is patched.
+   */
+  function guardRankedReveal(index: number, t: number) {
+    watchMove(cheatWatch, t, index % board.width, Math.floor(index / board.width));
+    watchReveal(cheatWatch, board, index);
+    // A dig with no trusted input behind it (`trust.ts`): a few of them are a script, and are trapped like a pace.
+    witnessDig(inputWitness, performance.now());
+    if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
+    if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
+  }
+
   function dig(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     // Ghost taps after a long-press flag must not log a no-op reveal (breaks server replay).
     if (cell.state === 'flagged') return;
-    moves.push({ type: 'reveal', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) guardRankedReveal(y * board.width + x, t);
+    moves.push({ type: 'reveal', x, y, t });
     revealCell(board, x, y);
     commit();
     handlePostMove();
@@ -654,7 +672,9 @@
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
-    moves.push({ type: 'flag', x, y, t: moveTime() });
+    const t = moveTime();
+    if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
+    moves.push({ type: 'flag', x, y, t });
     toggleFlag(board, x, y);
     commit();
     handlePostMove();
@@ -698,9 +718,9 @@
   function handleGridClick(e: MouseEvent) {
     const i = cellIndexOf(e);
     if (i === null) return;
-    if (justPanned) {
+    if (vp.justPanned) {
       // The gesture that just ended panned the view; swallow the trailing click.
-      justPanned = false;
+      vp.justPanned = false;
       return;
     }
     if (longPressed) {
@@ -708,16 +728,10 @@
       longPressed = false;
       return;
     }
-    if (settings.doubleTapZoom && lastPointerType === 'touch' && !shortPressFlags(i)) {
-      const now = performance.now();
-      if (lastTap && lastTap.cell === i && now - lastTap.at < DOUBLE_TAP_MS) {
-        lastTap = null;
-        toggleZoomAt(e.clientX, e.clientY);
-        return;
-      }
-      lastTap = { cell: i, at: now };
+    if (settings.doubleTapZoom && vp.lastPointerType === 'touch' && !shortPressFlags(i)) {
+      if (vp.doubleTap(i, e.clientX, e.clientY)) return;
     } else {
-      lastTap = null;
+      vp.resetTap();
     }
     primaryAction(i % board.width, Math.floor(i / board.width));
   }
@@ -726,7 +740,7 @@
     e.preventDefault();
     // A touch long press already ran the secondary action (its flag is cleared by the next
     // pointerdown or the swallowed click), and the synthetic contextmenu it raises must not run it twice.
-    if (longPressed || lastPointerType === 'touch') return;
+    if (longPressed || vp.lastPointerType === 'touch') return;
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
@@ -735,13 +749,13 @@
 
   /** Touch only: arms the long press on the cell under the finger and shows its progress ring. */
   function handleGridPointerDown(e: PointerEvent) {
-    if (e.pointerType !== 'touch' || activePointers.size > 0) return;
+    if (e.pointerType !== 'touch' || vp.pointerCount > 0) return;
     const i = cellIndexOf(e);
     if (i === null) return;
     longPressed = false;
     clearLongPressTimer();
     pressedCell = i;
-    const rect = viewportEl?.getBoundingClientRect();
+    const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     longPressTimer = setTimeout(() => {
       longPressTimer = null;
@@ -754,209 +768,6 @@
       secondaryAction(cell % board.width, Math.floor(cell / board.width));
     }, settings.longPressMs);
   }
-
-  // --- Viewport pan / zoom --------------------------------------------------
-
-  function stopGlide() {
-    if (glideFrame !== null) {
-      cancelAnimationFrame(glideFrame);
-      glideFrame = null;
-    }
-  }
-
-  /** Keeps the board travelling after a flick, slowing down, and stopping dead against an edge. */
-  function startGlide(vx: number, vy: number) {
-    stopGlide();
-    if (vx === 0 && vy === 0) return;
-    let last = performance.now();
-    const step = (now: number) => {
-      const dt = Math.min(now - last, 50);
-      last = now;
-      const g = glideStep(vx, vy, dt);
-      const want = { scale, panX: panX + g.dx, panY: panY + g.dy };
-      const got = applyView(want);
-      vx = got.panX !== want.panX ? 0 : g.vx;
-      vy = got.panY !== want.panY ? 0 : g.vy;
-      glideFrame = vx !== 0 || vy !== 0 ? requestAnimationFrame(step) : null;
-    };
-    glideFrame = requestAnimationFrame(step);
-  }
-
-  /** Rescales around a point (relative to the viewport's top-left) so that point stays fixed on screen. */
-  function zoomViewAt(sx: number, sy: number, newScale: number) {
-    applyView(zoomAt({ scale, panX, panY }, sx, sy, newScale, minScaleFor(fitScale)));
-  }
-
-  /** Double-tap: zoom in on the tapped point, or back out to the fit when already zoomed in. */
-  function toggleZoomAt(clientX: number, clientY: number) {
-    if (!viewportEl) return;
-    const rect = viewportEl.getBoundingClientRect();
-    stopGlide();
-    animateView(() => {
-      if (scale > fitScale * 1.3) {
-        centerView();
-      } else {
-        zoomViewAt(
-          clientX - rect.left,
-          clientY - rect.top,
-          Math.min(MAX_SCALE, fitScale * DOUBLE_TAP_SCALE)
-        );
-      }
-    });
-  }
-
-  function handleWheel(e: WheelEvent) {
-    if (!viewportEl) return;
-    e.preventDefault();
-    cancelViewTransition();
-    stopGlide();
-    const rect = viewportEl.getBoundingClientRect();
-    // Proportional to the delta, so a trackpad pinch (ctrl+wheel, small deltas) is as smooth as a mouse notch.
-    const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-    zoomViewAt(e.clientX - rect.left, e.clientY - rect.top, scale * factor);
-  }
-
-  function beginPan(e: PointerEvent) {
-    isPanning = true;
-    isPinching = false;
-    panPointerId = e.pointerId;
-    panOrigin = { x: e.clientX, y: e.clientY, panX, panY };
-    panSamples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
-    justPanned = true;
-    viewportEl?.setPointerCapture(e.pointerId);
-  }
-
-  function beginPinch() {
-    if (!viewportEl) return;
-    const pts = [...activePointers.values()].slice(0, 2);
-    if (pts.length < 2) return;
-    isPanning = false;
-    panPointerId = null;
-    isPinching = true;
-    justPanned = true;
-    pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    pinchStartScale = scale;
-    pinchStartPanX = panX;
-    pinchStartPanY = panY;
-    const rect = viewportEl.getBoundingClientRect();
-    pinchStartMid = {
-      x: (pts[0].x + pts[1].x) / 2 - rect.left,
-      y: (pts[0].y + pts[1].y) / 2 - rect.top,
-    };
-  }
-
-  function handleViewportPointerDown(e: PointerEvent) {
-    cancelViewTransition();
-    stopGlide();
-    lastPointerType = e.pointerType;
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-    if (activePointers.size >= 2) {
-      clearLongPressTimer();
-      dragPointerId = null;
-      beginPinch();
-      return;
-    }
-
-    const isMiddleButton = e.button === 1;
-    const isAltDrag = e.button === 0 && e.altKey;
-    if (isMiddleButton || isAltDrag) {
-      e.preventDefault();
-      beginPan(e);
-      return;
-    }
-
-    // Any primary pointer may become a pan once it moves past the threshold - mouse included,
-    // so a board can be dragged with a plain click-and-drag, not only with alt or the middle button.
-    if (e.button === 0) {
-      dragPointerId = e.pointerId;
-      dragOrigin = { x: e.clientX, y: e.clientY, panX, panY };
-    }
-  }
-
-  function handleViewportPointerMove(e: PointerEvent) {
-    if (activePointers.has(e.pointerId)) {
-      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-
-    if (isPinching && activePointers.size >= 2 && viewportEl) {
-      const pts = [...activePointers.values()].slice(0, 2);
-      if (pinchStartDist === 0) return;
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const rect = viewportEl.getBoundingClientRect();
-      const mid = {
-        x: (pts[0].x + pts[1].x) / 2 - rect.left,
-        y: (pts[0].y + pts[1].y) / 2 - rect.top,
-      };
-      const newScale = Math.min(
-        MAX_SCALE,
-        Math.max(minScaleFor(fitScale), (pinchStartScale * dist) / pinchStartDist)
-      );
-      const contentX = (pinchStartMid.x - pinchStartPanX) / pinchStartScale;
-      const contentY = (pinchStartMid.y - pinchStartPanY) / pinchStartScale;
-      applyView({
-        scale: newScale,
-        panX: mid.x - contentX * newScale,
-        panY: mid.y - contentY * newScale,
-      });
-      return;
-    }
-
-    if (isPanning && e.pointerId === panPointerId) {
-      panSamples.push({ t: performance.now(), x: e.clientX, y: e.clientY });
-      if (panSamples.length > 8) panSamples.shift();
-      applyView({
-        scale,
-        panX: panOrigin.panX + (e.clientX - panOrigin.x),
-        panY: panOrigin.panY + (e.clientY - panOrigin.y),
-      });
-      return;
-    }
-
-    if (dragPointerId === e.pointerId) {
-      const dx = e.clientX - dragOrigin.x;
-      const dy = e.clientY - dragOrigin.y;
-      if (Math.hypot(dx, dy) > PAN_THRESHOLD_PX) {
-        clearLongPressTimer();
-        longPressed = false;
-        dragPointerId = null;
-        lastTap = null;
-        isPanning = true;
-        isPinching = false;
-        justPanned = true;
-        panPointerId = e.pointerId;
-        panOrigin = { ...dragOrigin };
-        panSamples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
-        viewportEl?.setPointerCapture(e.pointerId);
-        applyView({ scale, panX: panOrigin.panX + dx, panY: panOrigin.panY + dy });
-      }
-    }
-  }
-
-  function handleViewportPointerUp(e: PointerEvent) {
-    activePointers.delete(e.pointerId);
-    if (e.pointerId === dragPointerId) dragPointerId = null;
-    // A finger lifted before the long press fired is a tap, not a hold.
-    if (!longPressed) clearLongPressTimer();
-    if (e.pointerId === panPointerId) {
-      isPanning = false;
-      panPointerId = null;
-      // Inertia is a touch affordance: a mouse drag stops where the cursor does.
-      if (e.type === 'pointerup' && e.pointerType === 'touch') {
-        const { vx, vy } = releaseVelocity(panSamples, performance.now());
-        startGlide(vx, vy);
-      }
-      panSamples = [];
-    }
-    if (isPinching && activePointers.size < 2) isPinching = false;
-    if (activePointers.size === 0) {
-      // Deferred so a trailing click on the same tick is still swallowed; clearing it here (and not
-      // only when a single-finger pan ends) is what stops a pinch leaving the NEXT tap swallowed.
-      setTimeout(() => {
-        justPanned = false;
-      }, 0);
-    }
-  }
 </script>
 
 <!--
@@ -965,9 +776,30 @@
   floating controls need no inset of their own. The page is the board; there is no title bar.
 -->
 <div
-  class="bg-cn-bg flex h-full min-h-0 flex-col"
+  class="bg-cn-bg relative flex h-full min-h-0 flex-col"
   style="padding-top: var(--safe-area-inset-top, 0px); padding-bottom: var(--safe-area-inset-bottom, 0px); {sideSafePadding()}"
 >
+  <!-- THE SCRIM COVERS THE WHOLE SCREEN (production audit of 1.8.3, D6: on Android the overlays left an unshaded band of about
+       84 px at the top and 60 px at the bottom). The overlays live inside the stage, which is inset by the safe area, so the
+       bands outside it are shaded HERE, in the overlay's own tone, whenever an overlay is up. Static and decoration-free. -->
+  {#if screenShade}
+    <div
+      class="pointer-events-none absolute inset-0 z-1"
+      aria-hidden="true"
+      data-testid="screen-shade"
+    >
+      <div
+        class="absolute inset-x-0 top-0 {screenShade}"
+        style="height: var(--safe-area-inset-top, 0px);"
+      ></div>
+      <div
+        class="absolute inset-x-0 bottom-0 {screenShade}"
+        style="height: var(--safe-area-inset-bottom, 0px);"
+      ></div>
+      <div class="absolute inset-y-0 left-0 {screenShade}" style="width: {SAFE_LEFT};"></div>
+      <div class="absolute inset-y-0 right-0 {screenShade}" style="width: {SAFE_RIGHT};"></div>
+    </div>
+  {/if}
   <div
     class="relative min-h-0 flex-1 overflow-hidden"
     style="--ms-anim: {animationFactor(
@@ -976,22 +808,20 @@
   >
     <!-- The board takes the whole screen; every control floats over it. -->
     <div
-      bind:this={viewportEl}
+      bind:this={vp.viewportEl}
       role="presentation"
       class="bg-cn-bg absolute inset-0 overflow-hidden"
       style="touch-action: none;"
-      onwheel={handleWheel}
-      onpointerdown={handleViewportPointerDown}
-      onpointermove={handleViewportPointerMove}
-      onpointerup={handleViewportPointerUp}
-      onpointercancel={handleViewportPointerUp}
+      onwheel={vp.handleWheel}
+      onpointerdown={vp.handlePointerDown}
+      onpointermove={vp.handlePointerMove}
+      onpointerup={vp.handlePointerUp}
+      onpointercancel={vp.handlePointerUp}
     >
       <div
-        bind:this={layerEl}
+        bind:this={vp.layerEl}
         class="absolute top-0 left-0 w-fit will-change-transform"
-        style="transform: translate3d({panX}px, {panY}px, 0) scale({scale}); transform-origin: 0 0; transition: {viewTransition
-          ? `transform ${viewTransitionMs}ms ease-out`
-          : 'none'};"
+        style={vp.layerStyle}
       >
         <!-- One set of handlers for all cells (delegated), instead of five per cell. -->
         <div
@@ -1139,14 +969,19 @@
             data-hint={hint?.kind === 'counter' ? 'counter' : undefined}
           >
             <Bomb size={16} class="text-cn-dark" />
-            {remainingMines(board)}
+            <!-- Reserved for three digits: the pill must not widen or narrow while the count falls (D7). -->
+            <span class="inline-block min-w-[3ch] text-right tabular-nums"
+              >{remainingMines(board)}</span
+            >
             {#if hint?.kind === 'counter'}
               <span class="sr-only">{m.minesweeper_hint_counter_cue()}</span>
             {/if}
           </span>
           <span class="text-text-muted flex items-center gap-1 font-mono leading-none tabular-nums">
             <Timer size={15} />
-            {m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}
+            <span class="inline-block min-w-[7ch]"
+              >{m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}</span
+            >
           </span>
           {#if rankedMode}
             <span title={m.minesweeper_ranked()} role="img" aria-label={m.minesweeper_ranked()}>
@@ -1215,7 +1050,7 @@
         onclick={toggleFlagPrimary}
         aria-pressed={flagPrimary}
         title={m.minesweeper_mode_hint()}
-        class="pointer-events-auto flex h-12 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-md backdrop-blur-sm transition-colors {flagPrimary
+        class="pointer-events-auto flex h-12 min-w-32 items-center justify-center gap-2 rounded-full px-5 text-sm font-bold shadow-md backdrop-blur-sm transition-colors {flagPrimary
           ? 'bg-accent text-on-accent'
           : 'ms-chip text-text-main'}"
       >
@@ -1227,41 +1062,26 @@
           {m.minesweeper_mode_dig()}
         {/if}
       </button>
+      <!-- ONE pastille for the mode (owner, 2026-11-26): the current mode, a tap opens the mode modal.
+           After the first dig it only reminds (the board was generated for it), so it loses its chevron. -->
       <button
         type="button"
-        onclick={toggleUnranked}
-        disabled={board.minesPlaced || firstClickBusy}
-        aria-pressed={unranked}
-        title={m.minesweeper_unranked_hint()}
-        class="pointer-events-auto flex h-12 items-center gap-2 rounded-full px-4 text-sm font-bold shadow-md backdrop-blur-sm transition-colors disabled:opacity-50 {unranked
-          ? 'bg-accent text-on-accent'
-          : 'ms-chip text-text-main'}"
+        onclick={() => (showModeModal = true)}
+        disabled={modeLocked}
+        aria-haspopup="dialog"
+        aria-label={modeLocked
+          ? m.minesweeper_mode_pill_locked({ mode: playModeLabel(mode) })
+          : m.minesweeper_mode_pill({ mode: playModeLabel(mode) })}
+        title={m.minesweeper_modal_title()}
+        class="ms-chip text-text-main pointer-events-auto flex h-12 min-w-32 items-center justify-center gap-2 rounded-full px-4 text-sm font-bold shadow-md backdrop-blur-sm transition-colors disabled:opacity-50"
       >
-        <Trophy size={18} strokeWidth={2.5} class={unranked ? 'opacity-40' : ''} />
-        {unranked ? m.minesweeper_casual() : m.minesweeper_ranked()}
+        <ModeGlyph size={18} strokeWidth={2.5} />
+        {playModeShortLabel(mode)}
+        <!-- The chevron keeps its room once the mode is locked, so the pill and the bar do not re-centre at the first dig (D7). -->
+        <ChevronUp size={16} strokeWidth={2.5} class={modeLocked ? 'invisible' : ''} />
       </button>
-      {#if unranked && !board.minesPlaced}
-        <!-- The level (Libre only), until the first dig; the bulb takes its place once there is a
-             board to read, so the row holds three chips on a phone. -->
-        <div
-          class="ms-chip pointer-events-auto rounded-full shadow-md backdrop-blur-sm {firstClickBusy
-            ? 'opacity-50'
-            : ''}"
-        >
-          <Button
-            variant="bare"
-            onclick={cycleLevel}
-            disabled={firstClickBusy}
-            aria-label={m.minesweeper_level_label({ level: levelLabel(level) })}
-            title={m.minesweeper_level_hint()}
-            class="text-text-main flex h-12 items-center gap-2 rounded-full px-4 text-sm font-bold"
-          >
-            <Gauge size={18} strokeWidth={2.5} />
-            {levelLabel(level)}
-          </Button>
-        </div>
-      {:else if hintOffered}
-        <!-- The bulb (unranked only): lights what justifies the next certain move, never the move.
+      {#if hintOffered}
+        <!-- The miner's lamp (unranked only; owner, 2026-11-27, was a bulb): lights what justifies the next certain move, never the move.
              The chip is the wrapper because `.ms-chip` is scoped here and cannot reach into `Button`. -->
         <div
           class="ms-chip pointer-events-auto rounded-full shadow-md backdrop-blur-sm {hintReady
@@ -1276,7 +1096,7 @@
             title={m.minesweeper_hint()}
             class="text-text-main flex h-12 w-12 items-center justify-center rounded-full"
           >
-            <Lightbulb size={18} strokeWidth={2.5} />
+            <MinerLamp lit={hint !== null} size={26} />
           </Button>
         </div>
       {/if}
@@ -1395,6 +1215,16 @@
           </div>
         </div>
       </div>
+    {/if}
+
+    {#if showModeModal && !modeLocked}
+      <MinesweeperModeModal
+        current={mode}
+        {level}
+        onPlay={chooseMode}
+        onClose={dismissModeModal}
+        durationMs={animationMs(180, settings.animations)}
+      />
     {/if}
   </div>
 </div>

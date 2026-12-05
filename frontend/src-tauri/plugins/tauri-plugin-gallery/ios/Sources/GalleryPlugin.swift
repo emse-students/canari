@@ -80,12 +80,37 @@ class GalleryPlugin: Plugin {
   @objc public func shareFile(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ShareFileArgs.self)
     GalleryLog.log.notice("[GalleryPlugin] shareFile: \(args.mime, privacy: .public)")
-    presentShareSheet(invoke, items: [URL(fileURLWithPath: args.path)])
+    let file = URL(fileURLWithPath: args.path)
+    presentShareSheet(invoke, items: [file]) { completed in
+      // A sheet closed with nothing picked leaves no reader: the decrypted copy (its
+      // `share_out/<token>/` directory) goes now, not at the next share, sign-out or launch
+      // (charter principle 1). A completed share keeps it - the receiving app may still read it.
+      guard !completed else { return }
+      let dir = file.deletingLastPathComponent()
+      guard dir.deletingLastPathComponent().lastPathComponent == "share_out" else {
+        GalleryLog.log.error("[GalleryPlugin] shareFile: cancelled, but the file is not under share_out/<token>/ - nothing deleted")
+        return
+      }
+      do {
+        try FileManager.default.removeItem(at: dir)
+        GalleryLog.log.notice("[GalleryPlugin] shareFile: cancelled, the shared-out copy is deleted")
+      } catch {
+        // The error's text can carry the path, and so the member's attachment name: not logged.
+        GalleryLog.log.error(
+          "[GalleryPlugin] shareFile: cancelled, the shared-out copy was NOT deleted (next share, sign-out or launch will)")
+      }
+    }
   }
 
   /// Presents `UIActivityViewController` over the app; resolved once it is shown. On an iPad it is a
   /// popover, which must be anchored or UIKit throws: it is anchored at the centre, with no arrow.
-  private func presentShareSheet(_ invoke: Invoke, items: [Any]) {
+  /// `onFinish`, when given, is told whether the SHEET closed with an activity completed (false:
+  /// dismissed with nothing done). Only a real dismissal is reported: since iOS 13 a cancelled share
+  /// extension calls the handler with `completed == false` and a non-nil `activityType` while the
+  /// sheet stays open, and the member may still pick another target that will read the file.
+  private func presentShareSheet(
+    _ invoke: Invoke, items: [Any], onFinish: ((Bool) -> Void)? = nil
+  ) {
     DispatchQueue.main.async {
       guard let presenter = self.manager.viewController else {
         GalleryLog.log.error("[GalleryPlugin] share: no view controller to present from")
@@ -100,6 +125,17 @@ class GalleryPlugin: Plugin {
         return
       }
       let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+      if let onFinish = onFinish {
+        sheet.completionWithItemsHandler = { activityType, completed, _, _ in
+          if completed {
+            onFinish(true)
+          } else if activityType == nil {
+            onFinish(false)
+          } else {
+            GalleryLog.log.notice("[GalleryPlugin] share: an activity was cancelled, the sheet stays open")
+          }
+        }
+      }
       if let popover = sheet.popoverPresentationController {
         popover.sourceView = presenter.view
         popover.sourceRect = CGRect(
