@@ -44,3 +44,12 @@ Also seen, already filed: `[HISTORY_ADDRESSED] REFUSED an addressed history_bund
 ([entry](p2-a-new-device-refuses-the-join-push-of-groups-it-was-admitted-to-unsolicited.md)), and
 `[CHANNEL] ... unreadable and not rendered - missing seed ... (repairable)` on each fresh device's first
 listing.
+
+**Built 2026-12-05 (branch `fix/web-readings-noise-2026-12-04`):**
+
+- **1, STILL OPEN:** moved to its own work: the replay opens a decrypt session for a group it does not hold (groupWasLocal false) and consumes its rows; see review of #4451.
+- **4, fixed:** `isSessionEnded` (verdict carried by the error type) changes the line of the presence poll that fails on a dead session (the request is still sent), the post page's token read and the attached form's read to one `log` line. STILL OPEN: `[PENDING] pull asked on a DESTROYED MLS client` (a caller holding a destroyed client; the caller is not yet found).
+- **7, fixed:** the callback page logs a `visitor-refused` outcome at `info` (already said at `warn` by `[VISITOR]`); other `OidcSignInError`s keep `error`.
+- **2, owed to the edge:** the injected script is Cloudflare's, not ours; needs the owner to stop the injection on that host (or an origin allow in the policy) - nothing in this repo fixes it.
+- **3, not built:** the 410 is a designed answer and a fresh device can only learn it by asking; avoiding the request needs a server-told fact in an already-fetched response (a core-service change), and the browser prints that line for any non-2xx.
+- **5, 6, not built:** a fallback taken on a dead session and the wipe racing its own log database each need a design pass.

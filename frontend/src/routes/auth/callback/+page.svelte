@@ -42,7 +42,15 @@
 
       status = m.auth_callback_success();
     } catch (e: unknown) {
-      console.error('[callback] error:', e);
+      if (e instanceof OidcSignInError && e.failure === 'visitor-refused') {
+        // A designed outcome, already said at `warn` by `[VISITOR] passing sign-in refused`
+        // (auth.ts): the page only shows the sentence the person is owed, it reports no failure.
+        console.info(
+          '[callback] passing sign-in refused (account kept durably here): sentence shown'
+        );
+      } else {
+        console.error('[callback] error:', e);
+      }
       error = e instanceof OidcSignInError ? e.message : m.auth_callback_exchange_failed();
       return;
     }
