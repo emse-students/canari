@@ -9,8 +9,8 @@
  * ({@link appRouteForDeepLink}) and compares it with the route the reader just saw. Nothing is
  * re-derived per kind: a new kind with a deep link is covered the day it ships.
  *
- * BOTH PLATFORMS ANSWER THE SAME TWO COMMANDS, by link: `list_delivered_notices` and
- * `remove_delivered_notices` (`commands/notifications.rs`).
+ * BOTH PLATFORMS ANSWER THE SAME TWO COMMANDS: `list_delivered_notices` gives one entry per link, and
+ * `remove_delivered_notices` takes the seen entries back unchanged (`commands/notifications.rs`).
  * - Android posts the banner under the tag `notice:<deepLink>` (`showSimpleNotification`); the native
  *   side lists and cancels by that TAG alone (`NoticeBannerTag`). Not the notification plugin's
  *   `active()`: it read every extra of every notification with `Bundle.getString`, and Android 16's
@@ -48,36 +48,42 @@ export function routeKeyOf(route: string): string {
   return path.length > 1 ? path.replace(/\/+$/, '') : path;
 }
 
-/** The deep links of the notice banners standing in the shade; `[]` where there is no native shade or the read failed (said at WARN). */
-async function listNoticeBanners(): Promise<string[]> {
+/**
+ * One notice link the shade listed, handed back UNCHANGED to the removal (`ListedNotice` in
+ * `commands/notifications.rs`). `postedAt` is Android's: the latest post time under that link when
+ * it was listed, so a banner posted after the listing - a notice whose row is not seen yet - is never
+ * taken down with it. iOS removes by link and sends `null`.
+ */
+type ListedNotice = { deepLink: string; postedAt: number | null };
+
+/** The notice banners standing in the shade, one per link; `[]` where there is no native shade or the read failed (said at WARN). */
+async function listNoticeBanners(): Promise<ListedNotice[]> {
   if (!isMobileTauriRuntime()) return [];
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    return await invoke<string[]>('list_delivered_notices');
+    return await invoke<ListedNotice[]>('list_delivered_notices');
   } catch (e) {
     console.warn(`[noticeShade] listing the notice banners failed - they may stay: ${String(e)}`);
     return [];
   }
 }
 
-/** Takes down the banners of the given links; a failure is said and leaves them (the reader can swipe them). */
-async function withdrawNoticeBanners(deepLinks: readonly string[]): Promise<void> {
+/** Takes down the banners of the given listed notices; a failure is said and leaves them (the reader can swipe them). */
+async function withdrawNoticeBanners(notices: readonly ListedNotice[]): Promise<void> {
   // Never asked empty: there is nothing to take down, and the native side refuses an empty ask.
-  if (deepLinks.length === 0 || !isMobileTauriRuntime()) return;
+  if (notices.length === 0) return;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const done = await invoke<boolean>('remove_delivered_notices', { deepLinks });
+    const done = await invoke<boolean>('remove_delivered_notices', { notices });
     if (!done) {
       console.error('[noticeShade] the native side refused to remove the notice banners');
       return;
     }
     console.log(
-      `[noticeShade] ${deepLinks.length} notice banner(s) taken down - their notice is seen`
+      `[noticeShade] ${notices.length} notice banner(s) taken down - their notice is seen`
     );
   } catch (e) {
-    console.warn(
-      `[noticeShade] removing ${deepLinks.length} notice banner(s) failed: ${String(e)}`
-    );
+    console.warn(`[noticeShade] removing ${notices.length} notice banner(s) failed: ${String(e)}`);
   }
 }
 
@@ -92,7 +98,7 @@ export async function withdrawSeenNoticeBanners(
   seen: (routeKey: string | null, deepLink: string) => boolean
 ): Promise<number> {
   const standing = await listNoticeBanners();
-  const gone = standing.filter((deepLink) => seen(bannerRouteKey(deepLink), deepLink));
+  const gone = standing.filter((n) => seen(bannerRouteKey(n.deepLink), n.deepLink));
   await withdrawNoticeBanners(gone);
   return gone.length;
 }

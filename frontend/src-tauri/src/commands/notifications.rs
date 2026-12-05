@@ -364,43 +364,97 @@ pub(crate) fn cancel_conversation_notifications(group_id: String, reason: String
     }
 }
 
-/// The separator of a list of notice links on the native wire, both ways and on both platforms:
-/// `CanariNoticeBanners` (iOS) and `NoticeBannerTag.LINK_SEPARATOR` (Android) use the same one. A deep
-/// link is a URL, which holds no raw line feed, so one string carries the list through a flat call.
-#[cfg_attr(
-    not(any(target_os = "ios", target_os = "android", test)),
-    allow(dead_code)
-)]
-const NOTICE_LINK_SEPARATOR: char = '\n';
+/// One notice banner's link as the shade listed it, and - on Android - the latest post time (ms)
+/// of the banners filed under it at that moment. The page hands it back unchanged to
+/// [`remove_delivered_notices`], which takes down only what was posted no later than that instant:
+/// the row the page marked seen and the banner it removes are the same notice. iOS carries no
+/// instant (`None`) and removes by link (`notice-seen.md` names that window).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedNotice {
+    deep_link: String,
+    posted_at: Option<i64>,
+}
 
-/// The links a native listing joined with [`NOTICE_LINK_SEPARATOR`]; empty pieces are dropped.
+/// The line separator of a list of notice links on the native wire, both ways and on both
+/// platforms: `CanariNoticeBanners` (iOS) and `NoticeBannerTag.LINE_SEPARATOR` (Android) use it. A
+/// deep link is a URL, which holds no raw line feed or tab, so one string carries the list.
 #[cfg_attr(
     not(any(target_os = "ios", target_os = "android", test)),
     allow(dead_code)
 )]
+const NOTICE_LINE_SEPARATOR: char = '\n';
+
+/// Android's field separator inside a line, `<postedAt>\t<deepLink>` (`NoticeBannerTag.FIELD_SEPARATOR`).
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+const NOTICE_FIELD_SEPARATOR: char = '\t';
+
+/// The links a native listing joined with [`NOTICE_LINE_SEPARATOR`]; empty pieces are dropped (iOS).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn split_notice_links(joined: &str) -> Vec<String> {
     joined
-        .split(NOTICE_LINK_SEPARATOR)
+        .split(NOTICE_LINE_SEPARATOR)
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect()
 }
 
-/// `links` as the one string the native side splits back.
-#[cfg_attr(
-    not(any(target_os = "ios", target_os = "android", test)),
-    allow(dead_code)
-)]
+/// `links` as the one string iOS splits back.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn join_notice_links(links: &[String]) -> String {
-    links.join(NOTICE_LINK_SEPARATOR.encode_utf8(&mut [0; 4]))
+    links.join(NOTICE_LINE_SEPARATOR.encode_utf8(&mut [0; 4]))
 }
 
-/// Android: the notice links `CanariFirebaseMessagingService.noticeBannerLinksFromWebView` reads
-/// from the shade's tags, still joined; `None` when the builder was not reached or threw (accused
-/// there or here). Blocking: a binder call, run on a blocking thread by [`list_delivered_notices`].
+/// Android's listing (`NoticeBannerTag.encode`): one `<postedAt>\t<deepLink>` line per link. A line
+/// that does not parse is dropped and accused here - the banner it named stays.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn decode_listed_notices(encoded: &str) -> Vec<ListedNotice> {
+    let mut listed = Vec::new();
+    for line in encoded
+        .split(NOTICE_LINE_SEPARATOR)
+        .filter(|l| !l.is_empty())
+    {
+        match line
+            .split_once(NOTICE_FIELD_SEPARATOR)
+            .and_then(|(at, link)| Some((at.parse::<i64>().ok()?, link)))
+        {
+            Some((at, link)) if !link.is_empty() => listed.push(ListedNotice {
+                deep_link: link.to_owned(),
+                posted_at: Some(at),
+            }),
+            _ => log::error!(
+                "[NOTIF] a line of the Android notice listing does not parse ({} chars) - its banner stays",
+                line.len()
+            ),
+        }
+    }
+    listed
+}
+
+/// `notices` in Android's wire form, for `removeNoticeBannersFromWebView`. A notice without an
+/// instant cannot be bounded, so it is left out and accused: only Android's listing hands one out,
+/// always with its instant.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+fn encode_listed_notices(notices: &[ListedNotice]) -> String {
+    let mut lines = Vec::with_capacity(notices.len());
+    for notice in notices {
+        match notice.posted_at {
+            Some(at) => lines.push(format!("{at}{NOTICE_FIELD_SEPARATOR}{}", notice.deep_link)),
+            None => log::error!(
+                "[NOTIF] a notice asked off Android carries no post time - its banner is NOT taken down"
+            ),
+        }
+    }
+    lines.join(NOTICE_LINE_SEPARATOR.encode_utf8(&mut [0; 4]))
+}
+
+/// Android: the notice lines `CanariFirebaseMessagingService.noticeBannerLinksFromWebView` reads
+/// from the shade's tags and post times, still encoded; `None` when the builder was not reached or
+/// threw (accused there or here). Blocking: a binder call, run on a blocking thread by
+/// [`list_delivered_notices`].
 #[cfg(target_os = "android")]
 fn android_notice_links() -> Option<String> {
-    let mut joined: Option<String> = None;
+    let mut encoded: Option<String> = None;
     let reached = with_native_builder(|env, class| {
         let value = match env
             .call_static_method(
@@ -419,32 +473,29 @@ fn android_notice_links() -> Option<String> {
                 return false;
             }
         };
-        let read = match env.get_string(&value) {
+        // Bound to a local so the borrow of `value` ends before it is dropped.
+        let read = env.get_string(&value).map(String::from);
+        match read {
             Ok(s) => {
-                joined = Some(s.into());
+                encoded = Some(s);
                 true
             }
             Err(e) => {
                 log::error!("[NOTIF] the notice listing is not a string: {e} - NOT listed");
                 false
             }
-        };
-        read
+        }
     });
-    if reached {
-        joined
-    } else {
-        None
-    }
+    encoded.filter(|_| reached)
 }
 
-/// Android: cancels the notice banners whose tag names one of `joined`'s links
+/// Android: cancels the notice banners `encoded` names, each bounded by its listed post time
 /// (`CanariFirebaseMessagingService.removeNoticeBannersFromWebView`), before it returns. Blocking:
 /// run on a blocking thread by [`remove_delivered_notices`].
 #[cfg(target_os = "android")]
-fn android_remove_notice_links(joined: &str) -> bool {
+fn android_remove_notice_links(encoded: &str) -> bool {
     with_native_builder(|env, class| {
-        let links = match env.new_string(joined) {
+        let links = match env.new_string(encoded) {
             Ok(links) => links,
             Err(e) => {
                 log::error!("[NOTIF] new_string failed: {e} - the seen notices' banners stay");
@@ -472,23 +523,25 @@ fn android_remove_notice_links(joined: &str) -> bool {
     })
 }
 
-/// The deep links of the notice banners (social and form pushes) the system shade holds - what the
-/// page resolves with its own router to decide which ones it has seen (`noticeShade.ts`). Empty off
-/// iOS and Android, and when the shade could not be read (accused where it failed).
+/// The notice banners (social and form pushes) the system shade holds, one per link - what the page
+/// resolves with its own router to decide which ones it has seen (`noticeShade.ts`), and hands back
+/// unchanged to [`remove_delivered_notices`]. Empty off iOS and Android, and when the shade could not
+/// be read (accused where it failed).
 ///
 /// iOS: the Notification Center answers through a completion handler, which resumes this command -
 /// no thread is held (this is not the main thread's to block) and no clock decides when it ends.
 ///
-/// Android: each banner's TAG (`notice:<deepLink>`) is read, and nothing else
+/// Android: each banner's TAG (`notice:<deepLink>`) and post time are read, and nothing else
 /// ([`android_notice_links`]). The notification plugin's `active()` was the listing until
 /// 2026-12-05: it read every extra of every notification with `Bundle.getString`, and Android 16's
 /// Boolean `android.reduced.images` made each call log a ClassCastException stack per notification.
 #[tauri::command]
-pub(crate) async fn list_delivered_notices() -> Vec<String> {
+pub(crate) async fn list_delivered_notices() -> Vec<ListedNotice> {
     #[cfg(target_os = "android")]
     {
+        log::debug!("[NOTIF] listing the notice banners (Android shade, by tag)");
         match tauri::async_runtime::spawn_blocking(android_notice_links).await {
-            Ok(Some(joined)) => split_notice_links(&joined),
+            Ok(Some(encoded)) => decode_listed_notices(&encoded),
             Ok(None) => Vec::new(),
             Err(e) => {
                 log::error!(
@@ -512,7 +565,7 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
             );
             return Vec::new();
         };
-        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Vec<ListedNotice>>();
         let tx = Mutex::new(Some(tx));
         // The block (not Send) lives in this inner scope, which ends BEFORE the await: the command's
         // future must be Send.
@@ -527,7 +580,14 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
                         Vec::new()
                     } else {
                         // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
+                        // iOS removes by link and carries no instant (`ListedNotice`).
                         split_notice_links(&unsafe { CStr::from_ptr(utf8) }.to_string_lossy())
+                            .into_iter()
+                            .map(|deep_link| ListedNotice {
+                                deep_link,
+                                posted_at: None,
+                            })
+                            .collect()
                     }
                 };
                 if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
@@ -552,23 +612,27 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
     }
 }
 
-/// Takes down the notice banners whose deep link is in `deep_links` - the page saw their notice.
-/// Returns whether the removal was asked; `false` for an empty ask and off iOS and Android.
+/// Takes down the banners of `notices`, as [`list_delivered_notices`] listed them - the page saw
+/// their notice. Returns whether the removal was asked; `false` for an empty ask (logged) and off iOS
+/// and Android.
 ///
-/// iOS queues the removal on the Notification Center (`CanariNoticeBanners`). Android cancels every
-/// banner whose TAG names one of the links, on a blocking thread and before this returns
-/// ([`android_remove_notice_links`]): matched by tag alone, so nothing but a notice's banner can go,
-/// and an empty ask never reaches it. ASYNC so the Android binder calls never run on the main thread.
+/// iOS queues the removal on the Notification Center (`CanariNoticeBanners`), by link. Android
+/// cancels, on a blocking thread and before this returns ([`android_remove_notice_links`]), every
+/// banner whose TAG names one of the links AND that was posted no later than the listing saw: a
+/// banner posted after it announces a notice whose row the page has not marked seen, and stays.
+/// Matched by tag, so nothing but a notice's banner can go. ASYNC so the Android binder calls never
+/// run on the main thread.
 #[tauri::command]
-pub(crate) async fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
+pub(crate) async fn remove_delivered_notices(notices: Vec<ListedNotice>) -> bool {
+    if notices.is_empty() {
+        log::warn!("[NOTIF] remove_delivered_notices asked with no notice - nothing taken down");
+        return false;
+    }
     #[cfg(target_os = "android")]
     {
-        if deep_links.is_empty() {
-            return false;
-        }
-        let count = deep_links.len();
-        let joined = join_notice_links(&deep_links);
-        match tauri::async_runtime::spawn_blocking(move || android_remove_notice_links(&joined))
+        let count = notices.len();
+        let encoded = encode_listed_notices(&notices);
+        match tauri::async_runtime::spawn_blocking(move || android_remove_notice_links(&encoded))
             .await
         {
             Ok(done) => done,
@@ -586,9 +650,7 @@ pub(crate) async fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
         use objc2::runtime::{AnyClass, AnyObject};
         use std::ffi::CString;
 
-        if deep_links.is_empty() {
-            return false;
-        }
+        let deep_links: Vec<String> = notices.into_iter().map(|n| n.deep_link).collect();
         let Ok(joined) = CString::new(join_notice_links(&deep_links)) else {
             log::error!("[NOTIF] a notice link with a NUL byte - nothing taken down");
             return false;
@@ -620,7 +682,7 @@ pub(crate) async fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        let _ = deep_links;
+        let _ = notices;
         false
     }
 }
@@ -954,11 +1016,21 @@ mod announced_wire_tests {
 
 #[cfg(test)]
 mod notice_link_wire_tests {
-    use super::{join_notice_links, split_notice_links};
+    use super::{
+        decode_listed_notices, encode_listed_notices, join_notice_links, split_notice_links,
+        ListedNotice,
+    };
 
-    /// The form `NoticeBannerTag.splitLinks` (Android) and `CanariNoticeBanners` (iOS) read back.
+    fn listed(link: &str, at: Option<i64>) -> ListedNotice {
+        ListedNotice {
+            deep_link: link.into(),
+            posted_at: at,
+        }
+    }
+
+    /// The form `CanariNoticeBanners` (iOS) reads back.
     #[test]
-    fn a_list_of_links_round_trips_through_its_one_string() {
+    fn an_ios_list_of_links_round_trips_through_its_one_string() {
         let links = vec![
             "fr.emse.canari://bookings".to_string(),
             "fr.emse.canari://post/abc".to_string(),
@@ -966,11 +1038,47 @@ mod notice_link_wire_tests {
         let joined = join_notice_links(&links);
         assert_eq!(joined.lines().count(), 2);
         assert_eq!(split_notice_links(&joined), links);
+        assert!(split_notice_links("").is_empty());
+    }
+
+    /// The form `NoticeBannerTag.encode` writes and `NoticeBannerTag.decode` reads
+    /// (`NoticeBannerTagTest` pins the same string).
+    #[test]
+    fn an_android_listing_round_trips_with_each_link_s_post_time() {
+        let wire = "1000\tfr.emse.canari://bookings\n2000\tfr.emse.canari://post/abc";
+        let notices = decode_listed_notices(wire);
+        assert_eq!(
+            notices,
+            vec![
+                listed("fr.emse.canari://bookings", Some(1000)),
+                listed("fr.emse.canari://post/abc", Some(2000)),
+            ]
+        );
+        assert_eq!(encode_listed_notices(&notices), wire);
+        assert!(decode_listed_notices("").is_empty());
     }
 
     #[test]
-    fn an_empty_listing_carries_no_link() {
-        assert!(split_notice_links("").is_empty());
-        assert!(split_notice_links(&join_notice_links(&[])).is_empty());
+    fn a_malformed_line_or_a_notice_without_an_instant_is_left_out() {
+        assert_eq!(
+            decode_listed_notices("x\tfr.emse.canari://a\n1\t\nno-tab\n5\tfr.emse.canari://b"),
+            vec![listed("fr.emse.canari://b", Some(5))]
+        );
+        assert_eq!(
+            encode_listed_notices(&[
+                listed("fr.emse.canari://a", None),
+                listed("fr.emse.canari://b", Some(5))
+            ]),
+            "5\tfr.emse.canari://b"
+        );
+    }
+
+    /// The page reads and sends back these fields (`noticeShade.ts`).
+    #[test]
+    fn a_listed_notice_crosses_to_the_page_in_camel_case() {
+        assert_eq!(
+            serde_json::to_string(&listed("fr.emse.canari://bookings", Some(7))).unwrap(),
+            r#"{"deepLink":"fr.emse.canari://bookings","postedAt":7}"#
+        );
     }
 }

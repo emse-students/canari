@@ -1760,10 +1760,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
-         * The deep links of the NOTICE BANNERS standing in the shade, joined by
-         * [NoticeBannerTag.LINK_SEPARATOR] - the page's `list_delivered_notices` (`noticeShade.ts`),
-         * which resolves each with its own router. Read from each banner's TAG only
-         * ([NoticeBannerTag.standingLinks]): the notification plugin's `getActive`, the listing until
+         * The NOTICE BANNERS standing in the shade, one line per link with the latest post time under
+         * it ([NoticeBannerTag.encode]) - the page's `list_delivered_notices` (`noticeShade.ts`), which
+         * resolves each link with its own router. Read from each banner's TAG and post time only
+         * ([NoticeBannerTag.standing]): the notification plugin's `getActive`, the listing until
          * 2026-12-05, read every extra with `Bundle.getString` and logged a ClassCastException stack per
          * notification on Android 16. A shade the system server cannot answer THROWS: the Rust door
          * describes and clears it, and the page reads nothing standing.
@@ -1776,34 +1776,40 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 return ""
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val links = NoticeBannerTag.standingLinks(manager.activeNotifications.map { it.tag })
-            Log.d(TAG, "noticeBannerLinksFromWebView: ${links.size} notice banner(s) standing")
-            return NoticeBannerTag.joinLinks(links)
+            val listed = NoticeBannerTag.standing(manager.activeNotifications.map { it.tag to it.postTime })
+            Log.d(TAG, "noticeBannerLinksFromWebView: ${listed.size} notice link(s) standing")
+            return NoticeBannerTag.encode(listed)
         }
 
         /**
-         * Takes down the notice banners whose deep link is one of [joinedLinks] (joined by
-         * [NoticeBannerTag.LINK_SEPARATOR]) - the page saw their notice (`remove_delivered_notices`).
-         * Done before it returns, so the page's next listing is asked after these cancels. `false` when
-         * nothing was asked (no context, no link); a shade the system server cannot answer THROWS, as
+         * Takes down the notice banners the page saw (`remove_delivered_notices`): those whose link is
+         * in [encoded] ([NoticeBannerTag.encode], as the listing gave it) AND that were posted no later
+         * than the listing saw for that link - a banner posted after it announces a notice the page has
+         * not marked seen, and stays. Done before it returns. `false` when nothing was asked (no context,
+         * no parsable line); a shade the system server cannot answer THROWS, as
          * [noticeBannerLinksFromWebView] does.
          */
         @JvmStatic
-        fun removeNoticeBannersFromWebView(joinedLinks: String): Boolean {
+        fun removeNoticeBannersFromWebView(encoded: String): Boolean {
             val context = CanariApplication.appContext()
             if (context == null) {
                 Log.w(TAG, "removeNoticeBannersFromWebView: no Application context - the seen notices' banners stay")
                 return false
             }
-            val links = NoticeBannerTag.splitLinks(joinedLinks)
-            if (links.isEmpty()) {
+            val asked = NoticeBannerTag.decode(encoded)
+            if (asked.malformedCount > 0) {
+                Log.e(TAG, "removeNoticeBannersFromWebView: ${asked.malformedCount} line(s) of the ask did not parse - their banners stay")
+            }
+            if (asked.bounds.isEmpty()) {
                 Log.w(TAG, "removeNoticeBannersFromWebView: asked with no link - nothing taken down")
                 return false
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val gone = NoticeBannerTag.toWithdraw(manager.activeNotifications.asList(), { it.tag }, links)
+            val gone = NoticeBannerTag.toWithdraw(
+                manager.activeNotifications.asList(), { it.tag }, { it.postTime }, asked.bounds,
+            )
             for (sbn in gone) manager.cancel(sbn.tag, sbn.id)
-            Log.d(TAG, "removeNoticeBannersFromWebView: ${gone.size} banner(s) cancelled for ${links.size} seen link(s)")
+            Log.d(TAG, "removeNoticeBannersFromWebView: ${gone.size} banner(s) cancelled for ${asked.bounds.size} seen link(s)")
             return true
         }
 
