@@ -10,6 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
+import { discardLocalMessageIndex } from '$lib/search/localIndexRegistry';
 import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
 import { forgetDeletedAccountOnSignIn } from '$lib/utils/deletedAccountMarker';
@@ -1992,6 +1993,9 @@ async function clearAuthUnderway(options: {
   // And the forms' edits this device kept for a save that has not landed: the next account must
   // neither see nor send them (owner, 2026-11-08).
   void eraseFormDraftCopies(leavingUserId, 'signed out');
+  // And the universal search's decrypted message index, held in memory while a search is open: the
+  // next account must never search the last one's messages (`search/localIndexRegistry.ts`).
+  discardLocalMessageIndex('signed out');
   // And the school mailbox's session: its token dropped, the server told, and the leaving account's
   // remembered password forgotten whether or not a mail client was built (`mail/mailSignOut.ts`).
   // Not awaited - it never rejects and logs its own failures.

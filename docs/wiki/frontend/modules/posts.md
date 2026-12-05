@@ -8,7 +8,7 @@
 - News feed with three tabs: Organisations (renamed from "Associations", 2026-11-10: the tab mixes associations, lists and institutions), Pour toi (ranked) and Campus (since 1.6.9).
 - Post creation with rich content: Markdown, image, poll, embedded form.
 - Reactions (emoji), comments, post sharing.
-- Search within the feed.
+- Search: the feed's field is the universal search since 2026-11-26 ([universal-search](../universal-search.md)), whose Posts section is `/api/posts/search` with its two filters.
 - Pin/unpin (admin only).
 - Report posts (moderation).
 
@@ -724,7 +724,7 @@ on these numbers):
 
 The phone's app header reaches the feed with a link: `/posts?compose=1` (Publish) or
 `/posts?search=1`. The feed strips the parameter with a `goto(..., { replace: true })`, so no
-history entry carries it, and only then opens the composer or the search field.
+history entry carries it, and only then opens the composer or the search field (the universal search since 2026-11-26, which the phone header's magnifier now links from every tab, [universal-search](../universal-search.md)).
 
 The order is the whole fix. The strip is a navigation, and the root layout's `beforeNavigate`
 closes every open overlay first (`drainHistoryOverlayStack`). Kit 2 kept the arriving navigation
@@ -754,7 +754,7 @@ logs how many overlays a navigation closes, which was silent.
 
 | Component | Role |
 |---|---|
-| `posts/+page.svelte` | Feed page with tabs, search, infinite scroll |
+| `posts/+page.svelte` | Feed page with tabs, the universal search ([universal-search](../universal-search.md)), infinite scroll |
 | `posts/[postId]/+page.svelte` | Single post detail page |
 | `CreatePostForm.svelte` / `EditPostForm.svelte` | Create / edit a post (markdown, media, poll, form, schedule) |
 | `PostComposerBar.svelte` | The shared bottom bar: attachment chips, the formatting row, the action |
@@ -1038,6 +1038,80 @@ limit, not a confidentiality one, so its absence was an inconsistency and not a 
 kind chips are a reader's choice and are hidden while a query is typed, so they do not apply.
 
 **Two filters, a person and an association (owner, 2026-11-19; built 2026-11-26).** `GET /api/posts/search` takes `authorId` and `associationId` beside `q`, each alone or combined, and `q` may be empty when one is given (`post-search-filters.ts`, one implementation of the clauses). A filter is one more `AND` beside every exclusion above, so it can only narrow: the audience predicate is unchanged. **A person is their PERSONAL, non-anonymous posts** (`associationId IS NULL AND NOT anonymous`): an association's post stores the officer's id as `authorId`, and filtering on it would name the officer the feed never names. Both columns are indexed. The page (`PostSearchFilters.svelte`) shows a "Personne" and an "Association" button under the field; a person is picked through `UserAutocomplete`, an association from the reader's directory (accent- and case-insensitive match); each becomes a removable chip, and a filter runs at once while the words stay debounced. `searchEpoch` keeps only the latest answer. Reading owed: [backlog](../../backlog.d/reading-owed-the-post-search-filters-by-person-and-by-association.md). Decisions taken here (reversible): the placement under the field, and the person filter excluding association and anonymous posts.
+
+## A profile lists its publisher's posts, through the feed's own filters (owner, 2026-12-05)
+
+*"Sur le profil d'une asso / de quelqu'un : voir tous les posts de cette entite qu'on peut voir."* An
+association's page (an institution and a campaign list share it) has a **Publications** section,
+first in its hub (`/associations/<slug>/posts`, `/lists/<slug>/posts`, offered behind the feed door,
+`feedPostsOfferedTo`), and a person's profile (`/profile/<id>`) ends with the same list (`ProfilePostsSection.svelte`):
+the existing `PostCard`, newest first, ten at a time behind "Voir plus", an empty state that says
+"Aucune publication que vous pouvez voir".
+
+**The server is `GET /api/posts/published-by?associationId=|authorId=&cursor=&limit=`**
+(`PostsService.listPublishedBy`, behind `NginxAuthGuard` and the feed's own `FeedAudienceGuard`;
+exactly one publisher, else 400 `PUBLISHED_BY_ONE_PUBLISHER`). Which rows are the publisher's is
+`published-by.ts`; **who may read them is not decided there**: the query splices
+`PostsService.readableByReaderSql`, the ONE statement of a list's filters, which the ranked lists
+(Pour toi, CanaReels ranked) use too since this change - hidden by moderation, a dead or expired reel,
+a replay unless asked and one whose broadcaster removed the reader, the review cohort, a block either
+way with a personal post's author, the promo cutoff, and the WHOLE audience predicate
+(`postVisibleToViewerSql`: spaces, memberships, republications, accepted follows, member reposts, read
+grants, an institution's reach) - plus the schedule (`scheduledAt` past; the author's own scheduled
+posts are drawn to their editors at the top of the feed, [scheduled posts](#scheduled-posts-where-they-show-and-the-event-picker-order-2026-10-06), never on a profile). The whole predicate, not the "Tout"
+tab's narrower one, because a profile is "everything of this publisher you may see": a post the reader
+reaches only as an accepted follower is in Suivis, and on the profile.
+
+- **A person** is their PERSONAL, non-anonymous posts (`personalPostsOfSql`, the search's person
+  filter's own definition): an association's post stores the officer as `authorId`, and an anonymous
+  one must not be reachable through its author.
+- **An association** is what it publishes AND what it republishes - the Associations feed's own
+  admission narrowed to it (`republishedForViewerSql`: a republication counts only when the reader
+  sees the association and it is not archived), a carried post placed at the date it was republished.
+  **Decision (lead, 2026-12-05, reversible):** republications are shown, marked by the card's existing
+  "Republie par" line (`republishedBy`), because the feed already models a republication as the
+  association publishing. **A person's member reposts (WP-F6) are NOT listed:** a repost is a reach to
+  the reposter's followers and the card names a reposter only to them (`repostedBy`); a profile
+  listing them would name the reposter to every reader of the post.
+- **No ranking, no pin** (principle 3, [principes](../../../principes.md)): `ORDER BY at DESC, id DESC`.
+  **The page is a keyset** on (placement instant, id), the ranked tail's cursor spelling
+  (`forYouCursorOf`, microseconds), read one row past the page to know whether `nextCursor` is null -
+  never an offset over a set that moves while it is read. Not cached (a profile is opened, not
+  refreshed every few seconds like a feed). **One known skip:** a post the association withdraws and
+  republishes while a reader scrolls jumps to its new date, ABOVE that reader's cursor, so that scroll
+  does not meet it again (it is at the top of the next opening).
+- **An association's rows come from an indexed set, never a scan of every post** (review of #4468).
+  `published-by.ts` JOINs `posts` to a `UNION ALL` of its own posts (`posts."associationId"`,
+  indexed) and the posts it republished (`post_republications`, indexed on the association; an
+  anti-join leaves out a post of its own it would also carry, so no post is listed twice); a carried
+  row still counts only through `republishedForViewerSql`, and is placed at this association's
+  `republishedAt`, read from the set rather than by a subquery per row. A first version admitted
+  `associationId = $id OR EXISTS(...)`, which no index serves. The plan, `EXPLAIN` on the integration
+  database with sequential scans priced out: `Limit -> Sort (GREATEST(publishedAt, at), id) -> Nested
+  Loop -> Append [Index Scan on posts("associationId"); Nested Loop Anti Join (Index Scan on
+  IDX_post_republications_association, Index Scan on posts)]`, then the visibility subplans per
+  candidate - no `Seq Scan on posts` (asserted by the spec, for a person too, whose rows come from
+  the `authorId` index).
+- **Offline: not kept, and it says so.** The feed is drawn from a sealed device copy first; this list
+  is not. A failed read never draws an empty list (which would claim the publisher published
+  nothing), and says WHAT failed, by type and status: a transport failure says the publications need
+  a connection, with a retry (a debug line); **a 403 is the feed's ANSWER that the reader is outside
+  its audience** (`FeedAudienceGuard`): `isOutsideFeedAudience` corrects the remembered verdict and
+  the section says the publications are not open to this account, with no retry (a debug line);
+  any other answer (an expired session, a server fault) says they could not be loaded, with a retry,
+  and only a server fault warns. **Neither profile offers the section to a reader the remembered
+  verdict places outside** (`feedPostsOfferedTo`: signed in and `feedAudienceState() !== false`; an
+  unknown verdict offers it, and the read's own 403 corrects it). Review of #4468: the first version
+  told every outside reader to find a connection, and warned on every visit.
+
+**Proven against PostgreSQL** in `published-by.integration.spec.ts`, on the shipped query: for every
+reader of the cast and every publisher, the profile is a SUBSET of the feeds' own arms (`listPostRows`:
+Associations, Suivis, Mon espace) for that reader - the security property - and the exact list per
+reader, one rule at a time, the review account and a platform admin included as readers (audience, follow accepted and pending, anonymity, an association's post
+never under its officer, hidden, scheduled, expired reel, a block both ways and through a
+republication, the review cohort, the promo cutoff, a republication's placement and its reader), and
+a keyset that neither repeats nor skips, a post published between two pages included. Reading owed:
+[backlog](../../backlog.d/reading-owed-the-profile-publications-section.md).
 
 ## A body made of Markdown cannot hold an image, so nothing but text is ever put in it
 
