@@ -2219,6 +2219,11 @@ DOM, never on `themeStore.isDark`** (2026-10-01): the bar's `onMount` runs befor
 said light, were filed as light, and the switch to light found "light" already drawn - the resting
 glyphs stayed `#e4e6eb` on the light bar until a relaunch. Since the plugin REBUILDS its items on
 configuration - clearing every badge - the dot is sent again after each one.
+**A badge is sent only for a tab the plugin holds** (2026-12-05): `places` leads the bar while a
+reconfiguration is in flight (the Mail gate opens a few hundred ms after load, the glyphs are still
+drawing), and `setBadge('mail')` reached a 4-tab bar, refused with `unknown tab id: mail` once per cold
+start. The effect iterates the ids `configureTabBar` last answered (`configuredIds`), and that answer
+re-runs it for the new tab.
 
 **Nothing here has run on an iPhone.** `NativeTabBar.svelte.test.ts` pins what Canari ASKS of the
 plugin (mocked); `ios.yml`'s dispatch compiles the Swift; how the bar LOOKS, where the reserve
