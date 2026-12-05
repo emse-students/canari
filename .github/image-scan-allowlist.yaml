@@ -386,7 +386,9 @@ vulnerabilities:
     purls:
       - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
       - "pkg:apk/alpine/libssl3@3.5.9-r0"
-    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine: a denial of service through a memory leak in QUIC stream handling. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.9-r2, not yet in any upstream image of these tags (read 2026-12-01); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
+      - "pkg:apk/alpine/libcrypto3@3.5.9-r1"
+      - "pkg:apk/alpine/libssl3@3.5.9-r1"
+    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine, and 3.5.9-r1 in nginx:1.31.10-alpine (MiConnect's gate, read 2026-12-05): a denial of service through a memory leak in QUIC stream handling. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.9-r2, not yet in any upstream image of these tags (read 2026-12-01); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
 
   # --- BusyBox 1.37.0-r31 and OpenSSL 3.5.9-r0 in the upstream Alpine images (2026-12-02) ----------
   # The Trivy DB of 2026-12-02 reported CVE-2026-140044 (busybox, busybox-binsh, ssl_client; fixed in
@@ -409,7 +411,9 @@ vulnerabilities:
     purls:
       - "pkg:apk/alpine/libcrypto3@3.5.9-r0"
       - "pkg:apk/alpine/libssl3@3.5.9-r0"
-    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine: a denial of service through unbounded QUIC frame queueing. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.10-r0, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
+      - "pkg:apk/alpine/libcrypto3@3.5.9-r1"
+      - "pkg:apk/alpine/libssl3@3.5.9-r1"
+    statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine, and 3.5.9-r1 in nginx:1.31.10-alpine (MiConnect's gate, read 2026-12-05): a denial of service through unbounded QUIC frame queueing. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.10-r0, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
 
   # --- OpenSSL 3.5.7-1~deb13u3 in the authentik image (CVE-2026-107494, CVE-2026-124709, 2026-12-04) ---
   # The Trivy DB of 2026-12-04 reported both (HIGH) on openssl, openssl-provider-legacy, libssl3t64 and
@@ -422,14 +426,14 @@ vulnerabilities:
   - id: CVE-2026-107494
     purls:
       - "pkg:deb/debian/openssl@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/openssl-provider-legacy@3.5.7-1~deb13u3"
+      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1"
       - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it): a denial of service through unbounded QUIC frame queueing. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
+    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it), its openssl-provider-legacy at 3.5.9-1~deb13u1 in 2026.11.0 (read 2026-12-05): a denial of service through unbounded QUIC frame queueing. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
   - id: CVE-2026-124709
     purls:
       - "pkg:deb/debian/openssl@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/openssl-provider-legacy@3.5.7-1~deb13u3"
+      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1"
       - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it): a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
+    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it), its openssl-provider-legacy at 3.5.9-1~deb13u1 in 2026.11.0 (read 2026-12-05): a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
