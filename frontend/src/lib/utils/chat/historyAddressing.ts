@@ -116,7 +116,7 @@ export const DURABLE_JOIN_ASKS_LIMIT = 256;
  * a digest and a handful of pulls per group; an id pushed out only loses its classification - its
  * answer is refused either way, since no page holds its key.
  */
-export const DURABLE_ASK_IDS_LIMIT = 512;
+const DURABLE_ASK_IDS_LIMIT = 512;
 
 /**
  * One admission whose inviter's push is still awaited, as {@link noteJoinSolicited} wrote it - of
