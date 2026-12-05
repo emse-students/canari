@@ -1,6 +1,8 @@
 ## P2 - on the iPhone the page twice read a doubled keyboard inset (602 px) after a rise and stopped painting, the native "+" stranded mid-screen (2026-11-24)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

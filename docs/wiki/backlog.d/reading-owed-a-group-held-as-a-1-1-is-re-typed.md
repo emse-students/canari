@@ -1,6 +1,8 @@
 ## Reading owed - a group the list showed as a 1:1 comes back as a group (owner, iOS 1.8.5, 2026-12-03)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 **Built** ([chat](../frontend/modules/chat.md#a-group-held-as-a-11-is-re-typed-from-the-servers-isgroup-2026-12-03)):
 the discovery sweep re-types a row held as a 1:1 when the server lists its group as a group, and the

@@ -10,7 +10,7 @@
  * Refresh token → HttpOnly cookie set by the backend (never accessible to JS).
  */
 
-import { saveUserLocally, clearUserLocally, currentUserId } from '$lib/stores/user';
+import { saveUserLocally, clearUserLocally, currentUserId, getSavedUserId } from '$lib/stores/user';
 import type { AccountLiveness } from '$lib/utils/accountLocalWipe';
 import { forgetDeletedAccountOnSignIn } from '$lib/utils/deletedAccountMarker';
 import { setGlobalAdmin } from '$lib/stores/userState.svelte';
@@ -41,6 +41,19 @@ import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
 import type { SignOutCause } from '$lib/stores/signOutCause';
+import {
+  adoptVisitorAnswer,
+  hasDurableLocalState,
+  isVisitorAccount,
+  takeVisitorChoice,
+} from '$lib/stores/visitorSession';
+import {
+  OIDC_ID_TOKEN_KEY,
+  carryPassingNotice,
+  continueOwedPassingLeave,
+  forgetOwedPassingLeave,
+  owePassingLeave,
+} from '$lib/stores/passingLeave';
 import { getClientAppVersion, isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { openCustomTab, type CustomTabOutcome } from '$lib/services/customTabsCommands';
 import {
@@ -76,6 +89,15 @@ import {
   writeNativeRefreshToken,
 } from '$lib/stores/nativeRefreshToken';
 
+/**
+ * The query parameter by which this refresh declares the receipt protocol; its twin is
+ * `REFRESH_RECEIPT_PARAM` in `apps/core-service/src/auth/refresh-transport.ts`, which reads anything
+ * but this exact value as the 60 s clock.
+ */
+export const REFRESH_RECEIPT_PARAM = 'receipt';
+/** The declaring value - see {@link REFRESH_RECEIPT_PARAM}. */
+export const REFRESH_RECEIPT_VALUE = '1';
+
 const OIDC_STATE_KEY = 'canari_oidc_state';
 const OIDC_RETURN_KEY = 'canari_oidc_return';
 /**
@@ -95,8 +117,6 @@ const OIDC_VERIFIER_KEY = 'canari_oidc_verifier';
  * with it, the client knows before posting that the proof is gone (see {@link OidcSignInError}).
  */
 const OIDC_CHALLENGED_KEY = 'canari_oidc_challenged';
-/** MiConnect's id_token for the session this device signed in with - see {@link leaveSignedOut}. */
-const OIDC_ID_TOKEN_KEY = 'canari_oidc_id_token';
 /** The account's SCHOOL address, for the mail sign-in's prefill - see {@link schoolMailAddress}. */
 const SCHOOL_MAIL_KEY = 'canari_school_mail';
 const OIDC_STORE_FILE = 'oidc-state.json';
@@ -185,30 +205,29 @@ let _noNetworkSpellFailure: TransportFailureError | RequestDeadlineError | null 
  * How long a refresh waits for its response head before it is a transport failure
  * ({@link RequestDeadlineError}), never an answer - so it can never log anyone out.
  *
- * THE ROTATION IS WHAT PICKS THE NUMBER. The server rotates the refresh token on RECEIPT, so a
+ * THE ROTATION IS WHY A DEADLINE IS SAFE HERE. The server rotates the refresh token on RECEIPT, so a
  * deadline can abandon a refresh the server already executed and lose the new token. That loses the
- * RESPONSE, not the session: the replaced token stays valid for `ROTATION_GRACE_SECONDS` (60 s,
- * `apps/core-service/src/auth/auth-sessions.service.ts`), and presenting it again inside that window
- * is answered with the CURRENT token, rotating nothing - PROVIDED it is presented again inside
- * that window.
+ * RESPONSE, not the session: the replaced token is answered with the CURRENT one, rotating nothing,
+ * for as long as no access token minted beside the current one has been used
+ * (`isPreviousTokenAnswerable`, `apps/core-service/src/auth/auth-sessions.service.ts`) - and this
+ * client publishes that access token only once the refresh token is durable (`_doRefresh`), so a
+ * lost answer is never proven received. No clock: the grace ends on that fact, not after 60 s
+ * (docs/wiki/sessions.md).
  *
- * NOTHING ELSE GUARANTEES A NEXT REFRESH, so the refresh re-sends itself, ONCE, at once, with the
- * SAME credential ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
- * (`X-Canari-Refresh`), the jar's current cookie otherwise. A cold start's `hasStoredSession` swallows the
- * failure and leaves the user on the login screen, the no-network gate holds refreshes until a
- * reconnect, and a backgrounded app makes no call at all - so "the next caller is the retry" could
- * leave a rotation lost until the grace ran out and the next refresh revoked the session as a replay.
- * The re-send is safe by the server's construction: a first request that never arrived means the
- * re-send rotates normally; one that did arrive means the re-send gets the grace answer. Never a
- * double rotation. The bound that must fit in the 60 s grace is the RE-SEND'S ARRIVAL, which the
- * server sees about one deadline (20 s) after the rotation the first request caused - not the 40 s
- * the two deadlines take in total.
+ * The refresh still re-sends itself, ONCE, at once, with the SAME credential
+ * ({@link REFRESH_DEADLINE_RESENDS}) - the stored copy where the client carries it
+ * (`X-Canari-Refresh`), the jar's current cookie otherwise - because a cold start's
+ * `hasStoredSession` swallows the failure and would leave the user on the login screen for a link
+ * that is merely slow. The re-send is safe by the server's construction: a first request that never
+ * arrived means the re-send rotates normally; one that did arrive means the re-send is answered with
+ * the token it issued. Never a double rotation. **One case is accepted:** an abandoned original
+ * delivered to the server AFTER the re-send rotated AND this client used that answer reads as a
+ * second holder and revokes the session - any retry of a rotating request has that case.
  *
  * It is the read class's number and the call is labelled `read`, on purpose: what the deadline policy
  * needs is a call that may be re-sent once without a second effect, which is what a GET is and what
- * this POST is inside the grace. With NO deadline the same lost response is worse, not safer: an
- * engine that gives up after minutes has also spent the grace, and the next refresh is read as a
- * replay and revokes the session.
+ * this POST is while its answer is unreceived. With NO deadline a stalled link holds every request of
+ * a cold open behind this one for as long as the engine tolerates, minutes.
  */
 export const REFRESH_DEADLINE_MS = DEADLINE_MS.read;
 
@@ -450,6 +469,45 @@ export function setSignOutHandler(fn: (() => void) | null): void {
   _signOutHandler = fn;
 }
 
+/**
+ * The ending of a PASSING-COMPUTER session (docs/wiki/visitor-sign-in.md): erases everything the
+ * account left on this browser, its own `clearAuth` included (which ends the session on the server,
+ * and with it the device). Registered by the app shell, which owns the live session the erasure tears
+ * down first; `account` is the leaving account.
+ */
+type VisitorSignOutHandler = (account: string) => Promise<void>;
+let _visitorSignOutHandler: VisitorSignOutHandler | null = null;
+
+/** Registers (or, with null, removes) the passing-computer ending - see {@link signOutByChoice}. */
+export function setVisitorSignOutHandler(fn: VisitorSignOutHandler | null): void {
+  _visitorSignOutHandler = fn;
+}
+
+/**
+ * Ends the signed-in account's session the way its KIND requires, and answers whether it did it the
+ * passing-computer way. A passing computer keeps nothing: the erasure runs (and signs out); any
+ * other session signs out keeping its stores, by the user's decision. ONE decision for every control
+ * a person signs out with (the navbar, the dashboard, the PIN gate).
+ *
+ * An account marked as a passing one with no ending registered is a defect of the shell, accused at
+ * error: the plain sign-out still ends the session on the server (and so the device), but the local
+ * copy stays until the next visit's session check erases it.
+ */
+export async function endSessionByChoice(cause: SignOutCause): Promise<void> {
+  const account = currentUserId();
+  if (account && isVisitorAccount(account)) {
+    if (_visitorSignOutHandler) {
+      alog(`signout of a passing-computer session (${cause}) - erasing this browser's copy`);
+      await _visitorSignOutHandler(account);
+      return;
+    }
+    console.error(
+      '[VISITOR] passing-computer sign-out with no erasure registered - the local copy stays until the next visit'
+    );
+  }
+  await clearAuth(cause);
+}
+
 /** Records that a live refresh credential exists again, voiding both verdicts above. */
 function noteRefreshCredentialAlive(): void {
   _refreshCredentialProvenDead = false;
@@ -666,15 +724,65 @@ export async function startOidcLogin(
  *   of the request that produced it (a new tab, a PWA handing off), so it was never posted.
  * - `code-refused`: core-service answered `OIDC_PKCE_REFUSED` or `OIDC_CODE_REFUSED` - MiConnect
  *   would not redeem the code (spent, expired, or a verifier that does not match).
+ * - `visitor-refused`: a passing-computer sign-in of an account this browser already keeps durably
+ *   (review of #4427): the session the server just opened is ended, nothing local is touched, and the
+ *   person is told to sign that account out first.
  * The message is already localized; the callback page renders it on `instanceof`, never on its text.
  */
-export type OidcSignInFailure = 'verifier-lost' | 'code-refused';
+export type OidcSignInFailure = 'verifier-lost' | 'code-refused' | 'visitor-refused';
 
 /** A sign-in failure classified where it is known - see {@link OidcSignInFailure}. */
 export class OidcSignInError extends Error {
   constructor(readonly failure: OidcSignInFailure) {
-    super(failure === 'verifier-lost' ? m.auth_oidc_verifier_lost() : m.auth_oidc_code_refused());
+    super(
+      failure === 'verifier-lost'
+        ? m.auth_oidc_verifier_lost()
+        : failure === 'visitor-refused'
+          ? m.auth_visitor_refused_durable()
+          : m.auth_oidc_code_refused()
+    );
     this.name = 'OidcSignInError';
+  }
+}
+
+/**
+ * Refuses a PASSING-COMPUTER sign-in of an account this browser already keeps durably (owner
+ * decisions of 2026-12-03, item 6, as amended by the review of #4427): this computer is the person's,
+ * so nothing is taken over and nothing is wiped. The account is known only from the server's answer,
+ * so the session it just opened is ended at once - it named no device, so its ending retires nothing -
+ * and the session is never adopted: no token is kept, no store is opened.
+ *
+ * The logout is answered or not: either way nothing local changes, and a session the server did not
+ * end dies at its own deadline (it is a passing one), which the line says.
+ */
+async function refuseVisitorOnDurableBrowser(
+  userId: string,
+  idToken: string | undefined
+): Promise<void> {
+  console.warn(
+    `[VISITOR] passing sign-in refused: this browser keeps ${userId.slice(0, 8)} durably - ending the session just opened, nothing local touched`
+  );
+  // THE PERSON ASKED FOR A PASSING SIGN-IN, so the identity providers are signed out as for any
+  // passing ending (review of #4438): the leave is owed BEFORE the logout below, and the refusal's
+  // sentence is carried to `/login` across it. The callback hands this sign-in's id_token; a refresh
+  // has none, and the one kept here (this account's) serves as the hint.
+  if (idToken) await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
+  owePassingLeave();
+  carryPassingNotice('visitor-refused');
+  try {
+    const res = await fetch(`${coreUrl()}/api/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (res.ok) alog(`visitor refused: the session just opened is ended (${res.status})`);
+    else
+      awarn(
+        `visitor refused: logout answered ${res.status} - the passing session ends at its own deadline`
+      );
+  } catch (e) {
+    awarn(
+      `visitor refused: logout unreachable (${String(e)}) - the passing session ends at its own deadline`
+    );
   }
 }
 
@@ -779,6 +887,7 @@ async function handleOidcCallbackUnderway(
       code,
       redirect_uri: redirectUri,
       ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+      ...(takeVisitorChoice() ? { visitor: true } : {}),
     }),
   });
   console.debug('[auth] core-service response status:', res.status);
@@ -827,6 +936,14 @@ async function handleOidcCallbackUnderway(
   }
 
   const data = (await res.json()) as SignedInSession;
+  if (data.visitor === true && hasDurableLocalState(data.user.id)) {
+    await refuseVisitorOnDurableBrowser(data.user.id, data.id_token);
+    leaveAfterPassingEnding();
+    throw new OidcSignInError('visitor-refused');
+  }
+  // THE SESSION'S KIND IS THE SERVER'S ANSWER, never the box the page remembers: recorded before the
+  // session is adopted, so nothing this account writes on this browser predates the mark.
+  adoptVisitorAnswer(data.user.id, data.visitor === true);
   await adoptSignedInSession(data, 'miconnect');
   console.debug('[auth] handleOidcCallback complete');
   return data.user;
@@ -845,6 +962,11 @@ export interface SignedInSession {
    * stored nowhere on the server, which keeps only its class - see {@link schoolMailAddress}.
    */
   school_mail?: string;
+  /**
+   * Present only on a passing-computer sign-in (owner decision of 2026-12-03): nothing of this
+   * account stays on this browser once the session ends (docs/wiki/visitor-sign-in.md).
+   */
+  visitor?: true;
   user: {
     id: string;
     email: string;
@@ -874,6 +996,8 @@ async function adoptSignedInSession(
   // wipe still owed on this device for the deleted one must never reach it (WP-DEL-LOCAL). First,
   // before this session's token or identity exists anywhere another tab's resume could miss.
   forgetDeletedAccountOnSignIn(data.user.id);
+  // A passing ending's owed sign-out spoke of the session that ended; this one is not owed.
+  forgetOwedPassingLeave();
   // A NEW SIGN-IN NAMES ITS OWN USER (saved just below), so a split latched for the previous
   // identity is about somebody who is no longer here.
   clearIdentitySplit();
@@ -1075,14 +1199,40 @@ export function planMiconnectSignOut(input: {
 }
 
 /**
- * Where a sign-out the USER chose goes once `clearAuth()` has run: through MiConnect's end-session,
- * so the next sign-in asks who you are (user decision, 2026-10-14). Before it, signing out of Canari
- * left the MiConnect cookie alive and the next "Se connecter" came straight back as the account that
- * had just left - on the Mi 9T the user could not reach their own account at all.
+ * Sends the document on the leave a PASSING-COMPUTER ending owes, when one is owed
+ * (`stores/passingLeave.ts`, docs/wiki/visitor-sign-in.md): MiConnect's end-session, then, once it
+ * came back, the school CAS's logout. Answers whether it did, so the caller does not ALSO send the
+ * page to `/login`, which would race the document navigation; `false` when nothing is owed.
+ *
+ * Used after an ending nobody chose (the session found ended by a refresh, the device removed, the
+ * gate's binding refused), by every chosen sign-out ({@link leaveSignedOut}), and by the first load
+ * of the site, before anything else, with the address it arrived at. Never decided by Canari's own
+ * backend being reachable: a browser error page beats a live account, and the durable marker sends
+ * the leave again at the next load.
+ */
+export function leaveAfterPassingEnding(arrivedAt: URL | null = null): boolean {
+  // The installed app never opens a passing session (core-service refuses the flag from its origins).
+  if (typeof window === 'undefined' || isTauriRuntime()) return false;
+  return continueOwedPassingLeave({
+    authentikBase: authentikUrl(),
+    loginUrl: new URL('/login', window.location.origin).href,
+    arrivedAt,
+    navigate: (url) => window.location.assign(url),
+  });
+}
+
+/**
+ * Where a sign-out the USER chose goes once `clearAuth()` has run: through MiConnect's end-session
+ * (user decision, 2026-10-14). Before it, signing out of Canari left the MiConnect cookie alive and
+ * the next "Se connecter" came straight back as the account that had just left - on the Mi 9T the
+ * user could not reach their own account at all. It ends MiConnect's session only: a session the
+ * person holds at the school CAS or at the Alumni site is theirs and stays open.
  *
  * ONLY FOR A SIGN-OUT SOMEBODY ASKED FOR. A dead session (`handleSessionExpired`) and a revoked
  * device go to `/login` directly: nobody chose to leave MiConnect there, and its cookie is what
- * makes the next sign-in one tap.
+ * makes the next sign-in one tap -
+ * EXCEPT ON A PASSING COMPUTER, where EVERY ending owes MiConnect's AND the school CAS's sign-out
+ * ({@link leaveAfterPassingEnding}): their sessions there serve only the next person.
  *
  * MiConnect is best-effort and NEVER holds the Canari sign-out hostage: `clearAuth` has already
  * revoked the session and dropped the credentials. When MiConnect is not asked (`local-only`), that
@@ -1090,6 +1240,7 @@ export function planMiconnectSignOut(input: {
  * The id_token is taken whatever happens: its lifetime is the Canari session's.
  */
 export async function leaveSignedOut(): Promise<void> {
+  if (leaveAfterPassingEnding()) return;
   const idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
   await removeOidcEntry(OIDC_ID_TOKEN_KEY);
   const [{ goto }, { resolve }] = await Promise.all([
@@ -1137,7 +1288,7 @@ export async function leaveSignedOut(): Promise<void> {
 export async function signOutByChoice(): Promise<void> {
   alog('signout requested by the user');
   try {
-    await clearAuth('chosen');
+    await endSessionByChoice('chosen');
     await leaveSignedOut();
   } catch (e) {
     console.error('[auth] sign-out the user chose failed:', e);
@@ -1208,10 +1359,147 @@ export async function refresh(fetchImpl: typeof fetch = fetch, why?: string): Pr
     throw _noNetworkSpellFailure;
   }
   if (_pendingRefresh) return _pendingRefresh;
-  _pendingRefresh = _doRefresh(fetchImpl, why).finally(() => {
+  _pendingRefresh = withRefreshLock(() => _doRefresh(fetchImpl, why)).finally(() => {
     _pendingRefresh = null;
   });
   return _pendingRefresh;
+}
+
+/**
+ * The Web Lock every realm of this origin takes around a refresh - see {@link withRefreshLock}. ONE
+ * name for the origin, not one per account: what it guards is the refresh COOKIE, and a browser
+ * profile holds exactly one whatever account each tab believes it shows.
+ */
+export const REFRESH_LOCK_NAME = 'canari-refresh';
+
+/**
+ * How long reading the refresh answer's BODY may take once its head is in. The head deadline stops
+ * at the head ({@link fetchUnderDeadline}), which is right for a transfer of any size - but this body
+ * is a few hundred bytes read INSIDE {@link REFRESH_LOCK_NAME}, so an unbounded read would hold every
+ * other tab. The read class's number, like the head's.
+ */
+export const REFRESH_BODY_DEADLINE_MS = DEADLINE_MS.read;
+
+/**
+ * How long a refresh HOLDING {@link REFRESH_LOCK_NAME} can last at most, by its own bounds: every
+ * head it may send ({@link REFRESH_DEADLINE_RESENDS} re-sends, each under
+ * {@link REFRESH_DEADLINE_MS}) plus the read of the answer's body ({@link REFRESH_BODY_DEADLINE_MS}).
+ * A realm WAITING for the lock waits exactly that long, so it gives up only on a holder that has
+ * outlived every bound it has - one stuck in something unbounded (the native credential write, which
+ * no second realm shares, or a tab the engine froze mid-refresh).
+ */
+export const REFRESH_LOCK_WAIT_MS =
+  (REFRESH_DEADLINE_RESENDS + 1) * REFRESH_DEADLINE_MS + REFRESH_BODY_DEADLINE_MS;
+
+/**
+ * Runs `run` holding {@link REFRESH_LOCK_NAME}, so two tabs never refresh at once.
+ *
+ * WHY: the server answers the PREVIOUS refresh token only until the current one is proven received
+ * (docs/wiki/sessions.md). Two tabs that refreshed side by side used to present the same cookie: one
+ * won the rotation, and the other - if the winner had already USED its answer - was read as a second
+ * holder and the session was revoked. Under the lock the second tab waits for the first to finish;
+ * its request leaves after the winner's `Set-Cookie` reached the shared jar, so it presents the
+ * CURRENT token and rotates normally. The race is removed, not healed. `_pendingRefresh` stays the
+ * single flight inside one realm; this is the one across realms.
+ *
+ * BOTH SIDES ARE BOUNDED. The hold: every head under its deadline, and the body read under
+ * {@link REFRESH_BODY_DEADLINE_MS} (`readRefreshBody`) - the head deadline alone stops at the head.
+ * The wait: {@link REFRESH_LOCK_WAIT_MS}, the holder's own worst case, after which the waiting realm
+ * fails with a {@link RequestDeadlineError} - a transport failure, never a sign-out - and its next
+ * caller asks again. Refreshes are SERIAL across tabs, so N tabs opening at once complete in at most
+ * N x {@link REFRESH_LOCK_WAIT_MS} for the last of them, and in N round trips on a live link. The
+ * browser releases a lock whose realm is closed or discarded.
+ *
+ * WITHOUT `navigator.locks` the refresh runs unlocked, correct in ONE realm. Said once per realm, and
+ * said for what it is: in a native shell (WebKitGTK on Linux lacks the API) it is EXPECTED - Tauri
+ * runs one webview and no other JS context refreshes (`sessions.md`, "A replay line says WHICH replay
+ * it was"); on a web origin it is a real gap - two tabs keep the race, answered by the server only
+ * while the winner has not used its token.
+ */
+async function withRefreshLock<T>(run: () => Promise<T>): Promise<T> {
+  const locks =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { locks?: LockManager }).locks
+      : undefined;
+  if (!locks) {
+    if (!_refreshLockAbsenceSaid) {
+      _refreshLockAbsenceSaid = true;
+      if (isTauri()) {
+        alog(
+          'refresh lock: navigator.locks unavailable in this native shell - one realm, expected'
+        );
+      } else {
+        awarn(
+          'refresh lock: navigator.locks unavailable on a web origin - two tabs may refresh at once and present one cookie'
+        );
+      }
+    }
+    return run();
+  }
+  // Asked first WITHOUT waiting, so the log says when another realm held it - a fact the lock
+  // manager states, not a duration guessed from a clock.
+  const NOT_TAKEN = Symbol('not-taken');
+  const immediate = (await locks.request(REFRESH_LOCK_NAME, { ifAvailable: true }, (lock) =>
+    lock ? run() : NOT_TAKEN
+  )) as T | typeof NOT_TAKEN;
+  if (immediate !== NOT_TAKEN) return immediate;
+  const asked = Date.now();
+  alog(
+    'refresh lock: another realm is refreshing - waiting for it, then presenting the cookie it left'
+  );
+  const wait = new AbortController();
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    wait.abort();
+  }, REFRESH_LOCK_WAIT_MS);
+  try {
+    return (await locks.request(REFRESH_LOCK_NAME, { signal: wait.signal }, async () => {
+      clearTimeout(timer);
+      alog(`refresh lock: taken after ${Date.now() - asked}ms`);
+      return run();
+    })) as T;
+  } catch (e) {
+    if (!expired) throw e;
+    awarn(
+      `refresh✗lock not granted after ${REFRESH_LOCK_WAIT_MS}ms - another realm holds it past every bound of a refresh`
+    );
+    throw new RequestDeadlineError(
+      'read',
+      REFRESH_LOCK_WAIT_MS,
+      'POST',
+      '/api/auth/refresh (waiting for another tab)',
+      0
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether the absence of `navigator.locks` was already said in this realm. */
+let _refreshLockAbsenceSaid = false;
+
+/**
+ * Reads the refresh answer's body under {@link REFRESH_BODY_DEADLINE_MS}: on expiry the exchange is
+ * aborted (releasing the stream where the engine honours the signal) and the read rejects with a
+ * {@link RequestDeadlineError} - a transport failure, never an answer, so no caller logs anyone out.
+ * The race against the timer is what makes it hold on an engine whose body ignores the signal.
+ */
+async function readRefreshBody<T>(exchange: AbortController, read: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      exchange.abort();
+      reject(
+        new RequestDeadlineError('read', REFRESH_BODY_DEADLINE_MS, 'POST', '/api/auth/refresh', 0)
+      );
+    }, REFRESH_BODY_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([read(), expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string> {
@@ -1222,8 +1510,17 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // client that should have carried one and did not, which is a defect in the store write. A query
   // parameter rather than a second custom header: the header would need its own CORS allowance on
   // four services, and this needs none.
+  //
+  // `receipt=1` DECLARES that this code takes part in the receipt protocol - it publishes the access
+  // token only after the rotated refresh token is durable, and a web tab refreshes under the
+  // cross-tab lock (`withRefreshLock`) - so the server may answer the previous token until the current
+  // one is used. A tab still running a bundle older than this one sends nothing and is judged by the
+  // 60 s clock it was built against (docs/wiki/sessions.md). The declaration and the behaviour ship in
+  // one bundle, which is why it is this code that says it and not a version the server compares.
   const endpoint =
-    `${coreUrl()}/api/auth/refresh` + `?clientVersion=${encodeURIComponent(getClientAppVersion())}`;
+    `${coreUrl()}/api/auth/refresh` +
+    `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +
+    `&${REFRESH_RECEIPT_PARAM}=${REFRESH_RECEIPT_VALUE}`;
   alog(`refresh→ ${endpoint}${why ? ` (${why})` : ''}`);
   const t0 = Date.now();
   // WHO WAS SIGNED IN WHEN THIS ASKED: a sign-in completing while the request is in flight changes
@@ -1266,6 +1563,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // copy where we carry it (`carried` is read once above), the jar's current cookie otherwise (an
   // aborted request delivered no `Set-Cookie`) - inside this shared promise so
   // the single flight holds - see `REFRESH_DEADLINE_MS` for why that can never rotate twice.
+  const exchange = new AbortController();
   const send = (): Promise<Response> =>
     trackedFetch(
       fetchImpl,
@@ -1276,6 +1574,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // credential, and where it does not the header carries it and the flag costs nothing.
         credentials: 'include',
         headers: carried ? { [REFRESH_HEADER]: carried } : undefined,
+        // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
+        signal: exchange.signal,
       },
       { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
     );
@@ -1329,12 +1629,14 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // ...and only when core-service SAID it: an edge's HTML 403 (a WAF ban page, a portal) is a
     // verdict on the network path, never on the credential, so it is transient like a 5xx. Read
     // from Nest's error envelope, not the header alone: an edge can answer in JSON too.
-    const origin = await refusalOrigin(res);
+    const origin = await readRefreshBody(exchange, () => refusalOrigin(res));
     if ((res.status === 401 || res.status === 403) && origin === 'gateway') {
       // The proof, latched: only a new credential can change this answer. WHY it is dead is latched
       // with it, from the refusal's CODE and the device it NAMES - the one cause a device answers
       // with a full reset, and only when the device named is itself.
-      const revoked = revokedDeviceOfRefusal(await readRefusalBody(res));
+      const revoked = revokedDeviceOfRefusal(
+        await readRefreshBody(exchange, () => readRefusalBody(res))
+      );
       _refreshCredentialProvenDead = true;
       _sessionEndedByDeviceRevocation = revoked;
       // The session is PROVEN gone, so the server refuses its avatar token too - drop it. A transport
@@ -1355,7 +1657,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       // `refusalOrigin` - built for destructive readings - calls it the edge's.
       const coded =
         responseOrigin(res) === 'gateway'
-          ? codedRefusalOf(await readRefusalBody(res))
+          ? codedRefusalOf(await readRefreshBody(exchange, () => readRefusalBody(res)))
           : { code: null, maintenanceMessage: null };
       throw new TransientAnswerError(res.status, coded.code, coded.maintenanceMessage);
     }
@@ -1368,13 +1670,24 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // A 2xx that is not the API's JSON (a captive portal's `200 text/html`) is NO ANSWER: typed at the
   // throw as `NotFromApiError`, a transport failure, so the boot says "cannot reach" instead of
   // sending the user to login on a `SyntaxError`.
-  let data: { access_token: string; refresh_token?: string; avatar_token?: string };
+  let data: {
+    access_token: string;
+    refresh_token?: string;
+    avatar_token?: string;
+    visitor?: true;
+  };
   try {
-    data = (await readApiJson(res, 'POST /api/auth/refresh')) as typeof data;
+    data = (await readRefreshBody(exchange, () =>
+      readApiJson(res, 'POST /api/auth/refresh')
+    )) as typeof data;
   } catch (e) {
     _accessToken = null;
     clearWsSessionCookie();
-    awarn(`refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`);
+    awarn(
+      e instanceof RequestDeadlineError
+        ? `refresh✗body deadline ${Date.now() - t0}ms - the head came, the body did not: no answer`
+        : `refresh✗not the API ${Date.now() - t0}ms: ${String(e)}`
+    );
     throw e;
   }
   // The body is read across an await too.
@@ -1388,24 +1701,37 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     alog('refresh✗superseded by a sign-in as another account - stale answer dropped');
     return _accessToken;
   }
+  // A PASSING SESSION IS REFUSED ON EVERY ADOPTION, NOT ONLY AT THE SIGN-IN (review of #4427): a
+  // refused sign-in whose logout was lost (or whose tab closed first) leaves its passing cookie, and
+  // the next load meets it here. Of an account this browser keeps durably it is never adopted: it is
+  // ended, and the browser is signed out keeping its stores (no passing mark is written, so the
+  // session-end reaction erases nothing). Before the token is published anywhere.
+  if (data.visitor === true) {
+    const passingSub = decodeTokenClaims(data.access_token)?.sub ?? null;
+    if (passingSub && hasDurableLocalState(passingSub)) {
+      await refuseVisitorOnDurableBrowser(passingSub, undefined);
+      _accessToken = null;
+      clearWsSessionCookie();
+      _refreshCredentialProvenDead = true;
+      _sessionEndedByDeviceRevocation = null;
+      setAvatarToken(null);
+      noteSessionAnswered(null);
+      notifySessionExpired();
+      throw new SessionExpiredError();
+    }
+    if (passingSub && !isVisitorAccount(passingSub)) adoptVisitorAnswer(passingSub, true);
+  }
   // WHOSE TOKEN IS THIS? Compared with the local/MLS identity BEFORE it is published anywhere: a
   // token for another account must never reach the socket cookie, or the gateway registers this
   // device's id under it (measured 2026-10-10, see `tokenIdentity.svelte.ts`).
   const identityOk = checkTokenIdentity(data.access_token, currentUserId());
-  if (identityOk) {
-    _accessToken = data.access_token;
-    setWsSessionCookie(data.access_token);
-    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
-    setAvatarToken(data.avatar_token);
-  } else {
-    _accessToken = null;
-    clearWsSessionCookie();
-    setAvatarToken(null);
-  }
-  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk before this
-  // function returns: the server will refuse the old one from now on, and 60 s later will read it as
-  // a REPLAY and delete the session row. A server that answered 200 without one would leave this
-  // device holding a token it has just invalidated, so say so rather than storing nothing.
+  // The credential ROTATED. Where we carry it ourselves, the new value must be on disk BEFORE the
+  // access token minted beside it is published below: the server reads the first use of that access
+  // token as the proof this client RECEIVED the new refresh token, and from then on reads the old one
+  // as a REPLAY that deletes the session row (docs/wiki/sessions.md). Published first, a request
+  // could prove a receipt that a process death during the write then undoes. A server that answered
+  // 200 without one would leave this device holding a token it has just invalidated, so say so
+  // rather than storing nothing.
   if (bodyTransport) {
     if (data.refresh_token) {
       await writeNativeRefreshToken(data.refresh_token);
@@ -1420,15 +1746,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       );
     }
   }
-  // The refresh token ROTATED: the cookie the server just set is the only one it will accept from
-  // now on, and the previous one becomes a replay 60 s later. On Android that cookie is in WebView
-  // memory only, so a process death before Chromium's own commit timer would hand the next cold
-  // start the superseded value and get the session revoked (WP-ANDROID-SESS-1).
+  // The refresh token ROTATED: the cookie the server just set is the only one it will accept once the
+  // access token below is used. On Android that cookie is in WebView memory only, so a process death
+  // before Chromium's own commit timer would hand the next cold start the superseded value and get
+  // the session revoked (WP-ANDROID-SESS-1).
   await flushAndroidCookies('refresh');
-  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them has already dropped the token set
-  // above, and what follows (the credential declared alive, the identity restored) must not undo it.
+  // AND ACROSS THE TWO WRITES ABOVE: a sign-out begun during them must not see the token published,
+  // and what follows (the credential declared alive, the identity restored) must not undo it.
   const droppedAfterWrites = supersededBySignOut('answer');
   if (droppedAfterWrites) throw droppedAfterWrites;
+  // ONLY NOW, with the refresh token durable, is the access token handed to any caller: its first
+  // use is the receipt on which the server stops answering the previous refresh token.
+  if (identityOk) {
+    _accessToken = data.access_token;
+    setWsSessionCookie(data.access_token);
+    // The avatar token rides with the access token, minted for the same session (`avatarUrl.ts`).
+    setAvatarToken(data.avatar_token);
+  } else {
+    _accessToken = null;
+    clearWsSessionCookie();
+    setAvatarToken(null);
+  }
   // The session answered AND rotated, so both the verdict and the latch are void.
   noteRefreshCredentialAlive();
 
@@ -1551,6 +1889,22 @@ async function clearAuthUnderway(options: {
 }): Promise<void> {
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
+  // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BY EVERY SIGN-OUT OF IT, here at
+  // the root, before anything is dropped (review of #4438): the identity-split notice, the account
+  // deletion and a shell with no passing ending registered all reach `clearAuth` without the reset
+  // that owes it, and each left MiConnect and the school CAS signed in. `leaveSignedOut`, every load
+  // and the expiry seam then send it (`stores/passingLeave.ts`).
+  //
+  // ONLY WHILE THE BROWSER STILL NAMES THAT ACCOUNT (review of #4438): `currentUserId` is this TAB's
+  // memory, and a lingering tab of the passing account can run a late sign-out (another tab's
+  // deletion, `clearAuthLocally`) after the next person signed in elsewhere - owing then would sign
+  // the NEW person out of MiConnect and the CAS at their next load. The first sign-out of the
+  // passing account already owed it, while the saved user still named it.
+  const leaving = currentUserId();
+  if (leaving && isVisitorAccount(leaving)) {
+    if (getSavedUserId() === leaving) owePassingLeave();
+    else alog('passing account signed out in a tab the browser has moved on from - nothing owed');
+  }
   if (_signOutHandler) {
     try {
       _signOutHandler();

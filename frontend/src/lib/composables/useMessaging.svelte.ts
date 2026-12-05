@@ -173,6 +173,7 @@ import {
   isChannelConversationId,
   sendEncryptedChannelMessage,
 } from '$lib/utils/chat/channelCrypto';
+import { forgetSalonRemovals, wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
   findDirectConversationByPeer,
   resolveConversationListPresentation,
@@ -658,6 +659,8 @@ export function useMessaging() {
     );
     // Salon writes owed to a reconnect were the leaving account's: none may go out under the next.
     resetOwedSalonWrites();
+    // And the salon rows removed live this session: the next account reads its own salons.
+    forgetSalonRemovals();
     // The durable ones stay on the device for the account's next session, never sent under another.
     stopOwedWrites();
     forgetSalonSendsOfEndedSession();
@@ -2512,6 +2515,16 @@ export function useMessaging() {
     options: AddMessageToChatOptions & { skipDbSave?: boolean } = {}
   ) {
     const normalized = contactName.toLowerCase();
+    // A SALON ROW REMOVED LIVE IS NEVER DRAWN AGAIN, whatever path brought it here (`salonRemovals`).
+    if (
+      isChannelConversationId(normalized) &&
+      wasSalonRowRemoved(normalizeMessageId(options.messageId))
+    ) {
+      console.log(
+        `[ADD_MSG] ${String(options.messageId).slice(0, 8)} of ${normalized.slice(0, 16)} was removed live - not drawn`
+      );
+      return;
+    }
 
     // An OWN message THIS DEVICE COMPOSED is never deferred, and that is a difference in kind rather
     // than a tuning choice (`bulkWindowHolds` says which arrivals wait for the flush - an own message
@@ -3354,8 +3367,19 @@ export function useMessaging() {
      */
     { storeDecides = false }: { storeDecides?: boolean } = {}
   ): Promise<void> {
-    if (messages.length === 0) return;
     const normalized = contactName.toLowerCase();
+    // A SALON ROW REMOVED LIVE WHILE IT WAITED IN A BUFFER (the catch-up buffer, an orphan buffer, a
+    // kept batch) is not drawn by the flush: the removal found no row to mark (`salonRemovals`).
+    if (isChannelConversationId(normalized)) {
+      const before = messages.length;
+      messages = messages.filter((pm) => !wasSalonRowRemoved(normalizeMessageId(pm.messageId)));
+      if (messages.length < before) {
+        console.log(
+          `[ADD_MSG] ${before - messages.length} buffered row(s) of ${normalized.slice(0, 16)} removed live while they waited - not drawn`
+        );
+      }
+    }
+    if (messages.length === 0) return;
     const convo = ctx.conversations.get(normalized);
     if (!convo) {
       // NOT DROPPED (review of #4054): a framed row's generation is spent, and dropped it was lost

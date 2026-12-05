@@ -1,6 +1,8 @@
 ## P2 - the native key-package writers export `mls.bin` outside the checkpoint (review of #4375, 2026-12-02)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Found by the review of #4375. Two native commands write `mls.bin` on their own:
 

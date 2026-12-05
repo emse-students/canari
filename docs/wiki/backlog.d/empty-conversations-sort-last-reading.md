@@ -1,6 +1,8 @@
 ## Reading owed - empty and invitation-only conversations sort last, on a new device (2026-12-01)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
@@ -19,3 +21,5 @@ Built 2026-12-01 ([chat](../frontend/modules/chat.md), `conversationHasActivity`
 **2026-12-01, `1.8.5-alpha.1`, a fresh web device (W3): item 1 PASS on the sidebar** (every row with a real last message above the 12 membership-notice-only rows, [sitting](../device-verification.md)). **Still owed:** the home panel, items 2 and 3, and a phone.
 
 **2026-12-01, `1.8.5-alpha.3`, the Mi 9T (an existing device, not a new one): item 1 PASS on a small list** - of three rows, the two with a message (4 h and 1 day ago) are above the notes conversation, which holds none. Still owed: the home panel, items 2 and 3, a new device, the iPhone.
+
+**2026-12-02, `1.8.5-alpha.3`, web ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)): item 3 PASS, item 2 PARTIAL, the home panel not read.** Item 3: a group made in the sidebar, empty, sat in the tier below every conversation that holds a real message (with the old membership-notice-only rows), and rose to the top the moment its first message was sent. Item 2: on a second fresh device (a new device id, after the restore and the connection sweep), the conversations with a real last message were all above the notice-only ones through the first sixty rows; the moment between the restore and the sweep was not captured. **Still owed:** the home panel, item 2's mid-restore moment, and the iPhone.

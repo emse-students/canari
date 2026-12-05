@@ -1461,6 +1461,26 @@ and `authentik/flows/stage.py` at the `version/2026.8.0` tag, not assumed):
   "You've logged out of Canari" - the MiConnect session SURVIVES. So the three Canari providers run
   `miconnect-invalidation-signout` (`40-authentication.yaml`), which binds authentik's own
   `default-invalidation-logout` (a `user_logout` stage).
+- **`canari-passing-leave`** (`40-authentication.yaml`, 2026-12-04) binds the same logout stage, then
+  a static redirect stage to the school CAS's logout. Named by no provider: only a passing
+  computer's sign-out reaches it by URL, when MiConnect's end-session cannot come back
+  ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
+  `test-end-session.py` drives it and pins that no stage asks anything.
+- **The brand names its logout, `default-invalidation-flow`** (`70-brand.yaml`, 2026-12-04). Left
+  unset, `/flows/-/default/invalidation/` takes the first invalidation flow by slug the request may
+  run (`ToDefaultFlow` -> `Flow.with_policy`, ordered by slug) - which `canari-passing-leave` would
+  have become, signing every user out of the CAS. `test-end-session.py` asserts the resolution.
+  **Naming it is also a fallback for providers, and that changes one case**: in the pinned
+  `2026.8.6` image, the OIDC end-session view takes `provider.invalidation_flow or
+  brand.flow_invalidation` (`end_session.py`, and the same expression in SAML SLO `sp_slo.py` and
+  WS-Federation; the LDAP unbind slug and the session-end page's "sign out of authentik" link read
+  the brand flow too). A provider with NO invalidation flow, which answered `404` while the brand's
+  was unset, now runs `default-invalidation-flow` - a full MiConnect sign-out. Every
+  blueprint-managed provider names its own (`50-providers.yaml`: the three Canari providers
+  `miconnect-invalidation-signout`, the wiki `miconnect-invalidation-mino`, the five others
+  `default-provider-invalidation-flow`; the archives entry is `state: absent`), so none is
+  affected. Providers made by hand outside the blueprints were not listed: production was not read
+  for this.
 - **A `post_logout_redirect_uri` is refused without an `id_token_hint`** once the provider lists any
   `logout` redirect URI, and refused unless it matches one exactly (strict). The hint's expiry is
   NOT checked. Hence core-service returns MiConnect's id_token from `/api/auth/oidc/callback`, and
@@ -1480,7 +1500,10 @@ loses either, or the flow loses its logout stage.
 wiki ask again at their next sign-in (whether the wiki and the Archives, which carry a
 `logout_uri`, are also told by back-channel was not measured). And the school CAS keeps ITS OWN session: the next sign-in may go through CAS
 without a password, as the same CAS account. Choosing another CAS identity is CAS's sign-out, which
-Canari does not call.
+an ordinary Canari sign-out does not call. **A passing-computer ending does** (2026-12-04): MiConnect's
+end-session, then `https://cas.emse.fr/cas/logout`, which answers on its own page (it follows no
+`service` return); the Alumni (SAML) session is not ended
+([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
 
 **Applying it is a production write to the identity provider, owed to the user.** Like every
 blueprint change it is applied by the next STABLE release; a pre-release only dry-runs it. Until it

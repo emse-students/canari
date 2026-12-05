@@ -21,7 +21,7 @@ vi.mock('$lib/stores/user', () => ({
   fetchUserProfile: () => fetchUserProfile(),
   UserProfileFetchError: class extends Error {},
 }));
-vi.mock('$lib/stores/auth', () => ({ refresh: pending }));
+vi.mock('$lib/stores/auth', () => ({ refresh: pending, leaveAfterPassingEnding: () => false }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => (p.startsWith('/') ? p : `/${p}`) }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({

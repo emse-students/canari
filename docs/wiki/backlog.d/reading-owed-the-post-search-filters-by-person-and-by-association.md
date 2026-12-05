@@ -1,6 +1,8 @@
 ## Reading owed - the post search filters by person and by association (owner, 2026-11-19)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
@@ -38,3 +40,5 @@ reader sees in the feed, a person never lists an association's post, and the chi
 **Second web sitting, dev `1.8.4-alpha.6` (2026-11-30, desktop browser): the filters PASS and the earlier "chip not registered" was the driver's.** The person picker selects on `mousedown` (`UserAutocomplete`, because the field's blur fires first on a click), so a scripted `click()` picked nothing; with real pointer events the pick made the chip. Person alone: only that person's own posts (none written as an association); person plus a word: only theirs, a post of another author containing the word is absent; person plus an association: "Aucun post ne correspond a ces filtres"; each chip removed widens the result back; with both removed the feed is whole. The icons of both fields stay on their centre line with a picker open. **Still owed:** the Mi 9T and iPhone look, the dev measurement and the PostgreSQL run.
 
 **Read on the Mi 9T, `1.8.4-alpha.6` (2026-11-30, [sitting](../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)): the icon fix PASSES.** With the association picker open, the magnifier and the clear cross stay on the field's centre line, and typing in the association field draws no magnifier over the text. **Still owed:** the same look on the iPhone 12, the dev measurement and the PostgreSQL run.
+
+**2026-12-02: the dev measurement is taken, on production's data (read-only).** Dev holds 155 posts and production 412, so the number is small either way. Production, `BEGIN READ ONLY ... ROLLBACK`, `EXPLAIN ANALYZE` of the filter's own clauses: the association filter uses `IDX_337be192...` (bitmap index scan, 53 rows, execution 1.0 ms) and the person filter uses `IDX_c5a322ad...` (39 rows, 6 ms, most of it the subquery picking the busiest author). **Still owed:** the PostgreSQL integration run of the filter cases.

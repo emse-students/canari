@@ -42,20 +42,34 @@ export class AuthSession {
   tokenId!: string;
 
   /**
-   * The `jti` replaced by the last rotation, accepted for
-   * `ROTATION_GRACE_SECONDS` after {@link rotatedAt}.
+   * The `jti` replaced by the last rotation, answered with the current one for as
+   * long as {@link tokenReceivedAt} is null (`isPreviousTokenAnswerable`).
    *
    * Without it, two tabs refreshing at once would be indistinguishable from a
    * stolen cookie: one wins the rotation, the other presents a token that is
    * one generation old, and the session gets revoked on a race the user caused
-   * by opening a second tab.
+   * by opening a second tab. And a client whose rotation answer was LOST - a
+   * phone suspended with the request in flight - would be signed out when it
+   * came back with the token it sent.
    */
   @Column({ type: 'uuid', nullable: true })
   previousTokenId?: string | null;
 
-  /** When {@link previousTokenId} was superseded - the start of its grace window. */
+  /** When {@link previousTokenId} was superseded. Evidence for the replay line, decides nothing. */
   @Column({ type: 'timestamptz', nullable: true })
   rotatedAt?: Date | null;
+
+  /**
+   * When {@link tokenId} was first proven RECEIVED: an access token minted beside it (its `rti`
+   * claim) was presented to `/api/auth/verify` or a session route. Null from the rotation that
+   * issued it until then (migration 038).
+   *
+   * It is what ends {@link previousTokenId}'s acceptance - a durable fact, never a clock: before it,
+   * nobody is known to hold the current token, so the previous one's holder is answered with it;
+   * after it, a second holder of the previous token is a fork (`docs/wiki/sessions.md`).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  tokenReceivedAt?: Date | null;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
@@ -114,4 +128,17 @@ export class AuthSession {
    */
   @Column({ type: 'varchar', length: 45, nullable: true })
   lastIp?: string | null;
+
+  /**
+   * A sign-in on a passing computer ("ordinateur de passage", migration 037): the person said at sign-in
+   * that this computer is not theirs. Written once, by the OIDC callback, and never changed - the
+   * refresh token carries the same fact (`vis`), and its deadline as `exp`, so a rotation needs no read.
+   *
+   * It decides two things, both in `AuthSessionsService`: the session's lifetime, ABSOLUTE from the
+   * sign-in (`VISITOR_SESSION_TTL_SECONDS` instead of seven idle days), and that EVERY ending of this
+   * session also retires the device it was bound to ({@link deviceId}) - the outbox row its ending writes says so
+   * (`session_push_endings."retireDevice"`). docs/wiki/visitor-sign-in.md.
+   */
+  @Column({ type: 'boolean', default: false })
+  visitor!: boolean;
 }

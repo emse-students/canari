@@ -11,8 +11,6 @@
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- account-erasure.integration
  */
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AlumniMergeService } from '../users/alumni-merge.service';
@@ -20,6 +18,7 @@ import { AlumniMergeSiteJobsService } from '../users/alumni-merge-site-jobs.serv
 import type { MiconnectEditorClient } from '../users/miconnect-editor.client';
 import { AccountErasureService } from './account-erasure.service';
 import { subjectDigest } from './erasure-policy';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
@@ -109,18 +108,11 @@ maybe('account erasure queue against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    for (const file of ['012_account_erasure_jobs.sql', '034_account_erasure_successor.sql']) {
-      await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
-    }
-    // `alumni_merges` is not in CORE_TABLES' copy: its migrations build it here.
-    for (const file of [
-      '028_alumni_link_and_merges.sql',
-      '029_alumni_merge_marks.sql',
-      '030_alumni_merge_extension.sql',
-      '031_alumni_duplicate_flags.sql',
-    ]) {
-      await ds.query(readFileSync(join(__dirname, '..', 'migrations', file), 'utf8'));
-    }
+    // The queue, and `alumni_merges` and its flags (not in CORE_TABLES' copy): each from EVERY
+    // migration that shapes it, never a file named here.
+    await applyMigrationsShaping(ds, 'account_erasure_jobs', 2);
+    await applyMigrationsShaping(ds, 'alumni_merges', 3);
+    await applyMigrationsShaping(ds, 'alumni_duplicate_flags', 1);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   }, 60_000);

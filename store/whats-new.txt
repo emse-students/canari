@@ -1,2 +1,2 @@
-version: 1.8.6
-Les réactions ne disparaissent plus après une reconnexion. Un message dont la notification n'a pas pu être chargée faute de réseau est récupéré dès le retour de la connexion. Les institutions gèrent leurs propres membres, comme les associations. Les co-responsables d'une association peuvent terminer et modérer ses directs. Chaque acte de modération est consigné pour les modérateurs du même espace.
+version: 1.8.7
+Un simple toucher depuis Canari vous connecte à Sky et au Cercle. Une connexion sur un ordinateur de passage se termine désormais complètement à la déconnexion. Le retour depuis une publication partagée ramène à la conversation d'origine. Les republications d'une association préviennent les lecteurs qui n'avaient pas vu la publication. Les appels décrochés depuis la sonnerie se connectent plus vite, et le filtre de l'onglet Notifications ne décale plus le texte.

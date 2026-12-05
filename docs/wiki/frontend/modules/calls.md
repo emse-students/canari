@@ -817,8 +817,11 @@ either. So:
     reconnect, so the wait ASKS its settlement (`settleUnresolvedCommits([group])`) once per state of
     the facts; still unresolved after it, the wait ends (`CallGroupCommitUnresolvedError`). While one
     stands, no pull and no verdict. Our own staged commit leaves the local epoch BELOW the server's
-    once the server accepted it, until `mergeAccepted`; a local epoch ABOVE the server's is a commit
-    of ours not accepted yet, or an external rejoin in flight.
+    once the server accepted it, until `mergeAccepted`; a local epoch ABOVE the server's is an
+    external join of ours in flight (openmls merges it as it builds it, so the group is held at
+    `base + 1` before the gate answers: `ownCommitState` reads it `in-flight` since 1.8.7), or a
+    server epoch read before the frames moved the group, read again at once
+    ([1.8.7](#the-status-read-carries-the-servers-epoch-187-2026-12-04)).
   - **The epoch line is logged only when the pair `local/server` changes**, not at every frame.
 - **Arm, then check.** Each round REGISTERS its waiters first - a frame of the group applied, or a
   commit of it settled (merged or cleared: `runCommitUnderMlsLock` wakes the same waiters, since our
@@ -844,10 +847,10 @@ either. So:
   could not list the mailbox with the link up and nothing pending FAILED: said at WARN, asked again
   at once, and a second such one in a row ends the wait (`CallGroupUnlistedError`). One that came
   back incomplete because the link went down counts for nothing.
-- **A known limit: the pull is the session's.** `pullForGroup` goes through
-  `fetchPendingMessages`, which waits on the other groups' drain before it lists (`owePull`): a
-  behind group's frames are served first by the lead (`leadGroup`) during a long catch-up, but the
-  pull the wait asks still ends with the whole mailbox's drain, not the group's.
+- **A known limit: the pull is the session's.** `pullForGroup` goes through the single-flight pull,
+  which lists only once a pull in flight or a drain has ended (`owePull`) - the pull and the drain
+  overlapping is the defect that rule deletes, so it is not relaxed here. What the wait no longer
+  does is wait for the drain AFTER the listing ([below](#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
 - **A group drained BELOW the server after a complete pull is caught up from the commit log
   first** (`IMlsService.catchUpFromCommitLog`): rung 1, under the MLS lock, the same first step a
   refused commit takes (`replayAndRecord`, held behind a refused backlog), its own books marking the
@@ -962,6 +965,87 @@ PIN-gate answer joining on the retried login's client; a follower dropping its a
 ring; a service retired mid-call, or under another account, sending nothing as it; a session end
 with no toast; the screen timed per shape). **Owed:** the reading in
 [backlog](../../backlog.d/p2-an-answer-on-the-call-ring-waits-for-every-conversation-before-the-screen-and-the-join.md).
+
+### The pull the wait asks ends at its listing (1.8.6, 2026-12-03)
+
+**The chain.** The 1.8.4 answer shows the screen at once and joins on the call group's proof, but
+when that proof needs a pull, `IMlsService.pullForGroup` awaited `fetchPendingMessages`, which
+settles on `runPull`'s LAST line: `settleMailbox()`, the drain of EVERY conversation's frames (and,
+when the ask was owed, the owed pull's `done` as well). So a group behind the server still joined
+after the whole catch-up (`BaseMlsService.ts`, `pullForGroup` / `runPull`), though `runPull` already
+wakes `whenGroupDrained` waiters at the listing ('mailbox listed') and the call's own group leads
+the drain.
+
+**The cut.** `fetchPendingMessages` is now `askPull(...).done`; `askPull` returns the pull's two
+ends, `listed` (the listing landed or failed: `runPull`'s `onFetched`, or the owed record's
+`fetched`) and `done`; at a cold start the boot pull the seeding hold owes has its own `listed`, settled from the pull the release issues (an ask during the hold used to wait for the whole drain). `pullForGroup` awaits `listed` only, then answers `listed` / `incomplete`
+from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait's next event
+(`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
+barrier (`waitForGroupQueueIdle`).
+
+**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
+
+### The status read carries the server's epoch (1.8.7, 2026-12-04)
+
+**The reading** (Mi 9T, `1.8.7-alpha.1`, [device verification](../../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)):
+every answer on the ring logged `the server sends no epoch - a drain on this link decides` and
+resolved `current (drained-no-server-epoch)`, on a server that sends `activeEpoch`. The 1.8.4
+design's own proof (`epoch-reached`), the wait's own pull and the AHEAD check had never run on a
+real server: `MlsDeliveryApi.getGroupServerStatus` built its `GroupMeta` without the epochs while
+`getGroupMeta`, reading the SAME answer (`readGroupRow`), carried them - two mappings of one row,
+drifted. `callGroupCurrent.test.ts` mocks the status WITH an epoch, so nothing met the mapper.
+
+**The cut.** ONE mapping, `groupMetaOfRow` (`mlsDeliveryApi.ts`), for both readers. Its return type
+is `GroupMeta` with every field REQUIRED (each said, a value or `undefined`), so a field added to
+`GroupMeta` does not compile until it is mapped. The epochs are numbers or `undefined`, never 0 for
+"not sent"; `baseEpoch: null` is the server's "no base published". Pinned on the delivery API itself
+(`mlsDeliveryApi.groupStatus.test.ts`), with a row shaped as `groups.controller.ts` `getGroup` sends
+it, for both readers.
+
+**What going live changed, consumer by consumer** (`getGroupServerStatus` now also carries
+`activeEpoch`, `baseEpoch`, `kind`):
+
+- **The discovery sweep** (`actions.ts`), **the absent-group reconcile** (`groupLifecycle.ts`), **the
+  re-add seam** (`recovery.ts`) and **the rename sweep's server clock** (`serverGroupConversation.ts`)
+  read `deletedAt`, the distribution ids and `serverNow` only: unchanged.
+- **The call wait** (`callGroupCurrent.ts`) now proves by `epoch-reached`; `drained-no-server-epoch`
+  is left to a server predating the field, as designed. Local and server epochs are the same count of
+  the same group (the commit gate's `baseEpoch == activeEpoch`, +1 per accepted commit; `get_epoch`
+  is an `f64`, never a `BigInt`). Two states would have been judged wrong once live, fixed at the
+  cause:
+  - **An external join of ours in flight** is held at `base + 1` before the gate answers (openmls
+    merges it while building it), ABOVE the server, and it ran outside the commit lock, so
+    `ownCommitState` read `none` and a complete pull would have ended the wait `CallGroupAheadError`.
+    It is now `in-flight` while its verdict window is open (`externalCommitVerdict.ts`, the fact the
+    Welcome handler already reads) and, for a group NOT held, while its flight runs (between two
+    attempts the refused state is dropped and the next build is coming; a held group's flight builds
+    nothing). The window's close and the flight's end wake the group's `whenGroupFrameApplied`
+    waiters (`MlsPerGroupScheduler.noteGroupCommitSettled`). The wait reads it whether or not the
+    group is held, so a join between attempts is not judged `not-held`.
+  - **No proof while a commit of ours stands** (review of #4436). `epoch-reached` was returned before
+    the commit state was consulted: a commit staged at the server's epoch moves the group a moment
+    later, and a join built on base N, held at N+1 unanswered, matches a server another member's
+    commit moved to N+1 - the gate then refuses the join and the keys came from a fork. The proof
+    (and `drained-no-server-epoch`) now needs `ownCommitState === 'none'`. An `unresolved` commit blocks it
+    too, at equal epochs: its outcome is unknown and it may still land. The cost, named: a
+    settlement that throws (not a session end) with the link up, or leaves the commit unresolved,
+    now ends the call `CallGroupCommitUnresolvedError` where the wait used to prove - deliberately,
+    since keys taken at an epoch an unresolved commit of ours may move are not proven.
+  - **A server epoch read before the frames moved the group** (two commits applied in one wake carry
+    it past the epoch read) read as AHEAD: a WARN and a needless pull before the next read healed
+    it. A state above the server with nothing of ours coming is now read again at once, once per
+    state; only one that holds across that fresh read is said and judged.
+  - **No group the strict gate cannot replay** (production, read only, 2026-12-04): of the 500 live
+    `dm_groups` rows, every one with an epoch above 0 has its commit log's top row at
+    `activeEpoch - 1` (424 conversations, 28 key groups, 26 "Mes notes"; the other 22 are at epoch 0
+    with no log). No live group carries a counter the pre-strict-gate bypass fast-forwarded
+    (`messaging.service.ts`, `validateCommit`), so a device one commit behind always finds the row
+    rung 1 replays. The 34 tombstones are at epoch 0 or have no log rows; no call reaches them.
+  - The wait's own pull and the commit-log rung 1 run as designed: a pull only when the mailbox is
+    quiet (no race with the drain), rung 1 only for a group drained BELOW the server after a listed
+    pull, and only a log that answered and could not heal keeps the gap's mark for the watchdog.
+
+**Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### A decline on the ring reaches the caller (2026-10-30)
 
@@ -2142,6 +2226,33 @@ reading's `TURN CreatePermission error response` (403 and 600, CALL-TURN) is NOT
 fault: Cloudflare refusing relay pairs to private or IPv6 peers that could never carry media, none
 when both ends relay; and the relayed path itself carries clean E2E audio over UDP, TCP and TLS 443
 ([readings, 2026-10-20 afternoon](../../device-readings-2026-10.md#2026-10-20-afternoon---v131-alpha4-across-networks-forced-relay-tcp-and-tls-turn-a-nated-hotspot)).
+
+#### The native lines of a call on the Mi 9T, re-read (2026-12-05)
+
+The counts of the
+`1.8.7-alpha.2` sitting ([device-verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)), each line explained:
+
+- **`TURN CreatePermission error response`, `code=600` x80 and `code=403` x12** over three calls and
+  their rings: about 30 a call, the rate CALL-TURN measured in October (30 in one natural call), so
+  the same cause and no regression. `403` is Cloudflare refusing to relay to a private IPv4 peer;
+  `600` is the value libwebrtc reports for an error response that carries no `ERROR-CODE` attribute,
+  seen on the WebView's wildcard relay ports. Both are permissions libwebrtc asks for every pair of a
+  local relay candidate with a remote candidate the relay cannot reach, the pair is dropped on the
+  refusal, no selected pair was ever among them, and none appear when both ends relay. A refused
+  permission relays nothing, so it costs nothing on the budget the meter reads (relayed egress, B7).
+  **Nothing to change on the server**: production relays through Cloudflare TURN (the `coturn` of
+  `infrastructure/local/` is the local stack's only), and no setting of `calls.service.ts`'s
+  `ice-servers` or of `CALL_ICE_TRANSPORT_POLICY` removes the pairs without removing a path - `relay`
+  would bill every call, and dropping the private host candidates would lose the LAN direct path
+  these calls actually ran on.
+- **The web seat printed only `ICE candidate error ... code=701`**, and that is not a contradiction:
+  `CreatePermission` refusals are libwebrtc's own log, which a page never sees (only an allocation
+  failure fires `icecandidateerror`), while `701` is the event this page logs (above).
+- **`stun_port.cc Binding request timed out` x4**: a STUN binding to the STUN server that got no
+  answer, on a call already connected; the WebView log names no socket, so which network it was sent
+  on is not read here.
+- **`AppOps: attributionTag  not declared in manifest` x208** is the system's audio service, not the
+  call code ([mobile](../mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)).
 
 ## Group calls - a peer-to-peer mesh up to 4 in audio, 3 in video (owner decision D-A, 2026-10-31)
 

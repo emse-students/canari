@@ -1,6 +1,8 @@
 ## P3 - the app says "tu" everywhere
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Canari's register is "tu", like the Mail screens, Sky, Le Cercle and MiConnect (lead decision,
 2026-11-30, reversible; [mail-client-transport](../mail-client-transport.md#the-graphic-consistency-pass-2026-11-30-184)).

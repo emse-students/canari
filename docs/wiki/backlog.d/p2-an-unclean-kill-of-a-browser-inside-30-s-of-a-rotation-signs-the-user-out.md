@@ -1,6 +1,8 @@
 ## P2 - An unclean kill of a browser inside ~30 s of a rotation signs the user out (KILL-2, 2026-10-25; design after the stable)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 A browser or app killed without a clean shutdown (a crash, an OS kill, power lost) inside about
 30 s of a refresh rotation, or inside the window of two rotations close together, relaunches
@@ -45,5 +47,6 @@ restarted, hours earlier, while the seat's live session had rotated three minute
 The 401 cleared the cookie before it could be read. A cookie store that had failed to commit since
 an earlier kill that morning would explain it, but nothing proves it.
 Re-read 2026-11-11: still real - `ROTATION_GRACE_SECONDS` is 60 and `isPreviousTokenInGrace` still accepts the ONE previous `jti` (`auth-sessions.service.ts`, the line numbers above have moved); every refresh still rotates. Re-read again 2026-12-11.
+**2026-12-02: the receipt rule, for a client that declares it** ([proof of receipt](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)): the previous `jti` is now answered until the access token minted beside the current one is USED, and never for less than the 60 s clock (`isPreviousTokenAnswerable`); a bundle or native build that does not declare it keeps the clock exactly. It does not close this entry: a browser that used the new token and then lost the cookie COMMIT presents a previous token after its receipt - answered inside 60 s as before, a replay past them (case 2 above), no better and no worse than the clock. Case 3 (`older`) is unchanged. The 2026-11-08 multi-tab line is the same shape - a receipt, then a tab presenting the previous token 85 minutes later.
 
 **Rig data point, 2026-11-22: an empty cookie header with the jar intact on disk, outside the replay window.** A browser relaunched about 74 s after a rotation, after a hard kill, arrived with NO cookie at all (empty `Cookie` header, refresh 401, login page) although the profile's cookie file, read afterwards, held the current refresh cookie. That is not a presented-superseded-token case, so a server-side "do not rotate inside the grace" fix would not cover it; whether Chrome failed to load the jar on the unclean start is unproven. TAB-3b now waits for the commit and asserts the jar before relaunching, so a repeat is recorded INVALID with the jar state ([rig helpers](../../../tools/cross-client-harness/cookiejar.mjs)).

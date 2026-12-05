@@ -16,11 +16,19 @@ import { m } from '$lib/paraglide/messages';
 const nav = vi.hoisted(() => ({ goto: vi.fn(async (_href: string, _opts?: unknown) => {}) }));
 vi.mock('$app/navigation', () => nav);
 const auth = vi.hoisted(() => ({ returnTo: '/posts' }));
-vi.mock('$lib/stores/auth', () => ({
-  handleOidcCallback: vi.fn(async () => ({ id: 'u1' })),
-  getOidcReturnTo: vi.fn(async () => auth.returnTo),
-  OidcSignInError: class extends Error {},
-}));
+vi.mock('$lib/stores/auth', () => {
+  class OidcSignInError extends Error {
+    constructor(readonly failure: string) {
+      super(`sign-in refused: ${failure}`);
+    }
+  }
+  return {
+    handleOidcCallback: vi.fn(async () => ({ id: 'u1' })),
+    getOidcReturnTo: vi.fn(async () => auth.returnTo),
+    OidcSignInError,
+  };
+});
+import { handleOidcCallback, OidcSignInError } from '$lib/stores/auth';
 
 import Page from './+page.svelte';
 
@@ -77,5 +85,24 @@ describe('the OIDC callback, going back where the reader was', () => {
       )
     );
     expect(document.body.textContent).not.toContain(m.auth_callback_exchange_failed());
+  });
+});
+
+describe('the OIDC callback, a sign-in refused', () => {
+  it.each([
+    ['visitor-refused', 'info'],
+    ['verifier-lost', 'error'],
+    ['code-refused', 'error'],
+  ] as const)('%s is logged at %s and its sentence is shown', async (failure, level) => {
+    const spies = {
+      info: vi.spyOn(console, 'info').mockImplementation(() => {}),
+      error: vi.spyOn(console, 'error').mockImplementation(() => {}),
+    };
+    vi.mocked(handleOidcCallback).mockRejectedValueOnce(new OidcSignInError(failure));
+    await signInReturningTo(`/refused-${failure}`);
+    const other = level === 'info' ? 'error' : 'info';
+    await vi.waitFor(() => expect(spies[level]).toHaveBeenCalled());
+    expect(spies[other]).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(`sign-in refused: ${failure}`);
   });
 });

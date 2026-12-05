@@ -47,7 +47,15 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.stubEnv('VITE_AUTHENTIK_URL', 'https://auth.example');
 vi.stubEnv('VITE_AUTHENTIK_CLIENT_ID', 'client');
 
-const { startOidcLogin, handleOidcCallback, OidcSignInError } = await import('$lib/stores/auth');
+const {
+  startOidcLogin,
+  handleOidcCallback,
+  OidcSignInError,
+  refresh,
+  getToken,
+  setToken,
+  SessionExpiredError,
+} = await import('$lib/stores/auth');
 type OidcSignInError = InstanceType<typeof OidcSignInError>;
 
 const VERIFIER_KEY = 'canari_oidc_verifier';
@@ -231,5 +239,150 @@ describe('startOidcLogin on a phone answers the in-app browser outcome', () => {
   it('passes the plugin refusal through', async () => {
     invokeMock.mockReset().mockRejectedValue(new Error('ASWebAuthenticationSession failed'));
     await expect(startOidcLogin('/chat')).rejects.toThrow(/failed/);
+  });
+});
+
+/**
+ * A PASSING SIGN-IN OF AN ACCOUNT THIS BROWSER KEEPS DURABLY IS REFUSED (review of #4427, owner
+ * decisions of 2026-12-03 item 6): the account is known only from the server's answer, so the session
+ * it just opened is ended at once, nothing is adopted, and nothing local is touched.
+ */
+describe('a passing sign-in on a browser that keeps the account', () => {
+  beforeEach(() => {
+    invokeMock.mockReset().mockResolvedValue({ outcome: 'completed' });
+    env.native = false;
+    env.oidcPkce = true;
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  function serverAnswers(visitor: boolean) {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).includes('/oidc/callback')
+        ? new Response(
+            JSON.stringify({
+              access_token: 'h.e30.s',
+              user: { id: 'user-1' },
+              ...(visitor ? { visitor: true } : {}),
+            }),
+            { status: 200 }
+          )
+        : new Response('', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('ends the session just opened and says why - the durable account is untouched', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    localStorage.setItem('mls_device_id_user-1', 'web-durable-1');
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    sessionStorage.setItem('canari.visitor.choice', '1');
+    const fetchMock = serverAnswers(true);
+
+    const err = await handleOidcCallback('code', state).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(OidcSignInError);
+    expect((err as OidcSignInError).failure).toBe('visitor-refused');
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.endsWith('/api/auth/logout'))).toBe(true);
+    // Nothing local changed: the durable device stays, no passing mark was written.
+    expect(localStorage.getItem('mls_device_id_user-1')).toBe('web-durable-1');
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBeNull();
+  });
+
+  it('a LOST logout: the passing cookie met by the next load is refused there too (review of #4427)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    localStorage.setItem('mls_device_id_user-1', 'web-durable-1');
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    sessionStorage.setItem('canari.visitor.choice', '1');
+    // The callback is answered; the logout never arrives.
+    const claims = btoa(
+      JSON.stringify({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + 3600 })
+    );
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/oidc/callback')) {
+        return new Response(
+          JSON.stringify({ access_token: 'h.e30.s', user: { id: 'user-1' }, visitor: true }),
+          { status: 200 }
+        );
+      }
+      if (u.endsWith('/api/auth/logout')) throw new TypeError('Failed to fetch');
+      if (u.includes('/api/auth/refresh')) {
+        return new Response(JSON.stringify({ access_token: `h.${claims}.s`, visitor: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const err = await handleOidcCallback('code', state).catch((e: unknown) => e);
+    expect((err as OidcSignInError).failure).toBe('visitor-refused');
+
+    // The next load: the passing cookie lives on, and the refresh says what it is.
+    const refused = await refresh().catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(SessionExpiredError);
+    expect(await getToken().catch((e: unknown) => e)).toBeInstanceOf(SessionExpiredError);
+    const logouts = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/api/auth/logout'));
+    expect(logouts).toHaveLength(2);
+    // Nothing local changed, and the account was never marked as a passing one.
+    expect(localStorage.getItem('mls_device_id_user-1')).toBe('web-durable-1');
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBeNull();
+  });
+
+  it.each([
+    ['a reload of a passing session: its own device and its mark are here', true],
+    ['a first load of a passing session: nothing of the account is here yet', false],
+  ])('a LEGITIMATE passing refresh is ADOPTED - %s (review of #4427)', async (_case, reload) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    if (reload) {
+      localStorage.setItem('mls_device_id_user-1', 'web-passing-1');
+      localStorage.setItem('canari.visitor.account.user-1', '1');
+    }
+    const claims = btoa(
+      JSON.stringify({ sub: 'user-1', exp: Math.floor(Date.now() / 1000) + 3600 })
+    );
+    const token = `h.${claims}.s`;
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).includes('/api/auth/refresh')
+        ? new Response(JSON.stringify({ access_token: token, visitor: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response('', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    // A fresh page load: the module state a previous case latched (a credential proven dead) is
+    // not this browser's - a live session is what this case starts from.
+    setToken('h.e30.s');
+
+    await expect(refresh()).resolves.toBe(token);
+
+    // Adopted: the token is the session's, nothing was ended, the account is marked as passing.
+    await expect(getToken()).resolves.toBe(token);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/auth/logout'))).toBe(false);
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBe('1');
+    // The passing device this browser recorded is kept: it is the session's own.
+    expect(localStorage.getItem('mls_device_id_user-1')).toBe(reload ? 'web-passing-1' : null);
+  });
+
+  it('a passing sign-in of an account this browser does NOT keep goes through', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    sessionStorage.setItem('canari.visitor.choice', '1');
+    const fetchMock = serverAnswers(true);
+
+    await expect(handleOidcCallback('code', state)).resolves.toEqual(
+      expect.objectContaining({ id: 'user-1' })
+    );
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/api/auth/logout'))).toBe(false);
+    expect(localStorage.getItem('canari.visitor.account.user-1')).toBe('1');
   });
 });

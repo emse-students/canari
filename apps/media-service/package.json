@@ -1,6 +1,6 @@
 {
   "name": "media-service",
-  "version": "1.8.6-alpha.2",
+  "version": "1.9.0-alpha.1",
   "scripts": {
     "start": "ts-node src/main.ts",
     "start:dev": "nest start --watch",
@@ -23,7 +23,7 @@
     "minio": "^8.0.7",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "uuid": "^14.0.3"
   },
   "devDependencies": {
@@ -33,8 +33,8 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.11",
     "jest": "^30.5.2",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",

@@ -1,6 +1,8 @@
 ## P3 - the Android mail flood notice is not taken down when its mails are read
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Beyond five new mails at once the native watch posts ONE notice, "N nouveaux mails" (`canari_mail_summary`), instead of one per mail. The shown list of 2026-12-01 ([a notice goes when its mail is read](../mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01)) follows the single notices only, so the flood notice stays until it is tapped or dismissed, even once every mail it stood for is read elsewhere.
 

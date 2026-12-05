@@ -96,6 +96,18 @@ Every `new-person` row a MEMBER writes after the re-arm is then, by construction
 at the floor made - the population the refusal exists for - except the pre-038 link seats, which are
 subtracted by their pair list ([mls-protocol](mls-protocol.md#the-count-is-a-table-uninvited_entries-migration-053-2026-11-17)).
 
+**The baseline, read 2026-12-05** (production's chat database, inside `BEGIN READ ONLY; ... ROLLBACK;`,
+production serving `1.8.7`): `SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'entrant-%'
+GROUP BY kind;` returned **0 rows** - no `entrant-unhonoured-seat`, `entrant-not-pending`,
+`entrant-no-device-row` nor `entrant-direct-peer`, ever. It was owed BEFORE the stable and was read
+four days after `1.8.4` (2026-12-01, the first stable carrying slice 3). A zero read after is the zero
+before: the only deletions are the retention sweep (`deleteUninvitedEntriesPastRetention`, rows
+older than its window, and the `entrant-*` kinds date from slice 1 in late November, well inside it)
+and an erased account's rows (`deleteUninvitedEntriesOfAccount`), so only an erasure in those four days
+could have hidden one. So the measurement (a) has nothing to fall from: any
+`entrant-*` row it reads is new, and (a) alone stays no gate - the members' word (b) and the ordering
+point's word (c) are what it rests on.
+
 ## The slices, in order
 
 Each slice is one pull request (or one reading) that moves toward the end state with no step back,
@@ -315,10 +327,11 @@ silent witness proves nothing by itself, so each row also reads the new device's
 `[READD] <g8>... externalJoin -> no_leaf_of_user` for its group (`noLeafReadLines`). ADM-11 no longer replays a kept commit after the Decline - there is none; the server's
 `403 NOT_A_MEMBER` for a removed seat was read on 2026-11-26.
 
-**Owed.** The rig reading of ADM-11/12 on dev once a pre-release carries this (`1.8.4-alpha.8`); the
-production count below, read before the stable; then
-`minClientVersion` raised to the stable carrying it once both stores serve it, and after 14 days at
-that floor, [the gate's measurement](#the-gate-that-lifts-the-refusal).
+**Read 2026-12-05**: ADM-11 and ADM-12 PASS on dev (`1.8.7-alpha.4`; the witness caught 0 commits,
+the new device logged `no_leaf_of_user` for both groups), and the production count below read 0
+([the baseline](#the-gate-that-lifts-the-refusal)). **Owed**: `minClientVersion` raised to `1.8.4`,
+the first stable carrying this, once both stores serve it, and after 14 days at that floor,
+[the gate's measurement](#the-gate-that-lifts-the-refusal).
 
 **The count read before the stable** (read-only, on production's chat database), the gate's baseline
 so the measurement 14 days after the floor has a number to fall from:

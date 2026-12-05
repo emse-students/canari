@@ -2279,7 +2279,7 @@ const OFFLINE_NOISE =
 // `report` truncates at 300 characters - so the verb never survives to be matched. Matching the
 // SUBJECT instead is both shorter and immune to the truncation.
 const CUT_REACTION =
-  /WebSocket connection to '?wss?:|\[WS\] WebSocket error|\[WS\] Gateway connection failed|Connection lost\. Retrying|\[OUTBOX\] \S+ transient failure|Gateway inaccessible: (?:Error: )?WebSocket connection failed/i;
+  /\[presence\] the poll got no answer - the map stays as it was|WebSocket connection to '?wss?:|\[WS\] WebSocket error|\[WS\] Gateway connection failed|Connection lost\. Retrying|\[OUTBOX\] \S+ transient failure|Gateway inaccessible: (?:Error: )?WebSocket connection failed/i;
 
 /**
  * WHAT A COLD START SAYS, AND WHY IT IS FORGIVEN PER ROW RATHER THAN GLOBALLY BENIGN.
@@ -2940,6 +2940,57 @@ export const PAGE_BOOT_NARRATION = [
   /^\[CHAT_VIEW\] channel_ entry settled: pinned=(?:true|false) isNearBottom=(?:true|false) newestVisible=(?:true|false) rows=\d+ fromBottom=\d+$/,
   /^\[nav\] gotoAppPath -> \/[a-z]*$/,
   /^\[ATTENTION\] a gesture after idleness - this window is attended again$/,
+  // THE BOOT OF A RELOADED WEB SEAT, read on OFF-2 against dev (2026-12-03), where every reload was
+  // PASS-DIRTY on them with no warn and no error among 166 lines: the mail tab coming up for an account
+  // with no school address, the IndexedDB stores opening, the ledgers and nicknames restored, the
+  // profile batch, the admin counts re-asked when the socket opens, the Graine history requests that
+  // wait (or are not asked) because no other device is online, the group labels drawn, the restore's
+  // census, and the key-group versions. Each is a decision the coding standard asks logged; an ERROR
+  // or WARN of the same tags is not matched and stays dirt.
+  /^\[MAIL(?:-STORE|-WATCH)?\] (?:transport: the relay at \S+ \(screen\)|load eligibility|eligibility from the account's own address: \w+|the mail tab is shown \(no school address on this device: the sign-in asks for it\)|warm up|resume requested \(state \w+\)|nothing is remembered: the mailbox stays signed out|following the new-mail notification facts)$/,
+  /^\[idbConnection\.open\] \{"db":"CanariDB\w*(?:_[0-9a-f]{8}\.\.\.)?","version":\d+\}$/,
+  /^\[LEDGER\] opened the ledgers the MLS state carries for [0-9a-f]{8}\.\.\. - \d+ key\(s\)$/,
+  /^\[NICKNAME\] (?:\d+ nickname\(s\) of \d+ conversation\(s\) restated for the notifications|\d+ salon placement\(s\) changed)$/,
+  /^\[USER\] profile batch: \d+ id\(s\), \d+ asked again after the cache expired$/,
+  /^\[adminQueueCounts\] (?:link back: counts asked again|socket-open: no badge is drawn, nothing asked|the socket opened: counts asked again)$/,
+  /^\[GRAINE\] the history of community [0-9a-f]{8} (?:is not asked: no other member, and none of our other devices on its key group is online to receive the request|waits for a device: \d+ member\(s\) answered "I hold nothing" from every device online, and each has another device on the key group, offline - asked at the next start)$/,
+  /^\[GRAINE\] the history of community [0-9a-f]{8} waits for a member to come online - \d+ member\(s\) could answer and none has a device online$/,
+  /^\[GRAINE\] retention sweep dropped 0 seed\(s\) whose messages are gone \(held=\d+, live=\d+\)$/,
+  /^\[GROUP_LABEL\] [0-9a-f]{8}\.\.\. (?:\d+ member\(s\) read after first sight|tree not read after first sight - this device does not hold it; the label stays generic)$/,
+  /^\[KEY_GROUP_VERSIONS\] \d+\/\d+ community version\(s\) known, \d+ private salon version\(s\)$/,
+  /^\[NOTIF_PREF\] bound to the account - its persisted set until the server answers$/,
+  /^\[SEEN_TREND\] \d+ post\(s\) drawn from the device copy, \d+ aged out, \d+ withheld and \d+ kept row\(s\)$/,
+  /^\[postNotifStore\] \d+ notification\(s\) drawn from the device, no network$/,
+  /^\[CHANNEL\] history of every salon declared stale \(0 load\(s\) in flight\)$/,
+  /^\[keyboardViewport\] baseline \d+ -> \d+ \(settled\)$/,
+  /^\[RESTORE\] unread census: \d+ conversation\(s\) counted from the upgrade's local read seed, \d+ with a badge, \d+ unread in all, \d+ removed or pending \(they take no mark\) - the history replay of \d+ conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/,
+  /^\[CHAT_VIEW\] [0-9a-f]{8} entry settled: pinned=(?:true|false) isNearBottom=(?:true|false) newestVisible=(?:true|false) rows=\d+ fromBottom=\d+$/,
+  /^\[chat\.entry\] short thread: asking for older history \(window \d+\)$/,
+  /^\[HISTORY_GRANT\] client floor [\d.]+ - "[^"]+" offered$/,
+];
+
+/**
+ * WHAT MINTING A GROUP AND ADDING SOMEONE SAYS, on the creator and on the newcomer, read on OFF-2 against
+ * dev (2026-12-03): the "Nouvelle discussion" gesture (overlays, the group created and inviting the
+ * people chosen, selected from the group-create), the name statement the creator sends, the join push
+ * per device (and, per OTHER device of the same accounts that is offline, "no push ... the newcomer
+ * asks for its register at its next connection"), and on the newcomer the Welcome's own narration: the
+ * register it owes then receives, the invitations fulfilled, the name taken from the join push, the
+ * selection, and the notification for a message already read. Every line is a decision or a hand-off
+ * the coding standard asks logged. IT FORGIVES NO OUTCOME: a Welcome that never lands, a refused
+ * commit and any warn or error of the same tags have other spellings and stay dirt.
+ */
+export const GROUP_MINT_NARRATION = [
+  /^\[overlayStack\] (?:register|release) \w+#\d+, depth \d+$/,
+  /^\[GROUP\] created a named group; inviting the \d+ person\(s\) chosen$/,
+  /^\[SELECT\] [0-9a-f]{8}\.\.\. from=(?:group-create|tap)$/,
+  /^\[GROUP_NAME\] (?:creation's name statement for [0-9a-f]{8}…: sent - the row dated|name of [0-9a-f]{8}… dated \d+ taken from [0-9a-f]{8}'s join push|stating the group's name silently: [0-9a-f]{8} in [0-9a-f]{8}…)$/,
+  /^\[JOIN_PUSH\] [0-9a-f]{8}\.\.\. (?:join push -> \S+ \(addressable when its Welcome was answered\)|no push to \S+ - the server answered its Welcome offline; the newcomer asks for its register at its next connection)$/,
+  /^\[REGISTER\] [0-9a-f]{8}\.\.\. (?:owes its register - the next reconciliation asks for it|register received \(join push\) - no longer asked)$/,
+  /^\[PENDING\] \S+ already in tree for [0-9a-f]{8}… - invitation fulfilled, vouching$/,
+  /^\[NOTIF\] Inbound in [0-9a-f]{8}… at \d+ is already read here - nothing raised\.$/,
+  /^\[REGISTER\] Answered \S+'s register in [0-9a-f]{8}… \(\d+ nickname\(s\), sealed\)$/,
+  /^\[CATCHUP_WRITES\] close: \d+ reaction\(s\) and \d+ conversation save\(s\) to write$/,
 ];
 
 /**

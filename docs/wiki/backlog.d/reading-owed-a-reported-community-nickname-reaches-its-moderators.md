@@ -1,6 +1,8 @@
 ## P2 - Reading owed - the reported nicknames of a community, from a moderator's phone and from the admin queue
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
@@ -21,3 +23,5 @@ then once on a phone on a pre-release:
    moderator's own nickname still works.
 5. A moderator never sees, nor can dismiss, a report about their own nickname or one they set: a second
    moderator sees it, and the admin queue holds it.
+
+**2026-12-02, `1.8.5-alpha.3`, web seats on dev ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)): items 1 to 5 PASS by the API and the rules, the section's own screen and the phone not read.** Read in a test community with a second moderator made for the reading (restored after). **A moderator who SET the nickname is never told of its report** (the shipped rule of 2026-11-30: the first line of item 1 above, "the moderator sees it", holds only for ANOTHER moderator); the second moderator listed both reports, the member and the reported person got `NICKNAME_REQUIRES_MODERATION`. Clearing the nickname by that moderator reviewed the pending reports in the admin queue; a dismissal read "dismissed" there; the platform admin's `Effacer le pseudo` cleared a reported nickname and the community list showed it empty; a muted moderator naming a member got `NICKNAME_ACTOR_MUTED` ("Ton compte est restreint ...") while clearing their own nickname still worked. The wording of item 1 is stale; read the wiki's rule. **Left:** the "Pseudos signales" section of "Modifier les pseudos" drawn on a screen, and the phone.

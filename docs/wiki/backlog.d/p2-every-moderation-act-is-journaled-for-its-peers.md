@@ -1,6 +1,8 @@
 ## P2 - no moderator sees what the other moderators of the same place did
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md#the-journal-and-the-notice),
 decision 13): asked whether every act - hide, delete, unmask, a moderation read, a mute - should

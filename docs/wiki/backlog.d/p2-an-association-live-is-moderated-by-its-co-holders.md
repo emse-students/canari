@@ -1,6 +1,8 @@
 ## P2 - an association's live is ended and moderated by its broadcaster alone, and no chat line is hidden after the end
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-02, built in one pull request (migration 194, additive): `LivesService.speaksFor` is the one
 predicate; the end (reason `association`, no cut, no strike), the removal and the chat hide ask it;

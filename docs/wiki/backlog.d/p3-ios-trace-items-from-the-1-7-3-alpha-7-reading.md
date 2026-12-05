@@ -1,6 +1,8 @@
 ## P3 - two iOS trace items from the `1.7.3-alpha.7` iPhone reading
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
