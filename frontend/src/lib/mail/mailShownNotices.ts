@@ -144,7 +144,7 @@ export interface MailShownStore {
 }
 
 /** The app's file, beside the cursor (`mail_watch_shown_read` / `_write`, `mail_watch.rs`). */
-export const nativeShownStore: MailShownStore = {
+const nativeShownStore: MailShownStore = {
   async read(userId) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');

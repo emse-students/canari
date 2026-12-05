@@ -176,12 +176,12 @@ export async function postMailNotices(
 }
 
 /** The plugin id of the notice of the mail `itemId` (iOS, desktop): its request identifier on iOS. */
-export function mailNoticeNotifId(itemId: number): number {
+function mailNoticeNotifId(itemId: number): number {
   return stableNotifId(`mail:${itemId}`);
 }
 
 /** The plugin id of the ONE flood notice: a second flood replaces the first, never stacks. */
-export const MAIL_FLOOD_NOTIF_ID = stableNotifId('mail:summary');
+const MAIL_FLOOD_NOTIF_ID = stableNotifId('mail:summary');
 
 /**
  * Takes down, on iOS, the notices of the mails `itemIds` and - with `flood` - the flood notice: the
