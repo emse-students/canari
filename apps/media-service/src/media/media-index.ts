@@ -510,9 +510,8 @@ export class MediaIndex<E extends object> {
   private async reapAsides(olderThanMs: number): Promise<void> {
     const file = this.snapshotFile as string;
     const dir = path.dirname(file);
-    const own = new RegExp(
-      `^${path.basename(file).replace(/[.]/g, '\\.')}\\.(?:ahead-of-postgres|refused)-\\d+-(\\d+)$`
-    );
+    // The file's own name is a prefix, never part of a pattern: no escaping to get wrong.
+    const prefix = `${path.basename(file)}.`;
     const horizon = Date.now() - olderThanMs;
     let names: string[];
     try {
@@ -524,7 +523,9 @@ export class MediaIndex<E extends object> {
       return;
     }
     for (const name of names) {
-      const at = own.exec(name)?.[1];
+      const at = name.startsWith(prefix)
+        ? ASIDE_SUFFIX.exec(name.slice(prefix.length))?.[1]
+        : undefined;
       if (at === undefined || Number(at) >= horizon) continue;
       try {
         await fs.unlink(path.join(dir, name));
@@ -803,6 +804,9 @@ function readErasedOwnerRecords(raw: unknown, dropped: string[]): Record<string,
   }
   return records;
 }
+
+/** The suffix of a kept-aside file after `<snapshot file>.`: its kind, seq and time in ms. */
+const ASIDE_SUFFIX = /^(?:ahead-of-postgres|refused)-\d+-(\d+)$/;
 
 /** How long a kept-aside index file and a removal row stay: the sweep's horizon, in days. */
 export const KEPT_ASIDE_DAYS = 7;
