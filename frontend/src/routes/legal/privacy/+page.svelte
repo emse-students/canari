@@ -113,11 +113,15 @@
           de cotisant Alumni de l'année et lien Alumni), pour vous y ouvrir déjà connecté seulement
           si MiConnect vous y laisserait entrer. Si votre compte MiConnect a été créé par le CAS de
           l'École, Canari reçoit aussi, à chaque connexion, votre adresse e-mail de l'École : son
-          serveur n'en garde que la catégorie (élève ou personnel), qui décide si la messagerie de
-          l'École vous est proposée, et l'adresse elle-même n'est gardée que sur votre appareil,
-          pour pré-remplir la connexion à cette messagerie, jusqu'à votre déconnexion. Canari ne
-          reçoit pas l'adresse enregistrée chez les Alumni ni votre adresse e-mail personnelle, et
-          ne connaît pas votre mot de passe. Votre photo de profil est servie par MiGallery. {m.legal_privacy_alumni_duplicate_review()}
+          serveur ne garde jamais cette adresse, seulement sa catégorie (élève ou personnel), qui
+          décide si la messagerie de l'École vous est proposée, et une empreinte calculée avec une
+          clé secrète du serveur (sans cette clé, l'empreinte ne permet de vérifier aucune adresse),
+          qui permet de montrer votre photo de profil Canari à un membre qui reçoit un mail de vous
+          dans l'onglet Mail (voir « Messagerie de l'École » ci-dessous). L'adresse elle-même n'est
+          gardée que sur votre appareil, pour pré-remplir la connexion à cette messagerie, jusqu'à
+          votre déconnexion. Canari ne reçoit pas l'adresse enregistrée chez les Alumni ni votre
+          adresse e-mail personnelle, et ne connaît pas votre mot de passe. Votre photo de profil
+          est servie par MiGallery. {m.legal_privacy_alumni_duplicate_review()}
         </dd>
       </div>
       <div>
@@ -133,20 +137,30 @@
           chiffré avec la clé de cet appareil et rattaché à la boîte d'où vous l'écrivez, pour qu'un
           réseau perdu ou une fermeture de l'application ne vous le fasse pas perdre : il est effacé
           dès que le serveur de l'École le détient, et à la déconnexion de la boîte (il reste sur
-          l'appareil, rattaché à sa boîte, si le service Mail est coupé côté serveur). Vous pouvez y
-          ouvrir n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une
-          boîte partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé
-          que si vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé
-          de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion.
-          Sur iPhone, si vous activez « Notifications de nouveaux mails » avec le mot de passe
-          retenu, Canari retient seulement que cet appareil le demande, et lui envoie toutes les dix
-          minutes une notification silencieuse qui ne contient rien d'autre que son type : c'est
-          votre iPhone qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur
-          n'apprend ni votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous
-          désactivez la fonction, à la déconnexion et à la suppression du compte. Les images
-          distantes d'un mail ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun
-          expéditeur ne sache quand et où vous l'avez lu (principe 3, votre attention n'est pas à
-          vendre).
+          l'appareil, rattaché à sa boîte, si le service Mail est coupé côté serveur). Une seule
+          chose d'une boîte mail parvient au serveur de Canari, pour afficher la photo Canari des
+          expéditeurs qui sont membres : quand l'application affiche la liste ou une conversation,
+          elle lui envoie les adresses de l'École (etu.emse.fr, emse.fr) des expéditeurs affichés,
+          celles de la boîte ouverte, y compris une boîte partagée ou d'association. Le serveur
+          apprend donc, au moment de la demande, que ces adresses ont écrit à cette boîte ; il ne
+          les conserve pas, ne les inscrit dans aucun journal, et répond seulement lesquelles sont
+          des membres de Canari que vous pouvez voir (un blocage, dans un sens ou dans l'autre,
+          cache la photo). C'est le prix de ces photos, que nous avons choisi de payer et que nous
+          vous disons ici : les adresses extérieures à l'École ne quittent jamais votre appareil, et
+          l'arrivée d'un nouveau mail n'envoie rien (sa notification ne montre une photo que si
+          l'application connaît déjà l'expéditeur). Vous pouvez y ouvrir n'importe quelle boîte de
+          l'École dont vous avez le mot de passe (la vôtre, ou une boîte partagée ou d'association)
+          en tapant son adresse. Votre mot de passe n'est conservé que si vous cochez « Se souvenir
+          », et seulement sur votre appareil, chiffré avec la clé de cet appareil, avec l'adresse de
+          la boîte qu'il ouvre ; il est effacé à la déconnexion. Sur iPhone, si vous activez «
+          Notifications de nouveaux mails » avec le mot de passe retenu, Canari retient seulement
+          que cet appareil le demande, et lui envoie toutes les dix minutes une notification
+          silencieuse qui ne contient rien d'autre que son type : c'est votre iPhone qui consulte
+          alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend ni votre adresse,
+          ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez la fonction, à la
+          déconnexion et à la suppression du compte. Les images distantes d'un mail ne sont chargées
+          que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache quand et où vous
+          l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>

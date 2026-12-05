@@ -44,7 +44,8 @@ describe('the Alumni duplicates page and the admin queue', () => {
       none,
       none,
       alumniMerge as never,
-      alumniQueue as never
+      alumniQueue as never,
+      none // PlatformService: the mail-senders route is not under test
     );
     return { controller, alumniMerge, alumniQueue };
   }

@@ -52,6 +52,12 @@ export const RefusalCode = {
    * older build saved it since it was read. Nothing was deleted; the mover reads it again.
    */
   NOTEPAD_CHANGED: 'NOTEPAD_CHANGED',
+  /**
+   * 429 - `POST /users/mail-senders` naming a new sender past the account's daily cap of distinct
+   * school senders (`mail-sender-volume.ts`). Never shown: the client holds it for the page and
+   * draws the initials (`mailSenderFaces.svelte.ts`).
+   */
+  MAIL_SENDERS_DAILY_CAP: 'MAIL_SENDERS_DAILY_CAP',
 } as const;
 
 /** A stable refusal code of this service. */
