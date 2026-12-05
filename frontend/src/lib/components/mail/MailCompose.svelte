@@ -6,7 +6,9 @@
    * The body is plain text (a reply's quote included, `> `), sent as text only: the composer edits
    * text, so an HTML half built when it opened would no longer say what the text says. A file is
    * uploaded as it is attached (`MailApi.upload`) and sent by its upload id. "Envoyer" sends ONCE -
-   * the message carries its own `suid`, so a second press or a resend cannot send it twice. Closing a
+   * the message carries its own `suid`, so a second press or a resend cannot send it twice - and goes
+   * through the outbox (`mailOutbox.svelte.ts`): with the password remembered, a send the network
+   * stopped is kept sealed on the device and leaves later, and the composer closes saying so. Closing a
    * composer with something written saves it as a draft (`SaveDraft`) instead of losing it.
    *
    * WHAT IS TYPED IS ALSO KEPT ON THE DEVICE, sealed (`mailLocalDraft.ts`, owner 2026-11-30: whatever
@@ -36,7 +38,9 @@
   } from '$lib/mail/mailLocalDraft';
 
   interface Props {
-    api: Pick<MailApi, 'send' | 'saveDraft' | 'upload' | 'directory'>;
+    api: Pick<MailApi, 'saveDraft' | 'upload' | 'directory'>;
+    /** Sends the message through the outbox (`MailOutbox.send`): `sent`, or `queued` while owed. */
+    send: (message: OutgoingMessage) => Promise<'sent' | 'queued'>;
     /** The message the composer opens with. */
     initial: OutgoingMessage;
     /**
@@ -46,6 +50,13 @@
     drafts?: MailDraftStore | null;
     /** How the composer was opened (`new`, `reply`, `reply_all`, `forward`): part of its draft's slot. */
     kind?: string;
+    /**
+     * Keeps the device copy even for a PREFILLED new message: a refused send taken back from the
+     * outbox is the reader's own text, not a `mailto:` link.
+     */
+    keep?: boolean;
+    /** The server holds the message now (sent, owed by the outbox, or saved as a draft). */
+    onSettled?: () => void;
     /** The account's address, shown as "De". */
     from: string;
     /** The composer's title ("Nouveau message", "Répondre", "Transférer"). */
@@ -54,7 +65,19 @@
     onSent: () => void;
   }
 
-  let { api, initial, drafts = null, kind = 'new', from, title, onClose, onSent }: Props = $props();
+  let {
+    api,
+    send: sendMessage,
+    initial,
+    drafts = null,
+    kind = 'new',
+    keep = false,
+    from,
+    title,
+    onClose,
+    onSent,
+    onSettled,
+  }: Props = $props();
 
   // The composer works on its own copy; `initial` is only where it starts.
   // svelte-ignore state_referenced_locally
@@ -78,7 +101,8 @@
    * new message PREFILLED: it neither restores nor overwrites the blank composer's kept draft.
    */
   // svelte-ignore state_referenced_locally
-  const keepable = !!drafts && (initial.origin !== null || !composeDirty(initial, emptyMessage()));
+  const keepable =
+    !!drafts && (keep || initial.origin !== null || !composeDirty(initial, emptyMessage()));
   // svelte-ignore state_referenced_locally
   const localSlot = mailDraftSlot(kind, initial);
   /** The open has looked for a kept copy: before that nothing is written, nothing is cleared. */
@@ -130,6 +154,7 @@
     localSettled = true;
     forgetLocalCopy();
     Log.d('MAIL-UI', `the device copy of the mail is over (${why})`);
+    onSettled?.();
   }
 
   $effect(() => {
@@ -179,9 +204,10 @@
     sending = true;
     failure = null;
     try {
-      await api.send(outgoing());
-      settleLocalCopy('sent');
-      showToast(m.mail_sent(), 'info');
+      const outcome = await sendMessage(outgoing());
+      // Owed: the outbox holds it sealed now, so the composer's own copy is over as well.
+      settleLocalCopy(outcome === 'sent' ? 'sent' : 'owed by the outbox');
+      showToast(outcome === 'sent' ? m.mail_sent() : m.mail_send_queued(), 'info');
       onSent();
     } catch (err) {
       failure = classifyMailFailure(err).kind;

@@ -35,7 +35,7 @@ function render(
   device?: { userId: string; mailbox?: string; kind?: string }
 ) {
   const api = {
-    send: vi.fn(async (_message: OutgoingMessage) => 'sent-1'),
+    send: vi.fn(async (_message: OutgoingMessage): Promise<'sent' | 'queued'> => 'sent'),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
     upload: vi.fn(),
     directory: vi.fn(async () => []),
@@ -60,6 +60,7 @@ function render(
     target,
     props: {
       api,
+      send: api.send,
       initial,
       ...(device
         ? {

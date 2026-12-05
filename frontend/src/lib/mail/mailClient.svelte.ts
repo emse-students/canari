@@ -11,9 +11,13 @@ import { classifyMailFailure } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
+import { normalizeMailAddress } from './eligibility';
+import { mailCopyFor } from './mailLocalCopy';
 import { mailDraftStoreFor, type MailDraftStore } from './mailLocalDraft';
 import { forgetMailNoticeTaps } from './mailNotify';
+import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
 import { MailStore } from './mailStore.svelte';
+import { readRememberedMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -37,22 +41,57 @@ export class MailClient {
   readonly session: MailSession;
   readonly api: MailApi;
   readonly store: MailStore;
+  /** What is owed to the mailbox (sends, folder actions), sealed on the device until the server has it. */
+  readonly outbox: MailOutbox;
 
   /** Whether {@link readEligibility} has answered once: before that the tab is not drawn at all. */
   eligibilityRead = $state(false);
 
   /** Stops {@link retireConnectionOffScreen}'s subscription; called by {@link end}. */
   private stopFollowingScreen: (() => void) | null = null;
+  /** Stops {@link followReconnect}'s subscriptions; called by {@link end}. */
+  private stopFollowingReconnect: (() => void) | null = null;
+  private readonly stopFollowingSession: () => void;
+  private readonly stopFollowingOutbox: () => void;
 
   constructor(
     soap: MailSoap,
     private readonly context: MailContext,
-    storage: Storage = localStorage
+    private readonly storage: Storage = localStorage
   ) {
     this.userId = context.userId;
     this.session = new MailSession(soap, context, storage);
     this.api = new MailApi(this.session);
-    this.store = new MailStore(this.api, this.session);
+    const deviceKey = () => context.deviceKey();
+    this.outbox = new MailOutbox({
+      userId: this.userId,
+      deviceKey,
+      api: this.api,
+      storage,
+      queueMailbox: () => {
+        const state = this.session.state;
+        if (state.kind === 'ready') {
+          return state.remembered ? normalizeMailAddress(state.account.address) : null;
+        }
+        const shown = this.store.deviceAccount;
+        return shown ? normalizeMailAddress(shown.address) : null;
+      },
+      readyMailbox: () => {
+        const state = this.session.state;
+        return state.kind === 'ready' ? normalizeMailAddress(state.account.address) : null;
+      },
+    });
+    this.store = new MailStore(this.api, this.session, undefined, {
+      copyFor: (mailbox) => mailCopyFor(this.userId, deviceKey, mailbox, storage),
+      outbox: this.outbox,
+    });
+    // THE SESSION TURNING READY IS THE EVENT THAT REPLAYS what is owed (a sign-in, a resume, a renewal).
+    this.stopFollowingSession = this.session.onState((state) => {
+      if (state.kind === 'ready') void this.outbox.drain();
+    });
+    this.stopFollowingOutbox = this.outbox.onEvent((event) => {
+      if (event.kind === 'acts_applied') void this.store.afterReplay();
+    });
   }
 
   /**
@@ -93,7 +132,47 @@ export class MailClient {
         'MAIL',
         `the mailbox did not open from the remembered password (${failure.kind}, ${failure.code})`
       );
+      // The network is what failed, and the password is remembered: the copy kept on this device is
+      // shown, and what is done there is owed until the mailbox answers (decision 14).
+      if (mailFailureWaits(failure.kind)) {
+        await this.store.showDeviceCopy(await this.rememberedMailbox());
+      }
     }
+  }
+
+  /** The mailbox whose password is remembered on this device, or `null` (none, or the key not held). */
+  private async rememberedMailbox(): Promise<string | null> {
+    const key = this.context.deviceKey();
+    if (!key) return null;
+    const read = await readRememberedMailPassword(this.userId, key, this.storage);
+    return read.kind === 'opened' ? normalizeMailAddress(read.remembered.account) : null;
+  }
+
+  /**
+   * The app came back on screen, or the browser says it is online again - each only a reason to TRY
+   * (`navigator.onLine` proves nothing): a mailbox shown from the device copy tries to open, an open
+   * one replays what it owes. The attempt is what proves the network.
+   */
+  followReconnect(): void {
+    this.stopFollowingReconnect?.();
+    const reconnect = (why: string) => {
+      if (this.session.state.kind === 'ready') {
+        Log.d('MAIL', `${why}: what is owed is replayed`);
+        void this.outbox.drain();
+      } else if (this.store.deviceAccount) {
+        Log.d('MAIL', `${why}: the mailbox shown offline tries to open`);
+        void this.warmUp();
+      }
+    };
+    const stopScreen = onAppScreenChange((onScreen) => {
+      if (onScreen) reconnect('the app came back on screen');
+    });
+    const onOnline = () => reconnect('the browser is online again');
+    if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
+    this.stopFollowingReconnect = () => {
+      stopScreen();
+      if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
+    };
   }
 
   /**
@@ -121,6 +200,10 @@ export class MailClient {
     Log.d('MAIL', `mail client ended (${reason})`);
     this.stopFollowingScreen?.();
     this.stopFollowingScreen = null;
+    this.stopFollowingReconnect?.();
+    this.stopFollowingReconnect = null;
+    this.stopFollowingSession();
+    this.stopFollowingOutbox();
     // Signed out FIRST: the store still follows the session, so the sign-out empties it (its
     // `signed_out` reset) before it stops listening.
     await this.session.signOut(options);
@@ -136,6 +219,7 @@ function buildClient(userId: string): MailClient {
     canariMailContext(userId, () => globalSession.deviceKeyB64 || null)
   );
   client.retireConnectionOffScreen((reason) => soap.retire(reason));
+  client.followReconnect();
   return client;
 }
 

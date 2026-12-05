@@ -1,9 +1,17 @@
 import { Log } from '$lib/utils/Log';
-import { mailClassOf } from './eligibility';
-import { classifyMailFailure, type MailError } from './mailErrors';
+import { mailClassOf, normalizeMailAddress } from './eligibility';
+import { classifyMailFailure, MailError } from './mailErrors';
 import type { MailApi } from './mailApi';
+import { MAIL_COPY_LIST_SIZE, type MailCopy } from './mailLocalCopy';
+import { mailFailureWaits, type MailOutbox } from './mailOutbox.svelte';
 import type { MailEligibility, MailSession, MailSessionState } from './mailSession';
-import type { ConversationSummary, MailActionOp, MailConversation, MailFolder } from './mailTypes';
+import type {
+  ConversationSummary,
+  MailAccount,
+  MailActionOp,
+  MailConversation,
+  MailFolder,
+} from './mailTypes';
 import { flattenFolders } from './zimbraParse';
 
 /**
@@ -17,7 +25,20 @@ import { flattenFolders } from './zimbraParse';
  * A list answer is applied only if it is the answer to the CURRENT list: every open bumps a
  * generation, and a page that comes back for an older one is dropped - an order and a counter, never
  * a timer.
+ *
+ * THE DEVICE COPY IS DRAWN FIRST (decision 14, `mailLocalCopy.ts`): the folder tree and the first page
+ * of a folder are drawn from the sealed copy before the server answers, then replaced by its answer,
+ * which is kept in turn. With no session (the network is gone at a cold start) and a remembered
+ * password, {@link MailStore.showDeviceCopy} opens the copy alone: the lists are read from it, and an
+ * action is OWED to the mailbox (`mailOutbox.svelte.ts`), applied to the list at once.
  */
+
+/** What the store keeps on the device; none in a test that does not exercise it. */
+export interface MailLocal {
+  /** The sealed copy of `mailbox` (its canonical address). */
+  copyFor(mailbox: string): MailCopy;
+  outbox: MailOutbox;
+}
 
 /** The actions that take a conversation out of the folder listed. */
 const LEAVES_FOLDER: ReadonlySet<MailActionOp> = new Set([
@@ -107,6 +128,11 @@ export class MailStore {
   error = $state<MailError | null>(null);
   /** The ids of the conversations selected for a bulk action. */
   selected = $state<string[]>([]);
+  /**
+   * The mailbox shown from the DEVICE COPY alone (no session: the network is gone), or `null`. Set by
+   * {@link showDeviceCopy}; cleared when the session turns ready or the store is reset.
+   */
+  deviceAccount = $state<MailAccount | null>(null);
 
   /** The inbox's unread count: the navigation badge (D10). */
   readonly inboxUnread = $derived(this.folders.find((f) => f.role === 'inbox')?.unread ?? 0);
@@ -132,13 +158,89 @@ export class MailStore {
   constructor(
     private readonly api: MailApi,
     private readonly session: MailSession,
-    private readonly pageSize: number = MAIL_PAGE_SIZE
+    private readonly pageSize: number = MAIL_PAGE_SIZE,
+    private readonly local: MailLocal | null = null
   ) {
     this.sessionState = session.state;
     this.unsubscribe = session.onState((state) => {
       this.sessionState = state;
       if (state.kind === 'closed' || state.kind === 'signed_out') this.reset();
+      if (state.kind === 'ready') this.onReady(state.account);
     });
+  }
+
+  /** The mailbox opened: its account is kept, and a list drawn from the copy is read from the server. */
+  private onReady(account: MailAccount): void {
+    void this.copy()?.saveAccount(account);
+    if (this.deviceAccount === null) return;
+    Log.i(
+      'MAIL-STORE',
+      'the mailbox is reachable again - the device copy is replaced by the server'
+    );
+    this.deviceAccount = null;
+    this.foldersLoad = null;
+    void this.refreshFolders();
+    if (this.opened) void this.openFolder(this.currentFolderId, this.query);
+  }
+
+  /** Whether the lists come from the device copy alone (no session to ask). */
+  get offline(): boolean {
+    return this.deviceAccount !== null && this.sessionState.kind !== 'ready';
+  }
+
+  /** The sealed copy of the mailbox shown (the session's, else the one shown offline), if any. */
+  private copy(): MailCopy | null {
+    if (!this.local) return null;
+    const state = this.sessionState;
+    if (state.kind === 'ready')
+      return this.local.copyFor(normalizeMailAddress(state.account.address));
+    return this.deviceAccount
+      ? this.local.copyFor(normalizeMailAddress(this.deviceAccount.address))
+      : null;
+  }
+
+  /**
+   * Shows `mailbox` from the device copy alone: the session could not open (the network failed) and
+   * the password is remembered, so what is owed can be replayed once it does. Resolves whether a copy
+   * of that mailbox was there to show.
+   */
+  async showDeviceCopy(mailbox: string | null): Promise<boolean> {
+    if (!this.local || !mailbox || this.sessionState.kind === 'ready') return false;
+    const generation = this.generation;
+    const account = await this.local.copyFor(normalizeMailAddress(mailbox)).loadAccount();
+    // Re-read after the await: the session may have opened meanwhile (TypeScript narrowed it above).
+    const opened = (this.sessionState as MailSessionState).kind === 'ready';
+    if (!account || generation !== this.generation || opened) {
+      Log.d('MAIL-STORE', `no device copy shown (${account ? 'overtaken' : 'none kept'})`);
+      return false;
+    }
+    Log.i('MAIL-STORE', 'the mailbox is shown from the copy kept on this device');
+    this.deviceAccount = account;
+    return true;
+  }
+
+  /** The kept copy of conversation `id`, drawn before the server answers (`null`: none kept). */
+  keptThread(id: string): Promise<MailConversation | null> {
+    return this.copy()?.loadThread(id) ?? Promise.resolve(null);
+  }
+
+  /**
+   * Keeps `conversation` as opened, unless the session moved since `generation` (a sign-out while it
+   * was read): a copy is never written for a mailbox that is no longer open.
+   */
+  keepThread(conversation: MailConversation, generation: number): void {
+    if (generation !== this.session.generation) {
+      Log.d('MAIL-STORE', 'a thread read before a sign-out is not kept');
+      return;
+    }
+    void this.copy()?.saveThread(conversation);
+  }
+
+  /** Keeps the first page of the folder listed, as it is now (a plain folder, not a search). */
+  private keepListCopy(): void {
+    const folderId = this.currentFolderId;
+    if (folderId === null || this.query.trim() !== '') return;
+    void this.copy()?.saveList(folderId, this.conversations.slice(0, MAIL_COPY_LIST_SIZE));
   }
 
   /** Reads D1 from the account's own address (the tab's verdict before any mail sign-in). */
@@ -176,6 +278,7 @@ export class MailStore {
     this.error = null;
     this.selected = [];
     this.foldersLoad = null;
+    this.deviceAccount = null;
   }
 
   /**
@@ -204,6 +307,18 @@ export class MailStore {
   /** One folder-tree request; whether its answer was applied to this store. */
   private async loadFolders(): Promise<boolean> {
     const generation = this.generation;
+    const copy = this.copy();
+    if (copy && this.folders.length === 0) {
+      const kept = await copy.loadFolders();
+      if (kept && generation === this.generation && this.folders.length === 0) {
+        Log.d('MAIL-STORE', 'the folder tree is drawn from the device copy');
+        this.folders = kept;
+      }
+    }
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the folder tree is the device copy');
+      return this.folders.length > 0;
+    }
     try {
       const folders = await this.api.folders();
       if (generation !== this.generation) {
@@ -211,6 +326,7 @@ export class MailStore {
         return false;
       }
       this.folders = folders;
+      void copy?.saveFolders(folders);
       return true;
     } catch (err) {
       if (generation !== this.generation) {
@@ -240,6 +356,20 @@ export class MailStore {
     this.hasMore = false;
     this.selected = [];
     this.loading = false;
+    const generation = this.generation;
+    const copy = folderId !== null && query.trim() === '' ? this.copy() : null;
+    if (copy && folderId !== null) {
+      const kept = await copy.loadList(folderId);
+      if (kept && generation === this.generation && this.conversations.length === 0) {
+        Log.d('MAIL-STORE', `a list of ${kept.length} is drawn from the device copy`);
+        this.conversations = kept;
+      }
+    }
+    if (generation !== this.generation) return;
+    if (this.offline) {
+      Log.d('MAIL-STORE', 'offline: the list is the device copy');
+      return;
+    }
     await this.loadPage(0);
   }
 
@@ -266,13 +396,13 @@ export class MailStore {
         Log.d('MAIL-STORE', 'a page for a list opened before this one was dropped');
         return;
       }
-      const known = this.conversations.map((c) => c.id);
+      // The first page REPLACES what was drawn (the device copy, or nothing).
+      const before = offset === 0 ? [] : this.conversations;
+      const known = before.map((c) => c.id);
       // A conversation that moved up between two pages comes back in the next: kept once.
-      this.conversations = [
-        ...this.conversations,
-        ...page.items.filter((c) => !known.includes(c.id)),
-      ];
+      this.conversations = [...before, ...page.items.filter((c) => !known.includes(c.id))];
       this.hasMore = page.hasMore;
+      if (offset === 0) this.keepListCopy();
     } catch (err) {
       if (generation !== this.generation) return;
       this.error = classifyMailFailure(err);
@@ -312,34 +442,74 @@ export class MailStore {
    * {@link onActed} listeners are told either way, as the server did apply it. `folderId` is the
    * destination of a move. Rethrows the typed failure, and keeps it out of {@link error}: an action
    * is a press, and the screen that pressed it says it once.
+   *
+   * OWED WHEN THE NETWORK STOPS IT: offline, or when the call failed for want of the network
+   * (`mailFailureWaits`) and the outbox may queue, the action is written to the outbox, applied to the
+   * list at once, and resolves `queued`; the outbox replays it (a SET, so twice is once).
    */
   async act(
     op: MailActionOp,
     ids: readonly string[] = this.selected,
     folderId?: string
-  ): Promise<void> {
+  ): Promise<'applied' | 'queued'> {
     const targets = [...ids];
     Log.d('MAIL-STORE', `act ${op} on ${targets.length}`);
-    if (targets.length === 0) return;
+    if (targets.length === 0) return 'applied';
     const generation = this.generation;
+    const listedRole = this.currentFolder?.role ?? null;
+    if (this.offline) return this.owe(op, targets, folderId, listedRole);
     try {
-      await this.api.act('conversation', op, targets, {
-        folderId,
-        listedRole: this.currentFolder?.role ?? null,
-      });
+      await this.api.act('conversation', op, targets, { folderId, listedRole });
     } catch (err) {
       const failure = classifyMailFailure(err);
       Log.w('MAIL-STORE', `act ${op} failed (${failure.kind})`);
+      if (mailFailureWaits(failure.kind) && this.local?.outbox.canQueue()) {
+        return this.owe(op, targets, folderId, listedRole);
+      }
       throw failure;
     }
     this.tellActed(op, targets);
     if (generation !== this.generation) {
       Log.d('MAIL-STORE', `act ${op} answered for a list no longer shown - not applied`);
-      return;
+      return 'applied';
     }
     this.selected = this.selected.filter((id) => !targets.includes(id));
+    if (op === 'delete') this.copy()?.dropThreads(targets);
     if (op === 'read' || op === 'unread') await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
+    this.keepListCopy();
+    await this.refreshFolders();
+    return 'applied';
+  }
+
+  /**
+   * Writes `op` to the outbox and applies it to the list now - the read state too, which the server
+   * would otherwise count. Throws when it could not be written: nothing was applied then.
+   */
+  private async owe(
+    op: MailActionOp,
+    targets: string[],
+    folderId: string | undefined,
+    listedRole: string | null
+  ): Promise<'queued'> {
+    const outbox = this.local?.outbox;
+    if (!outbox || !(await outbox.queueAction(op, targets, folderId ?? null, listedRole))) {
+      Log.w('MAIL-STORE', `ERROR: act ${op} could not be owed on this device`);
+      throw new MailError('transport', 'not-owed');
+    }
+    this.tellActed(op, targets);
+    this.selected = this.selected.filter((id) => !targets.includes(id));
+    if (op === 'delete') this.copy()?.dropThreads(targets);
+    this.applyLocally(op, targets, folderId);
+    this.keepListCopy();
+    return 'queued';
+  }
+
+  /** The outbox replayed owed actions: the list and the counts are read from the server again. */
+  async afterReplay(): Promise<void> {
+    if (this.sessionState.kind !== 'ready' || !this.opened) return;
+    Log.d('MAIL-STORE', 'owed actions were replayed - the list is read again');
+    await this.reloadListed();
     await this.refreshFolders();
   }
 
@@ -348,11 +518,11 @@ export class MailStore {
    * first use when the mailbox has none ({@link ARCHIVE_FOLDER_NAME}). Rethrows the typed failure,
    * as {@link act} does.
    */
-  async archive(ids: readonly string[] = this.selected): Promise<void> {
+  async archive(ids: readonly string[] = this.selected): Promise<'applied' | 'queued'> {
     const targets = [...ids];
-    if (targets.length === 0) return;
+    if (targets.length === 0) return 'applied';
     const folder = await this.archiveFolder();
-    await this.act('move', targets, folder.id);
+    return this.act('move', targets, folder.id);
   }
 
   /** The archive folder of the tree, or the one created now (the folder counts reload after). */
@@ -393,6 +563,7 @@ export class MailStore {
       if (generation !== this.generation) return;
       this.conversations = page.items;
       this.hasMore = page.hasMore;
+      this.keepListCopy();
     } catch (err) {
       if (generation !== this.generation) return;
       this.error = classifyMailFailure(err);
@@ -413,6 +584,11 @@ export class MailStore {
           return { ...c, flags: { ...c.flags, flagged: true } };
         case 'unflag':
           return { ...c, flags: { ...c.flags, flagged: false } };
+        // Owed only (`owe`): the server recounts once it applied them (`afterReplay`).
+        case 'read':
+          return { ...c, unreadCount: 0, flags: { ...c.flags, unread: false } };
+        case 'unread':
+          return { ...c, unreadCount: c.messageCount, flags: { ...c.flags, unread: true } };
         default:
           return c;
       }

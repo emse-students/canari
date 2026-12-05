@@ -11,11 +11,16 @@ export function currentSignOutEpoch(): number {
   return signOutEpoch;
 }
 
-/** The plain drafts (`localDraft.ts`), the sealed ones (`sealedDraftStore.ts`) and the mails being written. */
+/**
+ * The plain drafts (`localDraft.ts`), the sealed ones (`sealedDraftStore.ts`), the mails being written,
+ * and the school mailbox's device copy and owed sends (`mailLocalCopy.ts`, `mailOutbox.svelte.ts`).
+ */
 const PREFIXES = [
   ACCOUNT_KEY.localDraft('', ''),
   ACCOUNT_KEY.sealedLocalDraft('', ''),
   ACCOUNT_KEY.mailLocalDraft('', ''),
+  ACCOUNT_KEY.mailLocalCopy('', ''),
+  ACCOUNT_KEY.mailOutbox('', ''),
 ].map(
   // The builders end `<id>:<slot>`: with both empty, the key is the prefix of EVERY account's plus
   // one colon - dropped, so the prefix names every account's.

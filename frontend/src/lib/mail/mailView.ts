@@ -43,4 +43,9 @@ export interface MailComposeState {
   title: string;
   /** How it opened (`new`, `reply`, `reply_all`, `forward`): part of its kept draft's slot. */
   kind?: string;
+  /**
+   * The outbox slot of a refused send taken back ("Reprendre"): discarded once the server holds the
+   * message again (sent, owed anew, or saved as a draft) - never before, so a kill meanwhile keeps it.
+   */
+  retakenSlot?: string;
 }

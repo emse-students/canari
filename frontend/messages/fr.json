@@ -7788,5 +7788,23 @@
   "mail_sent": "Mail envoyé",
   "mail_draft_saved": "Brouillon enregistré",
   "local_draft_restored": "Brouillon retrouvé sur cet appareil",
-  "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu"
+  "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu",
+  "mail_send_queued": "Pas de connexion au serveur mail : votre mail est gardé sur cet appareil et partira dès qu'il répondra",
+  "mail_action_queued": "Pas de connexion au serveur mail : l'action sera appliquée dès qu'il répondra",
+  "mail_outbox_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} mail en attente d'envoi",
+        "countPlural=other": "{count} mails en attente d'envoi"
+      }
+    }
+  ],
+  "mail_outbox_refused": "Non envoyé : {subject}",
+  "mail_outbox_refused_toast": "Un mail n'a pas pu être envoyé : {reason}",
+  "mail_outbox_sent_toast": "Un mail en attente est parti",
+  "mail_outbox_retake": "Reprendre",
+  "mail_outbox_discard": "Supprimer",
+  "mail_device_copy_banner": "Hors ligne · copie gardée sur cet appareil"
 }

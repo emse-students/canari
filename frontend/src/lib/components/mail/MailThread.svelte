@@ -26,7 +26,7 @@
   import MailStatePanel from './MailStatePanel.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
-  import { classifyMailFailure, type MailError } from '$lib/mail/mailErrors';
+  import { classifyMailFailure, MailError } from '$lib/mail/mailErrors';
   import { conversationAfter } from '$lib/mail/mailStore.svelte';
   import { mailErrorRetryable, mailErrorText } from '$lib/mail/mailErrorText';
   import {
@@ -83,36 +83,65 @@
   let showOlder = $state(false);
 
   /** "Réessayer": on a new connection (`MailSession.restartConnection`), then the thread again. */
-  function retry(): Promise<void> {
-    client.session.restartConnection('a retry after a failure');
+  async function retry(): Promise<void> {
+    // Shown offline, a retry is the mailbox trying to open; online, a new connection.
+    if (client.store.offline) await client.warmUp();
+    else client.session.restartConnection('a retry after a failure');
     return load(conversationId);
   }
 
+  /** Draws `opened`: the newest message open, the older ones folded. */
+  function show(opened: MailConversation) {
+    conversation = opened;
+    const last = opened.messages.at(-1);
+    expanded = new Set(last ? [last.id] : []);
+    showOlder = false;
+  }
+
+  /**
+   * The copy kept on this device is drawn FIRST (`MailStore.keptThread`, decision 14), then the
+   * server's answer replaces it and is kept in turn. Shown offline (no session), the copy is all there
+   * is: no call is made, and a thread never kept says the mailbox is out of reach.
+   */
   async function load(id: string) {
     Log.d('MAIL-UI', 'thread open');
     loading = true;
     failure = null;
+    const generation = client.session.generation;
+    const kept = await client.store.keptThread(id);
+    if (id !== conversationId) return;
+    if (kept && !conversation) {
+      Log.d('MAIL-UI', 'thread drawn from the copy kept on this device');
+      show(kept);
+    }
+    if (client.store.offline) {
+      loading = false;
+      if (!kept) failure = new MailError('transport', 'offline-not-kept');
+      // Owed by the outbox: the thread turns read through `onActed`, like online.
+      if (kept?.messages.some((msg) => msg.flags.unread)) void markRead(id);
+      return;
+    }
     try {
       const opened = await client.api.conversation(id);
       if (id !== conversationId) return;
-      conversation = opened;
-      const last = opened.messages.at(-1);
-      expanded = new Set(last ? [last.id] : []);
-      showOlder = false;
-      if (opened.messages.some((msg) => msg.flags.unread)) {
-        try {
-          // The thread turns read through `onActed`, like any other action on it.
-          await client.store.act('read', [id]);
-        } catch (err) {
-          Log.w('MAIL-UI', `the thread was not marked read (${classifyMailFailure(err).kind})`);
-        }
-      }
+      show(opened);
+      client.store.keepThread(opened, generation);
+      // The thread turns read through `onActed`, like any other action on it.
+      if (opened.messages.some((msg) => msg.flags.unread)) await markRead(id);
     } catch (err) {
       if (id !== conversationId) return;
       failure = classifyMailFailure(err);
       Log.w('MAIL-UI', `the thread did not open (${failure.kind})`);
     } finally {
       if (id === conversationId) loading = false;
+    }
+  }
+
+  async function markRead(id: string) {
+    try {
+      await client.store.act('read', [id]);
+    } catch (err) {
+      Log.w('MAIL-UI', `the thread was not marked read (${classifyMailFailure(err).kind})`);
     }
   }
 

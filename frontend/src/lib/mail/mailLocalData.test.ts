@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { eraseMailLocalData, mailLocalKeys } from './mailLocalData';
+import { eraseMailLocalData, mailLocalKeys, mailLocalPrefixes } from './mailLocalData';
 
 /** D8: a closed mailbox erases the mail data of THAT Canari account, by an allowlist, and nothing else. */
 
@@ -13,6 +13,14 @@ describe('the D8 erasure', () => {
       ACCOUNT_KEY.mailSealedPassword('u1'),
       ACCOUNT_KEY.mailWatchCursor('u1'),
       ACCOUNT_KEY.mailNotifications('u1'),
+    ]);
+  });
+
+  it('the sealed stores it reaches by prefix are exactly the draft, the copy and the outbox of the account', () => {
+    expect(mailLocalPrefixes('u1')).toEqual([
+      ACCOUNT_KEY.mailLocalDraft('u1', ''),
+      ACCOUNT_KEY.mailLocalCopy('u1', ''),
+      ACCOUNT_KEY.mailOutbox('u1', ''),
     ]);
   });
 

@@ -7779,5 +7779,23 @@
   "mail_sent": "Mail sent",
   "mail_draft_saved": "Draft saved",
   "local_draft_restored": "Draft found on this device",
-  "mail_local_draft_restored": "Mail found: your draft was not lost"
+  "mail_local_draft_restored": "Mail found: your draft was not lost",
+  "mail_send_queued": "No connection to the mail server: your mail is kept on this device and will leave as soon as it answers",
+  "mail_action_queued": "No connection to the mail server: the action will be applied as soon as it answers",
+  "mail_outbox_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} mail waiting to be sent",
+        "countPlural=other": "{count} mails waiting to be sent"
+      }
+    }
+  ],
+  "mail_outbox_refused": "Not sent: {subject}",
+  "mail_outbox_refused_toast": "A mail could not be sent: {reason}",
+  "mail_outbox_sent_toast": "A waiting mail has left",
+  "mail_outbox_retake": "Edit",
+  "mail_outbox_discard": "Delete",
+  "mail_device_copy_banner": "Offline · copy kept on this device"
 }

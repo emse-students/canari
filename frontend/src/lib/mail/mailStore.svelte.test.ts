@@ -11,6 +11,8 @@ import {
   isArchiveFolder,
   MailStore,
 } from './mailStore.svelte';
+import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
+import { MailOutbox, mailOutboxKeys } from './mailOutbox.svelte';
 import type { MailConversation } from './mailTypes';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -332,5 +334,74 @@ describe('MailStore', () => {
     await session.signOut();
     expect(store.conversations).toEqual([]);
     expect(store.currentFolderId).toBeNull();
+  });
+});
+
+describe('MailStore - the copy kept on the device (decision 14)', () => {
+  /** A store wired to the sealed copy and the outbox, over the setup's fake mailbox. */
+  function withLocal(base: ReturnType<typeof setup>) {
+    const ready = () =>
+      base.session.state.kind === 'ready' ? base.session.state.account.address : null;
+    const outbox = new MailOutbox({
+      userId: 'u',
+      deviceKey: () => KEY,
+      api: base.api,
+      queueMailbox: () => ready() ?? (store.deviceAccount ? ADDRESS : null),
+      readyMailbox: ready,
+    });
+    const store: MailStore = new MailStore(base.api, base.session, 2, {
+      copyFor: (mailbox) => mailCopyFor('u', () => KEY, mailbox),
+      outbox,
+    });
+    return { store, outbox };
+  }
+
+  it('is drawn offline after a kill, and an action made there is owed, then replayed once', async () => {
+    const first = setup();
+    const online = withLocal(first);
+    await first.session.signIn(ADDRESS, 'pw', true);
+    await online.store.ensureFolders();
+    await online.store.openFolder('2');
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThanOrEqual(3));
+
+    // Killed; the network is gone: a new page, no session, only the device.
+    const second = setup();
+    const offline = withLocal(second);
+    expect(await offline.store.showDeviceCopy(ADDRESS)).toBe(true);
+    await offline.store.ensureFolders();
+    await offline.store.openFolder('2');
+    expect(offline.store.folders.length).toBeGreaterThan(0);
+    expect(offline.store.conversations.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(second.zimbra.soapNames).toEqual([]);
+
+    expect(await offline.store.act('flag', ['c1'])).toBe('queued');
+    expect(offline.store.conversations[0].flags.flagged).toBe(true);
+    expect(mailOutboxKeys('u')).toHaveLength(1);
+    expect(second.zimbra.soapNames).toEqual([]);
+
+    // The network is back: the session opens, the copy gives way, the action is replayed ONCE.
+    await second.session.signIn(ADDRESS, 'pw', true);
+    expect(offline.store.deviceAccount).toBeNull();
+    await offline.outbox.drain();
+    await offline.outbox.drain();
+    expect(second.zimbra.soapNames.filter((n) => n === 'ConvActionRequest')).toHaveLength(1);
+    expect(mailOutboxKeys('u')).toEqual([]);
+  });
+
+  it('shows nothing offline for a mailbox it holds no copy of', async () => {
+    const { store } = withLocal(setup());
+    expect(await store.showDeviceCopy(ADDRESS)).toBe(false);
+    expect(store.offline).toBe(false);
+  });
+
+  it('a mailbox sign-out erases the copy and what is owed', async () => {
+    const base = setup();
+    const { store } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.ensureFolders();
+    await vi.waitFor(() => expect(mailLocalCopyKeys('u').length).toBeGreaterThan(0));
+    await base.session.signOut();
+    expect(mailLocalCopyKeys('u')).toEqual([]);
+    expect(mailOutboxKeys('u')).toEqual([]);
   });
 });
