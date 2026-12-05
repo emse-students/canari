@@ -850,7 +850,7 @@ dependencies = [
  "rand",
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "x-wing",
  "x25519-dalek 2.0.1",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "mls-core"
-version = "1.8.4-alpha.7"
+version = "1.9.0-alpha.1"
 dependencies = [
  "argon2",
  "base64",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "mls-wasm"
-version = "1.8.4-alpha.7"
+version = "1.9.0-alpha.1"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.2.17",
@@ -1383,7 +1383,7 @@ dependencies = [
  "rand_chacha 0.3.1",
  "rand_core 0.10.1",
  "rand_core 0.6.4",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "thiserror",
  "tls_codec",
 ]
@@ -1821,9 +1821,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",

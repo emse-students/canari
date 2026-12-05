@@ -37,8 +37,10 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
   const STORED_PARENT = '00000000-0000-4000-8000-0000000000cc';
 
   /** The real guard and controller over a service granting exactly `bitmask` to `member`. */
-  function harness(bitmask: number) {
+  function harness(bitmask: number, kind: 'association' | 'list' | 'institution' = 'association') {
     const service = {
+      // Read only when the body carries a field an institution keeps to the platform admin.
+      kindOf: jest.fn(() => Promise.resolve(kind)),
       mayAct: jest.fn((userId: string, associationId: string, flag: number) =>
         Promise.resolve(userId === 'member' && associationId === ASSO && (bitmask & flag) !== 0)
       ),
@@ -168,6 +170,21 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
     const { controller, service } = harness(F.MANAGE_MEMBERS);
     await controller.update(ASSO, 'member', undefined, { archived: true });
     expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true });
+  });
+
+  it("keeps an institution's archive to the platform admin, MANAGE_MEMBERS holder or not (2026-12-02)", async () => {
+    const { controller, service } = harness(F.MANAGE_MEMBERS | F.EDIT_PROFILE, 'institution');
+    const body = await refusal(controller.update(ASSO, 'member', undefined, { archived: true }));
+    expect(body).toMatchObject({
+      code: ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
+      fields: ['archived'],
+    });
+    expect(service.update).not.toHaveBeenCalled();
+    // Its profile stays its own; the platform admin archives it.
+    await controller.update(ASSO, 'member', undefined, { name: 'x' });
+    await controller.update(ASSO, 'admin', 'true', { archived: true });
+    expect(service.update).toHaveBeenCalledWith(ASSO, { archived: true });
+    expect(service.kindOf).toHaveBeenCalledTimes(2);
   });
 
   it('lets a holder of MANAGE_PRODUCTS alone save the cotisation settings it is offered', async () => {

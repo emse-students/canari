@@ -148,6 +148,10 @@ gated by the community's own grant (`memberCanModerate`) - not under `/api/moder
   pending report names a member row that no longer exists.
 - The client: the community's "Modifier les pseudos" screen draws a "Pseudos signalés" section to a
   moderator, with a clear and a dismiss control per report.
+- **A new nickname report is TOLD to the community's moderators** who may judge it (owner, 2026-12-01,
+  [decisions](decisions/owner-decisions-of-2026-12-01.md)), by bell and push - the platform admins only
+  when none can - and leaves their bells once anyone clears or dismisses it
+  ([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
 - The journal and the notice of these acts wait for their own entries
   ([journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
 
@@ -173,7 +177,59 @@ The refusal is `409` with `{ code: 'ALREADY_REPORTED' }`. The client reads the c
 
 Five pending reports on a post set `hiddenByModeration`, which drops it from every feed until a
 moderator restores or deletes it. The threshold has never fired on production. It is unchanged, and
-it counts `content_reports` - the only store there is.
+it counts `content_reports` - the only store there is. **Comments follow the same threshold since
+2026-11-30**: [a hidden comment](#a-hidden-comment).
+
+### A hidden comment
+
+Built 2026-11-30 (decisions 5, 15 and 17 of [moderation-authority](moderation-authority.md)).
+
+A comment can be HIDDEN without being deleted, by two actors, with ONE stored marker: `hidden: { by, at }`
+in the `posts.comments` jsonb (no migration), written only by `writeComments` under the post row's lock
+(`SS/posts/comment-write.ts`), so it cannot lose or resurrect a concurrent reply.
+
+| `by` | Who | How |
+| --- | --- | --- |
+| `author` | the post's PUBLISHER (`publishesPost`: its author, or a `POST_AS_ASSO` holder for an association's post - the very predicate of `isPublisherOf`) | `POST /posts/:postId/comments/:commentId/hide` (`PostInteractionsService.hideComment`) |
+| `reports` | five pending `comment` reports (`AUTO_HIDE_THRESHOLD`, the post's own constant) | `ModerationService.fileCommentReport`: the report and the mark are ONE transaction; `hideAfterReports` (`SS/posts/comment-auto-hide.ts`) never overwrites a hide already there |
+
+- **Never a delete.** The row, its text, media, writer, likes and replies stay stored; nothing is released
+  and the replies stay shown. It is still COUNTED (`commentCount`), unlike a moderation tombstone.
+- **Who may hide** (`commentHideRights`, `SS/posts/comment-identity.ts`, served per comment as `canHide`):
+  the publisher, on a comment that is not its own - never one it wrote, nor one in the name of an
+  association it holds `POST_AS_ASSO` in (those it edits or deletes as their author). It never grants
+  `seesAccount`: an anonymous or association writer stays hidden from it. A platform admin or a BDE
+  moderator is not a publisher as such, and deletes instead.
+- **Who may restore** (`canRestore`, `mayRestoreComment`; `POST .../restore`): for the publisher's own hide
+  (`by: 'author'`), the publisher or whoever moderates the comment (`moderatesComment`, the platform
+  admin included); **for an auto-hide (`by: 'reports'`), the comment's moderators ONLY - never the
+  publisher** (lead, 2026-11-30, reversible): five readers' reports are not the publisher's to undo on a
+  comment under their own post. Rights are asked BEFORE the idempotent no-op, so a caller who may not is
+  refused 403 whatever the state (no oracle on whether it is hidden), and the `[MODERATION]` line is
+  logged only when the mark really changed. Pending reports stay for review; a later report past the
+  threshold hides it again, as for a post. A hide already there is kept (`by` stays `author`).
+- **What is served.** A reader who may not restore it gets a TRACE (`hidden: true`, `hiddenBy`, no text,
+  writer, likes or rights - the moderation tombstone's shape, with the client's own wording "hidden by
+  the post's author" / "after several reports"). Whoever may restore it reads it whole, with the mark.
+  **Its writer reads it as any comment and is told nothing** (decision 15: the owner's hide is a lighter
+  act than moderation, so no moderation notice applies; an auto-hide is no one's act - the charter's
+  first principle, "vos messages sont à vous" ([principes](../principes.md): the writer keeps reading
+  their own words, nothing is taken from them) and the sixth, kindness first: no public shaming of the
+  writer). The block filters exempt a hidden comment like a tombstone (`commentShownDespiteBlocks`, and
+  its SQL twin in `PostsService.postSelectBody`) - **only because what is served is the trace**: a reader
+  who would be served it WHOLE (the publisher, a moderator) and has a block with its unmasked writer gets
+  the trace instead (`CommentViewer.blockedWriterIds`, read in ONE query only when such a comment is
+  there), so a block never lets one read a blocked person's words.
+- **The bell keeps no preview of a hidden comment** (`hiddenCommentTextWithheldSql`,
+  `PostNotificationsService.withholdHiddenCommentText`): a `comment`, `reply` or comment-borne
+  `mention` row's `text` is blanked at the READ while the comment is hidden, for every recipient, and
+  comes back on a restore (nothing is rewritten).
+- **Likes and replies are not refused** on a hidden comment (unlike a tombstone): refusing them would tell
+  its writer, whom the decision keeps silent. Its likes are not served to those who read the trace.
+- **The journal** ([the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), 1.8.6) is
+  not built yet: until it lands the hide and the restore leave a `[MODERATION]` log line, and the
+  journal's helper is to be called from `setCommentHidden`.
+- **A live chat line is never auto-hidden** (decision 17): the live's chat reports are not `comment` reports.
 
 ### Retention: one policy, one place
 
@@ -192,6 +248,74 @@ The lazy purge is gone, the cron is the only mechanism, and its clock is `review
 `createdAt` - keying it on filing would purge an old report the day after it was finally handled.
 **A mechanism can be correct and still be dead if something upstream empties its population first.**
 
+The moderation journal follows the same policy, by its own weekly cron (`purgeModerationJournal`,
+Sunday 04:35): a row is deleted 90 days after the act. ONE constant, `HANDLED_MODERATION_RECORD_DAYS`
+(`moderation/moderation-journal.ts`), is both clocks - the cron of the reports reads it too.
+
+### The moderation journal (decision 13)
+
+Built 2026-12-02 (migration 195, [the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
+Every moderation act writes ONE row of `moderation_journal`, append-only, **in the act's own
+transaction**, through ONE helper, `journalModerationAct` (`moderation/moderation-journal.ts`): a
+failed or refused act writes none, and a journal write that fails takes the act down with it.
+
+- **The acts**: a report reviewed or dismissed; a mute and an unmute; a post hidden, unhidden,
+  unmasked (anonymity lifted) or deleted by staff; a comment removed, hidden or restored; a live cut,
+  a viewer removed, a chat line hidden; a broadcaster withdrawn or reinstated; a game score removed, a
+  game ban and its lift; a reported community nickname cleared by the platform admin; a moderation
+  READ of unpublished content (a post, its comments, a live's replay, a report's preview) - one row
+  per actor and target, deduplicated by a partial unique index, so reading again adds nothing. The
+  bio erasure is ADOPTED, not rewritten: the journal's read joins `bio_erasures` within the window.
+- **The capacity** is stored per row: `platform` (a global admin), `moderator` (a BDE's or an
+  institution's `MODERATE` member), `bureau` (a `POST_AS_ASSO` holder acting for its association's
+  place), `author` (a person on their own post or live). A caller states `owner`; the helper resolves
+  it to `bureau` or `author` from the place it reads in the same transaction.
+- **The place** is read AT the act and stored (association, place author, publisher), so a target
+  deleted since keeps its scope.
+- **Who reads a row** (`journalVisibleSql`, the lead's reading of 2026-11-15, reversible): its actor;
+  for a `moderator` row, whoever moderates the same place with the same authority - the BDE's
+  `MODERATE` members over a student's content (`bdeModeratesContentSql`), the institution's over its
+  own (`moderatesPublisherSql`), and an institution never reads a BDE's acts on students (**the red
+  line, owner 2026-12-01: an institution never moderates students**). The test mirrors the act's own
+  predicate (`bdeModeratesCommentSql`'s shape): the place in scope AND a comment's association
+  publisher in scope, or that publisher an institution the viewer moderates; for a `bureau` row, the
+  association's `POST_AS_ASSO` holders; a `platform` row only the platform admins, who read every row.
+  `GET /api/moderation/journal` has no door beyond sign-in: the scope IS the filter. A bureau holder
+  with no moderation flag is answered their bureau's rows by the route, but the moderation page's
+  door (`isContentModerator`) sends them away: today they read it through the API only.
+- **What a row names**: the actor (that is the point), the place, and a person only when the person
+  was the act's TARGET (as the queue names a reported account). The person behind a post or comment is
+  never named - an anonymous post stays anonymous. The person acted on does not read a row about them
+  unless they took the act: `journalVisibleSql` drops a row whose target is their account or whose
+  place author is them (their post, their live, their game score). A COMMENT's author is not stored -
+  the place is the post - so a comment's writer who is also a peer of the post's place reads the act on
+  it; the privacy policy says so. The notice is [its own entry](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+- **Where the place comes from, once the content is gone**: a report reviewed after the queue deleted
+  its post or comment takes the place of the deletion journaled moments before (the journal's latest
+  row on the same content); a purged live's, from its cut, then from its kept reported lines (the
+  owners migration 194 copies). A `nickname` report's place is the member who set the name. Only when
+  every source fails is a row written with no place, at warn.
+- **An institution's place never names a student to its bureau**: a `bureau` row on a person in an
+  institution's place (a viewer removed from its live) is read by its actor and the platform admin
+  only - an institution never moderates students (owner, 2026-12-01). The red line is read as acts on
+  a PERSON (the lead, 2026-12-02, reversible, [decision 13](moderation-authority.md#the-decisions-of-2026-11-15-owner)):
+  acts on content in the institution's own place - its posts, its lives - are read by its moderators
+  and bureau, the authority they already hold there.
+- **A tombstone is gone**: a comment a moderator removed under replies stays as a tombstone with its
+  id and no publisher; the place lookups skip it, so a report on it takes the removal's journaled
+  place rather than the bare post's.
+- **A repeated decision is no new act**: reviewing a report already in that state changes nothing and
+  writes no row (a conditional UPDATE); changing the decision is a new act. A cut journals one
+  `report_reviewed` per report it closes, as staff closing a chat line's reports do.
+- **Proof**: `moderation-journal.spec.ts` lists every route guarded by a moderation predicate or the
+  global-admin guard against the journal (a new act cannot forget it), checks every act literal is
+  written somewhere, and that nothing but the cron, the erasure and the helper writes the table;
+  `bde-moderation.integration.spec.ts` ("THE MODERATION JOURNAL") asserts the scope per place, the
+  dedupe, the rollback and the erasure against PostgreSQL.
+- **Exempt, deliberately**: the read of a queue's own lists (the hidden posts, the withdrawn
+  broadcasters, the standings, the bans) - they show state, not content; and a community's own
+  moderators renaming in their community ([parked](open-questions.md#is-a-communitys-own-moderation-journaled-parked-2026-12-02)).
+
 ### Who may read the queue
 
 `isContentModerator` (`MODERATES_SOMEWHERE_SQL`): a platform admin, a member holding `MODERATE` in a
@@ -208,6 +332,11 @@ reports, the hidden posts and the muted people of the spaces its BDE governs, an
 delete, unmask, mute, cut, review) asks the scope of its target - a 403
 `MODERATION_OUT_OF_SCOPE` outside it. The platform admin stays global. What "in scope" means per
 target is tabled in [profiles-and-access, D23 amended](profiles-and-access.md#d23-amended---moderate-is-scoped-and-only-the-author-edits-a-post-2026-11-02).
+**A new report is told to its scope's moderators too (owner, 2026-12-01: *"Oui, ceux du
+périmètre"*, [decisions](decisions/owner-decisions-of-2026-12-01.md)):** by bell and push, the global
+admins (*"Oui, toujours"*) and every moderator whose scope covers the reported content, a BDE's or an
+institution's, never the reporter, cleared for all once anyone handles it
+([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
 
 **A post's integrity: only its author changes its text (owner, 2026-11-02).** Moderation hides,
 deletes and unmasks; it never edits. Neither a BDE moderator nor the platform admin may change
@@ -444,6 +573,55 @@ moderator outside its scope is served no pin and no unmask capability, so it can
 in its scope - which says the author belongs to another BDE's spaces. This follows from the rule that
 moderation goes to the author's BDE: serving the controls to the right BDE alone is what tells the
 others they are not it.
+
+### A moderator erases a bio (decision 16, 2026-11-30)
+
+An offensive bio used to end in a mute, which leaves the text up. The platform admin and a BDE moderator
+of one of the person's spaces may now EMPTY it ([moderation-authority](moderation-authority.md), decision 16:
+erased, never rewritten).
+
+- **The route** is core-service's, because `users.bio` is its column: `POST /api/users/:id/bio/erase`
+  (`users/bio-erasure.controller.ts`), 204, body `{ reason }` (required) and NOTHING else. A `bio` or any other field is a
+  400 `BIO_ERASURE_TAKES_NO_TEXT` (the route's own pipe, `dto/erase-bio.dto.ts`: the global pipe would strip it
+  silently), so the route can never become a rewrite. The write is `UsersService.eraseBio`, one column-scoped
+  `UPDATE ... SET bio = NULL`; an erased bio reads empty everywhere (`bio: null`), a deleted person is a 404, an
+  already empty bio is not an error.
+- **The platform admin** (`x-global-admin`) is global. **A BDE moderator is judged by social-service**, never by a
+  copy of the predicate: core-service holds no association membership. `BioErasureService` posts
+  `{ moderatorId }` to `POST /api/internal/moderation/users/:userId/may-moderate` with the internal secret
+  (`internal/internal-moderation.controller.ts`), which runs `AssociationsService.assertModeratesUser`: the door
+  (`isContentModerator`), then `mayModerateUser` (`bdeModeratesUserSql`), the predicate of the mute. A refusal is the
+  mute's typed 403 (`MODERATOR_REQUIRED`, `MODERATION_OUT_OF_SCOPE`, `MODERATION_OUTSIDE_OWN_INSTITUTION`), forwarded
+  untouched, so the one client wording (`describeModerationRefusal`) covers it. **A failure to ASK** (social-service
+  down, a timeout, the secret refused, ANY answer but `200 { allowed: true }`, a 403 carrying no known moderation code - a bad secret or a proxy - which also logs at ERROR) is a typed 503 `BIO_ERASURE_SCOPE_UNAVAILABLE` and nothing is erased.
+- **The reports queue.** A `user` report offers *Effacer la bio* beside the mutes, drawn from the same
+  `canMuteReportedUser` the server serves (the reach of the two acts is the same, per the grid); the act then
+  reviews the report. A failed erasure leaves it pending; an erasure that succeeded and a review that then failed says so ("bio effacée, signalement toujours ouvert"). The button is drawn on a pending report only. A post or a comment report does not offer it: the bio is a
+  person's text, and the report to file is the person's.
+- **Recorded and recoverable** (lead's decision, 2026-11-30, reversible; [principe 2](../principes.md), the essential
+  is never lost): the erasure writes ONE row of `bio_erasures` (core-service migration 035) - the target, the actor,
+  their role (`platform-admin` or `bde-moderator`), a REQUIRED reason and THE ERASED TEXT - in the SAME transaction as
+  `bio = NULL` (`UsersService.eraseBio`, the user row read `FOR UPDATE`), so a wrongful erasure is put back by hand
+  from the row and no record exists of an erasure that did not happen. A bio already empty writes nothing. The
+  reason is mandatory in the DTO and asked by the queue's dialog. [The journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)
+  (1.8.6) adopts this row rather than adding a store. Logs carry the full ids and the role, never the text.
+- **Retention** (lead, 2026-11-30, reversible: a fixed window, not a setting): the ERASED TEXT is kept 90 days, then
+  blanked by `BioErasureRetentionService` (hourly, idempotent, `BIO_ERASED_TEXT_RETENTION_DAYS`); the accountability
+  row (actor, role, reason, date) lives as long as the target's account and goes WITH it
+  (`bio_erasures_target` in `erasure-policy.ts`), and the actor's id is blanked to `[deleted]` when the actor's
+  account goes (`bio_erasures_actor`). It is a moderation record of the same category as reports
+  ([register](compliance/register-of-processing.md), row C12, and the privacy policy, both updated). Nobody reads it
+  in the app yet; the journal will show it to the moderator's peers.
+- **Two writers, one stale editor**: the erasure takes the per-subject erasure lock and refuses (409
+  `BIO_ERASURE_ACCOUNT_BEING_ERASED`) while the account is being erased, so it never records a row the erasure
+  would miss. A profile editor opened BEFORE the erasure and saved AFTER it writes the old bio back through the
+  person's OWN `PATCH /users/me`: that is the person's act on their own text, not a defect of the erasure, and the
+  record shows the earlier erasure; the moderator erases again. Documented, not blocked.
+- **The person may re-post a bio**: nothing blocks it. The record makes repeated abuse VISIBLE (several rows for one
+  target), which is the lever; the person is told by [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7).
+- **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not
+  covered. The mute's own guard (`ModerationController.assertModeratesUser`) delegates to the same
+  `AssociationsService.assertModeratesUser`: one answer for the mute and the erasure.
 
 ### Anonymous posts - the fourth control that predicate now gates
 

@@ -23,6 +23,7 @@
  */
 import { answerBaseRefreshRequest, classifyBase, republishBaseIfStale } from './staleBase';
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
+import type { PublishedBase } from '$lib/mls-client/IMlsService';
 
 describe('classifyBase - what a holder should do about a published base', () => {
   it('republishes when the base is behind and this device holds the current tree', () => {
@@ -183,7 +184,7 @@ describe('both base repairs report what the server did, in one wording (R-D3)', 
   const STALE = { groupId: 'group-1234abcd', baseEpoch: 283, activeEpoch: 284 };
 
   /** A stub whose publish answers `published`, with a tree current enough to be asked to publish. */
-  const holding = (published: { stored: boolean; baseEpoch: number } | null) =>
+  const holding = (published: PublishedBase | null) =>
     createMlsServiceStub({
       getEpoch: vi.fn().mockReturnValue(284),
       isGroupActive: vi.fn().mockResolvedValue(true),
@@ -229,6 +230,22 @@ describe('both base repairs report what the server did, in one wording (R-D3)', 
       expect(out).toContain('the server KEPT the base it had');
       expect(out).toContain('not newer');
       expect(out).not.toContain('the server took it');
+    });
+
+    it(`${repair.name} says the server's typed refusal of a base AHEAD of the group, at ERROR`, async () => {
+      const lines: string[] = [];
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await repair.run(
+        holding({ stored: false, baseEpoch: 285, refused: 'base-ahead-of-group' }),
+        (m) => lines.push(m)
+      );
+
+      const out = lines.join(' | ');
+      expect(out).toContain('base refused: epoch 285 is ahead of the group');
+      expect(out).not.toContain('the server took it');
+      expect(out).not.toContain('KEPT the base');
+      expect(error).toHaveBeenCalledTimes(1);
+      error.mockRestore();
     });
 
     it(`${repair.name} treats a publish that never landed as NEITHER`, async () => {

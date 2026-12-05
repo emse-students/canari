@@ -964,6 +964,8 @@
       onLikeComment={(id) => void thread.like(id)}
       onEditComment={(id, text) => thread.edit(id, text)}
       onDeleteComment={(id) => thread.remove(id)}
+      onHideComment={(id) => thread.setHidden(id, true)}
+      onRestoreComment={(id) => thread.setHidden(id, false)}
       onReport={handleReportComment}
       onLoadOlder={() => thread.loadMore()}
       hasMoreComments={thread.hasMore}

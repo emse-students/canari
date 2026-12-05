@@ -1,7 +1,10 @@
 import {
+  commentHideRights,
   commentIdentityOf,
   commentRights,
+  publishesPost,
   mayRemoveAsModerator,
+  mayRestoreComment,
   moderatesComment,
   serveComment,
   type AssociationCard,
@@ -239,5 +242,196 @@ describe('a block and a masked comment', () => {
     ];
     const page = pageComments(all, { blockedIds: ['blocked'], order: 'oldest' });
     expect(page.comments.map((c) => c.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('a hidden comment (decisions 5, 15 and 17 of the moderation authority)', () => {
+  const HIDDEN = {
+    ...PLAIN,
+    text: 'secret words',
+    likes: ['l1'],
+    hidden: { by: 'author' as const, at: '2026-11-30T00:00:00.000Z' },
+  };
+  const publisher = (over: Partial<CommentViewer> = {}) =>
+    viewer({ isPostPublisher: true, ...over });
+
+  it('is served to an ordinary reader as a trace: no words, no writer, no likes, no control', () => {
+    const out = serveComment(HIDDEN, viewer(), POST, CARDS);
+    expect(out).toEqual({
+      id: 'c3',
+      parentId: null,
+      createdAt: undefined,
+      text: '',
+      likes: [],
+      hidden: true,
+      hiddenBy: 'author',
+      canEdit: false,
+      canDelete: false,
+      canHide: false,
+      canRestore: false,
+    });
+    expect(JSON.stringify(out)).not.toContain('writer');
+    expect(JSON.stringify(out)).not.toContain('Ada');
+  });
+
+  it('is read whole by the post publisher and by a moderator of the comment, who may restore it', () => {
+    for (const v of [publisher(), governingModerator(), viewer({ isGlobalAdmin: true })]) {
+      const out = serveComment(HIDDEN, v, POST, CARDS);
+      expect(out.text).toBe('secret words');
+      expect(out.hidden).toBe(true);
+      expect(out.hiddenBy).toBe('author');
+      expect(out.canRestore).toBe(true);
+    }
+  });
+
+  it('is read whole by its writer, who is told nothing: no mark, no restore', () => {
+    const out = serveComment(HIDDEN, viewer({ viewerId: 'writer' }), POST, CARDS);
+    expect(out.text).toBe('secret words');
+    expect(out).not.toHaveProperty('hidden');
+    expect(out.canRestore).toBe(false);
+  });
+
+  it('keeps an anonymous writer anonymous even for the publisher who restores it', () => {
+    const out = serveComment({ ...ANON, hidden: HIDDEN.hidden }, publisher(), POST, CARDS);
+    expect(out.text).toBe('x');
+    expect(out.userId).toBeUndefined();
+  });
+
+  it('does not reveal an association writer to the publisher either', () => {
+    const out = serveComment({ ...ASSO, hidden: HIDDEN.hidden }, publisher(), POST, CARDS);
+    expect(out.userId).toBeUndefined();
+  });
+
+  it('a moderator who does not moderate the comment publisher reads the trace (an institution comment)', () => {
+    const out = serveComment(
+      { ...ASSO, hidden: HIDDEN.hidden },
+      viewer({ isModerator: true }),
+      POST,
+      CARDS
+    );
+    expect(out.text).toBe('');
+    expect(out.canRestore).toBe(false);
+  });
+});
+
+describe('an auto-hide (five reports) is restorable by the comment moderators only', () => {
+  const REPORTED = {
+    ...PLAIN,
+    text: 'reported words',
+    hidden: { by: 'reports' as const, at: '2026-11-30T00:00:00.000Z' },
+  };
+
+  it('is not restorable by the post publisher, who reads the trace', () => {
+    const out = serveComment(REPORTED, viewer({ isPostPublisher: true }), POST, CARDS);
+    expect(out.text).toBe('');
+    expect(out.canRestore).toBe(false);
+    expect(mayRestoreComment(REPORTED, viewer({ isPostPublisher: true }))).toBe(false);
+  });
+
+  it('is restorable by a moderator of the comment and by the platform admin, who read it whole', () => {
+    for (const v of [governingModerator(), viewer({ isGlobalAdmin: true })]) {
+      const out = serveComment(REPORTED, v, POST, CARDS);
+      expect(out.text).toBe('reported words');
+      expect(out.hiddenBy).toBe('reports');
+      expect(out.canRestore).toBe(true);
+      expect(mayRestoreComment(REPORTED, v)).toBe(true);
+    }
+  });
+
+  it('a publisher own hide stays the publisher to undo, whatever the state is asked about', () => {
+    const own = { ...PLAIN, hidden: { by: 'author' as const, at: 'x' } };
+    expect(mayRestoreComment(own, viewer({ isPostPublisher: true }))).toBe(true);
+    expect(mayRestoreComment(PLAIN, viewer())).toBe(false);
+  });
+});
+
+describe('a hidden comment read by someone who blocked its writer is a trace, never the words', () => {
+  const HIDDEN = { ...PLAIN, text: 'words', hidden: { by: 'author' as const, at: 'x' } };
+
+  it('serves the trace to a publisher or moderator who has a block with the writer', () => {
+    for (const base of [{ isPostPublisher: true }, { isGlobalAdmin: true }]) {
+      const blocked = viewer({ ...base, blockedWriterIds: new Set([HIDDEN.userId as string]) });
+      const out = serveComment(HIDDEN, blocked, POST, CARDS);
+      expect(out.text).toBe('');
+      expect(out.canRestore).toBe(false);
+      expect(serveComment(HIDDEN, viewer(base), POST, CARDS).text).toBe('words');
+    }
+  });
+
+  it('does not unmask an anonymous writer through a block: the filter never applied to it', () => {
+    const anon = { ...ANON, hidden: { by: 'author' as const, at: 'x' } };
+    const v = viewer({ isPostPublisher: true, blockedWriterIds: new Set([anon.userId as string]) });
+    expect(serveComment(anon, v, POST, CARDS).text).toBe('x');
+  });
+});
+
+describe('who may hide a comment: the post publisher, never on its own words', () => {
+  const publisher = (over: Partial<CommentViewer> = {}) =>
+    viewer({ viewerId: 'post-author', isPostPublisher: true, ...over });
+
+  it('lets the publisher hide another person comment, never delete or edit it', () => {
+    expect(commentHideRights(PLAIN, publisher()).canHide).toBe(true);
+    expect(commentRights(PLAIN, publisher()).canDelete).toBe(false);
+    expect(commentRights(PLAIN, publisher()).canEdit).toBe(false);
+  });
+
+  it('refuses an ordinary reader, a moderator and a platform admin as such', () => {
+    for (const v of [viewer(), governingModerator(), viewer({ isGlobalAdmin: true })]) {
+      expect(commentHideRights(PLAIN, v).canHide).toBe(false);
+    }
+  });
+
+  it('leaves the publisher own comments, and those in the name of an association it holds, outside the hide', () => {
+    expect(commentHideRights({ ...PLAIN, userId: 'post-author' }, publisher()).canHide).toBe(false);
+    expect(
+      commentHideRights(ASSO, publisher({ managedAssociationIds: new Set(['asso-1']) })).canHide
+    ).toBe(false);
+    // An association the publisher does not hold is another body's words: hideable.
+    expect(commentHideRights(ASSO, publisher()).canHide).toBe(true);
+  });
+
+  it('hides an anonymous comment without learning its writer', () => {
+    expect(commentHideRights(ANON, publisher()).canHide).toBe(true);
+    expect(serveComment(ANON, publisher(), POST, CARDS).userId).toBeUndefined();
+  });
+
+  it('never hides a moderation tombstone, nor a comment already hidden', () => {
+    expect(commentHideRights({ ...PLAIN, removedByModeration: true }, publisher()).canHide).toBe(
+      false
+    );
+    const hidden = { ...PLAIN, hidden: { by: 'reports' as const, at: 'x' } };
+    expect(commentHideRights(hidden, publisher()).canHide).toBe(false);
+    expect(commentHideRights(hidden, publisher()).canRestore).toBe(false);
+    // A publisher's own hide is theirs to undo; an auto-hide is not.
+    const own = { ...PLAIN, hidden: { by: 'author' as const, at: 'x' } };
+    expect(commentHideRights(own, publisher()).canRestore).toBe(true);
+  });
+
+  it('offers no restore on a comment that is not hidden', () => {
+    expect(commentHideRights(PLAIN, publisher()).canRestore).toBe(false);
+    expect(commentHideRights(PLAIN, viewer({ isGlobalAdmin: true })).canRestore).toBe(false);
+  });
+});
+
+describe('publishesPost', () => {
+  it('is the author of a personal post and a POST_AS_ASSO holder of an association post', () => {
+    expect(publishesPost({ authorId: 'u', associationId: null }, 'u', new Set())).toBe(true);
+    expect(publishesPost({ authorId: 'u', associationId: null }, 'v', new Set())).toBe(false);
+    // An officer who wrote an association post is not its publisher unless they hold the flag.
+    expect(publishesPost({ authorId: 'u', associationId: 'a' }, 'u', new Set())).toBe(false);
+    expect(publishesPost({ authorId: 'u', associationId: 'a' }, 'v', new Set(['a']))).toBe(true);
+    expect(publishesPost(undefined, 'u', new Set())).toBe(false);
+    expect(publishesPost({ authorId: 'u' }, undefined, new Set())).toBe(false);
+  });
+});
+
+describe('a hidden comment and the block filters', () => {
+  it('is shown to a reader blocked with its writer, as a tombstone is: hiding it would answer who wrote it', () => {
+    const hidden = { id: 'h', userId: 'blocked', hidden: { by: 'author' } };
+    const all = [{ id: 'p', userId: 'other' }, hidden];
+    expect(pageComments(all, { blockedIds: ['blocked'] }).comments.map((c) => c.id)).toEqual([
+      'h',
+      'p',
+    ]);
   });
 });

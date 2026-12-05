@@ -2,7 +2,7 @@
  * User id inside `@[…]` - 64 lowercase hex chars (OIDC sub, no dashes).
  * @see {@link EXAMPLE_MENTION_USER_ID}
  */
-export const MENTION_USER_ID_PATTERN = '[0-9a-f]{64}';
+const MENTION_USER_ID_PATTERN = '[0-9a-f]{64}';
 
 /** Example OIDC sub (64 hex, no dashes) - use in tests and docs. */
 export const EXAMPLE_MENTION_USER_ID =
@@ -27,7 +27,7 @@ export function isMentionUserId(value: string): boolean {
 /** Extracts user IDs from `@[id]` tokens (deduplicated, normalized). */
 export function extractMentionUserIds(text: string): string[] {
   const ids = new Set<string>();
-  for (const match of text.matchAll(MENTION_UUID_TOKEN_RE)) {
+  for (const match of text.matchAll(mentionTokenInTextRegex())) {
     ids.add(normalizeMentionUserId(match[1]));
   }
   return [...ids];
@@ -38,9 +38,22 @@ export function formatMentionToken(userId: string): string {
   return `@[${normalizeMentionUserId(userId)}]`;
 }
 
-/** Regex for `@[id]` in post markdown (negative lookbehind, same id format). */
+/**
+ * THE ONE SOURCE of the mention token as READ IN TEXT (post markdown, comments, chat, notification
+ * rows, previews): `@[` + 64 hex + `]`, not directly after a backslash (an escaped token) or `[` (a
+ * link label `[@[id]](url)`, which must not become a nested link). Group 1 is the id.
+ *
+ * NO GUARD ON WORD CHARACTERS, ON PURPOSE. The old lookbehind `(?<![[\w@./&#(])` was copied from the
+ * hashtag pattern (where a preceding word character keeps `a#b` out); a token is no e-mail, URL or
+ * entity, and the guard made `Super film@[id]` (a reply typed before its prefilled token) show raw
+ * hex while the server notified the person. The server `MENTION_TOKEN_RE` (`push-content.ts`) is
+ * the same pattern, pinned by `mentionGrammar.test.ts`.
+ */
+export const MENTION_TOKEN_IN_TEXT_SOURCE = `(?<![\\\\[])@\\[(${MENTION_USER_ID_PATTERN})\\]`;
+
+/** A fresh global regex over {@link MENTION_TOKEN_IN_TEXT_SOURCE} (no shared `lastIndex`). */
 export function mentionTokenInTextRegex(): RegExp {
-  return new RegExp(`(?<![[\\w@./&#(])@\\[(${MENTION_USER_ID_PATTERN})\\]`, 'gi');
+  return new RegExp(MENTION_TOKEN_IN_TEXT_SOURCE, 'gi');
 }
 
 /**

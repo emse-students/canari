@@ -170,11 +170,12 @@ application computed from the same profile, so no application keeps a hard-coded
 - **D20 - A new publishing entity type, "Institution"** (Ecole, ME, Alumni association), beside
   association and list, to publish in its own name and propose events. Its members are added
   NOMINATIVELY by an admin: declaring "personnel ME" proves nothing (D8) and only informs the
-  directory. Since 2026-11-02 the server holds "an admin" to the PLATFORM administrator: adding,
-  editing or removing an institution's member is a 403
-  `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY` for anyone else, its own members and a BDE
-  super-admin included, and handing one of its members `MANAGE_MEMBERS` is a 400 of the same code
-  ([association-permissions](association-permissions.md#the-grant-ceiling-who-may-write-which-bits-2026-11-02)).
+  directory. From 2026-11-02 to 2026-12-02 the server held "an admin" to the PLATFORM
+  administrator alone; **since 2026-12-02 (owner) an institution manages its own members as an
+  association does**: its `MANAGE_MEMBERS` holders, under the grant ceiling and the last-manager
+  guard, the first of them named by the platform admin
+  ([association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)).
+  A BDE super-admin still never touches them (below).
   **No BDE manages an institution, ever** (owner, 2026-11-02: "une institution n'a personne au
   dessus"): its audience reaching a BDE's space confers no super-admin tier (archive, members,
   profile, audience, delete). `holdsBdeFlagOverSql` carries the condition once, so every management
@@ -404,9 +405,10 @@ reads the verified id_token once at its callback and discards the rest
      read on production: every client that is code here sends `grant_type=authorization_code`; the
      `/authorize` log holds 198 of 198 `response_type=code`; since 2026-03-05, no `login` event
      carries a token/app-password method, and no device token exists;
-   - the brand's unset `flow_invalidation` / `flow_user_settings` STAY unset. authentik looks a
-     missing brand flow up by designation, measured: `/flows/-/default/invalidation/` answers
-     `302` to `default-invalidation-flow`. The settings flow is WP4's to decide;
+   - the brand's `flow_user_settings` stays unset (WP4's to decide). Its `flow_invalidation` was
+     unset too, until #4438 NAMED it `default-invalidation-flow`: authentik looks a missing brand flow
+     up by designation and slug order, and the passing-leave flow added then would have sorted first
+     ([visitor-sign-in](visitor-sign-in.md), [authentik](infrastructure/authentik.md));
    - the brand CSS header no longer says "paste this into the admin UI";
    - the OOBE instance: re-applying it changes no object (measured, rolled back), so the `error` is
      a status only. **Reset on production 2026-09-30 with the user's go**, through authentik's own
@@ -1307,15 +1309,28 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
     on the sibling sites**: each site erases those under its own rules, as for any person who leaves
     MiConnect; only the duplicate's account, which the merge made Canari's business, is erased by a
     job. The daily report names every job pending over 24 h and every blocked one, and the admin
-    page shows each closed merge's three site states.
+    page shows each closed merge's three site states. A closed merge with NO job at all is shown on
+    the page as an anomaly "signalée dans les journaux du serveur", and the daily report is that line
+    (`NO JOBS merge=<id>`, at error, `jobless=N` in the summary; `isJobless` over `closedMerges`, the page's own
+    population) - until 2026-12-03 nothing logged it, and the page's promise was untrue.
   - **Idempotence from durable state**: the job row says what is owed, the site's own tables say what
     is done - a duplicate subject with no account is `absent`, whether it never signed in or the
     first call already moved it.
   - **The subjects.** `merge` reads both accounts' `uid` while they exist and stores them on the row
     (`duplicateSubject`, `targetSubject`); an open row from before `1.8.3` is backfilled at its next
-    reading while the duplicate exists. A merge that completed before `1.8.3` has no subject left in
-    MiConnect: its jobs are written once, by hand, from the subject the private operations notes
-    recovered (a production data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)).
+    reading while the duplicate exists. **TWO merges completed before `1.8.3`** (both on 2026-11-26,
+    under `1.8.2`, while the job table did not exist - migration 030 ran on 2026-11-28; their
+    `completedBy` is null for the same reason): neither has a subject left in MiConnect, so their jobs
+    are written once, by hand, from the subjects the private operations notes recovered (a production
+    data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)). The first
+    reading of 2026-11-26 saw only one of them: the second completed three hours after it. Each
+    duplicate subject is recovered by proof, not by name - `sha256("<pk>-<install id>")` over the
+    pks MiConnect no longer holds, matched against the digest the duplicate's Canari erasure journalled
+    (`account_erasure_jobs."subjectId"` = `sha256:` of the Canari id, which IS the subject). Read
+    2026-12-03: on the sibling sites each duplicate left only an EMPTY MiGallery `users` row (no
+    session, favourite, grant or face data) and nothing on Sky or Le Cercle, and both targets hold
+    their own MiGallery account - so each repair owes MiGallery a `transferred` and the other two an
+    `absent`.
 - **D55 - The manual merge: the admin decides identity, with a written reason** (owner, item 2,
   amends D51 for this path only). On `/admin/alumni-duplicates`, beside each duplicate, "Rattacher à
   un autre compte" opens a search of MiConnect accounts (the editor's user search, by name) that lists
@@ -1668,16 +1683,18 @@ foreign key, since what it names depends on the kind.
   - Refusals: a personal post (400), the post's own association (400), a non-`association` type
     (400; institutions join with 6e), a hidden, scheduled or expired post (404), and a muted
     actor.
-- **Who is notified** (`association_repost`): only the readers who see the post FOR THE FIRST TIME,
-  minus its author. The republication transaction locks the post row (`FOR UPDATE`) and, BEFORE it
-  inserts the row, asks `NEWLY_REACHED_BY_REPUBLICATION_SQL` - the association's readers who cannot
-  see the post now. With visibility monotone, that is exactly "after minus before", read from state
-  and never from a clock. The announce sweeper stamps `feedNotifiedAt` and reads its recipients in
-  ONE transaction, under the same lock. So:
+- **Who is notified** (`association_repost`) - AMENDED 2026-12-03, see
+  [the repost audience](#the-repost-audience-owner-2026-12-03-amending-d38): an ENTITY post's repost
+  tells the carrier's readers whom NOTHING has told about the post (the ledger `post_told`) - the newly
+  reached AND the readers who already saw it and were not told - minus its author and the member who
+  reposts. (Until 2026-12-03 only "the readers who see the post FOR THE FIRST TIME": that remains
+  the rule for a PERSONAL post, D38b.) The republication transaction locks the post row
+  (`FOR UPDATE`) and reads the audience under it. The announce sweeper stamps `feedNotifiedAt` and
+  reads its recipients in ONE transaction, under the same lock. So:
   - a republication before the first announce adds nothing of its own, and the sweep tells
     everyone;
-  - a republication after it tells only the new readers;
-  - nobody is told twice.
+  - a republication after it tells the carrier's never-told readers;
+  - nobody is told twice by the announce family: the ledger `post_told` is what the next one reads.
 - **Removal**: hiding a post (moderation, manual or automatic) deletes its republications and its
   pending repost proposals in the same transaction. Deleting a post cascades through the foreign
   key and the trigger.
@@ -1714,6 +1731,84 @@ run against a real PostgreSQL with 073 applied:
 - hide and delete removing everything.
 
 A control that drops the `NOT visible-before` term from the newly-reached SQL fails 3 cases.
+
+### The repost audience (owner, 2026-12-03, amending D38)
+
+The owner asked: when an association reposts a post, is its audience notified? It should be. It
+was, but only the readers the repost newly reached; a reader of the republisher who already saw the
+post (a member of both associations, a reader who joined a space after the announcement) was told by
+nothing. **Decision:** an ENTITY post's repost tells the republisher's readers whom nothing has told
+about that post - the same audience a new post by that association would tell - and tells each of
+them **at most once, across the announcement and every repost** (the "announce family": the
+`association_post` and `association_repost` notices; a trend, a mention, a comment or a member repost
+are other notices with their own rules).
+
+- **The ledger, `post_told` (migration 196).** One row per (post, recipient), modelled on
+  `member_repost_notices` (migration 123, primary key `(postId, recipientId)`, cascade on the post,
+  erased with the account) and NOT an extension of it: that table means "told through a MEMBER repost"
+  and deliberately leaves a first-hand reader unrecorded, a meaning the member repost's rule depends
+  on. `via` records the writer: `announce`, `repost` or `backfill`.
+- **Why not the bell rows.** `post_notifications` rows are purged after 90 days and deleted by other
+  paths (a comment's removal, a withdrawn republication, an erasure), so "no row" is not "never
+  told", and a repost of an older post would have told everyone again. A ledger never purged but
+  with the post removes the clock and every such path.
+- **Who is told** (`NOTIFY_ON_ASSOCIATION_REPOST_SQL`): the carrier's readers the "Entre étudiants"
+  and institution gates admit, minus the post's author and the member who reposts, minus the readers
+  the ledger or `member_repost_notices` holds. Two groups: those who cannot see the post (D38 as it
+  was) and those who see it and were not told.
+- **One statement, one claim.** The audience is `INSERT INTO post_told ... SELECT <audience> ON
+  CONFLICT DO NOTHING RETURNING "recipientId"`: the ledger row IS the claim, so a reader is handed to
+  exactly one caller whatever interleaves. It runs under the post's `FOR UPDATE` lock, held for that
+  statement only; the bell rows (`createNotificationRows`) and the push (`pushNotice`) are written
+  AFTER the commit from what RETURNING answered, so the push addresses exactly the rows written and
+  the lock no longer covers an association read, a category read or an N-row save.
+- **The announce window.** The sweep (`PostAnnounceScheduler`) stamps `feedNotifiedAt` and writes its
+  bell rows later. Its recipients statement (`ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL`) now
+  also records every recipient in `post_told` (`via = 'announce'`), in the SAME transaction as the
+  stamp, so no instant exists at which a post reads "announced" with no ledger: a repost either
+  sees the stamp and so the complete ledger, or sees the post unannounced, tells and records
+  nobody, and the sweep (which runs after its republication row exists) tells those readers itself.
+- **The group "could see it, was not told" needs the announcement's own record.** It is asked only
+  for a post with a `via = 'announce'` row. A post announced before migration 196 has none: its
+  announcement may have told readers by bell rows since forgotten, so a repost of it tells only the
+  newly reached, as before (the migration backfills the bell rows of the last 90 days as `backfill`
+  pairs so those readers are not told twice either). A post whose announcement reached nobody has no
+  `announce` row either: its late joiners are not told, the conservative side.
+- **Loss over repetition.** The ledger says "do not ring again", never "was rung". If the process
+  dies between the commit and the bell rows, those readers are not told: at-most-once, deliberate
+  (principle 3), and logged at `error` with the count when the rows or the push fail.
+- **Blocks: none, as the announcement has none.** An entity post speaks as its association and the
+  member who published or reposted it is never shown (decision 11,
+  [moderation-authority](moderation-authority.md)), so a block between two people has nothing to
+  withhold, and withholding on it would tell the blocked person who the member is. Until this
+  revision the first draft excluded readers blocked either way with the author or the reposter; that
+  was stricter than the announcement and is removed. A MUTE and the `posts` category switch are the
+  push's (bell, `fanOutPush`, keyed on the republishing association): the row is written, the push is
+  withheld. Text unchanged: "X a relayé une publication".
+- **A personal post (D38b) is unchanged**: it is announced to its author's followers only, so "every
+  reader who sees it" would be a new audience for it, not the same one.
+- **Charter, principle 3 (your attention is not for sale).** A repost is a second reason to ring for
+  something the reader may already know. What makes it acceptable is the cap: one announce-family
+  notice per person per post, whoever reposts it and however many times. Without it, three
+  associations reposting one post would ring a member of all three three times; with it they ring
+  once. Principle 2 (the essential is never lost) holds: the post stays in the feed whatever is
+  rung.
+- **Storage.** One row per (entity post, reader told), kept as long as the post: about one row per
+  notification the sweep already writes, without the 90-day purge. The backfill is additive and
+  bounded (the bell's 90 days, about 24,000 rows measured on 2026-11-03) and destroys nothing.
+- **Locking.** An already announced entity post takes only `FOR KEY SHARE` (its stamp is committed
+  with its ledger and never reset), after an unlocked read of the stamp; a personal post or one not
+  announced yet takes `FOR UPDATE` and reads the stamp under it. A moderation hide is not held back
+  by `KEY SHARE` on its own, so BOTH hide writers (`ModerationService` auto-hide and
+  `PostsService.moderatePostFlag`) take the post `FOR UPDATE` before their flag UPDATE: the hide waits
+  for the repost to commit and its republication delete then sees the row (a `FOR SHARE` would have
+  blocked every comment, which updates the post row). The hidden flag is read under the repost's lock,
+  so a post hidden before it is a 404. A double click is a 409 before the audience statement runs.
+- **Measured** (EXPLAIN ANALYZE on PostgreSQL 18, 20,000 readers, 5,000 reached, 15,000 already in the
+  ledger): about 3.1 s, the "announced" marker tested before the visibility predicate or after it
+  (3.2 s / 3.1 s and 4.2 s / 3.1 s over two rounds: noise, the planner already tests the cheap term
+  early). The previous "newly reached" query took twice as long on the first fixture run. The time is
+  the existing visibility predicate per reader; the ledger is probed by its primary key.
 
 ### D38b - a personal post republished with its author's consent (decided 2026-10-19, as built)
 
@@ -2672,7 +2767,7 @@ An institution is an `associations` row of that type, so it reuses every mechani
   keeps deleting the associations and lists it governs. The edit page's `editRights(..).delete` follows (`editSections.ts`).
 - **Created by a global admin only** (D20, D24): `POST /api/associations` with `type: 'institution'` is a 403 for a BDE
   member holding MANAGE_ASSO, before any write. Since 2026-10-07 the UI is `/institutions/new` (button "Créer une institution" on `/institutions`, global admin only; the checkbox of `/associations/new` is gone), see [associations](frontend/modules/associations.md#one-header-and-one-creation-flow-for-the-three-directories-2026-10-07).
-- **Members are added nominatively** by the platform administrator alone (since 2026-11-02, D20 above; it was the existing member admin until then); **publishing in its name needs membership of it**
+- **Members are added nominatively** by its own `MANAGE_MEMBERS` holders or the platform administrator (since 2026-12-02, owner; the platform administrator alone from 2026-11-02, D20 above, [association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)); **publishing in its name needs membership of it**
   with `POST_AS_ASSO`, exactly as for an association (being personnel gives no right, D34-D36). Events are proposed with
   `PROPOSE_EVENT` the same way; the post composer and the event picker are type-agnostic.
 - **Republishing**: `REPUBLISHING_ASSOCIATION_TYPES` is now `association, institution` (a list still does not); the
@@ -2999,8 +3094,10 @@ ordinary review.
   follower" are live, and each user should be told once that followers now see their posts across
   spaces. Proof: WP-F5's matrix, and the Opus review.
 - **Notification volume.** A follow request is one push to one person; a repost notifies only the
-  newly reached, under the D38 lock, so a repost of a widely seen post notifies almost nobody.
-  Proof: the newly-reached spec counting zero for readers who already saw the post.
+  readers the ledger does not hold, under the D38 lock, so a repost of a widely seen post notifies
+  almost nobody (a member repost: the newly reached; an association's repost since 2026-12-03: also
+  the never-told, [at most one announce-family notice per person per post](#the-repost-audience-owner-2026-12-03-amending-d38)).
+  Proof: the specs counting zero for readers who already have a row.
 
 ### WP-F5 - accepted followers read across spaces, as built (2026-10-31)
 

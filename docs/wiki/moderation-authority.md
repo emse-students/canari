@@ -70,12 +70,17 @@ questions the first draft of this page left open, the same day.
    grants the first one.
 5. **The author of a post, or the `POST_AS_ASSO` holders for an association's post, may HIDE (never
    delete) another person's comment under it**: a tombstone like moderation's, never revealing an
-   anonymous writer. [WP](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md).
+   anonymous writer. Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 6. **A reported community nickname goes to that community's moderators**, the platform admin as
-   recourse; **a muted person cannot set nicknames**.
+   recourse; **a muted person cannot set nicknames**. *Amended 2026-12-01* (owner: *"Modérateurs,
+   admins en recours"*, [decisions](decisions/owner-decisions-of-2026-12-01.md)): the report is also
+   TOLD, by bell and push, to the community's moderators who may judge it, and to the platform admins
+   only when none can.
    Built: [moderation-and-blocking](moderation-and-blocking.md#community-nickname-reports).
 7. **An association's live is ended and moderated (chat lines, viewers) by its other `POST_AS_ASSO`
-   holders**, not only by the broadcaster. [WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md).
+   holders**, not only by the broadcaster. Built 2026-12-02 (`LivesService.speaksFor`, the one
+   predicate; L2, L4, L5); the bureau's own queue is the part left
+   ([WP](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md)).
 8. **Agenda: a BDE validates, rejects or deletes an event, but never rewrites another body's event
    text.** The same rule for **forms**, which the platform admin and the parent BDE's super-admin edit
    today. **Built 2026-11-30** ([what it is](#validate-never-rewrite-built-2026-11-30)).
@@ -127,6 +132,13 @@ questions the first draft of this page left open, the same day.
     visible des pairs"*. Who counts as a peer for each kind of act is the lead's reading, reversible
     ([the journal table](#the-journal-and-the-notice)).
     [WP](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+    **The red line in the journal, read by the lead (2026-12-02, reversible):** *"an institution never
+    moderates students"* is read as **acts on a PERSON**. An institution's moderators and bureau read
+    the acts on CONTENT within the institution's own place - its posts, its lives, the lines and
+    comments there - because that is the authority they already hold there (decision 4, decision 7);
+    they never read an act whose target is a person (a mute, a viewer removed from their live, a bio),
+    and never a BDE's act on a student's content (`journalVisibleSql`,
+    [mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)).
 14. **The person whose content was hidden or deleted: "Savoir seulement".** They see WHICH PLACE
     acted (the association, the BDE, the institution or the platform admin), never the person, and
     the reason when one was given. There is no appeal inside the app.
@@ -139,13 +151,30 @@ questions the first draft of this page left open, the same day.
     Decision 5's WP.
 16. **A bio: "Effacement par l'admin et le BDE".** Erase only, never rewrite, by the platform admin and
     the BDE in scope; the person is told (decision 14) and the act is journaled (decision 13).
-    [WP](backlog.d/p2-a-moderator-erases-a-bio.md).
+    BUILT (2026-11-30): [the mechanism](moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30); the notice and the journal follow their own entries.
+    **Lead's decision, 2026-11-30, reversible: an erasure is RECORDED and RECOVERABLE.** Its row
+    (`bio_erasures`: the actor, their role, a REQUIRED reason, and THE ERASED TEXT) is written in the same
+    transaction as the erasure, so a wrongful one can be put back by hand - [principe 2](../principes.md),
+    *the essential is never lost*; the person's own words are theirs - and the row is the one the journal
+    adopts, so the journal needs no second store. The erased text is kept 90 days then blanked; the accountability row lives as long as the person's account and goes with
+    it ([the processing](compliance/register-of-processing.md)).
 17. **Auto-hide extends to comments**, with the same threshold; live chat lines stay with the
     broadcaster and the bureau (no auto-hide). That a moderator of the comment restores an auto-hidden
-    one is the lead's reading, reversible (the post's rule).
-    [WP](backlog.d/p2-auto-hide-extends-to-comments.md).
+    one is the lead's reading, reversible; **since 2026-11-30 the post's publisher does NOT** (lead, reversible:
+    five readers' reports are not theirs to undo on a comment under their own post) - the publisher restores
+    only their own hide.
+    Built: [moderation-and-blocking](moderation-and-blocking.md#a-hidden-comment).
 18. **A live chat line is hidden by the live's moderators (the BDE, the bureau, the platform admin)
-    after the live ended**, as long as a report on it is open. Decision 7's WP.
+    after the live ended**, as long as a report on it is open. Built 2026-12-02 (L4); decision 7's WP.
+    **Narrowed by the lead, 2026-12-02 (review of #4378, reversible):** two acts, never one. STAFF (the
+    AP, a BM in scope, an IM on its institution's live) close the line's open reports - never on their
+    own line (403 `LIVE_CHAT_OWN_LINE`). THE BUREAU hides a line whose row still stands and touches NO
+    report: the reports and the kept text they carry stay with staff. **Holders are not staff** (the
+    lead's decision, reversible): otherwise a holder would close the reports on their own line or their
+    own live and the sweep would erase the evidence. Who is staff does not change - an IM closes the
+    reports on its OWN institution's live, students' lines included, as the grid below says. A caller
+    who is both staff and of the bureau gets both acts. The bureau's answer never depends on a report
+    being open, so its hide is no oracle of one.
 
 "The bureau" is an association's (or institution's) `POST_AS_ASSO` holders - the **HO** column below.
 
@@ -183,7 +212,7 @@ questions the first draft of this page left open, the same day.
 ## The grids
 
 Cell legend: **yes** / **no** / **-** (does not apply). **A cell is a GAP if and only if it carries a
-bracketed tag** (`[HIDE]`, ...): its text gives the target and `today: ...`, and the tag names
+bracketed tag** (`[NICK]`, ...): its text gives the target and `today: ...`, and the tag names
 the work package that closes it. A tag is upper-case
 letters or digits between square brackets that are not the text of a link (a link's text is followed
 by its target in parentheses, a tag never is); no other cell of a grid holds one. `in scope` means the scope of the role, as
@@ -225,21 +254,21 @@ the table above defines it.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Moderation read under a hidden post | yes (C1) | yes in scope (C1) | yes (C1) | no | no | no | no |
 | See the real writer (anonymous, association) | yes (C2) | yes in scope (C2) | yes (C2) | no, never | no | yes, their own | no |
-| Hide another's comment, silently (decisions 5, 15) | (delete covers it) | (delete covers it) | (delete covers it) | **yes** (today: no, C3) [HIDE] | - | - | no |
-| Restore a comment the place owner hid, silently (decision 15) | **yes** (today: no hide exists) [HIDE] | **yes in scope** (today: the same) [HIDE] | **yes** (today: the same) [HIDE] | **yes** (today: the same) [HIDE] | - | no | no |
+| Hide another's comment, silently (decisions 5, 15) | (delete covers it) | (delete covers it) | (delete covers it) | **yes**, never one of its own or in its association's name (C3) | - | - | no |
+| Restore a hidden comment, silently (decisions 15, 17) | **yes**, their own hide only, never an auto-hide (C3) | **yes in scope** (C3) | **yes** (C3) | **yes** (C3) | - | no | no |
 | Delete (a tombstone where a protected reply stays) | yes (C4) | yes in scope (C4) | yes, a person's under its post and its own anywhere, never a club's (C4) | no - hide only | yes | yes, with its thread (C5) | no |
 | Edit the text | no (C6) | no (C6) | no | no | yes | yes | no |
 | Delete from the reports queue | yes | yes in scope (C7) | yes (C7) | - | - | - | - |
-| Auto-hide | - | - | - | - | - | - | **5 pending reports hide it**; a moderator restores it, the lead's reading (today: never, C8) [AUTOHIDE] |
+| Auto-hide | - | - | - | - | - | - | **5 pending reports hide it**; a moderator restores it, the lead's reading (C8) |
 
 - (C1) `SS/posts/posts.service.ts` `listComments` asks the post's own moderation read (`moderatesPost`, decision 2); the thread is served read-only where the moderator may not participate.
 - (C2) `seesAccount` (`SS/posts/comment-identity.ts`); the post's author has no reveal right.
-- (C3) `commentRights` (`SS/posts/comment-identity.ts`) knows only the comment's author and its moderators; no column and no route hide a comment.
+- (C3) `commentHideRights` (`SS/posts/comment-identity.ts`), served per comment as `canHide` / `canRestore`; the `hidden` marker in the `posts.comments` jsonb, written by `PostInteractionsService.hideComment` / `restoreComment` ([mechanism](moderation-and-blocking.md#a-hidden-comment)). Built 2026-11-30; journaled since 2026-12-02 (`comment_hidden` / `comment_restored`, capacity `bureau` or `author` for the owner).
 - (C4) `commentRights.canDelete`, `bdeModeratesCommentSql`, `planCommentRemoval` (`SS/posts/comment-removal.ts`). The IM's comment in its institution's name, wherever it sits, is the second set of `bdeModeratesCommentSql` and `CommentViewer.moderatedInstitutionIds` in memory.
 - (C5) `PostInteractionsService.deleteComment` (`SS/posts/post-interactions.service.ts`).
 - (C6) 403 `COMMENT_EDIT_AUTHOR_ONLY` (`SS/spaces/bde-moderation.ts`).
 - (C7) `mayModerateComment` (`SS/associations/associations.service.ts`).
-- (C8) The auto-hide of `createReport` (`SS/moderation/moderation.service.ts`) counts posts only.
+- (C8) The auto-hide of `createReport` counts posts, and since 2026-11-30 comments too (`fileCommentReport`, the same `AUTO_HIDE_THRESHOLD`, one transaction with the report).
 
 ### Lives, their chat, cuts and replays
 
@@ -248,20 +277,20 @@ the table above defines it.
 | Watch outside the audience | no (review cohort only, L1) | no | no | no | yes | no |
 | Moderation read of a replay | yes (L7) | yes in scope (L7) | yes (L7) | no | no | no |
 | Read one's own hidden replay, read-only (principle 1: it is theirs) - the lead's reading, reversible, as for a post | no | no | no | **yes**, a live in its name (today: no, L7) [NOTICE] | **yes** (today: no, L7) [NOTICE] | no |
-| End the live | via a cut | via a cut | via a cut | **yes** (today: no, L2) [LIVE] | yes | no |
+| End the live | via a cut | via a cut | via a cut | **yes**, no strike (L2) | yes | no |
 | Cut (ends it, records a strike) | yes | yes in scope (L3) | yes (L3) | no | - | no |
-| Hide a chat line, live open | yes | yes in scope (L4) | yes (L4) | **yes** (today: no, L4) [LIVE] | yes | no |
-| Hide a chat line after the live ended, while a report on it is open (decision 18) | **yes** (today: 410, L4) [LIVE] | **yes in scope** (today: 410) [LIVE] | **yes** (today: 410) [LIVE] | **yes** (today: no, L4) [LIVE] | no, the lead's reading (decision 18 does not name a personal live's broadcaster), reversible | no |
-| Remove a viewer | no | no | no | **yes** (today: no, L5) [LIVE] | yes | no |
+| Hide a chat line, live open | yes | yes in scope (L4) | yes (L4) | **yes** (L4) | yes | no |
+| Hide a chat line after the live ended (decision 18, narrowed 2026-12-02): staff close its open reports (never on their own line); the bureau hides a line that still stands and closes no report | **yes** (L4) | **yes in scope** (L4) | **yes** (L4) | **yes, the line only, no report** (L4) | no, the lead's reading (decision 18 does not name a personal live's broadcaster), reversible | no |
+| Remove a viewer | no | no | no | **yes** (L5) | yes | no |
 | Withdraw or restore the right to broadcast (a person) | yes | yes, a person of its spaces (L6) | no (L6) | no | no | no |
 | Hide / delete a replay | as a post | as a post | as a post | delete | delete | no |
 | Auto-hide a chat line | - | - | - | - | - | no: chat lines stay with the broadcaster and the bureau (decision 17) |
 
 - (L1) `WATCH_ONLY = { adminSeesCohort: true }` (`SS/lives/lives.service.ts`).
-- (L2) `POST /lives/:id/end`: `LivesService.end` checks the `broadcasterId`.
+- (L2) `POST /lives/:id/end`: `LivesService.end` asks `speaksFor` - the broadcaster, or a holder of `POST_AS_ASSO` in the live's association (`mayAct`, the `isPublisherOf` rule). A holder's end writes `endReason = 'association'` (migration 194), records no `live_cuts` row and no strike; the broadcaster's screen says the association stopped it, never who. Anyone else: 404 `LIVE_NOT_FOUND`. The viewer screen is served `viewerSpeaksFor` (on `GET /lives/:id` and the list) and draws the end and the chat hide from it. Asserted in `SS/lives/lives.integration.spec.ts` ("co-holders").
 - (L3) `POST /lives/:id/cut`: `assertStaff`, then `mayModerateLive` (`bdeModeratesLiveSql`).
-- (L4) `LiveChatService` hide: `own || isStaff`, refused 410 once `endedAt` is set, staff included.
-- (L5) `POST /lives/:id/removed-viewers`: `LivesService.removeViewer` answers 404 to anyone but the broadcaster.
+- (L4) `LiveChatService.hide`: open, `speaksFor` or staff (`mayModerateLive`). After the end, staff or a holder of the live's association (`holdsAssociationOf`, the broadcaster included while they hold it) - and only on a line a PENDING `live_chat` report names: the line's row is erased where it still stands and every such report is marked `reviewed` by the caller, so the door closes with it (durable state, no clock); no open report is the end's 410. The live's owners come from its row, else its cut, else the kept line, which copies them since migration 194 (`liveAssociationId`, `liveBroadcasterId`) - so `bdeModeratesLiveSql` scopes a purged live's reported line too. The queue draws "Masquer la ligne" on a pending `live_chat` report (`ModerationChatLineBlock`).
+- (L5) `POST /lives/:id/removed-viewers`: `LivesService.removeViewer` asks `speaksFor`; nobody removes themselves (`LIVE_VIEWER_IS_SELF`) nor the broadcaster (`LIVE_VIEWER_IS_BROADCASTER`); anyone else 404. No client draws a removal yet (the route predates this; neither screen has a viewer list).
 - (L6) `POST /lives/broadcasters/:userId/withdrawal`: `assertStaff`, then `mayModerateUser`.
 - (L7) The replay read (`SS/lives/lives.service.ts` `replay`, `?moderation=true`) asks `mayReadToModeratePost` on the replay's post - the predicate of a post by id, decision 2 - past a removal, a block and the audience, logged `[LIVE_REPLAY] ... MODERATION READ`; without the flag, or for someone who does not moderate the post, the ordinary gate decides. Asserted in `SS/lives/lives.integration.spec.ts` (a BM in scope reads, one out of scope does not).
 
@@ -321,7 +350,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Action | AP | BM | IM | CM (of the community) | The person | RD |
 | --- | --- | --- | --- | --- | --- | --- |
 | Edit name, campus, cursus, roles (identity provider fields) | yes (U1) | no | no | no | asks a correction | no |
-| Erase a bio (never rewrite it; the person is told, the act journaled) | **yes** (today: no, U2) [BIO] | **yes, a person of its spaces** (today: no, U2) [BIO] | no | no | writes their own | no |
+| Erase a bio (never rewrite it; recorded and recoverable; the person is told and the act journaled once their entries land) | **yes** (U2) | **yes, a person of its spaces** (U2) | no | no | writes their own | no |
 | Report a person | - | - | - | - | - | yes |
 | Mute / unmute (ONE platform-wide row) | yes | yes, a person of its spaces (U3) | no (U3) | no | no | no |
 | Set another member's nickname | no | no | no | **yes, unless muted** (U4) | clear their own | no |
@@ -329,7 +358,7 @@ The clients draw the pencil from what the server serves, apart from the bin: `ca
 | Suspend an account | open question | - | - | - | - | - |
 
 - (U1) `CS/users/users.controller.ts` behind `GlobalAdminGuard`, fields in `CS/users/profile-edit.service.ts`.
-- (U2) `PATCH /users/me` is the bio's only writer (`CS/users/dto/user.dto.ts`); `profile-edit.service.ts` does not cover it.
+- (U2) `PATCH /users/me` is the person's own writer of the bio (`CS/users/dto/user.dto.ts`); a moderator's erasure is `POST /users/:id/bio/erase` (`CS/users/bio-erasure.controller.ts`, built 2026-11-30), which empties it and records the erased text in `bio_erasures`; `profile-edit.service.ts` does not cover the bio. The scope is asked of social-service (`mayModerateUser`, as U3), never copied.
 - (U3) `mayModerateUser` (`bdeModeratesUserSql`); one row per person, any BDE of theirs may lift it (owner, 2026-11-02, "Laisser tel quel"). The withdrawn-broadcasters list and the one-account standing read (`LivesController`, 1.7.0) ask `isContentModerator` first and then this predicate (list: per row; account: `refuseModeration` out of scope), the withdrawal's own authority, server-side.
 - (U4) `CommunityNicknamesService.set` (`SS/channels/community-nicknames.service.ts`) and the rule it asks, `mayWriteCommunityNickname` (`SS/channels/community-nicknames.ts`), read no mute.
 - (U5) `reportInBdeScopeSql` has no `nickname` branch; only a CM clears one.
@@ -373,18 +402,22 @@ ONE store, `content_reports`, ONE queue filtered by scope (`reportInBdeScopeSql`
 | `post` | who may open it | AP + the post's regulator (BM, or IM for its institution) | - | hide, delete, unmask |
 | `comment` | who may read it | AP + the comment's regulator | - | delete; the place owner's hide needs no report |
 | `user` | anyone signed in | AP + BM of the person's spaces | - | mute, erase the bio |
-| `live`, `live_chat` | who may watch it | AP + the live's regulator; a `live_chat` line also the bureau | **the bureau: never** [LIVE] | cut, hide the line (also after the end, decision 18), mute |
+| `live`, `live_chat` | who may watch it | AP + the live's regulator; a `live_chat` line also the bureau | **the bureau: never** - its holders hide a line after the end only through the route, they have no queue yet [LIVE] | cut, hide the line (also after the end, decision 18), mute |
 | `nickname` | a member of the community | CM of that community (`GET /channels/workspaces/:id/nickname-reports`), AP as recourse (the global queue) | - | clear it, or dismiss the report |
 | content gone | - | AP | - | review only |
 
 Reviewing (`reviewed` / `dismissed`) is the regulator's, in scope (`SS/moderation/moderation.service.ts`).
+**Who is TOLD of a new report** (owner, 2026-12-01, [decisions](decisions/owner-decisions-of-2026-12-01.md)):
+the AP always, and the regulators of the "Queue" column - BM or IM in scope - by bell and push; a
+`nickname`, its community's CM who may judge it, the AP only when none can
+(`SS/admin-queues/admin-queue-signal.service.ts` `REPORT_REGULATORS_SQL`, `AdminQueuesService.announceReport`).
 A reporter sees no status and may not re-file after a dismissal (409 `ALREADY_REPORTED`).
 
 ### The journal and the notice
 
 | Who sees | What | Target | Today |
 | --- | --- | --- | --- |
-| The other moderators of the same place (owner: *"BDE, bureau, institution"*) and the AP - per act, the lead's reading, reversible: the BDE's `MODERATE` members for a BDE act, the bureau for a place owner's act, the institution's IM for its acts | every act: hide, unhide, delete, unmask, a moderation read, a mute, a bio erasure, a cut, a place owner's hide (decision 13) | **a journal entry: who, what, when, the reason** | **server logs only, read by nobody in the app** [JOURNAL] |
+| The other moderators of the same place (owner: *"BDE, bureau, institution"*) and the AP - per act, the lead's reading, reversible: the BDE's `MODERATE` members for a BDE act, the bureau for a place owner's act, the institution's IM for its acts | every act: hide, unhide, delete, unmask, a moderation read, a mute, a bio erasure, a cut, a place owner's hide (decision 13) | **a journal entry: who, what, when, the reason** | built 2026-12-02: `moderation_journal` (migration 195), one row per act in its transaction, read on the moderation page's Journal tab ([mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)) |
 | The person whose content was hidden or deleted, or whose bio was erased (decisions 14, 16); also a muted person - the lead's reading, reversible | which PLACE acted (the association, the BDE, the institution, the platform admin), never the person; the reason when one was given; no appeal in the app (decision 14) | **an in-app notice**, and a read-only view of their own hidden content (the lead's reading, reversible) | **nothing** [NOTICE] |
 | The writer of a comment the place owner hid | nothing - a silent act (decision 15) | nothing | nothing (no such hide yet) |
 
@@ -404,7 +437,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
-| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | **does not exist** [BIO] |
+| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is not yet told** (the notice, 1.8.7) |
 | Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
 
 ---
@@ -414,12 +447,10 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Tag | Gap | Closed by | Target |
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
-| `HIDE` | a post's owner cannot act on a comment under it | [the place owner hides](backlog.d/p2-a-post-owner-hides-a-comment-under-it.md) | `1.9.0` |
-| `LIVE` | an association's live belongs to its broadcaster alone; a chat line cannot be hidden after the end | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.9.0` |
-| `JOURNAL` | no moderator sees what its peers did | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.9.0` |
+| `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
+| `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.6` |
 | `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
-| `BIO` | a bio cannot be erased by anyone but its owner | [bio erasure](backlog.d/p2-a-moderator-erases-a-bio.md) | `1.9.0` |
-| `AUTOHIDE` | a massively reported comment stays up | [auto-hide for comments](backlog.d/p2-auto-hide-extends-to-comments.md) | `1.9.0` |
+| `BIO` | built and recorded; the person is not yet told, and no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), [notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.8.4` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);

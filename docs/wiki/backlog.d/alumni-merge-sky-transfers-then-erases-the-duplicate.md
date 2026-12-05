@@ -1,6 +1,10 @@
 ## P2 - Sky: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 _2026-11-29: moved to 1.8.5 - built in a draft pull request, not yet reviewed or merged._

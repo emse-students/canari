@@ -146,7 +146,7 @@ jobs:
     # digest as production (`ci-passed-gate.test.mjs` compares them).
     services:
       redis:
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -309,7 +309,7 @@ jobs:
         # run - it mattered the day `ioredis` went to 6, whose breaking change is RESP3 by default.
         # Both halves are pinned since #306, and this line carries the digest rather than `8-alpine`
         # so the two cannot drift by a minor either. Bump it WITH the compose files, never alone.
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -465,6 +465,18 @@ jobs:
           CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
         run: node --run test -- session-push-end.integration
 
+      # THE PREVIOUS REFRESH TOKEN IS ANSWERED UNTIL THE CURRENT ONE IS PROVEN RECEIVED (core migration
+      # 038): the rotation clearing the receipt in its own statement, and a receipt racing a rotation
+      # never marking the token it issued - SQL a mock cannot judge (docs/wiki/sessions.md). Through
+      # bun, which runs the package's `test` script as written: that script names `node`, so jest still
+      # runs on node (checks.sh says why it must) - `bun --bun` would be what swaps the runtime.
+      - name: Refresh proof of receipt against PostgreSQL
+        if: ${{ matrix.service == 'apps/core-service' }}
+        working-directory: ${{ matrix.service }}
+        env:
+          CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
+        run: bun run test -- refresh-receipt.integration
+
       # A USER WRITE UPDATES ITS COLUMNS AND NEVER SAVES THE ROW IT READ: each user write with a
       # concurrent writer committed between its read and its write. Its own tables, in a throwaway
       # schema, so the boot's database is all it needs (docs/wiki/services/core-service.md).
@@ -557,7 +569,7 @@ jobs:
       # and skipped everywhere until this service existed. The same digest as production, as the
       # Postgres above (`ci-passed-gate.test.mjs` compares them).
       redis:
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-

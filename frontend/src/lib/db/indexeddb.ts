@@ -82,6 +82,7 @@ import {
   toMessagePayload,
 } from './messagePayload';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
+import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { MESSAGES_INCARNATION_KEY, newStoreIncarnation } from './storeIncarnation';
 import {
   deriveOrderKeysInChunks,
@@ -574,12 +575,14 @@ export class IndexedDbStorage implements IStorage {
   private usable = false;
   /** The bytes of queued attachments, in their own database (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
+  private readonly userId: string;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
   private readonly orderKeyDerivations = new OrderKeyDerivations();
 
   /** Create a storage instance for the given user. Call init() before using. */
   constructor(userId: string) {
     this.dbName = `CanariDB_${userId}`;
+    this.userId = userId;
     this.blobs = new OutboxBlobStore(userId);
     this.connection = new IdbConnection({
       name: this.dbName,
@@ -727,7 +730,7 @@ export class IndexedDbStorage implements IStorage {
 
     if (oldVersion < 6) {
       // v5→v6: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-      // All encrypted rows (messages, outbox) are dropped — messages will be
+      // All encrypted rows (messages, outbox) are dropped - messages will be
       // re-fetched from the server and re-encrypted with the device key.
       // Conversations (plaintext metadata) are preserved.
       if (db.objectStoreNames.contains('messages')) {
@@ -982,6 +985,7 @@ export class IndexedDbStorage implements IStorage {
       nameRenamedBy,
       kind,
       serverLastMessageAt,
+      hasRealMessage,
       ...rest
     } = r;
     const positive = (v: unknown): v is number =>
@@ -997,7 +1001,7 @@ export class IndexedDbStorage implements IStorage {
         nameRenameAt,
         nameRenamedBy,
       }),
-      ...nameSyncField(parseNameSync(nameSync)),
+      ...nameSyncField(parseNameSync(nameSync, r.id)),
       lifecycle: normalizeConversationLifecycle(r.lifecycle, r.isReady),
       readWatermarks: parseReadWatermarks(r.readWatermarks),
       serverReadWatermarks: parseReadWatermarks(r.serverReadWatermarks),
@@ -1008,6 +1012,8 @@ export class IndexedDbStorage implements IStorage {
       ...(kind === 'self' ? { kind } : {}),
       // A positive server time or nothing, like `nameAt`.
       ...(positive(serverLastMessageAt) ? { serverLastMessageAt } : {}),
+      // A boolean or nothing: absence is "never stated" (a legacy row).
+      ...(typeof hasRealMessage === 'boolean' ? { hasRealMessage } : {}),
     };
   }
 
@@ -1182,7 +1188,7 @@ export class IndexedDbStorage implements IStorage {
   /**
    * Encrypt and persist a batch of messages in a single IndexedDB transaction.
    * Each message's senderId, content, reactions, and flags are JSON-serialized and
-   * encrypted with AES-256-GCM (deviceKeyB64 imported directly as a CryptoKey — no
+   * encrypted with AES-256-GCM (deviceKeyB64 imported directly as a CryptoKey - no
    * PBKDF2 derivation or per-message salt needed).
    */
   async saveMessages(msgs: StoredMessage[], deviceKeyB64: string): Promise<void> {
@@ -2544,7 +2550,9 @@ export class IndexedDbStorage implements IStorage {
             .getAllKeys();
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
-        }) as Promise<string[]>
+        }) as Promise<string[]>,
+      Date.now(),
+      () => heldSalonAttachmentIds(this.userId)
     );
     return removed.length;
   }

@@ -81,6 +81,12 @@
   let expanded = $state<ReadonlySet<string>>(new Set());
   let showOlder = $state(false);
 
+  /** "Réessayer": on a new connection (`MailSession.restartConnection`), then the thread again. */
+  function retry(): Promise<void> {
+    client.session.restartConnection('a retry after a failure');
+    return load(conversationId);
+  }
+
   async function load(id: string) {
     Log.d('MAIL-UI', 'thread open');
     loading = true;
@@ -183,7 +189,7 @@
         Icon={TriangleAlert}
         tone="error"
         title={mailErrorText(failure.kind)}
-        onRetry={mailErrorRetryable(failure.kind) ? () => void load(conversationId) : undefined}
+        onRetry={mailErrorRetryable(failure.kind) ? () => void retry() : undefined}
         busy={loading}
       />
     {:else if !conversation}

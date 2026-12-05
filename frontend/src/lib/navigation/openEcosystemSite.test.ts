@@ -169,10 +169,22 @@ describe('openEcosystemSite', () => {
     });
 
     it('opens plainly on a refused mint, said at warn with the class', async () => {
-      apiFetch.mockResolvedValue(json(400, { code: 'HANDOFF_SITE_NOT_ENABLED' }));
+      apiFetch.mockResolvedValue(json(400, { code: 'HANDOFF_BAD_DEST' }));
       openEcosystemSite('migallery', '/mes-photos');
       await settle();
       expect(openUrl).toHaveBeenCalledWith('https://gallery.mitv.fr/mes-photos');
+      expect(String(warn.mock.calls[0][0])).toContain('class=HANDOFF_BAD_DEST (400)');
+    });
+
+    it('says a flag the server holds off ONCE per site, at warn, and opens plainly every time', async () => {
+      apiFetch.mockResolvedValue(json(400, { code: 'HANDOFF_SITE_NOT_ENABLED' }));
+      openEcosystemSite('migallery', '/mes-photos');
+      await settle();
+      openEcosystemSite('migallery', '/mes-photos');
+      await settle();
+      expect(openUrl).toHaveBeenCalledTimes(2);
+      expect(openUrl).toHaveBeenLastCalledWith('https://gallery.mitv.fr/mes-photos');
+      expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toContain('class=HANDOFF_SITE_NOT_ENABLED (400)');
     });
 

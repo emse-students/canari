@@ -61,9 +61,14 @@ describe('SessionPushEndService', () => {
       query: jest.fn(async (sql: string, params?: unknown[]): Promise<unknown> => {
         queries.push([sql, params]);
         if (sql.includes('RETURNING "sessionId"')) return [claims[claim++] ?? [], 0];
-        if (sql.includes('FROM auth_sessions')) return live ? [{ '?column?': 1 }] : [];
+        if (sql.includes('FROM auth_sessions')) return live ? [{ id: 'live-session-1' }] : [];
+        if (sql.includes('pg_advisory_xact_lock')) return [];
         return [[], 1];
       }),
+      // The retirement's locked step: its statements land in the same log, in order.
+      transaction: jest.fn(async <T>(cb: (m: unknown) => Promise<T>): Promise<T> =>
+        cb({ query: dataSource.query })
+      ),
     };
     const service = new SessionPushEndService(dataSource as unknown as DataSource);
     const deleted = () =>
@@ -90,9 +95,182 @@ describe('SessionPushEndService', () => {
     // A session ends once: a second writer of the same ending adds nothing.
     expect(sql).toContain('ON CONFLICT ("sessionId") DO NOTHING');
     expect(manager.query.mock.calls.map(([, p]) => p)).toEqual([
-      [SID, 'user-1', 'phone-1', 'logout'],
-      [OLD, 'user-1', null, 'logout'],
+      [SID, 'user-1', 'phone-1', 'logout', false],
+      [OLD, 'user-1', null, 'logout', false],
     ]);
+  });
+
+  describe('a passing-computer session retires its device (owner decision of 2026-12-03)', () => {
+    const RETIRE = 'http://chat-delivery-service:3010/api/internal/mls/devices/users/user-1';
+
+    it('records the retirement only for a visitor session that named a device', async () => {
+      const { service } = make();
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+
+      await service.enqueue(
+        manager as unknown as EntityManager,
+        [
+          { id: SID, userId: 'user-1', deviceId: 'web-visitor-1', visitor: true },
+          { id: OLD, userId: 'user-1', deviceId: null, visitor: true },
+        ],
+        'expired'
+      );
+
+      expect(
+        manager.query.mock.calls
+          .filter(([sql]) => (sql as string).includes('INSERT INTO session_push_endings'))
+          .map(([, p]) => p)
+      ).toEqual([
+        [SID, 'user-1', 'web-visitor-1', 'expired', true],
+        [OLD, 'user-1', null, 'expired', false],
+      ]);
+    });
+
+    it('does NOT retire a device another live session of the account is bound to (review of #4427)', async () => {
+      const { service } = make();
+      // The read in the caller's transaction finds the durable session that took the device over.
+      const manager = {
+        query: jest.fn(async (sql: string, _params?: unknown[]) =>
+          sql.includes('FROM auth_sessions') ? [{ id: 'durable-session-1' }] : []
+        ),
+      };
+
+      await service.enqueue(
+        manager as unknown as EntityManager,
+        [{ id: SID, userId: 'user-1', deviceId: 'web-x', visitor: true }],
+        'expired'
+      );
+
+      const [lookup, insert] = manager.query.mock.calls;
+      expect(lookup[0]).toContain('"expiresAt" > now()');
+      expect(lookup[1]).toEqual(['user-1', 'web-x', SID]);
+      expect(insert[1]).toEqual([SID, 'user-1', 'web-x', 'expired', false]);
+    });
+
+    it('retires the device BEFORE the push pass, with the internal secret', async () => {
+      const { service, deleted } = make([
+        [claimed({ deviceId: 'web-visitor-1', retireDevice: true })],
+      ]);
+
+      await service.drain();
+
+      expect(axiosMock.delete.mock.calls[0][0]).toBe(`${RETIRE}/web-visitor-1/visitor-end`);
+      expect(axiosMock.delete.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ headers: { 'x-internal-secret': 'internal-secret-for-tests' } })
+      );
+      expect(axiosMock.delete.mock.calls[1][0]).toBe(`${BASE}/sessions/${SID}`);
+      expect(deleted()).toEqual([[expect.any(String), [SID]]]);
+    });
+
+    it('a retirement chat-delivery did not confirm keeps the row for a retry - the push pass still runs, the step is named', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      axiosMock.delete.mockRejectedValueOnce(
+        Object.assign(new Error('Service Unavailable'), { response: { status: 503 } })
+      );
+      const { service, deleted, queries } = make([
+        [claimed({ deviceId: 'web-visitor-1', retireDevice: true })],
+      ]);
+
+      await service.drain();
+
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([
+        `${RETIRE}/web-visitor-1/visitor-end`,
+        `${BASE}/sessions/${SID}`,
+      ]);
+      expect(deleted()).toEqual([]);
+      expect(queries.some(([sql]) => sql.includes('SET attempts'))).toBe(true);
+      const lines = error.mock.calls.map(([line]) => String(line));
+      expect(lines.some((l) => l.includes('the device retirement FAILED'))).toBe(true);
+      expect(lines.some((l) => l.includes('the device retirement did NOT complete'))).toBe(true);
+    });
+
+    it('re-reads at drain time: a device a live session holds NOW is not retired (review of #4427)', async () => {
+      const { service, deleted } = make(
+        [[claimed({ deviceId: 'web-x', retireDevice: true })]],
+        true
+      );
+
+      await service.drain();
+
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([`${BASE}/sessions/${SID}`]);
+      expect(deleted()).toEqual([[expect.any(String), [SID]]]);
+    });
+
+    it('a skip is WRITTEN: the row stops asking for the retirement, in the locked transaction (review of #4427)', async () => {
+      const { service, queries } = make(
+        [[claimed({ deviceId: 'web-x', retireDevice: true })]],
+        true
+      );
+
+      await service.drain();
+
+      const lock = queries.findIndex(([sql]) => sql.includes('pg_advisory_xact_lock'));
+      const withdrawn = queries.findIndex(([sql]) => sql.includes('SET "retireDevice" = false'));
+      expect(withdrawn).toBeGreaterThan(lock);
+      expect(queries[withdrawn][1]).toEqual([SID]);
+    });
+
+    it('bounds the retirement call ABSOLUTELY, since the device lock is held across it', async () => {
+      const { service } = make([[claimed({ deviceId: 'web-x', retireDevice: true })]]);
+
+      await service.drain();
+
+      const retire = axiosMock.delete.mock.calls.find(([url]) =>
+        String(url).includes('visitor-end')
+      );
+      expect(retire?.[1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    });
+
+    it('re-reads and retires UNDER THE DEVICE LOCK a binding takes (review of #4427)', async () => {
+      const { service, queries } = make([[claimed({ deviceId: 'web-x', retireDevice: true })]]);
+      const order: string[] = [];
+      axiosMock.delete.mockImplementationOnce(async () => {
+        order.push(`call after ${queries.length} statements`);
+        return { status: 200, data: { status: 'retired' } };
+      });
+
+      await service.drain();
+
+      const lock = queries.findIndex(([sql]) => sql.includes('pg_advisory_xact_lock'));
+      const reread = queries.findIndex(([sql]) => sql.includes('FROM auth_sessions'));
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(queries[lock][1]).toEqual(['user-1', 'web-x']);
+      expect(reread).toBeGreaterThan(lock);
+      // The call is made inside the same locked step: after the re-read, before anything else.
+      expect(order).toEqual([`call after ${reread + 1} statements`]);
+    });
+
+    it('takes the device lock with the transaction it is given', async () => {
+      const manager = { query: jest.fn().mockResolvedValue([]) };
+      const { service } = make();
+
+      await service.lockDevice(manager as never, 'user-1', 'web-x');
+
+      expect(manager.query).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+        ['user-1', 'web-x']
+      );
+    });
+
+    it('answers whether a retirement of a device is queued, in the transaction it is given', async () => {
+      const manager = {
+        query: jest.fn(async (_sql: string, _params?: unknown[]) => [{ '?column?': 1 }]),
+      };
+      const { service } = make();
+
+      await expect(service.retirementPending(manager as never, 'user-1', 'web-x')).resolves.toBe(
+        true
+      );
+      const [sql, params] = manager.query.mock.calls[0];
+      expect(sql).toContain('"retireDevice" = true');
+      expect(params).toEqual(['user-1', 'web-x']);
+    });
+
+    it('an ordinary ending never calls the retirement route', async () => {
+      const { service } = make([[claimed({ retireDevice: false })]]);
+      await service.drain();
+      expect(axiosMock.delete.mock.calls.map(([url]) => url)).toEqual([`${BASE}/sessions/${SID}`]);
+    });
   });
 
   it('a failing insert fails the caller transaction - it is never swallowed', async () => {

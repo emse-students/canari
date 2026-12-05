@@ -170,19 +170,25 @@ class MainActivity : TauriActivity() {
         // While the in-app ring plays the screen stays on: a screen that timed out mid-ring would
         // read, at `onStop`, as the power button - which silences the call (CallRingPlayer).
         CallRingPlayer.screenHold = ringScreenHold
-        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
-        IncomingShare.sweepOrphansOnce(this)
-        // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
-        PickedFiles.sweepOnce(this)
         // A relaunch after a configuration change, or from the recents list, re-delivers the intent
         // that STARTED the task: taking it again would offer the same share twice.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        // Before any capture, and once per process: no page is alive yet, so nothing is staging.
+        // (What the last process SHARED OUT waits for the first resume: see onResume.)
+        IncomingShare.sweepOrphansOnce(this)
+        // The file chooser's copies an earlier process left (PickedFiles), for the same reason.
+        PickedFiles.sweepOnce(this)
         if (savedInstanceState == null && !fromHistory && IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
         // An Answer on the native ring: written for the page to drain at mount, BEFORE onResume
         // ends the rings (and their records) - see CallRingAnswer.
         if (savedInstanceState == null && !fromHistory) CallRingAnswer.takeAnswer(this, intent)
+        // A mail notice tapped on a cold start leaves the mail watch's shown list (a tap sends no
+        // delete intent) - once: a re-delivered summary tap would empty the list of newer notices.
+        if (savedInstanceState == null && !fromHistory) MailShownNotices.onTapped(this, intent)
+        // A banner tapped to start the app leaves the shade with no delete intent: its record goes now.
+        if (savedInstanceState == null && !fromHistory) CanariFirebaseMessagingService.forgetTappedBanner(intent)
 
         // Request the notification permission natively on Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -927,6 +933,10 @@ class MainActivity : TauriActivity() {
         // the foreground edge `onResume` sends next - onNewIntent always precedes onResume, so the
         // page learns it before it can read the conversation left on screen (owner, 2026-11-02).
         resumeOpening = if (intent.action == Intent.ACTION_VIEW) intent.dataString else null
+        // A mail notice tapped into a running app: it leaves the mail watch's shown list.
+        MailShownNotices.onTapped(this, intent)
+        // A banner tapped into a running app leaves the shade with no delete intent: its record goes now.
+        CanariFirebaseMessagingService.forgetTappedBanner(intent)
         if (IncomingShare.isShare(intent)) {
             IncomingShare.capture(this, intent) { runOnUiThread { pushIncomingShare() } }
         }
@@ -973,6 +983,10 @@ class MainActivity : TauriActivity() {
     override fun onResume() {
         super.onResume()
         isInForeground = true
+        // What an earlier process shared out, once per process - HERE because every door a share
+        // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
+        // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).
+        IncomingShare.sweepSharedOutOnce(this)
         // Off the main thread; the page is told once the fresh snapshot is on disk, so a permission
         // answered in the system dialog or a switch flipped in the settings reaches the server now.
         NotificationDeliveryState.writeAsync(this) {

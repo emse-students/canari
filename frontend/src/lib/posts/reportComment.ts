@@ -3,6 +3,10 @@ import type { ReportReason } from '$lib/moderation/reasons';
 import type { PostComment, PostEntity } from '$lib/posts/api';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
+import { currentUserId } from '$lib/stores/userState.svelte';
+import { oweWrite } from '$lib/utils/chat/owedWrites';
+import { OWED_REPORT, type ReportPayload } from '$lib/utils/chat/owedWriteHandlers';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /**
  * How a post or comment report ended, in the reader's words: `ok` is a report filed, one already
@@ -34,6 +38,39 @@ function refusalOutcome(err: unknown, what: string, alreadyMessage: string): Com
 }
 
 /**
+ * Files a report, or OWES it: a report that got NO ANSWER (a transport failure) is a safety act the
+ * reporter must not have to start over, so it is kept on the device under the content it names and
+ * sent when the network is back (`owedWrites.ts`; the server answers a repeat from the same reporter
+ * with `ALREADY_REPORTED`, so a report that did land is not filed twice). The reporter is told it
+ * is kept. A refusal (an ANSWER) is told as a failure, as before.
+ */
+async function fileReport(
+  contentType: ReportPayload['contentType'],
+  contentId: string,
+  reason: ReportReason,
+  filedMessage: string,
+  alreadyMessage: string
+): Promise<CommentReportOutcome> {
+  const what = `${contentType} ${contentId.slice(0, 8)}`;
+  try {
+    await createReport(contentType, contentId, reason);
+    return { ok: true, message: filedMessage };
+  } catch (err) {
+    const userId = currentUserId();
+    if (isTransportFailure(err) && userId) {
+      console.warn(`[REPORT] ${what} got no answer - kept on the device, sent when back online`);
+      oweWrite(userId, {
+        kind: OWED_REPORT,
+        target: `${contentType}:${contentId}`,
+        payload: { contentType, contentId, reason } satisfies ReportPayload,
+      });
+      return { ok: true, message: m.post_report_owed() };
+    }
+    return refusalOutcome(err, what, alreadyMessage);
+  }
+}
+
+/**
  * Files a report on `comment` - ONE path for every surface showing a post's comments (the card and
  * the CanaReels comments sheet).
  */
@@ -42,16 +79,13 @@ export async function reportComment(
   reason: ReportReason
 ): Promise<CommentReportOutcome> {
   Log.d('reportComment', `comment ${comment.id.slice(0, 8)} reason=${reason}`);
-  try {
-    await createReport('comment', comment.id, reason);
-    return { ok: true, message: m.post_comment_reported() };
-  } catch (err) {
-    return refusalOutcome(
-      err,
-      `comment ${comment.id.slice(0, 8)}`,
-      m.post_comment_already_reported()
-    );
-  }
+  return fileReport(
+    'comment',
+    comment.id,
+    reason,
+    m.post_comment_reported(),
+    m.post_comment_already_reported()
+  );
 }
 
 /** Files a report on `post` - the card's report path, worded as {@link reportComment}'s. */
@@ -60,10 +94,5 @@ export async function reportPost(
   reason: ReportReason
 ): Promise<CommentReportOutcome> {
   Log.d('reportPost', `post ${post.id.slice(0, 8)} reason=${reason}`);
-  try {
-    await createReport('post', post.id, reason);
-    return { ok: true, message: m.post_signalement_merci() };
-  } catch (err) {
-    return refusalOutcome(err, `post ${post.id.slice(0, 8)}`, m.post_already_reported());
-  }
+  return fileReport('post', post.id, reason, m.post_signalement_merci(), m.post_already_reported());
 }

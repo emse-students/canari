@@ -1,6 +1,10 @@
 ## P2 - the slow-link chantier: no screen waits for the network to draw (owner, 2026-11-10; starts right after 1.6.10)
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-02: gap 3 is built (the media cache keeps the encrypted bytes of what was seen, LRU, 500 MB by default, never a sole copy: #4123), and so is the feed's form-card read (one batch, #3958). What stays open in the list below is gap 6's lower-bitrate rendition, the chat attachment's resume, the community-open steps and the readings._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
@@ -41,7 +45,7 @@ state first, then revalidates ([local-first-ui](../frontend/local-first-ui.md)).
    ([local-first-ui](../frontend/local-first-ui.md#4ter-the-bell-and-profiles-already-opened-have-a-local-copy-2026-11-11)).
    Owed: a DevTools-throttled dev read and the Mi 9T / iPhone cold-start readings on a shaped link;
    nothing else (the typed extras and the feed-only delete scope landed with the review).
-3. Media seen once is not kept, within a size budget. (The CanaReels look-ahead of 2026-11-11 does
+3. **Built (#4123, 2026-11-22).** Media seen once is kept, within a size budget. (The CanaReels look-ahead of 2026-11-11 does
    not build this store: its heads live only while held, its pictures in the existing pool -
    [reels](../frontend/modules/reels.md#a-loading-reel-shows-its-first-frame-never-a-play-glyph-owner-2026-10-31).)
 4. Per-community triplet reads: 27 calls for 9 communities.

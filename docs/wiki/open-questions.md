@@ -743,6 +743,24 @@ copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap wo
 under (b), so it is the owner's to choose; nothing is built.
 
 
+## A re-seal superseded on its retry (parked 2026-12-02, principle 2)
+
+**The facts** ([auth](frontend/modules/auth.md#a-pin-reset-elsewhere-is-re-sealed-never-lost-owner-decision-2026-12-02)):
+after a PIN reset elsewhere, a live tab re-seals its history from the old key it holds in memory. If
+that move is interrupted after data moved, the tab keeps the key and retries. If the RETRY then meets
+another tab of the same account that moved the device key first (`KeyChangeSupersededError`), this
+tab reloads to the gate. The reload drops its only copy of the old key, while some stores are still
+under it. What the other tab did with those stores is not known here.
+
+**The options.** (a) Keep the reload: two tabs moving the same device key is already refused
+everywhere else, and the window needs a re-seal interrupted AND a concurrent move. (b) Do not reload
+on a retry: keep the session on its held key and hand the move to whichever tab finishes. That needs
+the tabs to agree on who holds what, a new cross-tab mechanism. (c) Fold this into the durable fix of
+[the killed re-seal](backlog.d/p2-a-re-seal-killed-half-way-leaves-stores-under-a-key-nothing-derives.md):
+once the old key is persisted wrapped under the new key, the reload loses nothing. (c) is the
+recommended path; nothing is built here.
+
+
 ## What does a formation spanning two campuses mean for its spaces? (parked 2026-11-30)
 
 **The question** (G5, WP-D1b of [spaces-and-audiences-reform](spaces-and-audiences-reform.md)): the campus and
@@ -752,3 +770,13 @@ schema change: one space per campus with a BDE each (today's model), or one shar
 model and costs rows; the second changes who validates and who is in an audience. The owner rated the whole admin
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
 Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).
+
+## Is a community's own moderation journaled? (parked 2026-12-02)
+
+**The question** (the lead, building the moderation journal, decision 13): a community's own
+moderators clear a member's nickname or remove a message inside their community; decision 9 says each
+place regulates itself, and the journal's "place" is an association, a BDE or an institution, never a
+community. Today those acts are NOT journaled; the platform admin's clear of a reported nickname is.
+Journaling them would need a fourth peer set (the community's moderators) and a place kind the table
+does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
+own moderation leave a trace its co-moderators read?

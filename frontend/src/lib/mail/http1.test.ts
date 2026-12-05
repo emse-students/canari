@@ -61,7 +61,7 @@ describe('serializeRequest', () => {
 
 describe('Http1Connection', () => {
   it('reads a Content-Length body split anywhere, multi-byte characters included', async () => {
-    const body = utf8('{"Subject":"Réunion à 14h – café ☕"}');
+    const body = utf8('{"Subject":"Réunion à 14h - café ☕"}');
     const head = utf8(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n`);
     const whole = new Uint8Array([...head, ...body]);
     for (let cut = 1; cut < whole.length; cut++) {
@@ -71,7 +71,7 @@ describe('Http1Connection', () => {
       pushSplit(stream, whole, [cut]);
       const response = await answer;
       expect(response.status).toBe(200);
-      expect(text(response.body)).toBe('{"Subject":"Réunion à 14h – café ☕"}');
+      expect(text(response.body)).toBe('{"Subject":"Réunion à 14h - café ☕"}');
       expect(http.usable).toBe(true);
     }
   });
@@ -114,6 +114,22 @@ describe('Http1Connection', () => {
     ]);
     expect([text(a.body), text(b.body), text(c.body)]).toEqual(['r1', 'r2', 'r3']);
     expect(stream.written.map((w) => w.split(' ')[1])).toEqual(['/a', '/b', '/c']);
+  });
+
+  it('a second retirement waits on the same drain: both settle once the request in flight does', async () => {
+    const stream = new FakeStream();
+    const http = new Http1Connection(stream, 'h');
+    const inFlight = http.request({ method: 'POST', path: '/a', body: utf8('1') });
+    const settled: string[] = [];
+    const first = http.retire().then(() => settled.push('first'));
+    const second = http.retire().then(() => settled.push('second'));
+    await Promise.resolve();
+    expect(settled).toEqual([]);
+    stream.push('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+    await inFlight;
+    await Promise.all([first, second]);
+    expect(settled).toEqual(['first', 'second']);
+    expect(http.usable).toBe(false);
   });
 
   it('is spent after a Connection: close answer, and after a body framed by the end', async () => {

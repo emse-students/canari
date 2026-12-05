@@ -109,6 +109,13 @@
    * every badge on them - so the badge effect reads this and sends them all again.
    */
   let configurations = $state(0);
+  /**
+   * The place ids the plugin HOLDS as tabs, set once `configureTabBar` answered. `places` leads it
+   * while a reconfiguration is in flight (the Mail gate opened, the glyphs are still drawing), and a
+   * badge for a tab the bar does not have yet is refused with "unknown tab id" (iPhone 12,
+   * `1.8.7-alpha.3`: `mail`, once per cold start).
+   */
+  let configuredIds = $state<string[]>([]);
 
   /**
    * (Re)configures the bar: the places, both states of their glyphs in the CURRENT theme's colours,
@@ -130,6 +137,8 @@
       selectedId: list.some((p) => p.id === active) ? (active ?? undefined) : undefined,
     });
     sentBadges = {};
+    configuredIds = list.map((p) => p.id);
+    Log.d('NativeTabBar', `configured: ${configuredIds.join(',')}`);
     configurations++;
   }
 
@@ -341,7 +350,10 @@
   $effect(() => {
     void configurations;
     if (nativeTabBar.status !== 'native') return;
+    // Only the tabs the bar holds: a place added by a reconfiguration still in flight is sent its
+    // badge by the effect run that the configuration's own answer triggers.
     for (const place of places) {
+      if (!configuredIds.includes(place.id)) continue;
       const value = placeBadge(place.id, place.id === activePlaceId) > 0 ? '' : undefined;
       if (place.id in sentBadges && sentBadges[place.id] === value) continue;
       sentBadges[place.id] = value;

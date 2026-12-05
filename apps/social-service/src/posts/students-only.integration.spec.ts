@@ -69,6 +69,7 @@ import {
   postVisibleToViewerSql,
   type PostAccessIntent,
 } from '../spaces/reader-spaces';
+import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -280,6 +281,8 @@ maybe('"Entre étudiants" against PostgreSQL (migration 133)', () => {
     ]) {
       await q(migration(file));
     }
+    // A moderator's read of an unpublished post journals itself (migration 195).
+    await createModerationJournal(ds);
     // The feed's select reads `posts."liveId"` (migration 156, live replays); that migration needs
     // the whole `lives` table, so only the column the select reads is added here.
     await q(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS "liveId" uuid NULL`);

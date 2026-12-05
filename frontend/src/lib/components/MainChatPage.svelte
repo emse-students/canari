@@ -14,7 +14,9 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
+  import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
+  import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { fade } from 'svelte/transition';
   import { m } from '$lib/paraglide/messages';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -799,6 +801,18 @@
     void convs.loadGroupMembers(convo.id, convCtx());
   });
 
+  // ─── Re-read the roster when a member panel opens ─────────────────────────
+  // A peer's device opening its Welcome is signalled to no other client (no frame carries it), so the
+  // one deterministic moment to show it fresh is the moment the panel is looked at.
+  $effect(() => {
+    const panel = convs.sidePanel;
+    const contact = convs.selectedContact;
+    if (!panel || !contact || !session.isLoggedIn) return;
+    const convo = convs.conversations.get(contact);
+    if (!convo?.id) return;
+    void convs.loadGroupMembers(convo.id, convCtx(), { fresh: true });
+  });
+
   // ─── Load channel members when selected channel changes ───────────────────
   $effect(() => {
     const contact = convs.selectedContact;
@@ -1173,6 +1187,24 @@
       convs.closeSidePanel();
       convs.sendError = '';
     });
+  });
+
+  // A BACK THAT RETURNS TO THIS ENTRY REOPENS THE CONVERSATION a navigation closed on it (a shared
+  // post opened from the thread; owner report 2026-12-03: the phone landed on the list). The
+  // conversation was carried on the entry itself (`historyEntry.ts`), so only a popstate to THAT
+  // entry reads it: a tap on the Chat tab is a push to another entry and opens the list, as before.
+  // It runs after the layout's own `afterNavigate`, which sets the current entry. Consumed once.
+  afterNavigate((nav) => {
+    const name = takeConversationToReopen(
+      memoryOf(currentEntryKey()),
+      nav.type,
+      routeMode,
+      (n) => convs.conversations.has(n),
+      isChannelConversationId
+    );
+    if (!name) return;
+    Log.d('chatPage', `back to the conversation left open: ${name.slice(0, 8)}...`);
+    handleSelectConversation(name, 'history-back');
   });
 
   /** Opens a discussion and loads/decrypts its history (same as channel selection). */
@@ -1591,6 +1623,8 @@
         (outcome) => {
           if (outcome.kind === 'owed') {
             log(`[PIN] pinned=${next} of ${messageId.slice(0, 8)} kept, sent on reconnect`);
+            // Memory only, on purpose (a pin replayed tomorrow would overwrite the community's): said.
+            showToast(m.channel_owed_memory_only(), 'warning');
             return;
           }
           if (outcome.kind === 'sent') return;
@@ -1661,6 +1695,8 @@
       (outcome) => {
         if (outcome.kind === 'owed') {
           log(`[POLL] vote on ${messageId.slice(0, 8)} kept, sent on reconnect`);
+          // Memory only, on purpose (a vote replayed tomorrow may meet a closed poll): said.
+          showToast(m.channel_owed_memory_only(), 'warning');
           return;
         }
         if (outcome.kind === 'sent') return;
@@ -1984,6 +2020,8 @@
             imageMediaId={activeConversation?.imageMediaId ?? null}
             currentUserId={session.userId ?? ''}
             groupMembers={convs.groupMembers}
+            membersWithoutDevice={convs.groupMembersWithoutDevice}
+            membersJoining={convs.groupMembersJoining}
             pendingInvites={convs.pendingGroupInvites}
             onClose={convs.closeSidePanel}
             onRename={(name) => void convs.handleRenameGroup(name, convCtx())}

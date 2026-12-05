@@ -1,16 +1,16 @@
-## P3 - a mail from a Canari member shows their face: the key to provision, then the reading
+## P3 - a mail from a Canari member shows their face: the reading
 
-target: 1.8.5
+target: 1.9.0
 
 **Built** ([mail-client D13](../mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)): the
 Mail tab draws the Canari profile photo of a sender whose verified school address belongs to a member
-(inbox rows, the conversation, the web banner), matched on `users."schoolMailDigest"` (migration 036)
+(inbox rows, the conversation, the web banner), matched on `users."schoolMailDigest"` (migration 040)
 through `POST /api/users/mail-senders`.
 
-**Owed before the reading** (a one-off, [MIGRATION](../../../infrastructure/MIGRATION.md)): the two
-environment secrets `SCHOOL_MAIL_DIGEST_KEY` (production) and `DEV_SCHOOL_MAIL_DIGEST_KEY`
-(development), each its own `openssl rand -hex 32`. Unset, the deploy warns and every sender keeps
-its initials.
+**Provisioned 2026-11-30** ([MIGRATION](../../../infrastructure/MIGRATION.md), read back with
+`gh secret list` on 2026-12-05): the two environment secrets `SCHOOL_MAIL_DIGEST_KEY` (production)
+and `DEV_SCHOOL_MAIL_DIGEST_KEY` (development), each its own `openssl rand -hex 32`. Unset, the
+deploy warns and every sender keeps its initials.
 
 **The reading that closes it, on dev with two bench accounts that have a mail class** (each signed in
 AGAIN after the deploy, so its digest is written):

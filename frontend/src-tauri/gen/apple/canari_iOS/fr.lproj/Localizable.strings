@@ -102,6 +102,8 @@
 "notif.social.admin_report.body" = "Un contenu ou une personne a été signalé.";
 "notif.social.admin_alumni_duplicate.title" = "Doublon Alumni à rattacher";
 "notif.social.admin_alumni_duplicate.body" = "Un compte créé par Alumni ressemble à un compte existant.";
+"notif.social.community_nickname_report.title" = "Pseudo signalé";
+"notif.social.community_nickname_report.body" = "Un pseudo a été signalé dans une de vos communautés.";
 "notif.social.booking_cancelled.title" = "%@ a annulé une réservation";
 "notif.social.booking_cancelled.body" = "Elle n'aura pas lieu";
 "notif.social.booking_withdrawn.title" = "%@ a quitté votre réservation";

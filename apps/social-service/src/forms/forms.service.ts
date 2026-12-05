@@ -2987,9 +2987,16 @@ export class FormsService {
     if (!(await this.claimFulfilment(submissionId, 'organiserNotifiedAt'))) return;
     try {
       // A payer in line keeps their place, so the managers are told a refund is owed only if they
-      // are never promoted - not that one is owed now.
+      // are never promoted - not that one is owed now. Who can refund is read from the Business the
+      // answer's request was issued to (`select: false` on the answer).
+      const issued = await this.submissionRepo.findOne({
+        where: { id: submissionId },
+        select: { id: true, lydiaVendorToken: true },
+      });
       await this.organiserAlert.tell(form, {
         payerInLine: await this.payerWaitsInLine(submission),
+        submissionId,
+        vendorToken: issued?.lydiaVendorToken ?? null,
       });
     } catch (e) {
       this.logger.error(

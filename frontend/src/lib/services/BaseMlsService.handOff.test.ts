@@ -25,7 +25,7 @@ vi.mock('$lib/mls-client/mlsDecryptSession', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/mls-client/mlsDecryptSession')>()),
   createSequentialDecryptSession: async () => {
     sequentialOpened();
-    return { decryptPage: async () => [], finish: async () => {} };
+    return { decryptPage: async () => [], finish: async () => true };
   },
 }));
 

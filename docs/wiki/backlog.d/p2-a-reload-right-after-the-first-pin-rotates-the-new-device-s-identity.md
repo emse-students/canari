@@ -1,6 +1,8 @@
 ## P2 - a reload in the instant after a first PIN interrupts the enrolment, and the next load rotates the device identity
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Found by the admission rig on 2026-11-26 ([admission-fix-forward](../protocols/admission-fix-forward.md)).
 A navigation right after the first PIN reloads the page while the device's enrolment is in flight: the

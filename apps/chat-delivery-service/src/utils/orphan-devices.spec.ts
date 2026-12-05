@@ -23,7 +23,15 @@ describe('reportOrphanDevices', () => {
     // `never`: the stub stands in for TypeORM's generic `query<T>`.
     query: jest.fn(
       async (): Promise<never> =>
-        [{ devices, rows: devices * 10, insideGcWindow: devices }] as never
+        [
+          {
+            devices,
+            rows: devices * 10,
+            insideGcWindow: devices,
+            web: devices - 1,
+            ownerLiveElsewhere: 2,
+          },
+        ] as never
     ),
   });
 
@@ -45,7 +53,9 @@ describe('reportOrphanDevices', () => {
     expect(count.devices).toBe(500);
     expect(l.log).toHaveBeenCalledTimes(1);
     expect(l.log).toHaveBeenCalledWith(
-      expect.stringMatching(/^\[ORPHAN_DEVICES\] devices=500 rows=5000 insideGcWindow=500 /)
+      expect.stringMatching(
+        /^\[ORPHAN_DEVICES\] devices=500 rows=5000 insideGcWindow=500 web=499 ownerLiveElsewhere=2 /
+      )
     );
   });
 
@@ -56,6 +66,8 @@ describe('reportOrphanDevices', () => {
       devices: 0,
       rows: 0,
       insideGcWindow: 0,
+      web: 0,
+      ownerLiveElsewhere: 0,
     });
     expect(l.log).toHaveBeenCalledWith(expect.stringMatching(/devices=0 rows=0/));
   });

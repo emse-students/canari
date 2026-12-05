@@ -1,6 +1,12 @@
 ## P3 - read the 1.8.4-alpha.1 UI fixes on the iPhone 12 and the Mi 9T
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Fixes of the 1.8.4-alpha.1 readings ([minesweeper](../frontend/modules/minesweeper.md#the-tutorial-path-owner-2026-11-27)), none of which could be confirmed off a device. The readings that close this entry, on the first alpha carrying them:
 

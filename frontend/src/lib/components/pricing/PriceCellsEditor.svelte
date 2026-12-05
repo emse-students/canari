@@ -322,7 +322,7 @@
                         <input
                           value={shown(key)}
                           inputmode="decimal"
-                          placeholder="—"
+                          placeholder="-"
                           onchange={(e) => commit(key, e.currentTarget)}
                           class="price-input"
                         />
@@ -400,7 +400,7 @@
                 <input
                   value={shown(key)}
                   inputmode="decimal"
-                  placeholder="—"
+                  placeholder="-"
                   aria-label={m.form_grid_cell_price_label({ cell: label })}
                   onchange={(e) => commit(key, e.currentTarget)}
                   class={controlClass(false, 'compact')}

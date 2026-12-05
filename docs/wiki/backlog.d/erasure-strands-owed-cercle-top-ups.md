@@ -1,6 +1,8 @@
 ## P2 - An erased account's Le Cercle top-ups still owed are stranded under `[deleted]`
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 Found 2026-11-29 by the review of the Alumni merge fix
 ([the merge's half](alumni-merge-cercle-webhook-deliveries-follow-the-target.md)). Any erasure of an

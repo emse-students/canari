@@ -26,6 +26,14 @@ export interface EntryMemory {
   from?: string;
   /** SvelteKit's route id of that page, which decides whether it may be a destination. */
   fromRouteId?: string;
+  /**
+   * The conversation that was OPEN on this entry when a navigation left it (the mobile thread is an
+   * overlay the navigation drains, so it was deselected). A Back that returns to this entry reopens
+   * it, once (`MainChatPage`); a fresh visit to the same address is another entry and has none.
+   */
+  conversation?: string;
+  /** The top-level section (`chat`, `communities`) whose page held that conversation. */
+  conversationSection?: string;
   /** The offset of the page scroller when the entry was last left. */
   top?: number;
   /** The content on screen then (a `data-scroll-anchor` id) and its distance from the box's top. */
@@ -36,12 +44,26 @@ const MAX_ENTRIES = 200;
 const entries = new Map<number, EntryMemory>();
 let current: number | undefined;
 
-/** The entry key SvelteKit wrote into a `history.state`, if any. */
+/**
+ * The key an overlay's own history state carries: the router entry it was pushed ABOVE
+ * (`historyOverlayStack`). A ghost has no SvelteKit metadata, so without this a read of
+ * `history.state` while an overlay sits on top names no entry at all.
+ */
+export const OVERLAY_ENTRY_KEY = 'canariRouterEntry';
+
+/**
+ * The router entry a `history.state` belongs to: SvelteKit's own `navigationIndex`, or, for an
+ * overlay's entry, the one it carries. An overlay opened right after a navigation (a landing that
+ * selects its conversation the moment the route is reached) is pushed BEFORE `afterNavigate` reads
+ * the state, which used to leave the arrival with no key, so the open conversation could not be
+ * carried to the entry a navigation out of it leaves.
+ */
 export function entryKeyOf(state: unknown): number | undefined {
-  const meta = (state as Record<string, { navigationIndex?: unknown } | undefined> | null)?.[
-    HISTORY_METADATA_KEY
-  ];
-  return typeof meta?.navigationIndex === 'number' ? meta.navigationIndex : undefined;
+  const record = state as Record<string, unknown> | null;
+  const meta = record?.[HISTORY_METADATA_KEY] as { navigationIndex?: unknown } | undefined;
+  if (typeof meta?.navigationIndex === 'number') return meta.navigationIndex;
+  const carried = record?.[OVERLAY_ENTRY_KEY];
+  return typeof carried === 'number' ? carried : undefined;
 }
 
 /** The entry the reader is on, as of the last arrival. */

@@ -577,6 +577,32 @@ describe('ChannelService - the community distribution group', () => {
         await service.publishDistributionGroupInfoForMember(WORKSPACE, USER, 'Z2k=', 2, 'web-1')
       ).toEqual({ stored: true, publisherActive: false });
     });
+
+    // The one `stored: false` that names its cause must survive the proxy, typed, so the client can
+    // tell a base ahead of the group from a base that was merely not newer.
+    it("forwards delivery's refusal of a base ahead of the group, and no word it does not know", async () => {
+      const { service, workspaceRepo, memberRepo } = makeService();
+      workspaceRepo.findOne.mockResolvedValue({ id: WORKSPACE });
+      memberRepo.findOne.mockResolvedValue({ workspaceId: WORKSPACE, userId: USER });
+      global.fetch = answerWith({
+        stored: false,
+        refused: 'base_ahead_of_group',
+        publisherActive: true,
+      }) as unknown as typeof fetch;
+
+      expect(
+        await service.publishDistributionGroupInfoForMember(WORKSPACE, USER, 'Z2k=', 9, 'web-1')
+      ).toEqual({ stored: false, refused: 'base_ahead_of_group', publisherActive: true });
+
+      global.fetch = answerWith({
+        stored: false,
+        refused: 'something-else',
+        publisherActive: true,
+      }) as unknown as typeof fetch;
+      expect(
+        await service.publishDistributionGroupInfoForMember(WORKSPACE, USER, 'Z2k=', 9, 'web-1')
+      ).toEqual({ stored: false, publisherActive: true });
+    });
   });
 
   describe('a community taking its distribution group with it', () => {

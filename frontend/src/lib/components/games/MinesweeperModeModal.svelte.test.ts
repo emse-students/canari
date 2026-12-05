@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
- * THE GAME MODE MODAL (owner, 2026-11-27): "Nouvelle partie", centered, two kinds (Classe, Entrainement), the
- * three levels under Entrainement only, "Jouer" commits. Pinned: the kinds and levels, the current mode checked,
- * "Jouer" hands the chosen mode to the caller (and nothing before it), the ways out, the tutorial link.
+ * THE GAME MODE MODAL (owner, 2026-11-27): "Nouvelle partie", centered, three kinds in order (Apprentissage,
+ * Entrainement, Classe - owner, 2026-12-01), the three levels under Entrainement only, "Jouer" commits. Pinned: the
+ * kinds and levels, the current mode checked, "Jouer" hands the chosen mode to the caller (and nothing before it),
+ * the ways out, Apprentissage turning "Jouer" into the way to the tutorial.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
@@ -47,16 +48,18 @@ const checked = (els: HTMLElement[]) =>
 const play = () => document.querySelector<HTMLButtonElement>('[data-testid="mode-play"]')!;
 
 describe('MinesweeperModeModal', () => {
-  it('is a centered dialog with two big cards, each saying what it is', () => {
+  it('is a centered dialog with three big cards, Apprentissage first, each saying what it is', () => {
     open();
     expect(document.querySelector('[role="dialog"]')?.getAttribute('aria-modal')).toBe('true');
     expect(document.querySelector('h2')?.textContent).toBe('Nouvelle partie');
-    expect(cards().map((c) => c.dataset.mode)).toEqual(['ranked', 'training']);
+    expect(cards().map((c) => c.dataset.mode)).toEqual(['learn', 'training', 'ranked']);
     expect(cards().every((c) => c.getAttribute('role') === 'radio')).toBe(true);
-    expect(cards()[0].textContent).toContain('Classé');
-    expect(cards()[0].textContent).toContain("Chrono et classement. Pas d'indice.");
+    expect(cards()[0].textContent).toContain('Apprentissage');
+    expect(cards()[0].textContent).toContain('Le tutoriel, pas à pas.');
     expect(cards()[1].textContent).toContain('Entraînement');
     expect(cards()[1].textContent).toContain("Indices permis, rien n'est compté.");
+    expect(cards()[2].textContent).toContain('Classé');
+    expect(cards()[2].textContent).toContain("Chrono et classement. Pas d'indice.");
     expect(document.body.textContent).not.toContain('Libre');
   });
 
@@ -69,9 +72,6 @@ describe('MinesweeperModeModal', () => {
     open('ranked', 'intermediate');
     expect(checked(cards())).toEqual(['ranked']);
     expect(levels()).toHaveLength(0);
-    expect(document.querySelector('[data-testid="mode-ranked-note"]')?.textContent).toContain(
-      '18 × 32'
-    );
   });
 
   it('hands nothing to the caller until "Jouer", then the chosen mode', () => {
@@ -148,13 +148,6 @@ describe('MinesweeperModeModal', () => {
     expect(historyOverlayStackDepth()).toBe(0);
   });
 
-  it('states the ranked challenge from the level constants', () => {
-    open('ranked');
-    expect(document.querySelector('[data-testid="mode-ranked-note"]')?.textContent).toContain(
-      '18 × 32 · 150 mines'
-    );
-  });
-
   it('is a roving radiogroup: one tab stop, arrows move and pick, focus enters on open', () => {
     open('beginner', 'beginner');
     const tabStop = (els: HTMLElement[]) => els.filter((e) => e.getAttribute('tabindex') === '0');
@@ -169,12 +162,19 @@ describe('MinesweeperModeModal', () => {
     expect(document.activeElement).toBe(lv()[1]);
   });
 
-  it('says where to change later, and links the tutorial', () => {
-    open();
+  it('says where to change later; Apprentissage turns "Jouer" into the way to the tutorial, handing no mode', () => {
+    const { onPlay } = open();
     expect(document.body.textContent).toContain(
       'Tu pourras changer ensuite depuis la pastille en bas.'
     );
-    expect(document.querySelector('a[href*="/games/tutorial"]')?.textContent).toContain('tutoriel');
+    expect(document.querySelector('a[href*="/games/tutorial"]')).toBeNull();
+    cards()[0].click();
+    flushSync();
+    expect(levels()).toHaveLength(0);
+    const go = document.querySelector<HTMLAnchorElement>('[data-testid="mode-play"]');
+    expect(go?.tagName).toBe('A');
+    expect(go?.getAttribute('href')).toContain('/games/tutorial');
+    expect(onPlay).not.toHaveBeenCalled();
   });
 
   it('stays compact enough to fit a 360 x 640 phone with Android insets, without an inner scroll (review of #4222)', () => {
@@ -189,6 +189,8 @@ describe('MinesweeperModeModal', () => {
     expect(document.querySelector('[data-testid="mode-modal"]')!.className).toContain('p-3');
     // "Jouer" stays a 48 px target (min-h-12), never below.
     expect(play().className).toContain('min-h-12');
-    expect(document.querySelectorAll('[role="radio"][data-mode]')).toHaveLength(2);
+    expect(document.querySelectorAll('[role="radio"][data-mode]')).toHaveLength(3);
+    // Three kinds stack as rows (a 360 px phone leaves no room for three columns); the tutorial link under "Jouer" is gone.
+    expect(document.querySelector('[role="radiogroup"]')!.className).toContain('flex-col');
   });
 });

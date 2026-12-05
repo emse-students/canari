@@ -27,6 +27,8 @@
  */
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import type { OutboxMediaPayload } from '$lib/db/types';
+import { dropSalonAttachment } from './salonAttachmentBlob';
 
 const OWNER_LOCK_PREFIX = 'canari.salon-unsent.owner.';
 
@@ -84,30 +86,60 @@ export interface UnsentSalonText {
    * the server's row - which removes the entry - or the member's Retry ends the run.
    */
   unavailableAnswers?: number;
+  /**
+   * Present on an entry that is a FILE, not a text (`text` is then empty): what rebuilds its echo and
+   * its upload after a kill - the descriptor and the key that opens the file kept in the outbox blob
+   * store under this entry's message id (`salonAttachmentBlob.ts`). `replyTo` is the quote it answers.
+   */
+  attachment?: {
+    media: Omit<OutboxMediaPayload, 'fileBytes' | 'blob'>;
+    blobKeyB64: string;
+  };
 }
 
-function keyFor(userId: string): string {
-  return ACCOUNT_KEY.salonUnsent(userId);
-}
-
-function readAll(userId: string): UnsentSalonText[] {
+/**
+ * TWO KEYS, ONE LEDGER. Texts stay under the key every build reads; the FILE entries (`attachment`)
+ * live under their OWN key, which a build older than this one never reads: read from the text key, a
+ * file's entry (empty `text`) would be taken by an older build - a rollback, a stale web tab - and
+ * posted as an EMPTY message. The functions below see the two as one list ({@link readAll}) and
+ * split it back on write ({@link writeAll}).
+ */
+function readKey(key: string): UnsentSalonText[] {
   try {
-    const raw = localStorage.getItem(keyFor(userId));
+    const raw = localStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? (parsed as UnsentSalonText[]) : [];
   } catch (e) {
-    console.warn(`[SALON-UNSENT] ledger unreadable: ${String(e)}`);
+    console.warn(`[SALON-UNSENT] ledger ${key} unreadable: ${String(e)}`);
     return [];
   }
 }
 
-function writeAll(userId: string, entries: UnsentSalonText[]): void {
+function readAll(userId: string): UnsentSalonText[] {
+  return [
+    ...readKey(ACCOUNT_KEY.salonUnsent(userId)),
+    ...readKey(ACCOUNT_KEY.salonUnsentFiles(userId)),
+  ];
+}
+
+function writeKey(key: string, entries: UnsentSalonText[]): void {
   try {
-    if (entries.length === 0) localStorage.removeItem(keyFor(userId));
-    else localStorage.setItem(keyFor(userId), JSON.stringify(entries));
+    if (entries.length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(entries));
   } catch (e) {
-    console.warn(`[SALON-UNSENT] ledger not written - a kill now loses the text - ${String(e)}`);
+    console.warn(`[SALON-UNSENT] ledger ${key} not written - a kill now loses it - ${String(e)}`);
   }
+}
+
+function writeAll(userId: string, entries: UnsentSalonText[]): void {
+  writeKey(
+    ACCOUNT_KEY.salonUnsent(userId),
+    entries.filter((e) => !e.attachment)
+  );
+  writeKey(
+    ACCOUNT_KEY.salonUnsentFiles(userId),
+    entries.filter((e) => e.attachment)
+  );
 }
 
 /**
@@ -163,12 +195,27 @@ export function clearUnsentSalonTexts(userId: string, messageIds: Iterable<strin
   if (ids.size === 0) return;
   const all = readAll(userId);
   const kept = all.filter((e) => !ids.has(e.messageId));
+  // A FILE's bytes go with its entry: nothing of the message is owed any more.
+  for (const gone of all.filter((e) => ids.has(e.messageId) && e.attachment)) {
+    void dropSalonAttachment(userId, gone.messageId).catch((e: unknown) =>
+      console.warn(
+        `[SALON-UNSENT] file of ${gone.messageId.slice(0, 8)}… not deleted: ${String(e)}`
+      )
+    );
+  }
   if (kept.length !== all.length) {
     console.debug(
       `[SALON-UNSENT] ${all.length - kept.length} entr(y/ies) forgotten: the server holds them`
     );
     writeAll(userId, kept);
   }
+}
+
+/** The message ids whose FILE the ledger keeps in the blob store - what the blob sweep must not delete. */
+export function heldSalonAttachmentIds(userId: string): string[] {
+  return readAll(userId)
+    .filter((e) => e.attachment)
+    .map((e) => e.messageId);
 }
 
 /** The page lives whose owner lock is held or queued right now, or null without Web Locks. */

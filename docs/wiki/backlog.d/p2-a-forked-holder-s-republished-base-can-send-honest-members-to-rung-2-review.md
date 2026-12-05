@@ -1,6 +1,8 @@
 ## P2 - A forked holder's republished base can send honest members to rung 2 (review of #2269, 2026-10-24, not built)
 
-target: 1.8.5
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 The commits no person asks for (the leaf refresh, the revoked-leaf removal) are staged only on the
 branch the server publishes (`assertOnPublishedBranch`, `publishedBranch.ts`), and a `diverged`

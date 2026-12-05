@@ -7,7 +7,7 @@
 //!
 //! ## Security model
 //!
-//! - **Desktop/Web**: `NoopDeviceKeyStore` — PIN re-derived at each launch (current
+//! - **Desktop/Web**: `NoopDeviceKeyStore` - PIN re-derived at each launch (current
 //!   behavior, unchanged).
 //! - **Android**: AES-256 key in `AndroidKeyStore` (TEE/StrongBox), ciphertext in
 //!   SharedPreferences, biometric authentication required.
@@ -71,7 +71,7 @@ pub enum DeviceKeyRead {
 /// No-op implementation for desktop/web platforms.
 ///
 /// On these platforms, the PIN is always re-derived via Argon2id at each
-/// launch — the keystore is not available and is not needed.
+/// launch - the keystore is not available and is not needed.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoopDeviceKeyStore;
 
@@ -89,7 +89,7 @@ impl DeviceKeyStore for NoopDeviceKeyStore {
     }
 }
 
-/// In-memory keystore for tests — not for production use.
+/// In-memory keystore for tests - not for production use.
 ///
 /// Stores keys in a `Vec<(String, [u8; 32])>` behind a `Mutex`.
 /// Useful for unit tests that exercise the keystore integration path

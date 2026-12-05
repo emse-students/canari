@@ -1,6 +1,12 @@
 ## P2 - an answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 **Built for 1.8.4 and tested in vitest, never run on a device - the reading below closes it** ([calls](../frontend/modules/calls.md#the-answer-joins-on-its-own-group-184-2026-11-28); owner decision of 2026-11-28). On the owner's Android 1.8.2, an answer on the ring of a resumed phone waited 10.7 s for the catch-up of every conversation before the call screen and the join; the screen now shows at once and the keys and the "answered" notice wait only for the call's own group at the server's epoch, that group leading the drain.
 
@@ -10,3 +16,18 @@ target: 1.8.4
 - `[Call] timing: group ... current (epoch-reached) after N ms` - in well under the drain's `[QUEUE] Drain complete` time, with no `AHEAD of the server` or `could not be read` line, no pull asked by the wait (`a pull is asked for it`), and never `call=... not joined` (an answer of the wait: behind, ahead, not held, epoch unknown);
 - `[CallAccept] timing: joined the room` and the `E2E proven` line's suffix against the 10.7 s + 2.3 s of 1.8.2;
 - a hang-up on the connecting screen before the join: the screen closes at once, `hangup notice of ... held until its group is proven current` then the notice sent, the caller's call ended.
+
+_2026-12-03: the one chain left in code - the wait's own pull (`pullForGroup`) resolved at the whole drain, never at its listing - is cut in 1.8.6 and read PASS on a device on `1.8.7-alpha.2` ([reading](../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share))._
+
+**Reading 2026-12-04, `1.8.7-alpha.3`, iPhone 12 (app killed): PASS for the answer from a dead app** ([evidence](../device-verification.md#the-iphone-12-and-mi-9t-readings-of-2026-12-04-187-alpha3-the-call-answered-cold-the-back-link-the-dead-app-pushes)).
+The seat W2 (fake media) called the phone's account, the app ended with `terminate`; the CallKit ring
+came, the accept tapped on the full-screen ring: `pending accept recorded ... 966 ms after the native tap`,
+`call screen shown as full screen (987 ms)`, `the setup starts (1039 ms)`, `[Call] timing: group ...
+current (epoch-reached) after 1355 ms`, keys 2324 ms, `joined the room (2978 ms)`, `E2E proven ...
+(connect_ms=2545) (3514 ms after the native tap)`; no `AHEAD`, `could not be read`, `CallGroup*Error` or
+`a pull is asked for it` line, and the seat read "Appel connecté". Against `1.8.2`'s 10.7 s + 2.3 s the
+answer is 3.5 s. **Still owed on the iPhone:** the answer with the app in the BACKGROUND and the
+hang-up on the connecting screen. **Rig note:** a tap on the CallKit banner's check mark only expands
+it to the full-screen ring when the phone is awake; the accept is the blue button at the bottom right
+(point 312,730), and two earlier tries of the sitting never answered for that reason (the seat read
+"Appel annulé").

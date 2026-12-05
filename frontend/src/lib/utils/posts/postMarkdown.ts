@@ -43,6 +43,9 @@ export function normalizePostLineBreaks(md: string): string {
   return normalized.replace(/(?<!\n)\n(?!\n)/g, '  \n');
 }
 
+/** Fenced blocks and inline code spans, as ONE capture group so `split` keeps them at odd indices. */
+const CODE_SEGMENT_RE = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/;
+
 /**
  * Preprocesses post markdown to convert `@[uuid]` mentions and #hashtags into
  * markdown links with special internal hrefs that PostMentionLink intercepts.
@@ -53,14 +56,20 @@ export function normalizePostLineBreaks(md: string): string {
  * - `**x **` → `**x** ` (whitespace inside a double marker moved out, `emphasisTolerance.ts`)
  */
 export function preprocessPostMarkdown(md: string): string {
-  const withMentions = tolerateEmphasisWhitespace(md).replace(
-    mentionTokenInTextRegex(),
-    (_, userId: string) => {
-      const id = normalizeMentionUserId(userId);
-      const label = getUserDisplayNameSync(id, id);
-      return `[@${label}](${MENTION_HREF_PREFIX}${id})`;
-    }
-  );
+  // Code is literal: a token inside a code span or fence stays as typed. The even entries of the
+  // split are the text outside code, the odd ones the code itself (the capture group).
+  const withMentions = tolerateEmphasisWhitespace(md)
+    .split(CODE_SEGMENT_RE)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(mentionTokenInTextRegex(), (_, userId: string) => {
+            const id = normalizeMentionUserId(userId);
+            const label = getUserDisplayNameSync(id, id);
+            return `[@${label}](${MENTION_HREF_PREFIX}${id})`;
+          })
+    )
+    .join('');
 
   const withHashtags = withMentions.replace(
     /(?<![[\w@./&#(])#([\wÀ-ž]{2,50})/g,

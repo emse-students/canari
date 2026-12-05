@@ -75,13 +75,13 @@ impl MlsManager {
         let alias = format!("mls_device_key_{user_id}_{device_id}");
 
         // Path B: device_key_b64 provided (C3 first login or C4/C5 with PinVault).
-        // Decode the base64 key directly — no Argon2id needed.
+        // Decode the base64 key directly - no Argon2id needed.
         if let Some(key_b64) = device_key_b64 {
             return decode_base64_to_32_bytes(&key_b64)
                 .map_err(|e| MlsError::OpenMls(format!("invalid device_key_b64: {e}")));
         }
 
-        // Path A (no device_key_b64 — biometric mode): retrieve key from platform keystore.
+        // Path A (no device_key_b64 - biometric mode): retrieve key from platform keystore.
         let read = keystore.read_device_key(&alias);
         if read == crate::keystore::DeviceKeyRead::PromptDismissed {
             return Err(MlsError::KeystorePromptDismissed(
@@ -111,7 +111,7 @@ impl MlsManager {
                     // is to delete one. Keep it and let the load report the real reason.
                     Err(_) => true,
                 },
-                None => true, // No blob yet (first launch) — key is valid by definition.
+                None => true, // No blob yet (first launch) - key is valid by definition.
             };
             if key_valid {
                 return Ok(key);
@@ -126,7 +126,7 @@ impl MlsManager {
             }
         }
 
-        // No device_key_b64 and no keystore key — nothing we can do.
+        // No device_key_b64 and no keystore key - nothing we can do.
         Err(MlsError::KeystoreKeyUnavailable(
             "no keystore key and no device_key_b64 provided".into(),
         ))
@@ -143,60 +143,95 @@ impl MlsManager {
         encrypted_blob: Option<Vec<u8>>,
         key: &[u8; 32],
     ) -> Result<Self, MlsError> {
-        let decrypted_state = if let Some(blob) = encrypted_blob {
-            // THE LENGTH FLOORS AND THE SHAPE DECISION BOTH LIVE IN `state_blob::parse`, because
-            // three readers used to make them independently with a bare `len() >= 12` - and that
-            // test passes for a framed blob carrying four bytes of body.
-            // THE DISCRIMINATOR, AND IT IS CHECKED BEFORE THE CIPHER RATHER THAN AFTER IT - in both
-            // framed versions, by the same function. A failed AEAD tag cannot say whether the key
-            // was wrong or the bytes were altered; the fingerprint answers the first question on its
-            // own, so asking it first is the difference between "your PIN was changed on another
-            // device" being a fact and being a guess. *Never learn by failing what a fact could have
-            // told you.*
-            let require_this_key = |fp: [u8; crate::state_blob::FINGERPRINT_LEN]| {
-                if fp != crate::state_blob::key_fingerprint(key) {
-                    return Err(MlsError::StateSealedUnderAnotherKey(
-                        "the state's header names a different device key, so the PIN was rotated \
-                         on another device and the OLD one opens this state"
-                            .into(),
-                    ));
-                }
-                Ok(())
-            };
-            let plain = match crate::state_blob::parse(&blob)? {
-                crate::state_blob::Framed::Legacy(body) => crate::security::decrypt_blob(key, body)
-                    .map_err(|s| MlsError::StateUndecryptable(s.to_string()))?,
-                // What `encrypt_state_blob_with_key` writes. A tag that fails HERE has already passed
-                // the fingerprint, so the key is the one that sealed it and the bytes were altered.
-                crate::state_blob::Framed::V1 {
-                    key_fingerprint,
-                    sealed,
-                } => {
-                    require_this_key(key_fingerprint)?;
-                    crate::security::decrypt_blob(key, sealed).map_err(|s| {
-                        MlsError::StateAltered(format!(
-                            "v1 tag did not verify under the key its header names - the blob was \
-                             altered: {s}"
-                        ))
-                    })?
-                }
-                // Written by the web client's WebCrypto seal only; read here on every target
-                // because a `.canari` backup carries it to a phone.
-                crate::state_blob::Framed::V2 {
-                    key_fingerprint,
-                    header,
-                    sealed,
-                } => {
-                    require_this_key(key_fingerprint)?;
-                    crate::state_blob::open_v2(key, header, sealed)?
-                }
-            };
-            Some(plain)
-        } else {
-            None
+        let decrypted_state = match encrypted_blob {
+            Some(blob) => Some(Self::open_state_blob(&blob, key)?),
+            None => None,
         };
 
         Self::load_or_create(user_id, device_id, decrypted_state)
+    }
+
+    /// The push paths' READ-ONLY load: the state sealed in `blob` under `key`, with every group and
+    /// secret and WITHOUT the stored key packages (`StorageView::WithoutKeyPackages`), which a push
+    /// never reads - only a Welcome consumes one, and these paths process none.
+    ///
+    /// Two copies of the state fewer than [`Self::load_with_key`]: `blob` is BORROWED (the iOS
+    /// notification extension hands over a memory-mapped file, the Android service its own array),
+    /// and the key packages are dropped as they are read instead of being built into the keystore.
+    /// Measured cause (iPhone 12, 2026-12-01): a 31 MB `mls.bin`, 11 600 of whose entries were key
+    /// packages, got the extension killed at its 65 MB jetsam limit in the `decrypt` stage of every
+    /// push - one copy in Swift, one `to_vec` here, one plaintext, one keystore.
+    ///
+    /// The manager it returns REFUSES to be written (`MlsError::PartialStateNotWritable`): these
+    /// paths never persist, and that is now enforced rather than promised.
+    pub fn load_for_push(
+        user_id: &str,
+        device_id: &str,
+        blob: &[u8],
+        key: &[u8; 32],
+    ) -> Result<Self, MlsError> {
+        let plain = Self::open_state_blob(blob, key)?;
+        Self::load_or_create_viewed(
+            user_id,
+            device_id,
+            Some(plain),
+            crate::state::StorageView::WithoutKeyPackages,
+        )
+    }
+
+    /// Opens a sealed state blob under a pre-derived 32-byte key (no Argon2id needed) - the ONE
+    /// reader of every shape [`crate::state_blob::parse`] knows: the legacy `[nonce (12) || ciphertext]`
+    /// (ChaCha20-Poly1305 under the key itself), the framed v1 (same cipher, behind a header) and
+    /// the framed v2 the web writes (AES-256-GCM under a key derived from this one).
+    fn open_state_blob(blob: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, MlsError> {
+        // THE LENGTH FLOORS AND THE SHAPE DECISION BOTH LIVE IN `state_blob::parse`, because
+        // three readers used to make them independently with a bare `len() >= 12` - and that
+        // test passes for a framed blob carrying four bytes of body.
+        // THE DISCRIMINATOR, AND IT IS CHECKED BEFORE THE CIPHER RATHER THAN AFTER IT - in both
+        // framed versions, by the same function. A failed AEAD tag cannot say whether the key
+        // was wrong or the bytes were altered; the fingerprint answers the first question on its
+        // own, so asking it first is the difference between "your PIN was changed on another
+        // device" being a fact and being a guess. *Never learn by failing what a fact could have
+        // told you.*
+        let require_this_key = |fp: [u8; crate::state_blob::FINGERPRINT_LEN]| {
+            if fp != crate::state_blob::key_fingerprint(key) {
+                return Err(MlsError::StateSealedUnderAnotherKey(
+                    "the state's header names a different device key, so the PIN was rotated \
+                     on another device and the OLD one opens this state"
+                        .into(),
+                ));
+            }
+            Ok(())
+        };
+        let plain = match crate::state_blob::parse(blob)? {
+            crate::state_blob::Framed::Legacy(body) => crate::security::decrypt_blob(key, body)
+                .map_err(|s| MlsError::StateUndecryptable(s.to_string()))?,
+            // What `encrypt_state_blob_with_key` writes. A tag that fails HERE has already passed
+            // the fingerprint, so the key is the one that sealed it and the bytes were altered.
+            crate::state_blob::Framed::V1 {
+                key_fingerprint,
+                sealed,
+            } => {
+                require_this_key(key_fingerprint)?;
+                crate::security::decrypt_blob(key, sealed).map_err(|s| {
+                    MlsError::StateAltered(format!(
+                        "v1 tag did not verify under the key its header names - the blob was \
+                         altered: {s}"
+                    ))
+                })?
+            }
+            // Written by the web client's WebCrypto seal only; read here on every target
+            // because a `.canari` backup carries it to a phone.
+            crate::state_blob::Framed::V2 {
+                key_fingerprint,
+                header,
+                sealed,
+            } => {
+                require_this_key(key_fingerprint)?;
+                crate::state_blob::open_v2(key, header, sealed)?
+            }
+        };
+        Ok(plain)
     }
 
     // --- G. EXPORT SECRET (WebRTC / Call) ---

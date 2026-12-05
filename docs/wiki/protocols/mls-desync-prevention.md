@@ -8,7 +8,7 @@ Run the MLS service and call-site suites in `frontend` after changing **`runComm
 
 ### 1. Server - epoch-gated commits
 
-- **`POST /api/mls/commit`** — `baseEpoch` must match the group row **`activeEpoch`** (except fast-forward when `activeEpoch === 0`). A **Redis lock** (`mls:commitlock:{groupId}`) serializes concurrent validators so two devices cannot both advance from the same epoch. On success, the commit bytes are stored in the commit-log and **`activeEpoch ← baseEpoch + 1`** atomically, then fanned out. Rejects: **`epoch_mismatch`**, **`concurrent_commit`**, and **a commit carrying no `proto`** — a
+- **`POST /api/mls/commit`** - `baseEpoch` must match the group row **`activeEpoch`** (except fast-forward when `activeEpoch === 0`). A **Redis lock** (`mls:commitlock:{groupId}`) serializes concurrent validators so two devices cannot both advance from the same epoch. On success, the commit bytes are stored in the commit-log and **`activeEpoch ← baseEpoch + 1`** atomically, then fanned out. Rejects: **`epoch_mismatch`**, **`concurrent_commit`**, and **a commit carrying no `proto`** - a
   commit nothing can replay may not advance the epoch. Source: `app.controller.ts` → `validateCommit`.
 
   **"ATOMICALLY" WAS THIS PAGE'S CLAIM BEFORE IT WAS THE CODE'S, AND THAT COST A CONVERSATION AN
@@ -17,7 +17,7 @@ Run the MLS service and call-site suites in `frontend` after changing **`runComm
   is UNIQUE on `(groupId, baseEpoch)`, so a row skipped there can never be written by anybody: epoch
   121 of DM `7da231f8` is absent from a log running 0..129, permanently, and every device stopped at
   121 needs a full rung-2 re-Welcome for the life of the group. The insert now shares the
-  transaction, and a failure fails the commit — one round-trip for the committer instead of a hole
+  transaction, and a failure fails the commit - one round-trip for the committer instead of a hole
   for everyone.
 
 - **A SEND FROM A DEVICE THAT HOLDS NO LEAF IS REFUSED, NOT FANNED OUT.** `status = 'active'` gated
@@ -26,7 +26,7 @@ Run the MLS service and call-site suites in `frontend` after changing **`runComm
   `sendMessage` now reads the sender's own `dm_device_group_memberships` row before resolving any
   recipient and answers **`403 sender_not_active`** with the status. Handshake frames (Welcome,
   Commit) are exempt: they are the path OUT of `pending`, and refusing them would make the gate a
-  deadlock. A missing row is logged and allowed — that is an external join in flight.
+  deadlock. A missing row is logged and allowed - that is an external join in flight.
 
 ### 2. Server - coordinated reset and bootstrap: DELETED, AND NOTHING REPLACED IT
 
@@ -54,7 +54,7 @@ only a member holding the tree can mint a base, so there is nothing for a reset 
   contains owns that epoch for ever. Three paths publish one - the refresh after a staged
   commit, a distribution group's create path, and the external join that carries its own
   successor inside the submission - and all three go through that function.
-- **`POST/DELETE /api/mls/add-lock`** — Redis lock **`mls:addlock:{groupId}`** so only one inviter runs **add member + Welcome** at a time for that group. Used from **`processPendingInvitations`** (taken by the first row that needs an Add, never for a pass that only vouches - [chat](../frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)) and discovery re-bootstrap.
+- **`POST/DELETE /api/mls/add-lock`** - Redis lock **`mls:addlock:{groupId}`** so only one inviter runs **add member + Welcome** at a time for that group. Used from **`processPendingInvitations`** (taken by the first row that needs an Add, never for a pass that only vouches - [chat](../frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)) and discovery re-bootstrap.
   **THE LOCK HAS TWO DOORS AND ONE IMPLEMENTATION** (`utils/add-lock.ts`): this JWT route, and
   `mls/push/acquire-add-lock` for the Android background service, which cannot mint a JWT. The
   key, the `userId:deviceId` owner, the `ADD_LOCK_TTL_SEC` lifetime and the ownership-checked
@@ -64,29 +64,29 @@ only a member holding the tree can mint a base, so there is nothing for a reset 
 
 ### 4. Client - one staged commit regime (ADD + REMOVE)
 
-- **`runCommitTransaction(groupId, stageFn, opts)`** in **`BaseMlsService`** — the single primitive behind **every** structural commit. Under the MLS lock: stage the commit WITHOUT merging (`stageAddMembers` / `stageRemoveMembers*`), read the current **pre-merge** epoch (`freshEpoch`), **`validateCommitEpoch(groupId, baseEpoch)`**, then on accept **`mergePendingCommit`** + broadcast (and **`exportRatchetTree`** for an ADD Welcome), on reject **`clearPendingCommit`** and throw. Because the merge happens only after the server accepts, a rejected commit never advances the local epoch — the whole class of "sender fork" desyncs disappears. `baseEpoch` is the raw current epoch (no `-1` formula: nothing is merged before validation). The platform primitives (`stage*` / `merge` / `clear` / `exportRatchetTree` / `freshEpoch`) are the only pieces that differ between WASM (`WebMlsService`) and native (`TauriMlsService`).
+- **`runCommitTransaction(groupId, stageFn, opts)`** in **`BaseMlsService`** - the single primitive behind **every** structural commit. Under the MLS lock: stage the commit WITHOUT merging (`stageAddMembers` / `stageRemoveMembers*`), read the current **pre-merge** epoch (`freshEpoch`), **`validateCommitEpoch(groupId, baseEpoch)`**, then on accept **`mergePendingCommit`** + broadcast (and **`exportRatchetTree`** for an ADD Welcome), on reject **`clearPendingCommit`** and throw. Because the merge happens only after the server accepts, a rejected commit never advances the local epoch - the whole class of "sender fork" desyncs disappears. `baseEpoch` is the raw current epoch (no `-1` formula: nothing is merged before validation). The platform primitives (`stage*` / `merge` / `clear` / `exportRatchetTree` / `freshEpoch`) are the only pieces that differ between WASM (`WebMlsService`) and native (`TauriMlsService`).
 
-- **Tauri** — **`_epochByGroupId`** + **`refreshEpochCache`** keep **`getEpoch()`** meaningful for validation and UI; `freshEpoch` reads the authoritative pre-merge epoch via `obtenir_epoch`; **`forgetGroup`** clears the cache.
+- **Tauri** - **`_epochByGroupId`** + **`refreshEpochCache`** keep **`getEpoch()`** meaningful for validation and UI; `freshEpoch` reads the authoritative pre-merge epoch via `obtenir_epoch`; **`forgetGroup`** clears the cache.
 
 ### 5. Client - message ordering and gaps
 
-- **Queue priority (Tauri)** — **`group_reset`** control → **Welcome queue** → **application queue** so resets and welcomes are applied before ciphertext that assumes a joined epoch.
+- **Queue priority (Tauri)** - **`group_reset`** control → **Welcome queue** → **application queue** so resets and welcomes are applied before ciphertext that assumes a joined epoch.
 
-- **Rust / WASM epoch gap** — **`frontend/mls-core`** (and Tauri path) detect **message epoch > group epoch** and fail fast so the caller can run **gap recovery** instead of consuming ratchet material incorrectly.
+- **Rust / WASM epoch gap** - **`frontend/mls-core`** (and Tauri path) detect **message epoch > group epoch** and fail fast so the caller can run **gap recovery** instead of consuming ratchet material incorrectly.
 
-- **Commit-log replay (rung 1)** — on that gap, the pipeline (`setupMessageHandler` → `attemptCommitReplay`) fetches the missed ordered commits from the server commit-log (**`GET /api/mls/commits/:groupId?sinceEpoch=N`**, written atomically with the epoch advance in **`POST /api/mls/commit`**) and re-applies them to catch the epoch up **without dropping state**. Only a below-floor (pruned) commit, a NAMED HOLE, or an unapplicable one falls through to the destructive rung-2 forget + re-Welcome. See [`mls-recovery-ladder.md`](mls-recovery-ladder.md) step 4.
+- **Commit-log replay (rung 1)** - on that gap, the pipeline (`setupMessageHandler` → `attemptCommitReplay`) fetches the missed ordered commits from the server commit-log (**`GET /api/mls/commits/:groupId?sinceEpoch=N`**, written atomically with the epoch advance in **`POST /api/mls/commit`**) and re-applies them to catch the epoch up **without dropping state**. Only a below-floor (pruned) commit, a NAMED HOLE, or an unapplicable one falls through to the destructive rung-2 forget + re-Welcome. See [`mls-recovery-ladder.md`](mls-recovery-ladder.md) step 4.
 
 - **A HOLE IN THE MIDDLE OF THE LOG IS AN ANSWER THE SERVER GIVES, not one the client discovers by
   failing.** `belowFloor` only ever described the START of the requested range, so a device at 120
   handed `[120, 122, 123, …]` applied 120, threw on 122, froze its outbox and waited out
-  `EPOCH_GAP_ESCALATION_MS` — 30 seconds during which every arriving frame was ACKed and dropped.
+  `EPOCH_GAP_ESCALATION_MS` - 30 seconds during which every arriving frame was ACKed and dropped.
   `getCommitsSince` now walks for contiguity, truncates at the first missing epoch and returns it as
   **`gapAt`** (also when the log simply stops short of `activeEpoch`); `attemptCommitReplay` treats it
   as terminating and applies nothing, and `setupMessageHandler` escalates to rung 2 on that proof.
   PRUNING and a HOLE stay separate: both end rung 1, only the second accuses the commit path, so
   `belowFloor` suppresses the `gapAt` report rather than doubling it.
 
-- **`connection.ts`** — Rung-2 fallback: stale decrypt / epoch error patterns can trigger **`forgetGroup`** + **`sendReinviteRequest`** when local epoch is behind the message and rung-1 replay could not catch up (see `[RECOVER]` / `[GAP]` logs).
+- **`connection.ts`** - Rung-2 fallback: stale decrypt / epoch error patterns can trigger **`forgetGroup`** + **`sendReinviteRequest`** when local epoch is behind the message and rung-1 replay could not catch up (see `[RECOVER]` / `[GAP]` logs).
 
 ### 6. Client - there is ONE way to create a group, and it recovers orphans itself
 
@@ -206,7 +206,7 @@ it.** Both directions are gated in `setupMessageHandler.test.ts`.
 
 ### 7. Client - persistence write-if-newer (Web/IndexedDB)
 
-- **Monotonic snapshot version** (**`utils/hex.ts`**) — the encrypted MLS checkpoint is written under a **write-if-newer** guard. Every serialized snapshot is tagged (`tagMlsSnapshot`) with an increasing version at the synchronous capture moment; the version rides with the bytes via a `WeakMap` (`propagateMlsSnapshotVersion` across the plain→encrypted step) so the off-thread Argon2 encryption cannot reorder it. **`saveMlsStateEncrypted`** does an IDB read-modify-write and refuses any blob whose version is not strictly newer than the stored **`MLS_STATE_VERSION_KEY`**. This stops a slow encrypted flush (`mlsStatePersister`, worker Argon2) from overwriting a fresher concurrent write (`generateKeyPackage`, main-thread Argon2) — which would silently regress the persisted epoch on the next reload. The in-memory counter is reseeded from the stored version at load (`seedMlsSnapshotSeq`) so a fresh session never emits a version below what is already on disk. Only a plain integer is stored — no groupId/epoch at rest, so privacy is unchanged. Web-only: Tauri persists to the filesystem under its own `mls_bin_write_lock`.
+- **Monotonic snapshot version** (**`utils/hex.ts`**) - the encrypted MLS checkpoint is written under a **write-if-newer** guard. Every serialized snapshot is tagged (`tagMlsSnapshot`) with an increasing version at the synchronous capture moment; the version rides with the bytes via a `WeakMap` (`propagateMlsSnapshotVersion` across the plain→encrypted step) so the off-thread Argon2 encryption cannot reorder it. **`saveMlsStateEncrypted`** does an IDB read-modify-write and refuses any blob whose version is not strictly newer than the stored **`MLS_STATE_VERSION_KEY`**. This stops a slow encrypted flush (`mlsStatePersister`, worker Argon2) from overwriting a fresher concurrent write (`generateKeyPackage`, main-thread Argon2) - which would silently regress the persisted epoch on the next reload. The in-memory counter is reseeded from the stored version at load (`seedMlsSnapshotSeq`) so a fresh session never emits a version below what is already on disk. Only a plain integer is stored - no groupId/epoch at rest, so privacy is unchanged. Web-only: Tauri persists to the filesystem under its own `mls_bin_write_lock`.
 
 ### 8. Client - no state replacement may rewind this device's own send ratchet
 
@@ -527,7 +527,7 @@ ordering is the guarantee.
 ### 9. Client - an application frame never straddles a local epoch advance
 
 - **`runAsEpochSend` / `runAsEpochAdvance`** in
-  [`epochSendBarrier.ts`](../../../frontend/src/lib/utils/chat/epochSendBarrier.ts) — a send is
+  [`epochSendBarrier.ts`](../../../frontend/src/lib/utils/chat/epochSendBarrier.ts) - a send is
   encrypt-then-POST with a suspension between them; a commit is stage-accept-merge. Nothing ordered
   the two, so a frame encrypted at epoch N could reach the wire after this device's own commit had
   moved every recipient to N+1. **Two past epochs of OpenMLS tolerance is what hid it**: one straddle
@@ -808,16 +808,16 @@ ordering is the guarantee.
 
 ## Related sources
 
-- [`apps/chat-delivery-service/src/services/messaging.service.ts`](../../../apps/chat-delivery-service/src/services/messaging.service.ts) — `validateCommit`, the ONE writer of `activeEpoch`, and `putGroupInfo`, the ONE writer of the base. `app.controller.ts` carries the scheduled jobs and the hourly reports only; the add-lock is in `locks.controller.ts`; `resetGroup`, `resetGroupEpoch` and `claim-bootstrap` do not exist.
+- [`apps/chat-delivery-service/src/services/messaging.service.ts`](../../../apps/chat-delivery-service/src/services/messaging.service.ts) - `validateCommit`, the ONE writer of `activeEpoch`, and `putGroupInfo`, the ONE writer of the base. `app.controller.ts` carries the scheduled jobs and the hourly reports only; the add-lock is in `locks.controller.ts`; `resetGroup`, `resetGroupEpoch` and `claim-bootstrap` do not exist.
 - [`frontend/src/lib/services/BaseMlsService.ts`](../../../frontend/src/lib/services/BaseMlsService.ts) - `freshEpoch`, which is where a commit's `baseEpoch` is decided before it is published.
-- [`frontend/mls-core/src/lib.rs`](../../../frontend/mls-core/src/lib.rs) — epoch gap detection in `process_incoming_message`.
-- [`frontend/src/lib/utils/chat/actions.ts`](../../../frontend/src/lib/utils/chat/actions.ts) — `discoverMissingGroups`, and `handleWelcomeRequest`, the responder side of a re-add.
+- [`frontend/mls-core/src/lib.rs`](../../../frontend/mls-core/src/lib.rs) - epoch gap detection in `process_incoming_message`.
+- [`frontend/src/lib/utils/chat/actions.ts`](../../../frontend/src/lib/utils/chat/actions.ts) - `discoverMissingGroups`, and `handleWelcomeRequest`, the responder side of a re-add.
 
 ## See also
 
-- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) — Recovery steps after desync is detected
-- [`mls-protocol.md`](mls-protocol.md) — MLS protocol overview, invariants, data model
-- [`services/chat-delivery.md`](../services/chat-delivery.md) — Backend commit validation and epoch management
+- [`mls-recovery-ladder.md`](mls-recovery-ladder.md) - Recovery steps after desync is detected
+- [`mls-protocol.md`](mls-protocol.md) - MLS protocol overview, invariants, data model
+- [`services/chat-delivery.md`](../services/chat-delivery.md) - Backend commit validation and epoch management
 
 ## The resume reload re-installed a receive ratchet behind the live one - the 2026-09-08 captures (Mi 9T)
 

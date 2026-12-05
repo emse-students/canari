@@ -71,6 +71,25 @@ const row = (n: number) => ({
   verifiedAt: new Date('2026-11-01T10:00:00Z'),
 });
 
+describe('MinesweeperService.stats - what counts as played', () => {
+  it('counts started, submitted and rejected challenges and the legacy rows, never a recent unplayed spare', async () => {
+    const queries: string[] = [];
+    const service = build({ played: 3 });
+    const challengesRepo = (service as unknown as { challenges: { query: (s: string) => unknown } })
+      .challenges;
+    const original = challengesRepo.query;
+    challengesRepo.query = async (sql: string) => {
+      queries.push(sql);
+      return original(sql);
+    };
+    await service.stats('me');
+    expect(queries[0]).toContain("status IN ('played', 'submitted', 'rejected', 'expired')");
+    // An open row counts only when issued before the cutoff (it was a started game then).
+    expect(queries[0]).toContain('status = \'open\' AND "startedAt" <');
+    expect(queries[0]).not.toContain("'void'");
+  });
+});
+
 describe('MinesweeperService.stats', () => {
   it('is all zeros and a null rate for a player who never played ranked', async () => {
     const stats = await build().stats('me');

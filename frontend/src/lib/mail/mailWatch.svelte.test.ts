@@ -42,6 +42,7 @@ import {
   nativeCopyLeftBecause,
   nativeOwnsWatch,
   nativeWatchWanted,
+  openWatchChannel,
   pageFactsSettled,
   pauseUntilRetry,
   watcherShouldRun,
@@ -52,6 +53,7 @@ import {
   setMailNotificationsWanted,
 } from './mailWatchSwitch.svelte';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { platformTransport } from './connect';
 
 /**
  * WHEN THE NEW-MAIL WATCHER RUNS (lot 4): four facts, every one read - the server's switch, the
@@ -86,6 +88,15 @@ class MemoryStorage {
     this.items.delete(k);
   }
 }
+
+describe('openWatchChannel', () => {
+  it("declares the watcher's connection a watcher on the relay, so screens keep their places", () => {
+    openWatchChannel();
+    expect(platformTransport).toHaveBeenCalledWith('https://example.invalid', {
+      purpose: 'watch',
+    });
+  });
+});
 
 describe('watcherShouldRun', () => {
   it('runs only when all four facts agree', () => {

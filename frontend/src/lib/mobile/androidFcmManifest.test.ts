@@ -55,7 +55,19 @@ describe('AndroidManifest FCM registration (anti-régression)', () => {
     // Without it, an FCM token that rotated while the phone was off stays dead
     // server-side until the app is manually opened.
     expect(manifest).toContain('android.permission.RECEIVE_BOOT_COMPLETED');
-    const receiverBlocks = manifest.match(/<receiver\b[\s\S]*?<\/receiver>/g) ?? [];
+    // Comments stripped first: the header comment names `<receiver .CanariBootReceiver>` in prose,
+    // and a match starting there ran to the NEXT receiver's closing tag, which has no boot action.
+    // Split on the markers rather than a regex replace: a replace can leave a `<!--` behind
+    // (CodeQL js/incomplete-multi-character-sanitization), a split keeps only text outside comments.
+    const declared = manifest
+      .split('<!--')
+      .map((part, i) => {
+        if (i === 0) return part;
+        const end = part.indexOf('-->');
+        return end === -1 ? '' : part.slice(end + 3);
+      })
+      .join('');
+    const receiverBlocks = declared.match(/<receiver\b[\s\S]*?<\/receiver>/g) ?? [];
     const bootReceiver = receiverBlocks.find((b) => b.includes('.CanariBootReceiver'));
     expect(bootReceiver, 'receiver CanariBootReceiver absent du manifest').toBeDefined();
     expect(bootReceiver).toContain('android.intent.action.BOOT_COMPLETED');

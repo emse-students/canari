@@ -242,6 +242,25 @@ describe('MinesweeperMiniGrid', () => {
     expect(pills[0].textContent?.trim()).toBe('→ 1');
   });
 
+  it('stacks cells, then frames, then badges: a count badge is never under a frame (owner, 2026-12-01)', async () => {
+    open('one_one', 1);
+    await tick();
+    const grid = document.querySelector('[data-cell]')!.parentElement!;
+    const frames = document.querySelector<HTMLElement>('.ms-layer-frames')!;
+    const badges = document.querySelector<HTMLElement>('.ms-layer-badges')!;
+    // DOM order is the paint order of equal layers: the cells, then the frames, then the badges.
+    expect(grid.compareDocumentPosition(frames) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(frames.compareDocumentPosition(badges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Every frame lives in the frames layer and every badge in the badges layer, never the reverse.
+    expect(frames.querySelectorAll('[data-mark]').length).toBeGreaterThan(0);
+    expect(frames.querySelector('[data-mark-count]')).toBeNull();
+    expect(badges.querySelector('[data-mark]')).toBeNull();
+    expect(badges.querySelector('[data-mark-count]')).not.toBeNull();
+    // A group's frame carries its own class, above the mine and safe frames beside it.
+    for (const group of frames.querySelectorAll('[data-mark="group"]'))
+      expect(group.classList.contains('ms-frame-group')).toBe(true);
+  });
+
   it('shows no reduction label before a hint', async () => {
     open('reduction_intro');
     await tick();

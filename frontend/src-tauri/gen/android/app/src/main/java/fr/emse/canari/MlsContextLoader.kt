@@ -71,7 +71,7 @@ object MlsContextLoader {
         val userId = j.optString("userId")
         val deviceId = j.optString("deviceId")
         // WP-SEC-1: the device key is no longer in the JSON; source it from the Keystore.
-        // An empty key means the keystore is unavailable — the push falls back to the
+        // An empty key means the keystore is unavailable - the push falls back to the
         // generic text, but that is the acceptable one-push cost (see B5 migration).
         val deviceKeyB64 = MlsDeviceKeyStore.retrieve(context, userId, deviceId) ?: ""
         val ctx = PushContext(

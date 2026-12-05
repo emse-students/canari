@@ -783,13 +783,13 @@ per salon bounded by `createdAt >= since`, riding `IDX_channel_messages_channel_
 
 **The cancel keys on the notification's THREAD, not on an identifier we chose.** A conversation's
 notification has two possible posters and they do not agree on an identifier: the in-app path
-(`CanariShowLocalNotification`) uses `canari-<stableId>`, while the NSE — the only path that runs
-when the app is killed, which is exactly when a read elsewhere needs cleaning up — posts under an
+(`CanariShowLocalNotification`) uses `canari-<stableId>`, while the NSE - the only path that runs
+when the app is killed, which is exactly when a read elsewhere needs cleaning up - posts under an
 identifier the system assigned. Removing by `canari-<stableId>` therefore matched nothing on a
 killed iPhone, and the badge was then recomputed from a set still containing the notification. Both
 posters do set `threadIdentifier` to the conversation (`groupId`, or `channel_<uuid>`), so
 `CanariCancelConversationNotification` enumerates the delivered notifications and removes by thread,
-then writes the badge from what remains — computed from the array already in hand, since
+then writes the badge from what remains - computed from the array already in hand, since
 `removeDeliveredNotificationsWithIdentifiers:` has no completion handler to wait on. Fixed
 2026-08-16, together with the missing `apns` block that had kept the frame from arriving at all
 (see [chat-delivery](chat-delivery.md)).
@@ -2345,3 +2345,11 @@ where it applies: the declared question ids are an allowlist, so nothing else ca
 | `MEDIA_SERVICE_URL` | yes | Internal URL for media-service (blob proxy) |
 | `CORE_SERVICE_URL` | yes | Internal URL for core-service (user/payment verification) |
 | `TZ` | pinned `UTC` | Set in the image and the three compose files (with core-service and chat-delivery-service, held by `social-service-tz.test.mjs`): zone-less `timestamp` columns (`submissions` dates, `CURRENT_TIMESTAMP` defaults) are read in the process zone, so readers agree with the writer only while it is UTC. The Postgres session zone is pinned too (`PG_SESSION_OPTIONS`, `-c timezone=UTC`) |
+
+## The community and salon refusals share ten codes (2026-11-30)
+
+`channels/community-refusals.ts` names the answers every community and salon route gives: `WORKSPACE_NOT_FOUND`, `CHANNEL_NOT_FOUND`, `CHANNEL_MESSAGE_NOT_FOUND`, `ROLE_NOT_FOUND`, `NOT_A_COMMUNITY_MEMBER` (the caller), `TARGET_NOT_A_COMMUNITY_MEMBER` (the person acted on), `COMMUNITY_MEMBER_NOT_FOUND`, `CHANNEL_ACCESS_DENIED`, `WORKSPACE_INVITE_INVALID` and `COMMUNITY_PERMISSION_MISSING`. `channel.service.ts` and `community-nicknames.service.ts` throw them as `{ code, message }` (`communityRefusal`, its code typed as the union of the list), the `message` unchanged so a client that predates the code reads what it always read. **A missing permission carries WHICH one**: `permissionMissingRefusal` adds `permissions`, the real keys of `CHANNEL_PERMISSIONS` (several when any would have done), and the client names it with the permission's own label.
+
+The client half is `describeCommunityRefusal(code, permissions)` (`utils/chat/communityErrors.ts`), read by `toUiActionError`, which until now answered a code-less 403 with "missing permission" plus the server's English detail. **A coded body has no `statusCode`**, so `refusalOrigin` reads it as the edge's unless the code is a contract code: these refusals are only WORDED, never the ground of a destructive step. Consumers enumerated before the change: no other app and no frontend branch reads these sentences (`distributionGroup.test.ts` only builds a `ChannelApiError` carrying one). The integration specs that settle a refusal to its code (`removal-bound`, `last-admin`) now assert the code. Guards: `community-refusals.spec.ts` (the list equals the declarations; no bare sentence and no quoted literal of these codes is left at the covered files' throw sites) and `communityErrors.test.ts` (every server code is worded, each with its own sentence; the client's `CHANNEL_NOT_FOUND` is one of them).
+
+**Still bare, out of scope of this slice:** the poll refusals and `Invalid mediaId format` (validation), and the other social-service controllers (`associations`, `posts`, `forms`, `follows`, `moderation`), about 480 throw sites. Each takes the same shape: a code in a registry beside its service, a wording in the client table, a drift test.

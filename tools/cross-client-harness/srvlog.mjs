@@ -572,6 +572,22 @@ const BENIGN = [
   // ... not deleted` / `... is not a live folder` (WARN).
   // - the gateway asking which presences a viewer may see (both services answer it);
   /\[Internal(?:Presence)?Controller\] \[PRESENCE_AUDIENCE\] viewer=[0-9a-f]{8} asked=\d+ shared=\d+$/,
+  // OFF-2 against dev (2026-12-03), read in the same window: the happy path of six more decisions. The
+  // presence audience of a viewer with no community, a message counter, the invitation pull that skips
+  // the devices of an account holding no key package (the stale devices of the test accounts), the
+  // admin queue counts and a salon-version read at boot, and a bell withholding hidden previews. Each
+  // pins its happy shape only; a refusal, an error or a WARN of the same tags is other prose.
+  /\[InternalPresenceController\] \[PRESENCE_AUDIENCE\] viewer=[0-9a-f]{8} has no community$/,
+  /\[MessagingService\] \[USAGE\] messages \+\d+ on \d{4}-\d\d-\d\d$/,
+  /\[InvitationsController\] \[PENDING\]\[pending-[0-9a-f]+\] Skipped \d+ invitation\(s\) without active KeyPackage$/,
+  /\[AdminQueuesService\] \[ADMIN_QUEUES\] counts for [0-9a-f]{8} admin=(?:true|false): \{.*\}$/,
+  /\[ChannelService\] \[KEY_GROUP_VERSIONS\] user=[0-9a-f]{8} communities=\d+ \(asked \d+\)$/,
+  /\[PostNotificationsService\] \[MODERATION\] bell: \d+ hidden comment preview\(s\) withheld$/,
+  // The push recorder counting what a send reached, the long frame sent by reference, and the bell
+  // withholding repost proposals (happy shapes; a refused or failed push is other prose).
+  /\[PushDeliveryRecorder\] \[PUSH_RECORD\]\[(?:welcome-)?send-[0-9a-f]+\] kind=\w+ \d+ counter row\(s\), \d+ accepted device\(s\)$/,
+  /\[MessagingService\] \[PUSH_SEND\]\[send-[0-9a-f]+\] long frame carried by reference: \d+B, budget \d+B$/,
+  /\[PostNotificationsService\] \[STUDENTS_ONLY\] bell of [0-9a-f]{8}: \d+ repost proposal text\(s\) withheld$/,
   // - the live-segment sweep counting its folders, and the store listing them for it;
   /\[LiveSegmentsService\] \[LIVE_GC\] \d+ live folder\(s\) in the store$/,
   /\[HttpLiveSegmentStore\] \[LIVE\] listing the live folders of the store$/,

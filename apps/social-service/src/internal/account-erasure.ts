@@ -66,6 +66,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'user_repost_settings.userId': { action: 'delete' },
   // ...and the record that they were told about someone's repost (migration 123).
   'member_repost_notices.recipientId': { action: 'delete' },
+  // ...and the record that they were told about an association post (migration 196).
+  'post_told.recipientId': { action: 'delete' },
   'user_follow_notices.followedUserId': { action: 'delete' },
   'association_follows.followerUserId': { action: 'delete' },
   // The old per-association mute (migration 080), read by nothing since migration 143 copied it
@@ -82,6 +84,8 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The holder's agenda subscription links (migration 173): theirs, and every link they handed out
   // answers 403 once the rows are gone.
   'agenda_subscriptions.userId': { action: 'delete' },
+  // The agenda and reported items this staff member has already seen (migration 192): theirs alone.
+  'admin_queue_seen.userId': { action: 'delete' },
   'engagement_push_days.userId': { action: 'delete' },
   'campus_trend_weeks.userId': { action: 'delete' },
   'user_activity_settings.userId': { action: 'delete' },
@@ -221,6 +225,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // accounting trail, kept, its author anonymised.
   'payment_delegation_acceptances.acceptedByUserId': { action: 'anonymise' },
   'user_moderation.mutedBy': { action: 'anonymise' },
+  // The moderation journal (migration 195) keeps WHAT was done for its 90 days; who did it, and the
+  // person it was done to or whose content was the place, are anonymised. The read's own column of
+  // the target person is `targetId` (an act on a person), anonymised by the same rule.
+  'moderation_journal.actorId': { action: 'anonymise' },
+  'moderation_journal.placeAuthorId': { action: 'anonymise' },
   'document_reviewer_grants.grantedBy': { action: 'anonymise' },
   'minesweeper_bans.bannedBy': { action: 'anonymise' },
   'channels.allowedUsers': { action: 'anonymise' },
@@ -298,10 +307,25 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'forms.priceMatrix': NO_ACCOUNT('prices by tag of a form'),
   'forms.paymentMethods': NO_ACCOUNT('payment methods a form accepts'),
   'forms.submitCondition': NO_ACCOUNT('the audience condition (tags, promos) of a form'),
+  'forms.cashPendingToldIds': NO_ACCOUNT(
+    'the ids of the answers (submissions) waiting for cash when the managers were last told'
+  ),
   'form_drafts.document': NO_ACCOUNT(
     "a form's unpublished revision: the editor's payload, the same content as `forms`"
   ),
   'channel_members.notifLevels': NO_ACCOUNT('channel id -> notification level of one member'),
+  'calendar_month_projects.settings': NO_ACCOUNT(
+    "a month sheet's numbers and colours (migration 190), sanitised against calendar-sheet-settings.json"
+  ),
+  'calendar_month_projects.photo': NO_ACCOUNT(
+    "a month sheet's photo reference (migration 190): media id, key, iv, type and size"
+  ),
+  'calendar_month_publications.pdf': NO_ACCOUNT(
+    "a published month sheet's PDF reference (migration 190): media id, key, iv, type and size"
+  ),
+  'calendar_month_publications.png': NO_ACCOUNT(
+    "a published month sheet's PNG reference (migration 190): media id, key, iv, type and size"
+  ),
   // A map names people: a bubble's `selectedBureau` lists member ids in the layout, and the
   // published document carries one card per shown member (`userId`, name, role) and a directory
   // roster per association (`members`, and the printed `line` of names), served to the anonymous
@@ -383,6 +407,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // A REPORTED chat line stays until its report is handled or the 90-day bound, even once its
   // author erased their account (owner, 2026-10-20): the author's id goes, the words stay for staff.
   'live_chat_reported_lines.authorId': { action: 'anonymise' },
+  // The live's broadcaster, copied onto the kept line to name its regulator after the purge
+  // (migration 194): the id goes with the account, the line stays until handled.
+  'live_chat_reported_lines.liveBroadcasterId': { action: 'anonymise' },
   'live_chat_reported_lines.authorSignature': NO_ACCOUNT(
     'an HMAC over the report id and the author id, never an id itself; it reads erased once anonymised'
   ),
@@ -571,6 +598,10 @@ export const LIVES_ERASURE_STATEMENTS: readonly ErasureStatement[] = [
     sql: `UPDATE live_chat_reported_lines SET "authorId" = $2 WHERE "authorId" = $1`,
   },
   {
+    label: 'live_chat_reported_lines_broadcaster',
+    sql: `UPDATE live_chat_reported_lines SET "liveBroadcasterId" = $2 WHERE "liveBroadcasterId" = $1`,
+  },
+  {
     label: 'live_broadcast_withdrawals',
     sql: `DELETE FROM live_broadcast_withdrawals WHERE "userId" = $1`,
   },
@@ -627,6 +658,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'member_repost_notices',
     sql: `DELETE FROM member_repost_notices WHERE "recipientId" = $1`,
   },
+  { label: 'post_told', sql: `DELETE FROM post_told WHERE "recipientId" = $1` },
   {
     label: 'user_follow_notices',
     sql: `DELETE FROM user_follow_notices WHERE "followerUserId" = $1 OR "followedUserId" = $1`,
@@ -653,6 +685,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // answers 403. Not a source of the association lock: when this row is all that ties the erasure to
   // an association, the erasure writes nothing else under it, so an association delete that waits on
   // this row waits on nothing the erasure itself waits for - no cycle (40P01) to break.
+  // The seen markers of the admin queues (migration 192): the account's own rows.
+  {
+    label: 'admin_queue_seen',
+    sql: `DELETE FROM admin_queue_seen WHERE "userId" = $1`,
+  },
   {
     label: 'agenda_subscriptions',
     sql: `DELETE FROM agenda_subscriptions WHERE "userId" = $1`,
@@ -888,6 +925,20 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'moderation_muted',
     sql: `UPDATE user_moderation SET "mutedBy" = $2 WHERE "mutedBy" = $1`,
+  },
+  // Unique per row: `UQ_moderation_journal_read` is UNIQUE (actorId, targetKind, targetId) for the
+  // moderation reads, so two erased moderators who read the same post would collide on a constant.
+  {
+    label: 'moderation_journal_actor',
+    sql: `UPDATE moderation_journal SET "actorId" = '[deleted]:' || id::text WHERE "actorId" = $1`,
+  },
+  {
+    label: 'moderation_journal_place_author',
+    sql: `UPDATE moderation_journal SET "placeAuthorId" = $2 WHERE "placeAuthorId" = $1`,
+  },
+  {
+    label: 'moderation_journal_target_person',
+    sql: `UPDATE moderation_journal SET "targetId" = $2 WHERE "targetKind" = 'user' AND "targetId" = $1`,
   },
   {
     label: 'reviewer_granted',

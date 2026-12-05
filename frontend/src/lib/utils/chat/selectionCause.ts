@@ -14,6 +14,8 @@
  * - `share`: the reader picked the conversation a share is sent to;
  * - `pending-open`: another page asked for it explicitly (the posts mini panel, a profile's DM);
  * - `reload-restore`: the conversation open before a leader-tab reload, put back after it;
+ * - `history-back`: a Back returned to the chat page, and the entry carried the conversation a
+ *   navigation (a shared post opened from it) had closed;
  * - `group-create`: a group this device created, rejoined or answered for selects itself;
  * - `channel-autoselect`: opening a community selects its first salon.
  */
@@ -24,6 +26,7 @@ export type SelectionCause =
   | 'share'
   | 'pending-open'
   | 'reload-restore'
+  | 'history-back'
   | 'group-create'
   | 'channel-autoselect';
 

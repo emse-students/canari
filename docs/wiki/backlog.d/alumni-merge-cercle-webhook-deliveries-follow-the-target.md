@@ -1,6 +1,12 @@
 ## Reading owed - The Alumni merge: a Le Cercle top-up still owed to the duplicate follows the real account
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 Found 2026-11-29, reading the Le Cercle half of the merge
 ([Le Cercle](alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md)); a money defect on a

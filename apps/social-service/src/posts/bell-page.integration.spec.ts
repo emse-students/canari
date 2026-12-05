@@ -205,6 +205,9 @@ maybe('the bell page against PostgreSQL (migration 126)', () => {
       ]);
       expect(await planOf()).toHaveProperty('JIT');
     } finally {
+      // The SETs live on a POOLED connection: left there, every later read of this suite compiled
+      // with JIT (10 s per page once the report gate grew, 2026-12-01) - not the service's session.
+      await runner.query('RESET jit; RESET jit_above_cost');
       await runner.release();
     }
   });
