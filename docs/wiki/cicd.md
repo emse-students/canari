@@ -267,7 +267,19 @@ the suite lints, type-checks and tests but built nothing, so the build-id defect
 then `.github/scripts/assert-frontend-build.mjs` checks the stamp names THIS commit, that the wasm
 and protobuf module are in, and that the built server STARTS under node with no `node_modules`, as the SSR image runs it
 ([architecture](frontend/architecture.md#the-server-half-imports-no-package-2026-11-26)); `assert-frontend-build.test.mjs` pins each refusal and that `ci.yml`
-calls it. The release does not reuse the artefact: each estate bakes its own `VITE_*` origins in
+calls it. **The same server is then ASKED for each kind of page (2026-12-05)**, because a build that compiles and a
+server that answers are two facts and only the first was gated (audit of #2613, item 5): once
+`ssrStartProblems` sees adapter-node's "Listening on" line, `.github/scripts/ssr-routes.mjs` asks that ONE
+process (node, the temporary copy with no `node_modules`, `NODE_ENV=production`, `SOCIAL_SERVICE_URL`,
+`CORE_SERVICE_URL`, `INTERNAL_SECRET` and `ORIGIN` removed from its environment) `/login`, `/posts`, `/`,
+`/associations/x`, `/post/x`, `/profile/x`, `/c/join/x`, `/sitemap.xml`, `/robots.txt`, `/app-shell` and
+`/_app/version.json` for a `200`, an unknown path for a `404`, and `/login` for a head whose SEO marker was
+substituted. There is no second spawn, no poll loop and no ceiling of its own: the step's `timeout-minutes` is
+the one bound. No backend is reachable, on purpose: the enriched pages must answer `200` with the generic head
+(`serverSeo.ts`), since a page that answers `500` without a backend breaks whenever one is down. The server's own
+output is printed in a collapsed group even when the gate passes, so a `[SEO] DEGRADED` line is read. `ssr-routes.test.mjs`
+drives the judgement against stub servers (a `500`, an unsubstituted head, no SEO block) and the whole path through a stub
+`build/`. The release does not reuse the artefact: each estate bakes its own `VITE_*` origins in
 (`build.yml`), which `main`'s build has none of. **Nothing here deploys**, so a red run on `main` is a statement about the
 repository and never about production, which is still serving the last release.
 
