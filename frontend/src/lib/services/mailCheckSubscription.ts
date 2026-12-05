@@ -184,7 +184,7 @@ export async function postMailCheck(
 }
 
 /** The server's typed refusal when this device holds no iOS registration (`push.controller.ts`). */
-export const MAIL_CHECK_NOT_REGISTERED = 'MAIL_CHECK_NOT_REGISTERED';
+const MAIL_CHECK_NOT_REGISTERED = 'MAIL_CHECK_NOT_REGISTERED';
 
 /** The `code` of a 404's JSON body, or `null` when it carries none (not the API's answer). */
 async function notFoundCode(response: Response): Promise<string | null> {
