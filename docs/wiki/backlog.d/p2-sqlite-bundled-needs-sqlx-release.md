@@ -1,6 +1,8 @@
 ## P2 - the bundled SQLite in the app is 3.46 (RUSTSEC-2026-0459), and only an sqlx release can move it
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 `frontend/src-tauri` links libsqlite3-sys 0.30.1 with `bundled`, through sqlx 0.8.6 (directly, and
 through tauri-plugin-sql 2.6.0). RUSTSEC-2026-0459 (CVE-2026-119375, 2026-10-30) is fixed only in
