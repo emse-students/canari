@@ -10,6 +10,7 @@ import { keystoreAlias } from '$lib/utils/accountLocalKeys';
 import { wipeDeletedAccountLocalData } from '$lib/utils/accountLocalWipe';
 import { markDeletedAccountWipePending } from '$lib/utils/deletedAccountMarker';
 import { otherAccountOnInstall, recordedDeviceIds } from '$lib/utils/installAccounts';
+import { passingLeaveEntriesToKeep } from '$lib/stores/passingLeave';
 
 /**
  * Everything still on this device that a factory wipe was supposed to remove.
@@ -19,10 +20,12 @@ import { otherAccountOnInstall, recordedDeviceIds } from '$lib/utils/installAcco
  */
 async function surveyDeviceStorage(): Promise<string[]> {
   const survivors: string[] = [];
+  // Kept on purpose by the wipe's allowlist, so not a survivor.
+  const allowed = new Set(passingLeaveEntriesToKeep().map(([key]) => key));
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k !== null) survivors.push(k);
+      if (k !== null && !allowed.has(k)) survivors.push(k);
     }
   } catch (e) {
     console.warn('[RESET] could not read the stored preferences back:', e);
@@ -64,11 +67,28 @@ function recordedKeystoreAliases(): string[] {
  * device identity, or when the native side holds another account's MLS state - parked, set aside,
  * of unproven owner, or in the slot (`mls_other_accounts_present`). An answer the native side cannot
  * give is read as "present", accused at ERROR: the account-scoped wipe erases less, and what it
- * leaves is named. The web has one store per account but one browser profile per person, and keeps
- * the whole-install wipe.
+ * leaves is named.
+ *
+ * THE WEB ASKS THE SAME QUESTION OF THE BROWSER (review of #4427). A browser is not always one
+ * person's: a passing-computer sign-in (docs/wiki/visitor-sign-in.md) lives in someone else's, beside
+ * that person's own account - and a revocation of the passing device (its owner's phone, the
+ * `device_revoked` frame a second tab receives after the passing end, the deadline's sweep met by an
+ * open tab) used to factory-wipe the browser, the owner's account with it. The answer is a fact read
+ * from the browser, the device identities it recorded (`recordedDeviceIds`), never the passing mark:
+ * the tab that ended the passing session first has already removed it.
  */
 export async function revokedWipeScope(userId: string): Promise<'install' | 'account'> {
-  if (!isTauriRuntime()) return 'install';
+  if (!isTauriRuntime()) {
+    const others = recordedDeviceIds().filter(([id]) => id !== userId);
+    if (others.length > 0) {
+      console.log(
+        `[RESET] ${others.length} other account(s) recorded in this browser - only the revoked account is wiped`
+      );
+      return 'account';
+    }
+    console.log('[RESET] no other account in this browser - the whole browser store is wiped');
+    return 'install';
+  }
   if (await otherAccountOnInstall(userId, '[RESET]')) {
     console.log(
       '[RESET] another account lives on this install - only the revoked account is wiped'
@@ -266,8 +286,15 @@ export async function wipeDeviceToFactory(): Promise<string[]> {
   });
 
   await step('the stored preferences', async () => {
+    // ONE ALLOWLIST, TWO KEYS: the sign-out a passing computer owes its identity providers and the
+    // id_token it needs (`stores/passingLeave.ts`), present only when such a leave is owed. Read
+    // before the clear and put back after it; the leave removes both once it has run.
+    const kept = passingLeaveEntriesToKeep();
     localStorage.clear();
     sessionStorage.clear();
+    for (const [key, value] of kept) localStorage.setItem(key, value);
+    if (kept.length > 0)
+      console.log(`[RESET] kept ${kept.length} key(s) of the owed passing leave`);
   });
 
   // LAST, AND THAT IS THE WHOLE POINT. `step()` catches a rejected promise, which is every failure

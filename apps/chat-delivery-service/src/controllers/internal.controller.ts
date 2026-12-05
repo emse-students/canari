@@ -58,6 +58,7 @@ import { RETENTION_WINDOW_MS } from '../retention.constants';
 import { parsePresenceAudienceBody } from '../utils/presence-audience';
 import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-seat';
 import { RouteParams } from '../common/route-params';
+import { banAndPurgeDevice } from '../utils/device-ban';
 
 /**
  * Whether a flagged 1:1's roster lets an erasure END the conversation: KNOWN (something still names
@@ -328,6 +329,55 @@ export class InternalController {
         `removedBySession=${bySession.affected ?? 0} removedStale=${stale}`
     );
     return { removed };
+  }
+
+  /**
+   * Ends the device of a PASSING-COMPUTER session that has ended - called by core-service's outbox
+   * (`SessionPushEndService`) for a `session_push_endings` row whose `retireDevice` is set: a visitor
+   * session's sign-out, revocation, replay, or idle expiry (docs/wiki/visitor-sign-in.md, owner decision
+   * of 2026-12-03).
+   *
+   * THE SAME SEQUENCE AS AN OWNER'S DEVICE DELETE ({@link banAndPurgeDevice}): purge, ban, signal. So
+   * the device leaves every roster, its queued rows go, and every member's client removes its leaf
+   * from the trees it holds (`removeStrayLeaves`, the key groups' revoked-leaves pass) - the account's
+   * other devices are untouched and keep everything (charter, principle 2).
+   *
+   * Banned as `retired`, never as `owner`: nobody disowned the device, its own session ended - a
+   * browser that signs in again enrols a fresh id, exactly as after an identity rotation. An owner's
+   * active ban on the same id stays the owner's (the merge never downgrades).
+   *
+   * It does NOT ask core-service to end the device's sessions, as the owner's delete does: the caller
+   * is the session's own ending. Idempotent: a second call purges nothing more; 2xx only once the ban
+   * is written, so the outbox's retry stops on the truth.
+   */
+  @Delete('mls/devices/users/:userId/:deviceId/visitor-end')
+  async endVisitorDevice(
+    @Headers('x-internal-secret') headerSecret: string,
+    @Param('userId') userIdRaw: string,
+    @Param('deviceId') deviceIdRaw: string
+  ): Promise<{ status: 'device_retired'; groupsCleaned: number; queuedMessagesDeleted: number }> {
+    this.assertInternalSecret(headerSecret);
+    const userId = sanitizeQueryValue(userIdRaw, 'userId');
+    const deviceId = sanitizeQueryValue(deviceIdRaw, 'deviceId');
+    const { purge, recordedReason, signalled } = await banAndPurgeDevice(
+      // The ban is one statement on `revoked_device`: this repository's manager runs it.
+      { messagingService: this.messagingService, dataSource: this.revokedDeviceRepo.manager },
+      userId,
+      deviceId,
+      'retired'
+    );
+    this.logger.log(
+      `[VISITOR_END] user=${userId.slice(0, 8)} device=${deviceId} reason=${recordedReason} ` +
+        `groupsCleaned=${purge.groupsCleaned} keyPackagesDeleted=${purge.keyPackagesDeleted} ` +
+        `oneTimeKeyPackagesDeleted=${purge.oneTimeKeyPackagesDeleted} ` +
+        `queuedMessagesDeleted=${purge.queuedMessagesDeleted} keyGroupsRecorded=${purge.keyGroupsRecorded} ` +
+        `signalled=${signalled}`
+    );
+    return {
+      status: 'device_retired',
+      groupsCleaned: purge.groupsCleaned,
+      queuedMessagesDeleted: purge.queuedMessagesDeleted,
+    };
   }
 
   /**

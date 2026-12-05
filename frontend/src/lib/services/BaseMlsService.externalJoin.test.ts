@@ -46,6 +46,10 @@ function makeCtx(overrides: Record<string, unknown> = {}) {
       storeGroupInfo: vi.fn().mockResolvedValue(undefined),
     },
     runUnderMlsLock: <T>(fn: () => Promise<T>) => fn(),
+    // The join's end wakes a waiter on the group's epoch (`noteGroupCommitSettled`); no commit of
+    // the commit lock is running in these cases.
+    messageScheduler: { noteGroupCommitSettled: vi.fn(), isCommittingIn: vi.fn(() => false) },
+    knownUnresolvedGroups: vi.fn(async () => new Set<string>()),
     // The groups this device holds, read by `externalJoin` under the lock. Empty: a joiner.
     getLocalGroups: vi.fn((): string[] => []),
     // The REAL routing method, not a stand-in: `externalJoin` no longer reaches the delivery client
@@ -93,6 +97,160 @@ const externalJoin = (ctx: unknown, groupId: string): Promise<ExternalJoinOutcom
   (
     BaseMlsService.prototype.externalJoin as unknown as (g: string) => Promise<ExternalJoinOutcome>
   ).call(ctx, groupId);
+
+const ownCommitState = (ctx: unknown, groupId: string): Promise<string> =>
+  (BaseMlsService.prototype.ownCommitState as unknown as (g: string) => Promise<string>).call(
+    ctx,
+    groupId
+  );
+
+/**
+ * AN EXTERNAL JOIN IS A COMMIT OF OURS, held at `base + 1` before the gate answers (openmls merges it
+ * as it builds it): ABOVE the server's epoch. The call wait (`callGroupCurrent.ts`) reads it through
+ * `ownCommitState`: `in-flight` while its verdict window is open, and while its flight runs for a
+ * group NOT held (between two attempts). A flag left set is a call that waits for ever, so every way
+ * out clears it and wakes the group's waiters.
+ */
+describe('BaseMlsService.externalJoin - a join of ours is a commit of ours in flight', () => {
+  const BASE = { groupInfo: 'AA==', baseEpoch: 5, activeEpoch: 5 };
+
+  it('reads in-flight until the gate answered, then none, and its end wakes the group waiters', async () => {
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+    let answer!: (v: unknown) => void;
+    ctx.delivery.submitCommit.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.submitCommit).toHaveBeenCalled());
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+    expect(await ownCommitState(ctx, 'other')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).not.toHaveBeenCalled();
+
+    answer({ accepted: true, newEpoch: 6 });
+    expect(await join).toEqual({ joined: true });
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+  });
+
+  it.each([
+    [
+      'a refusal',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.submitCommit.mockResolvedValue({ accepted: false, reason: 'not_a_member' }),
+    ],
+    [
+      'a transport throw',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.submitCommit.mockRejectedValue(new Error('Commit submission HTTP error: 502')),
+    ],
+    [
+      'a membership refusal of the base',
+      (ctx: ReturnType<typeof makeCtx>) =>
+        ctx.delivery.fetchGroupInfo.mockRejectedValue(new NotAGroupMemberError('g')),
+    ],
+  ])('%s clears it and wakes the group waiters', async (_label, arrange) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue(BASE);
+    arrange(ctx);
+
+    await externalJoin(ctx, 'g').catch(() => {});
+
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+    vi.restoreAllMocks();
+  });
+
+  it('between two attempts - the first refused, nothing held - the join is still coming', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    let secondBase!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo
+      .mockResolvedValueOnce(BASE)
+      .mockReturnValueOnce(new Promise((resolve) => (secondBase = resolve)));
+    ctx.delivery.submitCommit
+      .mockResolvedValueOnce({ accepted: false, reason: 'epoch_mismatch', currentEpoch: 6 })
+      .mockResolvedValueOnce({ accepted: true, newEpoch: 7 });
+    // One epoch per attempt, moved by the build (see the retry case below).
+    let epoch = 5;
+    ctx.getEpoch.mockImplementation(() => epoch);
+    ctx.joinByExternalCommit.mockImplementation(async () => {
+      epoch += 1;
+      return { groupId: 'g', commit: new Uint8Array([9]) };
+    });
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalledTimes(2));
+    // The first attempt's window is closed and nothing is held: the flight is the fact.
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+
+    secondBase({ groupInfo: 'AA==', baseEpoch: 6, activeEpoch: 6 });
+    expect(await join).toEqual({ joined: true });
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    vi.restoreAllMocks();
+  });
+
+  it('the VERDICT WINDOW alone reads in-flight on a group the build made held, and its close wakes before the flight ends', async () => {
+    // Held from the build on (openmls merges the external commit as it builds it), so the
+    // flight-and-not-held rule cannot answer: only the window does.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    let built = false;
+    ctx.getLocalGroups.mockImplementation(() => (built ? ['g'] : []));
+    let epoch = 5;
+    ctx.getEpoch.mockImplementation(() => epoch);
+    ctx.joinByExternalCommit.mockImplementation(async () => {
+      built = true;
+      epoch += 1;
+      return { groupId: 'g', commit: new Uint8Array([9]) };
+    });
+    ctx.forgetGroup.mockImplementation(() => {
+      built = false;
+      epoch = 5;
+    });
+    let firstAnswer!: (v: unknown) => void;
+    let secondBase!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo
+      .mockResolvedValueOnce(BASE)
+      .mockReturnValueOnce(new Promise((resolve) => (secondBase = resolve)));
+    ctx.delivery.submitCommit
+      .mockReturnValueOnce(new Promise((resolve) => (firstAnswer = resolve)))
+      .mockResolvedValue({ accepted: true, newEpoch: 7 });
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1));
+    expect(ctx.getLocalGroups()).toEqual(['g']);
+    expect(await ownCommitState(ctx, 'g')).toBe('in-flight');
+    expect(ctx.messageScheduler.noteGroupCommitSettled).not.toHaveBeenCalled();
+
+    // A non-final refusal: the window closes and wakes, the flight goes on to its next attempt.
+    firstAnswer({ accepted: false, reason: 'epoch_mismatch', currentEpoch: 6 });
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalledTimes(2));
+    expect(ctx.messageScheduler.noteGroupCommitSettled).toHaveBeenCalledWith('g');
+
+    // How the second attempt ends is the other cases' business; that it clears the flag is this one's.
+    secondBase({ groupInfo: 'AA==', baseEpoch: 6, activeEpoch: 6 });
+    await join;
+    built = false;
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+    vi.restoreAllMocks();
+  });
+
+  it('a HELD group whose flight builds nothing holds no verdict back', async () => {
+    const ctx = makeCtx();
+    ctx.getLocalGroups.mockReturnValue(['g']);
+    let base!: (v: unknown) => void;
+    ctx.delivery.fetchGroupInfo.mockReturnValue(new Promise((resolve) => (base = resolve)));
+
+    const join = externalJoin(ctx, 'g');
+    await vi.waitFor(() => expect(ctx.delivery.fetchGroupInfo).toHaveBeenCalled());
+    expect(await ownCommitState(ctx, 'g')).toBe('none');
+
+    base(BASE);
+    expect(await join).toMatchObject({ joined: true, alreadyHeld: true });
+    expect(ctx.delivery.submitCommit).not.toHaveBeenCalled();
+  });
+});
 
 describe('BaseMlsService.externalJoin', () => {
   // The registry mock is module-scoped, so an implementation set by one case would otherwise be the

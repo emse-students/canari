@@ -30,6 +30,22 @@ vi.mock('$app/state', () => route);
 const nav = vi.hoisted(() => ({ goto: vi.fn() }));
 vi.mock('$app/navigation', () => nav);
 
+// The Mail tab's gate, driven by the test: the real one reads a session and the network.
+const mailGate = vi.hoisted(() => ({ open: null as unknown as { value: boolean } }));
+vi.mock('$lib/mail/mailClient.svelte', async () => {
+  const { SvelteMap } = await import('svelte/reactivity');
+  const cell = new SvelteMap<string, boolean>([['open', false]]);
+  mailGate.open = {
+    get value() {
+      return cell.get('open') ?? false;
+    },
+    set value(v: boolean) {
+      cell.set('open', v);
+    },
+  };
+  return { mailTabVisible: () => cell.get('open') ?? false, watchMailTab: () => {} };
+});
+
 const badges = vi.hoisted(() => ({ placeBadge: vi.fn() }));
 vi.mock('$lib/navigation/placeBadge.svelte', () => badges);
 
@@ -164,6 +180,25 @@ describe('NativeTabBar', () => {
     expect(items[0].image).toBe(`png:${MOBILE_NAV_PLACES[0].icon}:text-class@dark`);
     expect(items[0].selectedImage).toBe(`png:${MOBILE_NAV_PLACES[0].icon}:accent-class@dark`);
     expect(plugin.setBadge).toHaveBeenCalledWith('chat', '');
+  });
+
+  it('sends no badge for the Mail tab before the plugin holds it (unknown tab id)', async () => {
+    badges.placeBadge.mockReturnValue(1);
+    await mountBar({ visible: true });
+    // The reconfiguration for the 5th tab is held in flight: places already lead the bar.
+    let release!: () => void;
+    plugin.configureTabBar.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (release = resolve))
+    );
+    plugin.setBadge.mockClear();
+    mailGate.open.value = true;
+    await settle();
+    expect(plugin.setBadge).not.toHaveBeenCalledWith('mail', expect.anything());
+    release();
+    await settle();
+    expect(plugin.setBadge).toHaveBeenCalledWith('mail', '');
+    mailGate.open.value = false;
+    await settle();
   });
 
   it('redraws for light after a dark start the store learnt only after the first draw', async () => {

@@ -44,7 +44,7 @@ use crate::commands::conversation_nicknames::{
     lookup_conversation_nickname, CONVERSATION_NICKNAMES_FILE,
 };
 use crate::commands::display_names::read_name_book;
-use crate::commands::group_names::{lookup_group_name, GroupNameAbsent};
+use crate::commands::group_names::lookup_group_name;
 
 /// The first-level key a label's names are ordered by: NFD, every combining mark removed, then
 /// lower-cased - the TypeScript `labelCollationKey`, under the same contract.
@@ -185,7 +185,7 @@ pub fn unnamed_group_title(
 ///   `members_json` says the caller has no tree (an unreadable message) and answers `no-tree`, an
 ///   ordinary state; one that does not parse answers `members-unreadable`, a fault;
 /// - every `{"label": null}` answer also carries `nameReason`, why the copy named nothing
-///   ([`GroupNameAbsent::token`]), for the caller's line.
+///   ([`crate::commands::group_names::GroupNameAbsent::token`]), for the caller's line.
 ///
 /// `locale` is the tag in `push_context.json`; `cache_key` is the install's native cache key the
 /// platform handed over, which opens the sealed copy (none: the copy is not read, `group-names-no-key`).
@@ -235,6 +235,7 @@ fn members_title_from_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::group_names::GroupNameAbsent;
     use std::collections::HashMap;
 
     /// The shared contract: every case, both languages.

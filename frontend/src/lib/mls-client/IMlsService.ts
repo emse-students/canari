@@ -1933,7 +1933,8 @@ export interface IMlsService {
   pullForGroup(groupId: string): Promise<'listed' | 'incomplete'>;
   /**
    * Where a commit of THIS device for `groupId` stands: `in-flight` while it holds the MLS mutex
-   * (staged, sent, being merged - it settles by itself and wakes {@link whenGroupFrameApplied}),
+   * (staged, sent, being merged - it settles by itself and wakes {@link whenGroupFrameApplied}) or
+   * while an external join of the group is in flight (held at `base + 1` before the gate answers),
    * `unresolved` when the state keeps one whose outcome is unknown (settled by
    * {@link settleUnresolvedCommits}, which nothing runs before the next send or reconnect), `none`
    * otherwise.

@@ -46,7 +46,7 @@
     setDeviceKeyPersistence,
   } from '$lib/utils/deviceKeyVault';
   import type { SessionExpiredOutcome } from '$lib/composables/session/sessionTypes';
-  import { endExpiredSession } from '$lib/composables/session/endExpiredSession';
+  import { endExpiredSessionAndLeave } from '$lib/composables/session/endExpiredSession';
   import { setMlsSessionLostHandler, type MlsSessionLoss } from '$lib/mls-client/mlsSessionLoss';
   import { reopenAtPinGate } from '$lib/composables/session/reopenAtPinGate';
   import {
@@ -84,10 +84,14 @@
     setSessionExpiredHandler,
     type SessionExpiredTarget,
     setSignOutHandler,
+    setVisitorSignOutHandler,
+    endSessionByChoice,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
+    leaveAfterPassingEnding,
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
+  import { isVisitorAccount } from '$lib/stores/visitorSession';
   import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
   import { startMinesweeperResend } from '$lib/minesweeper/pendingResend';
   import {
@@ -695,7 +699,10 @@
   // 2026-11-16, decisions 14 and 24; docs/wiki/sessions.md).
   // Disabled once biometrics are configured, because the saved PIN would never be used (the
   // biometric flow takes over at the next launch).
-  let showStaySignedIn = $derived(!biometricConfigured);
+  // A PASSING COMPUTER IS NEVER OFFERED "Rester connecte": the device key stays session-scoped, so a
+  // closed tab keeps no way back in (docs/wiki/visitor-sign-in.md). Read from the server's sign-in answer.
+  let pinOnPassingComputer = $derived(isVisitorAccount(globalSession.userId || currentUserId()));
+  let showStaySignedIn = $derived(!biometricConfigured && !pinOnPassingComputer);
   let pinStaySignedIn = $state(pinGateStaySignedInDefault());
 
   // Post-login biometric enrolment offer sheet (Tauri only)
@@ -835,6 +842,13 @@
   }
 
   function applyPinFailure(uid: string, code: LoginErrorCode | undefined) {
+    // A PASSING COMPUTER'S ENDING AT THE GATE (its device reset, a binding refused, the durable-browser
+    // refusal) does not wait for a "Se deconnecter": the ending recorded the owed leave, and the page
+    // leaves now through the identity providers (a closed tab leaves it to the next load).
+    if (leaveAfterPassingEnding()) {
+      appendLog(`[PIN] Passing computer (${code}) - leaving through its identity providers now.`);
+      return;
+    }
     const removedNotice = noKeypadNoticeFor(code);
     if (removedNotice) {
       // THIS DEVICE WAS REMOVED FROM THE ACCOUNT (PIN audit row 18, 2026-11-20): the gate's own state,
@@ -1182,7 +1196,9 @@
     // account is the refused credential's: on a cold start no login has named it to the session yet.
     //
     // The sign-out is `endExpiredSession`'s decision: the revoked-device reset's own `clearAuth` counts.
-    await endExpiredSession({
+    // A PASSING COMPUTER'S ENDING then leaves through its identity providers instead of `/login`
+    // (`leaveEndedSession`). One function runs both, the one the tests drive.
+    await endExpiredSessionAndLeave({
       outcome,
       settleRevocation: () =>
         globalSession.settleSessionEndByRevocation(
@@ -1192,8 +1208,9 @@
       signOut: clearAuth,
       loginPath,
       log: appendLog,
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin: () => void goto(resolve(internalPath(loginPath)), { replace: true }),
     });
-    void goto(resolve(internalPath(loginPath)), { replace: true });
   }
 
   /**
@@ -1294,10 +1311,16 @@
     keyReadRefused = false;
     restartOffered = false;
     resealOwedInOtherTab = false;
-    appendLog('[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.');
+    appendLog(
+      pinOnPassingComputer
+        ? '[AUTH] Sign-out from the PIN gate of a passing computer - ending the session, erasing the local state.'
+        : '[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.'
+    );
     // A failure here is a failure to REVOKE, never a reason to strand the user on a gate they asked
     // to leave - and a swallowed one would leave nothing behind, so it is accused by name.
-    await clearAuth('pin-gate').catch((e) => appendLog(`[AUTH] Sign-out: clearAuth failed - ${e}`));
+    await endSessionByChoice('pin-gate').catch((e) =>
+      appendLog(`[AUTH] Sign-out: the session end failed - ${e}`)
+    );
     await leaveSignedOut();
     dismissAuthPrompts();
     pinError = '';
@@ -1951,6 +1974,8 @@
     setMlsSessionLostHandler((why) => void handleMlsSessionLost(why));
     // And every sign-out, whichever button ran `clearAuth`: see `handleSignedOut`.
     setSignOutHandler(handleSignedOut);
+    // ...and the sign-out of a PASSING COMPUTER, which erases instead of keeping (docs/wiki/visitor-sign-in.md).
+    setVisitorSignOutHandler((account) => globalSession.endVisitorSession(sessionCb(), account));
     // The camera tab's send-to sheet (RC-12) lists and queues through this layer, never its own.
     const stopReelSendHost = registerReelSendHost({
       conversations: () => globalConvs.conversations.entries(),
@@ -1979,6 +2004,7 @@
       setSessionExpiredHandler(null);
       setMlsSessionLostHandler(null);
       setSignOutHandler(null);
+      setVisitorSignOutHandler(null);
       setGraineRepairListener(null);
     };
   });
@@ -2731,7 +2757,11 @@
     globalSession.pinIntent = isFirstPinSetup ? 'create' : 'unlock';
     // Record the "stay signed in" choice before login: loginImpl's savePin then writes the
     // PIN vault into the matching store (localStorage when persistent, sessionStorage otherwise).
-    if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
+    if (pinOnPassingComputer) {
+      // Recorded as a choice, so no earlier "stay signed in" slot of this account survives here.
+      appendLog('[VISITOR] Passing computer - the device key is kept for this tab only.');
+      void setDeviceKeyPersistence(false, null);
+    } else if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
     _loginInProgress = true;
     // An explicit PIN submit takes priority over any background login that may have set
     // this flag (onMount/afterNavigate race); loginImpl bails silently if it is still set.

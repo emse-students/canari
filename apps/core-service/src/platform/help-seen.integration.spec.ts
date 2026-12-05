@@ -8,8 +8,6 @@
  *
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/auth_db bun run test -- help-seen.integration
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { BadRequestException, Logger } from '@nestjs/common';
 import { DataSource, type Repository } from 'typeorm';
 import type { User } from '../users/entities/user.entity';
@@ -17,6 +15,7 @@ import { HelpSeen } from './entities/help-seen.entity';
 import { HelpSeenService } from './help-seen.service';
 import { HelpSeenController } from './help-seen.controller';
 import { CORE_ERASURE_STATEMENTS } from '../account-erasure/erasure-policy';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 const URL = process.env.CORE_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -42,13 +41,9 @@ maybe('help_seen against PostgreSQL', () => {
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
-    const migration = readFileSync(
-      join(__dirname, '..', 'migrations', '019_help_seen.sql'),
-      'utf8'
-    );
-    await ds.query(migration);
-    // Applied twice, as the deploy ledger may replay a file: it must be a no-op the second time.
-    await ds.query(migration);
+    // Every migration that shapes the table, applied twice, as the deploy ledger may replay a file:
+    // each must be a no-op the second time.
+    await applyMigrationsShaping(ds, 'help_seen', 1, 2);
     controller = new HelpSeenController(
       new HelpSeenService(ds.getRepository(HelpSeen), {} as Repository<User>)
     );

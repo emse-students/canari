@@ -24,7 +24,7 @@
  * runners mint, never by relaxing a shape.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { isCommunityDebris, isGroupDebris } from '../debris.mjs';
+import { groupDebrisRows, isCommunityDebris, isGroupDebris } from '../debris.mjs';
 import { mark } from '../marker.mjs';
 import { REMOVAL_ROWS } from '../removalrows.mjs';
 import { ROW_GROUPS, rowGroupName, rowMessageMark } from '../rowkit.mjs';
@@ -185,6 +185,30 @@ communitySpared('RM4', 'the prefix without a run tail names no run');
 communitySpared(rowGroupName('ADM-1'), 'ADM mints groups, never communities');
 communitySpared(`rm4-${Date.now().toString(36)}`, 'lower case is not a stamp');
 communitySpared(`RM4bb-${Date.now().toString(36)}`, 'one sibling letter, never two');
+
+// ---------------------------------------------------------------- the sweep chooses by the LEDGER's ids, not by name
+// Sealed names: the server's name column is NULL, so the old name filter swept nothing and said "clean".
+{
+  const throwaway = rowGroupName('ADM-1');
+  const entries = [
+    { kind: 'group', id: 'g-owned', name: throwaway },
+    { kind: 'group', id: 'g-shape', name: 'Le groupe de la promo' },
+    { kind: 'group', id: null, name: throwaway },
+  ];
+  const live = [
+    { id: 'g-owned', name: null },
+    { id: 'g-shape', name: null },
+    { id: 'g-person', name: null },
+    { id: 'g-renamed', name: 'someone renamed it' },
+  ];
+  const r = groupDebrisRows(live, [...entries, { kind: 'group', id: 'g-renamed', name: throwaway }]);
+  const ids = (a) => a.map((x) => x.id).join(',');
+  if (ids(r.take) !== 'g-owned') problems.push(`a sealed ledger-owned throwaway must be taken alone, got [${ids(r.take)}]`);
+  if (r.take[0]?.name !== throwaway) problems.push("the name a sweep types is the ledger's");
+  if (ids(r.shapeless) !== 'g-shape,g-renamed') problems.push(`owned but not a throwaway shape (or a name the server contradicts) is LEFT and said, got [${ids(r.shapeless)}]`);
+  if (ids(r.unowned) !== 'g-person') problems.push(`a group nobody recorded is a person's, got [${ids(r.unowned)}]`);
+  if (groupDebrisRows(live, []).take.length !== 0) problems.push('an empty ledger allows nothing');
+}
 
 if (problems.length) {
   for (const p of problems) console.error(`  FAIL ${p}`);

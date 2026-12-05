@@ -37,12 +37,19 @@ vi.mock('./sessionWatchdogs', () => ({ startSyncWatchdogImpl }));
 // rejection. A test that talks to prod is not a test: it depends on reachability, it writes against
 // a real deployment if a cookie ever exists here, and its console noise is what the next real
 // warning would hide behind.
-vi.mock('$lib/services/authSessions', () => ({ bindCurrentSessionDevice }));
+vi.mock('$lib/services/authSessions', async (orig) => ({
+  // The typed refusal is the real class: the promotion reads it with `instanceof`.
+  DeviceBindingRefusedError: (await orig<typeof import('$lib/services/authSessions')>())
+    .DeviceBindingRefusedError,
+  bindCurrentSessionDevice,
+}));
 // The same isolation for the restore key's registration (WP-RESTORE-1), which calls the server too.
 vi.mock('$lib/services/restoreCredential', () => ({ ensureRestoreKey }));
 
 const { promoteOfflineSession, registerOfflinePromotion, unregisterOfflinePromotion } =
   await import('./promoteOfflineSession');
+const { DeviceBindingRefusedError } = await import('$lib/services/authSessions');
+const { adoptVisitorAnswer, forgetVisitorAccount } = await import('$lib/stores/visitorSession');
 
 /** Minimal SessionContext covering only what the promotion reads or writes. */
 function makeCtx(over: { loggedIn?: boolean; offline?: boolean } = {}) {
@@ -111,6 +118,25 @@ describe('promoteOfflineSession', () => {
     expect(bindCurrentSessionDevice).toHaveBeenCalledWith('device-1');
     // And the restore key, skipped at an offline login for the same reason (no token).
     expect(ensureRestoreKey).toHaveBeenCalledWith('user-1');
+  });
+
+  it('a passing session whose binding is REFUSED stays offline and names the typed reason (review of #4427)', async () => {
+    adoptVisitorAnswer('user-1', true);
+    bindCurrentSessionDevice.mockRejectedValueOnce(
+      new DeviceBindingRefusedError('device-retiring')
+    );
+    const { ctx } = makeCtx();
+    const cb = makeCb();
+    try {
+      await promoteOfflineSession(ctx, cb, makeDeps);
+    } finally {
+      forgetVisitorAccount('user-1');
+    }
+
+    // Nothing is published past a refused binding: no socket, no key package.
+    expect(initializeConnection).not.toHaveBeenCalled();
+    const lines = cb.log.mock.calls.map(([l]: [string]) => l);
+    expect(lines.some((l: string) => l.includes('binding refused (device-retiring)'))).toBe(true);
   });
 
   it('flushes the outbox only AFTER the connection is open', async () => {

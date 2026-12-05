@@ -1,6 +1,8 @@
 ## Reading owed - an Android pause whose page stays visible pauses the socket, and its return leaves no zombie line
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 

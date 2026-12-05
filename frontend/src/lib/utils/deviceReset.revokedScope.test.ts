@@ -65,10 +65,18 @@ describe('what a revoked device may erase', () => {
     expect(console.error).toHaveBeenCalled();
   });
 
-  it('the web keeps the whole-install wipe', async () => {
+  it('the web: the whole browser store when this account is alone in it', async () => {
+    tauri = false;
+    expect(await revokedWipeScope('user-b')).toBe('install');
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("the web: the account alone when another account's device identity is recorded in the browser (review of #4427)", async () => {
+    // A passing computer beside its owner's account: revoking the passing device never erases the
+    // owner's. The answer is the browser's records, never the passing mark another tab may have removed.
     tauri = false;
     localStorage.setItem(ACCOUNT_KEY.deviceId('user-a'), 'device-a');
-    expect(await revokedWipeScope('user-b')).toBe('install');
+    expect(await revokedWipeScope('user-b')).toBe('account');
     expect(invokeMock).not.toHaveBeenCalled();
   });
 

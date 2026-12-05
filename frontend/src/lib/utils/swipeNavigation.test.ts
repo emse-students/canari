@@ -21,9 +21,13 @@ import {
 describe('isSwipeNavRoute', () => {
   it('allows main mobile tab routes', () => {
     expect(isSwipeNavRoute('/posts')).toBe(true);
-    expect(isSwipeNavRoute('/posts/abc')).toBe(true);
     expect(isSwipeNavRoute('/chat')).toBe(true);
     expect(isSwipeNavRoute('/camera')).toBe(true);
+  });
+
+  it('does not claim a post page: a detail reached by going deeper, whose origin a swipe would lose', () => {
+    expect(isSwipeNavRoute('/posts/abc')).toBe(false);
+    expect(isSwipeNavArmed('/posts/abc', true)).toBe(false);
   });
 
   it('blocks association and profile sub-routes', () => {

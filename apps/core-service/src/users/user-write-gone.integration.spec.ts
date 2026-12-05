@@ -17,8 +17,6 @@
  *
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- user-write-gone.integration
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { ConflictException, Logger } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
@@ -39,16 +37,12 @@ import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
 import type { UserBlocksService } from './user-blocks.service';
 import { UserRowGoneError } from './user-write';
 import { NotepadChangedException, NotepadMovedException, notepadDigest } from './notepad';
+import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
 jest.mock('axios');
 
 const URL = process.env.CORE_IT_DATABASE_URL;
 const JWT_SECRET = 'user-write-it-secret';
-/** `session_push_endings`, as production gets it: every session end records into it. */
-const PUSH_ENDINGS_MIGRATION = readFileSync(
-  join(__dirname, '..', 'migrations', '016_session_push_endings.sql'),
-  'utf8'
-);
 const maybe = URL ? describe : describe.skip;
 
 const PROFILE = {
@@ -57,7 +51,7 @@ const PROFILE = {
   cursus: [{ formation: 'ISMIN' as const, promo: 2024 }],
   posts: ['ME' as const],
   alumniLinked: null,
-  mailClass: null,
+  mailClass: 'none' as const,
 };
 const EDIT = { ...PROFILE, firstName: 'Camille', lastName: 'Durand' };
 /** The notepad every seeded account holds, in its pre-encryption plaintext form. */
@@ -181,7 +175,9 @@ maybe('a user write against PostgreSQL', () => {
       dropFor: async () => undefined,
     } as unknown as ReaderFeedPagesClient);
 
-    await ds.query(PUSH_ENDINGS_MIGRATION);
+    // `session_push_endings`, as production gets it (every session end records into it): from EVERY
+    // migration that shapes it. `auth_sessions` comes from its entity.
+    await applyMigrationsShaping(ds, 'session_push_endings', 2);
     const axios = jest.requireMock('axios') as { delete: jest.Mock };
     axios.delete = jest.fn().mockResolvedValue({ data: { removed: 0 } });
     sessions = new AuthSessionsService(

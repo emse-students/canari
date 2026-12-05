@@ -123,6 +123,74 @@ describe('getGroupServerStatus', () => {
 });
 
 /**
+ * THE ROW AS `groups.controller.ts` `getGroup` REALLY SENDS IT: the `dm_groups` entity minus
+ * `createdBy`, plus `groupId` and `baseEpoch`. The status reader dropped `activeEpoch`, and the call
+ * wait (`callGroupCurrent.ts`), whose own test mocks the status WITH an epoch, took every real server
+ * for one that sends none (Mi 9T, 1.8.7-alpha.1). Pinned here, on the mapper itself, for both readers.
+ */
+describe('the group row of GET /api/mls/groups/:id - one mapping, both readers', () => {
+  const controllerRow = {
+    id: 'g1',
+    name: 'Equipe',
+    imageMediaId: null,
+    isGroup: true,
+    kind: 'conversation',
+    distributionWorkspaceId: null,
+    distributionChannelId: null,
+    activeEpoch: 7,
+    seatGeneration: 3,
+    epochSeatGeneration: 3,
+    deletedAt: null,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-04T09:00:00.000Z',
+    groupId: 'g1',
+    baseEpoch: 6,
+  };
+  const dated = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json', date: 'Fri, 04 Dec 2026 09:00:00 GMT' },
+    });
+  const expected = {
+    groupId: 'g1',
+    name: 'Equipe',
+    isGroup: true,
+    deletedAt: null,
+    serverNow: Date.parse('Fri, 04 Dec 2026 09:00:00 GMT'),
+    distributionWorkspaceId: null,
+    distributionChannelId: null,
+    kind: 'conversation',
+    activeEpoch: 7,
+    baseEpoch: 6,
+  };
+
+  it("getGroupServerStatus carries the server's activeEpoch, and every other field", async () => {
+    const api = makeApi(async () => dated(controllerRow));
+    expect(await api.getGroupServerStatus('g1')).toStrictEqual(expected);
+  });
+
+  it('getGroupMeta reads the same row to the same GroupMeta', async () => {
+    const api = makeApi(async () => dated(controllerRow));
+    expect(await api.getGroupMeta('g1')).toStrictEqual(expected);
+  });
+
+  it('epoch 0 is an epoch, never "the server sent none"', async () => {
+    const api = makeApi(async () => dated({ ...controllerRow, activeEpoch: 0 }));
+    const status = await api.getGroupServerStatus('g1');
+    expect(status).toMatchObject({ activeEpoch: 0 });
+  });
+
+  it('a server predating the epochs leaves them undefined, never 0; no base published is null', async () => {
+    const { activeEpoch: _a, baseEpoch: _b, ...older } = controllerRow;
+    const api = makeApi(async () => dated(older));
+    const status = await api.getGroupServerStatus('g1');
+    expect(status).toMatchObject({ activeEpoch: undefined, baseEpoch: undefined });
+    const unpublished = makeApi(async () => dated({ ...controllerRow, baseEpoch: null }));
+    expect(await unpublished.getGroupServerStatus('g1')).toMatchObject({ baseEpoch: null });
+  });
+});
+
+/**
  * THE 403 THIS ENDPOINT ANSWERS IS A FACT, NOT A FAULT. `GET mls/groups/:id/members` is
  * members-only by design (audit S5), so a caller asking "am I still a member" is refused precisely
  * when the answer is no. Typing that refusal is what lets `verifyCurrentUserMembership` tell it

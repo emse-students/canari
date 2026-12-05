@@ -32,6 +32,13 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
+   * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
+   */
+  visitorAccount: (userId: string) => `canari.visitor.account.${userId}`,
+  /** `visitorSession.ts`: an ordinary sign-in took the account's passing device over, until bound. */
+  visitorTakeover: (userId: string) => `canari.visitor.takeover.${userId}`,
+  /**
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
@@ -121,6 +128,16 @@ export const ACCOUNT_KEY = {
    * register, pins, floor, read marks) it has not received yet - it asks for it until it has.
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
+  /**
+   * `chat/historyAddressing.ts`: the admissions whose inviter's push this device still awaits (group,
+   * inviter), so a page started after the Welcome accepts the push the admission solicited.
+   */
+  historyJoinAsks: (userId: string) => `mls_history_join_asks:v1:${userId}`,
+  /**
+   * `chat/historyAddressing.ts`: the request ids of the history asks this device made and that no
+   * answerer closed yet - ids only, never the key that opens an answer, which stays in page memory.
+   */
+  historyAsksMade: (userId: string) => `mls_history_asks_made:v1:${userId}`,
   /**
    * `chat/notepadMigration.ts`: the server has said this account holds no notepad (moved, or never
    * written), so later sessions ask nothing. Wiped with the account: the next sign-in asks once more.
@@ -345,6 +362,8 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.visitorAccount(userId),
+    ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
     ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
@@ -362,6 +381,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.historyJoinAsks(userId),
+    ACCOUNT_KEY.historyAsksMade(userId),
     ACCOUNT_KEY.notepadMoved(userId),
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),

@@ -465,6 +465,18 @@ jobs:
           CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
         run: node --run test -- session-push-end.integration
 
+      # THE PREVIOUS REFRESH TOKEN IS ANSWERED UNTIL THE CURRENT ONE IS PROVEN RECEIVED (core migration
+      # 038): the rotation clearing the receipt in its own statement, and a receipt racing a rotation
+      # never marking the token it issued - SQL a mock cannot judge (docs/wiki/sessions.md). Through
+      # bun, which runs the package's `test` script as written: that script names `node`, so jest still
+      # runs on node (checks.sh says why it must) - `bun --bun` would be what swaps the runtime.
+      - name: Refresh proof of receipt against PostgreSQL
+        if: ${{ matrix.service == 'apps/core-service' }}
+        working-directory: ${{ matrix.service }}
+        env:
+          CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
+        run: bun run test -- refresh-receipt.integration
+
       # A USER WRITE UPDATES ITS COLUMNS AND NEVER SAVES THE ROW IT READ: each user write with a
       # concurrent writer committed between its read and its write. Its own tables, in a throwaway
       # schema, so the boot's database is all it needs (docs/wiki/services/core-service.md).

@@ -11,7 +11,6 @@ import {
 import { RESTORE_CHALLENGE_TTL_MS } from './restore-challenge';
 import { RestoreCredential } from './restore-credential.entity';
 import { QueryFailedError } from 'typeorm';
-import { ROTATION_GRACE_SECONDS } from '../auth-sessions.service';
 
 /**
  * The server half of WP-RESTORE-1 against a SOFTWARE AUTHENTICATOR: real P-256 keys, real CBOR,
@@ -139,6 +138,7 @@ function makeStore() {
       tokenId?: string;
       previousTokenId?: string | null;
       rotatedAt?: Date | null;
+      tokenReceivedAt?: Date | null;
       deviceId?: string | null;
     }
   >();
@@ -618,7 +618,7 @@ describe('RestoreCredentialsService', () => {
     expect(await service.isLiveSessionOf(USER, SID, T0, 'jti-after-rotation')).toBe(true);
   });
 
-  it('accepts the refresh id the last rotation replaced inside the grace window, as a refresh does', async () => {
+  it('accepts the refresh id the last rotation replaced while the current one is unused, as a refresh does', async () => {
     const { service, sessions } = await registered();
     const rotatedAt = new Date(T0.getTime() - 1_000);
     sessions.set(SID, {
@@ -626,10 +626,13 @@ describe('RestoreCredentialsService', () => {
       tokenId: 'jti-after-rotation',
       previousTokenId: JTI,
       rotatedAt,
+      tokenReceivedAt: null,
     });
-    expect(await service.isLiveSessionOf(USER, SID, T0, JTI)).toBe(true);
-    const past = new Date(rotatedAt.getTime() + (ROTATION_GRACE_SECONDS + 1) * 1000);
-    expect(await service.isLiveSessionOf(USER, SID, past, JTI)).toBe(false);
+    // No clock: an hour after the rotation it is still answerable, until the current one is used.
+    const later = new Date(rotatedAt.getTime() + 3_600_000);
+    expect(await service.isLiveSessionOf(USER, SID, later, JTI)).toBe(true);
+    sessions.set(SID, { ...sessions.get(SID)!, tokenReceivedAt: T0 });
+    expect(await service.isLiveSessionOf(USER, SID, later, JTI)).toBe(false);
   });
 
   it('answers two registrations racing for one session with a typed conflict, never a 500', async () => {

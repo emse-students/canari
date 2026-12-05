@@ -16,7 +16,7 @@ const refresh = vi.hoisted(() => vi.fn());
 
 vi.mock('$lib/mobile/inAppBrowserGuard', () => ({ inAppBrowserGuard: () => guard.value }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => null }));
-vi.mock('$lib/stores/auth', () => ({ refresh }));
+vi.mock('$lib/stores/auth', () => ({ refresh, leaveAfterPassingEnding: () => false }));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$lib/stores/bootSession.svelte', () => ({
   startBootSession: boot.start,

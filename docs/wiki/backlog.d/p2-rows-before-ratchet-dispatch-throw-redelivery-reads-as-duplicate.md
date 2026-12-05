@@ -1,6 +1,8 @@
 ## P2 - rows before ratchet: a frame carrying no message whose dispatch threw is withheld, but its redelivery reads as a duplicate (reviews of #3851, 2026-11-19)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Left by the fixes of #3851
 ([chat](../frontend/modules/chat.md#a-poison-row-is-dropped-not-kept-2026-11-19)). A frame that

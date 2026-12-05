@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * refresh that waited for the engine's own timeout (minutes), and a sign-out hung with no feedback.
  * Pinned here: the expiry is a TYPED transport failure that never logs anyone out; a refresh whose
  * head missed its deadline is re-sent ONCE with the SAME credential (so a rotation the server already
- * made is answered from its 60 s grace rather than lost); concurrent callers still share ONE flight;
+ * made is answered from its grace rather than lost); concurrent callers still share ONE flight;
  * and a sign-out completes locally when the server never answers.
  */
 

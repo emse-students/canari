@@ -71,6 +71,16 @@
      * name line through `timeAgo`. Absent or 0 for a conversation with no message: no time is drawn.
      */
     lastActivityAt?: number;
+    /**
+     * A salon row of the home card draws its COMMUNITY's avatar instead of the bare `#` (the sidebar,
+     * which already sits under the community, passes nothing and keeps the `#`). Channels only.
+     */
+    communityAvatar?: { id: string; imageMediaId: string | null; name: string };
+    /**
+     * What the row says when no message is loaded, in place of the "E2E channel established" line
+     * (true of a conversation, and a claim a salon row has no business making). Absent keeps it.
+     */
+    previewFallback?: string;
     /** Callback fired when the user clicks the tile. */
     onClick: () => void;
   }
@@ -89,6 +99,8 @@
     unreadCount = 0,
     imageMediaId = null,
     lastActivityAt = 0,
+    communityAvatar,
+    previewFallback,
     onClick,
   }: Props = $props();
 
@@ -238,6 +250,13 @@
           class="absolute right-0 bottom-0 block h-3.5 w-3.5 rounded-full bg-green-500 shadow-sm ring-2 ring-white dark:ring-zinc-900"
         ></span>
       {/if}
+    {:else if conversationType === 'channel' && communityAvatar}
+      <GroupAvatar
+        id={communityAvatar.id}
+        imageMediaId={communityAvatar.imageMediaId}
+        name={communityAvatar.name}
+        size="xl"
+      />
     {:else if conversationType === 'channel'}
       <div class="text-text-muted flex h-14 w-14 items-center justify-center">
         <Hash size={22} strokeWidth={2.5} />
@@ -320,7 +339,7 @@
           : previewText ||
             (conversationType === 'self'
               ? m.conversation_self_subtitle()
-              : m.chat_e2e_established_preview())}
+              : (previewFallback ?? m.chat_e2e_established_preview()))}
       />
     </div>
   </div>

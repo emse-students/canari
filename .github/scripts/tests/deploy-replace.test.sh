@@ -86,6 +86,15 @@ for file in docker-compose.prod.yml docker-compose.dev.yml; do
     fail "$file: $declared services declared, $planned planned"
   fi
 
+  # chat-delivery is replaced BEFORE core: core's outbox calls routes a release adds to chat-delivery
+  # (`visitor-end`, #4427), so a new core must never drain against an old one. docs/wiki/visitor-sign-in.md.
+  order="$(printf '%s\n' "$plan" | cut -d' ' -f1 | grep -nxE 'chat-delivery-service|core-service' | cut -d: -f2 | tr '\n' ' ')"
+  if [ "$order" = "chat-delivery-service core-service " ]; then
+    ok "$file: chat-delivery-service is replaced before core-service"
+  else
+    fail "$file: replacement order is '$order', expected chat-delivery-service then core-service"
+  fi
+
   # The edge is the ONLY service holding the estate's host port, and it is pinned.
   holders="$(printf '%s' "$config" | "$PYTHON" -c '
 import json, sys

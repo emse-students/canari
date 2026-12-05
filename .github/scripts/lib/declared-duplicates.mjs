@@ -293,6 +293,15 @@ export const DECLARED_GROUPS = [
       'apps/chat-delivery-service/src/testing/lockWait.ts',
     ],
   },
+  {
+    what: 'the one way an integration spec builds a table: every migration that shapes it, in filename order (`applyMigrationsShaping`)',
+    compare: 'code',
+    why: 'core-service and chat-delivery are two build units (each `rootDir` is its own package) with no shared TS package, and both suites must build a table by ONE rule - a spec naming one migration file missed the column a later one added, twice (review of #4427). Each file introduces itself with the folder its own build excludes, which is why this is compared as code.',
+    files: [
+      'apps/core-service/src/testing/migrations.it-fixture.ts',
+      'apps/chat-delivery-service/src/testing/migrations.ts',
+    ],
+  },
 ];
 
 /**

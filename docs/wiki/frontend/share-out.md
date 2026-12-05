@@ -15,6 +15,11 @@ pull request merges, and this page is folded into it then.
 | A post's or a reel's share sheet, "Partager via..." (the post menu's "Partager", the CanaReels rail's send) | its public link (`postShareUrl`) | `posts/sharePost.ts` (`sharePostLinkOut`), sheet in [sharing S6](sharing.md#a-post-or-a-reel-shared-from-its-sheet---lot-s6) |
 | The same sheet, "Copier le lien" (every build) | the same link, copied | `copyPostLink` |
 
+**Canari is a valid target of its own sheet**: picking Canari (or one of its conversations) there
+brings the copy back through the share intake. On Android that stream is Canari's own FileProvider,
+which the capture lets through only under the token of the share being made, consumed on use -
+refused until 2026-12-03 ([sharing](sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
+
 **Not offered**: on a CanaReel received in a conversation (it is not forwarded either, and it
 expires), on an attachment still uploading (no blob to decrypt yet), on a deleted message.
 
@@ -26,8 +31,8 @@ expires), on an attachment still uploading (no blob to decrypt yet), on a delete
    staging as saving a reel to the gallery, for the same reason - on Android every IPC call is JSON,
    so a raw body would cross as an array of numbers ([reels](modules/reels.md), "The bytes are
    STAGED").
-3. **`share_staged` moves it into `cache/share_out/`** - emptied first, one file shared out at a
-   time - under a name reduced to a last segment of safe characters (`sharedFileName`, then Rust's
+3. **`share_staged` moves it into `cache/share_out/<token>/`** - emptied first, one file shared out at a
+   time, the fresh token recorded in `cache/share_out.token` for Canari's own intake - under a name reduced to a last segment of safe characters (`sharedFileName`, then Rust's
    `valid_name`) and a plain `type/subtype` (`valid_mime`, which refuses parameters).
    `share_out/` is the ONE cache directory the app's FileProvider exposes
    (`res/xml/file_paths.xml`, `exported=false`): never the cache around it, which holds the
@@ -46,12 +51,18 @@ A failure on any step discards the staged copy (`discard_video`) and says so in 
 
 The copy in `share_out/` is the only plaintext that leaves the WebView, and it **cannot be deleted
 when the sheet closes**: the receiving app reads it on its own schedule, after the sheet is gone. So
-it is deleted by the next of three events:
+it is deleted by the first of these events:
 
-- **the next share out** (`share_staged` empties the directory first);
+- **Canari's own intake taking it back** (Android, `IncomingShare.deleteSharedOut`), or **the sheet
+  cancelled** (iOS, `completionWithItemsHandler`; Android's chooser reports no cancellation);
+- **the next share out** (`share_staged` empties the directory and revokes the token first);
 - **a sign-out** (`clearAuth` / `clearAuthLocally` -> `discardSharedOut` ->
   `discard_shared_out`) - plaintext does not outlive the session it was decrypted in;
-- **the next launch** (`sweep_staged` at plugin setup, with the gallery's `gallery-*` files).
+- **the next launch**: on iOS `sweep_staged` at plugin setup, with the gallery's `gallery-*` files;
+  on Android `IncomingShare.sweepSharedOutOnce` (`ShareRules.emptySharedOut`) at the process's
+  FIRST `onResume`, and NOT when a capture began in that process (`SharedOutGate`) - the plugin
+  setup runs on tao's `main` thread, unordered against the capture, and a cold start BY the share
+  intent would lose the token it is taking back ([sharing](sharing.md#a-message-shared-out-and-back-into-canari-2026-12-03)).
 
 **THE TRADE-OFF, TAKEN KNOWINGLY: a fast second share deletes the first file while its reader may
 still be using it.** An app that keeps reading the `content://` URI (an upload that starts later, a

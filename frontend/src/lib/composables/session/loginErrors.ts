@@ -101,6 +101,12 @@ export type LoginErrorCode =
   | 'biometric_dismissed'
   /** This device was revoked; local state has been wiped and it must re-register. */
   | 'device_revoked'
+  /**
+   * A PASSING-COMPUTER session asked to name a device an ordinary session of the account holds
+   * (core-service's `device-held-durably`, review of #4427): this browser keeps the account durably,
+   * so the passing session is ended and nothing local is touched - the callback's own refusal, met late.
+   */
+  | 'visitor_refused'
   /** The server could not be REACHED at all - we never got an answer to disagree with. */
   | 'server_unreachable'
   /**
@@ -366,6 +372,15 @@ export function noKeypadNoticeFor(code: LoginErrorCode | undefined): string | nu
   return code === 'device_revoked' || code === 'revoked_device_wipe_owed'
     ? m.auth_device_revoked_here()
     : null;
+}
+
+/**
+ * True for a login that SIGNS ITSELF OUT on purpose and must still show why: a revoked or retiring
+ * device's wipe (`device_revoked`), and a passing session refused on a durable browser
+ * (`visitor_refused`). Any other failure seen after a sign-out is that sign-out's consequence.
+ */
+export function signsOutOnPurpose(code: LoginErrorCode | undefined): boolean {
+  return code === 'device_revoked' || code === 'visitor_refused';
 }
 
 /** True for both refusals of a vaulted key whose owner was not proven (see the two codes). */

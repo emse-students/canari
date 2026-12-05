@@ -329,7 +329,11 @@ try {
       own: out.own?.[row] ?? [],
       invariant,
       premise: out.premise ?? [],
-      vacuousFaults: out.report?.vacuous?.map((i) => ({ rule: i, fault: out.report.rules[i].fault })) ?? [],
+      // NO VACUOUS FAULT HERE, deliberately: since slice 3 the fault is a WITNESS, and its silence is
+      // the reading (`external === 0` in the row's own assertions). It is never taken alone - the row
+      // also requires the new device's `no_leaf_of_user` line for its group (`noLeafReadLines`).
+      // Passing `report.vacuous` made every correct run VACUOUS (the reading of 2026-12-05).
+      vacuousFaults: [],
     }) };
     for (const f of judged[row].failures) console.log(`[${row}] ${f}`);
     console.log(`[${row}] assertions: ${judged[row].verdict}`);

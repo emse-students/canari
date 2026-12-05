@@ -56,6 +56,7 @@ import { externalCommitFrame, memberCommitFrame, mlsFrame } from '../testing/mls
 import { isEntitledToDistributionGroup } from '../internal/distribution-entitlement';
 import { globToRegExp } from '../testing/memoryRedis';
 import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../testing/lockWait';
+import { applyMigrationsShaping } from '../testing/migrations';
 
 // social-service's entitlement answer, held by each case: what an HTTP call does outside the lock.
 jest.mock('../internal/distribution-entitlement', () => ({
@@ -68,11 +69,6 @@ const entitled = isEntitledToDistributionGroup as jest.MockedFunction<
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
-
-const migration = readFileSync(
-  join(__dirname, '..', 'migrations', '036_seat_evictions.sql'),
-  'utf8'
-);
 
 const migration043 = readFileSync(
   join(__dirname, '..', 'migrations', '043_join_ask_pushes.sql'),
@@ -306,8 +302,9 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
     });
     await ds.initialize();
     await ds.synchronize();
-    // The eviction record as production gets it: the migration, not an entity.
-    await q(migration);
+    // The eviction record as production gets it: EVERY migration that shapes it, never a file
+    // named here (039 added a column 036 lacks).
+    await applyMigrationsShaping(ds, 'dm_seat_evictions', 2);
     // The join-ask push claim (migration 043), as production gets it.
     await q(migration043);
     // The PIN reset attempts (migration 060), which an account erasure deletes too.

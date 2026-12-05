@@ -38,6 +38,7 @@ import {
   endSessionImpl,
   endLostSessionImpl,
   settleSessionEndByRevocationImpl,
+  endVisitorSessionImpl,
   nativeStorageLoginImpl,
   biometricLoginImpl,
   resetDeviceAsFreshImpl,
@@ -627,6 +628,15 @@ export function useChatSession() {
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
       account: string
     ) => settleSessionEndByRevocationImpl(ctx, cb, account),
+    /**
+     * Ends a passing-computer session on this browser (docs/wiki/visitor-sign-in.md): the one device
+     * reset, whose own sign-out ends the session (and so the device) on the server, then the account's
+     * passing mark goes. `account` is the leaving account.
+     */
+    endVisitorSession: (
+      cb: import('./session/sessionTypes').ChatSessionCallbacks,
+      account: string
+    ) => endVisitorSessionImpl(ctx, cb, account),
     /** Pauses WebSocket and clears background timers when the app is backgrounded. */
     pauseConnection: () => pauseConnectionImpl(ctx),
     /** Resumes WebSocket after app comes back to foreground. */

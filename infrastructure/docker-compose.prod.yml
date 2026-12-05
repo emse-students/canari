@@ -556,6 +556,12 @@ services:
         condition: service_started
       mesh:
         condition: service_started
+      # THE DEPLOY REPLACES chat-delivery BEFORE core (`replace-modes.py` orders by depends_on):
+      # core's outbox calls chat-delivery routes a release may have just added (the passing-
+      # computer `visitor-end`, #4427), so a new core never drains against an old chat-delivery.
+      # docs/wiki/visitor-sign-in.md#rollout.
+      chat-delivery-service:
+        condition: service_started
 
   # ─────────────────────────────────────────────────────
   # Social Service (NestJS) - port 3014

@@ -218,19 +218,37 @@ describe('waitForCallGroupCurrent - the proof', () => {
     expect(outcome.proof).toBe('drained-no-server-epoch');
   });
 
-  it('a local epoch AHEAD of the server proves nothing: WARN, and the server is read again', async () => {
+  it('a local epoch AHEAD of the server proves nothing: read afresh, WARN only if it holds, read again', async () => {
     const w = world({ local: 6, status: { groupId: 'group-1', activeEpoch: 5 } });
     w.state.ready = true;
     const { outcome } = start(w);
     await flush();
     expect(outcome.proof).toBeNull();
+    // The first read, then the fresh one the ahead state asked for at once.
+    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(2);
     expect(w.warned('AHEAD of the server (6 > 5)')).toBe(true);
 
     w.state.status = { groupId: 'group-1', activeEpoch: 6 };
     w.frame.fire();
     await flush();
-    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(2);
+    expect(w.mls.getGroupServerStatus).toHaveBeenCalledTimes(3);
     expect(outcome.proof).toBe('epoch-reached');
+  });
+
+  it('ahead of a server epoch read BEFORE the frames moved the group is a stale read: read afresh, no WARN, no pull', async () => {
+    const w = world({ local: 4, status: { groupId: 'group-1', activeEpoch: 5 } });
+    w.state.ready = true;
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+    // Two commits applied in one wake carry the group past the server epoch it read (5).
+    w.state.drained = true;
+    w.state.status = { groupId: 'group-1', activeEpoch: 6 };
+    w.applyFrame(6);
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+    expect(w.lines.some((l) => l.includes('AHEAD'))).toBe(false);
+    expect(w.pullsAsked).toBe(0);
   });
 
   it('logs the epoch only when it changes', async () => {
@@ -423,6 +441,52 @@ describe('waitForCallGroupCurrent - a pull asked, and the answers', () => {
     expect(outcome.error).toBeNull();
     expect(w.pullsAsked).toBe(2);
     w.endPull(() => (w.state.local = 4));
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+  });
+
+  it('no proof at equal epochs while a commit of ours is in flight: it moves the group; its settling proves', async () => {
+    const w = world({ local: 5, status: { groupId: 'group-1', activeEpoch: 5 } });
+    w.state.ready = true;
+    w.state.drained = true;
+    w.state.ownCommit = 'in-flight';
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+    expect(w.pullsAsked).toBe(0);
+
+    // Accepted and merged: both sides at 6, and the settling wakes the wait.
+    w.state.ownCommit = 'none';
+    w.state.status = { groupId: 'group-1', activeEpoch: 6 };
+    w.applyFrame(6);
+    await flush();
+    expect(outcome.proof).toBe('epoch-reached');
+  });
+
+  it('a join of ours reaching the number the server reached by ANOTHER commit is no proof', async () => {
+    // Built on base 5, held at 6 unanswered; another member's commit moved the server to 6.
+    const w = world({ local: 6, status: { groupId: 'group-1', activeEpoch: 6 } });
+    w.state.ready = true;
+    w.state.drained = true;
+    w.state.ownCommit = 'in-flight';
+    const { outcome } = start(w);
+    await flush();
+    expect(outcome.proof).toBeNull();
+
+    // The gate refused it: the state dropped, the next attempt still coming - nothing held, no
+    // pull, no "not held" verdict.
+    w.state.held = false;
+    w.frame.fire();
+    await flush();
+    expect(outcome.proof).toBeNull();
+    expect(outcome.error).toBeNull();
+    expect(w.pullsAsked).toBe(0);
+
+    // The next attempt, on base 6, accepted: held at 7, the server at 7.
+    w.state.held = true;
+    w.state.ownCommit = 'none';
+    w.state.status = { groupId: 'group-1', activeEpoch: 7 };
+    w.applyFrame(7);
     await flush();
     expect(outcome.proof).toBe('epoch-reached');
   });

@@ -66,7 +66,7 @@ describe('a session loss releases every waiting caller, not only the first', () 
     // Only a logout may be deduplicated, and it must stay deduplicated: `clearAuth` revokes the
     // refresh cookie server-side, and a second `goto` mid-navigation is a wasted round trip.
     expect(after).toMatch(/_sessionExpiredHandled = true;/);
-    expect(after).toMatch(/await endExpiredSession\(/);
+    expect(after).toMatch(/await endExpiredSessionAndLeave\(/);
     expect(after).toMatch(/signOut: clearAuth/);
     expect(after).toMatch(/goto\(resolve\(internalPath\(loginPath\)\)/);
     expect(handlerBody.slice(0, guard)).not.toMatch(/clearAuth/);
@@ -74,7 +74,7 @@ describe('a session loss releases every waiting caller, not only the first', () 
 
   it('reads the page the user was going to BEFORE the logout awaits, and carries it to /login', () => {
     const target = handlerBody.indexOf('loginAfterSessionExpiry(');
-    const clear = handlerBody.indexOf('await endExpiredSession(');
+    const clear = handlerBody.indexOf('await endExpiredSessionAndLeave(');
     expect(target).toBeGreaterThan(-1);
     // `navigating.to` is gone once the awaited logout lets the pending navigation settle: the read
     // after it is the bare `/login` that dropped a tapped post push (Mi 9T, 2026-10-08).
@@ -157,7 +157,7 @@ describe('the PIN modal is released by a proof, never by a clock', () => {
  */
 describe('a session the revocation ended resets the device first', () => {
   it('hands the revocation settlement, with the refused account, to the one sign-out decision', () => {
-    const call = handlerBody.indexOf('await endExpiredSession(');
+    const call = handlerBody.indexOf('await endExpiredSessionAndLeave(');
     const settle = handlerBody.indexOf('globalSession.settleSessionEndByRevocation(');
     expect(call).toBeGreaterThan(-1);
     expect(settle).toBeGreaterThan(call);

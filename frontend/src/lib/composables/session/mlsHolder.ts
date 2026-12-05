@@ -1,5 +1,6 @@
 import type { IMlsService } from '$lib/mls-client';
 import type { NativeMlsSessionEnd } from '$lib/utils/nativeMlsSession';
+import { forgetHistoryAsks } from '$lib/utils/chat/historyAddressing';
 
 /**
  * The session's MLS client, and the one rule for letting go of it at a sign-out.
@@ -76,6 +77,9 @@ export function createMlsHolder(
     current: () => current,
     reset(only) {
       if (only && current !== only) return;
+      // The session's history asks end with its client: nothing of it writes its durable records
+      // back after this (`historyAddressing.ts`).
+      forgetHistoryAsks();
       current?.destroy?.();
       current = null;
       const ended = endNativeLogged(only ? 'stopped login' : 'client reset');
@@ -84,6 +88,8 @@ export function createMlsHolder(
     retire(finalWrite, why = 'sign-out') {
       const leaving = current;
       current = null;
+      // At once, like the client: a late frame of the ended session writes no ask record back.
+      forgetHistoryAsks();
       pending += 1;
       // NEVER REJECTS, WHATEVER THE CALLER HANDS IT: a login awaits this chain, so a rejection here
       // (a final write that broke its contract, a destroy that threw) would leave that login - and

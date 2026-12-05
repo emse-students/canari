@@ -10,6 +10,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
+import { SessionExpiredError } from '$lib/stores/auth';
 import {
   attachedFormSources,
   attachedFormsLoader,
@@ -228,5 +229,43 @@ describe('attachedFormSources', () => {
         attachedFormId: 'L',
       } as never)
     ).toEqual([{ id: 'A', title: 'a' }]);
+  });
+});
+
+describe('attachedFormsLoader - a read the session ending cancelled', () => {
+  async function loadWith(sources: AttachedFormSource[]) {
+    const reads: AttachedFormReads = {
+      readSummary: vi.fn(() => Promise.reject(new SessionExpiredError())),
+    };
+    let loader!: ReturnType<typeof attachedFormsLoader>;
+    const cleanup = $effect.root(() => {
+      loader = attachedFormsLoader(() => sources, reads);
+    });
+    flushSync();
+    await settle();
+    return { loader, cleanup };
+  }
+
+  it('draws a titled card with its state unknown and accuses nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { loader, cleanup } = await loadWith([{ id: 'A', title: 'a' }]);
+    expect(loader.infos).toEqual([{ id: 'A', title: 'a', submitted: null }]);
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('the session ended'));
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('leaves an untitled card as a placeholder and accuses nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { loader, cleanup } = await loadWith([{ id: 'A' }]);
+    expect(loader.infos).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+    cleanup();
+    vi.restoreAllMocks();
   });
 });
