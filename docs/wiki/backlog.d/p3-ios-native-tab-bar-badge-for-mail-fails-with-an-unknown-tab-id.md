@@ -1,11 +1,15 @@
-## P3 - the iPhone logs `[NativeTabBar] badge failed: unknown tab id: mail` at every start
+## Reading owed - the iPhone cold start logs no `[NativeTabBar] badge failed: unknown tab id: mail`
 
 target: 1.9.0
 
-Met in the in-app log of the iPhone 12 on `1.8.7-alpha.3` while reading the call answer: `W [NativeTabBar] badge
-failed: unknown tab id: mail`, 16 times in the retained log, one per cold start (at the start of the
-session, a few hundred ms after the page loads). The native tab bar carries 4 tabs at first and 5 after
-the page's second `TabBarOverlay apply` (syslog `tabs=4` then `tabs=5`), so the page seems to set the mail badge
-while the bar does not yet hold a `mail` tab. It is the visible end of an ordering between the page's
-badge write and the bar's tab list, and it is a warning nobody reads; either the badge is applied after the
-tab exists or it is not asked for at all. Not filed anywhere else (no wiki page mentions the line).
+Built 2026-12-05 (branch `fix/ios-tabbar-mail-badge`). Cause: the badge effect of `NativeTabBar.svelte`
+iterated `places`, which leads the bar - when the Mail gate opens a few hundred ms after the page loads,
+`places` gains `mail` while `configure()` is still drawing glyphs and has not yet handed the 5th tab to
+`configureTabBar`, so `setBadge('mail')` reached a bar holding 4 tabs. The effect now sends a badge only
+for ids in `configuredIds`, set once the plugin answered the configuration; the answer bumps
+`configurations` and the effect runs again for the new tab. Pinned by `NativeTabBar.svelte.test.ts`
+(a held reconfiguration receives no `mail` badge, and receives it once released); mechanism in
+[mobile](../frontend/mobile.md).
+
+Reading that closes it: on the iPhone, cold start with the Mail gate open on a build carrying the fix -
+the in-app log has no `badge failed: unknown tab id` line, and the Mail tab shows its dot when unread.
