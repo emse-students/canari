@@ -178,6 +178,12 @@ object MailShownNotices {
     fun postFlood(context: Context, userId: String, ids: List<Long>, summary: MailSummary) {
         val f = file(context, userId)
         synchronized(lock) {
+            if (ids.isEmpty()) {
+                // No mail of it has an id of this mailbox: nothing to follow, so it is posted untracked.
+                Log.e(TAG, "ERROR: a flood notice names no item id of this mailbox - posted untracked")
+                postUntrackedFloodLocked(context, summary)
+                return
+            }
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
                 Log.i(TAG, "the flood notice of ${ids.size} not posted nor listed: notifications are off for the app") // log-safe: a count
                 return
@@ -191,7 +197,7 @@ object MailShownNotices {
             val flood = mailShownFlooded(ids)
             if (f == null || loaded == null || !write(context, f, loaded.token, loaded.ids, flood)) {
                 Log.e(TAG, "ERROR: the flood notice of ${ids.size} posted UNTRACKED - it will not be taken down when read")
-                MailWatchBridge.postSummary(context, summary)
+                postUntrackedFloodLocked(context, summary)
                 return
             }
             if (!MailWatchBridge.postSummary(context, summary, Shown(userId, loaded.token)) &&
@@ -200,6 +206,27 @@ object MailShownNotices {
                 Log.e(TAG, "ERROR: a refused flood notice's mails stay listed - the next recheck drops them")
             }
         }
+    }
+
+    /**
+     * Posts a flood notice NO list follows (the page's `summary` op, or a native one that could not be
+     * listed). It REPLACES the one notice under [MAIL_SUMMARY_TAG]/0, so every list's flood group is
+     * dropped in the same locked step: a stale group would otherwise cancel this newer notice once its
+     * own mails were read (review of #4462).
+     */
+    fun postUntrackedFlood(context: Context, summary: MailSummary) {
+        synchronized(lock) { postUntrackedFloodLocked(context, summary) }
+    }
+
+    private fun postUntrackedFloodLocked(context: Context, summary: MailSummary) {
+        val lists = MailWatchVault.dir(context).listFiles().orEmpty().filter { it.name.startsWith("shown_") && it.name.endsWith(".json") }
+        for (f in lists) {
+            val loaded = load(context, f)
+            if (loaded.flood.isEmpty()) continue
+            if (!write(context, f, loaded.token, loaded.ids, emptyList())) Log.e(TAG, "ERROR: a flood group was not dropped before an untracked flood notice")
+            else Log.i(TAG, "a flood group of ${loaded.flood.size} dropped: an untracked flood notice replaces its notice") // log-safe: a count
+        }
+        MailWatchBridge.postSummary(context, summary)
     }
 
     /**

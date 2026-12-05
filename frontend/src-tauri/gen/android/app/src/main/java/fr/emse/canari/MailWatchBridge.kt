@@ -409,7 +409,7 @@ object MailWatchBridge {
                 o.optString("body", ""),
                 o.optString("publicTitle", ""),
                 o.optString("link", ""),
-            ).fold(onSuccess = { postSummary(context, it); Unit }, onFailure = ::refused)
+            ).fold(onSuccess = { MailShownNotices.postUntrackedFlood(context, it) }, onFailure = ::refused)
             // A new document does NOT reset the Mail tab flag (`mailTabShownAfter`): its Mail route may
             // already have said `true`. The WebView attached or detached resets it.
             MailBridgeOp.PAGE -> MailWatchService.stopForPageGone(context)

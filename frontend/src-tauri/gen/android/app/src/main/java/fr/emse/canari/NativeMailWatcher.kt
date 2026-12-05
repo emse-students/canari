@@ -496,7 +496,7 @@ object NativeMailWatcher {
                     // Followed as ONE group on the shown list, so it goes once none of its mails is unread.
                     if (userId == null) {
                         Log.e(TAG, "ERROR: a flood notice with no account - posted untracked")
-                        MailWatchBridge.postSummary(context, summary)
+                        MailShownNotices.postUntrackedFlood(context, summary)
                     } else {
                         MailShownNotices.postFlood(context, userId, fresh.mapNotNull { nativeItemNumber(it.id) }, summary)
                     }

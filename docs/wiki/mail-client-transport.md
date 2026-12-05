@@ -1715,35 +1715,60 @@ uses request code -2, apart from an untracked flood's 0 (the page's), so neither
 extras. The sign-out, a block and the forget cancel it with the rest.
 
 **iOS: the same list and recheck, in the page (2026-12-05).** The page's watcher posts the iOS
-notices through the notification plugin, so the page keeps the list (`mailShownNotices.ts`, the
-rules pure and tested in `mailShownNotices.test.ts`, the watcher's use in `mailWatcher.test.ts`):
+notices through the notification plugin, so the page keeps the list (the pure rules in
+`mailShownRules.ts`, the file, its lock and the take-down in `mailShownNotices.ts`; tested in
+`mailShownNotices.test.ts`, `mailNotify.test.ts` and, for the watcher's use, `mailWatcher.test.ts`):
 
 - **The list** is `mail_watch/page_shown_<id>.json` beside the cursor (`{"v":1,"ids":[...],"flood":[...]}`,
   `mail_watch_shown_read` / `_write`, atomic as the cursor, `mail_watch.rs`) - not `shown_<id>.json`,
-  Android's own form. What a read posts is decided in ONE place (`MailNoticePlan`, `mailNotify.ts`),
-  and `postMailNotices` hands it to the list BEFORE posting, so the post and the list can never
-  disagree on which notice a mail has. The cap and the flood group are Android's.
+  Android's own form. What a read posts is decided in ONE place (`MailNoticePlan`, `planOf` in
+  `mailNotify.ts`), and `postMailNotices` awaits the list BEFORE posting, so the post and the list can
+  never disagree on which notice a mail has. Nothing is listed when the notification permission is
+  not granted: nothing would be posted. The cap and the flood group are Android's.
 - **The recheck** runs inside `MailWatcher.readAndNotify`, before the delta, on the watcher's one
   delta chain: at a run's start (the app back on screen), at every wake that reports a change, and at
-  every background refresh (`checkOnce`). Its request is Android's (`shownCheckRequest`, the same
-  `inid:"2" item:{...}` text). A transport failure or a lapsed session throws as any call of the read
-  does; a fault of no other meaning (`server`, `invalid_query`, `not_found`) or a partial page takes
-  nothing down and is said at ERROR.
-- **The take-down** is the plugin's `removeActive`, by the very ids the post used
-  (`mailNoticeNotifId`, `MAIL_FLOOD_NOTIF_ID`: the plugin's iOS request identifier is the id in
-  decimal), never with an empty list ([notice-seen](notice-seen.md)). Not `remove_delivered_notices`:
-  that command exists because a REMOTE push's request identifier is not one the plugin can name, and
-  it matches by a server-written deep link a page notice does not carry - a mail notice is the
-  plugin's own, named by its id.
+  every background refresh (`checkOnce`, which therefore costs ONE more SOAP round trip whenever
+  something is listed). Its request is Android's (`shownCheckRequest`, the same `inid:"2" item:{...}`
+  text). A transport failure or a lapsed session throws as any call of the read does; a fault of no
+  other meaning (`server`, `invalid_query`, `not_found`) or a partial page takes nothing down and is
+  said at ERROR. Its log line counts the notices actually taken down.
+- **The take-down** is the plugin's `removeActive`, by the very ids the post used (the plugin's iOS
+  request identifier is the id in decimal). **An id leaves the list only once its take-down was
+  done**: a `removeActive` that failed keeps the ids (and a pushed-out one stays beyond the cap), so
+  the next recheck asks again. The take-down is never asked with an empty list: on iOS an empty list
+  removes nothing (only an argument the plugin cannot parse removes everything), but on Android the
+  plugin reads it as "cancel everything", and one guard holds for both ([notice-seen](notice-seen.md)).
+  Not `remove_delivered_notices`: that command exists because a REMOTE push's request identifier is
+  not one the plugin can name, and it matches by a server-written deep link a page notice does not
+  carry - a mail notice is the plugin's own, named by its id.
+- **The ids are namespaced by Canari account** (`mail:<userId>:<itemId>`, `mail:<userId>:summary`):
+  Zimbra numbers items per mailbox, so two accounts on one device can hold the same item id, and a
+  take-down for one must never name the other's notice.
+- **A list that could not be READ is never written over**: the store answers a failed read apart
+  from "no file", and a post's listing or a recheck's clear then writes nothing (said at ERROR; the
+  post goes on untracked).
+- **One lock per account** (`onListLock`): a post's listing, a recheck's clear, the forget and the end
+  of the client each read and write the file in turn, so the forget's take-down and erasure can
+  never interleave with the watcher's chain.
 - **No reconciliation with the Notification Center.** iOS tells the plugin nothing when the reader
   swipes a notice away or taps it, and the list is never compared with `getDelivered`: an id whose
   notice is gone stays until its mail is read, deleted or moved, and its take-down is then a no-op -
   one id more in one request. Nothing reads the center, so nothing races a post (the race the Android
   page refused). An iPhone's delivered notices survive a reboot, so no boot fact is needed.
-- **The forget** (the switch off, D8, the account's wipe) takes every listed notice down before
-  `mail_watch_forget` deletes the file with the cursor (`forgetNativeMailWatch`).
+- **The forget** (the switch off, D8, the account's wipe) takes every listed notice down, then
+  `mail_watch_forget` deletes the file with the cursor (`forgetShownMailNotices`); a take-down that
+  failed writes the list back after the erasure, so its ids are asked again later.
+- **The end of the client** (a Canari sign-out, an account switch, the server's mail off:
+  `endCurrent`) takes the account's listed notices down and empties the list (`endShownMailNotices`),
+  since no watcher of that account will take them down afterwards.
 - **The web and a desktop keep no list**: a desktop's plugin cannot remove a shown notice on macOS or
   Windows, and the web's `Notification` closes with its page.
+
+**Android: an untracked flood replaces the followed one.** The page's `summary` op (and a native flood
+that could not be listed) posts under the same `canari_mail_summary`/0 as the followed flood, so
+`MailShownNotices.postUntrackedFlood` drops every list's flood group in the same locked step: kept, the
+older group's mails read would cancel the newer notice. A native flood whose mails have no item id of
+the mailbox is posted untracked the same way.
 
 **What this does not cover.**
 

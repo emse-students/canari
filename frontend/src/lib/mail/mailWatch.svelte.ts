@@ -243,6 +243,7 @@ export function mailTabOnScreen(): boolean {
  * (iOS), what is posted is listed first, so it is taken down once its mail is read elsewhere.
  */
 async function notifyUnlessOnScreen(
+  userId: string,
   fresh: NewMail[],
   shown: ShownMailNotices | undefined
 ): Promise<void> {
@@ -250,7 +251,7 @@ async function notifyUnlessOnScreen(
     Log.i('MAIL-WATCH', `${fresh.length} new mail(s) - the Mail tab is on screen, nothing posted`);
     return;
   }
-  await postMailNotices(fresh, shown ? (plan) => shown.list(plan) : undefined);
+  await postMailNotices(userId, fresh, shown ? (plan) => shown.list(plan) : undefined);
 }
 
 /** One watcher per mail client, built on first use. */
@@ -281,7 +282,7 @@ function watcherOf(client: MailClient): MailWatcher {
     userId: client.userId,
     session: client.session,
     openWaitChannel: openWatchChannel,
-    notify: (fresh) => notifyUnlessOnScreen(fresh, shown),
+    notify: (fresh) => notifyUnlessOnScreen(client.userId, fresh, shown),
     shown,
     wanted: () => mailNotificationsWanted(client.userId),
     pause: pauseUntilRetry,

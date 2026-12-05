@@ -13,6 +13,7 @@ import { internalPath } from '$lib/utils/internalPath';
 import { Log } from '$lib/utils/Log';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+import type { MailNoticePlan } from './mailShownRules';
 import { itemNumber } from './mailWatchCursor';
 import type { NewMail } from './mailWatcher';
 
@@ -119,18 +120,7 @@ export async function forgetMailNoticeTaps(): Promise<void> {
   }
 }
 
-/**
- * What one read posts: one notice per mail, or - beyond {@link MAX_SINGLE_NOTICES} - ONE flood notice
- * standing for all of them. The ONE place that decides it, read by the post and by the list of the
- * notices shown (`mailShownNotices.ts`), so the two can never disagree on which notice a mail has.
- */
-export interface MailNoticePlan {
-  kind: 'single' | 'flood';
-  /** The item ids the notices stand for, in the read's order (newest first). */
-  ids: number[];
-}
-
-/** The plan of `notices` ({@link MailNoticePlan}). */
+/** The plan of `notices` (`MailNoticePlan`): the ONE place that decides single notices or a flood. */
 function planOf(notices: readonly MailNotice[]): MailNoticePlan {
   return {
     kind: notices.length > MAX_SINGLE_NOTICES ? 'flood' : 'single',
@@ -139,24 +129,36 @@ function planOf(notices: readonly MailNotice[]): MailNoticePlan {
 }
 
 /**
- * Posts the notifications of one read. Never throws: each failure is logged on its own.
+ * Posts the notifications of one read for the Canari account `userId` (whose ids they are posted
+ * under). Never throws: each failure is logged on its own.
  *
  * @param list awaited BEFORE any notice is posted, with what is about to be posted - the iOS list of
  * the notices shown writes their ids first, so a page killed between the two leaves an id whose
- * take-down is a no-op, never a notice nothing will take down (`mailShownNotices.ts`).
+ * take-down is a no-op, never a notice nothing will take down (`mailShownNotices.ts`). Not called
+ * when the notification permission is not granted: nothing would be posted, so nothing is listed.
  */
 export async function postMailNotices(
+  userId: string,
   fresh: readonly NewMail[],
   list?: (plan: MailNoticePlan) => Promise<void>
 ): Promise<void> {
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);
   if (notices.length === 0) return;
   const plan = planOf(notices);
-  await list?.(plan);
+  if (list) {
+    if (!(await noticesAllowed())) {
+      Log.i(
+        'MAIL-WATCH',
+        `${notices.length} new mail(s) - notifications are not allowed, nothing listed nor posted`
+      );
+      return;
+    }
+    await list(plan);
+  }
   if (plan.kind === 'flood') {
     Log.i('MAIL-WATCH', `${notices.length} new mails - one summary notice`);
     try {
-      await postSummary(mailSummaryNotice(notices.length), notices.length);
+      await postSummary(userId, mailSummaryNotice(notices.length), notices.length);
     } catch (err) {
       Log.w(
         'MAIL-WATCH',
@@ -168,35 +170,52 @@ export async function postMailNotices(
   Log.i('MAIL-WATCH', `${notices.length} new mail notification(s) to post`);
   for (const notice of notices) {
     try {
-      await postOne(notice);
+      await postOne(userId, notice);
     } catch (err) {
       Log.w('MAIL-WATCH', `ERROR: item ${notice.itemId} was not notified (${String(err)})`);
     }
   }
 }
 
-/** The plugin id of the notice of the mail `itemId` (iOS, desktop): its request identifier on iOS. */
-function mailNoticeNotifId(itemId: number): number {
-  return stableNotifId(`mail:${itemId}`);
+/** Whether the plugin may post (Tauri): read before anything is listed. A failed read is "no", said. */
+async function noticesAllowed(): Promise<boolean> {
+  try {
+    return await isPermissionGranted();
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: the notification permission could not be read (${String(err)})`);
+    return false;
+  }
 }
 
-/** The plugin id of the ONE flood notice: a second flood replaces the first, never stacks. */
-const MAIL_FLOOD_NOTIF_ID = stableNotifId('mail:summary');
+/**
+ * The plugin id of the notice of the mail `itemId` of the Canari account `userId` (iOS, desktop): its
+ * request identifier on iOS. NAMESPACED BY ACCOUNT: Zimbra numbers items per mailbox, so two accounts
+ * on one device can hold the same item id, and a take-down for one must never name the other's.
+ */
+function mailNoticeNotifId(userId: string, itemId: number): number {
+  return stableNotifId(`mail:${userId}:${itemId}`);
+}
+
+/** The plugin id of `userId`'s ONE flood notice: a second flood replaces the first, never stacks. */
+function mailFloodNotifId(userId: string): number {
+  return stableNotifId(`mail:${userId}:summary`);
+}
 
 /**
- * Takes down, on iOS, the notices of the mails `itemIds` and - with `flood` - the flood notice: the
- * plugin's `removeActive`, by the very ids {@link postMailNotices} posted them under (the plugin's
- * request identifier on iOS is the id in decimal). NEVER CALLED EMPTY: an empty list would name
- * nothing, and the plugin's iOS side reads an argument it cannot parse as "remove everything"
- * (docs/wiki/notice-seen.md). Returns whether the removal was asked; a failure is said and leaves the
- * notices (the reader can still swipe them).
+ * Takes down, on iOS, `userId`'s notices of the mails `itemIds` and - with `flood` - its flood notice:
+ * the plugin's `removeActive`, by the very ids {@link postMailNotices} posted them under (the plugin's
+ * request identifier on iOS is the id in decimal). NEVER CALLED EMPTY: on iOS an empty list removes
+ * nothing (only an argument it cannot parse removes everything), but on Android the plugin reads an
+ * empty list as "cancel everything" (docs/wiki/notice-seen.md), and one guard holds for both. Returns
+ * whether the removal was done; a failure is said and leaves the notices (and their ids listed).
  */
 export async function takeDownMailNotices(
+  userId: string,
   itemIds: readonly number[],
   flood: boolean
 ): Promise<boolean> {
-  const ids = itemIds.map((id) => ({ id: mailNoticeNotifId(id) }));
-  if (flood) ids.push({ id: MAIL_FLOOD_NOTIF_ID });
+  const ids = itemIds.map((id) => ({ id: mailNoticeNotifId(userId, id) }));
+  if (flood) ids.push({ id: mailFloodNotifId(userId) });
   if (ids.length === 0) return false;
   try {
     await removeActive(ids);
@@ -211,7 +230,7 @@ export async function takeDownMailNotices(
   }
 }
 
-async function postOne(notice: MailNotice): Promise<void> {
+async function postOne(userId: string, notice: MailNotice): Promise<void> {
   if (isAndroidTauriRuntime()) {
     postAndroidMailNotice({
       itemId: notice.itemId,
@@ -228,12 +247,12 @@ async function postOne(notice: MailNotice): Promise<void> {
   await raise(
     notice,
     m.mail_notif_title({ sender: notice.title }),
-    mailNoticeNotifId(notice.itemId),
+    mailNoticeNotifId(userId, notice.itemId),
     `canari-mail-${notice.itemId}`
   );
 }
 
-async function postSummary(notice: MailNotice, count: number): Promise<void> {
+async function postSummary(userId: string, notice: MailNotice, count: number): Promise<void> {
   if (isAndroidTauriRuntime()) {
     postAndroidMailSummary({
       count,
@@ -245,7 +264,7 @@ async function postSummary(notice: MailNotice, count: number): Promise<void> {
     return;
   }
   // One id for every summary: a second flood REPLACES the first summary, never stacks a second.
-  await raise(notice, notice.title, MAIL_FLOOD_NOTIF_ID, 'canari-mail-summary');
+  await raise(notice, notice.title, mailFloodNotifId(userId), 'canari-mail-summary');
 }
 
 /** The web, a desktop and an iPhone: the app's ONE banner builder raises it (`useNotifications`). */

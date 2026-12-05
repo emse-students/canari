@@ -15,12 +15,8 @@ import { classifyMailFailure } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
 import { MailSession } from './mailSession';
 import { readMailWatchCursor, webCursorStore, type MailCursorStore } from './mailWatchCursor';
-import {
-  mailShownRead,
-  pageShownNotices,
-  type MailShownStore,
-  type ShownMailNotices,
-} from './mailShownNotices';
+import { pageShownNotices, type MailShownStore, type ShownMailNotices } from './mailShownNotices';
+import { mailShownRead } from './mailShownRules';
 import {
   DELTA_PAGE_SIZE,
   EMPTY_WAIT_CAP_MS,
@@ -564,7 +560,7 @@ describe('the notices shown are taken down when their mail is read elsewhere (iO
   function shownList() {
     const state = { raw: null as string | null };
     const store: MailShownStore = {
-      read: async () => state.raw,
+      read: async () => ({ kind: 'read', raw: state.raw }),
       write: async (_u, raw) => {
         state.raw = raw;
         return true;

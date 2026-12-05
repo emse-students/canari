@@ -146,6 +146,17 @@ class MailShownTest {
     }
 
     @Test
+    fun `a flood group dropped when an untracked flood replaced its notice cancels nothing when its mails are read`() {
+        // Review of #4462: the page posted a flood under the same tag and id; the native group of the
+        // older flood is dropped, so reading ITS mails can no longer cancel the page's newer notice.
+        val before = mailShownCleared(listOf(1L), listOf(16L, 15L), setOf(16L, 15L))
+        assertTrue(before.floodGone)
+        val afterDrop = mailShownCleared(listOf(1L), emptyList(), setOf(16L, 15L))
+        assertFalse(afterDrop.floodGone)
+        assertEquals(listOf(1L), afterDrop.ids)
+    }
+
+    @Test
     fun `a dismissed or tapped flood notice never takes a single notice with it`() {
         assertEquals(emptyList<Long>(), mailShownGoneBy(listOf(1L, 2L), MAIL_SHOWN_FLOOD))
     }

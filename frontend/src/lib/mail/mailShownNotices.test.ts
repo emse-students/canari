@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('$lib/composables/useNotifications.svelte', () => ({
-  NOTIFICATION_ICON: 'ic_notification',
-}));
-
+import {
+  endShownMailNotices,
+  forgetShownMailNotices,
+  onListLock,
+  pageShownNotices,
+  type MailShownStore,
+  type ShownRead,
+} from './mailShownNotices';
 import {
   MAIL_SHOWN_CAP,
   mailShownAdded,
@@ -12,17 +15,16 @@ import {
   mailShownListed,
   mailShownRead,
   mailShownText,
-  pageShownNotices,
-  takeDownShownMailNotices,
-  type MailShownStore,
-} from './mailShownNotices';
+} from './mailShownRules';
 import type { MessageSummary, Page } from './mailTypes';
 import { shownCheckRequest } from './zimbraRequests';
 
 /**
- * THE iOS PAGE'S LIST OF THE MAIL NOTICES IT SHOWS (`mailShownNotices.ts`): which notices a recheck
- * takes down, the flood notice as one group, the cap, the file's form, and the take-down asked
- * before the list is shortened. The rules are Android's (`MailShownTest.kt`), held here for the page.
+ * THE iOS PAGE'S LIST OF THE MAIL NOTICES IT SHOWS (`mailShownRules.ts`, `mailShownNotices.ts`):
+ * which notices a recheck takes down, the flood notice as one group, the cap, the file's form, the
+ * take-down asked BEFORE the list is shortened, an id kept when its take-down failed, a list that
+ * could not be read never written over, and one lock per account. The rules are Android's
+ * (`MailShownTest.kt`), held here for the page.
  */
 
 const msg = (id: string, unread: boolean) =>
@@ -30,17 +32,30 @@ const msg = (id: string, unread: boolean) =>
 const page = (items: MessageSummary[], hasMore = false): Page<MessageSummary> =>
   ({ items, hasMore }) as Page<MessageSummary>;
 
+/** An in-memory store that records every read and write in `events`, in order. */
 function memoryStore(initial: string | null = null) {
-  const state = { raw: initial, writable: true };
+  const state = { raw: initial, writable: true, readable: true, events: [] as string[] };
   const store: MailShownStore = {
-    read: async () => state.raw,
+    read: async (): Promise<ShownRead> => {
+      state.events.push('read');
+      return state.readable ? { kind: 'read', raw: state.raw } : { kind: 'failed' };
+    },
     write: async (_u, raw) => {
+      state.events.push('write');
       if (!state.writable) return false;
       state.raw = raw;
       return true;
     },
   };
   return { state, store };
+}
+
+/** A take-down that records its call in `events` and answers `ok`. */
+function takeDownInto(events: string[], ok = true) {
+  return vi.fn(async (ids: readonly number[], flood: boolean) => {
+    events.push(`take-down ${ids.join(',')}${flood ? ' +flood' : ''}`);
+    return ok;
+  });
 }
 
 describe('the rules', () => {
@@ -71,13 +86,11 @@ describe('the rules', () => {
   });
 
   it('a post adds each id once, and beyond the cap the oldest single notice is pushed out', () => {
-    const empty = { ids: [], flood: [] };
     expect(
       mailShownAdded({ ids: [1, 2], flood: [] }, { kind: 'single', ids: [2, 3] }).list
     ).toEqual({ ids: [1, 2, 3], flood: [] });
     const full = mailShownAdded({ ids: [1, 2, 3], flood: [] }, { kind: 'single', ids: [4, 5] }, 3);
     expect(full).toEqual({ list: { ids: [3, 4, 5], flood: [] }, pushedOut: [1, 2] });
-    expect(mailShownAdded(empty, { kind: 'single', ids: [1] }).pushedOut).toEqual([]);
   });
 
   it('a flood is one group, replaced by the next flood, capped to its newest mails', () => {
@@ -122,51 +135,115 @@ describe('the rules', () => {
 });
 
 describe('the page list (iOS)', () => {
-  it('lists BEFORE the post, then takes down what the recheck found read, the list shortened after', async () => {
-    const { state, store } = memoryStore();
-    const takeDown = vi.fn(async () => true);
+  it('a recheck takes the notice down FIRST, then shortens the list', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [12, 11], flood: [] }));
+    const takeDown = takeDownInto(state.events);
     const shown = pageShownNotices('u1', store, takeDown);
-    await shown.list({ kind: 'single', ids: [12, 11] });
-    expect(await shown.listed()).toEqual([12, 11]);
-    await shown.clear([11]);
-    expect(takeDown).toHaveBeenCalledWith([11], false);
+    state.events.length = 0;
+    expect(await shown.clear([11])).toEqual({ kind: 'cleared', notices: 1 });
+    expect(state.events).toEqual(['read', 'take-down 11', 'write']);
     expect(mailShownRead(state.raw)).toEqual({ ids: [12], flood: [] });
   });
 
-  it('a flood read everywhere takes its one notice down', async () => {
-    const { store } = memoryStore();
-    const takeDown = vi.fn(async () => true);
+  it('a take-down that failed keeps its ids listed, and the list is not written', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [12, 11], flood: [] }));
+    const shown = pageShownNotices('u1', store, takeDownInto(state.events, false));
+    expect(await shown.clear([11])).toEqual({ kind: 'failed' });
+    expect(state.events).not.toContain('write');
+    expect(await shown.listed()).toEqual([12, 11]);
+  });
+
+  it('a flood read everywhere takes its one notice down, mails of it alone take nothing down', async () => {
+    const { state, store } = memoryStore();
+    const takeDown = takeDownInto(state.events);
     const shown = pageShownNotices('u1', store, takeDown);
     await shown.list({ kind: 'flood', ids: [16, 15, 14, 13, 12, 11] });
-    await shown.clear([16, 15, 14]);
+    expect(await shown.clear([16, 15, 14])).toEqual({ kind: 'cleared', notices: 0 });
     expect(takeDown).not.toHaveBeenCalled();
-    await shown.clear([13, 12, 11]);
+    expect(await shown.clear([13, 12, 11])).toEqual({ kind: 'cleared', notices: 1 });
     expect(takeDown).toHaveBeenCalledWith([], true);
     expect(await shown.listed()).toEqual([]);
   });
 
-  it('a single pushed out beyond the cap has its notice taken down', async () => {
+  it('a single pushed out beyond the cap is taken down BEFORE the list is written; a failure keeps it', async () => {
     const ids = Array.from({ length: MAIL_SHOWN_CAP }, (_, i) => i + 1);
-    const { store } = memoryStore(mailShownText({ ids, flood: [] }));
-    const takeDown = vi.fn(async () => true);
-    await pageShownNotices('u1', store, takeDown).list({ kind: 'single', ids: [500] });
-    expect(takeDown).toHaveBeenCalledWith([1], false);
+    const ok = memoryStore(mailShownText({ ids, flood: [] }));
+    await pageShownNotices('u1', ok.store, takeDownInto(ok.state.events)).list({
+      kind: 'single',
+      ids: [500],
+    });
+    expect(ok.state.events).toEqual(['read', 'take-down 1', 'write']);
+    expect(mailShownRead(ok.state.raw)!.ids).not.toContain(1);
+    const failed = memoryStore(mailShownText({ ids, flood: [] }));
+    await pageShownNotices('u1', failed.store, takeDownInto(failed.state.events, false)).list({
+      kind: 'single',
+      ids: [500],
+    });
+    expect(mailShownRead(failed.state.raw)!.ids).toEqual([...ids, 500]);
   });
 
-  it('a list that cannot be written takes nothing down and says the notice is untracked', async () => {
-    const { state, store } = memoryStore();
-    state.writable = false;
-    const takeDown = vi.fn(async () => true);
-    await pageShownNotices('u1', store, takeDown).list({ kind: 'single', ids: [1] });
+  it('a list that could not be READ is never written over, and nothing is taken down', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [1], flood: [] }));
+    state.readable = false;
+    const takeDown = takeDownInto(state.events);
+    const shown = pageShownNotices('u1', store, takeDown);
+    await shown.list({ kind: 'single', ids: [2] });
+    expect(await shown.clear([1])).toEqual({ kind: 'failed' });
+    expect(await shown.listed()).toEqual([]);
+    await endShownMailNotices('u1', store, takeDown);
+    expect(state.events).not.toContain('write');
     expect(takeDown).not.toHaveBeenCalled();
   });
 
-  it('the forget takes every listed notice down, and asks nothing for an empty list', async () => {
-    const takeDown = vi.fn(async () => true);
-    await takeDownShownMailNotices('u1', memoryStore().store, takeDown);
-    expect(takeDown).not.toHaveBeenCalled();
-    const { store } = memoryStore(mailShownText({ ids: [1, 2], flood: [7] }));
-    await takeDownShownMailNotices('u1', store, takeDown);
+  it('the end of the client takes every listed notice down and empties the list; a failure keeps it', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [1, 2], flood: [7] }));
+    await endShownMailNotices('u1', store, takeDownInto(state.events, false));
+    expect(mailShownRead(state.raw)).toEqual({ ids: [1, 2], flood: [7] });
+    const takeDown = takeDownInto(state.events);
+    await endShownMailNotices('u1', store, takeDown);
     expect(takeDown).toHaveBeenCalledWith([1, 2], true);
+    expect(mailShownRead(state.raw)).toEqual({ ids: [], flood: [] });
+  });
+
+  it('the forget takes the notices down, then erases; a failed take-down writes the list back', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [1], flood: [] }));
+    const forget = vi.fn(async () => {
+      state.events.push('forget');
+      state.raw = null;
+    });
+    await forgetShownMailNotices('u1', forget, store, takeDownInto(state.events));
+    expect(state.events).toEqual(['read', 'take-down 1', 'forget']);
+    state.raw = mailShownText({ ids: [1], flood: [] });
+    state.events.length = 0;
+    await forgetShownMailNotices('u1', forget, store, takeDownInto(state.events, false));
+    expect(state.events).toEqual(['read', 'take-down 1', 'forget', 'write']);
+    expect(mailShownRead(state.raw)).toEqual({ ids: [1], flood: [] });
+  });
+
+  it('one lock per account: a forget asked during a recheck runs after it, never in between', async () => {
+    const { state, store } = memoryStore(mailShownText({ ids: [1, 2], flood: [] }));
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const shown = pageShownNotices('u1', store, async (ids) => {
+      state.events.push(`take-down ${ids.join(',')}`);
+      await held;
+      return true;
+    });
+    const clearing = shown.clear([1]);
+    const forgetting = forgetShownMailNotices(
+      'u1',
+      async () => {
+        state.events.push('forget');
+      },
+      store,
+      takeDownInto(state.events)
+    );
+    await vi.waitFor(() => expect(state.events).toContain('take-down 1'));
+    expect(state.events).not.toContain('forget');
+    release();
+    await Promise.all([clearing, forgetting]);
+    expect(state.events).toEqual(['read', 'take-down 1', 'write', 'read', 'take-down 2', 'forget']);
+    // Another account's lock is its own.
+    expect(await onListLock('u2', async () => 'free')).toBe('free');
   });
 });

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { invoke, forgetAndroidMailWatch, platform, takeDownShownMailNotices } = vi.hoisted(() => ({
+const { invoke, forgetAndroidMailWatch, platform, forgetShownMailNotices } = vi.hoisted(() => ({
   invoke: vi.fn(async (..._args: unknown[]) => undefined),
   forgetAndroidMailWatch: vi.fn((..._args: unknown[]) => true),
   platform: { android: true, ios: false },
-  takeDownShownMailNotices: vi.fn(async (..._args: unknown[]) => undefined),
+  forgetShownMailNotices: vi.fn(async (_userId: unknown, forget: () => Promise<void>) => {
+    await forget();
+  }),
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => true }));
@@ -13,7 +15,7 @@ vi.mock('$lib/utils/appVersion', () => ({
   isIosTauriRuntime: () => platform.ios,
 }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({ forgetAndroidMailWatch }));
-vi.mock('./mailShownNotices', () => ({ takeDownShownMailNotices }));
+vi.mock('./mailShownNotices', () => ({ forgetShownMailNotices }));
 
 import {
   eraseNativeMailPassword,
@@ -31,7 +33,7 @@ describe('every native erase path', () => {
   beforeEach(() => {
     invoke.mockClear();
     forgetAndroidMailWatch.mockClear();
-    takeDownShownMailNotices.mockClear();
+    forgetShownMailNotices.mockClear();
     platform.android = true;
     platform.ios = false;
   });
@@ -61,21 +63,22 @@ describe('every native erase path', () => {
     expect(forgetAndroidMailWatch).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith('mail_watch_vault_erase', { userId: 'u1' });
     expect(invoke).toHaveBeenCalledWith('mail_watch_forget', { userId: 'u1' });
-    expect(takeDownShownMailNotices).not.toHaveBeenCalled();
+    expect(forgetShownMailNotices).not.toHaveBeenCalled();
   });
 
-  it('iOS: the notices the page shows are taken down BEFORE Rust erases their list with the cursor', async () => {
+  it('iOS: the Rust erasure runs INSIDE the shown list forget, after its take-down, under its lock', async () => {
     platform.android = false;
     platform.ios = true;
     const order: string[] = [];
-    takeDownShownMailNotices.mockImplementationOnce(async () => {
+    forgetShownMailNotices.mockImplementationOnce(async (_u, forget) => {
       order.push('take-down');
+      await forget();
     });
     invoke.mockImplementationOnce(async (cmd: unknown) => {
       order.push(String(cmd));
     });
     await forgetNativeMailWatch('u1');
-    expect(takeDownShownMailNotices).toHaveBeenCalledWith('u1');
+    expect(forgetShownMailNotices).toHaveBeenCalledWith('u1', expect.any(Function));
     expect(order).toEqual(['take-down', 'mail_watch_forget']);
   });
 });

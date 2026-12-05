@@ -6,9 +6,12 @@ target: 1.9.0
 
 **What to read, on the bench iPhone** (a build carrying this change, the mail switch on with "remember" ticked; only Canari's own log lines through `pymobiledevice3 syslog live` - never a body or a subject):
 
-1. **In the foreground, another tab on screen**: send one mail to the test account; its notice shows. Read that mail in the school webmail. At the next wake the log says `recheck: checked 1, took down 1 (...) read, deleted or moved`, and the notice leaves the Notification Center. No `ERROR: recheck` line.
+1. **In the foreground, another tab on screen**: send one mail to the test account; its notice shows. Read that mail in the school webmail. At the next wake the log says `recheck: checked 1, 1 (...) read, deleted or moved - 1 notice(s) taken down`, and the notice leaves the Notification Center. No `ERROR: recheck` line.
 2. **In the background**: send one mail, leave the app, wait for its notice (a `background refresh: done` line); read the mail in the webmail; bring the app back on screen. The run's start rechecks and the notice goes.
 3. **A flood**: send six mails at once; ONE "6 nouveaux mails" notice shows. Read five in the webmail: it stays. Read the sixth: it goes.
 4. **The switch off**: with one notice shown, turn the mail notifications switch off. The notice goes (`the shown list goes: 1 notice(s) taken down`).
+5. **The Canari sign-out**: with one notice shown, sign out of Canari. The notice goes (`the mail client ended: 1 shown notice(s) taken down`).
 
-**What closes it**: items 1, 3 and 4 pass; item 2 when the system grants a background refresh in the window (it is best effort, and its absence is not a failure of this change).
+**The background refresh's cost**: with anything listed, each `BGAppRefreshTask` run sends ONE more SOAP round trip (the recheck's search) before the delta. Read in item 2 that the run still ends `background refresh: done` within the system's budget.
+
+**What closes it**: items 1, 3, 4 and 5 pass; item 2 when the system grants a background refresh in the window (it is best effort, and its absence is not a failure of this change).

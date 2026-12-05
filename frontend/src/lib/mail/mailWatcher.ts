@@ -2,7 +2,8 @@ import { Log } from '$lib/utils/Log';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
 import { refusalBackoffMs } from './relayRefusalGate';
 import type { MailSession, MailSoap } from './mailSession';
-import { mailShownCheckOf, type ShownMailNotices } from './mailShownNotices';
+import type { ShownMailNotices } from './mailShownNotices';
+import { mailShownCheckOf } from './mailShownRules';
 import type { MessageSummary } from './mailTypes';
 import {
   itemNumber,
@@ -447,11 +448,14 @@ export class MailWatcher {
       return;
     }
     if (!current()) throw superseded();
-    await shown.clear(gone);
-    Log.i(
-      'MAIL-WATCH',
-      `recheck: checked ${listed.length}, took down ${gone.length} (${gone.join(',')}) read, deleted or moved`
-    );
+    const outcome = await shown.clear(gone);
+    // Said on the outcome: a take-down that failed is said by the list at ERROR, never as done here.
+    if (outcome.kind === 'cleared') {
+      Log.i(
+        'MAIL-WATCH',
+        `recheck: checked ${listed.length}, ${gone.length} (${gone.join(',')}) read, deleted or moved - ${outcome.notices} notice(s) taken down`
+      );
+    }
   }
 
   /** One run; resolves with why it ended. */

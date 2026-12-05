@@ -120,19 +120,24 @@ export async function forgetNativeMailWatch(userId: string): Promise<void> {
     }
     return;
   }
+  const forget = async () => {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('mail_watch_forget', { userId });
+      Log.i('MAIL-WATCH', 'the native mail watch state was erased');
+    } catch (err) {
+      Log.w('MAIL-WATCH', `ERROR: the native mail watch state was not erased (${String(err)})`);
+    }
+  };
   if (isIosTauriRuntime()) {
     // The list of the notices the page shows goes with the cursor: its notices first, since no
-    // watcher will take them down after this (`mailShownNotices.ts`).
-    const { takeDownShownMailNotices } = await import('./mailShownNotices');
-    await takeDownShownMailNotices(userId);
+    // watcher will take them down after this - under the list's lock, so no recheck or post of the
+    // watcher's chain interleaves with the take-down and the erasure (`mailShownNotices.ts`).
+    const { forgetShownMailNotices } = await import('./mailShownNotices');
+    await forgetShownMailNotices(userId, forget);
+    return;
   }
-  try {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('mail_watch_forget', { userId });
-    Log.i('MAIL-WATCH', 'the native mail watch state was erased');
-  } catch (err) {
-    Log.w('MAIL-WATCH', `ERROR: the native mail watch state was not erased (${String(err)})`);
-  }
+  await forget();
 }
 
 /**
