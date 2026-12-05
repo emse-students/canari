@@ -1,6 +1,8 @@
 ## P3 - the new-mail notification shows the sender's Canari face on the phones and the desktop
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05): every P3 of 1.9.0 goes to 1.10.0._
 
 D13 ([mail-client](../mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)) shows a member
 sender's face in the Mail tab and on the WEB banner only. The rest is native:

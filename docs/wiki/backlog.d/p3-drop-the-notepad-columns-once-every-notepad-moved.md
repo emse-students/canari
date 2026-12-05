@@ -1,6 +1,8 @@
 ## P3 - drop the three notepad columns of `users` once every notepad has moved
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 The notepad moved into "Mes notes" in `1.8.2` ([chat](../frontend/modules/chat.md#mes-notes---the-conversation-with-oneself-2026-11-22)):
 each account's `users.notes`, `notesCiphertext` and `notesKey` are emptied by its own move
