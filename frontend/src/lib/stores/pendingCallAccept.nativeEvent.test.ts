@@ -170,12 +170,13 @@ describe('the drain a cold start decides on', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('two drains at once read the file ONCE and both see the answer', async () => {
+  it('two drains at once record the answer ONCE and both see it', async () => {
     const recorded = vi.fn();
     setPendingCallAcceptRecordedListener(recorded);
     nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() });
     await Promise.all([drainNativePendingCallAccept(), drainNativePendingCallAccept()]);
-    expect(invoke).toHaveBeenCalledTimes(1);
+    // The second request runs one more pass after the first, which finds the file gone.
+    expect(invoke).toHaveBeenCalledTimes(2);
     expect(recorded).toHaveBeenCalledTimes(1);
     expect(hasFreshNativeCallAnswer()).toBe(true);
   });
@@ -203,7 +204,7 @@ describe('the iPhone drains the answer only once the app is active on an unlocke
 
     // The mount and the cold start drain while the app is in the background: nothing is read.
     await Promise.all([drainNativePendingCallAccept(), drainNativePendingCallAccept()]);
-    expect(deviceLockRead).toHaveBeenCalledTimes(1);
+    expect(deviceLockRead).toHaveBeenCalledTimes(2);
     expect(invoke).not.toHaveBeenCalled();
     expect(hasFreshNativeCallAnswer()).toBe(false);
     expect(recorded).not.toHaveBeenCalled();
@@ -240,5 +241,45 @@ describe('the iPhone drains the answer only once the app is active on an unlocke
     expect(deviceLockRead).not.toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(hasFreshNativeCallAnswer()).toBe(true);
+  });
+});
+
+/**
+ * THE HANDOVER'S EVENT IS NEVER ABSORBED BY A DRAIN THAT DECIDED BEFORE IT (final check of #4470):
+ * a pass in flight that read the iPhone as not yet active leaves the file; the activation event
+ * arriving during that pass must still get the file drained - once.
+ */
+describe('a drain asked during a refusing drain runs again', () => {
+  it('the activation event during a not-active pass still drains the answer exactly once', async () => {
+    ios = true;
+    unlockedAndActive = false;
+    const recorded = vi.fn();
+    setPendingCallAcceptRecordedListener(recorded);
+    nativeFileHolding({ groupId: 'g', callId: 'c', acceptedAt: Date.now() });
+    // The first pass's device read is held open: the app is not active when it answers.
+    let answerFirstRead: ((v: boolean) => void) | null = null;
+    deviceLockRead.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerFirstRead = resolve;
+        })
+    );
+    const stop = listenForNativeCallAccept();
+
+    const mountDrain = drainNativePendingCallAccept();
+    await settle();
+    expect(answerFirstRead).not.toBeNull();
+    // didBecomeActive: the phone is now unlocked and active, and the handover tells the page
+    // while the first pass is still in flight.
+    unlockedAndActive = true;
+    window.dispatchEvent(new CustomEvent(NATIVE_CALL_ACCEPT_EVENT));
+    answerFirstRead!(false);
+    await mountDrain;
+    await settle();
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(recorded).toHaveBeenCalledTimes(1);
+    expect(hasFreshNativeCallAnswer()).toBe(true);
+    stop();
   });
 });

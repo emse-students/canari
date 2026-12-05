@@ -1475,7 +1475,9 @@ on the lock screen, leaves `pending_call_accept.json` where it is: drained then,
 spent on a `phone-locked` refusal, and held in a memory a CallKit End can no longer cancel (the End
 removes the FILE, `CanariCancelPendingCallAccept`). The handover at `didBecomeActive` tells the page
 (`canari:call-accept`); that drain records the answer, and the recorded-answer listener decides again.
-The file stays single-use (the drain that reads it clears it, so a repeated handover reads nothing)
+A drain asked while another runs is never absorbed by it (that pass may have read the app as not
+yet active): it is noted, and one more pass runs when the current one ends. The file stays
+single-use (the drain that reads it clears it, so a repeated handover reads nothing)
 and its 2-minute bound runs from the native tap. Android drains at once: its answer intent IS the
 activation, and no handover follows to tell the page again.
 

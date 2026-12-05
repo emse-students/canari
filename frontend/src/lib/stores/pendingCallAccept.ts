@@ -58,6 +58,8 @@ let handler: ((why: string) => void) | null = null;
 let recordedListener: (() => void) | null = null;
 /** The drain in flight, joined by every caller that arrives while it runs. */
 let drainInFlight: Promise<void> | null = null;
+/** A drain was asked while one ran: that one runs ONE more pass once it ends ({@link drainNativePendingCallAccept}). */
+let drainAskedAgain = false;
 let caughtUp = false;
 /** Waiters of {@link whenNextCatchUp}, released the next time the session reads caught up. */
 let caughtUpWaiters: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
@@ -277,8 +279,23 @@ export function drainNativePendingCallAccept(): Promise<void> {
   // ONE DRAIN AT A TIME, JOINED: the cold start drains at mount AND before it decides how to unlock
   // (`startLoginFlow`, which must know whether the launch is an answer); two concurrent drains would
   // hand the file to one and an empty read to the other, which would decide on "no answer".
-  if (drainInFlight) return drainInFlight;
-  drainInFlight = drainOnce().finally(() => {
+  //
+  // A REQUEST THAT ARRIVES DURING A DRAIN IS NEVER ABSORBED BY IT: the running pass may have
+  // decided before the request's reason existed - on the iPhone, a pass that read the app as not
+  // yet active leaves the file, and the handover's `canari:call-accept` joining that pass would
+  // leave it for good. So the request is noted, and the drain runs one more pass when the current
+  // one ends; every caller's promise resolves after it. A pass that finds the file gone reads
+  // nothing, so the answer is still recorded once. Bounded by the requests, never by a clock.
+  if (drainInFlight) {
+    drainAskedAgain = true;
+    return drainInFlight;
+  }
+  drainInFlight = (async () => {
+    do {
+      drainAskedAgain = false;
+      await drainOnce();
+    } while (drainAskedAgain);
+  })().finally(() => {
     drainInFlight = null;
   });
   return drainInFlight;
