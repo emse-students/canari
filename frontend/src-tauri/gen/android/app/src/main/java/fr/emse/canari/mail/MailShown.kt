@@ -15,6 +15,11 @@ import org.json.JSONObject
  * is not is read, deleted or moved: its notice is cancelled and it leaves the list. The list empty,
  * the bundle's group summary is cancelled too.
  *
+ * THE FLOOD NOTICE (`canari_mail_summary`, more than five new mails at once) is followed as ONE group
+ * beside the single notices (2026-12-05): its mails' ids are kept as `flood`, rechecked with the rest,
+ * and the flood notice is cancelled once NONE of them is still unread in the inbox. A new flood
+ * replaces the group, as its notice replaces the last one.
+ *
  * A notice the reader dismissed or tapped leaves the list by the system's own event for it (the
  * notice's delete intent, the tap's intent), never by reading the shade: `notify` is asynchronous,
  * so a read of `getActiveNotifications()` can run between a post and its landing and drop a notice
@@ -55,9 +60,27 @@ enum class MailShownState {
 
 /**
  * One list file read: its [state], the [token] its notices' intents carry (`null` when none can be
- * trusted), and the [ids] that may still be shown.
+ * trusted), the [ids] of the single notices that may still be shown, and the [flood] - the mails the
+ * one flood notice stands for, empty when none is followed.
  */
-data class MailShownRead(val state: MailShownState, val token: String?, val ids: List<Long>)
+data class MailShownRead(
+    val state: MailShownState,
+    val token: String?,
+    val ids: List<Long>,
+    val flood: List<Long> = emptyList(),
+)
+
+/** The positive ids of [array], each once; anything else dropped. */
+private fun positiveIds(array: JSONArray?): List<Long> {
+    if (array == null) return emptyList()
+    return (0 until array.length()).mapNotNull { i ->
+        when (val v = array.opt(i)) {
+            is Int -> v.toLong()
+            is Long -> v
+            else -> null
+        }?.takeIf { it > 0 }
+    }.distinct()
+}
 
 /**
  * The list of [raw] for the current boot [boot] (`Settings.Global.BOOT_COUNT`; `null` when the
@@ -72,21 +95,36 @@ fun mailShownRead(raw: String?, boot: Int?): MailShownRead {
     val ids = o.optJSONArray("ids") ?: return unreadable
     val stored = o.opt("boot") as? Int
     if (boot != null && stored != null && stored != boot) return MailShownRead(MailShownState.OTHER_BOOT, token, emptyList())
-    val list = (0 until ids.length()).mapNotNull { i ->
-        when (val v = ids.opt(i)) {
-            is Int -> v.toLong()
-            is Long -> v
-            else -> null
-        }?.takeIf { it > 0 }
-    }.distinct()
-    return MailShownRead(MailShownState.CURRENT, token, list)
+    // `flood` is optional: a list written before 2026-12-05 follows no flood.
+    return MailShownRead(MailShownState.CURRENT, token, positiveIds(ids), positiveIds(o.optJSONArray("flood")))
 }
 
-/** The list file's text: the boot it is written in, the token, the ids. */
-fun mailShownText(boot: Int?, token: String, ids: List<Long>): String {
+/** The list file's text: the boot it is written in, the token, the single notices' ids, the flood's. */
+fun mailShownText(boot: Int?, token: String, ids: List<Long>, flood: List<Long> = emptyList()): String {
     val o = JSONObject().put("v", SHOWN_VERSION).put("token", token).put("ids", JSONArray(ids))
+    if (flood.isNotEmpty()) o.put("flood", JSONArray(flood))
     if (boot != null) o.put("boot", boot)
     return o.toString()
+}
+
+/**
+ * The flood group once a new flood of [posted] (newest first) is posted: it REPLACES the last one, as
+ * its notice does, and follows at most [cap] of its newest mails - its notice then goes once those
+ * are read.
+ */
+fun mailShownFlooded(posted: List<Long>, cap: Int = MAIL_SHOWN_CAP): List<Long> =
+    posted.filter { it > 0 }.distinct().take(cap)
+
+/** Every listed id, the singles' and the flood's, each once: what one recheck asks about. */
+fun mailShownChecked(ids: List<Long>, flood: List<Long>): List<Long> = (ids + flood).distinct()
+
+/** The list once [gone] left it: the single notices left, the flood left, and whether the flood notice goes. */
+data class MailShownCleared(val ids: List<Long>, val flood: List<Long>, val floodGone: Boolean)
+
+/** The flood notice goes once NONE of the mails it stands for is left; the single notices of [gone] leave. */
+fun mailShownCleared(ids: List<Long>, flood: List<Long>, gone: Collection<Long>): MailShownCleared {
+    val floodLeft = flood.filter { it !in gone }
+    return MailShownCleared(ids.filter { it !in gone }, floodLeft, flood.isNotEmpty() && floodLeft.isEmpty())
 }
 
 /**
@@ -171,13 +209,20 @@ const val MAIL_SHOWN_EXTRA_ITEM = "fr.emse.canari.mail.SHOWN_ITEM"
 /** The item id that stands for the whole bundle: the group summary was dismissed or tapped. */
 const val MAIL_SHOWN_ALL = 0L
 
+/**
+ * The item id that stands for the FLOOD notice: dismissed or tapped, the flood group leaves the list.
+ * Not -1, which `getLongExtra`'s default reads as "no item named".
+ */
+const val MAIL_SHOWN_FLOOD = -2L
+
 /** The broadcast a notice's delete intent sends (`MailNoticeDismissReceiver`). */
 const val MAIL_SHOWN_ACTION_DISMISSED = "fr.emse.canari.mail.NOTICE_DISMISSED"
 
 /**
- * What leaves the list when the reader dismissed or tapped the notice [item]: that one, or every
- * one for [MAIL_SHOWN_ALL] (dismissing or tapping a group summary takes its children with it).
- * Empty for an id that is neither (refused, logged by the caller).
+ * What leaves the list of single notices when the reader dismissed or tapped the notice [item]: that
+ * one, or every one for [MAIL_SHOWN_ALL] (dismissing or tapping a group summary takes its children
+ * with it). Empty for [MAIL_SHOWN_FLOOD] (the flood is not in the bundle: its group alone leaves) and
+ * for an id that is neither (refused, logged by the caller).
  */
 fun mailShownGoneBy(shown: List<Long>, item: Long): List<Long> = when {
     item == MAIL_SHOWN_ALL -> shown
