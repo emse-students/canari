@@ -784,8 +784,9 @@ own moderation leave a trace its co-moderators read?
 ## Where do a live's segments go when media-service runs two replicas? (parked 2026-12-05)
 
 **The question** (the lead, slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)):
-two replicas cannot share the `live_segments` volume as it is, and Postgres is not a neutral home for
-the bytes: everything in `auth_db` enters `pg_dump`, and D2 says replays are NEVER backed up
+the owner's decision of 2026-12-05 ([decisions](decisions/owner-decisions-of-2026-12-05.md), 2) names the
+live segments among what moves to Postgres, and two replicas cannot share the `live_segments` volume
+as it is - but Postgres is not a neutral home for the bytes: everything in `auth_db` enters `pg_dump`, and D2 says replays are NEVER backed up
 ([live-replays](live-replays.md)). The options: (a) the object store under a `live/` prefix the
 object backup excludes (the replay purge already deletes by prefix); (b) a volume both replicas mount,
 each writing only its own lives. (a) is recommended: one store, no shared filesystem. Not reversible

@@ -26,6 +26,10 @@ not a storage swap: two replicas each holding the map in memory would read each 
 every site becomes a row-level read or write. It is not planned as one slice; the order is its own
 decision, to be taken with the owner before any code.
 
+**2026-12-05 - the order is decided** ([decisions](../decisions/owner-decisions-of-2026-12-05.md)): the
+index, the upload sessions and the live segments move to Postgres so that two versions run at once
+(several pull requests), not a single-writer handover.
+
 **2026-12-05 - the owner's decision, and slice 1 built.** The gap is closed architecturally: the
 state moves into Postgres so the old and the new container can serve at once, with no handover, no
 downtime window and no timer ([the design and the slices](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).

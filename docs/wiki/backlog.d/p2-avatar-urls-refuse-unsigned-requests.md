@@ -1,6 +1,8 @@
 ## P2 - signed avatar URLs, phase 2: refuse an avatar request that carries no token, once the measurement says the old builds are gone
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Phase 1 shipped the avatar token ([sessions](../sessions.md#the-avatar-token)): every client builds
 its avatar URLs through `avatarUrl(userId)`, which appends `?t=`, and core-service verifies it. A

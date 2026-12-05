@@ -1,8 +1,8 @@
 ## P3 - `/api/lives` is polled every 10 s with nothing on air, and sibling-status and admin-queues are asked again on every web focus (owner web log `1.8.3`)
 
-target: 1.9.0
+target: 1.10.0
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Owner's web log `1.8.3` (two days, one account): 307 `GET /api/lives`, a poll every 10 s while no
 live is on air; 118 `GET /api/calls/sibling-status` and 141 `GET /api/moderation/admin-queues`, each

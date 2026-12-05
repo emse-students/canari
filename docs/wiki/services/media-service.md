@@ -1215,7 +1215,8 @@ service stays `exclusive` until slice 5.
    `media_upload_sessions` volume goes. The legacy chunk route (`chunks_temp`, `chunkOwners`) is
    either moved the same way or retired if no client still uses it (measured first: its route logs).
 4. **The live segments** - **NEEDS AN OWNER DECISION, parked in [open-questions](../open-questions.md).**
-   Segments in Postgres would enter `pg_dump`, and decision D2 says replays are NEVER backed up
+   The decision of 2026-12-05 ([decisions](../decisions/owner-decisions-of-2026-12-05.md)) names them
+   among what moves to Postgres, but segments in Postgres would enter `pg_dump`, and D2 says replays are NEVER backed up
    ([live-replays](../live-replays.md)). The options are the object store under a prefix the backup
    excludes (the replay purge already deletes by prefix), or a volume shared by both replicas. Nothing
    in slices 1-3 depends on the answer.
