@@ -1760,6 +1760,54 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
 
         /**
+         * The deep links of the NOTICE BANNERS standing in the shade, joined by
+         * [NoticeBannerTag.LINK_SEPARATOR] - the page's `list_delivered_notices` (`noticeShade.ts`),
+         * which resolves each with its own router. Read from each banner's TAG only
+         * ([NoticeBannerTag.standingLinks]): the notification plugin's `getActive`, the listing until
+         * 2026-12-05, read every extra with `Bundle.getString` and logged a ClassCastException stack per
+         * notification on Android 16. A shade the system server cannot answer THROWS: the Rust door
+         * describes and clears it, and the page reads nothing standing.
+         */
+        @JvmStatic
+        fun noticeBannerLinksFromWebView(): String {
+            val context = CanariApplication.appContext()
+            if (context == null) {
+                Log.w(TAG, "noticeBannerLinksFromWebView: no Application context - the notice banners were NOT listed")
+                return ""
+            }
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val links = NoticeBannerTag.standingLinks(manager.activeNotifications.map { it.tag })
+            Log.d(TAG, "noticeBannerLinksFromWebView: ${links.size} notice banner(s) standing")
+            return NoticeBannerTag.joinLinks(links)
+        }
+
+        /**
+         * Takes down the notice banners whose deep link is one of [joinedLinks] (joined by
+         * [NoticeBannerTag.LINK_SEPARATOR]) - the page saw their notice (`remove_delivered_notices`).
+         * Done before it returns, so the page's next listing is asked after these cancels. `false` when
+         * nothing was asked (no context, no link); a shade the system server cannot answer THROWS, as
+         * [noticeBannerLinksFromWebView] does.
+         */
+        @JvmStatic
+        fun removeNoticeBannersFromWebView(joinedLinks: String): Boolean {
+            val context = CanariApplication.appContext()
+            if (context == null) {
+                Log.w(TAG, "removeNoticeBannersFromWebView: no Application context - the seen notices' banners stay")
+                return false
+            }
+            val links = NoticeBannerTag.splitLinks(joinedLinks)
+            if (links.isEmpty()) {
+                Log.w(TAG, "removeNoticeBannersFromWebView: asked with no link - nothing taken down")
+                return false
+            }
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val gone = NoticeBannerTag.toWithdraw(manager.activeNotifications.asList(), { it.tag }, links)
+            for (sbn in gone) manager.cancel(sbn.tag, sbn.id)
+            Log.d(TAG, "removeNoticeBannersFromWebView: ${gone.size} banner(s) cancelled for ${links.size} seen link(s)")
+            return true
+        }
+
+        /**
          * Removes [groupId]'s REACTION notification - THE REACTION'S ALERT GOES WITH THE CONVERSATION
          * (round-14 decision, replacing rounds 12-13): whatever removes or covers the conversation's
          * message banner - a read, an answer, a dismissal - removes it too. It cannot be weighed on

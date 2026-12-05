@@ -364,12 +364,140 @@ pub(crate) fn cancel_conversation_notifications(group_id: String, reason: String
     }
 }
 
-/// iOS: the deep links of the notice banners (social and form pushes) now in the Notification Center -
-/// what the page resolves with its own router to decide which ones it has seen (`noticeShade.ts`).
-/// ASYNC: the center answers through a completion handler, which resumes this command - no thread is
-/// held (this is not the main thread's to block) and no clock decides when it ends. Empty off iOS.
+/// The separator of a list of notice links on the native wire, both ways and on both platforms:
+/// `CanariNoticeBanners` (iOS) and `NoticeBannerTag.LINK_SEPARATOR` (Android) use the same one. A deep
+/// link is a URL, which holds no raw line feed, so one string carries the list through a flat call.
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android", test)),
+    allow(dead_code)
+)]
+const NOTICE_LINK_SEPARATOR: char = '\n';
+
+/// The links a native listing joined with [`NOTICE_LINK_SEPARATOR`]; empty pieces are dropped.
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android", test)),
+    allow(dead_code)
+)]
+fn split_notice_links(joined: &str) -> Vec<String> {
+    joined
+        .split(NOTICE_LINK_SEPARATOR)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `links` as the one string the native side splits back.
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android", test)),
+    allow(dead_code)
+)]
+fn join_notice_links(links: &[String]) -> String {
+    links.join(NOTICE_LINK_SEPARATOR.encode_utf8(&mut [0; 4]))
+}
+
+/// Android: the notice links `CanariFirebaseMessagingService.noticeBannerLinksFromWebView` reads
+/// from the shade's tags, still joined; `None` when the builder was not reached or threw (accused
+/// there or here). Blocking: a binder call, run on a blocking thread by [`list_delivered_notices`].
+#[cfg(target_os = "android")]
+fn android_notice_links() -> Option<String> {
+    let mut joined: Option<String> = None;
+    let reached = with_native_builder(|env, class| {
+        let value = match env
+            .call_static_method(
+                class,
+                "noticeBannerLinksFromWebView",
+                "()Ljava/lang/String;",
+                &[],
+            )
+            .and_then(|v| v.l())
+        {
+            Ok(value) => jni::objects::JString::from(value),
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] noticeBannerLinksFromWebView failed: {e} - the notice banners were NOT listed"
+                );
+                return false;
+            }
+        };
+        let read = match env.get_string(&value) {
+            Ok(s) => {
+                joined = Some(s.into());
+                true
+            }
+            Err(e) => {
+                log::error!("[NOTIF] the notice listing is not a string: {e} - NOT listed");
+                false
+            }
+        };
+        read
+    });
+    if reached {
+        joined
+    } else {
+        None
+    }
+}
+
+/// Android: cancels the notice banners whose tag names one of `joined`'s links
+/// (`CanariFirebaseMessagingService.removeNoticeBannersFromWebView`), before it returns. Blocking:
+/// run on a blocking thread by [`remove_delivered_notices`].
+#[cfg(target_os = "android")]
+fn android_remove_notice_links(joined: &str) -> bool {
+    with_native_builder(|env, class| {
+        let links = match env.new_string(joined) {
+            Ok(links) => links,
+            Err(e) => {
+                log::error!("[NOTIF] new_string failed: {e} - the seen notices' banners stay");
+                return false;
+            }
+        };
+        match env
+            .call_static_method(
+                class,
+                "removeNoticeBannersFromWebView",
+                "(Ljava/lang/String;)Z",
+                &[(&links).into()],
+            )
+            .and_then(|v| v.z())
+        {
+            // Kotlin logs how many it cancelled, and accuses a refusal there.
+            Ok(done) => done,
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] removeNoticeBannersFromWebView failed: {e} - the seen notices' banners stay"
+                );
+                false
+            }
+        }
+    })
+}
+
+/// The deep links of the notice banners (social and form pushes) the system shade holds - what the
+/// page resolves with its own router to decide which ones it has seen (`noticeShade.ts`). Empty off
+/// iOS and Android, and when the shade could not be read (accused where it failed).
+///
+/// iOS: the Notification Center answers through a completion handler, which resumes this command -
+/// no thread is held (this is not the main thread's to block) and no clock decides when it ends.
+///
+/// Android: each banner's TAG (`notice:<deepLink>`) is read, and nothing else
+/// ([`android_notice_links`]). The notification plugin's `active()` was the listing until
+/// 2026-12-05: it read every extra of every notification with `Bundle.getString`, and Android 16's
+/// Boolean `android.reduced.images` made each call log a ClassCastException stack per notification.
 #[tauri::command]
 pub(crate) async fn list_delivered_notices() -> Vec<String> {
+    #[cfg(target_os = "android")]
+    {
+        match tauri::async_runtime::spawn_blocking(android_notice_links).await {
+            Ok(Some(joined)) => split_notice_links(&joined),
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] the notice listing's thread ended without an answer: {e} - banners stay"
+                );
+                Vec::new()
+            }
+        }
+    }
     #[cfg(target_os = "ios")]
     {
         use block2::RcBlock;
@@ -399,12 +527,7 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
                         Vec::new()
                     } else {
                         // SAFETY: a non-null UTF8String is NUL-terminated and lives as long as `joined`.
-                        unsafe { CStr::from_ptr(utf8) }
-                            .to_string_lossy()
-                            .split('\n')
-                            .filter(|l| !l.is_empty())
-                            .map(str::to_owned)
-                            .collect()
+                        split_notice_links(&unsafe { CStr::from_ptr(utf8) }.to_string_lossy())
                     }
                 };
                 if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
@@ -423,17 +546,40 @@ pub(crate) async fn list_delivered_notices() -> Vec<String> {
             Vec::new()
         })
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         Vec::new()
     }
 }
 
-/// iOS: takes down the notice banners whose deep link is in `deep_links` - the page saw their notice.
-/// Returns whether the removal was asked; `false` off iOS (Android removes through the notification
-/// plugin, by tag) and for an empty ask.
+/// Takes down the notice banners whose deep link is in `deep_links` - the page saw their notice.
+/// Returns whether the removal was asked; `false` for an empty ask and off iOS and Android.
+///
+/// iOS queues the removal on the Notification Center (`CanariNoticeBanners`). Android cancels every
+/// banner whose TAG names one of the links, on a blocking thread and before this returns
+/// ([`android_remove_notice_links`]): matched by tag alone, so nothing but a notice's banner can go,
+/// and an empty ask never reaches it. ASYNC so the Android binder calls never run on the main thread.
 #[tauri::command]
-pub(crate) fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
+pub(crate) async fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        if deep_links.is_empty() {
+            return false;
+        }
+        let count = deep_links.len();
+        let joined = join_notice_links(&deep_links);
+        match tauri::async_runtime::spawn_blocking(move || android_remove_notice_links(&joined))
+            .await
+        {
+            Ok(done) => done,
+            Err(e) => {
+                log::error!(
+                    "[NOTIF] the removal's thread ended without an answer: {e} - {count} seen link(s), their banners may stay"
+                );
+                false
+            }
+        }
+    }
     #[cfg(target_os = "ios")]
     {
         use objc2::msg_send;
@@ -443,7 +589,7 @@ pub(crate) fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
         if deep_links.is_empty() {
             return false;
         }
-        let Ok(joined) = CString::new(deep_links.join("\n")) else {
+        let Ok(joined) = CString::new(join_notice_links(&deep_links)) else {
             log::error!("[NOTIF] a notice link with a NUL byte - nothing taken down");
             return false;
         };
@@ -472,7 +618,7 @@ pub(crate) fn remove_delivered_notices(deep_links: Vec<String>) -> bool {
             }
         })
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         let _ = deep_links;
         false
@@ -803,5 +949,28 @@ mod announced_wire_tests {
         ];
         assert_eq!(encode_announced(&messages), "1000:1100:u-1;2000:0:u-2");
         assert_eq!(encode_announced(&[]), "");
+    }
+}
+
+#[cfg(test)]
+mod notice_link_wire_tests {
+    use super::{join_notice_links, split_notice_links};
+
+    /// The form `NoticeBannerTag.splitLinks` (Android) and `CanariNoticeBanners` (iOS) read back.
+    #[test]
+    fn a_list_of_links_round_trips_through_its_one_string() {
+        let links = vec![
+            "fr.emse.canari://bookings".to_string(),
+            "fr.emse.canari://post/abc".to_string(),
+        ];
+        let joined = join_notice_links(&links);
+        assert_eq!(joined.lines().count(), 2);
+        assert_eq!(split_notice_links(&joined), links);
+    }
+
+    #[test]
+    fn an_empty_listing_carries_no_link() {
+        assert!(split_notice_links("").is_empty());
+        assert!(split_notice_links(&join_notice_links(&[])).is_empty());
     }
 }
