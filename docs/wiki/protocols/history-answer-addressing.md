@@ -661,21 +661,32 @@ mint), so the refusal was the designed outcome reported as an accusation.
 
 - **the admission** (`ACCOUNT_KEY.historyJoinAsks`: device, group, inviter, when). The push carries no
   key, so a later page re-opens the join ask from it and TAKES the push - floor, read marks, pins and
-  register, as the admitting page would have; still the inviter's alone. Released when the ask's
-  answerers close it or the page pushes it out of its open asks, so nothing a page closed is re-opened
-  by the next. A FIFO of 256, state and never a clock.
-- **the request id of every keyed ask** (`ACCOUNT_KEY.historyAsksMade`: device, group, id - never the
-  secret, which stays in page memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to
-  one the page does not hold cannot be opened, and is refused as `ask-no-longer-held`, said at debug
-  as what it is: an ask this device made, its key gone with the page (or pushed out by newer asks),
-  the next reconciliation asking again. Released when its answerers close it, so a further answer to
-  a closed ask is still `no-open-ask`. A FIFO of 512.
+  register, as the admitting page would have; still the inviter's alone. **Let go when the FIRST push
+  is taken** (its chunk marked `last`), or when the page pushes it out of its open asks (review of
+  #4454): the push is the one answer that is not add-only, and an honest inviter pushes once from one
+  device, so waiting for the two answerers that close an ask in memory would have kept it for months
+  and let any later page take a second push from the inviter. Re-opening it never pushes one of the
+  page's own asks out. A FIFO of 256, state and never a clock.
+- **the request id of every keyed ask, with the page that made it** (`ACCOUNT_KEY.historyAsksMade`:
+  page id minted at the session's start, device, group, id - never the secret, which stays in page
+  memory, see [the secret's lifetime](#the-secrets-lifetime)). An answer to one an EARLIER page made
+  cannot be opened, and is refused as `ask-no-longer-held`, said at debug as what it is: its key gone
+  with that page, the next reconciliation asking again. Let go when an answerer finishes it, so an
+  answer re-sent after a restart to an ask already answered is still `no-open-ask`; and an ask THIS
+  page made and pushed out is also `no-open-ask`, since nothing honest answers it here. A FIFO of 512.
+  The cost of that choice: a re-elected second answerer whose answer lands only after a restart, the
+  first having finished, is refused at error - as it was before.
 
-`no-open-ask` keeps its error level: an id this device never made, or an ask already closed. A device
-minted on the same account in the same browser inherits nothing: both records name the device.
-Proved by `historyAddressing.durable.test.ts` and
-`systemMessageHandler.bundleAddressing.restart.test.ts` (six groups admitted at once, a restart, every
-push taken, no `REFUSED`).
+`no-open-ask` keeps its error level. A device minted on the same account in the same browser inherits
+nothing: both records name the device. **Cost:** both lists are read from `localStorage` ONCE, at the
+session's start, and written through from memory - an ask or an admission costs one serialisation
+of its list (at most 512 small objects, about 50 KB), never a read and parse of it, which matters in
+a mint's burst of a hundred-odd Welcomes and digests. Proved by `historyAddressing.durable.test.ts`
+(one push, a restart, the same and a second inviter device refused; an answered ask re-sent after a
+restart refused; a same-page eviction refused here and excused only on a later page),
+`systemMessageHandler.bundleAddressing.restart.test.ts` (six groups admitted at once, a restart,
+every push taken, no `REFUSED`) and `setupMessageHandler.test.ts` (the handler binds the account and
+device: a restarted handler takes the push).
 
 ## Decided: a quote of an earlier message
 

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import {
   DURABLE_JOIN_ASKS_LIMIT,
-  MAX_ANSWERERS_PER_ASK,
   MAX_OPEN_ASKS_PER_GROUP,
   forgetHistoryAsks,
   noteHistoryAsk,
@@ -62,17 +61,27 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).refused).toBe('no-open-ask');
   });
 
-  it('an admission its answerers closed is not re-opened by the next page', () => {
+  it('an admission is let go by its first push - no restarted page takes a second one (review of #4454)', () => {
     noteJoinSolicited(GROUP, 'bob', ASKED_AT);
-    for (let i = 0; i < MAX_ANSWERERS_PER_ASK; i++) {
-      expect(takeAddressedAsk(GROUP, undefined, `bob:phone-${i}`, true).taken).toBeDefined();
-    }
+    // An honest inviter pushes ONCE, from one device.
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).taken).toBeDefined();
     restartPage();
 
-    expect(takeAddressedAsk(GROUP, undefined, 'bob:phone-9', true).refused).toBe('no-open-ask');
+    // The push sets the floor, the read marks and the pins: neither the same device nor another of
+    // the inviter's may set them again on a later page.
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, undefined, 'bob:bob-laptop', true).refused).toBe('no-open-ask');
     expect(JSON.parse(localStorage.getItem(ACCOUNT_KEY.historyJoinAsks(ACCOUNT)) ?? '[]')).toEqual(
       []
     );
+  });
+
+  it("a push's chunk not marked last keeps the admission for the restarted page", () => {
+    noteJoinSolicited(GROUP, 'bob', ASKED_AT);
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).taken).toBeDefined();
+    restartPage();
+
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).taken).toBeDefined();
   });
 
   it('an admission this page pushed out of its asks is not re-opened by the next page either', () => {
@@ -138,7 +147,7 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     );
   });
 
-  it('an ask its answerers closed is no longer one this device made - a further answer accuses', () => {
+  it('an ask an answerer finished is no longer excused - an answer re-sent after a restart accuses', () => {
     noteHistoryAsk(
       GROUP,
       'req-00000001',
@@ -146,10 +155,48 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
       askSecret()
     );
     expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).taken).toBeDefined();
-    expect(takeAddressedAsk(GROUP, 'req-00000001', 'carol:p2', true).taken).toBeDefined();
     restartPage();
 
-    expect(takeAddressedAsk(GROUP, 'req-00000001', 'dave:p3', true).refused).toBe('no-open-ask');
+    expect(takeAddressedAsk(GROUP, 'req-00000001', 'bob:p1', true).refused).toBe('no-open-ask');
+  });
+
+  it('an ask THIS page pushed out stays an accusation here - only a later page excuses it', () => {
+    noteHistoryAsk(
+      GROUP,
+      'req-old-00000',
+      { kind: 'digest', since: 0, askedAt: ASKED_AT },
+      askSecret()
+    );
+    for (let i = 0; i < MAX_OPEN_ASKS_PER_GROUP; i++) {
+      noteHistoryAsk(
+        GROUP,
+        `req-${i}-0000`,
+        { kind: 'range', since: 0, before: 1, askedAt: 1 },
+        askSecret()
+      );
+    }
+
+    expect(takeAddressedAsk(GROUP, 'req-old-00000', 'bob:p1', true).refused).toBe('no-open-ask');
+    restartPage();
+    expect(takeAddressedAsk(GROUP, 'req-old-00000', 'bob:p1', true).refused).toBe(
+      'ask-no-longer-held'
+    );
+  });
+
+  it("re-opening an admission pushes none of the restarted page's own asks out", () => {
+    noteJoinSolicited(GROUP, 'bob', ASKED_AT);
+    restartPage();
+    for (let i = 0; i < MAX_OPEN_ASKS_PER_GROUP; i++) {
+      noteHistoryAsk(
+        GROUP,
+        `req-${i}-0000`,
+        { kind: 'range', since: 0, before: 1, askedAt: 1 },
+        askSecret()
+      );
+    }
+
+    expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, false).taken).toBeDefined();
+    expect(takeAddressedAsk(GROUP, 'req-0-0000', 'bob:p1', false).taken).toBeDefined();
   });
 
   it('keeps the id only - never the secret that opens the answer', () => {
@@ -157,10 +204,12 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
     noteHistoryAsk(GROUP, 'req-00000001', { kind: 'digest', since: 0, askedAt: ASKED_AT }, secret);
 
     const stored = localStorage.getItem(ACCOUNT_KEY.historyAsksMade(ACCOUNT)) ?? '';
-    expect(JSON.parse(stored)).toEqual([`${DEVICE}|${GROUP}|req-00000001`]);
+    expect(JSON.parse(stored)).toEqual([
+      { page: expect.any(String), device: DEVICE, group: GROUP, id: 'req-00000001' },
+    ]);
   });
 
-  it('with no session bound (a sign-out), nothing is written or read durably', () => {
+  it('with no session bound, nothing is written or read durably', () => {
     forgetHistoryAsks();
     noteJoinSolicited(GROUP, 'bob', ASKED_AT);
     forgetHistoryAsks();
@@ -172,6 +221,7 @@ describe('historyAddressing - an ask outlives the page that made it', () => {
   it('an unreadable record is read as empty, and said at error', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     localStorage.setItem(ACCOUNT_KEY.historyJoinAsks(ACCOUNT), '{not json');
+    restartPage();
 
     expect(takeAddressedAsk(GROUP, undefined, INVITER_DEVICE, true).refused).toBe('no-open-ask');
     expect(error.mock.calls.join(' ')).toContain('durable ask record unreadable');
