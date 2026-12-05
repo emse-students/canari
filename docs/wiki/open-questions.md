@@ -786,4 +786,4 @@ own moderation leave a trace its co-moderators read?
 Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
 the object store under a `live/` prefix the object backup excludes, the recommended option taken
 under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
-Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 10.
+Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.

@@ -40,7 +40,7 @@ ONCE (an `import` mark in Postgres), and refused at ERROR over rows the last sna
 The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
 ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
 legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup
-excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 10: Postgres would
+excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 11: Postgres would
 put replays in the backup D2 forbids); (5) the flip: drop the JSON snapshot and
 the per-replica mounts, turn the label to `overlap`. Reading owed on the first release carrying slice
 1, on dev before the stable: the boot's `[INDEX] ... imported as the truth` WARN once on each estate,

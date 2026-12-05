@@ -1269,7 +1269,7 @@ service stays `exclusive` until slice 5.
    `media_upload_sessions` volume goes. The legacy chunk route (`chunks_temp`, `chunkOwners`) is
    either moved the same way or retired if no client still uses it (measured first: its route logs).
 4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
-   (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 10). Not Postgres:
+   (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 11). Not Postgres:
    bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
    ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
    deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
