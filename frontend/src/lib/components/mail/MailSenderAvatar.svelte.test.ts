@@ -128,6 +128,15 @@ describe('MailSenderAvatar', () => {
     expect(faces.gravatarWanted).toEqual([]);
   });
 
+  it('asks Gravatar NOTHING for a school address Canari answered "no member" (D14, 2026-12-05)', () => {
+    faces.members.set('x@etu.emse.fr', null);
+    faces.gravatars.set('x@etu.emse.fr', 'blob:should-not-show');
+    const el = render('x@etu.emse.fr');
+    expect(el.querySelector('[data-mail-sender-gravatar]')).toBeNull();
+    expect(el.textContent).toContain('JD');
+    expect(faces.gravatarWanted).toEqual([]);
+  });
+
   it('with the switch off, draws the initials and asks Gravatar nothing', () => {
     faces.gravatarOn = false;
     faces.members.set('x@example.com', null);

@@ -1,4 +1,5 @@
-import { Controller, Get, Logger, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Headers, Logger, Query, Res, UseGuards } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { Throttle } from '@nestjs/throttler';
 import type { Response as ExpressResponse } from 'express';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
@@ -15,10 +16,15 @@ import {
   isSha256Hex,
 } from '../utils/gravatar';
 import { RepeatCounter } from '../utils/log-repeat';
+import { readMailAccess } from '../utils/mail-access';
 import { TtlCache } from '../utils/ttl-cache';
 
-/** What the reader's browser is told, a face or a "none" alike: its own cache, for our TTL. */
-export const GRAVATAR_CACHE_CONTROL = `private, max-age=${Math.floor(GRAVATAR_TTL_MS / 1000)}`;
+/**
+ * What the reader's browser is told, a face, a "none" or a refusal alike: keep nothing (review of
+ * #4323). The client holds every answer for the life of the page (`mailGravatarFaces.svelte.ts`), so
+ * a browser cache would only be a second copy of which senders the reader saw, on disk.
+ */
+export const GRAVATAR_CACHE_CONTROL = 'no-store';
 
 /** What a cached "none" weighs against the byte budget: its bookkeeping, not zero. */
 const NONE_WEIGHT = 64;
@@ -36,6 +42,9 @@ const NONE_WEIGHT = 64;
  *   identical misses share one request (single-flight). A failure to answer is NOT cached.
  * - AUTHENTICATED AND COUNTED PER ACCOUNT (`HeaderAuthGuard`, then `UserThrottlerGuard`): the route
  *   is not a free Gravatar oracle. The client fetches it with its Bearer, never as an `<img src>`.
+ * - OPEN ONLY WHILE THE MAIL SWITCH IS ON, AND ONLY TO AN ACCOUNT WITH A MAIL CLASS (review of #4323,
+ *   `mail-access.ts`): the population register C33 declares. Anyone else is a bodyless 403, read
+ *   BEFORE the hash, so a closed estate asks Gravatar nothing.
  * - NO HASH IN ANY LOG, NOT EVEN A PREFIX: the lines count outcomes (`RepeatCounter`); nginx drops
  *   the query from its access line and keeps this route out of its error log (`Dockerfile.frontend`).
  * - A FAILURE IS A SIGNAL, SAID ONCE: per reason, then at each power of ten; the reader gets the
@@ -60,15 +69,29 @@ export class MailGravatarController {
   /** Gravatar asked by this process: what the tests count. */
   static upstreamRequests = 0;
 
+  constructor(private readonly dataSource: DataSource) {}
+
   /**
-   * The face of `h`. 400 for anything but a lowercase SHA-256; 200 with the image; 404 when the
-   * address has no Gravatar (or none this relay serves); 502/504 when Gravatar did not answer; 429
-   * (the throttler) past the account's quota.
+   * The face of `h`. 403 while the Mail switch is off or for an account with no mail class; 400 for
+   * anything but a lowercase SHA-256; 200 with the image; 404 when the address has no Gravatar (or
+   * none this relay serves); 502/504 when Gravatar did not answer; 429 (the throttler) past the
+   * account's quota. Every answer is `no-store`.
    */
   @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
   @Throttle({ default: { limit: GRAVATAR_LIMIT_PER_MINUTE, ttl: 60_000 } })
   @Get('mls/mail/gravatar')
-  async face(@Query('h') rawHash: unknown, @Res() res: ExpressResponse): Promise<void> {
+  async face(
+    @Query('h') rawHash: unknown,
+    @Headers('x-user-id') userId: string,
+    @Res() res: ExpressResponse
+  ): Promise<void> {
+    res.setHeader('Cache-Control', GRAVATAR_CACHE_CONTROL);
+    const access = await readMailAccess(this.dataSource.manager, userId);
+    if (access !== 'open') {
+      this.say('warn', `closed:${access}`, `refused (403): ${access}`);
+      res.status(403).end();
+      return;
+    }
     if (!isSha256Hex(rawHash)) {
       this.say('warn', 'refused', 'refused (400): not a lowercase SHA-256');
       res.status(400).end();
@@ -139,7 +162,6 @@ export class MailGravatarController {
   /** A face is served with its sniffed type; a "none" is a bodyless 404 the browser may keep too. */
   private answer(res: ExpressResponse, face: GravatarFace): void {
     if (face.kind === 'none') {
-      res.setHeader('Cache-Control', GRAVATAR_CACHE_CONTROL);
       res.status(404).end();
       return;
     }

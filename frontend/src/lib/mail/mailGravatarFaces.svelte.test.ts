@@ -1,3 +1,5 @@
+// @vitest-environment happy-dom
+import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -168,6 +170,61 @@ describe('mailGravatarFaces', () => {
     await settle();
     expect(net.urls).toHaveLength(2);
     expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
+  });
+
+  it('never asks about a school address: its hash never leaves the device (D14, 2026-12-05)', async () => {
+    for (const school of ['jane.doe@etu.emse.fr', ' John.Roe@EMSE.fr ']) {
+      wantGravatar(school, on);
+      expect(gravatarFaceOf(school)).toBeNull();
+    }
+    await settle();
+    expect(net.urls).toEqual([]);
+    // A subdomain is not a school domain: asked like any outside address.
+    wantGravatar('x@mail.emse.fr', on);
+    await settle();
+    expect(net.urls).toHaveLength(1);
+  });
+
+  it('a 429 face is offered again at the next event - another face asking - never by a timer', async () => {
+    net.answer = () => new Response(null, { status: 429 });
+    let reads = 0;
+    const stop = $effect.root(() => {
+      $effect(() => {
+        gravatarFaceOf('jane.doe@example.com');
+        reads++;
+      });
+    });
+    flushSync();
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    flushSync();
+    const settled = reads;
+    // Nothing happens by itself.
+    await settle();
+    flushSync();
+    expect(reads).toBe(settled);
+    // Another face asks: the throttled one is offered again (its effect re-runs and asks).
+    net.answer = () => new Response(null, { status: 404 });
+    wantGravatar('john.roe@example.com', on);
+    await settle();
+    flushSync();
+    expect(reads).toBeGreaterThan(settled);
+    stop();
+  });
+
+  it('a 403 refuses the READER: held for the page, nothing more asked until the reader changes', async () => {
+    net.answer = () => new Response(null, { status: 403 });
+    wantGravatar('jane.doe@example.com', on);
+    await settle();
+    expect(gravatarFaceOf('jane.doe@example.com')).toBeNull();
+    wantGravatar('john.roe@example.com', on);
+    await settle();
+    expect(net.urls).toHaveLength(1);
+    hooks.reader.forEach((f) => f());
+    net.answer = () => new Response(null, { status: 404 });
+    wantGravatar('john.roe@example.com', on);
+    await settle();
+    expect(net.urls).toHaveLength(2);
   });
 
   it('a forget while a request is in flight drops its answer', async () => {

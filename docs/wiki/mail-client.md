@@ -237,8 +237,18 @@ no Canari account gets their Gravatar, fetched BY THE CANARI SERVER and never by
 with its negative answers, ON by default. Planned for `1.8.5`, stacked on D13
 ([reading](backlog.d/reading-owed-mail-sender-gravatar.md)).
 
-**The order of a face** (`MailSenderAvatar`): the Canari photo (D13) first; then, once Canari has
-ANSWERED "no member" and while the reader's switch is on, the Gravatar; then the coloured initials.
+**2026-12-05 - no school address's hash goes to Gravatar** (lead, review of #4323, reversible;
+charter principle 1, *your messages are yours*): an `etu.emse.fr` / `emse.fr` sender never gets a
+Gravatar, whatever Canari answered (`mailClassOf(address) !== null` is "no Gravatar", on the device,
+before anything is hashed). A school sender is a person of the school whose face, if any, is their
+Canari photo (D13); asking Gravatar about them would only tell a third party who writes to a school
+mailbox. So the Gravatar is for OUTSIDE senders only, and the D13 cases that answer a member as a
+stranger (a block, the review cohort's boundary, a shared digest) can no longer send a member's hash
+out.
+
+**The order of a face** (`MailSenderAvatar`): the Canari photo (D13) first; then, for an address
+OUTSIDE the school domains, once Canari has ANSWERED "no member" and while the reader's switch is on,
+the Gravatar; then the coloured initials.
 
 **"Unknown" is not "no member"** (review of #4323). Canari has three answers, and only one opens the
 way to Gravatar: a member's id (the Canari face), `null` - NOT RECOGNISED as a member - and `false`,
@@ -247,9 +257,8 @@ unknown: true }`, never an empty match) and what a 403 means (an account without
 a sender gets the initials and nothing is asked of Gravatar. `null` covers more than strangers, by
 design: an outside address (never asked, it cannot be a verified member), a school address that
 matches nobody, and three cases D13 answers exactly like a stranger so the reply reveals nothing - a
-block either way, the review cohort's boundary, and a digest two accounts hold. Those three can
-therefore send a MEMBER's hash to Gravatar; that is the price of not telling a blocked person they
-were blocked, and the privacy policy says "pas reconnu comme membre", not "pas membre".
+block either way, the review cohort's boundary, and a digest two accounts hold. Those three are
+school addresses, so since 2026-12-05 they ask Gravatar nothing either (above).
 A school sender whose Canari answer is still out asks Gravatar nothing, so a member's hash never
 reaches Gravatar for a face Canari would draw. A member with no Canari photo keeps the initials of
 `Avatar` (seeded by their id): the Canari answer decides, never a mix. The initials are drawn at
@@ -276,23 +285,32 @@ URL, never as an `<img src>`.
 
 **The server** (`mail-gravatar.controller.ts`, `utils/gravatar.ts`):
 
+- answers only while `platform_config.mail_mode` is `on` and only to an account whose stored mail
+  class admits it (`student`/`staff`; not NULL, not `none`), read from `auth_db` per request
+  (`mail-access.ts`, review of #4323): anyone else gets a bodyless 403 before the hash is read, and
+  the client holds that refusal for the page;
 - asks `https://gravatar.com/avatar/<sha256>?d=404&s=128`; ONE size, so one cache entry per address
   (the largest face drawn is 44 CSS px, 132 device px at 3x); redirects refused, 5 s for the whole
-  request;
+  request. `gravatar.com` answers that URL itself, with no redirect (measured 2026-12-05: 404 for
+  an address with none, 200 `image/png` for one with a face), so the host asked IS the final host;
 - caches Gravatar's ANSWER per hash for 24 h - a face, or "none" (a 404, a type outside the
   allowlist, a face over the cap) - so an address is asked about once a day whoever reads it (a restart or an LRU eviction asks again);
   identical misses share one request; a failure to answer (5xx, redirect, timeout, unreachable) is
   NOT cached and answers 502/504;
 - serves only PNG, JPEG, GIF or WebP whose BYTES are the type declared (magic number), 256 KiB at
-  most (declared or streamed); never SVG; `nosniff`, and `Cache-Control: private, max-age=86400` on
-  the face and on the 404 alike;
+  most (declared or streamed); never SVG; `nosniff`, and `Cache-Control: no-store` on every answer
+  (review of #4323: the client holds each answer for the page, so a browser cache would only be a
+  second, on-disk copy of which senders the reader saw);
 - 120 lookups a minute per account (`UserThrottlerGuard`, after `HeaderAuthGuard`);
 - NO HASH IN ANY LOG, NOT EVEN A PREFIX (review of #4323: 8 hex characters are 32 bits, enough to
   pick one address out of the school directory): the lines count outcomes instead - hits, misses,
   shared requests - once per kind and then at each power of ten (`RepeatCounter`). nginx drops the
   route's query from its access line, whatever its case or a trailing slash, and the route has its
-  own `location` with `error_log ... crit`, so an upstream failure cannot print the request line
-  (`Dockerfile.frontend`, `access-log-redaction.test.mjs`). On the device, a request line logged by
+  own `location` with `error_log ... crit`, so an upstream failure cannot print the request line;
+  so does the auth subrequest every authenticated route passes through (`/internal/auth/verify`,
+  review of #4323), whose errors are logged with the CLIENT's request line - the hash here, the
+  socket and call tokens of `/api/ws` and `/api/call` (`Dockerfile.frontend`,
+  `access-log-redaction.test.mjs`). On the device, a request line logged by
   the connectivity tracker (`trackedFetch.ts`) keeps its path and drops its query, since that log is
   uploaded;
 - a failure is a signal: `[GRAVATAR] FALLBACK to initials` at warn, once per reason and then at each
@@ -306,8 +324,10 @@ restart only costs a lower hit rate. No Redis or table was added.
 or none - is held for the life of the page, keyed by the normalised address, and forgotten when the
 reader changes (object URLs revoked). A failure is held as "none" for the page, said once per status:
 the initials until the next load, never a retry loop - except a 429 from our own limiter, which is
-no answer about the sender: nothing is held, and the face asks again the next time it is drawn. At
-most 4 requests are out at once. Every ask carries the reader's switch, read again just before the
+no answer about the sender: nothing is held, and the face is offered again at the next EVENT that
+shows the quota may have room - another face asking, or another answer coming back - never by a
+timer. A 403 is an answer about the READER (the Mail switch off on the server, or no mail class):
+held for the page, nothing more asked until the reader changes. At most 4 requests are out at once. Every ask carries the reader's switch, read again just before the
 request leaves; turning the switch OFF drops the queue and aborts the requests in flight
 (`stopMailGravatarAsks`), so no hash leaves the device after the gesture.
 
@@ -322,10 +342,11 @@ else of an account that no longer exists (`accountLocalStorageKeysIn`).
 **The accepted residual, said plainly.** Gravatar (Automattic, USA) sees the SHA-256 of each
 sender's address it is asked about. A SHA-256 of an e-mail address is not anonymous: anyone who
 guesses the address can test it, and a directory of addresses turns the hashes back into addresses.
-So Gravatar learns which addresses SOME Canari reader received mail from, about once a day per
-address, without knowing which reader. Canari's server learns, at the moment of each request, the
-hashes of the senders drawn on a member's screen - outside senders included, which D13 never sent -
-and keeps per hash only Gravatar's answer, unlinked to the reader, for 24 h. Declared in the register
+So Gravatar learns which OUTSIDE addresses some Canari reader received mail from, about once a day
+per address, without knowing which reader. Canari's server learns, at the moment of each request
+and tied to the authenticated reader, the SHA-256 of each outside sender drawn on that reader's
+screen - which D13 never sent - and keeps per hash only Gravatar's answer, unlinked to the reader,
+for 24 h; no log line holds a hash or a prefix of one. Declared in the register
 (C33, section 8: legal basis 6.1.f) and the privacy policy (sections 2, 4 and 5).
 
 ## The order: newest on top, fixed (owner, 2026-12-05)

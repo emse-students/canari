@@ -28,6 +28,9 @@
  *   client address with the `userId`), and `/api/forms/<id>/submit` and `/api/public/forms/<id>/submit`
  *   keep their route and lose the id (an anonymous answer's address beside the form it answered).
  * - the referer field goes through its own map: one naming any of those keeps its origin only.
+ * - THE AUTH SUBREQUEST'S ERROR LOG is at `crit` too (review of #4323): an error in
+ *   `/internal/auth/verify` is logged with the client's raw request line, so it would carry every
+ *   authenticated route's query.
  * - THE ERROR LOG MUST NOT RECORD A WEBSOCKET REQUEST LINE: the access log's redaction does not
  *   reach it, and it prints the raw request line - query included - for an error on the request
  *   (an upstream reset of an upgraded connection is one). So every location that upgrades a
@@ -438,6 +441,10 @@ for (const path of ['/api/ws', '/api/call']) {
 const QUIET_LOCATIONS = [
   ['location = /api/associations/calendar/feed.ics {', 'its token'],
   ['location ~* ^/api/mls/mail/gravatar/?$ {', 'the hash of a sender address'],
+  // The auth subrequest (review of #4323): an upstream error in it is logged with the CLIENT's raw
+  // request line, so every authenticated route's query - the socket and call tokens, the Gravatar
+  // hash - would reach the error log through it, whatever the calling location declares.
+  ['location = /internal/auth/verify {', 'the raw request line of the request it verifies'],
 ];
 for (const [opening, what] of QUIET_LOCATIONS) {
   const at = lines.indexOf(opening);

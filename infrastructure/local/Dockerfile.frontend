@@ -460,6 +460,11 @@ server {\n\
     \n\
     location = /internal/auth/verify {\n\
     internal;\n\
+    # THE ERROR LOG MUST NOT RECORD THE REQUEST THIS SUBREQUEST VERIFIES: an upstream error here is\n\
+    # logged with the CLIENT's raw request line - the socket and call tokens of /api/ws and\n\
+    # /api/call, the sender hash of /api/mls/mail/gravatar - which the access log's redaction never\n\
+    # reaches. `crit` records only what stops nginx (review of #4323; access-log-redaction.test.mjs).\n\
+    error_log /var/log/nginx/error.log crit;\n\
     proxy_set_header X-Internal-Secret "";\n\
     proxy_pass http://$target_core_service/api/auth/verify;\n\
     proxy_pass_request_body off;\n\

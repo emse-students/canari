@@ -4,8 +4,9 @@
    * 1. the sender's Canari profile photo when their school address belongs to a member the reader
    *    may see, as in a chat (D13);
    * 2. else, once Canari answered "no member" (`null`; never while it is out, nor when Canari said it
-   *    CANNOT TELL, `false`) and while the reader's Gravatar switch is on (the default), the Gravatar
-   *    of their address, fetched through Canari's server (D14);
+   *    CANNOT TELL, `false`), for an address OUTSIDE the school domains, and while the reader's
+   *    Gravatar switch is on (the default), the Gravatar of their address, fetched through Canari's
+   *    server (D14);
    * 3. else the coloured initials the mail screens always drew.
    * The caller owns size and shape through `class`, exactly as with `AvatarPlaceholder`.
    *
@@ -23,6 +24,7 @@
   import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
   import { currentMailClient } from '$lib/mail/mailClient.svelte';
+  import { mailClassOf } from '$lib/mail/eligibility';
   import { gravatarFaceOf, wantGravatar } from '$lib/mail/mailGravatarFaces.svelte';
   import { mailGravatarWanted } from '$lib/mail/mailGravatarSwitch.svelte';
   import { canariSenderOf, wantCanariSender } from '$lib/mail/mailSenderFaces.svelte';
@@ -43,9 +45,17 @@
 
   const member = $derived(canariSenderOf(address));
   const readerId = $derived(currentMailClient()?.userId ?? null);
-  /** Gravatar is the second choice: a known non-member, an address, the reader's switch on. */
+  /**
+   * Gravatar is the second choice: a known non-member, an address OUTSIDE the school domains (a
+   * school address's hash never goes to Gravatar - lead, 2026-12-05, charter principle 1), the
+   * reader's switch on.
+   */
   const gravatarAllowed = $derived(
-    member === null && !!address && readerId !== null && mailGravatarWanted(readerId)
+    member === null &&
+      !!address &&
+      mailClassOf(address) === null &&
+      readerId !== null &&
+      mailGravatarWanted(readerId)
   );
   const gravatar = $derived(gravatarAllowed ? gravatarFaceOf(address) : null);
   let near = $state(false);

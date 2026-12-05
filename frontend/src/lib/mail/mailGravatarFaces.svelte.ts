@@ -3,7 +3,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
-import { normalizeMailAddress } from './eligibility';
+import { mailClassOf, normalizeMailAddress } from './eligibility';
 
 /**
  * THE GRAVATAR OF A MAIL SENDER WHO IS NO CANARI MEMBER, ASKED OF CANARI AND NEVER OF GRAVATAR
@@ -27,8 +27,14 @@ import { normalizeMailAddress } from './eligibility';
  * - THE SWITCH IS READ AT EVERY STEP (review of #4323): each ask carries the reader's switch, read
  *   again before the request leaves; switching OFF (`stopMailGravatarAsks`) drops the queue and
  *   aborts what is in flight, so no hash leaves the device after the gesture.
- * - A 429 (our own limiter) IS NOT AN ANSWER about the sender: nothing is held, and the face asks
- *   again the next time it is drawn.
+ * - NEVER A SCHOOL ADDRESS (lead, 2026-12-05, charter principle 1; D14): an `etu.emse.fr` /
+ *   `emse.fr` sender's hash is never sent - `mailClassOf(address) !== null` is "no Gravatar" here,
+ *   answered at once, whatever Canari said about them.
+ * - A 429 (our own limiter) IS NOT AN ANSWER about the sender: nothing is held, and the face is
+ *   asked again at the next EVENT that shows the quota may have room - another face asking, or
+ *   another answer coming back ({@link retryEpoch}), never a timer.
+ * - A 403 IS AN ANSWER ABOUT THE READER (the Mail switch is off on the server, or this account has
+ *   no mail class): held for the page, nothing more is asked until the reader changes.
  */
 
 /** Requests out at once, at most; the rest wait in order. */
@@ -51,11 +57,34 @@ let inFlight = 0;
 let aborter = new AbortController();
 /** Bumped by every forget or stop: an answer to a request sent before it is dropped. */
 let generation = 0;
+/** Addresses a 429 left unanswered: offered again at the next event (`retryEpoch`). */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
+const throttled = new Set<string>();
+/**
+ * Bumped when a throttled face may be asked again: a new face asked, or an answer came back. Every
+ * face reads it ({@link gravatarFaceOf}), so the faces still unanswered re-run their ask.
+ */
+let retryEpoch = $state(0);
+/** The relay refused this READER (403): nothing more is asked until the reader changes. */
+let readerRefused = false;
 /** The failure statuses already said in this page (a failure is a signal, said once). */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
 const failuresSaid = new Set<string>();
 
 registerPerReaderCache(forgetMailGravatarFaces);
+
+/** Whether `address` may ever be asked about: an address outside the school domains (D14). */
+function isAskable(address: string | null | undefined): address is string {
+  return !!address && mailClassOf(address) === null;
+}
+
+/** Offers every face a 429 left unanswered to its next ask, if any is waiting. */
+function offerThrottled(): void {
+  if (throttled.size === 0) return;
+  Log.d('MAIL-FACE', `${throttled.size} throttled Gravatar(s) offered again`);
+  throttled.clear();
+  retryEpoch++;
+}
 
 /** The lowercase hex SHA-256 of the normalised `address`: Gravatar's key, and the relay's. */
 export async function gravatarHashOf(address: string): Promise<string> {
@@ -69,7 +98,8 @@ export async function gravatarHashOf(address: string): Promise<string> {
  * has answered. Reactive.
  */
 export function gravatarFaceOf(address: string | null | undefined): string | null | undefined {
-  if (!address) return null;
+  if (!isAskable(address)) return null;
+  void retryEpoch;
   return faces.get(normalizeMailAddress(address));
 }
 
@@ -78,7 +108,7 @@ export function gravatarFaceOf(address: string | null | undefined): string | nul
  * `stillWanted` (the reader's switch) says no. `stillWanted` is read again before the request leaves.
  */
 export function wantGravatar(address: string | null | undefined, stillWanted: () => boolean): void {
-  if (!address) return;
+  if (!isAskable(address) || readerRefused) return;
   const key = normalizeMailAddress(address);
   if (faces.has(key) || pending.has(key)) return;
   if (!stillWanted()) {
@@ -86,7 +116,10 @@ export function wantGravatar(address: string | null | undefined, stillWanted: ()
     return;
   }
   pending.add(key);
+  throttled.delete(key);
   queue.push({ key, stillWanted });
+  // A face asking is the next draw: the faces a 429 left are offered again with it.
+  offerThrottled();
   Log.d('MAIL-FACE', `a Gravatar is wanted (${queue.length} waiting, ${inFlight} out)`);
   pump();
 }
@@ -122,9 +155,18 @@ async function askOnce({ key, stillWanted }: Ask): Promise<void> {
     }
     const res = await apiFetch(`${deliveryUrl()}/api/mls/mail/gravatar?h=${hash}`, { signal });
     if (res.status === 429) {
-      // Our own limiter, not an answer about this sender: nothing held, asked again when drawn.
+      // Our own limiter, not an answer about this sender: nothing held, offered again at the next
+      // event (another face asking, another answer).
       sayFailure('status 429');
-      if (sentIn === generation) pending.delete(key);
+      if (sentIn === generation) {
+        pending.delete(key);
+        throttled.add(key);
+      }
+      return;
+    }
+    if (res.status === 403) {
+      // An answer about the READER: the Mail switch is off on the server, or no mail class.
+      if (sentIn === generation) refuseReader(key);
       return;
     }
     if (res.ok) {
@@ -147,6 +189,21 @@ async function askOnce({ key, stillWanted }: Ask): Promise<void> {
   }
   pending.delete(key);
   faces.set(key, face);
+  // An answer came back: the quota had room, so a face a 429 left may ask again.
+  offerThrottled();
+}
+
+/** Holds the relay's refusal of this reader for the page: the waiting asks are dropped. */
+function refuseReader(key: string): void {
+  if (!readerRefused) {
+    Log.w(
+      'MAIL-FACE',
+      'sender Gravatars refused for this reader (403) - nothing is asked again until the reader changes'
+    );
+  }
+  readerRefused = true;
+  faces.set(key, null);
+  abandonAsks();
 }
 
 function sayFailure(what: string): void {
@@ -179,6 +236,8 @@ export function stopMailGravatarAsks(): void {
 /** Forgets every face and revokes its object URL: a new reader, or a test. */
 export function forgetMailGravatarFaces(): void {
   abandonAsks();
+  readerRefused = false;
+  throttled.clear();
   for (const url of faces.values()) if (url) URL.revokeObjectURL(url);
   faces.clear();
   failuresSaid.clear();

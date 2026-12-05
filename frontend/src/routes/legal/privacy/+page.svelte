@@ -148,20 +148,22 @@
           cache la photo). C'est le prix de ces photos, que nous avons choisi de payer et que nous
           vous disons ici : les adresses extérieures à l'École ne sont jamais envoyées pour cette
           photo Canari, et l'arrivée d'un nouveau mail n'envoie rien (sa notification ne montre une
-          photo que si l'application connaît déjà l'expéditeur). Pour un expéditeur qui n'est pas
-          reconnu comme membre de Canari, l'application affiche sa photo Gravatar s'il en a une
-          (réglage « Photos Gravatar des expéditeurs », activé par défaut, que vous pouvez couper) :
-          votre appareil envoie au serveur de Canari une empreinte (SHA-256) de l'adresse de
-          l'expéditeur, jamais l'adresse elle-même, et c'est le serveur de Canari qui la demande à
-          Gravatar (section 4). Le serveur apprend donc, au moment de la demande, l'empreinte des
-          expéditeurs affichés ; il garde 24 heures en mémoire la réponse de Gravatar pour chaque
-          empreinte, sans la rattacher à vous. Vous pouvez y ouvrir n'importe quelle boîte de
-          l'École dont vous avez le mot de passe (la vôtre, ou une boîte partagée ou d'association)
-          en tapant son adresse. Votre mot de passe n'est conservé que si vous cochez « Se souvenir
-          », et seulement sur votre appareil, chiffré avec la clé de cet appareil, avec l'adresse de
-          la boîte qu'il ouvre ; il est effacé à la déconnexion. Les images distantes d'un mail ne
-          sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache
-          quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
+          photo que si l'application connaît déjà l'expéditeur). Pour un expéditeur extérieur à
+          l'École (jamais pour une adresse etu.emse.fr ou emse.fr), l'application affiche sa photo
+          Gravatar s'il en a une (réglage « Photos Gravatar des expéditeurs », activé par défaut,
+          que vous pouvez couper) : votre appareil envoie au serveur de Canari, avec votre
+          connexion, une empreinte (SHA-256) de l'adresse de l'expéditeur, jamais l'adresse
+          elle-même, et c'est le serveur de Canari qui la demande à Gravatar (section 4). Le serveur
+          apprend donc, au moment de la demande, l'empreinte des expéditeurs extérieurs affichés sur
+          votre écran ; il ne l'inscrit dans aucun journal et garde 24 heures en mémoire la réponse
+          de Gravatar pour chaque empreinte, sans la rattacher à vous. Vous pouvez y ouvrir
+          n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une boîte
+          partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé que si
+          vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé de cet
+          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Les
+          images distantes d'un mail ne sont chargées que si vous le demandez pour ce mail, pour
+          qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre attention n'est
+          pas à vendre).
         </dd>
       </div>
       <div>
@@ -919,17 +921,17 @@
       <li>
         <p class="legal-block-title">Gravatar - photos des expéditeurs de mail</p>
         <p>
-          Dans l'onglet Mail, pour un expéditeur qui n'est pas reconnu comme membre de Canari (y
-          compris un membre que vous avez bloqué ou qui vous a bloqué), notre serveur demande à
-          Gravatar (Automattic Inc., États-Unis) la photo associée à son adresse. Gravatar reçoit
-          l'empreinte SHA-256 de l'adresse de l'expéditeur et l'adresse de notre serveur, jamais
-          votre adresse IP, votre compte ni le moment où vous lisez le mail ; notre serveur garde sa
-          réponse 24 heures, de sorte qu'une même adresse lui est en général demandée une fois par
-          jour. Une empreinte n'est pas une adresse, mais quelqu'un qui devine l'adresse peut la
-          reconnaître : Gravatar voit donc les empreintes des expéditeurs demandés. C'est le
-          compromis que nous avons choisi pour afficher ces photos ; le réglage « Photos Gravatar
-          des expéditeurs » le coupe, et plus aucune empreinte ne quitte alors votre appareil. Base
-          légale : notre intérêt légitime à rendre la messagerie pratique.
+          Dans l'onglet Mail, pour un expéditeur extérieur à l'École (jamais pour une adresse
+          etu.emse.fr ou emse.fr), notre serveur demande à Gravatar (Automattic Inc., États-Unis) la
+          photo associée à son adresse. Gravatar reçoit l'empreinte SHA-256 de l'adresse de
+          l'expéditeur et l'adresse de notre serveur, jamais votre adresse IP, votre compte ni le
+          moment où vous lisez le mail ; notre serveur garde sa réponse 24 heures, de sorte qu'une
+          même adresse lui est en général demandée une fois par jour. Une empreinte n'est pas une
+          adresse, mais quelqu'un qui devine l'adresse peut la reconnaître : Gravatar voit donc les
+          empreintes des expéditeurs demandés. C'est le compromis que nous avons choisi pour
+          afficher ces photos ; le réglage « Photos Gravatar des expéditeurs » le coupe, et plus
+          aucune empreinte ne quitte alors votre appareil. Base légale : notre intérêt légitime à
+          rendre la messagerie pratique.
         </p>
       </li>
       <li>

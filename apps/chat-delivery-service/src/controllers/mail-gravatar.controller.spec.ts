@@ -12,6 +12,7 @@ import { ExecutionContext, HttpException, HttpStatus, Logger } from '@nestjs/com
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule } from '@nestjs/throttler';
+import type { DataSource } from 'typeorm';
 
 jest.mock('../utils/url-guard', () => {
   const actual = jest.requireActual('../utils/url-guard');
@@ -72,10 +73,14 @@ function makeRes() {
 }
 
 describe('MailGravatarController', () => {
-  const controller = new MailGravatarController();
+  /** The caller's access, as `platform_config` and `users` hold it (`mail-access.ts`). */
+  let accessRow: Record<string, unknown>;
+  const query = jest.fn(async () => [accessRow]);
+  const controller = new MailGravatarController({ manager: { query } } as unknown as DataSource);
   let logged: string[];
 
   beforeEach(() => {
+    accessRow = { mailMode: 'on', mailClass: 'student' };
     MailGravatarController.cache.clear();
     MailGravatarController.inFlight.clear();
     MailGravatarController.upstreamRequests = 0;
@@ -100,11 +105,26 @@ describe('MailGravatarController', () => {
     ]);
   });
 
+  it.each([
+    [{ mailMode: 'off', mailClass: 'student' }, 'the Mail switch is off'],
+    [{ mailMode: 'on', mailClass: null }, 'the account has no class'],
+    [{ mailMode: 'on', mailClass: 'none' }, 'the account can never have a school address'],
+  ])('refuses %p with a bodyless no-store 403 and asks Gravatar nothing (%s)', async (row) => {
+    accessRow = row;
+    const { rec, res } = makeRes();
+    await controller.face(HASH, 'me', res);
+    expect(rec.statusCode).toBe(403);
+    expect(rec.body).toBeNull();
+    expect(rec.headers['Cache-Control']).toBe('no-store');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((query.mock.calls as unknown[][])[query.mock.calls.length - 1]?.[1]).toEqual(['me']);
+  });
+
   it.each([undefined, '', 'A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 'jane@x.fr', ['x']])(
     'refuses %p with a 400 and asks Gravatar nothing',
     async (raw) => {
       const { rec, res } = makeRes();
-      await controller.face(raw, res);
+      await controller.face(raw, 'me', res);
       expect(rec.statusCode).toBe(400);
       expect(fetchMock).not.toHaveBeenCalled();
     }
@@ -113,7 +133,7 @@ describe('MailGravatarController', () => {
   it('asks Gravatar with the hash, d=404 and the one size, and no header of the reader', async () => {
     fetchMock.mockResolvedValueOnce(upstream(200, PNG, { 'content-type': 'image/png' }));
     const { rec, res } = makeRes();
-    await controller.face(HASH, res);
+    await controller.face(HASH, 'me', res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`https://gravatar.com/avatar/${HASH}?d=404&s=${GRAVATAR_SIZE_PX}`);
@@ -132,9 +152,9 @@ describe('MailGravatarController', () => {
 
   it('a miss asks once, then a hit is served from the cache', async () => {
     fetchMock.mockResolvedValueOnce(upstream(200, PNG, { 'content-type': 'image/png' }));
-    await controller.face(HASH, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
     const { rec, res } = makeRes();
-    await controller.face(HASH, res);
+    await controller.face(HASH, 'me', res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(rec.statusCode).toBe(200);
     expect(rec.body?.equals(PNG)).toBe(true);
@@ -144,9 +164,9 @@ describe('MailGravatarController', () => {
   it('caches a 404 too: the address is asked once, and answered 404 with the long header', async () => {
     fetchMock.mockResolvedValueOnce(upstream(404, Buffer.from('Not Found')));
     const first = makeRes();
-    await controller.face(HASH, first.res);
+    await controller.face(HASH, 'me', first.res);
     const second = makeRes();
-    await controller.face(HASH, second.res);
+    await controller.face(HASH, 'me', second.res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const { rec } of [first, second]) {
       expect(rec.statusCode).toBe(404);
@@ -160,8 +180,8 @@ describe('MailGravatarController', () => {
     fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)));
     const a = makeRes();
     const b = makeRes();
-    const pa = controller.face(HASH, a.res);
-    const pb = controller.face(HASH, b.res);
+    const pa = controller.face(HASH, 'me', a.res);
+    const pb = controller.face(HASH, 'me', b.res);
     resolve(upstream(200, JPEG, { 'content-type': 'image/jpeg' }));
     await Promise.all([pa, pb]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -178,9 +198,9 @@ describe('MailGravatarController', () => {
   ])('serves no face for %s, and caches that answer', async (_what, answer) => {
     fetchMock.mockResolvedValueOnce(answer);
     const { rec, res } = makeRes();
-    await controller.face(HASH, res);
+    await controller.face(HASH, 'me', res);
     expect(rec.statusCode).toBe(404);
-    await controller.face(HASH, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -188,8 +208,8 @@ describe('MailGravatarController', () => {
     fetchMock.mockImplementation(async () =>
       upstream(200, Buffer.from('<html>'), { 'content-type': 'text/html' })
     );
-    await controller.face(HASH, makeRes().res);
-    await controller.face(OTHER, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
+    await controller.face(OTHER, 'me', makeRes().res);
     const said = logged.filter((l) => l.includes('not-image'));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('FALLBACK');
@@ -201,12 +221,12 @@ describe('MailGravatarController', () => {
       upstream(200, PNG, { 'content-type': 'image/png', 'content-length': `${big.length}` })
     );
     const declared = makeRes();
-    await controller.face(HASH, declared.res);
+    await controller.face(HASH, 'me', declared.res);
     expect(declared.rec.statusCode).toBe(404);
 
     fetchMock.mockResolvedValueOnce(upstream(200, big, { 'content-type': 'image/png' }));
     const streamed = makeRes();
-    await controller.face(OTHER, streamed.res);
+    await controller.face(OTHER, 'me', streamed.res);
     expect(streamed.rec.statusCode).toBe(404);
   });
 
@@ -215,7 +235,7 @@ describe('MailGravatarController', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 3; i++) {
       const { rec, res } = makeRes();
-      await controller.face(HASH, res);
+      await controller.face(HASH, 'me', res);
       statuses.push(rec.statusCode);
     }
     expect(statuses).toEqual([502, 502, 502]);
@@ -228,8 +248,8 @@ describe('MailGravatarController', () => {
     fetchMock.mockReturnValueOnce(new Promise((r) => (resolve = r)));
     const a = makeRes();
     const b = makeRes();
-    const pa = controller.face(HASH, a.res);
-    const pb = controller.face(HASH, b.res);
+    const pa = controller.face(HASH, 'me', a.res);
+    const pb = controller.face(HASH, 'me', b.res);
     resolve(upstream(503, null));
     await Promise.all([pa, pb]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -240,13 +260,13 @@ describe('MailGravatarController', () => {
 
   it('evicts the least recently used answer past the entry ceiling, which is then asked again', async () => {
     fetchMock.mockResolvedValue(upstream(404, null));
-    await controller.face(HASH, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
     for (let i = 0; i < GRAVATAR_CACHE_MAX_ENTRIES; i++) {
       MailGravatarController.cache.set(i.toString(16).padStart(64, '0'), NONE, 60_000);
     }
     expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
     fetchMock.mockResolvedValueOnce(upstream(404, null));
-    await controller.face(HASH, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -264,7 +284,7 @@ describe('MailGravatarController', () => {
     it('a response that never comes is a 504, not cached', async () => {
       fetchMock.mockImplementationOnce(stalledUntilAbort as never);
       const { rec, res } = makeRes();
-      const pending = controller.face(HASH, res);
+      const pending = controller.face(HASH, 'me', res);
       await jest.advanceTimersByTimeAsync(GRAVATAR_FETCH_DEADLINE_MS + 1);
       await pending;
       expect(rec.statusCode).toBe(504);
@@ -282,7 +302,7 @@ describe('MailGravatarController', () => {
         return new Response(body, { status: 200, headers: { 'content-type': 'image/png' } });
       }) as never);
       const { rec, res } = makeRes();
-      const pending = controller.face(HASH, res);
+      const pending = controller.face(HASH, 'me', res);
       await jest.advanceTimersByTimeAsync(GRAVATAR_FETCH_DEADLINE_MS + 1);
       await pending;
       expect(rec.statusCode).toBe(504);
@@ -295,7 +315,7 @@ describe('MailGravatarController', () => {
       upstream(302, null, { location: 'https://elsewhere.example/x.png' })
     );
     const { rec, res } = makeRes();
-    await controller.face(HASH, res);
+    await controller.face(HASH, 'me', res);
     expect(rec.statusCode).toBe(502);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -303,22 +323,22 @@ describe('MailGravatarController', () => {
   it('an unreachable Gravatar is a 502, not cached', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
     const { rec, res } = makeRes();
-    await controller.face(HASH, res);
+    await controller.face(HASH, 'me', res);
     expect(rec.statusCode).toBe(502);
     expect(MailGravatarController.cache.get(HASH)).toBeUndefined();
   });
 
   it('never logs a hash, not even a prefix of one', async () => {
     fetchMock.mockResolvedValueOnce(upstream(200, PNG, { 'content-type': 'image/png' }));
-    await controller.face(HASH, makeRes().res);
-    await controller.face(HASH, makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
+    await controller.face(HASH, 'me', makeRes().res);
     fetchMock.mockResolvedValueOnce(upstream(500, null));
-    await controller.face(OTHER, makeRes().res);
+    await controller.face(OTHER, 'me', makeRes().res);
     fetchMock.mockResolvedValueOnce(
       upstream(200, Buffer.from('x'), { 'content-type': 'text/html' })
     );
-    await controller.face('9'.repeat(64), makeRes().res);
-    await controller.face('not-a-hash', makeRes().res);
+    await controller.face('9'.repeat(64), 'me', makeRes().res);
+    await controller.face('not-a-hash', 'me', makeRes().res);
     expect(logged.length).toBeGreaterThan(3);
     for (const line of logged) {
       for (const hash of [HASH, OTHER, '9'.repeat(64)]) {
