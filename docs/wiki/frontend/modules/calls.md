@@ -2227,6 +2227,33 @@ fault: Cloudflare refusing relay pairs to private or IPv6 peers that could never
 when both ends relay; and the relayed path itself carries clean E2E audio over UDP, TCP and TLS 443
 ([readings, 2026-10-20 afternoon](../../device-readings-2026-10.md#2026-10-20-afternoon---v131-alpha4-across-networks-forced-relay-tcp-and-tls-turn-a-nated-hotspot)).
 
+#### The native lines of a call on the Mi 9T, re-read (2026-12-05)
+
+The counts of the
+`1.8.7-alpha.2` sitting ([device-verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)), each line explained:
+
+- **`TURN CreatePermission error response`, `code=600` x80 and `code=403` x12** over three calls and
+  their rings: about 30 a call, the rate CALL-TURN measured in October (30 in one natural call), so
+  the same cause and no regression. `403` is Cloudflare refusing to relay to a private IPv4 peer;
+  `600` is the value libwebrtc reports for an error response that carries no `ERROR-CODE` attribute,
+  seen on the WebView's wildcard relay ports. Both are permissions libwebrtc asks for every pair of a
+  local relay candidate with a remote candidate the relay cannot reach, the pair is dropped on the
+  refusal, no selected pair was ever among them, and none appear when both ends relay. A refused
+  permission relays nothing, so it costs nothing on the budget the meter reads (relayed egress, B7).
+  **Nothing to change on the server**: production relays through Cloudflare TURN (the `coturn` of
+  `infrastructure/local/` is the local stack's only), and no setting of `calls.service.ts`'s
+  `ice-servers` or of `CALL_ICE_TRANSPORT_POLICY` removes the pairs without removing a path - `relay`
+  would bill every call, and dropping the private host candidates would lose the LAN direct path
+  these calls actually ran on.
+- **The web seat printed only `ICE candidate error ... code=701`**, and that is not a contradiction:
+  `CreatePermission` refusals are libwebrtc's own log, which a page never sees (only an allocation
+  failure fires `icecandidateerror`), while `701` is the event this page logs (above).
+- **`stun_port.cc Binding request timed out` x4**: a STUN binding to the STUN server that got no
+  answer, on a call already connected; the WebView log names no socket, so which network it was sent
+  on is not read here.
+- **`AppOps: attributionTag  not declared in manifest` x208** is the system's audio service, not the
+  call code ([mobile](../mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)).
+
 ## Group calls - a peer-to-peer mesh up to 4 in audio, 3 in video (owner decision D-A, 2026-10-31)
 
 **Decided, not built** - the input of WP-C11

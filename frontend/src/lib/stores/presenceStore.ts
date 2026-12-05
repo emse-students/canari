@@ -5,6 +5,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import { createPausableInterval } from '$lib/utils/backgroundPausableInterval';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { isSessionEnded } from '$lib/utils/tokenVerdict';
 
 /**
  * Svelte store mapping each watched user ID to a boolean indicating whether
@@ -267,6 +268,10 @@ async function pollPresence(): Promise<void> {
     // ERROR with a stack for every poll while offline). Anything else is a defect and accuses.
     if (isTransportFailure(err)) {
       console.log('[presence] the poll got no answer - the map stays as it was');
+    } else if (isSessionEnded(err)) {
+      // The session is over (expired, revoked or signing out): the session store said so once, and
+      // a beat it cancels has nothing to report.
+      console.log('[presence] the session ended - the beat is dropped');
     } else {
       console.error('Failed to fetch presence', err);
     }

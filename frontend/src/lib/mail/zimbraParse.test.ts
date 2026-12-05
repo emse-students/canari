@@ -290,14 +290,14 @@ describe('messages', () => {
     ]);
   });
 
-  it('GetConv: the messages oldest first', () => {
+  it('GetConv: the messages newest first', () => {
     const conversation = parseConversation({
       GetConvResponse: {
         c: [{ id: '-40', su: 'Hi', m: [{ ...raw, id: '41', d: 2000 }, raw] }],
       },
     });
     expect(conversation.id).toBe('-40');
-    expect(conversation.messages.map((m) => m.id)).toEqual(['40', '41']);
+    expect(conversation.messages.map((m) => m.id)).toEqual(['41', '40']);
   });
 
   it('SendMsg / SaveDraft: the id written, or a typed failure', () => {

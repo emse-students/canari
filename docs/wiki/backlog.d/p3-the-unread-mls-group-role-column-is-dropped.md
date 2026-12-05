@@ -1,6 +1,8 @@
 ## P3 - `dm_group_members.role` promises group admins that do not exist (a held migration)
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md), decision 10): in an
 encrypted group ALL MEMBERS ARE EQUAL - *"A quoi sert un role d'admin dans les groupes ? Les

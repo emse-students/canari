@@ -17,8 +17,30 @@
  *   one re-elected over a stored probe - each closing it for itself with its chunk marked `last`,
  *   and is gone once they all have. The answerer is the device MLS verified (the caller refuses an
  *   addressed answer whose envelope names no device). The open asks are also a bounded FIFO per
- *   conversation ({@link MAX_OPEN_ASKS_PER_GROUP}) - state, never a clock; a restarted page has
- *   asked nothing, so it accepts nothing addressed.
+ *   conversation ({@link MAX_OPEN_ASKS_PER_GROUP}) - state, never a clock.
+ *
+ * **THE SERVER ROUTES AN ANSWER TO THE DEVICE, NOT TO THE PAGE THAT ASKED** (2026-12-05), so a page
+ * started between an ask and its answer - a reload, the user's or a test rig's - receives answers to
+ * asks an earlier page of this device made. Two durable facts per account and device, written
+ * where the ask is made, carry that to the gate ({@link startHistoryAskSession}):
+ *
+ * - **the admission** (group, inviter): the inviter's push carries no key, so the next page ACCEPTS
+ *   it as the earlier page would have - the admission solicited it, and that is a fact, not memory.
+ *   It is let go when the first push is TAKEN: the push is the one answer that is not add-only (it
+ *   sets the floor, the read marks, the pins), so no later page re-opens it for a second one;
+ * - **the request id of every keyed ask, with the page that made it** (the id only - the secret that
+ *   opens its answer never leaves page memory): an answer to one an EARLIER page made, and that no
+ *   answerer had finished, is refused as `ask-no-longer-held`, the designed outcome of a restart,
+ *   and said apart from `no-open-ask` - an id never made, an ask already answered, or one THIS page
+ *   made and pushed out - which stays an accusation.
+ *
+ * Both lists are read from `localStorage` once, when the session starts, and written through from
+ * memory: an ask costs one serialisation of its list (at most {@link DURABLE_JOIN_ASKS_LIMIT}
+ * admissions, or 512 ids), never a read and parse of it. **That assumes ONE WRITER per account and
+ * device**, which holds: only the leader tab runs the MLS client and its message handler (a follower
+ * tab sends no ask and receives no frame), and the binding is dropped when the session's client is
+ * let go (`mlsHolder.ts`: a sign-out, a revoked device, a failed login), so a list read at a
+ * session's start is never written back after that session's keys were wiped.
  *
  * What an accepted answer may DO is decided by the bundle handler (add messages, nothing else); what
  * it may CARRY is decided here ({@link boundAddressedMessages}).
@@ -33,6 +55,7 @@ import { selectEntryIdsForPrefixes } from '$lib/utils/chat/historyManifest';
 import { isWithinHistoryRange } from '$lib/utils/chat/historyWindow';
 import type { GrantedAsk } from '$lib/utils/chat/historyGrant';
 import { sameDeviceIdentity } from '$lib/mls-client/leafIdentity';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /**
  * What one ask stated, and therefore everything its answer may carry. `askedAt` is this device's
@@ -92,6 +115,46 @@ export const MAX_ANSWERERS_PER_ASK = 2;
 const JOIN_ASK = '__join__';
 
 /**
+ * How many admissions whose push is still awaited the account keeps, across its devices - far above
+ * the joins of one mint; a FIFO, state and never a clock. An admission whose push never comes (an
+ * inviter offline at the delivery) stays until newer ones push it out; one pushed out whose push
+ * then reaches a restarted page is refused, and the newcomer asks for that state anyway
+ * (`registerOwed.ts`).
+ */
+export const DURABLE_JOIN_ASKS_LIMIT = 256;
+
+/**
+ * How many request ids of open keyed asks the account keeps. Every reconciliation pass asks at most
+ * a digest and a handful of pulls per group; an id pushed out only loses its classification - its
+ * answer is refused either way, since no page holds its key.
+ */
+const DURABLE_ASK_IDS_LIMIT = 512;
+
+/**
+ * One admission whose inviter's push is still awaited, as {@link noteJoinSolicited} wrote it - of
+ * ONE device: a device minted on the same account in the same browser was admitted to nothing.
+ */
+type DurableJoin = { device: string; group: string; inviter: string; askedAt: number };
+
+/** One keyed ask still unanswered, as {@link noteHistoryAsk} wrote it - with the page that made it. */
+type DurableAsk = { page: string; device: string; group: string; id: string };
+
+/**
+ * Whose durable ask records this page reads and writes, and the records themselves, loaded once:
+ * the account; the device as it stands when a record is read or written (it can rotate after the
+ * session starts); this page's own id, minted at its start, which tells an EARLIER page's ask from
+ * one this page made. Bound by {@link startHistoryAskSession}; `null` before, and after
+ * {@link forgetHistoryAsks}.
+ */
+let bound: {
+  account: string;
+  device: () => string;
+  page: string;
+  joins: DurableJoin[];
+  asked: DurableAsk[];
+} | null = null;
+
+/**
  * One open ask: the answering devices (`sender:senderDeviceId`) it has taken, and those whose `last`
  * chunk closed it.
  */
@@ -112,8 +175,13 @@ type TakenAsk = { ask: HistoryAsk; keyed: boolean };
 /**
  * Why {@link takeAddressedAsk} refused an answer, classified where it is decided so the receiver
  * logs each cause by NAME rather than one sentence covering all of them:
- * - `no-open-ask`: this device holds no such ask in this conversation - never made, evicted
- *   ({@link MAX_OPEN_ASKS_PER_GROUP}), lost to a reload, or already closed by every answerer it took;
+ * - `no-open-ask`: this page holds no such ask in this conversation, and no earlier page of this
+ *   device left one unanswered - never made, already answered, or made by THIS page and pushed out
+ *   ({@link MAX_OPEN_ASKS_PER_GROUP}), which nothing honest answers late;
+ * - `ask-no-longer-held`: an EARLIER page of this device made the ask (its durable record says so)
+ *   and no answerer finished it - a restart between the ask and its answer. Its key went with that
+ *   page, so the answer cannot be opened: the designed outcome, and the next reconciliation asks
+ *   again;
  * - `answered-already`: the ask is still open, but THIS answerer already closed it - a second copy
  *   of one answer, which is what one device elected twice for one ask produced (2026-11-24);
  * - `not-the-inviter`: a join push from a device of a user other than the one the Welcome came from;
@@ -124,6 +192,7 @@ type TakenAsk = { ask: HistoryAsk; keyed: boolean };
  */
 type AskRefusal =
   | 'no-open-ask'
+  | 'ask-no-longer-held'
   | 'answered-already'
   | 'not-the-inviter'
   | 'answerers-full'
@@ -139,6 +208,82 @@ function wipe(open: OpenAsk | undefined): void {
 
 /** Open asks, per conversation, in the order they were made. Insertion order is the FIFO. */
 const openAsks = new Map<string, Map<string, OpenAsk>>();
+
+/** Reads one durable list, or an empty one - an unreadable list is said at error, never guessed. */
+function readDurable<T>(key: string, valid: (e: unknown) => e is T): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(valid) : [];
+  } catch (e) {
+    console.error(
+      `[HISTORY_ADDRESSED] durable ask record unreadable - read as empty: ${String(e).slice(0, 120)}`
+    );
+    return [];
+  }
+}
+
+/** Writes one durable list, keeping its newest `limit` entries. A failed write is said at error. */
+function writeDurable(key: string, list: readonly unknown[], limit: number): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(list.slice(-limit)));
+  } catch (e) {
+    console.error(
+      `[HISTORY_ADDRESSED] durable ask record not written - a page started before the answer refuses it as unsolicited: ${String(e).slice(0, 120)}`
+    );
+  }
+}
+
+const isDurableJoin = (e: unknown): e is DurableJoin =>
+  typeof e === 'object' &&
+  e !== null &&
+  typeof (e as DurableJoin).device === 'string' &&
+  typeof (e as DurableJoin).group === 'string' &&
+  typeof (e as DurableJoin).inviter === 'string' &&
+  typeof (e as DurableJoin).askedAt === 'number';
+
+const isDurableAsk = (e: unknown): e is DurableAsk =>
+  typeof e === 'object' &&
+  e !== null &&
+  typeof (e as DurableAsk).page === 'string' &&
+  typeof (e as DurableAsk).device === 'string' &&
+  typeof (e as DurableAsk).group === 'string' &&
+  typeof (e as DurableAsk).id === 'string';
+
+/** Writes the bound admissions through, keeping the newest. */
+function saveJoins(): void {
+  if (bound === null) return;
+  bound.joins = bound.joins.slice(-DURABLE_JOIN_ASKS_LIMIT);
+  writeDurable(ACCOUNT_KEY.historyJoinAsks(bound.account), bound.joins, DURABLE_JOIN_ASKS_LIMIT);
+}
+
+/** Writes the bound ask ids through, keeping the newest. */
+function saveAsked(): void {
+  if (bound === null) return;
+  bound.asked = bound.asked.slice(-DURABLE_ASK_IDS_LIMIT);
+  writeDurable(ACCOUNT_KEY.historyAsksMade(bound.account), bound.asked, DURABLE_ASK_IDS_LIMIT);
+}
+
+/**
+ * Lets the durable record of an ask go: an admission once its first push is taken or this page let
+ * it go, a keyed ask once an answerer finished it. A record outliving that would let the next page
+ * take, or excuse, an answer this one had already had.
+ */
+function releaseDurable(groupId: string, id: string): void {
+  if (bound === null) return;
+  const device = bound.device();
+  if (id === JOIN_ASK) {
+    const before = bound.joins.length;
+    bound.joins = bound.joins.filter((j) => !(j.device === device && j.group === groupId));
+    if (bound.joins.length !== before) saveJoins();
+    return;
+  }
+  const before = bound.asked.length;
+  bound.asked = bound.asked.filter(
+    (a) => !(a.device === device && a.group === groupId && a.id === id)
+  );
+  if (bound.asked.length !== before) saveAsked();
+}
 
 /** A fresh request id for one ask. */
 export function mintHistoryRequestId(): string {
@@ -157,11 +302,17 @@ export function parseHistoryRequestId(raw: unknown): string | undefined {
   return typeof raw === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(raw) ? raw : undefined;
 }
 
+/**
+ * Opens `ask` under `requestId` in `groupId`, pushing out the oldest asks beyond
+ * {@link MAX_OPEN_ASKS_PER_GROUP} - unless `evict` is false: an admission RE-OPENED from its durable
+ * record is a fact this device already held, never a new ask that may push one of ours out.
+ */
 function remember(
   groupId: string,
   requestId: string,
   ask: HistoryAsk,
-  answerSecret: Uint8Array | null
+  answerSecret: Uint8Array | null,
+  evict = true
 ): void {
   let asks = openAsks.get(groupId);
   if (!asks) {
@@ -171,11 +322,14 @@ function remember(
   wipe(asks.get(requestId));
   asks.delete(requestId);
   asks.set(requestId, { ask, answerers: new Set(), closedBy: new Set(), answerSecret });
-  while (asks.size > MAX_OPEN_ASKS_PER_GROUP) {
+  while (evict && asks.size > MAX_OPEN_ASKS_PER_GROUP) {
     const oldest = asks.keys().next().value;
     if (oldest === undefined) break;
     wipe(asks.get(oldest));
     asks.delete(oldest);
+    // An evicted ADMISSION goes durably too (`releaseDurable`). An evicted keyed ask keeps its
+    // record, which names THIS page: its answer is told apart only on a later page.
+    if (oldest === JOIN_ASK) releaseDurable(groupId, oldest);
   }
 }
 
@@ -192,23 +346,69 @@ export function noteHistoryAsk(
   answerSecret: Uint8Array
 ): void {
   remember(groupId, requestId, ask, answerSecret);
+  if (bound !== null) {
+    const device = bound.device();
+    bound.asked = bound.asked.filter(
+      (a) => !(a.device === device && a.group === groupId && a.id === requestId)
+    );
+    bound.asked.push({ page: bound.page, device, group: groupId, id: requestId });
+    saveAsked();
+  }
 }
 
 /**
  * Records that this device was just ADMITTED to `groupId` (its Welcome was processed), which is what
  * solicits the inviter's push - from `inviter`, the user the Welcome came from, and no one else. A
- * Welcome processed again re-opens it, which is the same fact.
+ * Welcome processed again re-opens it, which is the same fact. Written durably as well, so a page
+ * started before the push arrives accepts it ({@link takeAddressedAsk}).
  */
 export function noteJoinSolicited(
   groupId: string,
   inviter: string,
   now: number = Date.now()
 ): void {
-  remember(
-    groupId,
-    JOIN_ASK,
-    { kind: 'join', askedAt: now, inviter: canonicalUserId(inviter) },
-    null
+  const invitedBy = canonicalUserId(inviter);
+  remember(groupId, JOIN_ASK, { kind: 'join', askedAt: now, inviter: invitedBy }, null);
+  if (bound !== null) {
+    const device = bound.device();
+    bound.joins = bound.joins.filter((j) => !(j.device === device && j.group === groupId));
+    bound.joins.push({ device, group: groupId, inviter: invitedBy, askedAt: now });
+    saveJoins();
+  }
+}
+
+/**
+ * The admission an EARLIER page of this device recorded for `groupId`, re-opened in this page's
+ * memory - or `undefined` when there is none. Read only when this page holds no join ask. The record
+ * is let go when it is re-opened and when the first push is taken, so an admission is honoured on
+ * one restarted page at most, and never once answered.
+ */
+function reopenDurableJoin(groupId: string): OpenAsk | undefined {
+  if (bound === null) return undefined;
+  const device = bound.device();
+  const join = bound.joins.find((j) => j.device === device && j.group === groupId);
+  if (!join) return undefined;
+  const ask: HistoryAsk = { kind: 'join', askedAt: join.askedAt, inviter: join.inviter };
+  remember(groupId, JOIN_ASK, ask, null, false);
+  // RE-OPENED ONCE: the record goes now and the ask lives in this page's memory alone, so an
+  // admission is honoured across ONE restart. A push cut by a second restart (or an inviter that
+  // never marks `last`) re-opens nothing more; the newcomer's own register ask covers it
+  // (`registerOwed.ts`).
+  releaseDurable(groupId, JOIN_ASK);
+  return openAsks.get(groupId)?.get(JOIN_ASK);
+}
+
+/**
+ * Whether `requestId` names a keyed ask an EARLIER page of this device made in `groupId` and that no
+ * answerer finished - the one case `ask-no-longer-held` excuses. An ask this page made and pushed
+ * out is not one: this page knows it lost it, and nothing honest answers what it already answered.
+ */
+function askedByAnEarlierPage(groupId: string, requestId: string | undefined): boolean {
+  if (requestId === undefined || bound === null) return false;
+  const device = bound.device();
+  const page = bound.page;
+  return bound.asked.some(
+    (a) => a.device === device && a.group === groupId && a.id === requestId && a.page !== page
   );
 }
 
@@ -227,10 +427,16 @@ export function takeAddressedAsk(
   answerer: string,
   last: boolean
 ): TakeAskResult {
-  const asks = openAsks.get(groupId);
   const id = requestId ?? JOIN_ASK;
-  const open = asks?.get(id);
-  if (!open) return { refused: 'no-open-ask' };
+  // AN ADMISSION OUTLIVES THE PAGE: the push it solicited is taken by the next one (module doc).
+  const open =
+    openAsks.get(groupId)?.get(id) ?? (id === JOIN_ASK ? reopenDurableJoin(groupId) : undefined);
+  if (!open) {
+    return {
+      refused: askedByAnEarlierPage(groupId, requestId) ? 'ask-no-longer-held' : 'no-open-ask',
+    };
+  }
+  const asks = openAsks.get(groupId);
   if (open.closedBy.has(answerer)) return { refused: 'answered-already' };
   // THE PUSH IS THE INVITER'S: a join ask takes no device of another member, whatever slot is free.
   if (open.ask.kind === 'join' && userIdOfLeaf(answerer) !== open.ask.inviter) {
@@ -249,6 +455,10 @@ export function takeAddressedAsk(
     open.answerers.add(answerer);
   }
   if (last) {
+    // THE FIRST FINISHED ANSWER ENDS THE DURABLE RECORD: a restarted page then takes no second push
+    // (the push sets state no other answer may) and excuses no repeated answer. This page keeps the
+    // ask in memory for the one re-elected answerer it still allows.
+    releaseDurable(groupId, id);
     open.closedBy.add(answerer);
     if (open.closedBy.size >= MAX_ANSWERERS_PER_ASK) {
       asks?.delete(id);
@@ -274,10 +484,33 @@ export function openHistoryAskCount(groupId: string): number {
   return openAsks.get(groupId)?.size ?? 0;
 }
 
-/** Forgets every open ask - a sign-out, and the tests. */
+/**
+ * Forgets every open ask this page holds and unbinds the durable records - the start of every
+ * session ({@link startHistoryAskSession}), its end (`mlsHolder.ts`), and the tests. The records themselves stay in
+ * `localStorage`: they are the account's, wiped with it (`accountLocalKeys.ts`).
+ */
 export function forgetHistoryAsks(): void {
   for (const asks of openAsks.values()) for (const open of asks.values()) wipe(open);
   openAsks.clear();
+  bound = null;
+}
+
+/**
+ * Starts a session's asks for `account` on the device `device()` names: nothing held in memory (an
+ * answer is opened only by the page that asked), a fresh page id, and the durable records read
+ * ONCE, so an admission an earlier page of this device recorded is honoured and an answer to an
+ * ask it made is told from a forgery. Unbound again when the session's MLS client is let go
+ * (`mlsHolder.ts`), so nothing of an ended session is written back over a wipe.
+ */
+export function startHistoryAskSession(account: string, device: () => string): void {
+  forgetHistoryAsks();
+  bound = {
+    account,
+    device,
+    page: crypto.randomUUID(),
+    joins: readDurable(ACCOUNT_KEY.historyJoinAsks(account), isDurableJoin),
+    asked: readDurable(ACCOUNT_KEY.historyAsksMade(account), isDurableAsk),
+  };
 }
 
 /** What {@link boundAddressedMessages} kept, and how many it dropped for lying outside the ask. */

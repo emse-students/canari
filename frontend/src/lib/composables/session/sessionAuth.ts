@@ -1359,6 +1359,83 @@ function releaseLoginStoppedBySignOut(
 }
 
 /**
+ * What a processed Welcome owes the conversation layer (`IMlsService.onWelcomeProcessed`): a row for
+ * a group the map lacks, the fresh join's reconciliation, and a FORCED history load of the group.
+ *
+ * The forced load is also what reads the frames an archive replay left alone while the group was
+ * not held (`replayConversationHistory`, "held: false"): a device admitted at epoch N whose replay
+ * ran before its Welcome landed consumed nothing, and this load is the replay that reads them, the
+ * moment the join they waited on has landed - and it is asked even when the row write or the
+ * reconciliation before it throws. Exported so that guarantee is pinned by a test
+ * (`welcomeProcessedReplay.test.ts`) rather than left to the text of `loginImpl`.
+ */
+export async function answerWelcomeProcessed(
+  mlsService: IMlsService,
+  ctx: Pick<SessionContext, 'getUserId'>,
+  cb: Pick<
+    ChatSessionCallbacks,
+    | 'log'
+    | 'conversations'
+    | 'saveConversation'
+    | 'loadAndRestoreConversations'
+    | 'onLoadHistoryForConversation'
+  >,
+  groupId: string | undefined,
+  installed: boolean | undefined
+): Promise<void> {
+  if (groupId) {
+    cb.log(`[SYNC] Welcome processed for ${groupId}, refreshing...`);
+    // THE LOAD BELOW IS OWED WHATEVER HAPPENS HERE: a row that could not be saved or a
+    // reconciliation that threw must not cost the replay the landing exists to fire - the frames
+    // an earlier replay left unconsumed (`held: false`) are read by it and by nothing else.
+    try {
+      if (!cb.conversations.has(groupId)) {
+        // THE ENVELOPE'S GROUP ID, WHICH IS NOT ALWAYS THE JOINED ONE - that difference is the
+        // only reason this branch exists, and it used to answer it with the worst row of the
+        // thirteen: the raw id as the display name, and `group` asserted whatever the id said.
+        // There is nothing here but the id, so the id is what the identity is read from.
+        cb.conversations.set(
+          groupId,
+          buildConversationRow({
+            id: groupId,
+            lifecycle: 'active',
+            identity: deriveConversationIdentity(groupId, ctx.getUserId(), groupId),
+          })
+        );
+        await cb.saveConversation(groupId);
+        // A burst of Welcomes is folded into ONE queued restore, so its failure is one line,
+        // not one per Welcome.
+        await reportRejectionOnce(cb.loadAndRestoreConversations(), (e) =>
+          cb.log(`[WARN] Error resyncing convs (Welcome): ${e}`)
+        );
+      }
+      // FRESH JOIN: the Welcome lands us at the current epoch with no pre-join history, and our
+      // own reconciliation is what brings it - the inviter's push carries the conversation's
+      // state and no message since 2026-11-17, and a device it never reached is owed even that
+      // (`registerOwed.ts`: this probe asks for it). Run for every Welcome that INSTALLED the
+      // group - a fact the handler records (`noteWelcomeInstalled`), not the row: inside the
+      // branch above it ran only when the envelope's id differed from the joined one, because the
+      // Welcome handler has already written the joined group's row by the time this callback
+      // runs. A redelivered Welcome of a group already held joins nothing and asks nothing.
+      if (installed) await reconcileGroup(mlsService, groupId, cb.log);
+    } catch (e) {
+      cb.log(
+        `[WARN] [SYNC] Welcome of ${groupId}: the row or the reconciliation failed - the history load still runs: ${String(e)}`
+      );
+    }
+    // FORCED, NEVER JOINED: a load of this group already in flight started before the Welcome
+    // installed it (a press in the gap), so it asked for a state this device did not hold yet
+    // and its answer cannot cover the fresh join this call exists for.
+    cb.onLoadHistoryForConversation(groupId, groupId, { force: true }).catch((e) =>
+      cb.log(`[WARN] Error refreshing conv ${groupId}: ${e}`)
+    );
+  } else {
+    cb.log('[SYNC] Welcome processed, refreshing conversations...');
+    cb.loadAndRestoreConversations().catch((e) => cb.log(`[WARN] Error refreshing convs: ${e}`));
+  }
+}
+
+/**
  * Full login flow: verifies the PIN against the server (unless biometric mode),
  * initialises MLS, opens IndexedDB, restores conversations, connects the WebSocket,
  * and schedules device-sync.
@@ -2903,51 +2980,9 @@ export async function loginImpl(
     // calling it here before the WebSocket is opened is redundant.
 
     if ('onWelcomeProcessed' in mlsService) {
-      (mlsService as any).onWelcomeProcessed(async (groupId?: string, installed?: boolean) => {
-        if (groupId) {
-          cb.log(`[SYNC] Welcome processed for ${groupId}, refreshing...`);
-          if (!cb.conversations.has(groupId)) {
-            // THE ENVELOPE'S GROUP ID, WHICH IS NOT ALWAYS THE JOINED ONE - that difference is the
-            // only reason this branch exists, and it used to answer it with the worst row of the
-            // thirteen: the raw id as the display name, and `group` asserted whatever the id said.
-            // There is nothing here but the id, so the id is what the identity is read from.
-            cb.conversations.set(
-              groupId,
-              buildConversationRow({
-                id: groupId,
-                lifecycle: 'active',
-                identity: deriveConversationIdentity(groupId, ctx.getUserId(), groupId),
-              })
-            );
-            await cb.saveConversation(groupId);
-            // A burst of Welcomes is folded into ONE queued restore, so its failure is one line,
-            // not one per Welcome.
-            await reportRejectionOnce(cb.loadAndRestoreConversations(), (e) =>
-              cb.log(`[WARN] Error resyncing convs (Welcome): ${e}`)
-            );
-          }
-          // FRESH JOIN: the Welcome lands us at the current epoch with no pre-join history, and our
-          // own reconciliation is what brings it - the inviter's push carries the conversation's
-          // state and no message since 2026-11-17, and a device it never reached is owed even that
-          // (`registerOwed.ts`: this probe asks for it). Run for every Welcome that INSTALLED the
-          // group - a fact the handler records (`noteWelcomeInstalled`), not the row: inside the
-          // branch above it ran only when the envelope's id differed from the joined one, because the
-          // Welcome handler has already written the joined group's row by the time this callback
-          // runs. A redelivered Welcome of a group already held joins nothing and asks nothing.
-          if (installed) await reconcileGroup(mlsService, groupId, cb.log);
-          // FORCED, NEVER JOINED: a load of this group already in flight started before the Welcome
-          // installed it (a press in the gap), so it asked for a state this device did not hold yet
-          // and its answer cannot cover the fresh join this call exists for.
-          cb.onLoadHistoryForConversation(groupId, groupId, { force: true }).catch((e) =>
-            cb.log(`[WARN] Error refreshing conv ${groupId}: ${e}`)
-          );
-        } else {
-          cb.log('[SYNC] Welcome processed, refreshing conversations...');
-          cb.loadAndRestoreConversations().catch((e) =>
-            cb.log(`[WARN] Error refreshing convs: ${e}`)
-          );
-        }
-      });
+      (mlsService as any).onWelcomeProcessed((groupId?: string, installed?: boolean) =>
+        answerWelcomeProcessed(mlsService, ctx, cb, groupId, installed)
+      );
     }
 
     // Told, not guessed: the session decides (`ChatBackgroundService`) whether it holds a key to

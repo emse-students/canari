@@ -2496,6 +2496,74 @@ carries a `[HISTORY]` warning naming what was lost, since 2026-08-16:
 | Store unreadable before the batch write | An `isDeleted` / `isEdited` flag set by an already-seen event is overwritten with the original body |
 | The post-save mutation pass | Replayed reactions, deletes and edits are not stored, and it says how many of each |
 
+### A group this device does not hold is not walked (2026-12-05)
+
+**The defect** (principle 2, the essential is never lost). `replayConversationHistory` read
+`holdsGroupState` at entry only for the stale-gap check, and walked an unheld group anyway: it opened
+a decrypt session (on the web the global MLS mutex and a whole-client snapshot shipped to a worker),
+offered every frame to mls-core, which refused each with `Group not found`, and the refusal reached
+the catch-all, whose `finally` marked the row seen and moved the stream cursor past it. For a device
+ADMITTED whose Welcome had not landed yet, that consumed rows that were about to become readable:
+
+1. the device is admitted at epoch N; a peer sends M1 at N;
+2. the device's replay runs before its Welcome lands: M1's row is marked seen, the cursor passes it;
+3. the Welcome lands, and the replay it fires starts after M1.
+
+M1 then existed here only through the mailbox or a peer re-sending it. The live path answered the
+same fact the other way round: `dispositionOfUnreadableFrame` refuses the ACK of a frame that "may
+still become readable - the join has not landed". Seen on the 2026-12-04 web readings as ~500
+`History msg error: Error: Group not found` lines per fresh device
+([entry](../backlog.d/p3-noise-met-during-the-2026-12-04-web-readings.md)).
+
+**The fix.** A replay of an unheld group returns at entry: no page fetched (the head pin
+included), no mailbox barrier, no session, no row consumed, no cursor moved, one line -
+`[HISTORY] <group>... archive replay not run (held: false)`. The line states the fact and not a cause:
+a join in flight, a state dropped on a removal and a group never joined look the same from here. The
+cold-start batch (`loadExistingConversations`) primes only the groups this pass walks, since a page
+primed for another would be fetched to be dropped; its `[CATCHUP] batch history` line counts the ones
+not asked. A row at `lifecycle: 'removed'` is not replayed by that pass at all - what is on disk is all
+there will ever be, the predicate `loadDiscussionHistory` already applies on an open.
+
+**An UNKNOWN held set is not "not held".** `IMlsService.heldGroupsKnown()` is false while the listing
+that fills `getLocalGroups` has not succeeded (the native cache after a failed start-up listing, a
+client not created yet), and nothing may be decided from a group's absence then. The replay does not
+walk - walking would refuse and consume the frames of groups the device may well hold - and says
+`held: unknown - the group listing failed` at `error`, never `held: false`; the cold-start pass says it
+ONCE for all its conversations and calls no replay. No re-listing is attempted here: the manager's
+listing is private to the native service, which re-lists on its own paths (a recovery's
+`afterStateOpened`, a failed forget), and the next replay after that reads the known set.
+
+**Every consumed row moves the cursor in the walk that consumed it.** The cursor update sat after the
+row's `try`/`finally`, and every arm that consumes a row leaves the `try` by `continue` - so a decrypted
+row moved the cursor only on the next replay, through the already-seen check, and each walk refetched
+its predecessor's page. It is now in the `finally` (`advancePast`), with the seen mark it goes with.
+
+**The replay that reads M1 runs on the landing, not on a later open.** Every processed Welcome of a
+conversation group calls `answerWelcomeProcessed` (`sessionAuth.ts`), which reconciles a fresh join
+and then asks a FORCED history load of the group - forced so a load already in flight, started against
+a state that did not hold the group, is not taken for it, and asked even when the row write or the
+reconciliation before it throws (the throw is logged). The walk starts at the untouched cursor and
+reads M1. Pinned by `history.unheldGroup.test.ts` (the first replay fetches and consumes nothing, the
+one after the landing decrypts M1, records it spent and stores its row; an unknown held set walks
+nothing), `welcomeProcessedReplay.test.ts` (the landing asks the forced load, a throw before it
+included) and `welcomeLandingReplay.wiring.test.ts` (from the registered handler through both shells'
+`options` to `replayConversationHistory`, past the probe a non-forced load stops at). An external join needs nothing more: it lands at the epoch of its own
+commit, so no archived frame of the group becomes readable at its landing that was not readable
+already.
+
+**Rows already consumed this way in the field: no repair is built, because two paths already carry
+them.** (a) The mailbox: a live frame of a group the device does not hold is kept unacknowledged
+(`handleUnknownGroup` returns `false`) and handed over once the Welcome installs, so where the queue
+still held M1 it was read live, and only its archive row was consumed - nothing is missing. (b) Where
+the queue no longer held it, the fresh join's reconciliation (`reconcileGroup`, run for every
+installed Welcome) compares the store with a member, and M1, sent after the admission, is inside the
+newcomer's membership interval ([A new member receives nothing from before their
+arrival](#a-new-member-receives-nothing-from-before-their-arrival-decided-by-the-user-2026-10-21)),
+so the member's answer carries it.
+
+**What stays open.** A group dropped DURING a walk (a removal landing mid-page) still reaches the
+catch-all; its frames are unreadable for good either way, since a re-admission lands at a later epoch.
+
 ### And on the SERVER side, a `[HISTORY]` line names who asked
 
 Every `[HISTORY]` and `[HISTORY_BATCH]` line opens with `user=<u> device=<d>` since 2026-09-16.

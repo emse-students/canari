@@ -1,6 +1,8 @@
 ## P2 - A CallKit Decline is still refused for a user whose launch signs in by itself (review of #2782, 2026-10-31)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 #2782 stops the heartbeat holding the foreground guard at the PIN gate. A launch that signs in
 WITHOUT the PIN still loads a manager in the background, and that page holds the guard, correctly:

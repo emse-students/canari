@@ -129,6 +129,16 @@ export const ACCOUNT_KEY = {
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
   /**
+   * `chat/historyAddressing.ts`: the admissions whose inviter's push this device still awaits (group,
+   * inviter), so a page started after the Welcome accepts the push the admission solicited.
+   */
+  historyJoinAsks: (userId: string) => `mls_history_join_asks:v1:${userId}`,
+  /**
+   * `chat/historyAddressing.ts`: the request ids of the history asks this device made and that no
+   * answerer closed yet - ids only, never the key that opens an answer, which stays in page memory.
+   */
+  historyAsksMade: (userId: string) => `mls_history_asks_made:v1:${userId}`,
+  /**
    * `chat/notepadMigration.ts`: the server has said this account holds no notepad (moved, or never
    * written), so later sessions ask nothing. Wiped with the account: the next sign-in asks once more.
    */
@@ -371,6 +381,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.historyJoinAsks(userId),
+    ACCOUNT_KEY.historyAsksMade(userId),
     ACCOUNT_KEY.notepadMoved(userId),
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),

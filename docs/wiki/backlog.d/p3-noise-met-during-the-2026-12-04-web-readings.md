@@ -1,6 +1,8 @@
 ## P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 Met on dev, `1.8.7-alpha.1`, desktop Chrome, during the passing-computer, refresh-receipt, Notifications
 and back-link readings ([reading](reading-owed-a-passing-computer-sign-in-leaves-nothing.md)): four browser
@@ -8,14 +10,11 @@ sessions of two test accounts, every console line recorded over CDP and counted.
 visible end of something upstream (the rule: [CLAUDE.md](../../../CLAUDE.md), "NOISE IS NEVER
 ACCEPTABLE"); the ones already filed elsewhere are not repeated.
 
-1. **`History msg error: Error: Group not found: <group>` - about 500 lines per new device, 2180 in all.**
-   Each fresh web device's history import (three passing sign-ins, of both accounts) logged ~500 of them
-   for ONE group the device holds no state for yet (the same group for both accounts, which share it),
-   plus a few dozen for five other groups - at `warn`, from the catch-all arm of the history replay
-   (`frontend/src/lib/utils/chat/history.ts`, the replay's last `console.warn`). A frame of a
-   group this device is not (yet) a member of is a known state, not an error: it belongs with the
-   retry/unreadable classification beside it, counted once per page, and the burst says the replay
-   re-reads the same group's frames hundreds of times in one pass.
+1. **CLOSED 2026-12-05 - `History msg error: Error: Group not found: <group>`, ~500 lines per new
+   device.** The line was the visible end of a principle-2 defect: the archive replay walked a group
+   the device did not hold and consumed every refused row, including rows a pending join would have
+   made readable. The replay of an unheld group now returns at entry, fetching and consuming nothing,
+   in one line ([history-reconciliation](../protocols/history-reconciliation.md#a-group-this-device-does-not-hold-is-not-walked-2026-12-05)).
 2. **The Content Security Policy blocks an inline script on EVERY page load** (`Executing inline script
    violates ... 'script-src' ...`, 40 lines, at `error`). It is not ours: `/login` as served carries the
    seven inline scripts whose hashes the policy lists, and an eighth -
@@ -44,6 +43,17 @@ ACCEPTABLE"); the ones already filed elsewhere are not repeated.
 
 Also seen, already filed: `[HISTORY_ADDRESSED] REFUSED an addressed history_bundle ... - no-open-ask`
 24 times at `error` on the fresh devices
-([entry](p2-a-new-device-refuses-the-join-push-of-groups-it-was-admitted-to-unsolicited.md)), and
+([fixed, none on `1.9.0-alpha.1`](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev)), and
 `[CHANNEL] ... unreadable and not rendered - missing seed ... (repairable)` on each fresh device's first
 listing.
+
+**Built 2026-12-05 (branch `fix/web-readings-noise-2026-12-04`):**
+
+- **1, STILL OPEN:** moved to its own work: the replay opens a decrypt session for a group it does not hold (groupWasLocal false) and consumes its rows; see review of #4451.
+- **4, fixed:** `isSessionEnded` (verdict carried by the error type) changes the line of the presence poll that fails on a dead session (the request is still sent), the post page's token read and the attached form's read to one `log` line. STILL OPEN: `[PENDING] pull asked on a DESTROYED MLS client` (a caller holding a destroyed client; the caller is not yet found).
+- **7, fixed:** the callback page logs a `visitor-refused` outcome at `info` (already said at `warn` by `[VISITOR]`); other `OidcSignInError`s keep `error`.
+- **2, owed to the edge:** the injected script is Cloudflare's, not ours; needs the owner to stop the injection on that host (or an origin allow in the policy) - nothing in this repo fixes it.
+- **3, not built:** the 410 is a designed answer and a fresh device can only learn it by asking; avoiding the request needs a server-told fact in an already-fetched response (a core-service change), and the browser prints that line for any non-2xx.
+- **5, 6, not built:** a fallback taken on a dead session and the wipe racing its own log database each need a design pass.
+
+_2026-12-05, `1.9.0-alpha.1`: item 3 met again, once (`GET /api/users/me/notes -> 410`), on a device freshly minted on W3 ([sitting](../device-verification.md#the-readings-of-2026-12-05-190-alpha1-on-the-mi-9t-the-iphone-12-and-dev))._

@@ -24,6 +24,7 @@ import { isTransportFailure } from '$lib/utils/transportFailure';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
+import { holdsGroupState } from './groupUsability';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
@@ -1650,20 +1651,43 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       const replayMetas = mergedConvMetas.filter((m) => !isChannelConversationId(m.id));
       let batchFirstPages: Map<string, import('$lib/mls-client/historyTypes').HistoryPage> =
         new Map();
-      if (unreachable === null && replayMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
+      /**
+       * WHICH ROWS THIS PASS WALKS, decided once: the replay walks no other
+       * (`replayConversationHistory`), so a page primed for one is fetched to be dropped.
+       *
+       * - A row at `lifecycle: 'removed'` is not replayed - its group is gone and what is on disk is
+       *   all there will ever be (the same predicate `loadDiscussionHistory` applies on an open).
+       * - While the held set is unknown (`heldGroupsKnown`: the listing failed), absence proves
+       *   nothing and walking would consume every frame refused, so NO replay runs this pass - said
+       *   once, here, at a level that accuses.
+       * - Otherwise only the groups this device holds.
+       */
+      const heldKnown = ctx.mlsService.heldGroupsKnown();
+      if (!heldKnown && replayMetas.length > 0) {
+        console.error(
+          `[CATCHUP] held: unknown - the group listing failed; the archive replay of ${replayMetas.length} conversation(s) is not run this pass (nothing fetched, nothing consumed)`
+        );
+      }
+      const isRemovedRow = (meta: ConversationMeta): boolean =>
+        (ctx.conversations.get(meta.id)?.lifecycle ?? meta.lifecycle) === 'removed';
+      const walks = (meta: ConversationMeta): boolean =>
+        heldKnown && !isRemovedRow(meta) && holdsGroupState(ctx.mlsService, meta.id);
+      const primedMetas = replayMetas.filter(walks);
+      if (unreachable === null && primedMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
         try {
           batchFirstPages = await ctx.mlsService.fetchHistoryBatch(
-            replayMetas.map((meta) => ({
+            primedMetas.map((meta) => ({
               groupId: meta.id,
               afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
             }))
           );
           // Naming the request count, not "1 request": the list is chunked at
           // HISTORY_BATCH_MAX_GROUPS, and a gap between asked and primed is a refused chunk.
-          const requests = Math.ceil(replayMetas.length / HISTORY_BATCH_MAX_GROUPS);
+          const requests = Math.ceil(primedMetas.length / HISTORY_BATCH_MAX_GROUPS);
           ctx.log(
-            `[CATCHUP] batch history: ${batchFirstPages.size}/${replayMetas.length} group(s) ` +
-              `primed in ${requests} request(s)`
+            `[CATCHUP] batch history: ${batchFirstPages.size}/${primedMetas.length} group(s) ` +
+              `primed in ${requests} request(s), ${replayMetas.length - primedMetas.length} not ` +
+              `asked (not held or removed)`
           );
         } catch (e) {
           // Only a transport failure is thrown (`fetchHistoryBatch`). On a link known down the pass
@@ -1826,25 +1850,32 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           publishBootCount(meta.id, 'stored page');
           // The archive is owed elsewhere (said once, above the loop).
           if (unreachable !== null) continue;
-          // Fetch from network → decrypt → save to DB (no direct UI update)
-          const commit = await replayConversationHistory({
-            mlsService: ctx.mlsService,
-            id: meta.id,
-            contactName: meta.id,
-            userId: ctx.userId,
-            deviceKey: () => ctx.deviceKeyB64,
-            storage: ctx.storage,
-            getConversation: (name) => ctx.conversations.get(name),
-            setConversation: (name, next) => ctx.conversations.set(name, next),
-            saveConversation: async (name) => {
-              const convo = ctx.conversations.get(name);
-              if (convo)
-                await ctx.storage.saveConversation(toConversationMeta(name, convo, ctx.userId));
-            },
-            messageReactions: ctx.messageReactions,
-            log: ctx.log,
-            primedFirstPage: batchFirstPages.get(meta.id),
-          });
+          // Fetch from network → decrypt → save to DB (no direct UI update). A row this pass does not
+          // walk (removed, or the held set unknown - said above) reaches the reload below unreplayed;
+          // an unheld group is answered by the replay itself, in its own line.
+          const commit =
+            !heldKnown || isRemovedRow(meta)
+              ? undefined
+              : await replayConversationHistory({
+                  mlsService: ctx.mlsService,
+                  id: meta.id,
+                  contactName: meta.id,
+                  userId: ctx.userId,
+                  deviceKey: () => ctx.deviceKeyB64,
+                  storage: ctx.storage,
+                  getConversation: (name) => ctx.conversations.get(name),
+                  setConversation: (name, next) => ctx.conversations.set(name, next),
+                  saveConversation: async (name) => {
+                    const convo = ctx.conversations.get(name);
+                    if (convo)
+                      await ctx.storage.saveConversation(
+                        toConversationMeta(name, convo, ctx.userId)
+                      );
+                  },
+                  messageReactions: ctx.messageReactions,
+                  log: ctx.log,
+                  primedFirstPage: batchFirstPages.get(meta.id),
+                });
           if (commit) pendingCommits.push(commit);
           // Reload from DB after network sync so display reflects new messages
           const refreshed = await ctx.storage.getMessagesPage(

@@ -57,7 +57,7 @@ import {
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { retryOverheardPull } from '$lib/utils/chat/historyDiffAnswer';
 import { takeOwedPulls } from '$lib/utils/chat/historyOverheardPull';
-import { forgetHistoryAsks, noteJoinSolicited } from '$lib/utils/chat/historyAddressing';
+import { noteJoinSolicited, startHistoryAskSession } from '$lib/utils/chat/historyAddressing';
 import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
 import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/backgroundJoins';
 import {
@@ -219,8 +219,10 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
   resetEpochGapRegistry();
   // Same rationale for the recovery cooldowns: a re-login must not inherit a stale throttle.
   resetReAddCooldowns();
-  // And the open history asks: an addressed answer is accepted only by the session that asked.
-  forgetHistoryAsks();
+  // And the open history asks: an answer is OPENED only by the page that asked, but the account's
+  // durable records are bound, so an admission an earlier page recorded still solicits its push and
+  // an answer to an ask an earlier page made is told from a forgery (`historyAddressing.ts`).
+  startHistoryAskSession(deps.userId, () => mlsService.getDeviceId());
   // And what a dev build of #2815 left behind (review of #2817): nothing reads it any more.
   forgetLegacyAdmissionFreeze(log);
 

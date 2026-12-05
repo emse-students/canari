@@ -1,6 +1,8 @@
 ## P2 - a passing computer keeps no readable metadata after a close
 
-target: 1.9.0
+target: 1.9.2
+
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 The passing-computer sign-in ([visitor-sign-in](../visitor-sign-in.md#what-a-closed-browser-leaves-until-the-next-visit),
 [decisions, item 6](../decisions/owner-decisions-of-2026-12-03.md#6-a-web-sign-in-can-be-temporaire-the-passing-computer-ordinateur-de-passage))

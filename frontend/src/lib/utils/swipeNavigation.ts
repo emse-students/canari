@@ -85,9 +85,22 @@ export function isSwipeNavViewport(): boolean {
   return isSwipeViewportQuery();
 }
 
-/** True when the pathname is a main mobile tab (not association edit, profile, etc.). */
+/**
+ * Places whose DESCENDANTS are detail pages, not tabs: the place itself swipes, `/posts/<id>` does
+ * not. A post is reached by going deeper (from the feed, a conversation, a notification), and the
+ * section-navigation model walks tabs, never a page the reader went DOWN into. Swiping from a
+ * post opened from a conversation opened the camera and, closed, the page forgot the conversation
+ * (the camera's close REPLACES its own entry, so the post's origin was lost): the gesture claimed
+ * a page that is not one of its places, so it no longer does.
+ */
+const SWIPE_NAV_DETAIL_ONLY_PREFIXES = ['/posts'] as const;
+
+/** True when the pathname is a main mobile tab (not association edit, profile, a post page, etc.). */
 export function isSwipeNavRoute(pathname: string): boolean {
   if (SWIPE_NAV_EXCLUDED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return false;
+  }
+  if (SWIPE_NAV_DETAIL_ONLY_PREFIXES.some((p) => pathname.startsWith(`${p}/`))) {
     return false;
   }
   return MOBILE_SWIPE_PLACES.some(

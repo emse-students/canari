@@ -1,6 +1,8 @@
 ## Reading owed - a passing-computer sign-in leaves no device and no local copy
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built for `1.8.7` ([visitor-sign-in](../visitor-sign-in.md)). Reading on dev, in a desktop browser with a
 test account, once the pre-release carrying it is deployed:

@@ -1,6 +1,8 @@
 ## P2 - A foreground Add stores its Welcome in the same transaction as its commit
 
-target: 1.8.7
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 ### The window this closes
 

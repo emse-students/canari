@@ -1,6 +1,8 @@
 ## P1 - a passing-computer ending leaves the Alumni (SAML) session open, so an Alumni account is answered silently to the next person
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 A passing ending signs out of MiConnect and of the school CAS
 ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)),

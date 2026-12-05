@@ -1,6 +1,8 @@
 ## P3 - WP-T7, the test-tooling reform's last step: the rig change, one campaign session with its re-runs
 
-target: 1.8.7
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 

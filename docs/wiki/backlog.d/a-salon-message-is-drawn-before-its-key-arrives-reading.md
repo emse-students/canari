@@ -1,6 +1,8 @@
 ## Reading owed - a live salon message whose seed is still in its key group's queue is drawn on arrival, never refused
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built: `openSalonFrameAfterItsKeys` (`frontend/src/lib/utils/graine/salonReadGate.ts`) makes the
 live salon path wait for the key group's drain before calling a seed missing

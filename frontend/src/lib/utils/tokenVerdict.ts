@@ -26,3 +26,15 @@ export function tokenVerdictOf(error: unknown): TokenVerdict | null {
     ? (verdict as TokenVerdict)
     : null;
 }
+
+/**
+ * Whether `error` says THE SESSION ITSELF IS OVER (it expired, its device was revoked, or a sign-out
+ * is under way) - an OUTCOME the session store already reported once, not a defect of whatever work
+ * was asking for a token. Background work cancelled by it stops quietly (a line at `log`), where the
+ * same work failing for any other reason still accuses. Read from the carried verdict, never a name
+ * or a message; `identity-split` is a defect and is not an ending.
+ */
+export function isSessionEnded(error: unknown): boolean {
+  const verdict = tokenVerdictOf(error);
+  return verdict === 'session-expired' || verdict === 'device-revoked' || verdict === 'signing-out';
+}

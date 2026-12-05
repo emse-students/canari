@@ -1,6 +1,8 @@
 ## Reading owed - an association's repost tells the readers never told about the post (owner, 2026-12-03)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 Built ([repost audience](../profiles-and-access.md#the-repost-audience-owner-2026-12-03-amending-d38)):
 an association's repost tells the republisher's readers the ledger `post_told` (migration 196) does
