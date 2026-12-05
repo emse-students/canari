@@ -305,4 +305,4 @@ try:
 finally:
     User.objects.filter(username__in=[PROBE, DUPLICATE]).delete()
 
-print("PROFILE-EDITOR-OK")
+ak_marker("PROFILE-EDITOR-OK")

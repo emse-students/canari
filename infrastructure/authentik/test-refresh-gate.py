@@ -119,4 +119,4 @@ try:
 finally:
     user.delete()
 
-print("REFRESH-GATE-OK")
+ak_marker("REFRESH-GATE-OK")
