@@ -10,11 +10,19 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 
 const client = vi.hoisted(() => ({
   userId: 'u1',
-  store: { eligibility: 'eligible' },
+  store: {
+    eligibility: 'eligible',
+    sessionState: { kind: 'ready', remembered: true } as { kind: string; remembered?: boolean },
+  },
 }));
 vi.mock('$lib/mail/mailClient.svelte', () => ({
   mailTabVisible: () => true,
   currentMailClient: () => client,
+}));
+const runtime = vi.hoisted(() => ({ android: false }));
+vi.mock('$lib/utils/appVersion', () => ({
+  isAndroidTauriRuntime: () => runtime.android,
+  isIosTauriRuntime: () => false,
 }));
 vi.mock('$lib/mail/mailNotify', () => ({
   askMailNotificationPermission: vi.fn(async () => true),
@@ -22,6 +30,7 @@ vi.mock('$lib/mail/mailNotify', () => ({
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { forgetMailNotificationsSwitch } from '$lib/mail/mailWatchSwitch.svelte';
+import { m } from '$lib/paraglide/messages';
 import MailNotificationsSetting from './MailNotificationsSetting.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
@@ -46,6 +55,8 @@ const box = (root: HTMLElement) =>
   root.querySelector<HTMLInputElement>('[data-mail-notifications] input[type="checkbox"]')!;
 
 beforeEach(() => {
+  runtime.android = false;
+  client.store.sessionState = { kind: 'ready', remembered: true };
   localStorage.clear();
   forgetMailNotificationsSwitch('u1');
 });
@@ -76,5 +87,56 @@ describe('MailNotificationsSetting', () => {
     await settle();
     expect(localStorage.getItem(ACCOUNT_KEY.mailNotifications('u1'))).toBeNull();
     expect(box(root).checked).toBe(false);
+  });
+
+  it('is a plain row of the list: no icon tile, no divider of its own, the switch on the right', async () => {
+    const root = render();
+    await settle();
+    const row = root.querySelector('[data-mail-notifications]')!;
+    expect(row.querySelector('svg')).toBeNull();
+    expect(row.className).not.toContain('border-t');
+    const label = row.querySelector('label')!;
+    expect(label.lastElementChild).toBe(box(root).parentElement);
+  });
+
+  it('on Android only, says under the row that the notification can be hidden', async () => {
+    let root = render();
+    await settle();
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+    void unmount(component!);
+    document.body.innerHTML = '';
+    runtime.android = true;
+    root = render();
+    await settle();
+    // Only while the switch is on: the notification exists only then.
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+    box(root).click();
+    await settle();
+    expect(root.querySelector('[data-mail-notifications-hide]')?.textContent).toContain(
+      m.mail_notif_setting_hide_android()
+    );
+  });
+
+  it('on Android with the password not remembered, says alerts come only while Canari is open', async () => {
+    // 1.8.4-alpha.6: only the native watcher watches off screen, and it needs the sealed copy.
+    runtime.android = true;
+    client.store.sessionState = { kind: 'ready', remembered: false };
+    localStorage.setItem(ACCOUNT_KEY.mailNotifications('u1'), '1');
+    const root = render();
+    await settle();
+    const text = root.querySelector('[data-mail-notifications]')!.textContent ?? '';
+    expect(text).toContain(m.mail_notif_setting_hint_android_not_remembered());
+    expect(text).not.toContain(m.mail_notif_setting_hint_android());
+    // No persistent notification is held then: nothing to say about hiding it.
+    expect(root.querySelector('[data-mail-notifications-hide]')).toBeNull();
+  });
+
+  it('on Android with the password remembered, keeps the background hint', async () => {
+    runtime.android = true;
+    const root = render();
+    await settle();
+    const text = root.querySelector('[data-mail-notifications]')!.textContent ?? '';
+    expect(text).toContain(m.mail_notif_setting_hint_android());
+    expect(text).not.toContain(m.mail_notif_setting_hint_android_not_remembered());
   });
 });

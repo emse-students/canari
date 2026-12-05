@@ -19,6 +19,7 @@
     removeMinesweeperScore,
     unbanMinesweeperUser,
     type LeaderboardEntry,
+    type ReviewReason,
     type MinesweeperBan,
     type MinesweeperPromo,
     type MinesweeperStanding,
@@ -94,6 +95,13 @@
       moderationFailed = true;
     }
     await loadBoard();
+  }
+
+  /** What a moderator reads for one reason the server gave. */
+  function reviewLabel(reason: ReviewReason): string {
+    if (reason === 'unwitnessed') return m.minesweeper_review_unwitnessed();
+    if (reason === 'low_odds') return m.minesweeper_review_low_odds();
+    return m.minesweeper_review_repeated_rejections();
   }
 
   async function removeScore(entry: LeaderboardEntry) {
@@ -296,6 +304,16 @@
                       title={exactDate(entry.verifiedAt)}
                     >
                       {dateOf(entry.verifiedAt)}
+                    </span>
+                  {/if}
+                  {#if isAdmin && entry.review && entry.review.length > 0}
+                    <span
+                      class="text-red-err block truncate text-xs font-semibold"
+                      data-testid="games-review"
+                    >
+                      {m.minesweeper_review_flag({
+                        reasons: entry.review.map((r) => reviewLabel(r)).join(', '),
+                      })}
                     </span>
                   {/if}
                 </span>

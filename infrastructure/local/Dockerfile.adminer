@@ -6,6 +6,8 @@
 # 2026-11-27: the base digest below now carries `libpq >= 18.7-r0` itself (the scan's "likely a no-op"
 # warning said so).
 #
+# `openssl` (CVE-2026-124709, fixed in 3.5.9-r2, 2026-12-01) is moved the same way until an adminer image carries it.
+#
 # `libxml2` is what keeps the file alive: Alpine 3.24 fixed `CVE-2026-86144` in `2.13.9-r3` (2026-11-20)
 # and `CVE-2026-11979` with five `CVE-2026-861xx` in `2.13.9-r5` (2026-11-27), and no upstream adminer,
 # nginx or postgres image carried either fix.
@@ -21,5 +23,5 @@
 FROM adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
 
 USER root
-RUN apk upgrade --no-cache libxml2 && apk info -e 'libxml2>=2.13.9-r5'
+RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 openssl busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'openssl>=3.5.10-r0' 'busybox>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 USER adminer

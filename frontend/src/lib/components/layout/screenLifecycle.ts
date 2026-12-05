@@ -105,9 +105,13 @@ export interface LeaveSteps {
  * background delivery, a worse failure. BEFORE the hold, a rejection (a leaving delivery, the outbox
  * or `holdForHandOff`) means this page may still advance the ratchet: releasing then would start the
  * native engines from the last export while the warm lane keeps spending generations from it
- * (`SecretReuseError` at the peer, or `live-ahead` at the return). So nothing is released, and the
- * heartbeat keeps the guard - stopping it would let the guard lapse on its own clock into the same
- * race. Said at ERROR: the background engines wait for the return, and the return's reload settles it.
+ * (`SecretReuseError` at the peer, or `live-ahead` at the return). So nothing is released and the
+ * heartbeat is not stopped - but that only POSTPONES the race, it does not close it: off screen the
+ * heartbeat is a 10 s `setInterval` the OS throttles or suspends, so the guard lapses on its own
+ * clock (`FOREGROUND_GRACE_MS`, 30 s) and the background engines may then start from the last export
+ * while the page still holds unparked MLS work. Said at ERROR; the return's reload settles the state
+ * (`live-ahead` is how it finds the loss). Closing it - the page stops advancing the ratchet when the
+ * hold fails - is `backlog.d/hand-off-hold-failure-stops-the-ratchet.md`.
  *
  * The heartbeat is stopped only by the NEWEST leave: one a return superseded (L1 in a quick
  * L1 -> R2 -> L3) would stop it while L3 still awaits its own steps, and the guard would lapse on its
@@ -184,13 +188,20 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
     return tail;
   };
 
-  async function resume(edge: number, label: string): Promise<void> {
+  /**
+   * One return. `itsSession` is the session it was QUEUED in (review of #4254): read at its turn
+   * instead, a return queued before a sign-out would run its steps against the next session.
+   */
+  async function resume(edge: number, label: string, itsSession: number): Promise<void> {
     const current = () => edge === latest && deps.isOnScreen();
+    if (itsSession !== session) {
+      deps.log('[RESUME] Not started - its session ended before its turn.');
+      return;
+    }
     if (!current()) {
       deps.log('[RESUME] Not started - the app left the screen again before its turn.');
       return;
     }
-    const itsSession = session;
     const started = deps.now();
     let stepStart = started;
     const timings: string[] = [];
@@ -252,7 +263,8 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
         return tail;
       }
       const label = `the return (edge ${edge})`;
-      return chain(label, () => resume(edge, label));
+      const itsSession = session;
+      return chain(label, () => resume(edge, label, itsSession));
     },
 
     sessionEnded(): void {
@@ -272,7 +284,8 @@ export function createScreenLifecycle(deps: ScreenLifecycleDeps): ScreenLifecycl
       // The same on-screen spell: no new edge, so a leave meanwhile still supersedes it.
       const edge = latest;
       const label = `the return retried on ${trigger} (edge ${edge})`;
-      return chain(label, () => resume(edge, label));
+      const itsSession = session;
+      return chain(label, () => resume(edge, label, itsSession));
     },
   };
 }

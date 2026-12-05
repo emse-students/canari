@@ -19,6 +19,7 @@ describe('videoPrepareFailureMessage', () => {
     ['too-large', m.video_prepare_too_long()],
     ['unsupported', m.video_prepare_unsupported()],
     ['encode', m.video_prepare_failed()],
+    ['metadata', m.video_prepare_metadata()],
   ])('%s', (fault, sentence) => {
     expect(videoPrepareFailureMessage(new VideoPrepareError(fault, 'dev prose'))).toBe(sentence);
   });
@@ -31,6 +32,8 @@ describe('isUnpreparableFault (a queued chat reel fails for good, RC-5)', () => 
     ['too-long', true],
     ['too-large', true],
     ['unsupported', true],
+    // A muxer that leaves metadata does so again: never a Retry that cannot succeed.
+    ['metadata', true],
     // The encoder failing while working may succeed later; a cancel is not a refusal.
     ['encode', false],
     ['aborted', false],

@@ -108,6 +108,12 @@ maybe('orphan-device predicate against PostgreSQL', () => {
       ago(8),
     ]);
 
+    // COUNTED, and the account is alive elsewhere: a browser orphan whose owner published a key
+    // package from a phone yesterday. The phone holds no queued row, so it is no orphan itself.
+    await queued('u12', 'web-u12-a', 1);
+    await keyPackage('u12', 'web-u12-a', ago(20));
+    await keyPackage('u12', 'tauri-u12-a', ago(1));
+
     // KEPT: a session row - expired, even: a row still present is not an orphan.
     await queued('u4', 'web-u4-a', 5);
     await q(`INSERT INTO auth_sessions VALUES ($1, 'u4', 'web-u4-a', $2)`, [randomUUID(), ago(1)]);
@@ -157,9 +163,17 @@ maybe('orphan-device predicate against PostgreSQL', () => {
     const before = await counts();
     const count = await reportOrphanDevices(ds, logger, NOW);
     // `web-u1-b` (the frame u11 sent) is an orphan too: one row, no session, no life.
-    expect(count).toEqual({ devices: 4, rows: 7, insideGcWindow: 1 });
+    expect(count).toEqual({
+      devices: 5,
+      rows: 8,
+      insideGcWindow: 2,
+      web: 4,
+      ownerLiveElsewhere: 1,
+    });
     expect(logger.log).toHaveBeenCalledWith(
-      expect.stringMatching(/^\[ORPHAN_DEVICES\] devices=4 rows=7 insideGcWindow=1 /)
+      expect.stringMatching(
+        /^\[ORPHAN_DEVICES\] devices=5 rows=8 insideGcWindow=2 web=4 ownerLiveElsewhere=1 /
+      )
     );
     expect(await counts()).toEqual(before);
   });
@@ -169,6 +183,7 @@ maybe('orphan-device predicate against PostgreSQL', () => {
     expect(list.map((r: { deviceId: string }) => r.deviceId)).toEqual([
       'web-u1-a',
       'web-u1-b',
+      'web-u12-a',
       'tauri-u2-a',
       'web-u3-a',
     ]);

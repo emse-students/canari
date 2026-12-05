@@ -70,7 +70,6 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import {
   IdbTabCommitStore,
   isTabCommitAccountWiped,
-  readmitTabCommitAccount,
   type TabCommitStore,
 } from '$lib/utils/chat/tabCommitStore';
 
@@ -940,8 +939,9 @@ export function carryTabCommitRequesterAcrossReload(): void {
 function productionEnv(): DelegationEnv {
   return {
     storeFor: (account) => {
-      // Signed in here again after a wipe (a revoked device's account still exists): readmitted.
-      if (account === currentUserId()) readmitTabCommitAccount(account);
+      // A wiped account is readmitted by a SIGN-IN in this document (`saveUserLocally`), never by
+      // being the account this document still names: a stale tab still names the account another
+      // tab just wiped, and readmitting it here re-created the wiped database.
       let store = stores.get(account);
       if (!store) {
         store = new IdbTabCommitStore<DelegationRecord>(account);

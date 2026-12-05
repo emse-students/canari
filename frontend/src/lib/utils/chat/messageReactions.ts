@@ -27,6 +27,19 @@ function pairKey(reaction: MessageReaction): string {
   return `${reaction.userId} ${reaction.emoji}`;
 }
 
+/**
+ * Whether `next` is a newer state of its pair than `current`: the larger `at` wins, and on an EQUAL
+ * `at` a removal wins over a placement - a deterministic tie-break, so two devices that met the two
+ * states in opposite orders still hold the same one. The same state twice supersedes nothing, so a
+ * frame replayed onto its own result stays a no-op.
+ */
+function supersedes(next: MessageReaction, current: MessageReaction): boolean {
+  const nextAt = next.at ?? 0;
+  const currentAt = current.at ?? 0;
+  if (nextAt !== currentAt) return nextAt > currentAt;
+  return next.removed === true && current.removed !== true;
+}
+
 /** True when the entry represents a reaction that currently stands. */
 export function isActiveReaction(reaction: MessageReaction): boolean {
   return reaction.removed !== true;
@@ -63,8 +76,9 @@ function normalise(reaction: MessageReaction): MessageReaction {
  * Returns the new list, or `null` when the entry we hold is at least as recent - a frame delivered
  * twice, or one that lost the race. Callers use that null to skip the re-render and the write.
  *
- * Equal timestamps keep what we already hold: replaying a frame onto its own result must be a
- * no-op, not a flip, and "keep" is the only tie-break that needs no further rule.
+ * Equal timestamps keep what we already hold, except that a removal beats a placement
+ * ({@link supersedes}): replaying a frame onto its own result is a no-op, not a flip, and two devices
+ * meeting both states of one instant in opposite orders converge.
  */
 export function applyReaction(
   reactions: MessageReaction[],
@@ -86,7 +100,7 @@ export function applyReaction(
     // late afterwards would win on nothing but arrival order.
     return [...reactions, next];
   }
-  if (at <= (reactions[index].at ?? 0)) return null;
+  if (!supersedes(next, reactions[index])) return null;
   const merged = [...reactions];
   merged[index] = next;
   return merged;
@@ -110,7 +124,7 @@ export function mergeReactions(
     if (!candidate?.emoji || !candidate.userId) continue;
     const next = normalise(candidate);
     const current = byPair.get(pairKey(next));
-    if (current && (next.at ?? 0) <= (current.at ?? 0)) continue;
+    if (current && !supersedes(next, current)) continue;
     byPair.set(pairKey(next), next);
     changed = true;
   }

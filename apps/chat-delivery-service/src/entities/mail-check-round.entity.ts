@@ -1,7 +1,7 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 /**
- * The last round of the iPhone's periodic mail-check push that a replica CLAIMED (migration 060;
+ * The last round of the iPhone's periodic mail-check push that a replica CLAIMED (migration 061;
  * `utils/mail-check.ts`, `claimMailCheckRound`). ONE row (`id = 1`): the claim is a compare-and-set
  * on it, so of every replica ticking in one round exactly one sends it, and a process restarted inside
  * a round does not send it again. It names no account and no device.

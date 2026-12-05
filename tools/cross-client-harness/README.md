@@ -1242,12 +1242,17 @@ as a further device by a member whose tree still held the revoked leaf, or it en
 external commit first. `archive/admitcard.mjs` orders the three facts instead: W6 creates two groups
 with the fifth account (W9, its ONLY seat - the row revokes every device of that account, so no other
 row may rest on it) and the peer; W9's device is revoked and the run waits until no device of the
-person is active in either group while the roster seat stands (`noLeafPremise`); then a request-stage
-fault (`ADMIT_CARD_FAULT`, `status-unsent 503`, `keepBody`) keeps the NEW device's external commit
-from the server, so its fallback asks a member. W6 must show the card, raised on the `seat` branch
-(`askLinesFor`, `seatRemovedLines`); Refuser must remove the seat and the kept commit, sent again, be refused
-`403 NOT_A_MEMBER`; Accepter must bring the person back. It reads the MEMBER side only: the fault
-does what the emission side (slice 3) will make the client do. Judgements in `admitrows.mjs`
+person is active in either group while the roster seat stands (`noLeafPremise`); then the NEW
+device, holding no leaf of its account, builds no external commit and asks a member (slice 3). A
+request-stage fault on the commit route, one rule per row group (`admitCardFaults`, `status-unsent 503`,
+scoped by `bodyIncludes`), is a WITNESS: it must catch nothing in that row's group, a row fails on a
+commit it does catch (`noOwnCommit`), and the new device must say it read its door for that group
+(`noLeafReadLines`: `[READD] <g8>... externalJoin -> no_leaf_of_user`), so a silent witness is never
+taken for a pass. W6 must show the
+card, raised on the `seat` branch (`askLinesFor`, `seatRemovedLines`); Refuser must remove the seat;
+Accepter must bring the person back. Before slice 3 (the reading of 2026-11-26) the fault held back a
+commit the client still built, and ADM-11 replayed it after the Decline (`403 NOT_A_MEMBER`); a
+slice-3 client builds none, so there is nothing to replay. Judgements in `admitrows.mjs`
 (`ADMIT_CARD_ROWS`), pinned by `archive/admit-selftest.mjs`.
 
 ```sh
@@ -1395,3 +1400,16 @@ The browser report attributes every console line to the ORIGIN that emitted it (
   dashboard. Restore Firefox as the device's default browser afterwards
   (`cmd role add-role-holder android.app.role.BROWSER org.mozilla.firefox`); it was switched to
   Chrome only because Firefox exposes no CDP.
+
+### The two standing bystander seats (2026-12-03)
+
+Since #3793 the "Nouvelle discussion" panel creates a group only from at least two people chosen besides
+the creator, and since sealed names the server stores no name for a group (`dm_groups.name` is NULL).
+`mlsrow.mjs` therefore does two things for every row that mints a group: `mintRowGroup` chooses the two
+**bystanders** `BYSTANDER_ACCOUNTS` (the dev-only `third` and `fourth` of `test-accounts.json`, never a
+production account, never a device a row opens) when it is given no `members`, and it finds the new group
+as the one live GROUP (never a DM) of the creator that was not there before and holds exactly the chosen members (`groupIdsCreatedBy`, fail closed on none or several), not by name. `third` and `fourth` are the accounts of W4 and W5, so a row that opens those seats gets a client of a bystander. The
+row's subject is still Added afterwards. No judge counts seats (each reads the roster by user and the
+epoch from `fromEpoch`), so the two extra seats change no verdict.
+
+**The group sweeps go by the ledger, not by name.** `cleanup.mjs` takes a live group only when the campaign ledger recorded its id AND the name recorded beside it has a throwaway shape (`debris.mjs` `groupDebrisRows`): since sealed names the server stores no group name, the old name filter matched nothing and reported a clean estate. It prints how many live groups it left alone (not recorded, or another shape), and a named `--only` id that is not a candidate refuses the whole sweep.

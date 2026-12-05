@@ -1,6 +1,10 @@
 ## P2 - a person whose content was hidden or deleted is never told
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
+_2026-11-30: moved from 1.8.4 to 1.8.7 (lead, plan change). The notice is written FROM the journal row of the act, and [the journal](p2-every-moderation-act-is-journaled-for-its-peers.md) is planned in 1.8.6: an entry cannot ship before the one it reads from, so it takes the version after the journal's. The bio erasure it also covers shipped in 1.8.4 without a notice, as the mute does today; both are told once this entry lands._
 
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md#the-journal-and-the-notice),
 decision 14, *"Savoir seulement"*): the person whose content was hidden or deleted sees WHICH PLACE
@@ -18,7 +22,7 @@ becomes a tombstone, and the author learns it by noticing.
   act and place kind.
 - Acts that notify: a moderator's hide and delete of a post, a CanaReel or a replay, a moderator's
   delete of a comment, a live cut (already told to the broadcaster by the ladder - one notice, not
-  two), a bio erasure, and - the lead's reading, reversible - a mute ([its entry](p2-a-moderator-erases-a-bio.md)). Acts that do NOT: a place
+  two), a bio erasure, and - the lead's reading, reversible - a mute ([its entry](../moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30)). Acts that do NOT: a place
   owner's silent hide of a comment (decision 15), an auto-hide (no one acted; the notice comes if a
   moderator then deletes), a moderation read.
 - **Reading their own hidden content** (the lead's reading, reversible, principle 1: it is theirs):

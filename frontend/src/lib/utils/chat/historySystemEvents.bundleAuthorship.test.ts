@@ -595,7 +595,7 @@ describe("a replayed bundle relaying this device's own rename", () => {
         base(slot)
       );
       expect(convo()).toMatchObject({ name: 'A', nameAt: FRAME.sentAt + 1_000 });
-      expect(convo().nameSync).toEqual({ serverCopy: { name: 'A', from: 'Groupe' } });
+      expect(convo().nameSync).toBeUndefined();
       expect(info).toHaveBeenCalledWith(expect.stringContaining('landed'));
       info.mockRestore();
     }

@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.SystemClock
 import android.util.Log
+import fr.emse.canari.mail.MailGroupSummary
+import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.NATIVE_MAIL_SOAP_URL
@@ -19,10 +21,17 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.claimMailOp
+import fr.emse.canari.mail.forgetMailOp
 import fr.emse.canari.mail.forgetTellsService
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
+import fr.emse.canari.mail.nativeNoticesPosted
+import fr.emse.canari.mail.NATIVE_END_CRASHED
+import fr.emse.canari.mail.nativeEndSuspendsCopy
 import fr.emse.canari.mail.soapEnvelope
+import fr.emse.canari.push.throwableSite
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -35,8 +44,10 @@ import kotlin.concurrent.withLock
 /**
  * THE NATIVE NEW-MAIL WATCHER, ANDROID'S SIDE (lot 4b, docs/wiki/mail-client-transport.md#as-built---lot-4b-the-native-android-watcher).
  *
- * The page's watcher (`mailWatcher.ts`), run with no page: [MailWatchService] starts it at boot, after
- * an update, after the system restarted a killed process, and when the page goes. WHAT the run does
+ * The page's watcher (`mailWatcher.ts`), run natively: whenever a sealed copy is armed it is THE
+ * watcher on Android, page or no page (a backgrounded page's large IPC answers wait for the app to
+ * come back, 1.8.4-alpha.6). [MailWatchService] starts it at boot, after an update, after the system
+ * restarted a killed process, and when the page hands an armed watch over. WHAT the run does
  * is pure and tested on a JVM ([NativeMailRun], `NativeMailRunTest`); this object is its ports: it
  * talks to [NATIVE_MAIL_SOAP_URL] over the PLATFORM's TLS (`HttpsURLConnection`: the system trust
  * store, hostname verification, NO redirect followed), opens the sealed copy ([MailWatchVault]) at
@@ -45,7 +56,7 @@ import kotlin.concurrent.withLock
  *
  * ONE WRITER OF THE CURSOR AT A TIME. Each run is its own [Run] handle, stopped by the handle captured
  * at the call (a stop never lands on a run started after it). The page CLAIMS the watch before its own
- * run starts ([stopAndJoin], the bridge's `claim`): it is answered once the native run that was there
+ * ON-SCREEN run starts (only with nothing armed) ([stopAndJoin], the bridge's `claim`): it is answered once the native run that was there
  * is JOINED, and no native run starts again until the page lets the watch go ([pageReleased]).
  *
  * CLAIM, RELEASE, ARM AND FORGET RUN ON ONE THREAD ([MailWatchVault.ops]), in the order their
@@ -94,13 +105,22 @@ object NativeMailWatcher {
                 wake.signalAll()
                 connection
             }
-            if (conn != null) Thread({ conn.disconnect() }, "canari-mail-cut").start()
+            if (conn != null) Thread(guardedMailOp(threw("cut")) { conn.disconnect() }, "canari-mail-cut").start()
         }
     }
 
     private val lock = ReentrantLock()
     private var watchRun: Run? = null
     private var lastRunId = 0L
+
+    /**
+     * The failure handler of the watcher's guarded body [op]: what threw is said at error - the op,
+     * the thread and where ([throwableSite], never the message) - and never left to kill the process.
+     */
+    fun threw(op: String): (Throwable) -> Unit = { t ->
+        val thread = Thread.currentThread().name
+        Log.e(TAG, "ERROR: mail watch $op threw on $thread: ${throwableSite(t)}") // log-safe: a fixed op name, a thread name the app gives, a class and a frame
+    }
 
     /** The page claimed the watch and has not let it go. Written on [MailWatchVault.ops] only. */
     @Volatile private var pageHolds = false
@@ -128,16 +148,23 @@ object NativeMailWatcher {
                 return live.id
             }
             val holder = arrayOfNulls<Run>(1)
-            val thread = Thread({
+            val thread = Thread(guardedMailOp(threw("native run")) {
                 val run = holder[0]!!
+                val seenAtStart = MailWatchVault.order.writeSeen()
+                val ports = Ports(app, run)
                 val end = try {
-                    NativeMailRun(Ports(app, run)).watch().name.lowercase()
+                    NativeMailRun(ports).watch().name.lowercase()
                 } catch (t: Throwable) {
                     // Every run ends through here, whatever it threw: the service is told and leaves.
                     Log.e(TAG, "native run ${run.id} failed unexpectedly: ${t.javaClass.simpleName}")
-                    "crashed"
+                    NATIVE_END_CRASHED
                 }
                 Log.i(TAG, "native run ${run.id} ended: $end") // log-safe: an enum constant's name or a fixed word
+                if (nativeEndSuspendsCopy(end)) {
+                    // Not retried at every return on screen with the same copy: the next arm clears it.
+                    val account = run.account ?: MailWatchVault.armed(app)?.userId
+                    if (account != null) MailWatchVault.suspendCopy(app, account, ports.seenAtOpen ?: seenAtStart)
+                }
                 lock.withLock { if (watchRun === run) watchRun = null }
                 if (end != NativeRunEnd.STOPPED.name.lowercase()) ended.onEnded(run.id, end)
             }, "canari-mail-native")
@@ -154,13 +181,12 @@ object NativeMailWatcher {
 
     /**
      * The page claims the watch (the bridge's `claim`, on [MailWatchVault.ops]): the native run that
-     * is there is stopped and JOINED, and no native run starts until [pageReleased]. On return, no
-     * native run that was there writes the cursor or posts any more.
+     * is there is stopped and JOINED, and no native run starts until [pageReleased]. Once it ran, no
+     * native run that was there writes the cursor or posts any more, and [reply] said `handed` - or,
+     * when it threw, `claim-failed` with the hold let go ([claimMailOp]).
      */
-    fun claimForPage(context: Context) {
-        pageHolds = true
-        stopAndJoin(context, "the page claims the watch")
-    }
+    fun claimForPage(context: Context, id: String, reply: (String, String) -> Unit): Runnable =
+        claimMailOp(id, { pageHolds = it }, { stopAndJoin(context, "the page claims the watch") }, reply, threw("claim"))
 
     /**
      * Stops every native run there NOW and waits for them (a stopped run releases its wait set with
@@ -180,12 +206,15 @@ object NativeMailWatcher {
     fun stopAsync(context: Context, why: String) {
         val run = lock.withLock { watchRun } ?: return
         run.stop(forget = false)
-        Thread({
+        Thread(guardedMailOp(threw("stop")) {
             run.thread?.join()
             Log.i(TAG, "native run ${run.id} stopped ($why)")
             unregisterNetwork(context.applicationContext)
         }, "canari-mail-native-stop").start()
     }
+
+    /** Whether the page holds the watch for its own on-screen run (read on [MailWatchVault.ops]). */
+    val pageHolding: Boolean get() = pageHolds
 
     /** The page stopped watching, or is gone (on [MailWatchVault.ops]): a native run may start again. */
     fun pageReleased() {
@@ -208,45 +237,56 @@ object NativeMailWatcher {
     fun forget(context: Context, userId: String? = null, alsoCursor: Boolean = false) {
         val app = context.applicationContext
         MailWatchVault.order.forgetSent()
-        MailWatchVault.ops.execute {
-            val erased = MailWatchVault.erase(app, userId, alsoCursor = false, seen = null) ?: 0
-            val watch = lock.withLock { watchRun }
-            fun concerned(run: Run): Boolean {
-                val account = run.account
-                return userId == null || account == null || account == userId || !MailWatchVault.stillArmed(app, account)
-            }
-            val stopWatch = watch?.takeIf(::concerned)
-            stopWatch?.stop(forget = true)
-            stopWatch?.thread?.join()
-            // Every run that could write this account's cursor is joined: it goes now, for good.
-            if (alsoCursor && userId != null) MailWatchVault.eraseCursor(app, userId)
-            if (watch != null && stopWatch == null) {
-                Log.i(TAG, "forget: the native run watches another account - left running")
-                return@execute
-            }
-            val stopped = stopWatch != null
-            if (erased == 0 && !stopped) {
-                // The mail-off forget of every launch, with nothing armed: no news (re-review P2).
-                Log.d(TAG, "forget: nothing sealed and no native run - nothing to do")
-                return@execute
-            }
-            unregisterNetwork(app)
-            if (forgetTellsService(erased, stopped, MailWatchService.running)) {
-                try {
-                    app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
-                } catch (e: IllegalStateException) {
-                    // A process with no foreground may not start a service; then none holds a watch either.
-                    Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
-                }
-            }
-            Log.i(TAG, "forgotten: $erased copy file(s) erased, native run stopped: $stopped") // log-safe: a count and a boolean
+        MailWatchVault.ops.execute(forgetMailOp({ forgetNow(app, userId, alsoCursor) }, { tellForgotten(app) }, threw("forget")))
+    }
+
+    /** [forget]'s body, on [MailWatchVault.ops]. */
+    private fun forgetNow(app: Context, userId: String?, alsoCursor: Boolean) {
+        val erased = MailWatchVault.erase(app, userId, alsoCursor = false, seen = null) ?: 0
+        val watch = lock.withLock { watchRun }
+        fun concerned(run: Run): Boolean {
+            val account = run.account
+            return userId == null || account == null || account == userId || !MailWatchVault.stillArmed(app, account)
+        }
+        val stopWatch = watch?.takeIf(::concerned)
+        stopWatch?.stop(forget = true)
+        stopWatch?.thread?.join()
+        // Every run that could write this account's cursor is joined: it goes now, for good - and
+        // the shown list with it, its notices cancelled (no watch will take them down any more).
+        if (alsoCursor && userId != null) {
+            MailWatchVault.eraseCursor(app, userId)
+            MailShownNotices.erase(app, userId)
+        }
+        if (watch != null && stopWatch == null) {
+            Log.i(TAG, "forget: the native run watches another account - left running")
+            return
+        }
+        val stopped = stopWatch != null
+        if (erased == 0 && !stopped) {
+            // The mail-off forget of every launch, with nothing armed: no news (re-review P2).
+            Log.d(TAG, "forget: nothing sealed and no native run - nothing to do")
+            return
+        }
+        unregisterNetwork(app)
+        if (forgetTellsService(erased, stopped, MailWatchService.running)) tellForgotten(app)
+        Log.i(TAG, "forgotten: $erased copy file(s) erased, native run stopped: $stopped") // log-safe: a count and a boolean
+    }
+
+    /** Tells the service the copy is forgotten: a NATIVE watch leaves the foreground. */
+    private fun tellForgotten(app: Context) {
+        try {
+            app.startService(MailWatchService.intentFor(app, MailWatchCommand.Forgotten))
+        } catch (e: IllegalStateException) {
+            // A process with no foreground may not start a service; then none holds a watch either.
+            Log.i(TAG, "forget: the service was not told (${e.javaClass.simpleName}) - none runs")
         }
     }
 
     /** The platform side of one [Run]. */
     private class Ports(private val context: Context, private val run: Run) : NativeMailPorts {
         /** The copy's writes seen at the last open: the run's own erase never removes a newer copy. */
-        private var seenAtOpen: Long? = null
+        var seenAtOpen: Long? = null
+            private set
 
         override fun call(body: JSONObject, token: String?): JSONObject {
             checkStopped()
@@ -297,7 +337,14 @@ object NativeMailWatcher {
             }
         }
 
-        override fun notify(fresh: List<NativeInboxItem>) = postNotices(context, fresh)
+        override fun notify(fresh: List<NativeInboxItem>) = postNotices(context, run.account, fresh)
+
+        override fun shownNotices(): List<Long> = run.account?.let { MailShownNotices.shown(context, it) }.orEmpty()
+
+        override fun clearNotices(gone: List<Long>): MailGroupSummary {
+            val account = run.account ?: return MailGroupSummary.KEEP
+            return MailShownNotices.clear(context, account, gone)
+        }
 
         override fun pause(ms: Long) = run.lock.withLock {
             checkStopped()
@@ -311,6 +358,10 @@ object NativeMailWatcher {
 
         override fun log(line: String) {
             Log.i(TAG, line) // log-safe: the run's lines name codes, counts, item ids and class names - never content
+        }
+
+        override fun debug(line: String) {
+            Log.d(TAG, line) // log-safe: the same lines as `log`, when nothing changed
         }
 
         /**
@@ -355,8 +406,16 @@ object NativeMailWatcher {
         }
     }
 
-    /** The page's `postMailNotices`, with the app's own words. */
-    private fun postNotices(context: Context, fresh: List<NativeInboxItem>) {
+    /**
+     * The page's `postMailNotices`, with the app's own words. The single notices go through
+     * [MailShownNotices.post], which lists each for [userId] so it is taken down once its mail is read.
+     */
+    private fun postNotices(context: Context, userId: String?, fresh: List<NativeInboxItem>) {
+        if (!nativeNoticesPosted(MainActivity.isInForeground, MailWatchBridge.mailTabShown)) {
+            // The page's rule: the reader looks at the Mail tab, the mail is seen landing.
+            Log.i(TAG, "${fresh.size} new mail(s) - the Mail tab is on screen, nothing posted")
+            return
+        }
         val res = appLocaleContext(context)
         val texts = NativeNoticeTexts(
             res.getString(R.string.mail_sender_unknown),
@@ -375,10 +434,18 @@ object NativeMailWatcher {
             return
         }
         Log.i(TAG, "${fresh.size} new mail notification(s) to post")
+        val notices = mutableListOf<MailNotice>()
         for (item in fresh) {
             val notice = nativeNoticeOf(item, texts) ?: continue
-            notice.fold(onSuccess = { MailWatchBridge.post(context, it) }, onFailure = { refused(it) })
+            notice.fold(onSuccess = { notices += it }, onFailure = { refused(it) })
         }
+        if (userId == null) {
+            // Never after a sign-in (the run's account is set there): said, and posted untracked.
+            Log.e(TAG, "ERROR: ${notices.size} notice(s) with no account - posted untracked")
+            for (notice in notices) MailWatchBridge.post(context, notice)
+            return
+        }
+        MailShownNotices.post(context, userId, notices)
     }
 
     private fun refused(error: Throwable) {
@@ -393,8 +460,10 @@ object NativeMailWatcher {
             if (networkCallback != null) return
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val run = lock.withLock { watchRun } ?: return
-                    run.lock.withLock { run.wake.signalAll() }
+                    guardedMailOp(threw("network wake")) {
+                        val run = lock.withLock { watchRun } ?: return@guardedMailOp
+                        run.lock.withLock { run.wake.signalAll() }
+                    }.run()
                 }
             }
             try {

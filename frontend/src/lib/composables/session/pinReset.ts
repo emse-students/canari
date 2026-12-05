@@ -5,17 +5,21 @@ import { restartsAsNewDevice, type LoginErrorCode } from './loginErrors';
 /**
  * The "forgot PIN" reset's ORDER, which is its whole mechanism (rounds 6 to 10 of the review of #2919).
  *
- * 0. `serverSaltFingerprint` - the server's salt NOW, the basis the stage journals. No answer: nothing
- *    is moved and the server is not asked. No PIN on the server: there is nothing to reset there, so
- *    the local state is reset alone - staged and committed at once, logged (round 10).
- * 1. `stage` - the account's local MLS state is SET APART, never removed, once a signed-out session's
- *    final checkpoint has landed. Refused: nothing moved, and the server is NOT asked.
- * 2. `askServer` - the server resets the PIN. A DEFINITE REFUSAL (a 4xx, {@link PinResetRefusedError}):
- *    `rollback` puts the state back, so the old PIN still opens it. ANYTHING ELSE - a transport failure,
- *    a 5xx - is NO ANSWER, never read as a refusal: the server may have reset the PIN and lost its
- *    reply. It is decided like a page that is gone, by the salt: the same salt rolls back, none or
- *    another goes on to the commit, and a salt the server will not say either hands the reset over to
- *    the settle every sign-in attempt runs (`handOver`), the failure propagated.
+ * 0. `serverSaltFingerprint` - the server's salt NOW. No answer: nothing is moved and the server is
+ *    not asked. No PIN on the server: there is nothing to reset there, so the local state is reset
+ *    alone - staged and committed at once, logged (round 10). Otherwise the ATTEMPT is minted from it
+ *    ({@link newPinResetAttempt}): the salt's fingerprint prefix and a random nonce, one per reset.
+ * 1. `stage` - the account's local MLS state is SET APART under the attempt, never removed, once a
+ *    signed-out session's final checkpoint has landed. Refused: nothing moved, the server NOT asked.
+ * 2. `askServer` - the server resets the PIN for this attempt, ONLY if its salt is still the one the
+ *    attempt names, and once. A DEFINITE REFUSAL (a 4xx, {@link PinResetRefusedError}) or `fenced`:
+ *    `rollback` puts the state back, so the old PIN still opens it. `superseded` - another device
+ *    reset the PIN first: the old PIN opens nothing any more, so the reset goes on to its commit.
+ *    ANYTHING ELSE - a transport failure, a 5xx - is NO ANSWER, never read as a refusal: the server
+ *    may have reset the PIN and lost its reply. It is decided like a page that is gone
+ *    ({@link decideStagedReset}): the attempt is FENCED first, so it can never land after the
+ *    decision, then read by its fate and the salt; a server that will not say hands the reset over
+ *    to the settle every sign-in attempt runs (`handOver`), the failure propagated.
  * 3. `enterFirstSetup` - the moment the server has reset the PIN, before anything else can fail: the
  *    old PIN opens nothing any more, so the next PIN typed must be read as a NEW one, never as an
  *    unlock - which would meet no state and be misread as a PIN rotated elsewhere.
@@ -28,8 +32,11 @@ import { restartsAsNewDevice, type LoginErrorCode } from './loginErrors';
 export interface PinResetSteps {
   /** {@link serverPinSaltFingerprint} for the account; throws when the server does not answer. */
   serverSaltFingerprint: () => Promise<string | null>;
-  stage: (serverBasis: string) => Promise<void>;
-  askServer: () => Promise<void>;
+  /** {@link fencePinResetAttempt} for the account; throws when the server does not answer. */
+  fence: (attempt: string) => Promise<PinResetAttemptFate>;
+  stage: (attempt: string) => Promise<void>;
+  /** `pin-reset` for the attempt ({@link pinResetAnswerOf}); throws when there is no answer. */
+  askServer: (attempt: string) => Promise<PinResetAnswer>;
   rollback: () => Promise<void>;
   /** Hands this page's staged reset over to the settle of the next sign-in attempt. */
   handOver: () => Promise<void>;
@@ -47,6 +54,55 @@ export class PinResetRefusedError extends Error {
     super(`Server-side PIN reset refused (${status}).`);
     this.name = 'PinResetRefusedError';
   }
+}
+
+/**
+ * The server answered that this attempt was FENCED by a settle before it arrived: nothing was reset,
+ * and the state is put back. Only a settle fences, so meeting it on a live reset is a defect upstream.
+ */
+export class PinResetFencedError extends Error {
+  constructor() {
+    super('Server-side PIN reset: this attempt was fenced before it arrived - nothing was reset.');
+    this.name = 'PinResetFencedError';
+  }
+}
+
+/**
+ * What `pin-reset` did with an attempt (`security.controller.ts`, `PinResetOutcome`): `applied` - the
+ * PIN is reset; `superseded` - the PIN it was asked against was already reset by another device,
+ * nothing done; `fenced` - a settle closed the attempt before it arrived, nothing done.
+ */
+type PinResetAnswer = 'applied' | 'superseded' | 'fenced';
+
+/**
+ * The fate of an attempt `pin-reset-fence` answers: `applied` - it reset the PIN; `fenced` - it did
+ * not and never will. `unfenced`: the server predates the fence (a `404`, the store build ahead of
+ * its server - legacy-compatibility.md), so an attempt still in flight may yet land.
+ */
+type PinResetAttemptFate = 'applied' | 'fenced' | 'unfenced';
+
+/** Lowercase hex of `bytes`. */
+function hexOf(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * MINTS THE ID OF ONE RESET ATTEMPT from the fingerprint of the salt it is asked against: that
+ * fingerprint's first 32 hex, then 32 hex of randomness. 64 lowercase hex, the shape the native
+ * journal already keeps as the reset's basis - so a page that is gone hands the attempt over with no
+ * new field. The prefix lets the server reset only the PIN the attempt was asked against, and a later
+ * settle compare the server's salt; the nonce makes two resets asked against one salt two attempts.
+ */
+export function newPinResetAttempt(saltFingerprint: string): string {
+  return saltFingerprint.slice(0, 32) + hexOf(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+/**
+ * Whether two values name the SAME salt: a salt fingerprint, an attempt, or a basis journalled by an
+ * older build (the whole fingerprint) - all compared on their first 32 hex.
+ */
+export function namesSameSalt(a: string, b: string): boolean {
+  return a.slice(0, 32) === b.slice(0, 32);
 }
 
 /**
@@ -73,8 +129,8 @@ async function rollBack(steps: PinResetSteps): Promise<void> {
 
 /** Runs the reset's steps in their order - see {@link PinResetSteps}. */
 export async function runPinReset(steps: PinResetSteps): Promise<void> {
-  const basis = await steps.serverSaltFingerprint();
-  if (basis === null) {
+  const salt = await steps.serverSaltFingerprint();
+  if (salt === null) {
     steps.log(
       '[PIN_RESET] the server holds no PIN for this account - nothing to reset there, the local state is reset alone'
     );
@@ -84,10 +140,12 @@ export async function runPinReset(steps: PinResetSteps): Promise<void> {
     steps.log('[PIN_RESET] MLS state wiped - choose a new PIN.');
     return;
   }
+  const attempt = newPinResetAttempt(salt);
   steps.log('[PIN_RESET] setting the local MLS state apart');
-  await steps.stage(basis);
+  await steps.stage(attempt);
+  let answer: PinResetAnswer | null = null;
   try {
-    await steps.askServer();
+    answer = await steps.askServer(attempt);
   } catch (e) {
     if (e instanceof PinResetRefusedError) {
       steps.log(
@@ -96,13 +154,13 @@ export async function runPinReset(steps: PinResetSteps): Promise<void> {
       await rollBack(steps);
       throw e;
     }
-    // NO ANSWER IS NOT A REFUSAL: decided by the salt, as a page that is gone is.
+    // NO ANSWER IS NOT A REFUSAL: decided as a page that is gone is.
     steps.log(
-      `[PIN_RESET] the server did not answer the reset - whether it reset the PIN is read from its salt: ${String(e)}`
+      `[PIN_RESET] the server did not answer the reset - whether it reset the PIN is asked: ${String(e)}`
     );
-    let now: string | null;
+    let decision: StagedResetDecision;
     try {
-      now = await steps.serverSaltFingerprint();
+      decision = await decideStagedReset(attempt, steps);
     } catch (f) {
       steps.log(
         `[PIN_RESET] ERROR: the server does not say whether it reset the PIN - the reset stays unsettled, settled at the next sign-in attempt online: ${String(f)}`
@@ -110,21 +168,94 @@ export async function runPinReset(steps: PinResetSteps): Promise<void> {
       await steps.handOver();
       throw e;
     }
-    if (now === basis) {
-      steps.log(
-        '[PIN_RESET] the salt is unchanged - the server did not reset the PIN, the local state is put back'
-      );
+    if (decision.action === 'rollback') {
       await rollBack(steps);
       throw e;
     }
+  }
+  if (answer === 'fenced') {
+    // Only a settle fences, and this page settles only after its own ask failed: accused.
+    steps.log('[PIN_RESET] ERROR: the server says this attempt was fenced - nothing was reset');
+    await rollBack(steps);
+    throw new PinResetFencedError();
+  }
+  if (answer === 'superseded') {
     steps.log(
-      '[PIN_RESET] the salt is gone or changed - the server reset the PIN, its answer was lost'
+      '[PIN_RESET] the PIN was reset by another device first - the old PIN opens nothing, the reset goes on'
     );
   }
   steps.enterFirstSetup();
   steps.log('[PIN_RESET] the server reset the PIN - the gate now asks for a new one');
   await steps.commit();
   steps.log('[PIN_RESET] MLS state wiped - choose a new PIN.');
+}
+
+/** What {@link decideStagedReset} decided, and whether the server holds a PIN now. */
+interface StagedResetDecision {
+  action: 'commit' | 'rollback';
+  serverHoldsPin: boolean;
+}
+
+/** The server facts {@link decideStagedReset} reads. */
+interface StagedResetFacts {
+  fence: (attempt: string) => Promise<PinResetAttemptFate>;
+  serverSaltFingerprint: () => Promise<string | null>;
+  log: (msg: string) => void;
+}
+
+/**
+ * DECIDES A STAGED RESET WHOSE ANSWER WAS LOST, from the server's durable facts - never from a guess,
+ * and never from the salt alone (2026-12-02, backlog "PIN salt between two devices").
+ *
+ * 1. The attempt is FENCED first: from then on it is `applied` or it never will be, so nothing can
+ *    land after the decision - the salt alone could not say whether a request was still in flight,
+ *    and a reset arriving after a rollback deleted the PIN under the state just put back.
+ * 2. `applied`: this attempt reset the PIN - commit.
+ * 3. `fenced`: the salt is read. The SAME salt is the PIN the attempt was asked against, intact -
+ *    roll back. Another or none: ANOTHER device's reset (the old PIN opens nothing and this device's
+ *    footprint was purged by it) - commit, said as such.
+ * 4. `unfenced` (an older server): the salt alone decides, as before the fence, accused.
+ *
+ * A basis staged with no PIN on the server ({@link noServerPinBasis}) was never asked of the server:
+ * commit, nothing fenced. Throws when the server does not answer - "unknown" is never either answer.
+ */
+async function decideStagedReset(
+  basis: string,
+  facts: StagedResetFacts
+): Promise<StagedResetDecision> {
+  if (basis === (await noServerPinBasis())) {
+    const now = await facts.serverSaltFingerprint();
+    facts.log('[PIN_RESET] the reset was staged with no PIN on the server - it is committed');
+    return { action: 'commit', serverHoldsPin: now !== null };
+  }
+  const fate = await facts.fence(basis);
+  const now = await facts.serverSaltFingerprint();
+  const serverHoldsPin = now !== null;
+  if (fate === 'applied') {
+    facts.log('[PIN_RESET] the server says this attempt reset the PIN - committed');
+    return { action: 'commit', serverHoldsPin };
+  }
+  if (fate === 'unfenced') {
+    // ACCUSED: the primary path (the fence) is missing, so the decision below can be undone by a
+    // request still in flight. Its rate tells when every estate runs the fence.
+    const line =
+      '[PIN_RESET] ERROR: the server does not fence reset attempts (an older server) - decided by the salt alone, and a request still in flight may yet land';
+    console.error(line);
+    facts.log(line);
+  }
+  if (now !== null && namesSameSalt(now, basis)) {
+    facts.log('[PIN_RESET] the salt is unchanged - the server did not reset the PIN, rolled back');
+    return { action: 'rollback', serverHoldsPin };
+  }
+  // `fenced` with another salt is ANOTHER reset - another device's, or, for a basis journalled by a
+  // build before the fence (the bare salt fingerprint, never sent as an attempt), possibly this very
+  // reset sent without one. Either way the PIN this state was asked against is gone.
+  facts.log(
+    fate === 'fenced'
+      ? '[PIN_RESET] this attempt is not recorded as having reset the PIN, yet the salt changed - another reset (another device, or a request from before the fence) - the old PIN opens nothing, committed'
+      : '[PIN_RESET] the salt is gone or changed - the PIN was reset, committed'
+  );
+  return { action: 'commit', serverHoldsPin };
 }
 
 /**
@@ -134,10 +265,9 @@ export async function runPinReset(steps: PinResetSteps): Promise<void> {
  * salt later, says whether the PIN was reset.
  */
 export async function pinSaltFingerprint(salt: string): Promise<string> {
-  const digest = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt))
+  return hexOf(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt)))
   );
-  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** How the server is reached for {@link serverPinSaltFingerprint}. */
@@ -177,6 +307,65 @@ export async function serverPinSaltFingerprint(
 }
 
 /**
+ * Fences reset `attempt` of `userId` on the server (`POST pin-reset-fence`) and returns its fate.
+ * A `404` FROM THE SERVICE is an older server with no fence (`unfenced`): NestJS answers an unknown
+ * route as JSON carrying `statusCode: 404`. A 404 without that body (a proxy's page, a route the
+ * edge does not pass) is not the service's answer and THROWS, like any other failure - "unknown" is
+ * never read as a fate.
+ */
+export async function fencePinResetAttempt(
+  userId: string,
+  attempt: string,
+  { baseUrl, token, fetchFn }: PinServer
+): Promise<PinResetAttemptFate> {
+  const res = await pinServerRequest(
+    {
+      baseUrl,
+      route: 'pin-reset-fence',
+      init: {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ userId, attempt }),
+      },
+    },
+    fetchFn
+  );
+  if (res.status === 404 && (await isServiceNotFound(res))) return 'unfenced';
+  if (!res.ok) throw new Error(`pin-reset-fence answered ${res.status}`);
+  const { state } = (await res.json()) as { state: unknown };
+  if (state !== 'applied' && state !== 'fenced')
+    throw new Error('pin-reset-fence answered no state');
+  return state;
+}
+
+/** Whether a 404 is the NestJS service's own "no such route" (JSON, `statusCode: 404`). */
+async function isServiceNotFound(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.json()) as { statusCode?: unknown };
+    return body?.statusCode === 404;
+  } catch {
+    // Not JSON: a proxy's page, not the service - the caller throws on it.
+    return false;
+  }
+}
+
+/**
+ * Reads what `pin-reset` answered: a 4xx is a {@link PinResetRefusedError}, a 5xx no answer (thrown),
+ * and a 2xx its `outcome`. A 2xx with none is a server older than the attempt, which resets
+ * unconditionally - `applied`.
+ */
+export async function pinResetAnswerOf(res: Response): Promise<PinResetAnswer> {
+  if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
+  if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
+  const { outcome } = (await res.json()) as { outcome?: unknown };
+  if (outcome === undefined) return 'applied';
+  if (outcome !== 'applied' && outcome !== 'superseded' && outcome !== 'fenced') {
+    throw new Error(`Server-side PIN reset answered an unknown outcome.`);
+  }
+  return outcome;
+}
+
+/**
  * The steps of {@link settleUnsettledPinReset}, injected so the decision is tested on its own.
  */
 export interface UnsettledPinResetSteps {
@@ -184,6 +373,8 @@ export interface UnsettledPinResetSteps {
   adopt: () => Promise<string | null>;
   /** {@link serverPinSaltFingerprint} for the account; throws when the server does not answer. */
   serverSaltFingerprint: () => Promise<string | null>;
+  /** {@link fencePinResetAttempt} for the account; throws when the server does not answer. */
+  fence: (attempt: string) => Promise<PinResetAttemptFate>;
   /** The server reset the PIN: what was set apart is removed, as the reset's own commit does. */
   commit: () => Promise<void>;
   /** The server did not: the stage is undone, so the old PIN still opens the state. */
@@ -232,9 +423,9 @@ export function oneSettlePerAccount<T>(
  * reload AFTER the server reset the PIN sent the account back to an old PIN that opens nothing, the
  * loop the reset exists to leave.
  *
- * - No PIN on the server, or a salt whose fingerprint differs from the one journalled at the stage:
- *   the server reset the PIN (and a new one may have been chosen since) - COMMIT.
- * - The same salt: the server did not reset it - ROLL BACK.
+ * - Decided by {@link decideStagedReset}: the attempt FENCED, then its fate and the salt - this
+ *   attempt or another device's reset COMMITS (and a new PIN may have been chosen since), the same
+ *   salt with the attempt fenced ROLLS BACK, and nothing can land after the decision.
  * - No answer: nothing is guessed. The reset stays ADOPTED, the account's sign-in stays refused
  *   natively (`RESET_UNSETTLED`), and the next attempt - of this page too: an adopted reset is
  *   adopted again - asks again (round 10).
@@ -245,25 +436,25 @@ export async function settleUnsettledPinReset(
   const basis = await steps.adopt();
   if (basis === null) return 'none';
   steps.log("[PIN_RESET] a reset left by a page that is gone is settled from the server's answer");
-  let now: string | null;
+  let decision: StagedResetDecision;
   try {
-    now = await steps.serverSaltFingerprint();
+    decision = await decideStagedReset(basis, steps);
   } catch (e) {
     steps.log(
       `[PIN_RESET] ERROR: the server did not say whether the PIN was reset - the reset stays unsettled, and this account's sign-in refused until it answers: ${String(e)}`
     );
     return 'unanswered';
   }
-  if (now === basis) {
+  if (decision.action === 'rollback') {
     await steps.rollback();
     steps.log('[PIN_RESET] the server did not reset the PIN - the local state is put back');
     return 'rolled_back';
   }
   await steps.commit();
   steps.log(
-    `[PIN_RESET] the server reset the PIN (${now === null ? 'no PIN registered' : 'another salt'}) - the reset is committed`
+    `[PIN_RESET] the PIN was reset (${decision.serverHoldsPin ? 'a PIN chosen since' : 'no PIN registered'}) - the reset is committed`
   );
-  return now === null ? 'committed' : 'committed_pin_chosen';
+  return decision.serverHoldsPin ? 'committed_pin_chosen' : 'committed';
 }
 
 /**

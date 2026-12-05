@@ -1,8 +1,31 @@
 ## P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
+_2026-11-29: moved to 1.8.5 - built on a merge request the owner merges, not yet merged._
+
+**BUILT, on a merge request** (2026-11-29): Le Cercle !45 (gitlab.emse.fr `rootz/le-cercle`, branch
+`feat/alumni-merge`), brought up to date with Le Cercle's `main` - whose `09-menu_items_draft.sql`
+took version 9, so the transfer migration is `db/sql/migrate/10-ledger_transfer.sql` and
+`EXPECTED_SCHEMA_VERSION` is 10. `src/lib/server/canari/alumni-merge.ts` (the route's answers),
+`src/lib/server/db/users/alumni-merge.ts` (one transaction), the verifier vendored byte-identically
+with `vendored.test.ts`; `alumni-merge.test.ts` and `db/scripts/migrate.test.ts` prove every case
+listed below (352 tests pass). An `erase` closes the duplicate as a deletion does: its balance leaves
+through a `cashout`. After the review of 2026-11-29: a top-up already parked, under whatever
+subject the merge re-filed it, is answered `202` duplicate before the account is read, so Canari's
+re-send under the duplicate's id never meets a `410`; the erase mode accuses parked top-ups even with
+no row; the handoff redemptions stay to their expiry; a merged account's totals count the transfer.
+Canari's side of the same money path is [its own entry](alumni-merge-cercle-webhook-deliveries-follow-the-target.md). Owed: the owner's merge (GitLab; reviewed GO at `cd86a45e` on 2026-11-29, merged AFTER !43 and !46), the deploy - which runs migration 10 on the
+production database, so a backup first as for any migration - then the reading owed, by the lead, once it is deployed: the site's next `[ALUMNI_MERGE_SITE]` call from
+core-service turns its job from UNREADY to done (`outcome` on the admin page's site state), and the
+site's own log carries `[ALUMNI_MERGE]` with the job id and subject prefixes only. Until then Canari's
+jobs for it stay UNREADY (404), asked again daily, and nothing is lost.
+Then `bun run db:check` agrees the balances with the ledger.
 
 Code in the Le Cercle repository; the entry lives here by the ecosystem convention. The design is
 D52-D54 in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183).
@@ -42,3 +65,8 @@ The answers Canari classifies, on the status and a typed body field: a refused t
 daily); Canari's keys unreachable `503 { outcome: 'keys_unavailable' }`; never a `404` once the path is
 served. The tests: an `erase` erases and answers `erased`, a replay `absent`; an erase naming a target
 and a transfer without one refused.
+
+**Two P3 follow-ups of the 2026-11-29 review (not blocking the merge):** (1) the early `202` for a
+parked top-up delays one whose apply failed at the sign-in to the NEXT sign-in; (2) in the `erase` mode
+with an old parked row, the early `202` should be skipped when the row is still filed under the re-sent
+subject and that account is closed, so Canari's re-send ladder and Le Cercle agree on the outcome.

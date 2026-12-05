@@ -32,10 +32,23 @@ export const ACCOUNT_KEY = {
    */
   deviceId: (userId: string) => `mls_device_id_${userId}`,
   /**
+   * `visitorSession.ts`: the account's session on this browser is a PASSING-COMPUTER one, written from
+   * the server's sign-in answer (docs/wiki/visitor-sign-in.md). One key per account.
+   */
+  visitorAccount: (userId: string) => `canari.visitor.account.${userId}`,
+  /** `visitorSession.ts`: an ordinary sign-in took the account's passing device over, until bound. */
+  visitorTakeover: (userId: string) => `canari.visitor.takeover.${userId}`,
+  /**
    * `pinFirstSetup.ts`: the server has ACCEPTED or REGISTERED this account's PIN on this device - the
    * one local fact that may draw the gate as "returning" without asking `pin-status`.
    */
   pinProven: (userId: string) => `canari_pin_proven:v1:${userId}`,
+  /**
+   * `pinSaltSealedUnder.ts`: the fingerprint of the account PIN salt this device's local state was
+   * last opened under - not a secret (the server serves the salt), the fact that tells a PIN reset
+   * elsewhere from a PIN changed elsewhere.
+   */
+  pinSaltSealedUnder: (userId: string) => `canari_pin_salt_sealed_under:v1:${userId}`,
   /**
    * `BaseMlsService.retireAbandonedDevices`: this install's OWN previous device ids, abandoned by a
    * rotation and not yet confirmed deleted on the server - a JSON array, emptied as each delete lands.
@@ -63,6 +76,23 @@ export const ACCOUNT_KEY = {
   /** `postCommentDraft.ts`: the account's unsent comment on one post. */
   postCommentDraft: (userId: string, postId: string) =>
     `canari_post_comment_draft:${userId}:${postId}`,
+  /**
+   * `localDraft.ts`: what the account was typing on one screen (`<kind>:<scope>`) and no server holds
+   * yet - one key per screen and target. Called with `''` it is the prefix every sign-out erases.
+   */
+  localDraft: (userId: string, slot: string) => `canari_local_draft:v1:${userId}:${slot}`,
+  /**
+   * `sealedDraftStore.ts`: what the account is typing that is personal text, SEALED under the device
+   * key (form answers). Called with `''` it is the prefix every sign-out erases and a key change re-seals.
+   */
+  sealedLocalDraft: (userId: string, slot: string) =>
+    `canari_sealed_local_draft:v1:${userId}:${slot}`,
+  /**
+   * `mail/mailLocalDraft.ts`: a mail being written, SEALED under the device key (a school mail is
+   * private text). Its slot names the mailbox. Called with `''` it is the prefix the mailbox sign-out,
+   * a closed mailbox and every Canari sign-out erase.
+   */
+  mailLocalDraft: (userId: string, slot: string) => `canari_mail_local_draft:v1:${userId}:${slot}`,
   /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
@@ -99,6 +129,16 @@ export const ACCOUNT_KEY = {
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
   /**
+   * `chat/historyAddressing.ts`: the admissions whose inviter's push this device still awaits (group,
+   * inviter), so a page started after the Welcome accepts the push the admission solicited.
+   */
+  historyJoinAsks: (userId: string) => `mls_history_join_asks:v1:${userId}`,
+  /**
+   * `chat/historyAddressing.ts`: the request ids of the history asks this device made and that no
+   * answerer closed yet - ids only, never the key that opens an answer, which stays in page memory.
+   */
+  historyAsksMade: (userId: string) => `mls_history_asks_made:v1:${userId}`,
+  /**
    * `chat/notepadMigration.ts`: the server has said this account holds no notepad (moved, or never
    * written), so later sessions ask nothing. Wiped with the account: the next sign-in asks once more.
    */
@@ -130,6 +170,19 @@ export const ACCOUNT_KEY = {
    * the one key here whose content alone makes leaving it behind a leak.
    */
   salonUnsent: (userId: string) => `canari.salon-unsent.${userId.toLowerCase()}`,
+  /**
+   * `salonUnsent.ts`: the FILE entries of the unsent ledger (a salon attachment kept for a restart: its
+   * descriptor and the key that opens the bytes in the outbox blob store), apart from the texts so a
+   * build that predates them never reads one as an empty text (lower-cased).
+   */
+  salonUnsentFiles: (userId: string) => `canari.salon-unsent-files.${userId.toLowerCase()}`,
+  /**
+   * `chat/owedWrites.ts`: the writes owed to the server whatever the page's life - a salon edit, a
+   * salon reaction, a moderation report - each with its client id and payload (lower-cased). Content
+   * of the account's own composing, so the deletion erases it; a sign-out keeps it, owed to that
+   * account's next session and never sent under another.
+   */
+  owedWrites: (userId: string) => `canari.owed-writes.${userId.toLowerCase()}`,
   /** `salonReadMarkQueue.ts`: the salon read marks still owed to the server (lower-cased). */
   salonReadMarks: (userId: string) => `canari.salonReadMarks.${userId.toLowerCase()}`,
   /**
@@ -271,6 +324,16 @@ export const ACCOUNT_KEY = {
    * JSON array of `userId:deviceId`, keyed by this device because the pins are its own.
    */
   refusedDevices: (userId: string, deviceId: string) => `mls_refused_devices:${userId}:${deviceId}`,
+  /**
+   * `minesweeper/pendingSubmits.ts`: the won ranked games whose submit the server has not ANSWERED -
+   * challenge id and the timed move log, resent until answered.
+   */
+  minesweeperPendingSubmits: (userId: string) => `canari_minesweeper_pending_submits:v1:${userId}`,
+  /**
+   * `minesweeper/spareChallenge.ts`: the ONE ranked challenge this device holds in advance, so a
+   * ranked game can start offline - its id and seed, no secret (the seed is the client's to see).
+   */
+  minesweeperSpareChallenge: (userId: string) => `canari_minesweeper_spare_challenge:v1:${userId}`,
 } as const;
 
 /** The Tauri store (`@tauri-apps/plugin-store`) that mirrors {@link ACCOUNT_KEY}`.lastActive`. */
@@ -299,7 +362,10 @@ function exactKeys(userId: string): string[] {
   return [
     ACCOUNT_KEY.sendRatchetLedger(userId),
     ACCOUNT_KEY.deviceId(userId),
+    ACCOUNT_KEY.visitorAccount(userId),
+    ACCOUNT_KEY.visitorTakeover(userId),
     ACCOUNT_KEY.pinProven(userId),
+    ACCOUNT_KEY.pinSaltSealedUnder(userId),
     ACCOUNT_KEY.retiringDeviceIds(userId),
     ACCOUNT_KEY.owedInvitations(userId),
     ACCOUNT_KEY.owedRemovalNotices(userId),
@@ -315,12 +381,16 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.historyJoinAsks(userId),
+    ACCOUNT_KEY.historyAsksMade(userId),
     ACCOUNT_KEY.notepadMoved(userId),
     ACCOUNT_KEY.historyGrantsIssued(userId),
     ACCOUNT_KEY.admissionLedger(userId),
     ACCOUNT_KEY.historyClosedSeen(userId),
     ACCOUNT_KEY.pagedHistoryAnswer(userId),
     ACCOUNT_KEY.salonUnsent(userId),
+    ACCOUNT_KEY.salonUnsentFiles(userId),
+    ACCOUNT_KEY.owedWrites(userId),
     ACCOUNT_KEY.salonReadMarks(userId),
     ACCOUNT_KEY.dmReadMarks(userId),
     ACCOUNT_KEY.dmServerReadMarks(userId),
@@ -341,6 +411,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSealedPassword(userId),
     ACCOUNT_KEY.mailWatchCursor(userId),
     ACCOUNT_KEY.mailNotifications(userId),
+    ACCOUNT_KEY.minesweeperPendingSubmits(userId),
+    ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];
 }
 
@@ -360,6 +432,9 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.leafRefresh(userId, ''),
     ACCOUNT_KEY.refusedDevices(userId, ''),
     ACCOUNT_KEY.postCommentDraft(userId, ''),
+    ACCOUNT_KEY.localDraft(userId, ''),
+    ACCOUNT_KEY.sealedLocalDraft(userId, ''),
+    ACCOUNT_KEY.mailLocalDraft(userId, ''),
   ];
 }
 

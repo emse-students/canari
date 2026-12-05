@@ -2,11 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   NATIVE_MAIL_EVENT,
+  announceAndroidMailTab,
   announceAndroidPageReplaced,
   armAndroidMailWatch,
   claimAndroidMailWatch,
   forgetAndroidMailWatch,
+  handAndroidMailWatchToNative,
   releaseAndroidMailWatch,
+  showAndroidMailTab,
 } from './androidMailWatch';
 
 /**
@@ -68,6 +71,18 @@ describe('the native watcher bridge (lot 4b)', () => {
     await expect(claimAndroidMailWatch()).rejects.toThrow('the port is closed');
   });
 
+  it('a claim the native side failed rejects on ITS OWN claim-failed - never left waiting', async () => {
+    bridge();
+    let settled = false;
+    const claimed = claimAndroidMailWatch().finally(() => (settled = true));
+    const { id } = sent[0] as { id: string };
+    answer('claim-failed', 'claim-0');
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    answer('claim-failed', id);
+    await expect(claimed).rejects.toThrow('could not hand the watch over');
+  });
+
   it('with no bridge, nothing native can run: the claim resolves at once', async () => {
     await expect(claimAndroidMailWatch()).resolves.toBeUndefined();
   });
@@ -97,6 +112,30 @@ describe('the native watcher bridge (lot 4b)', () => {
     ]);
   });
 
+  it('the hand-over to native is one op, and with no bridge it says so at error level', async () => {
+    bridge();
+    handAndroidMailWatchToNative();
+    expect(sent).toEqual([{ op: 'native' }]);
+    delete (window as unknown as { canariMail?: unknown }).canariMail;
+    const { Log } = await import('$lib/utils/Log');
+    const warn = vi.spyOn(Log, 'w');
+    handAndroidMailWatchToNative();
+    expect(warn).toHaveBeenCalledWith('MAIL-WATCH', expect.stringContaining('ERROR'));
+  });
+
+  it('a Mail route that spoke is not contradicted by the announce', () => {
+    bridge();
+    showAndroidMailTab(true);
+    announceAndroidMailTab();
+    showAndroidMailTab(false);
+    announceAndroidMailTab();
+    // The route spoke first: the document's announce adds nothing that could contradict it.
+    expect(sent).toEqual([
+      { op: 'view', mailTab: true },
+      { op: 'view', mailTab: false },
+    ]);
+  });
+
   it('a forget with no bridge sends nothing and does not throw', () => {
     expect(forgetAndroidMailWatch('u1')).toBe(false);
     expect(sent).toEqual([]);
@@ -108,5 +147,14 @@ describe('the native watcher bridge (lot 4b)', () => {
     expect(armAndroidMailWatch('u1', 'a@etu.emse.fr', 'pw')).toBe(false);
     expect(warn).toHaveBeenCalledWith('MAIL-WATCH', expect.stringContaining('ERROR'));
     expect(warn.mock.calls.flat().join(' ')).not.toContain('pw');
+  });
+
+  // Last: it re-imports the module (a fresh document), so the modules after it would be new ones.
+  it('a new document whose Mail route has not spoken says the tab is hidden', async () => {
+    vi.resetModules();
+    const fresh = await import('./androidMailWatch');
+    bridge();
+    fresh.announceAndroidMailTab();
+    expect(sent).toEqual([{ op: 'view', mailTab: false }]);
   });
 });

@@ -20,6 +20,7 @@
  * make a PIN change strand every record in flight.
  */
 import { idbCommitted, idbRequest } from '$lib/db/outboxBlob';
+import { IdbConnection } from '$lib/db/idbConnection';
 
 const DB_PREFIX = 'CanariDBTabCommit_';
 const DB_VERSION = 1;
@@ -65,7 +66,11 @@ export function isTabCommitAccountWiped(userId: string): boolean {
   return wipedAccounts.has(userId);
 }
 
-/** The account is signed in here again (a revoked device's account still exists): its store may open. */
+/**
+ * The account is SIGNED IN in this document again (a revoked device's account still exists): its
+ * store may open. Called by `saveUserLocally` on a sign-in, never because the document still names
+ * the account - that is what a stale tab does after another tab's wipe.
+ */
 export function readmitTabCommitAccount(userId: string): void {
   wipedAccounts.delete(userId);
 }
@@ -90,9 +95,30 @@ export interface TabCommitStore<R extends { id: string }> {
 
 /** {@link TabCommitStore} over the account's IndexedDB. */
 export class IdbTabCommitStore<R extends { id: string }> implements TabCommitStore<R> {
-  private db: Promise<IDBDatabase> | null = null;
+  /** The connection to the account's database, reopened when the system closes it. */
+  private readonly connection: IdbConnection;
 
-  constructor(readonly userId: string) {}
+  constructor(readonly userId: string) {
+    this.connection = new IdbConnection({
+      name: tabCommitDbName(userId),
+      version: DB_VERSION,
+      upgrade: (db) => {
+        if (!db.objectStoreNames.contains(REQUESTS)) {
+          db.createObjectStore(REQUESTS, { keyPath: 'id' });
+        }
+      },
+      // The account wipe's `deleteDatabase` (in ANY tab) asks every connection to go: this one
+      // does, and the account counts as wiped HERE too - its store stays closed until the account
+      // is signed in again ({@link readmitTabCommitAccount}), exactly as after a wipe in this tab.
+      onVersionChange: (event) => {
+        if (event.newVersion !== null) return 'close';
+        console.info('[TAB-COMMIT] store closed: the database is being deleted');
+        openedStores.delete(this);
+        wipedAccounts.add(userId);
+        return 'end';
+      },
+    });
+  }
 
   /**
    * Closes the connection, if one is open, and leaves the registry: a later call opens a new one
@@ -100,80 +126,51 @@ export class IdbTabCommitStore<R extends { id: string }> implements TabCommitSto
    */
   close(): void {
     openedStores.delete(this);
-    const db = this.db;
-    this.db = null;
-    void db?.then(
-      (open) => open.close(),
-      () => undefined
-    );
+    void this.connection.close();
   }
 
-  private open(): Promise<IDBDatabase> {
-    if (wipedAccounts.has(this.userId)) {
-      return Promise.reject(new TabCommitAccountWipedError(this.userId));
-    }
+  private async transaction(mode: IDBTransactionMode): Promise<IDBTransaction> {
+    if (wipedAccounts.has(this.userId)) throw new TabCommitAccountWipedError(this.userId);
+    // Ended by another tab's delete, and the account has been readmitted since: open again.
+    if (this.connection.isEnded) this.connection.readmit();
     // Registered while it may hold a connection, so a wipe can close it; `close` removes it.
     openedStores.add(this);
-    this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(tabCommitDbName(this.userId), DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(REQUESTS)) {
-          db.createObjectStore(REQUESTS, { keyPath: 'id' });
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        // The account wipe's `deleteDatabase` asks every connection to go: this one does.
-        db.onversionchange = () => {
-          console.info('[TAB-COMMIT] store closed: the database is being deleted');
-          db.close();
-          this.db = null;
-          openedStores.delete(this);
-        };
-        resolve(db);
-      };
-      req.onerror = () => {
-        this.db = null;
-        openedStores.delete(this);
-        reject(req.error);
-      };
-    });
-    return this.db;
+    try {
+      return await this.connection.transaction(REQUESTS, mode);
+    } catch (e) {
+      // No connection is held after a failed open: the registry says so.
+      if (!this.connection.isOpen) openedStores.delete(this);
+      throw e;
+    }
   }
 
   async get(id: string): Promise<R | null> {
-    const db = await this.open();
-    const tx = db.transaction(REQUESTS, 'readonly');
+    const tx = await this.transaction('readonly');
     const record = (await idbRequest(tx.objectStore(REQUESTS).get(id))) as R | undefined;
     return record ?? null;
   }
 
   async list(): Promise<R[]> {
-    const db = await this.open();
-    const tx = db.transaction(REQUESTS, 'readonly');
+    const tx = await this.transaction('readonly');
     return (await idbRequest(tx.objectStore(REQUESTS).getAll())) as R[];
   }
 
   async put(record: R): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(REQUESTS, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(REQUESTS).put(record);
     await done;
   }
 
   async delete(id: string): Promise<void> {
-    const db = await this.open();
-    const tx = db.transaction(REQUESTS, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     tx.objectStore(REQUESTS).delete(id);
     await done;
   }
 
   async update(id: string, change: (current: R | null) => R | 'delete' | null): Promise<R | null> {
-    const db = await this.open();
-    const tx = db.transaction(REQUESTS, 'readwrite');
+    const tx = await this.transaction('readwrite');
     const done = idbCommitted(tx);
     const store = tx.objectStore(REQUESTS);
     let after: R | null = null;

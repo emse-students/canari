@@ -7,6 +7,7 @@ import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isAppInForeground, onAppForegroundChange } from '$lib/utils/appForeground';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { onPageDeparture } from '$lib/utils/pageUnload';
 import { getIsTabLeader } from './tabLeader';
@@ -369,6 +370,11 @@ export async function syncConnectionAfterWsOpen(
       // messages arriving, which a device with no published KeyPackage never receives. So a
       // refusal no longer has rows claiming a repair is in progress behind it.
       showToast(m.chat_device_limit_reached({ max: e.max ?? '' }), 'error', 12_000);
+    } else if (isSuspendedFailure(e)) {
+      // The OS stopped the request (`suspensionEpoch.ts`); nothing failed on the server.
+      log(
+        "[KP] Publication cut by the app's suspension - welcome_request deferred to next connection"
+      );
     } else {
       log(`[KP] Publication failed (${e}) - welcome_request deferred to next connection`);
     }

@@ -1,4 +1,5 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 import {
   MailTransportError,
@@ -30,9 +31,26 @@ export function nativeEnd(end: NativeSocketEnd): TransportEnd {
   }
 }
 
+/**
+ * The most bytes one native write carries; a larger send is sliced. Equal to `MAX_WRITE_BYTES` in
+ * `mail_socket.rs`, which refuses a write past it (held equal by `the_page_slices_its_sends_at_the_cap`).
+ * Only an attachment's upload reaches it: a TLS record is 16 KiB.
+ */
+export const MAX_NATIVE_WRITE_BYTES = 1024 * 1024;
+
+/**
+ * What the ONE channel of a socket carries: the bytes read (an `ArrayBuffer`) and, last, how it
+ * ended. They share a channel because Tauri orders the messages of ONE channel only: a raw payload
+ * over 1 KiB reaches the page through an asynchronous fetch while a small JSON is evaluated at
+ * once, so an end on a channel of its own overtook the last bytes - a wrong password's answer,
+ * which the server sends right before it closes, was cut and said "check your connection".
+ */
+export type NativeSocketMessage = ArrayBuffer | NativeSocketEnd;
+
 /** The calls the transport makes, a seam for its test. */
 export interface NativeSocketBridge {
-  open(onData: Channel<ArrayBuffer>, onEnd: Channel<NativeSocketEnd>): Promise<number>;
+  open(onEvent: Channel<NativeSocketMessage>): Promise<number>;
+  /** Writes at most {@link MAX_NATIVE_WRITE_BYTES} to socket `id`. */
   write(id: number, bytes: Uint8Array): Promise<void>;
   close(id: number): Promise<void>;
   /** Closes every native socket; answers how many were open. */
@@ -40,11 +58,14 @@ export interface NativeSocketBridge {
   newChannel<T>(): Channel<T>;
 }
 
-/** The Tauri commands of `mail_socket.rs`. The write's body is RAW bytes, never a number array. */
+/**
+ * The Tauri commands of `mail_socket.rs`. A write's bytes are ONE base64 string argument, on every
+ * platform: Android's IPC carries every invoke as JSON (never a raw body), and a JSON array of numbers
+ * is what an IPC bridge makes of bytes otherwise (durable-rules, "Mobile and native").
+ */
 const tauriBridge: NativeSocketBridge = {
-  open: (onData, onEnd) => invoke<number>('mail_socket_open', { onData, onEnd }),
-  write: (id, bytes) =>
-    invoke<void>('mail_socket_write', bytes, { headers: { 'x-mail-socket': String(id) } }),
+  open: (onEvent) => invoke<number>('mail_socket_open', { onEvent }),
+  write: (id, bytes) => invoke<void>('mail_socket_write', { id, data: toBase64(bytes) }),
   close: (id) => invoke<void>('mail_socket_close', { id }),
   closeAll: () => invoke<number>('mail_socket_close_all'),
   newChannel: <T>() => new Channel<T>(),
@@ -87,37 +108,64 @@ export function tauriSocketTransport(bridge: NativeSocketBridge = tauriBridge): 
     await closePreviousDocument(bridge);
     Log.d('MAIL-SOCKET', 'opening the native socket');
     let ended = false;
-    const onData = bridge.newChannel<ArrayBuffer>();
-    onData.onmessage = (bytes) => {
-      if (!ended) handlers.onBytes(new Uint8Array(bytes));
-    };
-    const onEnd = bridge.newChannel<NativeSocketEnd>();
-    onEnd.onmessage = (end) => {
+    const onEvent = bridge.newChannel<NativeSocketMessage>();
+    onEvent.onmessage = (message) => {
+      // Told apart by shape: an end is an object with a `reason`, the bytes an `ArrayBuffer`.
+      if (!('reason' in message)) {
+        if (!ended) handlers.onBytes(new Uint8Array(message));
+        return;
+      }
       if (ended) return;
       ended = true;
-      const mapped = nativeEnd(end);
+      const mapped = nativeEnd(message);
       if (mapped.kind === 'failed') Log.w('MAIL-SOCKET', 'ended', mapped);
       else Log.d('MAIL-SOCKET', 'ended', mapped);
       handlers.onEnd(mapped);
     };
     let id: number;
     try {
-      id = await bridge.open(onData, onEnd);
+      id = await bridge.open(onEvent);
     } catch (err) {
       const kind = (err as { kind?: unknown } | null)?.kind;
       Log.w('MAIL-SOCKET', `could not open (${typeof kind === 'string' ? kind : 'unknown'})`, err);
       throw new MailTransportError('unreachable', `native socket: ${String(kind ?? err)}`);
     }
     Log.d('MAIL-SOCKET', `open id=${id}`);
-    return {
-      async send(bytes) {
-        if (ended) throw new MailTransportError('closed', `native socket ${id} ended`);
-        try {
-          await bridge.write(id, bytes);
-        } catch (err) {
-          Log.w('MAIL-SOCKET', `write to ${id} refused`, err);
-          throw new MailTransportError('closed', `native socket ${id} refused the write`);
+    /**
+     * SENDS ARE SERIALISED: each waits for the one before it, so the slices of a large send are never
+     * interleaved with another send's bytes - `close_notify` (`TlsConnection.close`) or the flush
+     * `onCiphertext` starts can race an attachment's upload, and interleaved TLS records are a
+     * corrupt stream. The tail never rejects, so one failure cannot wedge the sends after it.
+     */
+    let tail: Promise<void> = Promise.resolve();
+    /**
+     * Set when a write was refused. The refused send may have left part of its bytes on the socket,
+     * so the stream is no longer one the server can read: every later send rejects as `closed`
+     * without writing.
+     */
+    let refused = false;
+    const sendInTurn = async (bytes: Uint8Array): Promise<void> => {
+      if (ended) throw new MailTransportError('closed', `native socket ${id} ended`);
+      if (refused) {
+        Log.d('MAIL-SOCKET', `send to ${id} not written: an earlier write was refused`);
+        throw new MailTransportError('closed', `native socket ${id} refused an earlier write`);
+      }
+      try {
+        // In order, one slice at a time: the native side queues them on the socket as they come.
+        for (let at = 0; at < bytes.length; at += MAX_NATIVE_WRITE_BYTES) {
+          await bridge.write(id, bytes.subarray(at, at + MAX_NATIVE_WRITE_BYTES));
         }
+      } catch (err) {
+        refused = true;
+        Log.w('MAIL-SOCKET', `write to ${id} refused`, err);
+        throw new MailTransportError('closed', `native socket ${id} refused the write`);
+      }
+    };
+    return {
+      send(bytes) {
+        const turn = tail.then(() => sendInTurn(bytes));
+        tail = turn.catch(() => undefined);
+        return turn;
       },
       close() {
         if (ended) return;

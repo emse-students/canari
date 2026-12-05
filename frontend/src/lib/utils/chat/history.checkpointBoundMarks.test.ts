@@ -83,13 +83,14 @@ const checkpoint = (userId: string = USER) => writeLands(checkpointStarts(userId
 /** Drives one replay page and hands back its commit thunk, exactly as the caller would receive it. */
 const replayOnePage = async (
   result: { ok: boolean; plaintext?: null; error?: string },
-  page: typeof row = row
+  page: typeof row = row,
+  finish: () => Promise<boolean> = async () => true
 ) => {
   const mlsService = createMlsServiceStub({
     getLocalGroups: vi.fn().mockReturnValue([GROUP]),
     createDecryptSession: vi.fn().mockResolvedValue({
       decryptPage: vi.fn().mockResolvedValue([result]),
-      finish: vi.fn().mockResolvedValue(undefined),
+      finish: vi.fn(finish),
     }),
     fetchHistory: vi.fn().mockResolvedValue({ rows: [] }),
   });
@@ -207,5 +208,88 @@ describe('marks the replay has made but not committed', () => {
     // Registering at the top of the walk instead of at the mark would make every checkpoint rewrite
     // a set capped at five thousand entries, for nothing.
     expect(checkpointStarts()).toBeUndefined();
+  });
+});
+
+/**
+ * THE WALK'S MARKS WAIT FOR ITS ROWS AND ITS INSTALL (2026-12-02): a checkpoint taken mid-walk
+ * sealed marks ahead of rows not yet written - or of a worker advance a refused install discarded -
+ * and a kill then a reload SKIPPED those frames as read.
+ */
+describe('the walk publishes its marks only once its rows are written and its advance installed', () => {
+  it('a checkpoint taken before the session finished carries none of the walk marks', async () => {
+    let sealedMidWalk: StateLedgerChanges | undefined;
+    await replayOnePage({ ok: true, plaintext: null }, row, async () => {
+      // The worker install, or any checkpoint racing the end of the walk: the rows are written,
+      // the advance is not the live client's yet.
+      sealedMidWalk = checkpointStarts();
+      return true;
+    });
+    writeLands(sealedMidWalk);
+    expect(durable()).not.toContain(frameFingerprint(wire));
+
+    checkpoint(); // the covering checkpoint, after the walk
+    expect(durable()).toContain(frameFingerprint(wire));
+  });
+
+  // ONE LINE (review of #4382): the refusal was said where it was decided; the walk adds one INFO line
+  // for its two consequences, and no WARN of its own.
+  it('a session whose install was REFUSED drops the walk marks, said once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await replayOnePage({ ok: true, plaintext: null }, row, async () => false);
+
+    checkpoint();
+    expect(disk.has(KEY)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledWith(
+      expect.stringMatching(/mark\(s\) dropped and its stream cursor not committed/)
+    );
+  });
+
+  // THE CURSOR FOLLOWS THE INSTALL TOO (review of #4382): a cursor committed over a refused install
+  // skipped the frames whose advance was discarded, and the walk the drop line promised never ran.
+  it('a refused install commits no stream cursor; an installed one does', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refused = await replayOnePage({ ok: true, plaintext: null }, row, async () => false);
+    expect(refused).toBeUndefined();
+
+    resetSeenCipherCacheForTests();
+    const installed = await replayOnePage({ ok: true, plaintext: null }, row, async () => true);
+    expect(installed).toBeTypeOf('function');
+  });
+
+  // A ROW THIS WALK ALREADY READ, met again on a later page, is not decrypted twice: the walk's own
+  // marks are asked as well as the shared set, which they join only at the end.
+  it('a row the walk read on an earlier page is not decrypted again on a later one', async () => {
+    const decryptPage = vi.fn(async (items: unknown[]) =>
+      items.map(() => ({ ok: true, plaintext: null }))
+    );
+    const mlsService = createMlsServiceStub({
+      getLocalGroups: vi.fn().mockReturnValue([GROUP]),
+      createDecryptSession: vi
+        .fn()
+        .mockResolvedValue({ decryptPage, finish: vi.fn(async () => true) }),
+      fetchHistory: vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [row] })
+        .mockResolvedValue({ rows: [] }),
+    });
+    await replayConversationHistory({
+      mlsService,
+      id: GROUP,
+      contactName: 'peer',
+      userId: USER,
+      deviceKey: () => 'device-key',
+      storage: null,
+      getConversation: () => undefined,
+      setConversation: () => undefined,
+      messageReactions: new ReactionsByConversation(),
+      log: () => undefined,
+      primedFirstPage: { rows: [row] },
+    });
+    const decrypted = decryptPage.mock.calls.reduce((n, c) => n + (c[0] as unknown[]).length, 0);
+    expect(decrypted).toBe(1);
   });
 });

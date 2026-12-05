@@ -127,7 +127,7 @@ and one inline script, `prefers-color-scheme`, real links and buttons, a status 
   and its only ways out (an intent, `x-safari-`, the app's scheme) send no referrer.
 - **Content**: the site's host, one sentence, the exit button where a door exists ("Ouvrir dans
   Safari" / "Ouvrir dans le navigateur"), the app button when the server wrote one into the
-  `leave-iab-app` meta (Canari, iOS, a claimed page), the manual way out ("••• puis Ouvrir dans
+  `leave-iab-app` meta (Canari, iOS, a claimed page), the manual way out ("··· puis Ouvrir dans
   Safari", "⋮ puis Ouvrir dans Chrome"), the link in full, and "Copier le lien". No link into the site.
   Without JavaScript the link field stays empty, so a `<noscript>` line says to copy the address from
   the address bar (French shown, English in its hidden block).
@@ -189,6 +189,13 @@ that a recreated `server` is reached with no gate restart; then `down -v`.
 authentik's server before - in every `health` and release check and in the morning
 `miconnect-preflight` (which a stable's gate 8 reads). One probe, whichever stands there, so it needs
 no change on the day the gate is put in place.
+
+**Its log names the route requested** (`route=/first-segment`, never the query): `$leave_iab_route`
+is mapped from `$request_uri`. It was mapped from `$uri` first, which after the
+`try_files /interstitial.html` internal redirect is `/interstitial.html` for every request the
+gate served, so every line carried the same useless route (found 2026-11-28; the test reads the
+generated config for the `$request_uri` map). A change to the map reaches a stack only by
+recopying the generated `nginx.conf` to the host and reloading the `gate`.
 
 #### MiConnect in production - the hand step
 

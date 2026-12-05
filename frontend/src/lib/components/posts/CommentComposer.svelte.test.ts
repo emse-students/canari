@@ -285,3 +285,43 @@ describe('the limit', () => {
     expect(sendButton(target).disabled).toBe(true);
   });
 });
+
+describe('focus()', () => {
+  const id = 'd'.repeat(64);
+  // The reply prefill, a kept draft ending in a chip with no trailing space, and an empty box.
+  it.each([`@[${id}] `, `hi @[${id}]`, `@[${id}]`, ''])(
+    'puts the caret AFTER what the box holds (%j), so the typing never glues to a token',
+    async (prefill) => {
+      const target = document.createElement('div');
+      document.body.appendChild(target);
+      const app = mount(CommentComposer, {
+        target,
+        props: {
+          postId: 'p2',
+          value: prefill,
+          onChange: vi.fn(),
+          placeholder: 'Write',
+          submitting: false,
+          currentUserId: 'u1',
+          replyTo: null,
+          onCancelReply: vi.fn(),
+          onRestoreReply: vi.fn(),
+          onSubmit: vi.fn(),
+        },
+      }) as unknown as { focus: () => void };
+      mounted.push(() => void unmount(app as never));
+      await settle();
+      app.focus();
+      await settle();
+      const sel = window.getSelection()!;
+      expect(sel.rangeCount).toBe(1);
+      const range = sel.getRangeAt(0);
+      expect(editor(target).contains(range.endContainer)).toBe(true);
+      // Everything before the caret is the whole prefill: nothing can be typed in front of the token.
+      const after = document.createRange();
+      after.selectNodeContents(editor(target));
+      after.setStart(range.endContainer, range.endOffset);
+      expect(after.toString().length).toBe(0);
+    }
+  );
+});

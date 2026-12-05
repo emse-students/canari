@@ -38,6 +38,7 @@ import {
   EditCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
+  MarkNotificationsReadDto,
 } from './dto/post.dto';
 import { RouteParams } from '../common/route-params';
 
@@ -96,6 +97,13 @@ export class PostsController {
   @HttpPost('notifications/read-all')
   markAllRead(@Headers('x-user-id') xUserId: string) {
     return this.notifications.markAllRead(xUserId);
+  }
+
+  /** Marks the named rows of the caller's bell as read: the page their tap opens was seen. */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost('notifications/read')
+  markRowsRead(@Headers('x-user-id') xUserId: string, @Body() body: MarkNotificationsReadDto) {
+    return this.notifications.markRowsRead(xUserId, body.ids);
   }
 
   /** Marks notifications about one post as read when the post is opened. */
@@ -522,6 +530,36 @@ export class PostsController {
     );
   }
 
+  /**
+   * Hides a comment under a post the caller publishes (`commentHideRights`): a tombstone for readers,
+   * never a delete, and silent for its writer. Behind the `'COMMENT'` read like an edit.
+   */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/comments/:commentId/hide')
+  async hideComment(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin: string | undefined,
+    @Param('postId') postId: string,
+    @Param('commentId') commentId: string
+  ) {
+    await this.service.assertVisible(postId, xUserId, 'COMMENT');
+    return this.interactions.hideComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+  }
+
+  /** Shows a hidden comment again: the post's publisher, or a moderator of the comment. */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/comments/:commentId/restore')
+  async restoreComment(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') xGlobalAdmin: string | undefined,
+    @Param('postId') postId: string,
+    @Param('commentId') commentId: string
+  ) {
+    // A write: never the moderation read's `allowHidden`, like every comment write.
+    await this.service.assertVisible(postId, xUserId, 'COMMENT');
+    return this.interactions.restoreComment(postId, commentId, xUserId, xGlobalAdmin === 'true');
+  }
+
   /** Deletes a comment the caller may delete (`commentRights`). */
   @UseGuards(NginxAuthGuard)
   @Delete(':postId/comments/:commentId')
@@ -543,7 +581,10 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.clearAnonymousFlag(postId);
+    return this.service.clearAnonymousFlag(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 
   /** Refuses the caller unless they moderate SOMEWHERE - the door of the moderation lists. */
@@ -587,7 +628,10 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.hidePostByModeration(postId);
+    return this.service.hidePostByModeration(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 
   /** Restores a moderation-hidden post back to the public feed. Content moderators. */
@@ -599,6 +643,9 @@ export class PostsController {
     @Param('postId') postId: string
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.unhidePost(postId);
+    return this.service.unhidePost(postId, {
+      userId: xUserId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+    });
   }
 }

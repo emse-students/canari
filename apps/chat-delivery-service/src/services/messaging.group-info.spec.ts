@@ -157,6 +157,46 @@ describe('MessagingService - group-info (external-join base)', () => {
       expect(updateBuilder.execute).not.toHaveBeenCalled();
     });
 
+    // THE STORED BASE NEVER RUNS AHEAD OF THE GROUP: a base above `activeEpoch` describes no epoch the
+    // group reached, and the monotonic rule would then keep it against the real one.
+    it('refuses a base ahead of the group, typed, and writes nothing', async () => {
+      groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
+      groupRepo.findOne.mockResolvedValue({ id: 'g1', activeEpoch: 5 });
+      groupInfoRepo.findOne.mockResolvedValue({ groupId: 'g1', baseEpoch: 4 });
+
+      expect(await service.storeGroupInfo('g1', 'member-1', 'bmV3', 6)).toEqual({
+        stored: false,
+        refused: 'base_ahead_of_group',
+      });
+      expect(insertBuilder.execute).not.toHaveBeenCalled();
+      expect(updateBuilder.execute).not.toHaveBeenCalled();
+    });
+
+    // A group row not found answers nothing about its epoch, so the base is not refused on it: the
+    // caller has already gated on the group (membership, or the internal route's own lookup), and a
+    // creation's first publish must never be refused on a read that found no row.
+    it('stores a base when no group row is read, refusing nothing on an absent epoch', async () => {
+      groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
+      groupRepo.findOne.mockResolvedValue(null);
+      groupInfoRepo.findOne.mockResolvedValue(null);
+
+      expect(await service.storeGroupInfo('g1', 'member-1', 'Z2k=', 0)).toEqual({ stored: true });
+    });
+
+    it('takes a base AT the group epoch where the stored one lags, and only there', async () => {
+      groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
+      groupRepo.findOne.mockResolvedValue({ id: 'g1', activeEpoch: 5 });
+      groupInfoRepo.findOne.mockResolvedValueOnce({ groupId: 'g1', baseEpoch: 4 });
+
+      expect(await service.storeGroupInfo('g1', 'member-1', 'bmV3', 5)).toEqual({ stored: true });
+
+      // The stored base already describes epoch 5: the refresh fills no gap, and replaces nothing.
+      groupInfoRepo.findOne.mockResolvedValueOnce({ groupId: 'g1', baseEpoch: 5 });
+      expect(await service.storeGroupInfo('g1', 'member-1', 'b3RoZXI=', 5)).toEqual({
+        stored: false,
+      });
+    });
+
     it('updates when the incoming baseEpoch is newer', async () => {
       groupMemberRepo.findOne.mockResolvedValue({ id: 'm' });
       groupInfoRepo.findOne.mockResolvedValue({ groupId: 'g1', baseEpoch: 5 });

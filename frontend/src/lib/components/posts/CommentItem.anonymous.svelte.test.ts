@@ -35,7 +35,10 @@ const comment = (extra: Partial<PostComment>): PostComment => ({
   ...extra,
 });
 
-async function render(c: PostComment) {
+async function render(
+  c: PostComment,
+  extra: { onHide?: (id: string) => Promise<void>; onRestore?: (id: string) => Promise<void> } = {}
+) {
   const target = document.body.appendChild(document.createElement('div'));
   const app = mount(CommentItem, {
     target,
@@ -47,6 +50,7 @@ async function render(c: PostComment) {
       onReply: () => {},
       onEdit: async () => {},
       onDelete: async () => {},
+      ...extra,
     },
   });
   mounted.push(() => void unmount(app));
@@ -107,5 +111,58 @@ describe('CommentItem author', () => {
     expect(line.textContent!.trim()).toBe(m.post_comment_removed_by_moderation());
     expect(t.querySelector('.text-xs.font-bold')).toBeNull();
     expect(t.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('a hidden comment the reader may not read draws one line saying who hid it: no author, no words, no action', async () => {
+    for (const [hiddenBy, text] of [
+      ['author', m.post_comment_hidden_by_author()],
+      ['reports', m.post_comment_hidden_by_reports()],
+    ] as const) {
+      const t = await render(
+        comment({
+          text: '',
+          hidden: true,
+          hiddenBy,
+          canEdit: false,
+          canDelete: false,
+          canHide: false,
+          canRestore: false,
+        })
+      );
+      expect(t.querySelector('[data-testid="comment-hidden-trace"]')!.textContent!.trim()).toBe(
+        text
+      );
+      expect(t.querySelector('.text-xs.font-bold')).toBeNull();
+      expect(t.querySelectorAll('button')).toHaveLength(0);
+    }
+  });
+
+  it('the publisher of the post gets a hide control on another comment, which hides it', async () => {
+    const onHide = vi.fn(async () => {});
+    const t = await render(comment({ canHide: true }), { onHide });
+    const button = t.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.post_comment_hide_label()}"]`
+    )!;
+    button.click();
+    expect(onHide).toHaveBeenCalledWith('c1');
+  });
+
+  it('a hidden comment whoever may restore it reads is drawn whole, marked, with the restore control', async () => {
+    const onRestore = vi.fn(async () => {});
+    const t = await render(
+      comment({ hidden: true, hiddenBy: 'author', canRestore: true, canHide: false }),
+      { onRestore }
+    );
+    expect(t.textContent).toContain('hello');
+    expect(t.querySelector('[data-testid="comment-hidden-mark"]')).not.toBeNull();
+    t.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.post_comment_restore_label()}"]`
+    )!.click();
+    expect(onRestore).toHaveBeenCalledWith('c1');
+  });
+
+  it('draws no hide control without the server saying so, and none on a read-only thread', async () => {
+    const t = await render(comment({ canHide: false }), { onHide: async () => {} });
+    expect(t.querySelector(`button[aria-label="${m.post_comment_hide_label()}"]`)).toBeNull();
   });
 });

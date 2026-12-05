@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import fr.emse.canari.mail.NativeVaultOrder
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.nativeCopyFileUserOf
 import fr.emse.canari.mail.nativeVaultAad
 import fr.emse.canari.mail.nativeVaultFileName
@@ -15,7 +16,7 @@ import fr.emse.canari.mail.nativeVaultUserOf
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
-import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -62,10 +63,20 @@ object MailWatchVault {
     private const val GCM_TAG_BITS = 128
     private const val IV_BYTES = 12
 
-    private fun dir(context: Context): File = File(MlsContextLoader.tauriDataDir(context), DIR)
+    /** The `mail_watch/` directory: the sealed copy, the cursor and the shown list ([MailShownNotices]). */
+    fun dir(context: Context): File = File(MlsContextLoader.tauriDataDir(context), DIR)
 
-    /** The ONE thread arms, forgets, claims and releases run on, in the order they arrived. */
-    val ops: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "canari-mail-vault") }
+    private val opsThread = Executors.newSingleThreadExecutor { Thread(it, "canari-mail-vault") }
+
+    /**
+     * The ONE thread arms, forgets, claims and releases run on, in the order they arrived. Each op runs
+     * guarded ([guardedMailOp]): one that throws is logged at error and the process lives on. An op
+     * the page waits on answers it from its own guard first ([fr.emse.canari.mail.claimMailOp],
+     * [fr.emse.canari.mail.armMailOp], [fr.emse.canari.mail.forgetMailOp]); this one is the floor.
+     */
+    val ops: Executor = Executor { op ->
+        opsThread.execute(guardedMailOp(NativeMailWatcher.threw("an ops body")) { op.run() })
+    }
 
     /** The order of the copy's writes; every file write and erase runs inside it. */
     val order = NativeVaultOrder()
@@ -89,6 +100,38 @@ object MailWatchVault {
             .mapNotNull { f -> nativeVaultUserOf(f.name)?.let { Armed(it, f) } }
         if (files.size > 1) Log.e(TAG, "${files.size} sealed copies - arming should have left one; the first is used")
         return files.firstOrNull()
+    }
+
+    private fun suspendedFile(context: Context, userId: String): File? =
+        nativeVaultFileName(userId)?.let { File(dir(context), "suspended_$userId") }
+
+    /**
+     * Marks [userId]'s copy SUSPENDED ([fr.emse.canari.mail.resumeOnScreen]): a native run on it ended
+     * in a way the copy cannot change. Skipped when a copy was written after the one the run opened
+     * ([seen]): a fresh copy is never suspended by an older run's end. The next arm clears it.
+     */
+    fun suspendCopy(context: Context, userId: String, seen: Long) {
+        val file = suspendedFile(context, userId) ?: return
+        val done = order.eraseIf(seen) {
+            try {
+                file.parentFile?.mkdirs()
+                file.createNewFile()
+                Log.i(TAG, "the sealed copy is suspended until the page arms it again")
+            } catch (e: IOException) {
+                Log.e(TAG, "the sealed copy's suspension was not written: ${e.javaClass.simpleName}")
+            }
+        }
+        if (!done) Log.i(TAG, "suspension skipped: a newer copy was written since the run opened it")
+    }
+
+    /** Whether [userId]'s copy is suspended ([suspendCopy]). */
+    fun suspended(context: Context, userId: String): Boolean = suspendedFile(context, userId)?.exists() == true
+
+    /** Removes the suspension marks of [userId] (every account's with `null`). */
+    private fun clearSuspended(context: Context, userId: String?) {
+        dir(context).listFiles().orEmpty()
+            .filter { it.name.startsWith("suspended_") && (userId == null || it.name == "suspended_$userId") }
+            .forEach { if (!it.delete()) Log.e(TAG, "a suspension mark was NOT removed") }
     }
 
     /** Whether [userId]'s copy is still there: checked by the native watcher before each cursor write and notice. */
@@ -127,6 +170,8 @@ object MailWatchVault {
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             cipher.updateAAD(nativeVaultAad(userId))
             val sealed = cipher.iv + cipher.doFinal(nativeVaultPlaintext(record))
+            // A new copy is a new chance: whatever suspended the one before does not hold for it.
+            clearSuspended(context, null)
             val tmp = File(d, "$name.tmp")
             tmp.writeBytes(sealed)
             if (!tmp.renameTo(File(d, name))) {
@@ -199,9 +244,12 @@ object MailWatchVault {
             for (f in files) {
                 if (f.delete()) removed++ else Log.e(TAG, "a sealed copy file was NOT erased")
             }
+            clearSuspended(context, userId)
             if (alsoCursor && userId != null) {
                 val c = cursorFile(context, userId)
                 if (c.exists() && !c.delete()) Log.e(TAG, "the closed account's cursor was NOT erased")
+                // The shown list goes with the cursor, its notices cancelled (D8: no watch will take them down).
+                MailShownNotices.erase(context, userId)
             }
             if (files.isEmpty()) Log.d(TAG, "erase: no sealed copy to erase")
             else Log.i(TAG, "erase done: $removed of ${files.size} files, cursor too: $alsoCursor") // log-safe: counts and a boolean

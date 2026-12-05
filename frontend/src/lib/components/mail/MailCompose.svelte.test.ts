@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
+import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
 import MailCompose from './MailCompose.svelte';
 
 const mounted: (() => void)[] = [];
@@ -27,7 +28,12 @@ function prefilledReply(): OutgoingMessage {
   };
 }
 
-function render(initial: OutgoingMessage) {
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+
+function render(
+  initial: OutgoingMessage,
+  device?: { userId: string; mailbox?: string; kind?: string }
+) {
   const api = {
     send: vi.fn(async (_message: OutgoingMessage) => 'sent-1'),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
@@ -35,15 +41,48 @@ function render(initial: OutgoingMessage) {
     directory: vi.fn(async () => []),
   };
   const onClose = vi.fn();
+  /** Every look for a kept copy, so a test can wait for the open's restore to settle, not for a clock. */
+  const loads: Promise<unknown>[] = [];
+  const drafts = device
+    ? mailDraftStoreFor(device.userId, () => KEY, device.mailbox ?? 'ada@etu.emse.fr')
+    : undefined;
+  if (drafts) {
+    const load = drafts.load.bind(drafts);
+    drafts.load = (slot) => {
+      const pending = load(slot);
+      loads.push(pending);
+      return pending;
+    };
+  }
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailCompose, {
     target,
-    props: { api, initial, from: 'ada@etu.emse.fr', title: 'Répondre', onClose, onSent: vi.fn() },
+    props: {
+      api,
+      initial,
+      ...(device
+        ? {
+            drafts,
+            kind: device.kind ?? 'new',
+          }
+        : {}),
+      from: 'ada@etu.emse.fr',
+      title: 'Répondre',
+      onClose,
+      onSent: vi.fn(),
+    },
   });
-  mounted.push(() => void unmount(app));
+  const stop = () => void unmount(app);
+  mounted.push(stop);
   flushSync();
-  return { app, api, onClose, target };
+  /** Resolves once every restore the open started has answered, and the composer has applied it. */
+  const restored = async () => {
+    await Promise.all(loads);
+    await new Promise((r) => setTimeout(r, 0));
+    flushSync();
+  };
+  return { app, api, onClose, target, stop, restored };
 }
 
 describe('MailCompose close', () => {
@@ -82,5 +121,78 @@ describe('MailCompose close', () => {
     await Promise.all([first, second]);
     expect(api.saveDraft).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
+  const typeBody = (target: HTMLElement, text: string) => {
+    const body = target.querySelector('textarea')!;
+    body.value = text;
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+
+  it('a mail typed offline survives a kill: the next open puts it back, and a send clears it', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() => expect(first.target.querySelector('textarea')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'Bonjour, ceci est un brouillon');
+    first.api.saveDraft.mockRejectedValue(new Error('offline'));
+    await first.app.close();
+    expect(first.onClose).not.toHaveBeenCalled(); // the server save failed: the composer stays open
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    // The app is killed and reopened: nothing of the page remains, only the device.
+    first.stop();
+    const second = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() =>
+      expect(second.target.querySelector('textarea')!.value).toBe('Bonjour, ceci est un brouillon')
+    );
+    // The server takes it as a draft: the device copy is gone.
+    await second.app.close();
+    expect(second.api.saveDraft).toHaveBeenCalledOnce();
+    expect(mailLocalDraftKeys('user-a')).toEqual([]);
+  });
+
+  it('a mailto: composer is never overwritten by an unrelated kept draft', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a' });
+    await vi.waitFor(() => expect(first.target.querySelector('textarea')).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'a kept mail');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    first.stop();
+    const mailto = { ...emptyMessage(), to: [{ address: 'someone@etu.emse.fr', name: '' }] };
+    const second = render(mailto, { userId: 'user-a' });
+    await second.restored();
+    expect(second.target.querySelector('textarea')!.value).toBe('');
+    // The kept mail is still there for the blank composer.
+    expect(mailLocalDraftKeys('user-a')).toHaveLength(1);
+  });
+
+  it('a reply and a reply-all to one mail keep two drafts', async () => {
+    localStorage.clear();
+    const origin = { kind: 'reply', messageId: 'm1', messageIdHeader: null } as const;
+    const reply = { ...prefilledReply(), origin };
+    const a = render(reply, { userId: 'user-a', kind: 'reply' });
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(a.target, 'only to the sender');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    a.stop();
+    const b = render(reply, { userId: 'user-a', kind: 'reply_all' });
+    await b.restored();
+    expect(b.target.querySelector('textarea')!.value).not.toContain('only to the sender');
+  });
+
+  it('a draft written in another mailbox is not offered in this one', async () => {
+    localStorage.clear();
+    const first = render(emptyMessage(), { userId: 'user-a', mailbox: 'shared@etu.emse.fr' });
+    await new Promise((r) => setTimeout(r, 0));
+    typeBody(first.target, 'written in the shared mailbox');
+    await vi.waitFor(() => expect(mailLocalDraftKeys('user-a')).toHaveLength(1));
+    first.stop();
+    const second = render(emptyMessage(), { userId: 'user-a' });
+    await second.restored();
+    expect(second.target.querySelector('textarea')!.value).toBe('');
   });
 });

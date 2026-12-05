@@ -3,12 +3,14 @@
    * "Notifications de nouveaux mails" (lot 4, docs/wiki/mail-client-transport.md#as-built---lot-4):
    * the account's switch on THIS device, off by default, drawn only where the Mail tab is (D10, D12).
    * Its hint says what it costs here: on Android a connection kept open and a notification that stays
-   * shown, on an iPhone a check when the system allows, elsewhere while Canari is open.
+   * shown, on an iPhone a check when the system allows, elsewhere while Canari is open. On Android the
+   * background watch is the native watcher's, which needs the remembered password: with "remember"
+   * unticked the hint says, truthfully, that alerts come only while Canari is open
+   * (docs/wiki/mail-client-transport.md#per-platform).
    *
    * Turning it on asks the notification permission first - from this gesture, never from the
    * watcher - and a device that refuses keeps it off and says so.
    */
-  import { Mail } from '@lucide/svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { currentMailClient, mailTabVisible } from '$lib/mail/mailClient.svelte';
   import { askMailNotificationPermission } from '$lib/mail/mailNotify';
@@ -23,12 +25,20 @@
   const client = $derived(mailTabVisible() ? currentMailClient() : null);
   const shown = $derived(client !== null && client.store.eligibility === 'eligible');
   const on = $derived(client ? mailNotificationsWanted(client.userId) : false);
+  /** Android with the mailbox open and its password NOT remembered: no background watch is possible. */
+  const foregroundOnly = $derived(
+    isAndroidTauriRuntime() &&
+      client?.store.sessionState.kind === 'ready' &&
+      !client.store.sessionState.remembered
+  );
   let busy = $state(false);
   let blocked = $state(false);
 
   const hint = $derived(
     isAndroidTauriRuntime()
-      ? m.mail_notif_setting_hint_android()
+      ? foregroundOnly
+        ? m.mail_notif_setting_hint_android_not_remembered()
+        : m.mail_notif_setting_hint_android()
       : isIosTauriRuntime()
         ? m.mail_notif_setting_hint_ios()
         : m.mail_notif_setting_hint_open()
@@ -57,16 +67,20 @@
 </script>
 
 {#if shown}
-  <div class="border-cn-border mt-6 space-y-3 border-t pt-6" data-mail-notifications>
+  <div class="space-y-1.5" data-mail-notifications>
     <Toggle
       layout="row"
-      icon={Mail}
       checked={on}
       {busy}
       label={m.mail_notif_setting_label()}
       {hint}
       onchange={(next) => void change(next)}
     />
+    {#if on && isAndroidTauriRuntime() && !foregroundOnly}
+      <p class="text-text-muted text-xs font-medium" data-mail-notifications-hide>
+        {m.mail_notif_setting_hide_android()}
+      </p>
+    {/if}
     {#if blocked}
       <p class="text-text-muted text-xs font-medium" role="status">
         {m.mail_notif_setting_blocked()}

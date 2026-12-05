@@ -50,6 +50,13 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { applyChannelEdit, revertChannelEdit } from '$lib/utils/chat/channelEdit';
 import { deliverSalonWrite, nothingLeftTheDevice } from '$lib/utils/chat/salonOwed';
+import { forgetOwedWritesFor } from '$lib/utils/chat/owedWrites';
+import {
+  OWED_SALON_EDIT,
+  OWED_SALON_REACTION,
+  type SalonEditPayload,
+  type SalonReactionPayload,
+} from '$lib/utils/chat/owedWriteHandlers';
 import { applyChannelReactionFrame, getChannelReactions } from '$lib/stores/reactionStore.svelte';
 import {
   activeReactions,
@@ -62,7 +69,10 @@ import { m } from '$lib/paraglide/messages';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { channelMemberAddedData } from '$lib/utils/chat/channelNotice';
 import { notifyReaction } from '$lib/utils/chat/reactionNotify';
-import { describeCommunityRefusal } from '$lib/utils/chat/communityErrors';
+import {
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from '$lib/utils/chat/communityErrors';
 import {
   ensureCommunityDistributionGroup,
   enterPrivateSalonGroup,
@@ -933,12 +943,14 @@ export function useChannelWorkspaces() {
   function classifyApiError(error: unknown): {
     status?: number;
     code?: string;
+    permissions: string[];
     detail: string | null;
   } {
     if (error instanceof ChannelApiError) {
       return {
         status: error.status,
         code: error.code ?? undefined,
+        permissions: permissionsOfRefusalBody(error.message),
         detail: readErrorDetail(error.message),
       };
     }
@@ -947,7 +959,7 @@ export function useChannelWorkspaces() {
     // message is English and is not a sentence for a reader - it used to be interpolated straight
     // into `channel_action_error_generic`, so a `TypeError: x is not a function` was shown to a
     // member as the reason their community would not load.
-    return { detail: null };
+    return { permissions: [], detail: null };
   }
 
   /**
@@ -972,10 +984,10 @@ export function useChannelWorkspaces() {
     // THE USER IS SIGNING OUT: the action stopped because of what they chose, so no error toast is
     // raised over the sign-out. The session line is still returned, for the log and an inline field.
     if (error instanceof SignOutInProgressError) return m.channel_action_error_session({ action });
-    const { status, code, detail } = classifyApiError(error);
+    const { status, code, permissions, detail } = classifyApiError(error);
 
     // A typed refusal is answered from its code, which is more precise than any status.
-    const coded = describeCommunityRefusal(code);
+    const coded = describeCommunityRefusal(code, permissions);
     if (coded) {
       if (toast) showToast(coded, 'error');
       return coded;
@@ -2389,6 +2401,12 @@ export function useChannelWorkspaces() {
     if (!channelConversationId || !messageId) return;
     try {
       await service.deleteChannelMessage(channelConversationId, messageId);
+      // What was owed for a message that no longer exists (its edit, its reactions) is not sent.
+      const owner = currentUserId();
+      if (owner) {
+        forgetOwedWritesFor(owner, OWED_SALON_EDIT, messageId);
+        forgetOwedWritesFor(owner, OWED_SALON_REACTION, `${messageId}:`);
+      }
       markChannelMessageDeleted(channelConversationId, messageId, ctx);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
     } catch (error) {
@@ -2466,6 +2484,20 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] edit of ${messageId.slice(0, 8)} outcome unknown, kept on screen`);
         }
         ctx.log(toUiActionError(m.channel_action_message_edit(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_EDIT,
+          target: messageId,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            text,
+            editedAt,
+          } satisfies SalonEditPayload,
+        },
       }
     );
   }
@@ -2559,6 +2591,24 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] reaction outcome unknown, local pill kept: the server may hold it`);
         }
         ctx.log(toUiActionError(m.channel_action_message_react(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_REACTION,
+          target: `${messageId}:${emoji}`,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            emoji,
+            at,
+            removed: standing,
+            targetAuthorId: ctx.conversations
+              .get(channelConversationId)
+              ?.messages.find((msg) => msg.id === messageId)?.senderId,
+          } satisfies SalonReactionPayload,
+        },
       }
     );
   }

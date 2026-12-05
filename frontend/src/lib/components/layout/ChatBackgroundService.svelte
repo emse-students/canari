@@ -46,14 +46,15 @@
     setDeviceKeyPersistence,
   } from '$lib/utils/deviceKeyVault';
   import type { SessionExpiredOutcome } from '$lib/composables/session/sessionTypes';
-  import { endExpiredSession } from '$lib/composables/session/endExpiredSession';
+  import { endExpiredSessionAndLeave } from '$lib/composables/session/endExpiredSession';
   import { setMlsSessionLostHandler, type MlsSessionLoss } from '$lib/mls-client/mlsSessionLoss';
   import { reopenAtPinGate } from '$lib/composables/session/reopenAtPinGate';
   import {
     decideAutomaticRestart,
     DeviceRestartUnfinishedError,
     oneSettlePerAccount,
-    PinResetRefusedError,
+    fencePinResetAttempt,
+    pinResetAnswerOf,
     runDeviceRestart,
     runPinReset,
     serverPinSaltFingerprint,
@@ -83,11 +84,16 @@
     setSessionExpiredHandler,
     type SessionExpiredTarget,
     setSignOutHandler,
+    setVisitorSignOutHandler,
+    endSessionByChoice,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
+    leaveAfterPassingEnding,
   } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
+  import { isVisitorAccount } from '$lib/stores/visitorSession';
   import { sessionAnsweredFor } from '$lib/stores/sessionAnswer.svelte';
+  import { startMinesweeperResend } from '$lib/minesweeper/pendingResend';
   import {
     noteUnlockNeedsMember,
     noteUnlockUnattended,
@@ -177,6 +183,11 @@
     noteSalonCommunities,
   } from '$lib/utils/users/conversationNicknames.svelte';
   import { resolveCallPeers } from '$lib/utils/chat/callPeers';
+  import {
+    heldGroupNames,
+    mirrorGroupNames,
+    openGroupNameMirror,
+  } from '$lib/utils/chat/groupNameMirror';
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
@@ -222,6 +233,7 @@
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
+  import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
@@ -481,6 +493,16 @@
     );
   });
 
+  /**
+   * The won ranked Minesweeper games still owed to the server are resent wherever the app is: once the
+   * session is up, when the link returns and on each foreground (a win is never lost to a closed page).
+   */
+  $effect(() => {
+    const answered = sessionAnsweredFor();
+    if (!answered) return;
+    return startMinesweeperResend(answered);
+  });
+
   /** Load MLS group members while a group call is active so all avatars can be shown. */
   $effect(() => {
     if (globalSession.callState === 'idle' || !globalSession.isLoggedIn) return;
@@ -526,6 +548,11 @@
    */
   let restartOffered = $state(false);
   /**
+   * Another tab holds an interrupted re-seal of this state (`reseal_owed_elsewhere`): neither the
+   * restart nor the forgot-PIN reset is offered - both would wipe what that tab can still finish.
+   */
+  let resealOwedInOtherTab = $state(false);
+  /**
    * The accounts this page has restarted as a new device ({@link restartThisDevice}). A second
    * proven-gone key right after a restart is not restarted again: it could only loop, so it is
    * accused and shown instead. A fact of this page, which a reload starts empty.
@@ -570,6 +597,7 @@
     if (globalSession.isLoggedIn) {
       keyReadRefused = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
     }
   });
   // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
@@ -629,6 +657,37 @@
     if (!globalSession.isLoggedIn) return;
     noteSalonCommunities(globalChannels.channelWorkspaces);
   });
+
+  // A GROUP PUSH IS TITLED BY THE NAME THIS DEVICE SHOWS (sealed names, slice B): the server is
+  // never told a group's name, so a killed app's push path reads the device's copy
+  // (`groupNameMirror.ts`). The set is derived from the rows the list draws, and restated whenever
+  // it changes; an unchanged set writes nothing. The derived value is a TEXT, so a message that
+  // changes no name re-runs the derivation but never the effect; it carries the account the rows
+  // belong to, which tags the write (never the account signed in when the write runs).
+  const groupNamesKey = $derived(
+    globalSession.isLoggedIn && globalSession.userId
+      ? JSON.stringify([globalSession.userId, heldGroupNames(globalConvs.conversations)])
+      : ''
+  );
+  // The mirror is OPENED once per signed-in session of an account, never by a later row change: a
+  // sign-out retires the account's copy while the session still reads as signed in, and only a new
+  // session (the key emptied in between) writes it again.
+  let groupNameMirrorOpenFor: string | null = null;
+  $effect(() => {
+    const key = groupNamesKey;
+    if (!key) {
+      groupNameMirrorOpenFor = null;
+      return;
+    }
+    const [account, names] = JSON.parse(key) as [string, Record<string, string>];
+    untrack(() => {
+      if (groupNameMirrorOpenFor !== account) {
+        groupNameMirrorOpenFor = account;
+        openGroupNameMirror(account);
+      }
+      void mirrorGroupNames(account, names);
+    });
+  });
   let pinLoading = $state(false);
   /** The PIN typed on the gate, bound to `PinModal` so a refusal can empty it (`refusePinAttempt`). */
   let pinEntry = $state('');
@@ -640,7 +699,10 @@
   // 2026-11-16, decisions 14 and 24; docs/wiki/sessions.md).
   // Disabled once biometrics are configured, because the saved PIN would never be used (the
   // biometric flow takes over at the next launch).
-  let showStaySignedIn = $derived(!biometricConfigured);
+  // A PASSING COMPUTER IS NEVER OFFERED "Rester connecte": the device key stays session-scoped, so a
+  // closed tab keeps no way back in (docs/wiki/visitor-sign-in.md). Read from the server's sign-in answer.
+  let pinOnPassingComputer = $derived(isVisitorAccount(globalSession.userId || currentUserId()));
+  let showStaySignedIn = $derived(!biometricConfigured && !pinOnPassingComputer);
   let pinStaySignedIn = $state(pinGateStaySignedInDefault());
 
   // Post-login biometric enrolment offer sheet (Tauri only)
@@ -655,6 +717,84 @@
   let recoverProgress = $state<import('$lib/utils/chat/pinChange').PinOperationProgress | null>(
     null
   );
+
+  // The account PIN was RESET on another device while this one is unlocked: re-seal this device's
+  // history under the new PIN while the old key is still in memory (owner, 2026-12-02).
+  let showResealModal = $state(false);
+  let resealError = $state('');
+  let resealLoading = $state(false);
+  let resealProgress = $state<import('$lib/utils/chat/pinChange').PinOperationProgress | null>(
+    null
+  );
+
+  /**
+   * Offers the re-seal when the account's PIN was reset on another device - told by the server
+   * (`pin_reset_elsewhere`), or found on a reconnect or a return to the screen
+   * ({@link checkPinResetElsewhere}). Only to a live session in the leader tab on a PIN-derived key
+   * (`resealApplies`, which reads the SETTLED scheme: a phone mid-move to the hardware key is still
+   * pin-derived): a gate holds no key to re-seal with, and a hardware-held key is no function of the PIN.
+   */
+  async function offerResealAfterReset() {
+    if (!globalSession.isLoggedIn) {
+      appendLog('[PIN_RESEAL] no live session - nothing held to re-seal, the next unlock decides');
+      return;
+    }
+    if (showResealModal) return;
+    if (!(await globalSession.resealApplies(appendLog))) return;
+    resealError = '';
+    showResealModal = true;
+  }
+
+  /**
+   * Asks whether the account's PIN was reset since this state was sealed, and offers the re-seal when
+   * it was. The frame is sent once, to the devices connected at that moment; this is how one asleep
+   * or offline then - or whose modal was closed - is asked again.
+   */
+  async function checkPinResetElsewhere(trigger: string) {
+    if (!globalSession.isLoggedIn || showResealModal) return;
+    // A reconnect and a return to the screen fire together: one check at a time.
+    if (resealCheckInFlight) return;
+    resealCheckInFlight = true;
+    try {
+      if (await globalSession.pinResetElsewhereSuspected(appendLog)) {
+        appendLog(`[PIN_RESEAL] a reset elsewhere found on ${trigger} - offering the re-seal`);
+        await offerResealAfterReset();
+      }
+    } finally {
+      resealCheckInFlight = false;
+    }
+  }
+  let resealCheckInFlight = false;
+
+  /** Runs the re-seal with the typed NEW PIN; the modal stays open on every outcome but success. */
+  async function handleResealSubmit(_unused: string, newPin: string) {
+    resealError = '';
+    resealLoading = true;
+    resealProgress = { percent: 0, stage: 'verify' };
+    try {
+      const outcome = await globalSession.resealAfterResetElsewhere(newPin, appendLog, (p) => {
+        resealProgress = p;
+      });
+      if (outcome === 'resealed' || outcome === 'not_needed') {
+        // Both mean the stores are under the new PIN; the recorded salt says so to the next check.
+        showResealModal = false;
+        if (outcome === 'resealed') showToast(m.auth_pin_reseal_done(), 'info');
+        return;
+      }
+      resealError =
+        outcome === 'pin_not_chosen'
+          ? m.auth_pin_reseal_not_chosen()
+          : outcome === 'salt_moved'
+            ? m.auth_pin_reseal_salt_moved()
+            : m.auth_pin_reseal_mismatch();
+    } catch (e) {
+      resealError = localizedMessage(e, m.auth_pin_recovery_failed());
+      console.error('[PIN_RESEAL] the re-seal failed:', e);
+    } finally {
+      resealLoading = false;
+      resealProgress = null;
+    }
+  }
 
   /**
    * Enables the recovery link when a local MLS state exists and a PIN the server accepted did not
@@ -702,12 +842,20 @@
   }
 
   function applyPinFailure(uid: string, code: LoginErrorCode | undefined) {
+    // A PASSING COMPUTER'S ENDING AT THE GATE (its device reset, a binding refused, the durable-browser
+    // refusal) does not wait for a "Se deconnecter": the ending recorded the owed leave, and the page
+    // leaves now through the identity providers (a closed tab leaves it to the next load).
+    if (leaveAfterPassingEnding()) {
+      appendLog(`[PIN] Passing computer (${code}) - leaving through its identity providers now.`);
+      return;
+    }
     const removedNotice = noKeypadNoticeFor(code);
     if (removedNotice) {
       // THIS DEVICE WAS REMOVED FROM THE ACCOUNT (PIN audit row 18, 2026-11-20): the gate's own state,
       // no keypad - see `noKeypadNoticeFor`. The way on is the gate's "Se deconnecter".
       canRecoverPin = false;
       restartOffered = false;
+      resealOwedInOtherTab = false;
       pinError = '';
       pinGateRetry = null;
       pinGateNotice = removedNotice;
@@ -740,6 +888,7 @@
     if (code === 'pin_mismatch') isFirstPinSetup = false;
     keyReadRefused = withholdsResetForUnreadKey(code);
     restartOffered = offersDeviceRestart(code);
+    resealOwedInOtherTab = code === 'reseal_owed_elsewhere';
     // A TYPED PIN CAN MEET ANOTHER ACCOUNT'S STATE TOO, not only a saved unlock: `mls.owner` names
     // that account when this one's key does not open `mls.bin`. Read on every path, or the keypad
     // path offered the reset the saved-unlock path withheld.
@@ -772,6 +921,20 @@
   function askSaltForNextTry() {
     if (isFirstPinSetup) return;
     globalSession.prefetchPinSalt(appendLog);
+  }
+
+  /**
+   * This install's device id for `uid` (`ACCOUNT_KEY.deviceId`), or `undefined` when none is stored
+   * or storage refuses - the server then tells every device, this one included, which holds no
+   * session to re-seal at its gate.
+   */
+  function thisInstallDeviceId(uid: string): string | undefined {
+    try {
+      return localStorage.getItem(ACCOUNT_KEY.deviceId(uid)) ?? undefined;
+    } catch (e) {
+      appendLog(`[PIN_RESET] this install's device id could not be read: ${String(e)}`);
+      return undefined;
+    }
   }
 
   /** Opens the recovery modal (old PIN → new PIN, no data loss). */
@@ -1010,6 +1173,7 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
+    resealOwedInOtherTab = false;
     _loginInProgress = false;
     globalSession.isLoginInProgress = false;
 
@@ -1032,7 +1196,9 @@
     // account is the refused credential's: on a cold start no login has named it to the session yet.
     //
     // The sign-out is `endExpiredSession`'s decision: the revoked-device reset's own `clearAuth` counts.
-    await endExpiredSession({
+    // A PASSING COMPUTER'S ENDING then leaves through its identity providers instead of `/login`
+    // (`leaveEndedSession`). One function runs both, the one the tests drive.
+    await endExpiredSessionAndLeave({
       outcome,
       settleRevocation: () =>
         globalSession.settleSessionEndByRevocation(
@@ -1042,8 +1208,9 @@
       signOut: clearAuth,
       loginPath,
       log: appendLog,
+      leavePassing: () => leaveAfterPassingEnding(),
+      goToLogin: () => void goto(resolve(internalPath(loginPath)), { replace: true }),
     });
-    void goto(resolve(internalPath(loginPath)), { replace: true });
   }
 
   /**
@@ -1143,10 +1310,17 @@
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;
-    appendLog('[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.');
+    resealOwedInOtherTab = false;
+    appendLog(
+      pinOnPassingComputer
+        ? '[AUTH] Sign-out from the PIN gate of a passing computer - ending the session, erasing the local state.'
+        : '[AUTH] Sign-out from the PIN gate - ending the session, keeping the local state.'
+    );
     // A failure here is a failure to REVOKE, never a reason to strand the user on a gate they asked
     // to leave - and a swallowed one would leave nothing behind, so it is accused by name.
-    await clearAuth('pin-gate').catch((e) => appendLog(`[AUTH] Sign-out: clearAuth failed - ${e}`));
+    await endSessionByChoice('pin-gate').catch((e) =>
+      appendLog(`[AUTH] Sign-out: the session end failed - ${e}`)
+    );
     await leaveSignedOut();
     dismissAuthPrompts();
     pinError = '';
@@ -1329,6 +1503,7 @@
     const base = {
       conversations: globalConvs.conversations,
       loadAndRestoreConversations: () => globalConvs.loadAndRestoreConversations(convCtx()),
+      onPinResetElsewhere: () => void offerResealAfterReset(),
       invalidateRestores: () => globalConvs.invalidateRestores(),
       forgetUnconfirmedSalonDraws: () => globalConvs.forgetUnconfirmedSalonDraws(),
       beginConversationSource: () => globalConvs.beginConversationSource(),
@@ -1681,8 +1856,11 @@
       setSelectedContact: (v: string | null) => {
         globalConvs.selectedContact = v;
       },
-      onLoadHistoryForConversation: (contactName: string, groupId: string) =>
-        globalConvs.loadHistoryForConversation(contactName, groupId, convCtx()),
+      onLoadHistoryForConversation: (
+        contactName: string,
+        groupId: string,
+        options?: { force?: boolean }
+      ) => globalConvs.loadHistoryForConversation(contactName, groupId, convCtx(), options),
       onMlsReady: () => {
         // A session that unlocked holds a live credential, so the expiry `handleSessionExpired`
         // deduplicated is over: the NEXT one must log out again. Never reset, the guard swallowed
@@ -1776,6 +1954,7 @@
     function handleReconnect(trigger: ListingRetryTrigger) {
       if (!globalSession.isLoggedIn) return;
       globalChannels.retryFailedListing(channelsCtx(), trigger);
+      void checkPinResetElsewhere(trigger);
     }
 
     const stopReconnect = connectivity.onReconnect(() => handleReconnect('reconnect'));
@@ -1795,6 +1974,8 @@
     setMlsSessionLostHandler((why) => void handleMlsSessionLost(why));
     // And every sign-out, whichever button ran `clearAuth`: see `handleSignedOut`.
     setSignOutHandler(handleSignedOut);
+    // ...and the sign-out of a PASSING COMPUTER, which erases instead of keeping (docs/wiki/visitor-sign-in.md).
+    setVisitorSignOutHandler((account) => globalSession.endVisitorSession(sessionCb(), account));
     // The camera tab's send-to sheet (RC-12) lists and queues through this layer, never its own.
     const stopReelSendHost = registerReelSendHost({
       conversations: () => globalConvs.conversations.entries(),
@@ -1823,6 +2004,7 @@
       setSessionExpiredHandler(null);
       setMlsSessionLostHandler(null);
       setSignOutHandler(null);
+      setVisitorSignOutHandler(null);
       setGraineRepairListener(null);
     };
   });
@@ -2005,7 +2187,7 @@
           return;
         }
 
-        // Step 1: check whether biometrics are CONFIGURED (user flag) — P1-A
+        // Step 1: check whether biometrics are CONFIGURED (user flag) - P1-A
         // NEVER query the keystore if the user disabled biometrics, even if a leftover key exists.
         let biometricAttempted = false;
         const isBiometricConfigured = await BiometricService.isConfigured();
@@ -2068,7 +2250,7 @@
 
         if (!globalSession.isLoggedIn) {
           // P2-A: no automatic fallback after a biometric failure. If biometrics were attempted
-          // and failed or were cancelled, the user must enter their PIN explicitly — no
+          // and failed or were cancelled, the user must enter their PIN explicitly - no
           // nativeStorageLogin.
           if (!biometricAttempted) {
             globalSession.isLoginInProgress = false;
@@ -2248,6 +2430,9 @@
           {
             deliverLeaving: runLeavingFlushes,
             handOff: async () => {
+              // NO OUTBOX ON MOBILE (none installed yet) RESOLVES WITHOUT A HOLD, and the leave then
+              // releases - the same as before the hand-off existed; the outbox is installed at login,
+              // and a leave runs only signed in.
               if (isMobileTauriRuntime()) await getOutbox()?.handOff();
             },
             ownsMlsState: () => !refusesCommitsHere(),
@@ -2572,7 +2757,11 @@
     globalSession.pinIntent = isFirstPinSetup ? 'create' : 'unlock';
     // Record the "stay signed in" choice before login: loginImpl's savePin then writes the
     // PIN vault into the matching store (localStorage when persistent, sessionStorage otherwise).
-    if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
+    if (pinOnPassingComputer) {
+      // Recorded as a choice, so no earlier "stay signed in" slot of this account survives here.
+      appendLog('[VISITOR] Passing computer - the device key is kept for this tab only.');
+      void setDeviceKeyPersistence(false, null);
+    } else if (showStaySignedIn) void setDeviceKeyPersistence(pinStaySignedIn, null);
     _loginInProgress = true;
     // An explicit PIN submit takes priority over any background login that may have set
     // this flag (onMount/afterNavigate race); loginImpl bails silently if it is still set.
@@ -2731,6 +2920,8 @@
         adopt: () => globalSession.adoptUnsettledDeviceReset(uid),
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
         commit: () => globalSession.resetDeviceAsFresh(uid, sessionCb()),
         rollback: () => globalSession.rollbackDeviceReset(uid),
         log: appendLog,
@@ -2772,6 +2963,17 @@
    */
   async function restartThisDevice(uid: string, pin: string | null, cause: string) {
     if (!uid) return;
+    // Read at the act, not only at the unlock: another tab may have been interrupted in a re-seal
+    // since, and its stores are what this restart would wipe (`resealOwedLock.ts`).
+    if (await resealOwedElsewhere(uid, appendLog)) {
+      appendLog(
+        '[DEVICE_RESTART] REFUSED - another tab holds an interrupted re-seal of this state.'
+      );
+      restartOffered = false;
+      resealOwedInOtherTab = true;
+      pinError = m.auth_reseal_owed_elsewhere();
+      return;
+    }
     // The second lock, on the act itself: never another account's state, never a key that may exist.
     if (deviceHoldsOtherAccount || keyReadRefused) {
       appendLog('[DEVICE_RESTART] REFUSED - another account state, or a key that may still exist.');
@@ -2850,6 +3052,14 @@
       );
       return;
     }
+    // Read at the act too: another tab may hold an interrupted re-seal of this state, whose stores
+    // this reset would wipe while resetting the account's PIN a second time (`resealOwedLock.ts`).
+    if (resealOwedInOtherTab || (await resealOwedElsewhere(uid, appendLog))) {
+      appendLog('[PIN_RESET] REFUSED - another tab holds an interrupted re-seal of this state.');
+      resealOwedInOtherTab = true;
+      pinError = m.auth_reseal_owed_elsewhere();
+      return;
+    }
     pinError = '';
     pinLoading = true;
     pinStep = m.auth_pin_step_resetting();
@@ -2859,29 +3069,33 @@
     let serverReset = false;
     try {
       await runPinReset({
-        // The server's salt NOW is journalled with the stage, so a page that is gone before it
-        // settled the reset is settled from the server's answer (round 9 of the review of #2919).
+        // The attempt, minted from the server's salt NOW, is journalled with the stage, so a page
+        // that is gone before it settled the reset is settled from the server's answer (round 9 of
+        // the review of #2919; the attempt fence, 2026-12-02).
         serverSaltFingerprint: async () =>
           serverPinSaltFingerprint(uid, { baseUrl: deliveryUrl(), token: await getToken() }),
-        stage: (basis) => globalSession.stageDeviceReset(uid, basis),
-        askServer: async () => {
+        fence: async (attempt) =>
+          fencePinResetAttempt(uid, attempt, { baseUrl: deliveryUrl(), token: await getToken() }),
+        stage: (attempt) => globalSession.stageDeviceReset(uid, attempt),
+        askServer: async (attempt) => {
           // The reset deletes the account's salt; one asked before it can only be stale.
           forgetPinSaltAhead('PIN reset', appendLog);
           const token = await getToken();
-          // Under the request deadline: a reset that never answers is "no answer", settled by the salt.
+          // Under the request deadline: a reset that never answers is "no answer", settled by the
+          // attempt's fence.
           const res = await pinServerRequest({
             baseUrl: deliveryUrl(),
             route: 'pin-reset',
             init: {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ userId: uid }),
+              // This device is the one asking: every OTHER device is told the PIN was reset.
+              body: JSON.stringify({ userId: uid, attempt, deviceId: thisInstallDeviceId(uid) }),
             },
           });
-          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer, decided by
-          // the salt (round 10 of the review of #2919: the server may have reset and then failed).
-          if (res.status >= 400 && res.status < 500) throw new PinResetRefusedError(res.status);
-          if (!res.ok) throw new Error(`Server-side PIN reset answered ${res.status}.`);
+          // A 4xx is a definite refusal; a 5xx (and a rejected fetch) is no answer (round 10 of the
+          // review of #2919: the server may have reset and then failed).
+          return pinResetAnswerOf(res);
         },
         rollback: () => globalSession.rollbackDeviceReset(uid),
         handOver: async () => {
@@ -2990,6 +3204,7 @@
     otherAccountState: deviceHoldsOtherAccount,
     keyReadRefused,
     restartOffered,
+    resealOwedElsewhere: resealOwedInOtherTab,
   })
     ? handlePinReset
     : undefined}
@@ -3013,6 +3228,18 @@
 
 <!-- "Envoyer a...": where a share from another app goes (visible on all routes, after the PIN) -->
 <IncomingShareHost />
+
+<!-- Re-seal after a PIN reset on another device, while this one is unlocked -->
+<ChangePinModal
+  open={showResealModal}
+  gate="PinRecovery"
+  variant="reseal"
+  onSubmit={handleResealSubmit}
+  onClose={() => (showResealModal = false)}
+  externalError={resealError}
+  isLoading={resealLoading}
+  loadingProgress={resealProgress}
+/>
 
 <!-- PIN recovery after a cross-device PIN change -->
 <ChangePinModal

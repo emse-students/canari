@@ -141,13 +141,63 @@ anything but the one written down is an open door. Nothing a client sends names 
 | connections held per account | 8 (lot 4: the screens' connection and the watcher's, two clients, a reconnect each) | closed with code 4006 at once |
 | NEW connections per account | 20 per rolling minute | closed with code 4006 at once |
 | bytes per account, both ways, all its connections | 512 MiB per rolling hour | closed with code 4006, mid-connection or at once |
-| connections in all | 400 (about 200 web clients with notices on: screens and watchers are not told apart, so no place is reserved for a screen; reaching it is said once per episode at warn - the reserve [gates the general rollout](backlog.d/p1-the-mail-relay-reserves-places-for-screens-before-mail-mode-goes-to-everyone.md)) | closed with code 4006 at once |
+| connections in all | 400 (about 200 web clients with notices on; reaching it is said once per episode at warn) | closed with code 4006 at once |
+| new-mail WATCHERS in all (`?use=watch`) | 300 of the 400 - the other 100 can only be taken by a screen ([the reserve](#the-screens-reserve-2026-12-01)); reaching it is said once per episode at warn | the watcher is closed with code 4008 at once (a `cap` to the client, named apart in its log); a screen is still admitted |
 | bytes per connection, both ways | 256 MiB | closed with code 4001 |
 | one client frame | 1 MiB | refused by the WebSocket layer |
 | nothing crossing, either way | 90 s | closed with code 4004 |
 | upstream TCP connect | 10 s | 502 |
 | eligibility question | 5 s | closed with code 4007 at once |
 | new relay sockets per client address (nginx) | 10/s, burst 100 | 429 before the gateway |
+
+### The screens' reserve (2026-12-01)
+
+**What was wrong** (review of #4212). Since lot 4 a web client with new-mail notices on holds TWO relay
+connections, its screens' and its watcher's, and the relay could not tell them apart: past 400 an
+opening Mail tab was refused with 4006 exactly like a watcher. A watcher is patient (it waits for
+mail, and opens again later), a screen is a person waiting, so a full relay failed the person first.
+
+**The shape: a purpose declared on the upgrade, a share counted in the ledger.** The relay is blind -
+a `WaitSetRequest` and a folder read are the same ciphertext - so the only signal is the client's
+own: the watcher's connections (its wait, its delta reads, the release of its wait set) open
+`/api/mail/relay?use=watch` (`openWatchChannel` in `mailWatch.svelte.ts` -> `platformTransport(...,
+{ purpose: 'watch' })` -> `mailRelayUrl`). No tag is a screen, so every client before the tag is
+served as one; any other value is a 400 before the upgrade (a client to fix, never a guess). The
+ledger counts `watching` beside `held` per account, under the same lock, and `admit` refuses a
+watcher, closed with its own code 4008, when the watchers hold `MAX_MAIL_WATCHERS` (300) - so at least 100 places are always left
+that only a screen can take. The reserve is the ledger's own counts, written and given back with
+the place (`Place` remembers its purpose): no clock, no sweep. A client that lies about the tag only
+moves its own watcher into the screens' share, where its account's cap of 8 still holds it.
+
+**What is NOT tagged, deliberately: `MailWatcher.checkOnce`** (the iOS background refresh) reads the
+delta over the SESSION's connection (`session.call`), not a wait channel, so on the relay it would
+count as a screen. Today its only caller is the iOS app, which dials the mailbox over the native
+socket and never meets the relay; a web caller added later would take a screen's place for one read,
+which the per-account cap still bounds.
+
+**An unknown `use`** is a 400 answered before the token is read, so anyone can repeat it: its line
+is said once per episode (1, 10, 100...), the episode ended by the next request that declares a
+purpose the relay reads.
+
+**The order** a refusal is named in: the account's connections held, the relay's 400, then - for a
+watcher - the watchers' share, then the account's rate and byte budget. Every line names the
+purpose: the refusal line (`REFUSED for <short>'s Watch (WatchShare; ...)`), the end line
+(`<short>'s Screen ended: ...`, at INFO), and the two episode lines (`the new-mail watchers hold
+their 300 places of 400`, and `the relay holds its 400 connections in all: S screens and W watchers`,
+which says `(their whole share of 300)` only when the watchers do hold it - screens alone may fill
+the relay).
+
+**One replica.** chat-gateway runs ONE container per estate (`docker-compose.prod.yml`, no
+`replicas`); during a deploy the old and the new overlap (`canari.deploy.replace: overlap`) and each
+counts its own places, so the ceiling is briefly 2 x 400 with 2 x 300 for watchers, never less.
+
+**What lifts the gate on the general rollout of `mail_mode`** (production stays OFF until then):
+on dev, with `mail_mode` on, a web client with new-mail notices on opens the Mail tab - the
+gateway's INFO end lines show one `Screen` and one `Watch` connection for its account (the tag
+reaches the server from a real browser, through nginx and the edge); and over a week of dev use,
+the rate of the two episode warn lines, which says how much headroom 300/100 leaves before a larger
+population. The served-route test (`once_the_watchers_fill_their_share_a_screen_is_admitted_and_a_watcher_closed_4008`)
+is the gate's own proof; the reading is that the tag survives the real path.
 
 **Why per account, and why a budget over a window** (lead, 2026-11-28, the review's F0-2, F1-1 and
 F1-3). Every connection the relay makes leaves from ONE egress address, which RENATER sees for every
@@ -181,9 +231,10 @@ that the idle close below stays under the location's `proxy_read_timeout`.
 never the reason text; `the_close_codes_are_distinct_and_in_the_private_range` holds the two lists
 equal): 4000 the upstream closed, 4001 the byte cap, 4002 the upstream failed, 4003 a non-binary
 frame, 4004 the connection was idle for `IDLE_DEADLINE`, 4005 the account is not eligible, 4006 a cap
-of the account or of the relay (above), 4007 the account's eligibility could not be established. The
-page reads 4005-4007 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
-`unavailable`), and a handshake that meets it rejects with `MailTransportError` `refused`, its
+of the account or of the relay (above), 4007 the account's eligibility could not be established, 4008
+a new-mail watcher refused because the watchers hold their share ([the reserve](#the-screens-reserve-2026-12-01)). The
+page reads 4005-4008 as `TransportEnd` `refused` with its `RelayRefusal` (`not_eligible`, `cap`,
+`unavailable`; 4008 is a `cap` too, with `cap: 'watch_share'` set for the log only), and a handshake that meets it rejects with `MailTransportError` `refused`, its
 `refusal` set: "do not offer the tab", "later" and "our fault" are three types, never one 1006.
 **The idle close is the relay's own, at 90 s, CLEARLY BELOW every hop** (lead, 2026-11-28): the
 Cloudflare edge ends a proxied connection that carries nothing for 100 s (its proxy read timeout,
@@ -200,9 +251,12 @@ A repeated refusal is counted rather than repeated.
 **It is OFF unless switched on** (`MAIL_RELAY_ENABLED`, D12), and nginx carries it through a
 `location = /api/mail/relay` with the same lines as `/api/ws` plus the rate above.
 
-Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 25): the upstream parser and the switch, the
+Its tests (`apps/chat-gateway/src/mail_relay/tests.rs`, 33): the upstream parser and the switch, the
 contract equality below, eligibility answers from a fake core, record counting across split frames,
-the place caps, the rate and the byte budget over their windows (explicit instants, no clock), the
+the place caps, the watchers' share (a screen admitted once watchers fill it, a further watcher
+refused, a screen's place given back leaving the watchers' count alone, the share said once per
+episode, the `use` values), a served watcher past the share closed 4008 while a screen is admitted, an
+unknown `use` a 400 said once per episode, the rate and the byte budget over their windows (explicit instants, no clock), the
 close codes distinct and equal to the client's, and served-route tests against a local TCP echo -
 bytes piped both ways, ineligible closed 4005, unknown closed 4007, off 404, no token 401, foreign
 origin 403, the account cap closed 4006 and its place given back, an account opening too fast closed
@@ -255,6 +309,14 @@ providers set `include_claims_in_id_token: false`: the id_token carries the prot
 (iss, sub, aud, times), and the client reads `iss` alone (`planMiconnectSignOut`, the only reader of
 its claims). So the address is kept on the device in ONE place, `canari_school_mail`.
 
+**Production MiConnect takes the claim from a STABLE only** (read-only, 2026-11-29): blueprints reach
+production MiConnect only through a stable release, and `1.8.3` predates the claim (#4198). That
+night the mapping `miconnect-claim-school-mail` did not exist there, `miconnect-canari` and
+`miconnect-canari-dev` offered no `school_mail` scope and still copied claims into the id_token, and
+authentik grants only the overlap - so every dev sign-in logged `mail scope=not granted`, dev's
+provider being production MiConnect's. Expected until the `1.8.4` stable applies its blueprints; not a
+client fault (the client asks for the scope).
+
 **Measured on the real endpoints** (`infrastructure/authentik/test-school-mail-claim.py`, inside
 `test-blueprints.sh`, authentik 2026.8): the mapping evaluated on test accounts (CAS student and staff
 get it; another domain, a subdomain, two `@`, whitespace, an Alumni account, an Alumni account
@@ -301,10 +363,13 @@ and the person still types their password.
 decision, 2026-11-27, reversible). Nothing back-fills the column: the class exists only where a
 sign-in granted the scope wrote it, so after the stable every account already signed in has NULL -
 the mail not offered - until it signs in through MiConnect again. Canari's own sessions last, so that
-could be weeks. Lot 3 therefore shows, when `schoolMailAddress()` is `null`, an "Activer le mail"
-button calling `startSchoolMailActivation(returnTo)`: it is the ordinary sign-in entry point
-(`startOidcLogin`), and since the MiConnect session is usually still alive it is one tap - the
-callback stores the class and the device's address, then comes back. One path writes the class. An address the client classes as no school address
+could be weeks. The mail sign-in no longer forces that sign-in to obtain the address (owner,
+2026-11-29: the member types it, [the screen](#the-sign-in-screen)); it offers it only after the relay
+refused the account (4005), as a "Se reconnecter avec MiConnect" link calling
+`startSchoolMailActivation(returnTo)`: the ordinary sign-in entry point (`startOidcLogin`), one tap
+while the MiConnect session is alive - the callback stores the class and the device's address, then
+comes back. One path writes the class. **Before the 1.8.4 stable applies the blueprint that link
+still loops**: the live MiConnect has no `school_mail` mapping, so the sign-in brings no class. An address the client classes as no school address
 (`mailClassOf`, `frontend/src/lib/mail/eligibility.ts`) is not kept and accused at warn: core-service
 validates against the same contract, so reaching that line is a disagreement between the two.
 
@@ -342,10 +407,62 @@ context does not contain `libs/contracts`, so nothing reads the file at run time
 
 `frontend/src-tauri/src/commands/mail_socket.rs`: four commands, `mail_socket_open`,
 `mail_socket_write`, `mail_socket_close` and `mail_socket_close_all`, to ONE compile-time destination
-(`MAIL_HOST`, `MAIL_PORT` = `partage.emse.fr:443`); nothing the page sends names a host. The bytes
-cross the IPC raw: the write is an `InvokeBody::Raw` request with the socket id in the
-`x-mail-socket` header, the reads arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as
-JSON number arrays ([durable-rules](durable-rules.md)). The connect races IPv6 and IPv4
+(`MAIL_HOST`, `MAIL_PORT` = `partage.emse.fr:443`); nothing the page sends names a host. The reads
+arrive on a `Channel<InvokeResponseBody>` as raw bytes, never as JSON number arrays
+([durable-rules](durable-rules.md)), and **THE END ARRIVES ON THAT SAME CHANNEL, as its last message**
+(a JSON object, `end_message`; `mail_socket_open` takes ONE channel, `onEvent`). Tauri orders the
+messages of ONE channel by index, and nothing orders two: a raw payload of 1 KiB or more reaches the
+page through an asynchronous `fetch` (`MAX_RAW_DIRECT_EXECUTE_THRESHOLD`, tauri 2.12 `ipc/channel.rs`)
+while a small JSON is evaluated at once. With the end on a channel of its own it OVERTOOK the last
+bytes, and `tauriSocketTransport.ts` dropped them as "after the end": a WRONG PASSWORD's answer (a
+~1 KB fault the server sends right before it closes) was cut, the HTTP layer saw the stream end
+inside the response (`ended`), and the sign-in said "Vérifie ta connexion" (`transport`) instead of
+the wrong-password text - on some attempts and not others, which is the signature of a race between
+a fetched payload and a direct one. The classification was right (`AUTH_FAILED` is `bad_credentials`
+by code, never by message); the bytes never arrived. Pinned by the transport test (bytes then end on
+the one channel are handed over in that order) and by `the_end_rides_the_data_channel_as_json_never_as_raw_bytes`.
+
+**Known residual, deliberately not timed out.** Tauri's JS `Channel` buffers a message that arrives
+ahead of its index until the missing one comes. If a message were LOST (a failed `fetch` of a raw
+payload: Tauri only `console.error`s it), the end would be buffered behind it and the socket would
+hang silently. There is no clean detection point: the buffer is private to `Channel`, and Rust cannot
+see the page's fetch fail. A timer would be the answer the rules refuse (a socket's liveness is not
+a clock), so the hang is the visible end of a Tauri IPC fault; the real-`Channel` ordering test
+(`tauriSocketTransport.channel.test.ts`) pins the ordering this relies on, and a new-document open
+closes every stale socket (`mail_socket_close_all`). **What a hang can no longer do (1.8.4-alpha.8)
+is wedge the mailbox until a cold start**: on 1.8.4-alpha.7 a retry's connection opened (socket 1, in
+46 ms), its answer never came, and every later "Réessayer" joined the pending call or the pending
+open - no new socket, the error on screen, until the app was killed. A "Réessayer" now starts on a
+new connection (`MailSession.restartConnection`, [below](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)):
+`ZimbraSoapClient.restart` retires the current connection (a call still in flight on it finishes,
+never cut), closes the connections still draining from before a screen edge - never one an earlier
+retry left draining, so a second press does not cut the `SendMsg` the first one spared - and ABORTS
+every open in flight (`connectTls`'s `signal`), which closes its transport and gives the native
+socket back. A call that was only WAITING on that open sent nothing, so it goes out once on the new
+connection (`OpenAbandonedByRetry`, as `not_sent`): a retry never fails an unrelated compose send.
+
+**The write's wire format, ONE on every platform**: `mail_socket_write({ id, data })`, `data` the
+bytes in standard padded base64 (`toBase64` in `tauriSocketTransport.ts`, decoded once by
+`decode_bounded` in `src-tauri/src/ipc_base64.rs`, the one bounded decoder, which the avatar
+mirror's `store_avatar_mirror` uses too). At most `MAX_WRITE_BYTES` = 1 MiB DECODED per write; the
+string's length is checked before it is decoded, which spares only the decode buffer (the IPC has
+already allocated the string). The page slices a larger send (an attachment's upload) into writes of
+`MAX_NATIVE_WRITE_BYTES`, the same number, held equal by `the_page_slices_its_sends_at_the_cap`.
+**Sends are serialised per transport**: each waits for the one before it (a promise tail in
+`tauriSocketTransport.ts`), so the slices of a large upload are never interleaved with a concurrent
+send - `close_notify` from `TlsConnection.close`, or the flush `onCiphertext` starts - which would
+corrupt the TLS stream. A send queued behind a REFUSED one rejects as `closed` without writing: the
+refused send may have left part of its bytes on the socket, so the stream is no longer one the server
+can read. A refused write is typed `malformed_write` with its `problem` (`not_base64`, `oversize`) and its length,
+never its content. Base64 costs 1.33x on an upload; a JSON number array (3-4 characters a byte) is
+never the answer. **Why not a raw body**: until 1.8.4-alpha.4 the write was an `InvokeBody::Raw`
+request with the socket id in an `x-mail-socket` header - and Android never delivers one. Tauri's
+`ipc-protocol.js` sets `canUseCustomProtocol = osName !== 'android'`, so there every invoke goes
+through `window.ipc.postMessage` as JSON, a `Uint8Array` becoming `Array.from(val)`; Rust received
+`InvokeBody::Json([22,3,1,...])`, refused every write (`a write whose body is not raw bytes`), and no
+mailbox could sign in on Android while iOS and the desktop worked. Reads were unaffected: channel
+data is fetched over the custom protocol on Android too. `no_command_reads_a_raw_invoke_body_because_android_never_delivers_one`
+(`commands/mod.rs`) now fails on any `InvokeBody::Raw` under `src-tauri/src`. The connect races IPv6 and IPv4
 (`happy_eyeballs::connect`, 15 s), and how the socket ended comes on a second channel as a tagged
 `MailSocketEnd` (`peer_closed`, `closed_by_page`, `read_failed`, `write_failed`), mapped by
 `nativeEnd`. A connection abandoned while its open is in flight closes the socket the moment the open
@@ -361,10 +478,73 @@ bumps a generation, so an open still in flight from the previous page is disowne
 its socket closed when it lands. Not on a page-load event in Rust: the first open of a document is
 the one moment the page is known to hold none.
 
-Eight unit tests (`cargo test --lib mail_socket`), the cap and the close-all of an open in flight
-among them. **Compiled only for the Windows desktop target in lot 1**; Android, iOS, macOS and Linux
-are compiled by their own CI jobs. **The app's OFF switch for the mail is `mail_mode`** (lot 3,
+The unit tests (`cargo test --lib mail_socket`) cover the cap and the close-all of an open in
+flight, and the write as Android sends it: four of them go through Tauri's own IPC (the `test`
+feature's mock runtime) with a JSON body, the bytes reaching the socket, a non-base64 and an
+oversized write refused typed, a number array refused by Tauri's deserialisation of `data`. **Those four run on Linux and macOS only**:
+on Windows the lib's test binary that builds a mock app links comctl32 calls with no Common-Controls
+v6 manifest and fails to load, so the Linux CI job is where they run. Every target compiles the
+module: Windows locally, Android, iOS, macOS and Linux in their own CI jobs; the Android fault above
+is the proof that compiling for a target proves nothing about its IPC. **The app's OFF switch for the mail is `mail_mode`** (lot 3,
 [below](#the-switch-d12)): off by default, and with it off no page opens a socket.
+
+### A connection is reused only while its liveness is followed (2026-11-30)
+
+**What was read, twice, on the bench Mi 9T (1.8.4-alpha.7).** (1) The app came back after 80 min
+off screen; the inbox's call went out on the connection the page had left idle, the path was dead
+and silent, and the socket ended `ReadFailed "Connection timed out (os error 110)"` ~115 s later -
+the phone's `tcp_retries2` is 8 - shown as "Le serveur mail ne répond pas", although
+`partage.emse.fr:443` answered at once. (2) Sent Home, the native watcher notified a new mail, the
+tap opened the thread, and the call went out on the same kind of connection: `Connection reset by
+peer (os error 104)`, the same text. Partage keeps an idle keep-alive connection open for more than
+400 s (an unauthenticated `POST /service/soap` from the desk, 2026-11-30: no close in 400 s), so no
+FIN ever tells the client its idle connection died: a NAT, a Wi-Fi firewall or the system cutting
+the app's network off screen ends it silently, and only a request written on it finds out - too
+late, because a request that left is never re-sent (`ended`, lot 1's rule: `SendMsg` is not
+idempotent).
+
+**The fix is two facts, neither a clock.**
+
+- **Every screen edge retires the connection, the leave AND the return** (`ZimbraSoapClient.retire`,
+  subscribed by `MailClient.retireConnectionOffScreen` to `onAppScreenChange`, the one signal that
+  does not lie on Android). An edge is the moment liveness stops being followable: off screen the
+  process may be frozen, the network cut and changed. The guarantee: **a connection is handed a new
+  call only if it was opened since the last edge** - so a connection the page opened OFF screen (an
+  iOS background refresh's check, a page watcher's delta read, a renewal or a `not_sent` resend that
+  ran past the leave) is retired at the return too, never reused by the tap. An idle connection is
+  closed at once; one carrying a call finishes it and closes after (`Http1Connection.retire` drains,
+  and the draining streams are kept so that `close` - a sign-out - and `restart` - a retry - close
+  them and fail what they carry). An open begun before an edge is not joined by a call after it: it
+  serves its own waiters and is closed after them. So the first call after a return - the inbox, or
+  a notice's tap opening its thread - always opens a fresh connection, one handshake, and nothing is
+  shown but the mail (`mailClient.backgroundReturn.svelte.test.ts`, `soapClient.test.ts`). **On the
+  web and the desktop it is the same code**, following `visibilitychange`: a hidden tab's
+  connection is retired too, which costs one handshake when it is shown again and nothing else.
+- **On screen, the kernel proves the path** (`mail_socket.rs`). TCP keepalive (`KEEPALIVE_IDLE`
+  45 s, then a probe every 15 s, 4 unanswered end it) covers an IDLE connection: a dead path becomes
+  an end the page reads before its next call (`usable` false, a new connection), and the probes keep
+  the path's NAT state alive meanwhile; a page watcher's wait, once its request is acknowledged,
+  idles the same way and ends instead of hanging. Keepalive does not probe while sent bytes wait for
+  their acknowledgement, so a request written onto a path that just died is ended by
+  `TCP_USER_TIMEOUT` (`USER_TIMEOUT`, Linux and Android only: 105 s, the keepalive's own bound
+  45 + 15 x 4), below the Mi 9T's retransmission give-up (~115 s): that call still fails `ended`
+  (below), only sooner. The numbers decide no outcome: shorter costs a few 0-byte packets, longer
+  learns a death later. iOS and the desktops have no user timeout through this crate: there the
+  kernel's retransmission give-up stands, and it alone bounds a connection DRAINING over a dead
+  path (a call left in flight across an edge, or spared by a retry): until it gives up, that socket
+  still counts against `MAX_OPEN_SOCKETS` = 4, so in the worst case a few such held sockets cap
+  the opens. The web needs none of it: the relay closes an idle
+  connection itself at 90 s, as an end the page reads (4004).
+
+**What is still reported**: a connection that dies UNDER a call on screen (a Wi-Fi to mobile
+handover mid-request) still fails that call `ended`, because it may have been carried out; the
+retry then starts on a new connection. A fresh connection that cannot be opened is `unreachable`,
+as before.
+
+**The native watcher has none of this to fix** (`NativeMailWatcher.kt`): every request is its own
+`HttpsURLConnection` with a read timeout (`READ_TIMEOUT_MS`, the 300 s wait + 60 s), so a dead path
+ends a request as a transport failure the ladder retries, and it shows the member nothing - it posts
+notices only.
 
 ## The TypeScript layers (`frontend/src/lib/mail/`)
 
@@ -393,7 +573,8 @@ are compiled by their own CI jobs. **The app's OFF switch for the mail is `mail_
   spent; a request on a spent connection is `not_sent` - it never left, so the caller may send it on
   a new connection.
 - `soapClient.ts` - `ZimbraSoapClient`: JSON SOAP to `POST /service/soap` over ONE persistent
-  connection, opened on first use and reopened when spent. **A call that failed `not_sent` is sent
+  connection, opened on first use and reopened when spent, or when it predates the app's last leave
+  of the screen (`retire`, [above](#a-connection-is-reused-only-while-its-liveness-is-followed-2026-11-30)). **A call that failed `not_sent` is sent
   again exactly once, on a fresh connection** (lead, 2026-11-28, the review's F1-6): it was queued
   behind an answer that spent the connection, and `not_sent` proves none of its bytes left. A call
   that failed `ended` is NEVER re-sent: it left, and `SendMsg` is not idempotent. A fault is a `ZimbraFault` typed by its `Detail.Error.Code` and the HTTP status; the
@@ -425,7 +606,7 @@ and an HS256 token signed with that secret.
 
 - **The claim reaches MiConnect at a stable**: until then no account is eligible (above). The readings
   owed after it - a CAS student and a staff account, an older client, an Alumni-created account, and
-  lot 3's "Activer le mail" button - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
+  the MiConnect link the sign-in offers after a relay refusal - are [an entry](backlog.d/the-mail-eligibility-readings-once-lot-1-ships.md).
 - **Before the relay goes on**: RENATER's per-IP limits and the egress exemption (an owner action),
   D2 on the migration target, and the register line in the pull request that flips it on dev
   ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
@@ -455,15 +636,18 @@ client and a `MailContext` - the Canari account id, a getter for the session's d
 `canariMailContext(userId, deviceKey)` (`mailContext.ts`), whose `mailAddress` is lot 1's
 `schoolMailAddress()` (`stores/auth.ts`); the session itself reaches into no session module.
 
-- **The sign-in asks ONLY the password** (owner, 2026-11-27): `signIn(password, remember)` takes the
-  address from `mailAddress()` - the `school_mail` claim MiConnect named at the Canari sign-in, kept
-  client-side by lot 1 - never from what a user typed. No address is `address_unknown`. **D1 comes from that same address**
-  (`MailSession.eligibility()`, `MailStore.loadEligibility()`): the tab's verdict before any mail
-  sign-in, not a relay refusal.
+- **The sign-in is an address and a password** (owner, 2026-11-29, replacing the password-only
+  sign-in of 2026-11-27): `signIn(address, password, remember)` takes the address the screen holds -
+  PREFILLED from `mailAddress()` (the `school_mail` claim MiConnect named at the Canari sign-in, kept
+  client-side by lot 1) when the device has it, typed otherwise ([the screen](#the-sign-in-screen)).
+  **D1 before any sign-in still comes from `mailAddress()`** (`MailSession.eligibility()`,
+  `MailStore.loadEligibility()`): the tab's verdict, not a relay refusal.
 - An address `mailClassOf` (lot 1's `eligibility.ts`, held to `libs/contracts/mail-domains.json`) gives no class is refused BEFORE a byte is sent (`not_eligible`); then `AuthRequest`, then `GetInfoRequest`, whose canonical
   address is checked again (an alias may differ from what was typed - an ineligible one ends the new
-  session on the server and is refused). The renewal does the same before ANY byte: the remembered
-  entry's address must be `mailAddress()`'s, and eligible - one for another address is removed.
+  session on the server and is refused). The renewal does the same before ANY byte: it signs in to the
+  address stored beside the password (the mailbox the member signed in to), which must be eligible
+  and, while a session names its mailbox (`authName`), that one - an entry for another address, or an
+  ineligible one, is removed.
 - **A sign-out cannot be undone by an `await` in flight: the session EPOCH.** `signOut()`, a new
   `signIn()` and the erasure of a closed account bump it; a sign-in or a renewal captures it and
   re-checks it after every `await`. A token that comes back for an older epoch is ended on the server
@@ -535,15 +719,29 @@ ONLY deleter on Android (review of #4213, P3-2: a second, unordered Rust delete 
 sent after it, or let a run still going write the cursor back after D8). `forgetMailPassword` sends it
 (a mail sign-out, unticked, a refused password, the Canari sign-out), `forgetNativeMailWatch` sends it
 with the cursor (the switch off, D8, the account deletion), and a fact read false (the switch, the
-mailbox ended, "remember" unticked) sends it from the controller too. **The server's `mail_mode` off
+mailbox ended, "remember" unticked) sends it from the controller too.
+**A state NOT YET KNOWN never sends it** (1.8.4-alpha.7): `device_locked` (the mailbox resumed before
+the Canari unlock put the device key in memory), `session_refused`, and `unavailable` (the school
+reports the account inactive) leave the copy and the iOS refresh flag as they are - `nativeWatchWanted`
+and `backgroundRefreshWanted` return `null`, decided per reason by `PASSWORD_ASK_IS_A_FACT` in
+`mailWatch.svelte.ts`. Only `not_remembered`, `password_refused` and `remembered_unopenable` are facts,
+and the path that read each already forgot the password. **Why:** on 1.8.4-alpha.6 a Mi 9T updated in
+place opened the mailbox ~200 ms before its keystore unlock, read `device_locked`, and the controller
+treated it as a fact read false: the copy was erased and the member asked for a password that was
+still remembered. **The key's arrival is the event that resumes such a mailbox**: `watchMailTab`'s
+second effect depends only on whether `globalSession.deviceKeyB64` is held, and `resumeOnDeviceKey`
+warms up a `device_locked` session the moment it is - no timer, no retry loop. Held by
+`mailWatch.coldStart.svelte.test.ts` and `mailClient.coldStart.svelte.test.ts`. **The server's `mail_mode` off
 forgets EVERY copy whatever the client** (no client is built then, review of #4213, P1), and so does a
 Canari sign-out that does not know the leaving account. Rust's `erase_vault` and `mail_watch_forget`
 remain the erasure on the other apps (no copy exists there; the cursor does). One account's copy at a
 time. The page sends `forget` unconditionally (it cannot know whether a native run goes); an `arm`
 sent earlier is ordered before it and an `arm` racing it seals nothing.
 **A remote revocation (a device revoked, the account deleted, "sign out everywhere") does not reach
-the copy yet**: the server push that will (mail lot 5) is not landed, so until it is, **the copy outlives a
-remote revocation until the app is next opened** on that phone (its first fact read false erases it).
+the copy**: the server push that would have (`mail-forget`, a plain FCM data push that writes nothing
+to Partage) was built inside mail lot 5, which the owner refused as a whole on 2026-11-29
+([D11](mail-client.md)), so **the copy outlives a remote revocation until the app is next opened** on
+that phone (its first fact read false erases it).
 **The kill switch has the same leftover (re-review of #4213, P3-3).** The `mail_mode` off reaches
 the copy through the PAGE: a phone that reboots after the server turned the mail off and whose user
 never opens Canari resumes the native watch from the copy at boot, and that watcher signs in to
@@ -583,7 +781,6 @@ and CODE, at the one seam every call goes through. The screens switch on `kind`.
 | `incompatible` | lot 1's `MailTlsError` `incompatible`: a TLS this build cannot speak | nothing; permanent until an update |
 | `too_large` | `mail.MESSAGE_TOO_BIG`, `mail.UPLOAD_REJECTED`, HTTP or servlet 413 | - |
 | `quota_exceeded` | `mail.QUOTA_EXCEEDED` | - |
-| `address_unknown` | the account's identity carries no address | refused before sending |
 | `not_eligible` | an address `mailClassOf` gives no class (D1) | refused before sending |
 | `not_signed_in` | a call with no token | - |
 | `transport` | `MailTransportError`, `MailTlsError` (other kinds), `MailTlsLoadError`, `HttpProtocolError` (other kinds) | - |
@@ -737,19 +934,96 @@ switch on, it builds the account's ONE `MailClient` (`mailClientFor`, which ends
 account's client first), reads its eligibility and, when eligible, resumes the session from a
 remembered password so the badge has a count.
 
-### The address, and "Activer le mail"
+### The sign-in screen
 
-The session is built with lot 2's `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`),
-whose address is lot 1's `schoolMailAddress()` - MiConnect's `school_mail` claim, never typed. The
-sign-in (`MailSignIn.svelte`) shows the address read-only and asks for the password and "Retenir"
-(ticked by default, on every platform, no warning - D6).
+**Two fields, nothing else to read** (owner, 2026-11-29: *"je ne veux pas autant de texte, juste deux
+champs mail et mdp (avec le mail automatiquement rempli si deja connu via MiConnect)"*).
+`MailSignIn.svelte` is a title, an ADDRESS field (`type=email`, `autocomplete=username`), a PASSWORD
+field (`autocomplete=current-password`, so a password manager fills both), "Se souvenir du mot de
+passe" (ticked by default, on every platform - D6), the button, and ONE muted line under the card,
+"Les serveurs de Canari ne peuvent lire ni tes mails ni ton mot de passe" (the relay carries TLS ciphertext it cannot read, and the password is sealed on the device only; "never goes through Canari's servers" was refused as untrue of the relay).
 
-**No address is the ordinary state before rollout**: an account signed in before the claim existed
-gets it only at its next full MiConnect sign-in. The screen then says so in plain words
-(`mail_error_address_unknown`, drawn as information, not as an alert) and offers ONE button,
-"Activer le mail", which calls lot 1's `startSchoolMailActivation('/mail')` (`stores/auth.ts`): the
-MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on purpose** (lead,
-2026-11-27): it is how the reader reaches the button.
+- **The address is prefilled, and editable**: the mailbox whose password is asked again
+  (`needs_password`'s `account`), else lot 1's `schoolMailAddress()`, else empty - the member types
+  it. **No MiConnect sign-in is forced to obtain it.** The session is built with lot 2's
+  `canariMailContext(userId, deviceKey)` (`mail/mailContext.ts`).
+- **A typed address is checked before the session is asked**: `mailClassOf` (the D1 contract) - off
+  the school domains, the field says *"Utilise ton adresse de l'ecole (@etu.emse.fr, @emse.fr)"*
+  (the domains read from `MAIL_CLASS_BY_DOMAIN`), and nothing is sent. The session refuses it again
+  (`not_eligible`), and `authenticate` checks the CANONICAL address.
+- **Why a typed address is safe.** It widens nothing the relay admits: the relay admits on the
+  Canari account's stored CLASS ([eligibility](#eligibility)), and Partage still demands that
+  mailbox's own password - the same reasoning as "What the class does NOT follow": the relay lets
+  nobody read a mailbox they could not already open. The password is never logged; the logs name
+  `prefilled` or `typed`, never the address.
+- **The MiConnect sign-in is offered only after the relay refused the account** (`relay_not_eligible`,
+  4005): the class it admits on is written only by a MiConnect sign-in granted `school_mail`, so a
+  link "Se reconnecter avec MiConnect" (`startSchoolMailActivation('/mail')`) appears under the
+  error, and nowhere else. A 4005 met by the badge's warm-up (a resume from the remembered password)
+  shows the same refusal and link at once (`relayRefused`, from the store's typed `error`), not only
+  after a press, and is HIDDEN from the moment the member presses "Se connecter" (`submitted`): from
+  then on that sign-in's own outcome is what the screen says (review of #4279). Before the 1.8.4
+  stable that link still loops (the live MiConnect lacks `school_mail`, below).
+- **Nothing remembered is said before the device key is asked** (review of #4279): a renewal first
+  reads whether a sealed entry EXISTS (`hasRememberedMailPassword`, no key needed), so an account with
+  nothing remembered stays signed out (or is asked `not_remembered`) and never reads
+  `device_locked`, a lock that would hide nothing.
+- **A typed, remembered mailbox resumes at every start** (review of #4279, P2-1): the tab's opening
+  (`openTabOf`) warms up on `unknown` too - a no-op with nothing remembered - and D1 then follows the
+  READY session (`MailStore.eligibility` reads the session's mailbox before the identity's), so the
+  badge, the new-mail watch and the notification setting see it. The sealed entry and the renewal name
+  the server's CANONICAL address, never a typed alias. **The tab is still shown with no address** (eligibility `unknown`): it is
+  how the member reaches the two fields.
+- **The privacy line.** The charter asks that every kept datum be declared ([principes](../principes.md),
+  principle 1) - which the privacy policy and the register do, not this screen - and that things stay
+  simple (principle 7). The former card ("Ce que Canari voit de tes mails - Rien...") and the
+  remember hint are folded into the one line above; the full explanation stays on this page and in
+  the privacy policy.
+
+**Why "Activer le mail" looped (measured 2026-11-29, dev, Mi 9T).** The former screen, with no
+address, offered only "Activer le mail" (a MiConnect sign-in). The client asks for `school_mail`
+(`startOidcLogin`), but the LIVE MiConnect carries no `school_mail` scope mapping (0 of 21 scope
+mappings, read-only) and its three Canari providers still include claims in the id_token: the lot 1
+blueprints (`10-mappings.yaml`, `50-providers.yaml`) are applied to MiConnect only at a STABLE, and
+lot 1 is in no stable yet. authentik drops a scope it has no mapping for, so core-service logs
+`mail scope=not granted class=none` at every sign-in, hands no address, and the screen came back
+unchanged - a loop. Dev uses `miconnect-canari-dev` on the SAME production MiConnect, so **dev cannot
+read the claim before the stable that ships it**: the prefill and the relay's class appear on any
+estate only once the blueprints are applied (`infrastructure/authentik/apply-blueprints.sh`). The
+two-field screen removes the loop either way; the relay still refuses (4005) every account until the
+class is written.
+
+### The graphic-consistency pass (2026-11-30, `1.8.4`)
+
+An audit of every reachable Mail screen on the Mi 9T against the Messages and Feed tabs and the
+Settings pages, fixed in one pull request:
+
+- **One header, one avatar.** The app header carries the member's avatar; the list's own header
+  (hamburger, the folder's name) no longer draws a second, red one that did nothing when tapped.
+  The folder drawer's account line keeps its avatar: it names the MAILBOX, and is the drawer's header.
+- **The list ends clear of the floating "Écrire" button** (`fabClearance`, `pb-20`: the button's
+  height and its 1rem offset, plus a gap) so the last row and the error line under it are readable.
+- **The sign-in's password has an eye** (`Input`'s `reveal` prop: Paraglide names for "show" and
+  "hide"; only a `password` field given them draws one - the app had no reveal pattern before).
+- **Canari's register is "tu" everywhere, like the Mail screens, Sky, Le Cercle and MiConnect**
+  (lead decision, 2026-11-30, reversible; the ecosystem's register,
+  [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
+  This pass converted every string rendered in the Settings pages and their sections (Preferences,
+  Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
+  rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"
+  strings (the profile page's own rows, the chat, the legal pages) are planned in
+  [backlog](backlog.d/p3-the-app-says-tu-everywhere.md) for 1.8.5.
+- **"Notifications de nouveaux mails" is a row of the Notifications list**, drawn by the same
+  `Toggle` (`layout="row"`) as every other: no icon tile, no divider, the switch on the right at the
+  same geometry (the other rows had a hand-rolled 3rem switch beside `Toggle`'s 2.75rem one; they all
+  use `Toggle` now). On Android a line under it says the persistent notification can be hidden from
+  the system settings and the reception continues.
+- **A mail banner says it is a mail on the web, a desktop and an iPhone** ("Mail de {sender}",
+  `mailNotify.ts` `raise`): those banners carry no app-owned header, so a bare sender read as a chat
+  message. Android's native builder draws its own "Mail" header and keeps the bare sender.
+- **The sign-in's address is empty on a device that never saw a MiConnect sign-in granting
+  `school_mail`: expected, not a defect** (the claim is live on production only with the `1.8.4`
+  stable; see "Production MiConnect takes the claim from a STABLE only").
 
 ### The screens (`frontend/src/lib/components/mail/`)
 
@@ -760,7 +1034,7 @@ MiConnect sign-in again, back to `/mail`. **The tab is shown in that state on pu
 | `MailActionBar` | the selection bar (archive, trash, read or unread, more) and the conversation's bar |
 | `MailFolderList` | system folders with unread counts, "Suivis" (`is:flagged` over the whole mailbox, the reader's search in its own parentheses so an `or` cannot escape it - `viewSearch`), "Archives", the user's folders; never a half list - no row before the tree first loads (a failed mailbox says so there), the last known tree kept when a refresh fails |
 | `MailThread` | the conversation, oldest first: the newest open, earlier ones folded, beyond three a "N messages plus anciens" pill; marked read as it opens (through the store, so the badge follows); its read and flag state follow every action the server applied to it, whoever pressed it (`MailStore.onActed`); attachments downloaded with `saveBlobAs`; reply, reply all, forward |
-| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close` |
+| `MailCompose`, `MailRecipientField` | to/cc/bcc chips with the directory's suggestions (`MailApi.directory`, a request counter so a late answer never replaces a newer one), attachments uploaded as attached, sent as plain text through lot 2's `mailCompose.ts`; closing with something the reader WROTE saves a draft (`composeDirty`: a reply's or a `mailto:`'s prefilled recipients do not count), and every way out - the X, the scrim, Escape, system Back - goes through the composer's own `close`. **Below `sm` it is the whole screen** (owner, 2026-11-29): no scrim margin, no corners, the safe areas and `--keyboard-occlusion-bottom` padded inside it; from `sm` up the centred sheet. Done by `ModalOverlay`'s `phoneFullScreen` flag rather than a layer of the composer's own: the portal, the overlay stack's z-order, the history entry for Back and the double Escape binding stay ONE implementation, and only the plate's and the panel's classes vary |
 | `MailHtmlFrame` | D9, below |
 | `MailStatePanel` | every state: an error is an `alert` with "Réessayer" only when `mailErrorRetryable`, anything else a `status` |
 
@@ -942,7 +1216,8 @@ server is told, and kept by the switch (`mailSession.test.ts`, `mailClient.svelt
 
 Lot 4 is D11's first version: a notification for each new mail, behind a switch that is off. It is
 built on lot 2's session and API. **No server sees the password or a mail for it.** The server-side
-path (Zimbra's alert sent to a service mailbox) stays parked (owner, 2026-11-27).
+path (Zimbra's alert sent to a service mailbox) is REFUSED (owner, 2026-11-29,
+[decision 7](decisions/owner-decisions-of-2026-11-29.md)): Canari writes nothing to the member's mailbox.
 
 ### What was measured on Partage (2026-11-27, read-only, the owner's token)
 
@@ -1132,28 +1407,77 @@ so turning it on again takes a new baseline: nothing that came while it was off 
 
 - **Web and desktop:** the watcher runs while the app is open. On the web, a Web Lock per account
   (`canari-mail-watch-<id>`) makes exactly one tab watch.
-- **Android: `MailWatchService`**, a foreground service, the K-9 model.
+- **Android: a backgrounded page never watches.** The owner of the watch is decided by ONE durable
+  fact, the sealed copy ([why, and the alternative refused](#android-the-sealed-copy-decides-who-watches-184-alpha6)):
+  - **"Remember" ticked, switch on:** the page arms the sealed copy (`arm`), then hands the watch to
+    the NATIVE watcher (`native`), which runs under `MailWatchService` while the app is open and
+    after it left the screen alike. The page runs no loop of its own.
+  - **"Remember" unticked:** nothing can be sealed, so the page watches **on screen only** (it claims
+    first, and stops when the app leaves the screen) and holds no service. Background alerts are not
+    possible then, and the switch's hint says so (`mail_notif_setting_hint_android_not_remembered`):
+    reconnect with "remember" ticked to get them.
+- **Android: `MailWatchService`**, a foreground service, the K-9 model, held for the NATIVE watcher.
   - Its type is **`specialUse`**: `dataSync` is capped at 6 h a day on Android 15, and
     `remoteMessaging` does not fit a client that only receives.
   - It holds a persistent, low-importance, silent notification (channel `canari_mail_watch`).
-  - It is `START_NOT_STICKY`, and it leaves on any of: switch off, watcher stopped, page destroyed
-    (`MainActivity.onDestroy`), task removed.
-  - **It never outlives the page.** The watcher, its TLS and the session token live in the page
-    (D3, D6), so a service with no page would keep the process alive for nothing.
-  - Lot 4 alone did not restart it at boot (no page, no watcher). Lot 4b does, with a native
-    watcher: see below.
-  - Android refuses a foreground start from the background (`off-screen`). The next return on
-    screen asks again; that event triggers the retry, never a timer.
-  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail`,
+    **It carries a title only, "Réception des mails" / "Receiving mail"** (owner, 2026-11-30, on
+    1.8.4-alpha.7: no explanatory text). The title is what a foreground-service notification owes:
+    Android requires a notification so the reader can tell the service runs, and Play's `specialUse`
+    declaration asks for a use the user can perceive - neither asks for a body. The line it carried
+    before ("Canari te prévient dès qu'un mail de l'école arrive. Masquer cette notification n'arrête
+    pas la réception.") is gone with its resource. From Android 14 a foreground-service notification
+    can be swiped away and the service keeps running, measured on the Mi 9T (Android 16) on
+    1.8.4-alpha.5 (the service record stayed after the notice was dismissed). Below Android 14 a
+    swipe is ignored and the notice is hidden from the channel's settings.
+  - It is `START_STICKY` while a copy is armed, and it leaves when the copy is forgotten (switch off,
+    a sign-out, the password refused) or the native run ends by itself. A page coming or going ends
+    nothing.
+  - Lot 4 held it for the page's own watcher, and left with the page. That hold is gone (no `start`,
+    no `stop`, no PAGE mode): a page that watches only on screen needs no foreground service.
+  - Android refuses a foreground start from the background. **Nobody watching is repaired from
+    durable state, never from a page round trip**: at every `MainActivity.onResume` (the one moment a
+    foreground start is always allowed), `MailWatchService.onAppOnScreen` resumes the native watch when
+    nothing is held, a copy is sealed and the page does not hold the watch (`resumeOnScreen`). That
+    covers a hand-over that arrived off screen (`decideHandToNative`: `DEFERRED_OFF_SCREEN`) and a
+    relaunch whose page cannot arm yet (the device key locked). **A run that ended in a way the copy
+    cannot change SUSPENDS that copy** (`nativeEndSuspendsCopy`: the account inactive at the school,
+    a crash): a mark beside it (`suspended_<id>`, written only if no newer copy was sealed since the
+    run opened it) makes `resumeOnScreen` skip it, so a return on screen does not flash the
+    notification, sign in to Partage and leave again each time. The next arm clears the mark (a new
+    document, or the page's facts moving), and so does a forget. With the watch held, the same hook
+    redraws its notification only when the app's language changed since it was drawn (`Redraw`,
+    `redrawWanted`), so an in-app language change reaches it at the next return on screen.
+  - New-mail notices are posted natively (`MailWatchBridge.post`) on the channel `canari_mail_v2`
+    (HIGH: a heads-up banner, [below](#a-new-mail-pops-up-the-heads-up-channel-owner-2026-11-30)),
     bundled under one silent group summary. They are silent while a call holds the sound.
+  - **The group summary is re-posted with every notice as an identical in-place update.** On
+    1.8.4-alpha.7 two mails 20 s apart "flickered" on the Mi 9T: `post` re-posted the summary after
+    every notice (`postGroupSummary`), each time with the Builder's default `when` (the post time).
+    Android ranks a notification by a given `when`, else by the ranking time of the instance it updates
+    (`NotificationRecord.calculateRankingTimeMs`), so each re-post re-sorted the bundle. The summary
+    now carries `when` 0 (`MAIL_GROUP_SUMMARY_WHEN`, no time shown) and `setOnlyAlertOnce`, so a
+    re-post changes nothing the shade sorts or alerts on. No "is it shown already" read decides it:
+    `notify` is asynchronous, so a burst could read the shade before the first summary landed (review
+    of #4319) - an identical update needs no read, and a summary the reader dismissed comes back with
+    the next mail. The ongoing notification was not touched between the two mails (the Canari logcat
+    shows the two `item N notified` lines and nothing else), and nothing cancels a mail notice before
+    posting. The bundle forming when a second notice joins the first is the platform's own layout
+    change, not a re-post.
   - **The page reaches the native side through one web message listener**, `window.canariMail`
     (`WebViewCompat.addWebMessageListener`), not a JavaScript interface: Android delivers only
     messages from the app's origin (`http://tauri.localhost`; any in a debug build), and
     `mailBridgeMessageAccepted` drops one not from the top frame, so a mail's sandboxed frame cannot
-    drive it. Each message is one JSON op: `start`, `stop`, `notify`, `summary`.
-  - **A stop is always sent**, and the service ignores one with nothing held: no in-page guess
-    decides. A new document sends one stop at its start (a reloaded page cannot know what the page
-    before it held), and a `started` event received while the page is not running sends a stop.
+    drive it. Each message is one JSON op: `notify`, `summary`, `view`, and lot 4b's `page`, `native`,
+    `claim`, `arm`, `forget`, `release`.
+  - **No notice while the reader looks at the Mail tab**, as the page does: the Mail route says
+    whether it is shown (`view`, and a new document says `false` unless its Mail route already spoke),
+    and the native watcher posts nothing while it is shown AND the app is on screen
+    (`nativeNoticesPosted`); the cursor is written all the same. The flag belongs to ONE document,
+    so the native side resets it whenever that document may be gone without its teardown having run
+    (a WebView attached or detached): a stale `true` would otherwise silence
+    every notice of an app relaunched in front, its cursor advancing past them. A new document's `page`
+    does NOT reset it (`mailTabShownAfter`): a notice tap that cold-starts onto the Mail tab has its
+    route say `view true` first.
   - Pure decisions live in `mail/MailWatch.kt`, tested by `MailWatchTest.kt`.
 - **iOS: `BGAppRefreshTask` `fr.emse.canari.mailRefresh`**, best effort (`canari_ios.mm`).
   - In the foreground, the watcher runs as anywhere else.
@@ -1172,6 +1496,194 @@ so turning it on again takes a new baseline: nothing that came while it was off 
     it, an iPhone may notify only after a refresh that found the app already in memory.
   - **Since 2026-11-29 a second wake runs the same check**: the server's periodic silent push
     ([lot 4c](#as-built---lot-4c-the-iphones-periodic-mail-check-ios-path-a)).
+
+### A new mail pops up: the heads-up channel (owner, 2026-11-30)
+
+**The reading.** On 1.8.4-alpha.7 (Mi 9T), the owner "did not see the notification appear": the mail
+notice and its group summary sat in the shade at `importance=3` (DEFAULT), and Android draws a
+heads-up banner only at HIGH. Canari's chat messages (`canari_messages_v2`) are HIGH, and the owner
+expects a new school mail to pop up as they do.
+
+**The decision: HIGH, on a new channel id.** An app cannot raise a channel's importance once it
+exists, so the HIGH channel is **`canari_mail_v2`** (`MAIL_CHANNEL_ID`), and `canari_mail` is
+superseded (`SUPERSEDED_MAIL_CHANNEL_IDS`), as `canari_calls` was by `canari_calls_v2`.
+
+- **The reader's choice is carried, never overridden** (`mailChannelImportance`, JVM-tested). Before
+  deleting the old channel, `MailWatchBridge.ensureChannel` reads it. An importance the reader SET
+  there (`hasUserSetImportance`, Android 10+) is the new channel's - lowered, blocked, or even kept at
+  DEFAULT by hand. An old channel the reader never touched, or none (a fresh install), gives HIGH. On
+  Android 9, which cannot say who set it, anything but the DEFAULT the app created is read as the
+  reader's. The sound turned off, the vibration, the lock-screen visibility and the badge are carried
+  too, a ringtone they picked included (`setSound(old.sound, old.audioAttributes)`).
+- **Who gets banners without a new gesture** (the owner's decision): a reader who turned the switch
+  on before this change and never touched `canari_mail` in Android's settings gets the heads-up with
+  no new opt-in - their switch already said "tell me". A reader who changed that channel keeps what
+  they set.
+- **The flood notice** (`postSummary`, more than five new mails at once) is on the same channel and
+  alerts at every replacement, deliberately: each replacement stands for new mails.
+- **MIUI / HyperOS** (the Mi 9T) has its own per-app "floating notifications" switch, off by default
+  for many apps, which hides the banner whatever the channel's importance. Canari's chat banners show
+  on the bench phone, so it is on there; a reader without banners checks it first.
+- **When**: at the watch's start (`MailWatchService.enterForegroundOnly`) and before any notice, so
+  the move happens as the watch begins, not at a mail. Deleting the old channel takes down the mail
+  notices still shown on it, once. The delete runs at every `ensureChannel`, before its early return
+  (as `CanariApplication.deleteSupersededChannels` does): a process killed between the create and the
+  delete would otherwise leave the dead channel for good.
+- **Charter principle 3, your attention is not for sale** ([principes](../principes.md)): the heads-up
+  is OPT-IN twice over. The switch "Notifications de nouveaux mails" is off by default and the reader
+  turns it on to be told; the channel stays theirs, lowered in one gesture in Android's settings, and
+  a lowered channel survives this move. A school mail the reader asked to be told about is the
+  essential, not a lure, and it alerts once per mail - never again for the same one (the cursor), and
+  the summary never alerts.
+
+### A notice goes when its mail is read (2026-12-01)
+
+**The reading.** On 1.8.4-alpha.8 (Mi 9T) the owner read two test mails elsewhere (the school
+webmail; another phone or Canari's web client is the same case) and both notices stayed in the shade.
+Nothing ever cancelled a mail notice: the delta looks only ABOVE the cursor (`fresh = above.filter {
+it.unread }` in `NativeMailRun.kt`), so a mail already notified was never looked at again, and
+`MailWatchBridge` only posted.
+
+**What wakes the watch is already there.** The wait set is created on the account's messages
+(`defTypes="m"`), and ANY change to them answers the wait - a flag change included. Measured on
+Partage on 2026-11-28 ([above](#a-real-change-measured-on-partage-2026-11-28-one-mail-the-owner-approved-sent-to-himself)):
+one mail sent woke it twice, the second wake being the delivery; [the design](#the-design-two-questions-and-neither-is-a-clock)
+already reads "a change that only reads, flags or moves mail wakes the wait". A mail read in the
+webmail clears its `u` flag, which is a change to that message, so it answers the wait. No timer is
+added: the recheck rides the wake-up the server already sends. (That a READ wakes it is the design's
+statement, not a separate measurement: the Mi 9T reading below is what proves it.)
+
+**The design: a durable list, rechecked at every wake.** Pure rules in `mail/MailShown.kt`
+(`MailShownTest`), the run's use of them in `NativeMailRun.recheckShown` (`NativeMailRunTest`), the
+file and the shade in `MailShownNotices.kt`.
+
+- **The list.** The native watch keeps the ids of the single notices it shows in
+  `mail_watch/shown_<id>.json`, beside the cursor, written atomically
+  (`{"v":1,"token":...,"boot":N,"ids":[...]}`). A process restart reads it back, so a notice posted
+  before a kill is still followed. Each id is written BEFORE its notice is posted: a process killed
+  between the two leaves an id whose cancel is a no-op, never a notice nobody will take down. The
+  list follows at most `MAIL_SHOWN_CAP` = 50 notices (Android keeps at most 50 per app): a new one
+  beyond it pushes the oldest out, and that one's notice is cancelled with it.
+- **The list holds only notices that may still be shown - by facts, never by reading the shade.**
+  A stale id (its notice gone, its mail still unread) kept the group summary up with no child under
+  it: X and Y listed, a reboot, Z posted and read elsewhere - Z's cancel left [X, Y], and the summary
+  stood alone (the review of #4338, M1). Every way an id could outlive its notice is closed by a fact:
+  - **A reboot** removes every notification of the app. The list records the boot it was written in
+    (`Settings.Global.BOOT_COUNT`), and a list of an earlier boot reads as EMPTY (`mailShownRead`,
+    `OTHER_BOOT`, `MailShownTest`). The boot count, not a `BOOT_COMPLETED` erase: a run that starts
+    before the broadcast (a restarted process) could post a notice the erase would then forget.
+    **Unverified**: whether a SOFT reboot (`system_server` restarting without a kernel reboot) moves
+    `BOOT_COUNT`; the reading's optional item says.
+  - **The Canari sign-out** (`clearAccountNotifications`) cancels the mail notices and drops every
+    list in ONE locked step (`MailShownNotices.signedOut`), the listed ids cancelled by id first (the
+    shade lags a `notify`).
+  - **Notifications off for the app, or the mail channel blocked**: nothing is posted and nothing
+    listed (`areNotificationsEnabled`, and the channel's importance `IMPORTANCE_NONE`, read under the
+    lock - a blocked channel's `notify` succeeds and shows nothing).
+  - **A block while notices are shown**: Android cancels the notices of the app or the channel it
+    blocks and tells nobody else. `MailNoticeBlockReceiver` (manifest, `APP_BLOCK_STATE_CHANGED` and
+    `NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED`, both sent by the system to this package only) drops
+    every list under the lock on a BLOCK of the app or of `canari_mail_v2`
+    (`mailShownDroppedByBlock`, `MailShownTest`); an unblock or another channel drops nothing. `MailWatchBridge.post` returns whether it handed the notice to `notify`; one
+    it did not (a `SecurityException`) leaves the list again.
+  - **The residual: a force-stop** (Settings > Apps > Force stop) removes the app's notifications.
+    It is unreported before Android 11, and ambiguous after: `ApplicationExitInfo.REASON_USER_REQUESTED`
+    (which `reportPreviousProcessExit` already reads) also covers an app update on some releases, so
+    acting on it could drop the ids of notices an update left in place. It is not acted on. Its ids stay until each mail is read, deleted or
+    moved; until then the summary is re-posted only with a new notice, so the lone summary needs a
+    force-stop, a new mail, and that mail read while the older ones stay unread.
+- **The recheck.** Once at the start of every run (after the wait set is created, before the delta)
+  and at every wake-up that reports a change (before the delta), the run asks, in ONE request, which
+  of exactly the listed ids are still unread in the inbox: `SearchRequest` with the query
+  `inid:"2" item:{<ids>}` and a limit of the list's size (`mailShownCheckRequest`). A listed mail that
+  is absent from the answer (deleted, or moved out of the inbox) or present without the `u` flag
+  (read) has its notice cancelled and leaves the list (`mailShownCheckOf`). An answer that says
+  `more` cannot prove anything and cancels nothing. An empty list asks nothing.
+- **The summary.** The list emptied, the bundle's group summary (`canari_mail_group`) is cancelled
+  (`mailGroupSummaryAfter`). While notices are left it is NOT touched: its content never changes (a
+  title, no count, `when` 0), so a refresh would change nothing, and posting nothing is the surest way
+  to keep #4319's no-flicker rule (it never re-sorts and never alerts again).
+- **The faults.** The recheck's call is an ordinary call of the run: a transport failure or a lapsed
+  session goes to the run's ladder as any call does. A fault of no other meaning (say
+  `mail.QUERY_PARSE_ERROR`, were Partage to refuse the `item:` form) or an unreadable answer cancels
+  nothing and is said at ERROR level: the watch itself goes on, and the next wake asks again.
+- **One lock for the list and the shade.** The run's post, the recheck's cancel, a dismissal and a
+  tap each change the list and post or cancel under ONE lock (`MailShownNotices`), so an emptied list
+  cancelling the summary can never interleave with a post adding a notice and re-posting it: the
+  NotificationManager receives the two in the lock's order. Cancel first, then the list shortened: a
+  kill between the two leaves an id whose next cancel is a no-op.
+- **The logs (the NOISE rule).** A recheck that cancelled something is ONE info line: `recheck:
+  checked N, cancelled K (<ids>) read, deleted or moved - summary kept|cancelled`. One that changed
+  nothing is a debug line, and so is an empty list. A dismissal or a tap that changed the list is one
+  info line from `MailShownNotices`.
+
+**A notice the reader dismissed or tapped leaves the list by the system's own event for it.**
+
+- **Dismissed** (a swipe, "clear all"): each followed notice, and the group summary, carries a delete
+  intent to `MailNoticeDismissReceiver` (`exported="false"`, explicit) naming the account and the item
+  (`MAIL_SHOWN_ALL` = 0 for the summary: dismissing a bundle takes its children with it). Android sends
+  it when the READER removes the notice, never when the app cancels it.
+- **Tapped**: an auto-cancel notice removed by a tap sends NO delete intent, so the tap's own intent
+  carries the same two extras and `MainActivity` (`onNewIntent`, and `onCreate` for a cold start -
+  never a re-delivered intent, `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`, which for the summary would empty
+  the list of newer notices) takes it off the list. The group summary's tap uses request code -1, not
+  the flood notice's 0: two activity intents that differ only in their extras are ONE PendingIntent
+  (`Intent.filterEquals` ignores extras), and `FLAG_UPDATE_CURRENT` would hand one's extras to the other.
+- **Why events, and not `NotificationManager.getActiveNotifications()`.** Reconciling the list
+  against the shade was the other option, and it is a race: `notify` is ASYNCHRONOUS (the review of
+  #4319 met the same fact), so a reconciliation can run between a post and its landing and drop the
+  id of a notice that is about to show - which would then never be taken down, the very defect. The
+  platform's per-app enqueue rate limit can also drop a post silently. An event, by contrast, is sent
+  only after the notice was shown and only for that notice: it cannot fire early. **What no event
+  reports** (a reboot, a force-stop, the Canari sign-out's cancel of the mail tags, the one-time
+  deletion of the superseded channel) was the M1 defect above: the reboot and the sign-out are now
+  facts the list follows, and the force-stop is the residual named there. The one-time deletion of
+  `canari_mail` predates the list (no id was ever listed for a notice on it).
+- **A tap or a dismissal must carry the list's token.** `MainActivity` is exported, so any app can
+  send it the two extras; the list holds a random token (`SecureRandom`, kept across boots, gone with
+  the list) and every notice's tap and delete intents carry it. Only the system and this app see a
+  PendingIntent's extras, so an intent without it changes nothing and is said at ERROR
+  (`mailShownTokenAccepted`).
+- **Accepted race: a dismissal against a post.** The reader swipes the bundle away while the run is
+  posting a new notice: the delete intent of the summary (`MAIL_SHOWN_ALL`) can be delivered after the
+  post listed the new id, and takes it off the list although its notice is shown. That notice is then
+  not taken down when read - and worse, it stays in the group, so the next summary cancel (another
+  listed mail read) takes it down although its mail is still unread: **a single unread notice can be
+  silently removed**. The window is the delivery of one broadcast; closing it would need the
+  summary's intent to name the ids it bundled when it was dismissed, which `FLAG_UPDATE_CURRENT`
+  cannot give.
+- **The list goes with the cursor** (the switch off, D8, the account's wipe): `MailShownNotices.erase`
+  cancels every notice it names and the summary, since no watch will take them down after that. On
+  Android the bridge's `forget` is the only deleter of the cursor, so the Rust `forget` (never called
+  there) does not name the list.
+
+**What this does not cover.**
+
+- **The flood notice** (`canari_mail_summary`, more than five new mails at once) is not on the list:
+  it opens the inbox and stands for a count, and it stays until tapped or dismissed. Tracked in
+  [backlog](backlog.d/p3-the-mail-flood-notice-is-not-taken-down-when-its-mails-are-read.md).
+- **A notice no list follows** - one the PAGE posted (Android with "remember" unticked: the page
+  watches on screen only), or one the native watch posted when its list could not be written - is not
+  taken down when read. It is posted OUTSIDE the bundle (no group, no group summary): cancelling the
+  group summary takes every child of the group with it, so an untracked child would go with a summary
+  cancel that was never about it. The page's notices no longer post the group summary either, which
+  also stops them rewriting its tap intent (request code -1, `FLAG_UPDATE_CURRENT`) without the
+  list's extras.
+- **Another account's leftovers.** The group is one per app, so a summary cancel for one account's
+  emptied list also takes down notices of an account whose list survived (only one copy is armed at a
+  time, and a switch of account goes through a forget, so this needs a leftover the sign-out sweep
+  missed).
+- **iOS.** Mail notices exist there: the page's watcher posts them through the notification plugin
+  (`stableNotifId('mail:' + id)`), in the foreground and in a `BGAppRefreshTask` run. Nothing removes
+  them when the mail is read elsewhere either: the delta also looks only above the cursor, and the
+  page keeps no list of what it posted. The same recheck would run at each foreground wake and each
+  background refresh (best effort, no wait set there). Tracked in
+  [backlog](backlog.d/p2-ios-mail-notices-are-not-taken-down-when-the-mail-is-read.md).
+- **Unverified on Partage**: the `item:{...}` query form, and its answer for the id of a DELETED
+  mail (expected: simply absent; a fault there would wedge nothing - it is said at ERROR and cancels
+  nothing - but the deleted mail's notice would then stay). A refusal is said at ERROR level and changes
+  nothing else; the Mi 9T reading is what proves it
+  ([backlog](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)).
 
 ### Battery measurement (owed)
 
@@ -1229,9 +1741,18 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
     never when stopped meanwhile, and waits on the newer of two erases.
 - **`MailNotificationsSetting.svelte.test.ts`:** the settings row reads the switch without writing
   state from a derived.
-- **Kotlin `MailWatchTest.kt`:** the service lifecycle, the link allowlist, the summary, the
-  bridge's ops and its top-frame rule, a stop answered in process with no watch held and no start
-  queued (`stopReachesService`), and the mail notice tags a Canari sign-out clears.
+- **Kotlin `MailShownTest.kt` and `NativeMailRunTest.kt`:** which listed notices a recheck cancels
+  (read, deleted, moved) and keeps, an answer with `more` cancelling nothing, the summary going with the
+  last notice only, the cap, a dismissal or a tap, the list file, a list of an earlier boot read as
+  empty (the M1 scenario), the token; the run rechecks once at its start
+  and at every change (not at an empty wake), asks for exactly the listed ids, logs a change at info and
+  nothing else at debug, and goes on after a refused recheck.
+- **Kotlin `MailWatchTest.kt`:** the heads-up channel's importance (HIGH unless the reader set the
+  old one) and its superseded id, the group summary's absent `when`, the mail tag kept apart from the
+  channel id, the service lifecycle, the hand-over's decision
+  (`decideHandToNative`) and the on-screen resume (`resumeOnScreen`), the redraw, the link
+  allowlist, the summary, the bridge's ops and its top-frame rule, and the mail notice tags a Canari
+  sign-out clears.
 - **Rust `mail_watch.rs`:** the flag file, the cursor file per account, its erasure and its
   refusals. **`mail_relay` tests:** the per-account cap holds two clients each with a watcher and a
   reconnect.
@@ -1293,27 +1814,74 @@ on. With no page there, a NATIVE watcher runs it.
 - a delta page that hands back the id it was read after ends the read (logged at error level), never
   a loop.
 
-**One watcher at a time, and the handover.** `decideMailWatch` (`mail/MailWatch.kt`) is the whole
-table, over three modes: `OFF`, `PAGE`, `NATIVE`.
+**One watcher at a time: the sealed copy decides who.** `decideMailWatch` (`mail/MailWatch.kt`) is
+the whole table, over two modes: `OFF` and `NATIVE` (lot 4's `PAGE` mode, the service held for the
+page's own watcher, is gone with the page's background watch).
 
-| Event | OFF | PAGE | NATIVE |
-| --- | --- | --- | --- |
-| the page's run starts (`start`) | foreground, PAGE | redraw | hand to the page |
-| the watch is not wanted (`stop`) | ignored | leave | leave (native stopped) |
-| the page goes (activity destroyed, task removed, a new document's `page`) | ignored | NATIVE if armed, else leave | ignored |
-| boot, an update, a restart of the killed process (`Resume`) | NATIVE if armed | ignored | ignored |
-| the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | ignored | leave |
-| the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | ignored | leave |
+| Event | OFF | NATIVE |
+| --- | --- | --- |
+| the page armed the copy and hands the watch over (`native`) | NATIVE if armed and on screen; off screen, resumed at the next `onResume` | `PageGone` below |
+| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | ignored | ignored while a native run is alive; else NATIVE again if armed, else leave |
+| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed | ignored |
+| a return on screen with the watch held (`Redraw`) | ignored | notification redrawn in the app's language |
+| the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | leave |
+| the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | leave |
 
-**The page wins, and it claims first.** Before the page's own run starts, it sends `claim`; the
-bridge stops the native run and JOINS its thread, and only then answers `handed`
+#### Android: the sealed copy decides who watches (1.8.4-alpha.6)
+
+**The measurement.** On 1.8.4-alpha.6 (Mi 9T, Android 16), the page watched in lot 4's PAGE mode and
+the app went to the background. Two minutes later the page's watcher received the wait's small
+answer and entered the delta read (`cursor read`), and the delta's `SearchRequest` then hung until
+the app came back on screen, more than a minute later: the notice was posted only at `onResume`.
+The likely cause is Tauri 2 on Android delivering a raw IPC payload of 1 KiB or more through an
+extra `evaluateJavascript` hop (`ipc/channel.rs`) that a paused WebView defers; a small answer goes
+through, a large one waits. It is not proven a regression of a release: the PAGE-mode design
+assumed that "the page keeps running under the foreground service", and that assumption is false
+for any answer large enough. A TLS handshake on a fresh connection (the certificate chain) is large
+too, so even STOPPING a page watch in the background - whose wait-set release opens a spare
+connection - can hang until the app returns.
+
+**The decision: design A, the native watcher owns an armed watch at all times.** Two designs were
+weighed (the owner's directives: no timer, no fallback, one deterministic owner):
+
+- **A (chosen).** Whenever a sealed copy is armed, the NATIVE watcher is the watcher on Android,
+  page or no page; the page never runs a loop then. The owner is decided by ONE durable fact (the
+  copy, which only the page's READ facts write and erase). Nothing changes hands at a trip to the
+  background, so nothing in the page has to finish while the WebView is paused, and it costs ONE
+  native Partage sign-in per arm (at sign-in or app start), not one per app switch.
+- **B (refused).** A hand-over per background trip: on `canari:foreground=false` the page stops its
+  run, awaits its end, then `release` and `page`; on `true` it `claim`s and runs again. It needs the
+  page's stop to complete in the background, which the measurement above says it cannot promise (the
+  wait set's release opens a spare connection whose handshake waits for the app to return), so the
+  native start would wait with it - the defect again, in another place. And it costs one native
+  sign-in per background trip, dozens a day for a reader who switches apps often.
+
+**What A costs, and how each cost is paid.**
+- The persistent "Réception des mails" notification is shown while the app is open too, since the
+  native watcher runs then. It is silent and the reader can hide it (Android 14+).
+- The page's own rule "no notice for a mail seen landing on the Mail tab" moved to the native side:
+  the `view` op and `nativeNoticesPosted` (above).
+- With "remember" unticked nothing can be sealed, so nothing can watch off screen reliably. The page
+  watches on screen only, and the switch's hint says so truthfully rather than pretending.
+- iOS and the web are unchanged (`mailWatch.nativeOwner.svelte.test.ts` holds both).
+
+**The hand-over is ordered, never timed.** The page sends `native` only after `armNativeCopyIfCurrent`
+sent its `arm`, and after its own on-screen run (if one was going) has stopped. `arm`, `native`,
+`claim`, `release` and `forget` run on ONE native thread in arrival order, so the hand-over always
+finds the copy that arm sealed - or, when the arm failed (`armed` `failed`, logged at error while
+the facts still want it), finds none and starts nothing, said at error level. `native` is idempotent:
+a native run that is there stays.
+
+**The on-screen page watch claims first.** With nothing armed, before the page's own run starts it
+sends `claim`; the bridge stops any native run and JOINS its thread, and only then answers `handed`
 (`claimAndroidMailWatch`). So the two never write the cursor or notify at once: the overlap is
-removed, not reconciled afterwards. A new document (a reload) settles the watch the page before it
+removed, not reconciled afterwards (a page run implies the facts say "no copy", so the `forget` sent
+with it also ends the native watch). A new document (a reload) settles the watch the page before it
 held ONCE its facts are read (`pageFactsSettled`; a first version check that settled with no
 answer and no client counts as read, so an unreachable `/api/version` does not leave the old
 document's watch held, re-review P3-2): a run that starts CLAIMS it, and only when no run
-will come does it send `page`, so an armed watch goes native; a reload with the copy armed therefore
-costs no native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
+will come does it send `page`; an armed native watch runs on through a reload, so a reload costs no
+native sign-in to Partage (review of #4213, P3-5). An old activity's WebView going after a new one
 attached is NOT the page's going (`MailWatchBridge.detach` answers whether it was the page). When the
 page's watcher stops it sends `release`, so the native watcher may run again.
 
@@ -1326,7 +1894,24 @@ is torn down off the caller's thread (it may be the main thread). Redirects are 
 (`instanceFollowRedirects = false`). A stopped run releases its wait set with 5 s timeouts (a claim
 and a forget wait for it), not after a transport failure (that wait set is stale) and never after a
 forget. A thrown error of any kind ends the run as `crashed`, logged at error level, and the service
-leaves.
+leaves. **No thread the watcher owns can kill the
+process** (salvaged from the review of lot 5, 2026-11-29): on Android an exception uncaught on ANY
+thread ends the whole app, so the ops executor, a run's end, a stop's join, a connection's cut and the
+network callback each run their body through `guardedMailOp` (`mail/NativeMailWatch.kt`, JVM-tested),
+which logs at error - the op, the thread and `throwableSite`, never the message - and lets the next op
+run. It rethrows a `VirtualMachineError` other than `StackOverflowError` (an `OutOfMemoryError` leaves
+no op to trust) and puts an `InterruptedException`'s interrupt flag back. **An op the page waits on
+answers it even when it throws**: a claim answers `claim-failed` with its id and lets the page's hold
+go (`claimAndroidMailWatch` rejects on it, and the page watch does not start), an arm answers `armed`
+`failed`, a forget still tells the service `Forgotten` (`claimMailOp`, `armMailOp`, `forgetMailOp`,
+JVM-tested). A refused claim - failed, or never sent - ends the page's run as a run that ended by
+itself does: no run, the service and its "watching" notification released, and none again until a
+fact changes (`mailWatch.claimRefused.svelte.test.ts`). A forget that throws before it decided which
+run it concerns still says `Forgotten`, so a NATIVE service leaves even when its run watched another
+account; that is accepted, because one sealed copy is armed at a time and stopping is the direction
+the user asked for. A run's end the service could not be sent is read by the service on its own main thread,
+through the same table, so it never stays NATIVE with its notification up for a run that is gone. The cursor is written BEFORE the notice is posted: a process killed between
+the two loses that one notice, never shows it twice - lot 4's documented "never twice" trade-off.
 
 **Claim, release, arm and forget run on ONE thread** (`MailWatchVault.ops`) in the order their
 messages arrived, and a gone page's release goes through it too before the service is told - so the
@@ -1339,10 +1924,9 @@ since the one opened. A forget naming an account stops only that account's run (
 gone); a forget naming none (the mail turned off, a sign-out that does not know the account) erases
 every copy; the Keystore key stays, it wraps the next copy.
 
-**NATIVE with no run is not a state the service stays in**: a gone page in NATIVE starts the native
-run again when none is alive (a page that claimed it and whose start was then refused off screen),
-or leaves when nothing is sealed; and a `start` is accepted off screen while the service already
-holds the foreground. A wait the server answers EMPTY in under 30 s did not block: it counts as a
+**NATIVE with no run is not a state the service stays in**: a gone page (or a `native` hand-over) in
+NATIVE starts the native run again when none is alive (a claim stopped it), or leaves when nothing is
+sealed; the forget that comes with a page's own run leaves it too. A wait the server answers EMPTY in under 30 s did not block: it counts as a
 failure on the ladder (a rate bound - a change is read whatever its duration), and a delta read stops
 at a page cursor it has already met.
 
@@ -1357,12 +1941,14 @@ and in a debug build only the dev server's (`127.0.0.1:1420`, `localhost:1420`, 
   does **not** listen to `LOCKED_BOOT_COMPLETED`, deliberately: the sealed copy is in
   credential-encrypted storage and cannot be read before that unlock. A `specialUse` foreground
   service may start from `BOOT_COMPLETED` (the Android 15 boot restriction names other types).
-- **The process killed**: whenever a copy is armed, in PAGE mode too, the service returns
+- **The process killed**: whenever a copy is armed, the service returns
   `START_STICKY`, and the system's restart (a null intent) is a `Resume`, which hands the armed watch
   to native (a restarted process has no page; review of #4213, P2). A
   `Resume` that finds nothing to do still enters the foreground first and then leaves: it came
   through `startForegroundService`, which the system punishes when no foreground follows.
-- **The page gone**: `MainActivity.onDestroy` and a removed task hand an armed watch to native.
+- **The page gone**: `MainActivity.onDestroy` and a removed task change nothing for a running native
+  watch; they restart one a claim stopped, when armed.
+- **The page armed the copy**: `native` starts the native watch with the app open.
 
 **What the native side never decides.** Whether the watch is wanted is the page's facts: the page
 arms the copy (`arm`) only while `nativeWatchWanted` (the iOS flag's rule plus "remember") is true,
@@ -1391,9 +1977,14 @@ rule, the copy reopened at each sign-in, a page that does not advance, the wait 
 stop); `NativeMailWatchTest.kt` (the requests, the measured answers, the fault table equal to the
 contract with both origins, the one address normalisation, the cursor file byte for byte, the delta,
 the baseline, the notice, the ladder, the copy's file name and associated data); `MailWatchTest.kt`
-(the three-mode table with `Forgotten` and an earlier run's end, the nine bridge ops, the origin
-allowlist); Rust `mail_watch.rs` (the one erasure, alone or with the cursor, never another
-account's); `androidMailWatch.test.ts` (a claim resolves only on `handed`, `forget` and `release`);
+(the two-mode table with no PAGE mode, `Forgotten` and an earlier run's end, the nine bridge ops,
+no notice on the Mail tab, the origin allowlist); Rust `mail_watch.rs` (the one erasure, alone or
+with the cursor, never another account's); `androidMailWatch.test.ts` (a claim resolves only on
+`handed`, `forget`, `release`, `native` and `view`); `mailWatch.nativeOwner.svelte.test.ts` (armed:
+arm THEN `native`, no page loop, nothing at HOME and back; not armed: claim then watch on screen,
+stopped before `release` off screen, one watcher at a time, nothing handed to native; iOS and the
+web unchanged); `MailNotificationsSetting.svelte.test.ts` (the hint says background alerts need
+"remember");
 `mailWatchCursorForget.test.ts` (every erase path sends `forget`); `mailWatch.svelte.test.ts`
 (`nativeWatchWanted`, no stale arm); `mailSession.test.ts` (the password handed over only from a
 ready, remembered mailbox with the device key held, under the canonical address);
@@ -1420,7 +2011,7 @@ push is the documented way for a server to give an app a background slot.
   field is `type: mail_check`. **It names no account, no address, no count**: whether there is new mail
   is the DEVICE's question, answered on the device.
 - **The subscription**: ONE boolean on the device's push registration, `push_token."mailCheck"`
-  (chat-delivery migration 060). No address, no mail data. Written only by `POST
+  (chat-delivery migration 061). No address, no mail data. Written only by `POST
   /api/mls/push/mail-check {deviceId, subscribed}`, scoped to the caller's own iOS row (none: a typed
   404 `MAIL_CHECK_NOT_REGISTERED`). On the row, so it **dies with it**, through hooks that already
   exist: a session end (sign-out, an owner revoking the device, "sign out everywhere else",
@@ -1501,7 +2092,7 @@ The claimant reads `platform_config.mail_mode` (`readMailMode`, as `push-mode.ts
 repository's pattern for a new background mechanism gates it on the switch of the feature it serves,
 and `mail_mode` is that switch (on on dev, off on production). An unknown value throws, never guessed.
 
-Then ONE silent push per subscribed iPhone (`findMailCheckDestinations`, migration 060's partial
+Then ONE silent push per subscribed iPhone (`findMailCheckDestinations`, migration 061's partial
 index), sent `MAIL_CHECK_SEND_CHUNK` (500, `sendEach`'s ceiling) per FCM call - one request per device
 would make a round of a few hundred phones outlast its tick - and **one answer handled per token**:
 
@@ -1552,7 +2143,7 @@ the answer is "more or less latency", which is exactly what it was chosen for.
   database clock; the expiry; no `lastPushSentAt` stamp.
 - `push.controller.mail-check.spec.ts`: the boolean on the caller's own iOS row only, the typed 404,
   a non-boolean refused.
-- `060_mail_check_subscription.integration.spec.ts` (real PostgreSQL): the column, index and seeded
+- `061_mail_check_subscription.integration.spec.ts` (real PostgreSQL): the column, index and seeded
   row, replayed; a re-registration keeps the subscription and an Android row takes none; a session
   end and an erasure remove it; two concurrent claims, exactly one wins.
 - `mailCheckSubscription.test.ts`: the want before any registration, repeats, a row written, the 404

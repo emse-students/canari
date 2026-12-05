@@ -356,7 +356,7 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   /**
-   * Test 3 — PIN correct (match)
+   * Test 3 - PIN correct (match)
    *
    * When the submitted verifier matches the stored one, the endpoint returns
    * { status: 'ok' }.
@@ -375,7 +375,7 @@ describe('SecurityController - checkPinVerifier', () => {
   });
 
   /**
-   * Test 4 — PIN incorrect (mismatch)
+   * Test 4 - PIN incorrect (mismatch)
    *
    * When the submitted verifier differs from the stored one, the endpoint returns
    * { status: 'mismatch' }.
@@ -500,6 +500,7 @@ describe('SecurityController - resetPin', () => {
   let controller: SecurityController;
   const order: string[] = [];
   const purge = jest.fn();
+  const notify = jest.fn(async () => true);
   const verifierDelete = jest.fn();
   const revocationsDelete = jest.fn();
 
@@ -533,7 +534,10 @@ describe('SecurityController - resetPin', () => {
             }),
           },
         },
-        { provide: MessagingService, useValue: { purgeDeviceFootprint: purge } },
+        {
+          provide: MessagingService,
+          useValue: { purgeDeviceFootprint: purge, notifyPinResetElsewhere: notify },
+        },
       ],
     })
       .overrideGuard(ThrottlerGuard)
@@ -552,12 +556,35 @@ describe('SecurityController - resetPin', () => {
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).resolves.toEqual({
       ok: true,
       devicesPurged: 2,
+      outcome: 'applied',
     });
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('purge d1'));
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('find devices'));
   });
 
+  it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
+    notify.mockClear();
+    await controller.resetPin({ userId: 'u1', deviceId: 'd1' }, 'u1');
+    expect(notify.mock.calls).toEqual([['u1', 'd2']]);
+  });
+
+  it('an older app naming no device: every purged device is told', async () => {
+    notify.mockClear();
+    await controller.resetPin({ userId: 'u1' }, 'u1');
+    expect(notify.mock.calls).toEqual([
+      ['u1', 'd1'],
+      ['u1', 'd2'],
+    ]);
+  });
+
   // Round 11 (N2): the revocations are cleared only AFTER the verifier, never beside it.
+  it('an attempt that is not 64 hex is refused before anything is touched', async () => {
+    await expect(controller.resetPin({ userId: 'u1', attempt: 'nope' }, 'u1')).rejects.toThrow(
+      'attempt format invalid'
+    );
+    expect(order).toEqual([]);
+  });
+
   it('a verifier delete that fails clears no revocation - a revoked device stays revoked', async () => {
     verifierDelete.mockImplementation(async () => {
       throw new Error('db down');

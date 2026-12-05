@@ -124,6 +124,14 @@
     safe: 'border-green-ok bg-green-ok/15',
   };
 
+  /** A frame's corner is concentric with the cells it wraps: the cell's own proportion (`MinesweeperCell`) plus the 2 px it sits outside. */
+  const FRAME_RADIUS = 'border-radius: calc(var(--ms-cell) * 0.2 + 2px);';
+
+  /** The box of an outline, in cells: placed with `calc` on the cell size, 2 px outside the cells it frames. */
+  function boxOf(o: { x: number; y: number; w: number; h: number }): string {
+    return `left: calc(${o.x} * (var(--ms-cell) + 1px) - 2px); top: calc(${o.y} * (var(--ms-cell) + 1px) - 2px); width: calc(${o.w} * var(--ms-cell) + ${o.w - 1} * 1px + 4px); height: calc(${o.h} * var(--ms-cell) + ${o.h - 1} * 1px + 4px);`;
+  }
+
   /** Publishes what the engine changed, and tells the parent when the lesson is over. */
   function commit() {
     views = syncCellViews(board.cells, views).next;
@@ -212,9 +220,9 @@
   });
 </script>
 
-<!-- THE ROOT IS A SIZE CONTAINER: the cell size below is measured on the column the grid lives in (`cqw`), not on the viewport
-     minus a guessed gutter, so it stays right on a wide screen, in a narrow column and under any page padding. -->
-<div class="@container flex flex-col items-center gap-3">
+<!-- THE ROOT IS A COLUMN: the counter above and the gestures below take the height their text needs, at any text size
+     (they wrap), and the BOARD SLOT between them takes exactly what is left. -->
+<div class="flex h-full w-full flex-col items-center justify-center-safe gap-2">
   <!-- THE MINE COUNTER, ONLY WHEN THE LESSON GIVES A COUNT (owner, 2026-11-28: "le nombre de bombes est parfois important").
        An open grid is a window on a larger board whose total is unknown, so it shows nothing instead of a "?";
        a closed one - the "Le compteur de mines" lesson, the counting patterns - shows what is left, since its
@@ -223,7 +231,7 @@
     <span
       role="img"
       aria-label={m.minesweeper_tutorial_counter({ n: String(remaining) })}
-      class="text-text-main flex items-center gap-1.5 text-sm font-bold"
+      class="text-text-main flex shrink-0 items-center gap-1.5 text-sm font-bold"
       data-testid="tutorial-counter"
     >
       <Bomb size={16} class="text-cn-dark" />
@@ -233,69 +241,90 @@
 
   <!-- The two layers share the cell size, so an outline is placed in cells with `calc`, no measuring. THE CELLS ARE
        BIG (owner mockup, 2026-11-28: 60 px on a phone, numbers in the display face): as wide as the screen allows
-       for this board's columns, capped at 3.75rem, so a 7-column pattern still fits a 360 px phone. -->
+       for this board's columns, capped at 3.75rem and floored at 1rem, so a 7-column pattern still fits a 360 px phone. -->
+  <!-- THE BOARD SLOT IS A SIZE CONTAINER (2026-12-01, the lesson read at text 130% on 360 px: the last row was cut): the
+       cell size is measured on the slot's own width AND height (`cqw`, `cqh`), so it is exact whatever height the counter
+       and the gestures take, and never a guessed `chrome` allowance that a larger text size outgrows. The slot centres SAFELY and scrolls if a floor ever binds, so no row is unreachable. NEEDS A PARENT WITH A DEFINITE HEIGHT (size containment gives the slot no intrinsic height). -->
   <div
-    class="[&_[data-cell]]:font-display relative w-max [--ms-cell:min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)))] [&_[data-cell]]:text-2xl [&_[data-cell]_svg]:size-6"
-    style="--ms-cols: {board.width};"
+    class="flex min-h-0 w-full flex-1 items-center-safe justify-center-safe overflow-auto"
+    style="container-type: size;"
+    data-testid="tutorial-board-slot"
   >
     <div
-      role="presentation"
-      class="grid w-max gap-px"
-      style="grid-template-columns: repeat({board.width}, var(--ms-cell));"
-      aria-label={m.minesweeper_tutorial_grid_label()}
-      onclick={handleClick}
-      oncontextmenu={handleContextMenu}
-      onpointerdown={handlePointerDown}
-      onpointerup={clearLongPress}
-      onpointercancel={clearLongPress}
-      onpointerleave={clearLongPress}
+      class="relative w-max [--ms-cell:max(1rem,min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)),calc((100cqh-var(--ms-rows)*1px)/var(--ms-rows))))]"
+      style="--ms-cols: {board.width}; --ms-rows: {board.height};"
     >
-      {#each views.views as cell, i (i)}
-        <MinesweeperCell
-          {cell}
-          index={i}
-          pending={false}
-          highlight={reading[i] ?? (unknown[i] || opened[i] ? 'unknown' : far[i] ? 'far' : null)}
-        />
-      {/each}
-    </div>
+      <div
+        role="presentation"
+        class="grid w-max gap-px"
+        style="grid-template-columns: repeat({board.width}, var(--ms-cell));"
+        aria-label={m.minesweeper_tutorial_grid_label()}
+        onclick={handleClick}
+        oncontextmenu={handleContextMenu}
+        onpointerdown={handlePointerDown}
+        onpointerup={clearLongPress}
+        onpointercancel={clearLongPress}
+        onpointerleave={clearLongPress}
+      >
+        {#each views.views as cell, i (i)}
+          <MinesweeperCell
+            {cell}
+            index={i}
+            pending={false}
+            highlight={reading[i] ?? (unknown[i] || opened[i] ? 'unknown' : far[i] ? 'far' : null)}
+          />
+        {/each}
+      </div>
 
-    <div class="pointer-events-none absolute inset-0" aria-hidden="true">
-      {#each outlines as o, i (i)}
-        <div
-          data-mark={o.kind}
-          class="absolute rounded-lg border-(length:--ms-border-w) {OUTLINE[o.kind]}"
-          style="left: calc({o.x} * (var(--ms-cell) + 1px) - 2px); top: calc({o.y} * (var(--ms-cell) + 1px) - 2px); width: calc({o.w} * var(--ms-cell) + {o.w -
-            1} * 1px + 4px); height: calc({o.h} * var(--ms-cell) + {o.h - 1} * 1px + 4px);"
-        >
+      <!-- ONE STACKING ORDER, by class (owner, 2026-12-01: a group's count badge hid behind the safe frame of the cell above):
+         the cells, then the FRAMES layer (a group's frame above the mine and safe frames beside it), then the BADGES
+         layer (every count and reduction, above every frame). Each layer is its own stacking context, so no frame can
+         ever paint over a badge whatever the order of the marks. -->
+      <div class="ms-layer ms-layer-frames pointer-events-none absolute inset-0" aria-hidden="true">
+        {#each outlines as o, i (i)}
+          <div
+            data-mark={o.kind}
+            class="ms-frame ms-frame-{o.kind} absolute border-(length:--ms-border-w) {OUTLINE[
+              o.kind
+            ]}"
+            style="{boxOf(o)} {FRAME_RADIUS}"
+          ></div>
+        {/each}
+      </div>
+
+      <div class="ms-layer ms-layer-badges pointer-events-none absolute inset-0" aria-hidden="true">
+        {#each outlines as o, i (i)}
           {#if o.badge !== undefined}
-            <span
-              data-mark-count={o.badge}
-              class="bg-accent text-on-accent absolute -top-3 -right-2 flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
-            >
-              <Bomb size={10} />
-              {o.badge}
-            </span>
+            <div class="absolute" style={boxOf(o)}>
+              <span
+                data-mark-count={o.badge}
+                class="bg-accent text-on-accent absolute flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
+                style="top: calc(var(--ms-border-w) - 0.75rem); right: calc(var(--ms-border-w) - 0.5rem);"
+              >
+                <Bomb size={10} />
+                {o.badge}
+              </span>
+            </div>
           {/if}
-        </div>
-      {/each}
-      {#each reductions as r (`${r.cell[0]}-${r.cell[1]}`)}
-        <span
-          data-reduced={r.value}
-          class="bg-cn-dark text-cn-surface absolute z-10 rounded-full px-1.5 text-xs font-bold"
-          style="left: calc({r
-            .cell[0]} * (var(--ms-cell) + 1px) + var(--ms-cell) - 1.1rem); top: calc({r
-            .cell[1]} * (var(--ms-cell) + 1px) - 0.55rem);"
-        >
-          → {r.value}
-        </span>
-      {/each}
+        {/each}
+        {#each reductions as r (`${r.cell[0]}-${r.cell[1]}`)}
+          <span
+            data-reduced={r.value}
+            class="bg-cn-dark text-cn-surface absolute rounded-full px-1.5 text-xs font-bold"
+            style="left: calc({r
+              .cell[0]} * (var(--ms-cell) + 1px) + var(--ms-cell) - 1.1rem); top: calc({r
+              .cell[1]} * (var(--ms-cell) + 1px) - 0.55rem);"
+          >
+            → {r.value}
+          </span>
+        {/each}
+      </div>
     </div>
   </div>
 
   <!-- The gestures, said once and kept quiet (owner, 2026-11-27: the mode buttons were too prominent). -->
   <p
-    class="text-text-muted flex flex-wrap items-center justify-center gap-x-2 text-xs"
+    class="text-text-muted flex shrink-0 flex-wrap items-center justify-center gap-x-2 text-xs"
     data-testid="tutorial-gestures"
   >
     <span>{gestures}</span>
@@ -309,3 +338,24 @@
     </Button>
   </p>
 </div>
+
+<style>
+  /* THE STACKING ORDER: cells (the grid, unpositioned) < frames < badges. Each layer makes its own stacking context. */
+  .ms-layer-frames {
+    z-index: 1;
+  }
+
+  .ms-layer-badges {
+    z-index: 2;
+  }
+
+  /* Inside the frames layer: a group's frame is above the mine and safe frames of the cells beside it. */
+  .ms-frame-mine,
+  .ms-frame-safe {
+    z-index: 0;
+  }
+
+  .ms-frame-group {
+    z-index: 1;
+  }
+</style>

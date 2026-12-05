@@ -55,6 +55,12 @@ export interface ChatSessionCallbacks extends Pick<
   /** Restores conversations from IndexedDB and re-checks MLS state consistency. */
   loadAndRestoreConversations: () => Promise<void>;
   /**
+   * The server said the account's PIN was RESET on another device (`pin_reset_elsewhere`): the shell
+   * offers to re-seal this device's history under the new PIN while the session still holds the old
+   * key (owner, 2026-12-02). Optional: a session without a shell has no keypad to ask with.
+   */
+  onPinResetElsewhere?: () => void;
+  /**
    * Retires the ending session's restore chain (`useConversations`' `RestoreGeneration`), so a
    * restore it queued never runs as that account after the sign-out, and one still running never
    * makes the next login's restore wait. Called by the teardown, next to the clearing of the map.
@@ -140,7 +146,11 @@ export interface ChatSessionCallbacks extends Pick<
   messageReactions: ReactionsByConversation;
   getSelectedContact: () => string | null;
   setSelectedContact: (v: string | null) => void;
-  onLoadHistoryForConversation: (contactName: string, groupId: string) => Promise<void>;
+  onLoadHistoryForConversation: (
+    contactName: string,
+    groupId: string,
+    options?: { force?: boolean }
+  ) => Promise<void>;
 }
 
 /**

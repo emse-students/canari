@@ -14,7 +14,7 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { RedisService } from '../common/redis/redis.service';
 import { previewOf } from '../push/push-content';
 import {
-  NEWLY_REACHED_BY_REPUBLICATION_SQL,
+  NOTIFY_ON_ASSOCIATION_REPOST_SQL,
   newlyReachedByPersonalRepublicationSql,
   postVisibleToViewerSql,
   postPublicAdmitsUserSql,
@@ -342,6 +342,12 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
    * readers who see it for the first time - `NEWLY_REACHED_BY_REPUBLICATION_SQL`, asked BEFORE the
    * row exists. The idempotence is the primary key: a second republication of the pair is a 409.
    *
+   * AN ENTITY POST'S AUDIENCE (owner, 2026-12-03, amending D38): the republisher's readers whom the
+   * told-once ledger `post_told` does not hold - the newly reached and the readers who already saw
+   * the post - selected AND recorded by one statement under this lock; the bell rows and the push
+   * follow the commit (`tellAudience`), so the lock is held for that statement only
+   * (docs/wiki/profiles-and-access.md, "The repost audience").
+   *
    * A PERSONAL post (D38b) is announced to its author's FOLLOWERS only, never to everyone who sees
    * it, so "the sweep will tell them" holds for the followers alone: before the first announce, the
    * readers newly reached who do NOT follow the author are told here, and the sweep tells the
@@ -354,13 +360,20 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
     associationId: string,
     actorId: string
   ): Promise<{ newlyReached: number; after: AfterCommit }> {
-    const locked: { feedNotifiedAt: Date | null }[] = await manager.query(
-      `SELECT "feedNotifiedAt" FROM posts WHERE id = $1 FOR UPDATE`,
-      [post.id]
-    );
-    if (locked.length === 0) throw new NotFoundException('Post not found');
-    const announced = locked[0].feedNotifiedAt !== null;
     const personal = !post.associationId;
+    const announced = await this.lockForRepublication(manager, post.id, personal);
+    // A DOUBLE CLICK is refused HERE, before the audience statement runs for nothing: the key
+    // below stays the authority (a concurrent twin passes this read and loses on the insert).
+    const existing: unknown[] = await manager.query(
+      `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
+      [post.id, associationId]
+    );
+    if (existing.length > 0) {
+      this.logger.debug(
+        `[REPOST] ${post.id.slice(0, 8)} already republished by ${associationId.slice(0, 8)}`
+      );
+      throw new ConflictException('This association has already republished this post');
+    }
     let newly: { id: string }[] = [];
     if (personal) {
       newly = await manager.query(newlyReachedByPersonalRepublicationSql(announced), [
@@ -368,7 +381,14 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
         associationId,
       ]);
     } else if (announced) {
-      newly = await manager.query(NEWLY_REACHED_BY_REPUBLICATION_SQL, [post.id, associationId]);
+      // WHO WAS NEVER TOLD (owner, 2026-12-03, amending D38): the newly reached AND the readers who
+      // already saw the post and were not told by its announcement, each RECORDED as told by this
+      // very statement (`post_told`): what it answers is who to ring, and no one else is asked.
+      newly = await manager.query(NOTIFY_ON_ASSOCIATION_REPOST_SQL, [
+        post.id,
+        associationId,
+        actorId,
+      ]);
     }
     const inserted: unknown[] = await manager.query(
       `INSERT INTO post_republications ("postId", "associationId", "republishedBy")
@@ -396,9 +416,106 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       newlyReached: recipientIds.length,
       after: async () => {
         await this.dropFeedCache();
-        await this.tellNewlyReached(post, associationId, actorId, recipientIds);
+        if (personal) await this.tellNewlyReached(post, associationId, actorId, recipientIds);
+        else await this.tellAudience(post, associationId, actorId, recipientIds);
       },
     };
+  }
+
+  /**
+   * THE LOCK a republication takes, and whether the post was announced under it.
+   *
+   * An ENTITY post already announced needs no exclusive lock: its stamp is committed with its ledger
+   * and never reset, so reading it proves the ledger complete, and the audience statement is made
+   * safe against a concurrent twin by the ledger's primary key. It takes `FOR KEY SHARE` only, so
+   * comments, edits and reactions on the post (which update it) are not held behind a statement that
+   * reads a whole audience. A moderation hide takes `FOR UPDATE` BEFORE its flag UPDATE and so waits for this
+   * transaction to commit (both hide writers, `lockPostRow`), which makes its republication delete see
+   * the row written here; the hidden flag is read under the lock, so a post hidden since
+   * `loadRepublishable` is a 404 here. Anything else - a
+   * personal post (whose followers logic reads the stamp as of the lock) or a post not announced yet
+   * (the sweep claims it under the same row) - takes `FOR UPDATE` and reads the stamp under it.
+   */
+  private async lockForRepublication(
+    manager: EntityManager,
+    postId: string,
+    personal: boolean
+  ): Promise<boolean> {
+    if (!personal) {
+      const stamped: { feedNotifiedAt: Date | null }[] = await manager.query(
+        `SELECT "feedNotifiedAt" FROM posts WHERE id = $1`,
+        [postId]
+      );
+      if (stamped[0]?.feedNotifiedAt) {
+        const shared: unknown[] = await manager.query(
+          `SELECT 1 FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR KEY SHARE`,
+          [postId]
+        );
+        if (shared.length === 0) throw new NotFoundException('Post not found');
+        return true;
+      }
+    }
+    const locked: { feedNotifiedAt: Date | null }[] = await manager.query(
+      `SELECT "feedNotifiedAt" FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR UPDATE`,
+      [postId]
+    );
+    if (locked.length === 0) throw new NotFoundException('Post not found');
+    return locked[0].feedNotifiedAt !== null;
+  }
+
+  /**
+   * An ENTITY post's audience, told AFTER the commit and outside the post's lock: the bell rows,
+   * then the push, for exactly the readers the ledger statement handed back (`recipientIds`), so the
+   * rows and the push address the same people. The ledger already says "told", so a failure here is
+   * a LOST notice, never a repeated one - the deliberate half of "at most once" (charter, principle
+   * 3), logged at a level that accuses.
+   */
+  private async tellAudience(
+    post: PostRow,
+    associationId: string,
+    actorId: string,
+    recipientIds: string[]
+  ): Promise<void> {
+    if (recipientIds.length === 0) return;
+    let rowsWritten = false;
+    try {
+      const republisher = await this.loadAssociation(associationId);
+      if (!republisher) {
+        this.logger.error(
+          `[REPOST] ${associationId} vanished after republishing ${post.id}: ${recipientIds.length} ` +
+            `reader(s) recorded as told (post_told via=repost), not rung`
+        );
+        return;
+      }
+      const text = previewOf(post.markdown ?? '');
+      await this.notifications.createNotificationRows({
+        type: 'association_repost',
+        postId: post.id,
+        actorId,
+        actorName: republisher.name,
+        associationId: republisher.id,
+        associationLogoUrl: republisher.logoUrl,
+        text,
+        rows: recipientIds.map((recipientId) => ({ recipientId, meta: null })),
+      });
+      rowsWritten = true;
+      await this.notifications.pushNotice({
+        recipientIds,
+        type: 'association_repost',
+        actorId,
+        actorName: republisher.name,
+        associationId: republisher.id,
+        associationLogoMediaId: republisher.logoMediaId,
+        text,
+        pushData: { postId: post.id },
+      });
+    } catch (e: unknown) {
+      this.logger.error(
+        `[REPOST] ${post.id} republished by ${associationId} and ${recipientIds.length} reader(s) recorded ` +
+          `as told (post_told via=repost holds them), but ${rowsWritten ? 'the push' : 'the bell rows and the push'} failed`,
+        e
+      );
+    }
   }
 
   /** "X a relaye une publication": to the readers the republication reached first. Best effort. */
@@ -467,8 +584,8 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
     return post;
   }
 
-  async loadAssociation(id: string): Promise<AssociationRow | null> {
-    const rows: AssociationRow[] = await this.repo.manager.query(
+  async loadAssociation(id: string, manager?: EntityManager): Promise<AssociationRow | null> {
+    const rows: AssociationRow[] = await (manager ?? this.repo.manager).query(
       `SELECT id, name, type, "logoUrl", "logoMediaId" FROM associations WHERE id = $1`,
       [id]
     );

@@ -1,6 +1,8 @@
 ## P3 - Two call-resume edges the second review of #2148 found, recorded and not built (2026-10-20)
 
-target: 1.8.7
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
@@ -15,4 +17,4 @@ _2026-11-17: moved to 1.7.1 by the owner's 2026-11-17 scope cut ([decisions](../
 
 Mechanism of both: [calls](../frontend/modules/calls.md#what-the-131-alpha2-bench-reading-found-2026-10-19-and-the-fix). Delete each with its fix.
 
-_2026-11-29, owner's 1.8.3 Android log:_ the POLITE callee's mirror case - ICE `disconnected` then `failed`, "asking the initiator to restart (1/3)", then "a restart request is already awaiting its offer" for 66 s with in_kbps=0, because the initiator had itself lost its signalling (`keepalive-lost`); the call ended when the peer left, 76 s after the media died. Inside the documented ~90 s bound, so evidence of the cost, not a new defect.
+_2026-11-29, owner's 1.8.3 Android log:_ the POLITE callee's mirror case - ICE `disconnected` then `failed`, "asking the initiator to restart (1/3)", then "a restart request is already awaiting its offer" for 66 s with in_kbps=0, because the initiator had itself lost its signalling (`keepalive-lost`); the call ended when the peer left, 76 s after the media died. Inside the documented ~90 s bound, so evidence of the cost, not a new defect. **Corrected 2026-11-30 from the server's side of the same call:** the initiator lost its WHOLE network - HTTP, the chat socket, the call socket and the media together, about 95 s - and came back 12.5 s after the 60 s seat grace, so its resume was refused `no such room`; the case is the network loss outlasting the seat, not a signalling loss alone.

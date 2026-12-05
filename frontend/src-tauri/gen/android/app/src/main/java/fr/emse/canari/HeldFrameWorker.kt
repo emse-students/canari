@@ -15,6 +15,10 @@ import fr.emse.canari.FcmLog as Log
 import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
+import fr.emse.canari.push.HeldStore
+import fr.emse.canari.push.DrawnWakes
+import fr.emse.canari.push.WakeReplayPasses
+import java.util.concurrent.CompletableFuture
 import fr.emse.canari.push.throwableSite
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -51,6 +55,15 @@ import kotlin.coroutines.resume
  * - a network that is up and still refuses, or a lock still held, keeps the frame and the run
  *   retries on WorkManager's backoff until one of the above ends it.
  *
+ * A WAKE-UP PUSH WHOSE FETCH NEVER REACHED THE SERVER IS HELD HERE TOO (2026-12-03), under
+ * [HeldFrames.WAKE_QUEUE]: its data map as it arrived, and the instant of the "could not be loaded"
+ * line it drew. Its run ([replayWakes]) re-arrives every held wake through the wake path itself
+ * ([CanariFirebaseMessagingService.rearriveHeldWakes]): the fetch off the lane, the frame decrypted
+ * on the lane in its turn, in the replay's mode that posts nothing for a frame already read. The
+ * server's `gone` - the page drained and acknowledged it - ends it, as the refused-for-good state ends
+ * a frame; a server still unreachable is left to the next EVENT (a push, the app leaving the front, a
+ * process start), never to a backoff clock ([HeldFrames.wakeRunEnd]).
+ *
  * The store is a file in `noBackupFilesDir`: the frames are ciphertext plus the push's cleartext
  * fields, and a restore onto another device could open none of them.
  */
@@ -65,21 +78,22 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         private const val STORE_FILE = "held_push_frames.json"
 
-        /** Guards every read-modify-write of [STORE_FILE], the enqueue that follows a hold, and the takeover. */
-        private val STORE_LOCK = Any()
-
         /**
          * Holds [frame] and enqueues its conversation's replay. Written BEFORE the enqueue, under one
          * lock, so the job that runs always finds it - and refused while the app is in front, asked
          * under that same lock, so a push and the move to the front cannot interleave ([takenOverByApp]).
          */
         fun hold(context: Context, frame: HeldFrame) {
-            synchronized(STORE_LOCK) {
+            synchronized(HeldStore.LOCK) {
                 if (!HeldFrames.admits(MainActivity.isInForeground)) {
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                val held = HeldFrames.hold(readStore(context), frame)
+                val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame))
+                if (dropped.isNotEmpty()) {
+                    // THE SERVER'S QUEUE BOUNDS THE WAKES; reaching the cap means it did not - accused.
+                    Log.e(TAG, "hold: ${dropped.size} oldest held wake(s) dropped at the cap of ${HeldFrames.WAKE_CAP} - the app's next open drains their rows")
+                }
                 if (!writeStore(context, held)) {
                     Log.e(TAG, "hold: the store could not be written -> the generic line stays until the app opens group=${ConversationRef.of(frame.groupId)}")
                     return
@@ -87,6 +101,24 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                 enqueue(context, frame.groupId)
                 Log.iRecorded(TAG, "hold: frame held for a replay group=${ConversationRef.of(frame.groupId)} held=${held.count { it.groupId == frame.groupId }}")
             }
+        }
+
+        /**
+         * The held wakes' job that waits for an UNMETERED network - Data Saver's way back
+         * ([replayWakes]). Its own unique name, KEPT if already waiting; under the tag, so the app's
+         * takeover cancels it like the others.
+         */
+        private val UNMETERED_WORK = "${HeldFrames.uniqueWorkName(HeldFrames.WAKE_QUEUE)}_unmetered"
+
+        private fun enqueueUnmetered(context: Context) {
+            val request = OneTimeWorkRequestBuilder<HeldFrameWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+                .setInputData(workDataOf(KEY_GROUP to HeldFrames.WAKE_QUEUE))
+                .addTag(HeldFrames.WORK_TAG)
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(UNMETERED_WORK, ExistingWorkPolicy.KEEP, request)
+            Log.d(TAG, "enqueueUnmetered: Data Saver withholds the metered network -> the held wakes wait for an unmetered one")
         }
 
         /** The conversation's ONE replay job ([HeldFrames.uniqueWorkName], why REPLACE is there). */
@@ -109,7 +141,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * `isInForeground = true`, under the hold's lock.
          */
         fun takenOverByApp(context: Context) {
-            synchronized(STORE_LOCK) {
+            synchronized(HeldStore.LOCK) {
                 WorkManager.getInstance(context).cancelAllWorkByTag(HeldFrames.WORK_TAG)
                 val held = readStore(context)
                 if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
@@ -124,7 +156,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * nothing is enqueued then.
          */
         fun handBack(context: Context) {
-            synchronized(STORE_LOCK) {
+            synchronized(HeldStore.LOCK) {
                 if (!HeldFrames.admits(MainActivity.isInForeground)) {
                     Log.d(TAG, "handBack: the app is in front again -> nothing handed back")
                     return
@@ -133,6 +165,115 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                 groups.forEach { enqueue(context, it) }
                 if (groups.isNotEmpty()) Log.d(TAG, "handBack: ${groups.size} conversation(s) with held frames handed back to their replay")
             }
+        }
+
+        /**
+         * A new process: every conversation with a frame or a wake still held gets its job back. The
+         * jobs a takeover cancelled are re-enqueued by the app's move to the background ([handBack]) -
+         * but an app that DIED in front never moved there, and its frames would wait for an open that
+         * may not come. Called once per process from the storage-backed start-up; a start that is the
+         * app opening is cancelled again by its own [takenOverByApp].
+         */
+        fun resumeAtStart(context: Context) {
+            try {
+                synchronized(HeldStore.LOCK) {
+                    if (!HeldFrames.admits(MainActivity.isInForeground)) return
+                    val groups = HeldFrames.groupsHeld(readStore(context))
+                    groups.forEach { enqueue(context, it) }
+                    if (groups.isNotEmpty()) Log.d(TAG, "resumeAtStart: ${groups.size} conversation(s) with held frames handed to their replay")
+                }
+            } catch (e: Exception) {
+                // Never fatal to the start-up: the next push or the app's move to the background hands them back.
+                Log.e(TAG, "resumeAtStart: the replays could not be enqueued: ${throwableSite(e)}")
+            }
+        }
+
+        private const val DRAWN_FILE = "wake_draws.json"
+
+        /**
+         * This process run's identity in the draw ledger ([DrawnWakes]): a claim of another run is one
+         * a dead process left between claim and draw, and is re-taken. One per class load, which is
+         * one per process.
+         */
+        private val PROCESS_RUN: String = java.util.UUID.randomUUID().toString()
+
+        /**
+         * Claims the draw of [queuedMessageId] for this process run ([DrawnWakes.claim]). Under the
+         * store's lock; a ledger that cannot be read answers [DrawnWakes.Claim.TAKEN] and says so - a
+         * duplicate line is the lesser loss than a message not drawn.
+         */
+        internal fun claimDraw(context: Context, queuedMessageId: String): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
+            val ledger = readDrawn(context) ?: return@synchronized DrawnWakes.Claim.TAKEN
+            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN)
+            if (claim.draws) writeDrawn(context, next)
+            claim
+        }
+
+        /** Records that [queuedMessageId]'s message was posted ([DrawnWakes.drawn]): from now on every copy is refused. */
+        internal fun markDrawn(context: Context, queuedMessageId: String) {
+            synchronized(HeldStore.LOCK) {
+                val ledger = readDrawn(context) ?: return
+                writeDrawn(context, DrawnWakes.drawn(ledger, queuedMessageId))
+            }
+        }
+
+        /** Releases this run's claim whose draw did not happen ([DrawnWakes.release]). */
+        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+            synchronized(HeldStore.LOCK) {
+                val ledger = readDrawn(context) ?: return
+                writeDrawn(context, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
+            }
+        }
+
+        private fun readDrawn(context: Context): List<DrawnWakes.Entry>? {
+            val file = File(context.noBackupFilesDir, DRAWN_FILE)
+            if (!file.exists()) return emptyList()
+            return try {
+                val array = JSONArray(file.readText())
+                (0 until array.length()).map { i ->
+                    val o = array.getJSONObject(i)
+                    DrawnWakes.Entry(o.getString("id"), o.getString("state"))
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "readDrawn: unreadable -> this draw is not checked against the earlier ones: ${throwableSite(e)}")
+                null
+            }
+        }
+
+        private fun writeDrawn(context: Context, ledger: List<DrawnWakes.Entry>) {
+            try {
+                val array = JSONArray()
+                ledger.forEach { array.put(JSONObject().put("id", it.id).put("state", it.state)) }
+                val tmp = File(context.noBackupFilesDir, "$DRAWN_FILE.tmp")
+                tmp.writeText(array.toString())
+                if (!tmp.renameTo(File(context.noBackupFilesDir, DRAWN_FILE))) Log.e(TAG, "writeDrawn: the rename was refused")
+            } catch (e: Exception) {
+                Log.e(TAG, "writeDrawn: failed: ${throwableSite(e)}")
+            }
+        }
+
+        /** Every frame and wake held now, read under the store's lock. */
+        internal fun heldNow(context: Context): List<HeldFrame> = synchronized(HeldStore.LOCK) { readStore(context) }
+
+        /** Whether any wake is held - asked on every push before it takes its place, so cheap when none is. */
+        internal fun holdsWakes(context: Context): Boolean =
+            storeFile(context).exists() && HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()
+
+        /**
+         * Removes a held wake once its replay settled it - the wake path's [settle], called where the
+         * replay ends ([CanariFirebaseMessagingService]) rather than by a lane step of this job.
+         */
+        internal fun settleWake(context: Context, frame: HeldFrame) = settle(context, frame)
+
+        /**
+         * Cancels the job waiting for an unmetered network once no wake is held. Called under no lock
+         * (the store's is taken only to read): WorkManager is never called from under the store's lock
+         * or the wake order's monitor.
+         */
+        internal fun cancelUnmeteredWhenIdle(context: Context) {
+            if (HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()) return
+            WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
+            Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }
 
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)
@@ -194,7 +335,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * it at GONE, before any MLS work - said here at a level that accuses.
          */
         private fun settle(context: Context, frame: HeldFrame) {
-            synchronized(STORE_LOCK) {
+            synchronized(HeldStore.LOCK) {
                 if (!writeStore(context, HeldFrames.settle(readStore(context), frame))) {
                     Log.e(TAG, "settle: the frame could not be removed from the store group=${ConversationRef.of(frame.groupId)}")
                 }
@@ -203,7 +344,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         /** The next frame of [groupId] this run has not replayed. */
         private fun nextHeld(context: Context, groupId: String, done: Set<String>): HeldFrame? =
-            synchronized(STORE_LOCK) { HeldFrames.next(readStore(context), groupId, done) }
+            synchronized(HeldStore.LOCK) { HeldFrames.next(readStore(context), groupId, done) }
     }
 
     /**
@@ -219,6 +360,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             return Result.failure()
         }
         val service = CanariFirebaseMessagingService().attachedTo(applicationContext)
+        if (groupId == HeldFrames.WAKE_QUEUE) return replayWakes(service)
         val done = LinkedHashSet<String>()
         val replays = mutableListOf<HeldFrames.Replay>()
         while (true) {
@@ -263,6 +405,41 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             HeldFrames.RunEnd.RETRY -> Result.retry()
         }
     }
+
+    /**
+     * THE HELD WAKES' RUN. Each is re-arrived through the wake path itself
+     * ([CanariFirebaseMessagingService.rearriveHeldWakes]): its fetch OFF the lane, its frame handed to
+     * the lane in its place among the pushes, each replay said once where it ends. The job only waits
+     * for the ones it started, or found already running, to end.
+     */
+    private suspend fun replayWakes(service: CanariFirebaseMessagingService): Result {
+        val report = awaitPass(service.rearriveHeldWakes("job")) ?: return Result.success()
+        // The decrypts the pass handed to the lane: waited for HERE, cancellably, never by the pass.
+        val replays = awaitPass(report.decided()) ?: report.replays
+        // DATA SAVER WITHHOLDS THE METERED NETWORK FROM A BACKGROUND APP: the CONNECTED job ran
+        // because the system offered a network, and the server stayed silent behind it. The event
+        // that changes that is an UNMETERED network, which Data Saver does not restrict - waited for
+        // by its own job, which survives this process (a network callback would not).
+        if (report.stoppedAt == HeldFrames.Replay.STILL_UNREACHABLE && service.backgroundRestricted()) {
+            enqueueUnmetered(applicationContext)
+        }
+        return when (HeldFrames.wakeRunEnd(replays)) {
+            HeldFrames.RunEnd.DONE -> Result.success()
+            HeldFrames.RunEnd.RETRY -> Result.retry()
+        }
+    }
+
+    /** Suspends until the pass ended; a cancel frees the job at once and leaves the pass to end on its own. */
+    private suspend fun <T : Any> awaitPass(pass: CompletableFuture<T>): T? =
+        suspendCancellableCoroutine { cont ->
+            pass.whenComplete { report, error ->
+                if (report == null) {
+                    if (error != null) Log.e(TAG, "awaitPass: the wake pass ended without a report: ${throwableSite(error)}")
+                    else Log.e(TAG, "awaitPass: the wake pass ended without a report")
+                }
+                if (cont.isActive) cont.resume(report)
+            }
+        }
 
     /**
      * Runs [block] as one task of the MLS push lane and suspends until it ran. A cancel resumes the job

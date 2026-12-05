@@ -38,6 +38,7 @@ import {
   endSessionImpl,
   endLostSessionImpl,
   settleSessionEndByRevocationImpl,
+  endVisitorSessionImpl,
   nativeStorageLoginImpl,
   biometricLoginImpl,
   resetDeviceAsFreshImpl,
@@ -48,6 +49,9 @@ import {
   releaseDeletedAccountImpl,
   recoverPinImpl,
   changePinImpl,
+  resealAfterResetElsewhereImpl,
+  resealAppliesImpl,
+  pinResetElsewhereSuspectedImpl,
 } from './session/sessionAuth';
 import {
   dismissBiometricPromptImpl,
@@ -448,7 +452,7 @@ export function useChatSession() {
     set pinIntent(v: PinIntent) {
       pinIntent = v;
     },
-    /** Device key (base64, 44 chars) derived from the PIN — used for MLS + local encryption. */
+    /** Device key (base64, 44 chars) derived from the PIN - used for MLS + local encryption. */
     get deviceKeyB64() {
       return deviceKeyB64;
     },
@@ -624,6 +628,15 @@ export function useChatSession() {
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
       account: string
     ) => settleSessionEndByRevocationImpl(ctx, cb, account),
+    /**
+     * Ends a passing-computer session on this browser (docs/wiki/visitor-sign-in.md): the one device
+     * reset, whose own sign-out ends the session (and so the device) on the server, then the account's
+     * passing mark goes. `account` is the leaving account.
+     */
+    endVisitorSession: (
+      cb: import('./session/sessionTypes').ChatSessionCallbacks,
+      account: string
+    ) => endVisitorSessionImpl(ctx, cb, account),
     /** Pauses WebSocket and clears background timers when the app is backgrounded. */
     pauseConnection: () => pauseConnectionImpl(ctx),
     /** Resumes WebSocket after app comes back to foreground. */
@@ -692,5 +705,22 @@ export function useChatSession() {
       newPin: string,
       onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
     ) => recoverPinImpl(ctx, cb, oldPin, newPin, onProgress),
+    /**
+     * The account PIN was RESET on another device: proves the new PIN, then re-seals this device's
+     * history from the in-memory key to the new one (owner, 2026-12-02, principle 2).
+     */
+    resealAfterResetElsewhere: (
+      newPin: string,
+      log: (msg: string) => void,
+      onProgress?: import('$lib/utils/chat/pinChange').PinProgressCallback
+    ) => resealAfterResetElsewhereImpl(ctx, log, newPin, onProgress),
+    /** Whether this tab may offer the re-seal: the leader tab, on a PIN-derived key. */
+    resealApplies: (log: (msg: string) => void) => resealAppliesImpl(ctx, log),
+    /**
+     * Whether the account's PIN was reset since this state was sealed - asked on a reconnect and a
+     * return to the screen, since the `pin_reset_elsewhere` frame reaches only a connected device.
+     */
+    pinResetElsewhereSuspected: (log: (msg: string) => void) =>
+      pinResetElsewhereSuspectedImpl(ctx, log),
   };
 }

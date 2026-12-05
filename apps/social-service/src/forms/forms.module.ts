@@ -20,6 +20,7 @@ import { FormFilesService } from './form-files.service';
 import { FormOrganiserAlertService } from './organiser-alert.service';
 import { FormFileRetentionScheduler } from './form-file-retention.scheduler';
 import { StaleOpenFormScheduler } from './stale-open-form.scheduler';
+import { PaymentQueueNoticeScheduler } from './payment-queue-notice.scheduler';
 import { AnonymousAnswerReleaseScheduler } from './anonymous-answer-release.scheduler';
 import { AssociationsModule } from '../associations/associations.module';
 import { FormReminderScheduler } from './forms-reminder.scheduler';
@@ -70,6 +71,8 @@ import { LydiaReconciliationScheduler } from './lydia-reconciliation.scheduler';
     FormReminderScheduler,
     FormFileRetentionScheduler,
     StaleOpenFormScheduler,
+    // The cash answers waiting and the delegation requests' backfill (owner, 2026-12-01).
+    PaymentQueueNoticeScheduler,
     AnonymousAnswerReleaseScheduler,
     LydiaReconciliationService,
     LydiaReconciliationScheduler,

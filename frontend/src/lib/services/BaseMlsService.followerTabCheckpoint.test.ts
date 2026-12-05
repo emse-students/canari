@@ -37,6 +37,7 @@ vi.mock('$lib/mls-client/tabLeader', () => ({
   leaderLockReleasedForUnload: () => role.releasedForUnload,
 }));
 
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import { BaseMlsService } from './BaseMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
@@ -83,19 +84,20 @@ function installSharedIndexedDb(): Map<string, unknown> {
       oncomplete: null,
       onerror: null,
     };
-    queueMicrotask(() => queueMicrotask(() => tx.oncomplete?.()));
+    // Completes in a later TASK, as a real transaction does: every request placed first answers.
+    setTimeout(() => tx.oncomplete?.(), 0);
     return tx;
   };
   vi.stubGlobal('indexedDB', {
     open() {
       const req = {
         result: { transaction: makeTx, createObjectStore: () => {} },
-        onupgradeneeded: null as (() => void) | null,
+        onupgradeneeded: null as ((event: { oldVersion: number }) => void) | null,
         onsuccess: null as (() => void) | null,
         onerror: null,
       };
       queueMicrotask(() => {
-        req.onupgradeneeded?.();
+        req.onupgradeneeded?.({ oldVersion: 0 });
         req.onsuccess?.();
       });
       return req;
@@ -120,6 +122,8 @@ async function openTab(storedVersion: number) {
     emittedForCheckpoint: BaseMlsService.prototype['emittedForCheckpoint'],
     // No bulk-ingest observer holds rows here (`BaseMlsService.rowsBeforeRatchet.test.ts` owns the hold).
     holdRowsForExport: BaseMlsService.prototype['holdRowsForExport'],
+    checkpointBody: BaseMlsService.prototype['checkpointBody'],
+    checkpointTurns: new CheckpointTurns(),
     rowsOwed: new RowsOwedLedger(),
     bulkIngestObservers: [],
     writeCheckpoint: vi.fn(async (_key: string, latch: HexModule.MlsStateWriteLatch) => {

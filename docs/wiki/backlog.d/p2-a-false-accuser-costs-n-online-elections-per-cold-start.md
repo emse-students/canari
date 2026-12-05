@@ -1,6 +1,8 @@
 ## P2 - a device that accuses frames falsely walks the whole online membership at every cold start (#3762)
 
-target: 1.8.6
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

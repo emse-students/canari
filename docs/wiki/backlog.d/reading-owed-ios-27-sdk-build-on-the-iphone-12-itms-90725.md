@@ -1,6 +1,12 @@
 ## Reading owed - the iOS 27 SDK build (#3813, `xcode-27`) read on the iPhone 12, and an upload without ITMS-90725
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -76,3 +82,9 @@ with its unread dots (system_components); a relaunch straight to the feed with n
 and its tap launching the app on that conversation (notification); "Our other sites" opening MiGallery
 in Safari (opener); the native document picker and the native save sheet (dialog). customtabs was read
 on `1.8.0-alpha.6`. Owed: gallery, biometric, CallKit (above).
+
+**2026-11-25, `1.8.2-alpha.1` (written down 2026-11-30): the upload PASS again** (Xcode 27.2, no
+`ITMS-90725`); on the phone the glass tab bar and the relaunch with no PIN prompt PASS, the Files save
+sheet as expected. **Still owed:** gallery, biometric, CallKit.
+
+**2026-11-30, `1.8.4-alpha.6` (build 100800406), iPhone 12: the Xcode 27 build ran a whole day of readings with no regression** (the glass tab bar drawn with its unread dots, camera capture, the native keyboard, a notification tap from the lock screen into the app, the sign-in sheet and its consent alert). **Still owed, unchanged:** gallery (no "Save to Photos" action was seen in a chat photo's viewer, only the download glyph), biometric (Face ID: a human face), CallKit (a ring and an answer with a call partner).

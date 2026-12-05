@@ -1,6 +1,12 @@
 ## Reading owed - "@tous" reaches every member at "Mentions" and nobody at "Aucune", on both phones (2026-11-26)
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -26,3 +32,7 @@ _2026-11-27: moved to 1.8.3 when 1.8.2 shipped._
 **Read on the iPhone 12, `1.8.2-alpha.8`, in French ([sitting](../device-verification.md#the-readings-of-2026-11-26-182-alpha8-iphone-12-the-first-open-of-the-store-fix-tous-in-french-a-picked-photo-and-file)): the wording deviation is settled for the composer and the own bubble.** With Canari's own language on Francais (the phone's OS language untouched), the picker row reads `@tous - Notifie tous les membres`, the composer chip `@tous`, the sent bubble `@tous <text>`. `@everyone` is therefore the ENGLISH label only, as the entry expects. Still not read on the iPhone: the notification banner of a received picked mention in French, and the salon cases and "Aucune" (items 2 to 4). **Seen on the way, to decide:** after the language switch's reload the log carried seven `[TAURI] Couldn't find callback id ...` warnings over ninety seconds (a Rust async operation outliving the reload keeps answering a page that is gone); a reload is an explicit user action, but the line is the visible end of something upstream and the noise rule applies.
 
 **Read on the iPhone 12, `1.8.3-alpha.1` (2026-11-27): item 4 FAILED in a group, and the cause is fixed** - the group at "Aucune", the app terminated: both a plain message and a picked `@tous` raised a notification. Not the server (it logged `level=none ... sent silent` for every frame) and not the extension (a silent push never reaches it): iOS woke the app in the background for the silent push, and the app raised the frame before its sign-in read of the levels answered ([chat-delivery](../services/chat-delivery.md#a-conversations-notification-level---the-server-applies-none-the-device-decides-mentions)). Item 4 is owed again on a build carrying the fix, on both phones; items 2 and 3 are still owed on the iPhone.
+
+**Read on the iPhone 12, `1.8.4-alpha.6` (build 100800406, 2026-11-30, a fresh group "RD iphone tous" made by the bench account with a plain member as sender, the sender on the web seat W9): item 1 PASSES and item 4 PASSES in a group.** At "Mentions", the app in the background: the picked `@tous` raised a time-sensitive row ("Mentioned you - RD iphone tous", body `@everyone rdv 18h ...`: the app's language on this phone was English, so the English label is the expected one). At "None" (set in the group's settings), the app TERMINATED: a picked `@tous` and then a plain message raised nothing in Notification Center or on the lock screen, which closes the failure of `1.8.3-alpha.1` for a group on the iPhone. **Still owed on the iPhone:** items 2 and 3 (a salon: no salon with a moderator was at hand), "None" in a salon, and the banner read in French.
+
+**Read on the Mi 9T, `1.8.4-alpha.6` (2026-11-30, [sitting](../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)): items 1 and 4 PASS in a group.** A group of three test accounts, the phone at "Mentions" and backgrounded by Home (not killed): a plain message and a hand-typed `merci @tous` raised no notification; the picked `@tous` raised one on the mentions channel whose body read `@tous rdv 18h picked` (the bubble drew an `@tous` chip). At "Aucune", the same picked `@tous` raised nothing. **Still owed:** the salon cases (items 2 and 3, which need a community the account administers), "Aucune" with the app terminated (not taken: no force-stop on the bench), and the whole iPhone 12 half on a build carrying the fix.

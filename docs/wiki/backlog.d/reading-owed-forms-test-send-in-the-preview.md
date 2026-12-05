@@ -1,6 +1,12 @@
 ## P2 - Reading owed - "Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -28,3 +34,7 @@ and no bell notice exists afterwards. Then on the live form: fill a short questi
 and an `email` format (a refusal is worded, a valid one is stored normalised and exported as a number), leave an
 optional one empty (absent in the export), fill a choice question with its comment and its "Autre" (shown in
 the responses table, searched, exported in its own column), and edit such an answer.
+
+**Read on dev, `1.8.4-alpha.6`, web (2026-11-30, desktop browser, a draft with unpublished changes holding a required question, a `number` with a maximum of 10 and an `email`): the PREVIEW half PASSES, the live half is not read.** "Tester l'envoi" empty flagged the required question and drew no report; with it filled the report read "Test reussi ... Rien n'a ete enregistre et personne n'a ete prevenu"; changing an answer took the report away. A non-numeric answer ("attend un nombre"), a number above the maximum ("doit valoir au plus 10") and an invalid e-mail ("attend une adresse e-mail valide") each showed on THEIR question's card, the first fault only when several are wrong (the card is brought into view): the 1.8.3-alpha.1 FAIL is fixed. Afterwards the form held 0 answers and 0 submissions. **Left (live form):** the `phone` format, a valid value stored normalised and exported as a number, an optional answer left empty absent in the export, a choice question's comment and "Autre" (table, search, export), and editing such an answer.
+
+**Live form read on dev, `1.8.4-alpha.6`, web (2026-11-30, the form created through the API as a fixture, answered by a second account in a browser): PASS except editing an answer.** A `phone` answer "abc" was refused with its own wording ("attend un numero de telephone") and "06 12 34 56 78" was accepted and stored trimmed as typed; a `number` was stored as "3" and is a NUMERIC cell in the Excel export; an optional question left empty has no key in the stored answer (an empty cell in the export); a required choice answered "Autre" with its text and a comment stored `<id>#other` and `<id>#comment`. The responses table reads "Autre: une idee" in the cell and finds the row on a word of the comment or of the "Autre" text (and none on an absent word); the comment shows in the detail panel as documented, and the Excel export carries it in its own column "Un choix - Commentaire". **Left:** editing such an answer (the form did not allow answer edits). The entry can be deleted once that is read.

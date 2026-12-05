@@ -266,7 +266,7 @@ than closed. So:
 
 - **the GC keeps the silent devices**, unchanged;
 - **`reportOrphanDevices` counts the orphans daily** (`src/utils/orphan-devices.ts`, read-only), one
-  plain line `[ORPHAN_DEVICES] devices= rows= insideGcWindow=`; `insideGcWindow` is the part the GC
+  plain line `[ORPHAN_DEVICES] devices= rows= insideGcWindow= web= ownerLiveElsewhere=`; `insideGcWindow` is the part the GC
   will never collect. **It has no threshold**: no regrowth rate has been measured, and these lines are
   that measurement. Every replica runs it (and once at boot), so one line per replica a day is
   expected - the same as the other reports here;
@@ -275,6 +275,32 @@ than closed. So:
   through the revoke route - the rule of [the answer was a revocation](#the-answer-was-a-revocation-not-a-sweep-2026-08-11).
   Its allowlist and its re-check are built from the same predicate as the count, so the report counts
   exactly what a pass would revoke.
+
+**What mints them - settled by a `GROUP BY` over production, 2026-12-03** (read-only; the count had grown
+to 233 devices, 27,409 queued rows, 152 accounts). The population is **browsers**: 216 `web-`, 17 native.
+It is **not** the candidates that would be fixed in the client:
+
+- *not a re-login minting a new device after a storage loss*: only 71 of the 216 browser orphans have a
+  later browser device of the same account on the same OS, and the split by OS shows no Safari-eviction
+  signature (ios 26 of 73, android 16 of 37, windows 24 of 84). A successor within an hour: 1;
+- *not a rotation whose retirement failed*: that leaves a successor, and 127 of the 216 have none;
+- **a browser visit that is never repeated**: 198 of the 216 belong to an account that published a key
+  package from another device in the last 7 days (182 have a live native device), 76 lived under an hour
+  between the key package the server first saw and its last one, 127 have no later browser at all. The
+  account is alive; this browser install is not coming back. A browser sign-in enrolls a full device
+  (seats in every group) and **nothing ends it**: a sign-out the person chose keeps the local state on
+  purpose (`endSessionImpl`), so the device is neither revoked nor drained.
+
+So the cause is the enrolment, not a bug in a path, and **no durable fact the server holds proves such a
+device is closed rather than returning** - the 2026-11-01 finding still stands, and a reaper (or a
+revocation on sign-out, which would wipe the local history of a browser the person may reopen) was NOT
+built: it would break the second principle, the essential is never lost
+([charter](../../principes.md)). `reportOrphanDevices` therefore also prints `web=` (the `web-` prefix) and
+`ownerLiveElsewhere=` (the account published a key package from another device inside the life window),
+from the same predicate, so the next reading shows whether the browser share moves. What would lift the
+decision is a measured regrowth rate per week and a way for a browser to say it is a visitor (a
+sign-in the person marks as temporary), which is a design question for the owner, parked in
+[the backlog entry](../backlog.d/p2-orphan-devices-refill-the-queue-watched-daily-cleaned-by-hand.md).
 
 **The query shape.** `queued_message` is grouped first, in its own CTE, and each other table is tested
 against the grouped rows with `WHERE NOT EXISTS`, which PostgreSQL plans as hash anti-joins: one scan
@@ -666,11 +692,11 @@ is verified only by the prod deploy log.
 
 First real use, hours after it shipped. The hourly line named
 `web-d82cd226…-msi13yl3-ytaa=1419`, and a follow-up `GROUP BY` showed it climbing to 1 513 with its
-oldest row timestamped **02:00:46 that same morning** — i.e. the queue had reconstituted itself from
+oldest row timestamped **02:00:46 that same morning** - i.e. the queue had reconstituted itself from
 zero since the storm rows were purged overnight, at roughly 2.4 frames a minute of ordinary traffic.
 
 It reads exactly like WP-PENDING-1's symptom: a device receiving and never draining. It is not, and
-the thing that settled it in one query was the evidence the WARN carries — a **last `KeyPackage` of
+the thing that settled it in one query was the evidence the WARN carries - a **last `KeyPackage` of
 2026-08-10 19:47**, against a live browser on that same account whose device id is
 `…msgm5z5j-136y`. Different generation, so nobody will ever drain it: debris, not a client bug.
 
@@ -681,7 +707,7 @@ Two things follow, and both are the point of building the report rather than a c
   that differ in eight characters.
 - **The reaper still cannot touch it.** A valid key package is what disqualifies it from every ghost
   predicate, so the frames accumulate until the 90-day `RETENTION_WINDOW_MS` takes them. That is the
-  open half, and it is the one a future GC has to answer — with a predicate re-measured on the
+  open half, and it is the one a future GC has to answer - with a predicate re-measured on the
   population it will actually run against, not the one that named the last incident.
 
 #### The answer was a REVOCATION, not a sweep (2026-08-11)
@@ -699,24 +725,24 @@ Settings > Appareils connectés; measured immediately after, on prod:
 
 **A DELETE WOULD HAVE BEEN THE WRONG SHAPE, AND IT WOULD HAVE LOOKED RIGHT FOR A DAY.** The rows were
 the symptom; the cause is that the device is still a valid fan-out target. Emptying the table leaves
-the six routing memberships in place, so the next message re-queues to it and the count starts over —
+the six routing memberships in place, so the next message re-queues to it and the count starts over -
 which is precisely what the report had already caught happening once, the queue reconstituting itself
 from zero at ~2.4 frames a minute after the overnight purge. The revoke removes the membership, the
 key packages and the queue together, and records the fact in `revoked_device` so nothing re-adds it.
 
 The generalisation, and the reason this is filed as a rule rather than an incident: **when a resource
-keeps refilling, the disposal is not the fix — find the mechanism that keeps naming it as a
+keeps refilling, the disposal is not the fix - find the mechanism that keeps naming it as a
 destination, and use the product's own control over that mechanism.** A GC predicate written for this
 would have had to distinguish "a generation the user replaced" from "a device that is merely offline",
 which is a judgement the server cannot make and the user already made by replacing it.
 
 What the remaining 847 rows say is that there was nothing else of this shape: the deepest per-device
-queue is **84**, on a real user's phone whose key package predates it — the ordinary profile the
+queue is **84**, on a real user's phone whose key package predates it - the ordinary profile the
 threshold was set against, not a second runaway.
 
 #### The placeholder that took a conversation's first seat, cleaned by hand (2026-08-30)
 
-The `(userId='unknown', deviceId='pending')` member — cause, guards and story in `CHANGELOG.md` — had
+The `(userId='unknown', deviceId='pending')` member - cause, guards and story in `CHANGELOG.md` - had
 no product control that could revoke it: the revoke path above needs a real device to revoke, and this
 was not one. It was removed by hand on prod with the owner's go-ahead, in the order the rule above
 gives, and the counts are here because the frames are gone and this is the only record of what they
@@ -730,24 +756,24 @@ were.
 | `queued_message` | 194 | **0** |
 | real device rows in that DM | 8 | **8** |
 
-**The allowlist is an IDENTITY, and that is what made it safe** — the mistake the defect itself was:
+**The allowlist is an IDENTITY, and that is what made it safe** - the mistake the defect itself was:
 a shape allowlist is not an identity allowlist. `unknown` and `pending` are two literals no client can
 produce, since a real `userId` is 64 hex characters and a real `deviceId` is `web-<64 hex>-…` or
 `tauri-<64 hex>-…`. The post-check used `OR` where the delete used `AND`, a deliberately WIDER
 predicate, so it proves no row of that shape survives anywhere rather than merely that the delete ran.
 
-**What the frames were**, read before deletion: 194 in a single group from two senders — 117 commits
+**What the frames were**, read before deletion: 194 in a single group from two senders - 117 commits
 and 77 application frames, **no Welcome at all**, spanning 2026-08-27 22:04 to 2026-08-30 15:28.
 Bodies are ciphertext no device could ever open, so the shape is the entire evidence.
 
 **A CLOCK NEARLY SAID THE BLEEDING HAD STOPPED.** The newest frame was 2 h 47 old at measurement,
 which reads like the guards had closed it. Bucketed by hour against ALL traffic to the same group,
-the ghost took 2 frames where real members took 6, then 5 against 15, then 1 against 3 — about one in
+the ghost took 2 frames where real members took 6, then 5 against 15, then 1 against 3 - about one in
 four, **unchanged across the deploy that shipped the guards**. The quiet was nobody writing in the
 conversation. The guards stop a NEW placeholder; only removing the membership row stopped this one.
 
 **What this did NOT do.** The server row is not the MLS tree. If the placeholder ever took a leaf,
-only a Remove commit from a member drops it, and no server query can tell — the group sat at epoch
+only a Remove commit from a member drops it, and no server query can tell - the group sat at epoch
 118 and the placeholder held a `key_package`, so an Add is likely to have happened. That question is
 answered from a member's own client, not from here.
 
@@ -771,14 +797,14 @@ polled every 4 s. Both halves agree:
 | final depth `0`; 0 ACK failures, 0 transport failures, 0 SQLite errors | the backlog is discharged |
 
 The depth *rises* through the first 48 s (`693 → 795`) because the fan-out lags the last send by
-minutes at this volume — which is also why the harness now polls until the depth stops growing
+minutes at this volume - which is also why the harness now polls until the depth stops growing
 instead of reading it once after a fixed pause. A single read 8 s after the last send reported 615
 of the ~1 100 on their way; it cost nothing here, but it is the number a verdict quotes.
 
 **What this run does NOT establish, stated because the tempting claim is the wrong one:** 1 100 rows
 is two pages and a few seconds of transfer, so the *old* code would very likely have finished inside
 its 10 s budget too. The original timeout is not reproduced. What is established is the structural
-property the fix is made of, which is independent of link speed — partial progress, page by page —
+property the fix is made of, which is independent of link speed - partial progress, page by page -
 and reproducing the timeout would need a backlog no composer can build in under an hour.
 
 #### A page is a unit of transfer, so it is bounded in BYTES (2026-08-13)
@@ -1742,6 +1768,7 @@ unlocked check followed by a tombstone would end a conversation someone had just
 | GET | `/api/mls/groups/:groupId/user-members` | Get user-level members (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
 | GET | `/api/mls/groups/:groupId/exclusions` | Exclusion windows of every current member, for history answers ([history-reconciliation](../protocols/history-reconciliation.md#a-remove-holds-against-a-later-re-add---the-answering-peer-withholds-the-window-decided-by-the-user-2026-10-14)); current members only |
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read (`{ rosters, refused, revoked }`) |
+| GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked: [{ userId, deviceId }], held: ["userId:deviceId"] }` - `held` is the canonical key (user half ASCII-lowercased) of every ACTIVE `dm_device_group_memberships` row of the group (a pending device id is never disclosed to the members; its leaf goes to the `POST`); `revoked` the devices under an active revocation among `held` and among the exact devices `dm_revoked_device_groups` recorded. Discloses nothing wider than the group's own device rows (no whole-user or seat binding). A leaf in neither (a pending row, or one cleaned up, Welcome never delivered, purge that recorded nothing, pre-041 revocation, old client's commit) is asked by the `POST` - only those, usually none - so GET plus POST of the remainder equals the `POST` of the whole tree. Revocations read through the `(userId, deviceId)` unique index (stored spelling + ASCII-lowercased, never `LOWER(column)`); more than `REVOKED_LEAVES_LIST_MAX` (5000) rows (each read takes one past the bound) is `413`, said at log level, and the client posts the whole tree; admitted members only (`403 NOT_A_MEMBER`), throttled per user (audit 4.3) |
 | POST | `/api/mls/groups/:groupId/revoked-leaves` | Which of up to 1000 sent leaf identities belong to a revoked device - key groups included; admitted members only, about users bound to the group, throttled per user; each identity is validated as `userId` + `deviceId`, never against the 128 bound as a whole (a real one is 147-149 characters); one outside the rule (`libs/contracts/leaf-identity.cases.json`) is skipped and counted, never a refusal of the batch ([mls-protocol](../protocols/mls-protocol.md#a-revoked-devices-leaf-is-removed-from-every-conversation)) |
 | GET | `/api/mls/groups/:groupId/members` | Get active device members |
 | DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove user from group |
@@ -2184,6 +2211,20 @@ kept in the database (migration `054`, additive; `utils/push-delivery-records.ts
   On every row group `attempted = accepted + failed`. A device with no token, a muted category, a
   wake withheld because its envelope could not be stored: nothing was asked of a provider, nothing
   is counted. No account, no device: not personal data.
+- **The content-free wake, on both ends (2026-11-30)**: an accepted push that was a WAKE is also
+  counted `woken`, ON TOP of its `accepted`, under the code `message/visible`, `message/silent` (an
+  MLS frame, by the `silent` bit the wake carried) or `envelope`; and every answer of
+  `GET /mls/push/wake` is counted under the kind `wake_fetch`, outcome `served`, `served_again` (an
+  envelope served before - a lost response asked again, not a new wake acted on) or `gone`, the same
+  code, and the platform of the fetching registration (`unknown` when it has none left). A refused
+  request is not counted: a `400`, a PushSecret `403`, and a `429` from `PushSecretThrottlerGuard`
+  (the device then draws "could not be loaded"; that wake lands in `unfetched`). **`served_again`
+  exists for envelopes only** (their row keeps `servedCount`); an MLS frame keeps no serve count, so a
+  second fetch of one frame counts `served` twice. The Android handler sends one request per wake and
+  never retries, so that is only a wake the provider delivered twice - rare - and it reads
+  `unfetched` LOW by that much. So `woken` minus `wake_fetch` is, per day and
+  platform, the wakes no device acted on - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+  of the production switch, which the `[PUSH_WAKE]` log lines could not answer across a deploy.
 - `push_token."lastPushSentAt"` - the last time a provider ACCEPTED a push for that registration.
 - `push_token."lastPushFetchedAt"` - the last time its native handler fetched what a push pointed at,
   `GET /mls/push/fetch-proto` or `GET /mls/push/wake` (frame or envelope) - the server's own sight of
@@ -2274,6 +2315,31 @@ SELECT "day", kind, platform,
  ORDER BY "day" DESC, kind, platform;
 ```
 
+The content-free wake, per day and platform - [reading 4](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md)
+(`unfetched` is the wakes no device acted on: a phone offline past the TTL, a fetch that failed on
+the device, or one the OS never ran; its share of the VISIBLE wakes bounds the "could not be loaded"
+notification from above, the design's Q7 threshold of 1 %):
+
+```sql
+WITH w AS (
+  SELECT "day", platform, code,
+         sum(count) FILTER (WHERE kind <> 'wake_fetch' AND outcome = 'woken') AS woken,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served') AS served,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'gone')   AS gone,
+         sum(count) FILTER (WHERE kind = 'wake_fetch' AND outcome = 'served_again') AS served_again
+    FROM push_delivery_daily
+   WHERE "day" > (now() AT TIME ZONE 'UTC')::date - 7
+     AND (outcome = 'woken' OR kind = 'wake_fetch')
+   GROUP BY "day", platform, code)
+SELECT "day", platform, code, woken, served, gone, served_again,
+       woken - coalesce(served, 0) - coalesce(gone, 0) AS unfetched,
+       round(100.0 * (woken - coalesce(served, 0) - coalesce(gone, 0)) / nullif(woken, 0), 2) AS unfetched_pct
+  FROM w ORDER BY "day" DESC, platform, code;
+```
+
+A fetch can land on the UTC day after its send, so a day's `unfetched` may dip below zero around
+midnight; read the week's sum, not one day.
+
 A measurement taken from these names roles and counts, never people, when it is written into this
 repository ([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
 
@@ -2286,14 +2352,14 @@ for it), `migrations/054_push_delivery_records.integration.spec.ts` (the SQL aga
 counts add, concurrent writes lose nothing, the recorder's burst lands whole, the stamp never goes
 back, the 90-day sweep, the erasure takes the dates).
 
-#### Transport — single gateway (FCM)
+#### Transport - single gateway (FCM)
 
 Both platforms are delivered through **Firebase Cloud Messaging**; there is no direct
 APNs provider in the backend. For each `PushToken`, `MessagingService` issues one
 `getMessaging().send()` carrying **only the half that token's platform reads**:
 
-- an Android token gets the `data` map — read by `onMessageReceived` (fires foreground **and**
-  background) — plus an `android` block (`priority: high`, 24 h TTL);
+- an Android token gets the `data` map - read by `onMessageReceived` (fires foreground **and**
+  background) - plus an `android` block (`priority: high`, 24 h TTL);
 - an iOS token gets the `apns` block alone, shaped by `buildApnsRequest` in `push-payload.ts`,
   which spreads the same fields into a self-contained APNs payload.
 
@@ -2403,10 +2469,10 @@ APNs** for iOS tokens, using the APNs `.p8` auth key uploaded in the Firebase co
 **One send, two payload builders.** Every push leaving this service goes through
 `MessagingService` and carries an `apns` block: `buildApnsRequest` shapes the MLS one,
 `buildInternalApnsRequest` the non-MLS one (community channel messages and their silent
-`channel_read` frames, posts, form reminders — everything arriving from social-service on
+`channel_read` frames, posts, form reminders - everything arriving from social-service on
 `POST /api/internal/push/notify`). That endpoint **delegates to `sendPushToUser` and sends nothing
 itself**: it used to hold a second copy of the send loop, identical minus the `apns` block, and FCM
-turns a message with no `apns` block into a data-only push — never surfaced by iOS, never handed to
+turns a message with no `apns` block into a data-only push - never surfaced by iOS, never handed to
 the NSE. Every salon message, post, form reminder and cross-device read frame was therefore dropped
 by every iPhone while the endpoint answered `sent` (fixed 2026-08-16; `internal.controller.push.spec.ts`
 asserts the block on the message that actually reaches FCM, because `push-payload.spec.ts` had
@@ -2429,7 +2495,7 @@ forms the system default (`canari_social`, `canari_forms`). `frontend/src/lib/mo
 seam.
 
 **Client config & build:** the Firebase client config files are gitignored and injected by CI
-from secrets — `GOOGLE_SERVICES_JSON` (Android → `google-services.json`) and
+from secrets - `GOOGLE_SERVICES_JSON` (Android → `google-services.json`) and
 `GOOGLE_SERVICE_INFO_PLIST` (iOS → `canari_iOS/GoogleService-Info.plist`). The iOS Firebase
 SDK is pulled via **Swift Package Manager** (not CocoaPods). The APNs↔FCM token bridge relies
 on Firebase's App Delegate Proxy (`FirebaseAppDelegateProxyEnabled`, which must stay enabled).
@@ -2442,7 +2508,7 @@ iOS peer is a **`BGProcessingTask`** (`fr.emse.canari.cleanup`, listed in
 `BGTaskSchedulerPermittedIdentifiers`): its launch handler is registered in `canari_ios_bootstrap`
 (before `UIApplicationMain`, as `BGTaskScheduler` demands) and runs
 `canari_native_cleanup_pending_db` to clear `mls_pending.db`. A request is re-submitted on every
-background entry (`willResignActive`) and after each run, but iOS decides when — there is no
+background entry (`willResignActive`) and after each run, but iOS decides when - there is no
 guaranteed cadence.
 
 **Force-quit is terminal on iOS:** once the user swipes the app away, iOS delivers **no** silent
@@ -2716,21 +2782,21 @@ An FCM token can rotate while the phone is off; `onNewToken` only fires on **cha
 process observes**, so a rotation missed during downtime leaves the backend pushing to a dead
 token until the app is manually opened. Outbox messages queued before a reboot wait just as long.
 
-- **Android** — `CanariBootReceiver` (manifest receiver, `BOOT_COMPLETED` +
-  `MY_PACKAGE_REPLACED`, `exported="false"` — both are protected system broadcasts; requires
+- **Android** - `CanariBootReceiver` (manifest receiver, `BOOT_COMPLETED` +
+  `MY_PACKAGE_REPLACED`, `exported="false"` - both are protected system broadcasts; requires
   `RECEIVE_BOOT_COMPLETED`). On fire (`goAsync` + wake lock + worker thread, like
   `CanariNotificationActionReceiver`):
   1. Force-reads the current FCM token (`Tasks.await(FirebaseMessaging.getInstance().token)`),
      persists it (`fcm_token.txt` + prefs) and re-registers it on the backend via the PushSecret
      endpoint `POST /api/mls/push/refresh-token`
      (`CanariFirebaseMessagingService.refreshTokenOnBackend`, now a companion function). The
-     backend refresh is unconditional — even an unchanged token heals a server-side entry that
+     backend refresh is unconditional - even an unchanged token heals a server-side entry that
      expired while the device was off.
   2. Drains the outbox mirror through the shared `drainOutboxBackground` path (which also warms
      the MLS state via the JNI). Skipped silently when the device is not enrolled
      (`push_context.json` / pushSecret absent).
   `BOOT_COMPLETED` is delivered post-unlock, so credential-encrypted storage is available.
-- **iOS** — no OS boot hook exists, and the equivalent CANNOT be a launch-time fetch. Until
+- **iOS** - no OS boot hook exists, and the equivalent CANNOT be a launch-time fetch. Until
   2026-08-28 `canari_push.mm` `CanariPushSetup` called `tokenWithCompletion` at the bottom of
   `canari_ios_bootstrap()`, as the declared mirror of Android's step 1 - but FIRMessaging cannot mint
   an FCM token before an APNs token exists, and that only arrives after
@@ -2849,16 +2915,16 @@ group summary, avatar/initials fallback, and sender-name subtitles inside group 
 
 **Per-conversation stacking**
 
-- **Android** — `NotificationCompat.MessagingStyle` already stacks successive messages of the same
+- **Android** - `NotificationCompat.MessagingStyle` already stacks successive messages of the same
   conversation into a single notification since the initial implementation. Each conversation gets a
   stable `notifId` (`getStableNotifId(groupId)`); rebuilding from the active notification (bounded to
   `MAX_NOTIF_MESSAGES = 6`) preserves history across pushes. All conversation notifications carry
   `.setGroup(GROUP_KEY_MESSAGES)` so Android bundles them under one expandable group.
-- **iOS** — two paths, unified under the same `threadIdentifier = groupId` model:
+- **iOS** - two paths, unified under the same `threadIdentifier = groupId` model:
   - **App killed** (`NotificationService.swift`): the NSE already set per-conversation
     `threadIdentifier` (WP-iOS-7), so successive pushes from the same groupId stack naturally.
   - **App alive** (`canari_push.mm`): `CanariShowMessageNotification` previously passed the flat
-    `@"canari_messages"` thread for every chat notification — successive messages overwrote each
+    `@"canari_messages"` thread for every chat notification - successive messages overwrote each
     other regardless of conversation. Now it passes `groupId` as `threadIdentifier` (fallback
     `@"canari_messages"` when empty), mirroring the NSE. Social/form notifications keep their own
     threads (`canari_social`/`canari_forms`).
@@ -2871,7 +2937,7 @@ Client detail: [mobile](../frontend/mobile.md#the-face-on-a-notification-and-wha
 
 **Group summary**
 
-- **Android** — `refreshBadgeSummary` builds a group-summary notification (`.setGroupSummary(true)`)
+- **Android** - `refreshBadgeSummary` builds a group-summary notification (`.setGroupSummary(true)`)
   on `GROUP_KEY_MESSAGES` every time a message notification is posted or cancelled. The summary
   carries the unread-conversation count via `.setNumber(count)` which also serves as the launcher
   badge (WP-XP-2). When the count hits 0 the summary is cancelled.
@@ -2904,7 +2970,7 @@ The fix is that neither caller asks a layer that has not caught up about a recor
 `countUnreadConversations` adds or removes it from the set it counts. A reaction passes nothing -
 it is deliberately not part of the messages bundle. *Never learn by failing what a fact could have
 told you.*
-- **iOS 15+** — `UNMutableNotificationContent.summaryArgument` is set to the conversation title
+- **iOS 15+** - `UNMutableNotificationContent.summaryArgument` is set to the conversation title
   (group name for groups, sender name for DMs, `"Canari"` fallback). The system shows this text in
   the stacked-notification group summary line. Set by both paths:
   - App alive: `CanariShowLocalNotification` (new `summaryArgument` parameter).
@@ -2912,9 +2978,9 @@ told you.*
 
 **Subtitle (group chats)**
 
-- **Android** — `MessagingStyle.Message` already carries the sender `Person` object, so the sender
+- **Android** - `MessagingStyle.Message` already carries the sender `Person` object, so the sender
   name is shown inline with each stacked message.
-- **iOS** — `UNMutableNotificationContent.subtitle` is set to the sender name inside group
+- **iOS** - `UNMutableNotificationContent.subtitle` is set to the sender name inside group
   conversations (when `isGroup && senderName` is non-empty). Both the app-alive path
   (`CanariShowLocalNotification` new `subtitle` parameter) and the NSE path
   (`applyMessageContent`) set it. Flat DMs already have the sender as the title, so no subtitle is
@@ -2933,7 +2999,7 @@ When the opportunistic outbox drain (FCM push, Welcome join, boot receiver) leav
 (network down, server unreachable), a shared deferred-retry engine automatically retries with
 exponential backoff on both platforms.
 
-- **Android** — `OutboxRetryWorker` (WorkManager): expedited one-shot work request with exponential
+- **Android** - `OutboxRetryWorker` (WorkManager): expedited one-shot work request with exponential
   backoff (30s → 60s → 120s …), constrained to `NetworkType.CONNECTED` like the iOS twin. It is
   enqueued as ONE unique work (`canari_outbox_retry`, `APPEND_OR_REPLACE`, so each enqueue is owed a
   drain after it). The plain requests of earlier builds were unconstrained; they are cancelled once
@@ -2948,14 +3014,14 @@ exponential backoff on both platforms.
   The flag resets when the user opens the app (`MainActivity.onResume`). A run that finds the app in
   front ENDS its request (the outbox is the page's), and the app's move to the background enqueues a
   fresh one when the mirror still holds an entry.
-- **iOS** — `BGTaskScheduler` handler `fr.emse.canari.outboxRetry`: `BGProcessingTaskRequest` with
+- **iOS** - `BGTaskScheduler` handler `fr.emse.canari.outboxRetry`: `BGProcessingTaskRequest` with
   `requiresNetworkConnectivity = YES`. The handler drains the outbox mirror and re-submits the
   request on failure so a window always stays queued. Unlike Android WorkManager, iOS
-  BGTaskScheduler offers no guaranteed cadence — the "open the app" nudge (`CanariShowPendingSyncNotification`)
+  BGTaskScheduler offers no guaranteed cadence - the "open the app" nudge (`CanariShowPendingSyncNotification`)
   remains the safety net. The existing cleanup handler (`fr.emse.canari.cleanup`) is unchanged.
 
 Both platforms trigger the retry from the same seam: `maybeNotifyPendingSync` /
-`CanariMaybeNotifyPendingSync` — when the opportunistic drain leaves `remaining > 0`, it shows the
+`CanariMaybeNotifyPendingSync` - when the opportunistic drain leaves `remaining > 0`, it shows the
 nudge AND schedules the next automatic retry. This closes the "Foreground/background service"
 parity row.
 
@@ -3052,6 +3118,12 @@ reports it as a bare `TypeError: fetch failed` and the handler answered a generi
 `Link preview failed`. The failure is now logged (`[LINK_PREVIEW] <host> failed: <cause>`), and
 `url-guard.spec.ts` pins the pairing offline: a fetch to `localhost` must fail with `ESSRFBLOCKED`
 (our lookup ran) and nothing else.
+
+#### Canva serves a bot User-Agent a shell page (2026-11-30)
+
+Canva answered `CanariLinkPreview/1.0` with a 200 "Unsupported client" page (`og:title=""`, a non-empty `<title>` and description both reading "Unsupported client - Canva", a generic image) after `canva.link` 301ed to `canva.com`. The same link gave the real tags to browsers, `facebookexternalhit`, `Twitterbot`, `Discordbot`, and to any UA carrying a `Safari/537.36` token. Only Canva was measured. `LINK_PREVIEW_USER_AGENT` (`utils/url-guard.ts`) is now the one UA of every outbound preview call: `Mozilla/5.0 (compatible; CanariLinkPreview/1.0; +https://canari-emse.fr) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36` - a browser-shaped frame (AppleWebKit/Safari tokens) carrying our bot name and contact URL. Impersonating another unfurler or Chrome was refused.
+
+**No shell detector, decided.** A detector was written (blank `og:title`) and dropped after review: the shell's `<title>`, description and image are all non-empty, so a rule narrow enough to avoid false positives (a blank `og:title` beside a good `<title>`, image or oEmbed link still gives a good card through the existing fallback) cannot catch it structurally, and only its wording would. A defence with false positives is worse than none. If another site ships such a shell, the fix is that site's UA, found by measuring it. The success cache is in memory (`TtlCache`), so cards cached before this fix expire within six hours or at the next deploy; nothing in the database or redis to purge.
 
 #### One fetch per page per six hours, not one per reader per render
 

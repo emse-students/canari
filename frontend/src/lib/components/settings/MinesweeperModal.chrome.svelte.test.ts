@@ -17,11 +17,13 @@ const startChallenge = vi.hoisted(() => vi.fn());
 vi.mock('$lib/minesweeper/api', () => ({
   startMinesweeperChallenge: startChallenge,
   submitMinesweeperChallenge: vi.fn(),
+  reportMinesweeperChallengeStarted: vi.fn().mockResolvedValue(undefined),
   formatDurationMs: (ms: number) => `${ms}ms`,
   MinesweeperBannedError: class extends Error {},
   MinesweeperUpdateRequiredError: class extends Error {},
 }));
 
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import MinesweeperModal from './MinesweeperModal.svelte';
 import { flushMacrotask } from '../../../test/flush';
 
@@ -30,6 +32,7 @@ afterAll(adoptTransitionAnimations());
 const mounted: (() => void)[] = [];
 
 beforeEach(() => {
+  setCurrentUserId('alice');
   localStorage.clear();
   // A RETURNING player: a mode is stored. The modal opens only when the mount asks for it (`open(true)`), as the route does.
   localStorage.setItem('canari.minesweeper.unranked', '1');
@@ -137,7 +140,7 @@ describe('MinesweeperModal - full-screen chrome', () => {
     await open(true);
     expect(modal()).not.toBeNull();
     expect(modal()!.textContent).toContain('Nouvelle partie');
-    expect(kindCards().map((c) => c.dataset.mode)).toEqual(['ranked', 'training']);
+    expect(kindCards().map((c) => c.dataset.mode)).toEqual(['learn', 'training', 'ranked']);
     expect(kindCards().find((c) => c.getAttribute('aria-checked') === 'true')?.dataset.mode).toBe(
       'training'
     );
@@ -290,7 +293,7 @@ describe('MinesweeperModal - full-screen chrome', () => {
     await vi.waitFor(() => expect(startChallenge).toHaveBeenCalledOnce());
   });
 
-  it('remembers an Entrainement level picked in the modal, and links the tutorial', async () => {
+  it('remembers an Entrainement level picked in the modal, and offers the tutorial as Apprentissage', async () => {
     await open();
     pill().click();
     flushSync();
@@ -305,9 +308,11 @@ describe('MinesweeperModal - full-screen chrome', () => {
     expect(pill().textContent).toContain('Intermédiaire');
     pill().click();
     flushSync();
-    expect(
-      document.querySelector<HTMLAnchorElement>('a[href*="/games/tutorial"]')?.textContent
-    ).toContain('tutoriel');
+    document.querySelector<HTMLElement>('[data-mode="learn"]')!.click();
+    flushSync();
+    const go = document.querySelector<HTMLElement>('[data-testid="mode-play"]');
+    expect(go?.tagName).toBe('A');
+    expect(go?.getAttribute('href')).toContain('/games/tutorial');
   });
 
   it('asks for a challenge when the player chose ranked, and only then', async () => {

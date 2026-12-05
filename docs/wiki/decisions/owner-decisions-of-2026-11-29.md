@@ -30,10 +30,16 @@ Recorded so no question answered here is asked again.
    warn level so its rate is measurable. The allowlist rewriter that closes it is
    [planned for 1.8.5](../backlog.d/allowlist-rewriter-for-animated-webp-and-apng.md).
 
-<!-- Items 8 and 9 follow item 7, which #4262 (lot 5 refused) adds above; whichever of the two merges
-     second keeps both and this numbering. Item 7 is the owner's refusal of lot 5 ("Canari never writes
-     anything to the member's Partage mailbox, and no third party sits in the mail path"), which items 8
-     and 9 build on. -->
+7. **Canari never writes a setting, rule, filter or preference to the member's Partage mailbox; no third party in the mail
+   path** (owner, 2026-11-29: *"On ne modifie pas Partage, jamais."*). Lot 5 (Cloudflare Email Routing via a `canari-alerte`
+   filter rule) is REFUSED, and its pull request (#4219) closed unmerged. Charter principle 1 (your messages are yours: the
+   mailbox is the member's, and Canari only reads it with the member's own sign-in) and principle 4 (independence: no
+   provider added between the school's mail server and the member's device). D11's device-only path - lots 4 and 4b, the
+   phone's own connection to Partage - stays the only one ([mail-client](../mail-client.md), D11).
+   What lot 5 set up outside the repository (the edge, the GitHub secrets) is inventoried by the lead and removed on the
+   owner's yes; decision 4 of 2026-11-28 (rotate the mail-alert token) becomes that token's deletion. **Done 2026-11-29**
+   (owner's yes): the Email Routing rules, the two alert subdomains and their records, subaddressing, the two Workers, the
+   two GitHub secrets and the token are deleted, each re-read afterwards.
 
 8. **Android keeps lot 4b's persistent watch, which is instant; the iPhone gets two paths** (owner,
    2026-11-29):
@@ -42,7 +48,7 @@ Recorded so no question answered here is asked again.
      de nouveaux mails" on a SILENT push (`content-available: 1`, `apns-push-type: background`, priority 5,
      a collapse id, nothing but `type: mail_check`), and the woken app runs ONE mail check - the path the
      background refresh already takes. The server stores one boolean per device registration
-     (`push_token."mailCheck"`, migration 060), removed with the registration at every session end,
+     (`push_token."mailCheck"`, migration 061), removed with the registration at every session end,
      revocation, erasure and `Unregistered` answer. No admin switch: the existing `mail_mode` gates it.
      Charter principle 1 (the push carries nothing, the check runs on the device, the password stays
      sealed there) and principle 8 (it works without a third party, on mechanisms Apple documents)
@@ -59,5 +65,5 @@ Recorded so no question answered here is asked again.
    compare-and-set on the database clock, so a deploy's overlapping replicas never send one round twice)
    and the subscription.
 
-Items 3 to 5 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
+Items 3 to 5 and 7 close a question, so no backlog entry follows. The parked media-cache question of #4223 is not on this branch's
 `open-questions.md`; whoever merges it second closes that entry and points it here.

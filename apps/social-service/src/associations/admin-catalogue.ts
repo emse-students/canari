@@ -10,11 +10,6 @@ export const ADMIN_ASSOCIATION_ERROR = {
   PLATFORM_ADMIN_ONLY: 'ADMIN_ASSOCIATION_PLATFORM_ADMIN_ONLY',
   /** The first admin picked names no account. */
   FIRST_ADMIN_UNKNOWN: 'ADMIN_ASSOCIATION_FIRST_ADMIN_UNKNOWN',
-  /**
-   * An institution's member written by anyone but the platform admin, or handed `MANAGE_MEMBERS`:
-   * its members are the platform admin's alone (`assertInstitutionMemberWrite`, the one rule).
-   */
-  INSTITUTION_MEMBERS_PLATFORM_ONLY: 'ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY',
   /** A catalogue cursor this server did not write. */
   BAD_CURSOR: 'ADMIN_ASSOCIATION_BAD_CURSOR',
 } as const;

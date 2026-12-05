@@ -10,6 +10,7 @@ it can be cleared without guessing, with a ranked leaderboard checked by server-
 | Screen (a full-screen PAGE at `/games/play`; the file keeps its historical `Modal` name and path, see below) | `frontend/src/lib/components/settings/MinesweeperModal.svelte`, `frontend/src/routes/games/play/+page.svelte` |
 | THE leaderboard (ranking, promo, Stats, moderation) | `frontend/src/routes/games/+page.svelte`, `frontend/src/lib/components/games/MinesweeperStats.svelte` |
 | View geometry (fit, bounds, zoom, flick) | `frontend/src/lib/minesweeper/view.ts` |
+| The zoom and pan itself (pinch, wheel, drag, flick, double-tap), shared by the game and the replay | `frontend/src/lib/minesweeper/viewport.svelte.ts` |
 | Vibration patterns | `frontend/src/lib/minesweeper/haptics.ts` |
 | Player settings (per device) | `frontend/src/lib/minesweeper/settings.ts` |
 | Per-cell diff behind the render | `frontend/src/lib/minesweeper/cellViews.ts`, `MinesweeperCell.svelte` |
@@ -161,20 +162,24 @@ locked while the challenge is awaited). **Owed:** the phone reading
 
 *Validated on a canvas, 2026-11-27.* **The bottom sheet of [the mode sheet](#the-mode-sheet-owner-2026-11-26) is
 DELETED** (`MinesweeperModeSheet.svelte` and its test): one chooser, a CENTERED modal, "Nouvelle partie"
-(`MinesweeperModeModal.svelte`). Two big cards - **"Classé"** (*Chrono et classement. Pas d'indice.*) and
-**"Entraînement"** (*Indices permis, rien n'est compté.*) - and, under Entraînement only, the three levels; a
-**"Jouer"** button; the line *"Tu pourras changer ensuite depuis la pastille en bas."*; and the way to the tutorial
-("Pas encore à l'aise ? Le tutoriel"). Escape, the scrim and a cross leave without choosing.
+(`MinesweeperModeModal.svelte`). Three kinds, stacked as rows in the order a newcomer climbs them (owner, 2026-12-01:
+*"mettre en valeur le module d'apprentissage, et ainsi avoir 3 cases, 3 modes"*) - **"Apprentissage"** (*Le tutoriel,
+pas à pas.*), **"Entraînement"** (*Indices permis, rien n'est compté.*) and **"Classé"** (*Chrono et classement. Pas
+d'indice.*) - and, under Entraînement only, the three levels; a **"Jouer"** button; the line *"Tu pourras changer
+ensuite depuis la pastille en bas."*. **Picking Apprentissage turns "Jouer" into the link to `/games/tutorial`** and
+hands no mode to the caller (the tutorial used to be a link under the button; three columns leave under 90 px for
+"Entraînement" at 360, hence rows). The ranked grid line under "Classé" (*"18 × 32 · 150 mines · ..."*) is removed
+(owner, 2026-12-01: *"il ne sert à rien"*). Escape, the scrim and a cross leave without choosing.
 
 **"Libre" is renamed "Entraînement" in every user-visible string** (the pastille reads "Entraînement · Débutant", the
 stats note says "mode Entraînement"; English: "Training"). The stored keys did not change.
 
-**It opens by itself at EVERY launch of a game** (owner, 2026-11-28: *"quand j'appuie sur Jouer, la modale qui propose classé ou non classé n'apparaît pas ?"*). The first version opened it only at the very first game on a device (no mode stored AND no minesweeper history, `isFirstMinesweeperGame()`), so any player with a level, a setting or a stat on the device pressed "Jouer" and landed on a board whose mode had been chosen for them: the modal was not broken, it was gated off by design, and the design was wrong for the people who press "Jouer". Now `/games/play` mounts `MinesweeperModal` with `askMode` (the route is the launch: the Games page's "Jouer", the tutorial's game link), so the modal is open on arrival, on the STORED mode (a returning player confirms with one tap on "Jouer"), and never while `modeLocked` or `board.minesPlaced`. The component's own default is `askMode = false`, so a mount that is not a launch (every other test, a future embed) does not ask. The three history helpers (`hasStoredMinesweeperMode`, `hasMinesweeperHistory`, `isFirstMinesweeperGame`) are DELETED with the gate they fed. **Dismissing it without a pick (Escape, scrim, cross, Back, the tutorial link) STORES NOTHING**: the default or the stored mode just plays, and the pastille of the bottom bar opens the same modal again before the first dig (charter, principle 3: it is asked, it never counts or calls anyone back). Focus moves into the dialog on open and back on close (`focusTrap`), and both radiogroups are roving (one tab stop, arrows move and pick). "Jouer" writes exactly what the sheet's pick wrote (`canari.minesweeper.unranked`, and `canari.minesweeper.level` for a level); the draft inside the modal writes nothing until then. Ranked offers no hint, as before (`hintOffered`).
+**It opens by itself at EVERY launch of a game** (owner, 2026-11-28: *"quand j'appuie sur Jouer, la modale qui propose classé ou non classé n'apparaît pas ?"*). The first version opened it only at the very first game on a device (no mode stored AND no minesweeper history, `isFirstMinesweeperGame()`), so any player with a level, a setting or a stat on the device pressed "Jouer" and landed on a board whose mode had been chosen for them: the modal was not broken, it was gated off by design, and the design was wrong for the people who press "Jouer". Now `/games/play` mounts `MinesweeperModal` with `askMode` (the route is the launch: the Games page's "Jouer", the tutorial's game link), so the modal is open on arrival, on the STORED mode (a returning player confirms with one tap on "Jouer"), and never while `modeLocked` or `board.minesPlaced`. The component's own default is `askMode = false`, so a mount that is not a launch (every other test, a future embed) does not ask. The three history helpers (`hasStoredMinesweeperMode`, `hasMinesweeperHistory`, `isFirstMinesweeperGame`) are DELETED with the gate they fed. **Dismissing it without a pick (Escape, scrim, cross, Back, "Jouer" on Apprentissage) STORES NOTHING**: the default or the stored mode just plays, and the pastille of the bottom bar opens the same modal again before the first dig (charter, principle 3: it is asked, it never counts or calls anyone back). Focus moves into the dialog on open and back on close (`focusTrap`), and both radiogroups are roving (one tab stop, arrows move and pick). "Jouer" writes exactly what the sheet's pick wrote (`canari.minesweeper.unranked`, and `canari.minesweeper.level` for a level); the draft inside the modal writes nothing until then. Ranked offers no hint, as before (`hintOffered`).
 
 **The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, [reading](../../backlog.d/reading-owed-the-minesweeper-hint.md) item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
 
 **Pinned:** `MinesweeperModeModal.svelte.test.ts` (the cards and their lines, the levels under Entraînement only, "Jouer"
-commits and nothing before, the ways out, the tutorial link), `MinesweeperModal.chrome.svelte.test.ts` (opens by itself
+commits and nothing before, the ways out, Apprentissage turning "Jouer" into the tutorial link), `MinesweeperModal.chrome.svelte.test.ts` (opens by itself
 when launched (`askMode`) whatever the device holds, the pastille reopens it, a dismissal stores nothing, roving arrows and focus, ranked asks for its challenge,
 a level pick is stored), `MinesweeperModal.levels.svelte.test.ts`, `routes/games/play/page.svelte.test.ts` (the route asks, a returning player included).
 
@@ -198,12 +203,20 @@ The catalogue's old route `/games/tutorial/patterns` is gone: it is the Motifs t
 the lamp (his mood: thinking at the start, pointing while he explains, glad on the last step, worried after a mine),
 the existing playable mini-grid and its marks (unchanged), the legend of the three colours (always shown), and a bottom
 bar - **Recommencer, the lamp, Passer** ("Passer" goes to the next lesson without recording). Solving it (the mini-grid
-says so once) records it and shows **the solved screen**: Le Pic with the flag, "Motif maîtrisé !" ("Leçon réussie !"
-for a basics lesson), one line restating the pattern (the last step of its hint, in its own words: no second text to
-keep true), the family progress, **"Motif suivant · <name>"** and "Retour au parcours". The lessons, their proofs and
+says so once) records it and shows **the solved state** (the title and the count in the BUBBLE, the actions in a bar-high panel: see "The solved state replaces the bubble" below) (owner, 2026-11-29, relayed from a player: the old
+full-screen card appeared the instant the answer was found and hid the grid): the grid, its revealed cells and the
+last step's marks stay on screen (locked), Le Pic holds the flag, the bubble keeps the last step's text under the summary, and the panel
+(`data-testid="tutorial-solved"`) takes the place of the bottom bar: "Motif maîtrisé !" ("Leçon réussie !" for a
+basics lesson), the family count ("n / total"), **"Motif suivant · <name>"** and a back arrow (aria-label "Retour au parcours"). **The panel is COMPACT (since 2026-12-01 it holds only the actions)**
+(the green call to action beside the back arrow, nothing else; the name, the title and the count moved into the bubble on 2026-12-01 - the older two-row form stacked to about 250 px in a review), and **the success is announced by focus**: the title takes focus (`tabindex="-1"`, `preventScroll`) when the panel appears, and it is the ONLY announcement: while solved the bubble drops its `role="status"` / `aria-live`, which would read the same words twice. No timer: the player leaves
+by tapping. The lessons, their proofs and
 `lessons.test.ts` are untouched.
 
-**The solved screen's actions are a PINNED BAR** (`data-testid="tutorial-solved-actions"`, 1.8.4-alpha.1; iPhone: "Retour au parcours" sat partly under the tab bar and scrolled with the page). Same `sticky bottom-0` convention as the bottom bar below, in a sibling of the celebration card: the card is `overflow-hidden`, which would make it the sticky scrollport.
+**SUPERSEDED by "The solved state replaces the bubble" below (2026-12-01; the panel is no longer 136 px nor sticky over the grid). Measured (2026-11-29, Chrome emulating a phone, the tall `chain` pattern, 5 x 8 cells, solved by clicking, dev server with a stubbed API).** Panel before the fix: 197 px (title wrapped to 90 px, the next button to 70 px at 360 wide). After the compact fix: **136 px at 360 x 640 and 109 px at 390 x 844** (title 21-43 px, call to action 48-57 px). Scrolled to the bottom of the page the last grid row ends **76 px ABOVE the panel's top and the last step's marks 196 px above it, at both sizes** (the legend sits between): the panel never covers the solved grid at rest. Scrolled to the top, a sticky panel necessarily overlays whatever is below it (360 x 640: grid bottom at 930 px, past the 640 px window even without the panel; 390 x 844: 860 px against a panel top of 686 px), so the grid's lower rows are reached by scrolling, like before the solve.
+
+**The solved panel is PINNED** like the bottom bar it replaces (1.8.4-alpha.1; iPhone: "Retour au parcours" sat partly under the tab bar and scrolled with the page): the same `sticky bottom-0` convention below.
+
+**The lesson fits at any text size (2026-12-01, read at `--type-scale` 1.3 on 360 x 640).** Text scales, `rem` does not, so nothing in the chrome may be a fixed width or height around a label. The bottom bar is `min-h-20` and a three-column grid `minmax(min-content, 1fr) auto minmax(min-content, 1fr)`: the outer cells are equal while they fit and never narrower than their longest word ("Recommencer" was cut by a fixed `w-16`), the lamp may sit off-centre at the largest sizes rather than clip. The legend wraps (`flex-wrap`, no `nowrap`, no `overflow-hidden`). The board lives in a SLOT (`tutorial-board-slot`, a `container-type: size` flex child between the counter and the gestures), and `--ms-cell` is computed from the slot's own `cqw` and `cqh`: the old `--ms-chrome: 5rem` guess for the counter and the gestures was outgrown when the gestures wrapped to three lines. The floor of the cell is 1rem (was 1.5rem: the 8-row `chain` hit it and overflowed by 18 px at text 130% on 360 x 640, and still by 2 px at 1.25rem), and the SLOT centres with `items-center-safe justify-center-safe` and scrolls (`overflow-auto`), so if the floor ever binds no row is unreachable (plain centring overflowed upward over the counter). MinesweeperMiniGrid needs a parent of definite height. **Measured** (static build, Chrome emulating a phone, 34 lessons x 360 x 640 and 393 x 852 x text 100 / 115 / 130%, a probe comparing each label's text range with its box and the region's `scrollHeight`): before, "Recommencer" overflowed its cell in all 204 captures (even at 100%) and 8 lessons scrolled inside the board region at 360 x 640 / 130% (up to 13 px); after, 0 clipped labels, 0 page overflow, 0 region overflow beyond 1 px of rounding, the smallest cell 19 px (`chain`, 360 x 640 / 130%).
 
 **The bottom bar stays clear of the tab bar** (iPhone reading, 2026-11-27: the old lesson buttons sat under the floating bar until the page was scrolled; review of #4222, 2026-11-28: the first fix, `fixed` at `--bottom-nav-reserve`, did not pin). **It is `sticky bottom-0`, never `fixed`**: the shell's scroll wrapper `.page-scroll-wrap` carries `will-change: transform`, which makes it the containing block of every `fixed` child, so a fixed bar scrolled away with the page and `md:left-24` counted the rail twice. A sticky `bottom-0` stops at the wrapper's PADDING edge, and the wrapper reserves `--bottom-nav-reserve` exactly where the app has a tab bar (`pageScrollPaddingClass`): the bar rests flush on the tab bar and, with none, on the screen edge, on every platform (the native bar overwrites the reserve). **Measured in the real shell at 390 x 844** (a temporary route inside `routes/+layout`, the tab bar visible, 49 px): the lesson's bar and the path's sheet both end at y = 795, the tab bar's top, at scroll 0 and at the end. The negative margins bring it to the page gutter (`-mx-4 md:-mx-8`) and `-mb-(--page-column-top)` lets it rest on the tab bar at the END of the page too (without it the column's bottom padding stopped it 24 px above); no spacer is needed. **One convention for both** (the bar and the path's sheet): a bottom `reserve` offset on top of the wrapper's padding would count the tab bar twice (`PlanningList` does it that way; it is not the convention here). Pinned in `MinesweeperLessonRunner.svelte.test.ts` and the path's page test as the mechanism (sticky, no fixed, no spacer, no reserve offset).
 
@@ -236,13 +249,19 @@ untouched.
 invalid values logged and ignored, unknown ids dropped, a refusing storage survived), `routes/games/tutorial/page.svelte.test.ts`
 (tabs, tiles, done and current from the storage, every tile a link, Continue, no streak or medal),
 `MinesweeperLessonRunner.svelte.test.ts` (the bubble and the mood, the lamp and its pulse, a mine, solved once and
-recorded, the solved screen, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
+recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
 moods, no raw colour, the lamp's flame). **Owed:** the phone reading
 ([reading](../../backlog.d/reading-owed-the-minesweeper-tutorial-path.md)).
 
+### The solved state replaces the bubble and never the board (2026-12-01)
+
+Read on `1.8.5-alpha.3` ([readings](../../device-verification.md#the-readings-of-2026-12-01-185-alpha3-build-100800503-the-minesweeper-lessons-bar-legend-and-board-at-large-text)): the solved panel stacked two rows (title, count, then the call to action: about 110 px at text 130%) in place of the 80 px bar, so the board slot lost 30 px or more at the moment of success and fell to 0-12 px on 7 lessons at `360x640` / 130%. The fix is structural, not a smaller panel. **The bubble is already the lesson's one fixed-height box, so the success takes ITS place** (`solvedSummary` snippet: the lesson's short name, the title "Leçon réussie !" / "Motif maîtrisé !" which takes focus, the "n / total" count, in a `flex items-start` row where the title wraps and the other two never shrink; the last step's text, the "why" of the solve, stays UNDER that row and scrolls inside the bubble, and the bubble is NOT a live region while solved so the focused title is the only announcement). The bar height is one token (`barHeight`, `min-h-20`) shared by the playing bar and the solved panel, pinned by a test; **the panel under the legend keeps only the actions and is exactly as tall as the playing bar (`min-h-20`)**. The board's slot therefore has the same height solved or not, by construction. A short screen (`@media (max-height: 44rem)`) takes `--ms-bubble-h: clamp(5rem, 13dvh, 12rem)` and a `gap-1.5` column gap, written `[@media(max-height:44rem)]:gap-1.5` on the section (a floor of 5 rem, and the text still scrolls inside under its fade): that is what lets the 8-row `chain` board (136 px at its 1 rem floor) fit at `360x640` / 130%, where it was cut by 19 px, so the slot no longer scrolls on any goal. The page never scrolls (unchanged). **The query reads the viewport height, which is not what was captured:** the captures are `360x640` and `393x852` only, so a `360x720` phone at text 130% (720 px is above the 44rem = 704 px line, so it keeps the roomier layout and may still be tight) was NOT captured, and `dvh` follows the browser chrome (the small viewport) where the media query follows the layout viewport; a phone between them is a reading owed.
+
+**Measured** (static build, Chrome emulating a phone, `cap-solved` probe: 34 lessons x `360x640` and `393x852` x text 100 / 115 / 130%, goal and solved states, 408 captures per build; "cut" = the grid's box leaves the slot's): before, solved at `360x640`: 1, 4 and **15** boards cut at 100 / 115 / 130%, the slot down to 106, 28 and **0** px, and the goal of `chain` cut by 19 px at 130%; at `393x852` none cut. After: **0 boards cut in all 12 cells, the solved slot equal to the goal slot** (174 / 142 / 103 px smallest at `360x640`, 288 / 274 / 240 at `393x852`), page overflow 0 everywhere, `chain` at 130% drawn whole (slot 137 px for a 136 px grid, 16 px cells). The only inner scroll left is 2 px on `gt_two_lt` solved at `393x852` (a count badge overhanging the grid, not a cut row, unchanged by the fix). The title-over-counter overlap reported on `chain` was not reproducible by an element-rectangle probe even before the fix; the new layout has no two elements sharing a row but the flex row above. The bubble's goal text scrolls inside itself 13 px more on a short screen (it already did): a reading of the real screens stays owed.
+
 ### The tutorial against its mockups (owner review, 2026-11-28)
 
-The owner's five mockups (the path, a lesson with the lamp and its three hints, "Motif maîtrisé", "Nouvelle partie", Le Pic's sheet) were compared with the shipped screens at 390 x 844. **Done:** the path's intro is a plain bubble (Le Pic stands on his tile, he is no longer drawn twice) and the family progress with "Continuer" is the **bottom sheet** of the design (sticky above `--bottom-nav-reserve`, rounded top, a 56 px green call to action in the display face); the lesson's tag takes the design's colour logic (the accent colour while the lamp speaks, muted for the goal; sentence case, the capitals of the mockup are refused by `uppercaseTracking.test.ts`); the solved screen has the large Le Pic (224), the warm glow and four scraps of confetti (decoration, `aria-hidden`, no counter), the 32 px title and the 56 px calls to action; "Jouer" of the mode modal is the 56 px display-face button; the Games ranking shows the day and the hour (`shortDateTime`, the locale's clock).
+The owner's five mockups (the path, a lesson with the lamp and its three hints, "Motif maîtrisé", "Nouvelle partie", Le Pic's sheet) were compared with the shipped screens at 390 x 844. **Done:** the path's intro is a plain bubble (Le Pic stands on his tile, he is no longer drawn twice) and the family progress with "Continuer" is the **bottom sheet** of the design (sticky above `--bottom-nav-reserve`, rounded top, a 56 px green call to action in the display face); the lesson's tag takes the design's colour logic (the accent colour while the lamp speaks, muted for the goal; sentence case, the capitals of the mockup are refused by `uppercaseTracking.test.ts`); the solved state first had a full-screen card (large Le Pic, glow, confetti); **it was REMOVED on 2026-11-29** (a player: it hid the grid the instant the answer was found) for the compact panel under the grid described above, with no confetti or glow; "Jouer" of the mode modal is the 56 px display-face button; the Games ranking shows the day and the hour (`shortDateTime`, the locale's clock).
 
 The lesson's mini-grid cells are as big as the mockup's (up to 3.75rem, fitted to the columns of the board, numbers in the display face) instead of 2.5rem.
 
@@ -268,7 +287,7 @@ The owner asked for the whole minesweeper in the language of the mockups ("bien 
 - **D5, the `/games` title.** The header stacks (`flex-col`, row from `sm`), the title is not `truncate`d.
 - **D6, the unshaded bands on Android.** The mode modal's scrim and the game-over shade do not reach the safe-area insets, so `screen-shade` draws four bands of the insets' size (`SAFE_*` of `sideSafeArea`) in the same tone.
 - **D7, the HUD and the bottom bar moving during play.** The counter and clock have a minimum width (`3ch`, `7ch`), both pills `min-w-32`, and the chevron is always rendered (`invisible` once the mode is locked): the pill is 208 px wide and the bar's three items sit at the same x at the start, after the first dig and past 10 s.
-- **Review of #4222 (measured in a REAL 360 px wide frame, Chrome headless, the app's own compiled CSS).** (a) **The mode modal overflowed at 360 x 640**: with the audit's Android insets (top 84, bottom 60: a 496 px stage, 472 for the dialog) it needed 554 px (an inner scroll, the last two lines cut), and even with 36/48 insets (524 available) it needed 554. It is now 443 px at 360 x 640 (training, the taller of the two kinds; ranked 429): overlay and dialog `p-3`, `gap-3`, Le Pic 44, card icons 28, `py-3` cards, "Jouer" `min-h-12` (48 px), no content removed; 29 px of slack for a larger font. Pinned by class in `MinesweeperModeModal.svelte.test.ts`. (b) **The legend** reads "Groupe de cases" / "Group of cells" (the outline marks cells, not mines) and still fits ONE row at 360 in both languages (328 px wide, three 16 px lines). (c) **The lesson's bottom bar is content-sized** (`min-h-36`, not `h-40`): 151 px at 360 x 640 (was 160), identical at the goal and at a hint because the lamp column has a fixed width (`w-28`) and a one-line label. (d) **The flag icon needs no change**: the board's cells are scaled as a whole by a transform (a 28 px cell with a 4 px edge leaves 24 px for a 14 px flag at any scale); the tutorial grid's icons are `size-6` in cells of at least 36 px.
+- **Review of #4222 (measured in a REAL 360 px wide frame, Chrome headless, the app's own compiled CSS).** (a) **The mode modal overflowed at 360 x 640**: with the audit's Android insets (top 84, bottom 60: a 496 px stage, 472 for the dialog) it needed 554 px (an inner scroll, the last two lines cut), and even with 36/48 insets (524 available) it needed 554. It was then 443 px at 360 x 640 (training; ranked 429): overlay and dialog `p-3`, `gap-3`, Le Pic 44, "Jouer" `min-h-12` (48 px). Since 2026-12-01 the cards are three `py-2` rows with 26 px icons and the tutorial link under "Jouer" is gone (about +60 / -40 px by estimate, not yet re-measured: the fit is owed to the tutorial captures of 2026-12-01). Pinned by class in `MinesweeperModeModal.svelte.test.ts`. (b) **The legend** reads "Groupe de cases" / "Group of cells" (the outline marks cells, not mines) and still fits ONE row at 360 in both languages (328 px wide, three 16 px lines). (c) **The lesson's bottom bar is content-sized** (`min-h-36`, not `h-40`): 151 px at 360 x 640 (was 160), identical at the goal and at a hint because the lamp column has a fixed width (`w-28`) and a one-line label. (d) **The flag icon needs no change**: the board's cells are scaled as a whole by a transform (a 28 px cell with a 4 px edge leaves 24 px for a 14 px flag at any scale); the tutorial grid's icons are `size-6` in cells of at least 36 px.
 
 Not seen on a real device: the iOS safe areas and the phone's frame rate.
 
@@ -665,9 +684,7 @@ cuts a branch as soon as one equation cannot be met. And the whole-board scans w
 through a closure per cell; they now read a neighbor table built once per board shape, in the
 same order.
 
-The first dig also waits for the challenge round-trip, which nothing here removes. Fetching the
-seed when the modal opens would, but the server clock starts at issue, so it needs a separate
-"started" signal - an anti-cheat trade-off left undecided.
+The first dig no longer waits for the challenge round-trip: it takes the SPARE challenge fetched in advance (decided by the owner, 2026-11-30, with the claimed time scored: [offline](#a-won-ranked-game-is-never-lost-and-ranked-is-playable-offline-owner-2026-11-30)).
 
 **The opening cannot be shown before generation ends.** Only the clicked 3x3 is known mine-free
 in advance; its numbers, and so the flood extent, depend on mines that perturbation keeps moving
@@ -747,6 +764,166 @@ stops short is unexplained beyond "the budget ended". The boards were rated on O
 Challenge-sized game of a player who has only met generator 1 is the real reading
 (written as a reading once generator 2 ships in a stable; [the worker](../../backlog.d/p3-minesweeper-generation-off-the-main-thread.md)).
 
+## One tile, one viewport, and a lesson that leads on (owner, 2026-12-01)
+
+Four changes in the tutorial, game and replay area.
+
+- **A lesson leads to the next one, not to a game.** `continueAfter` (`tutorial/path.ts`) answers where the solved panel goes: the next lesson of the tab, and after the last "basics" lesson the first "patterns" one not done (the first of the catalogue when all are), through the ONE order `tabLessons` already gives. "Jouer une partie" is the primary action only when `continueAfter` is null, after the last pattern. "Skip" keeps the tab's own order (at the end of the basics it leaves for the path).
+- **One cell, at every size.** `MinesweeperCell` draws the tutorial's, the game's and the replay's cells. Its corner (0.2), the bottom edge of a hidden tile (0.1), the lit top edge (0.06) and its digit and icon (0.5 by default, `--ms-glyph-ratio` overrides it per grid) are all proportions of `--ms-cell`, which each grid sets; the mini-grid's own font and icon overrides are gone. So a 28 px game cell, a 60 px lesson cell and a zoomed one are the same tile at different scales (the middle ground the owner asked for). The revealed, flag, number-colour and dashed "outside" states are untouched.
+- **The replay moves like the game, as a spectator.** The pinch, wheel, drag, flick and double-tap live in ONE class, `MinesweeperViewport` (`viewport.svelte.ts`), over `view.ts`; the game (`MinesweeperModal.svelte`) and the replay both drive it, the game adding its long-press hooks (`onViewGesture`, `onRelease`). The replay draws the game's own grid (28/32 px cells, 1 px gap) in a transformed layer fitted to the stage, then zoomable up to the game's bounds. Nothing on the replay's stage is bound to a cell: no input plays a move. The old `fitCellSize` / `replayGlyphSizes` fitting is deleted. **A fitted 18 x 32 board is small on a phone (cells of about 20 px, digits of about 7 px at the cell's 0.5 ratio), so the replay's layer sets `--ms-glyph-ratio: 0.7`** (the old `replayGlyphSizes` ratio), the SIMPLER of the two options considered (the other opened at a larger scale, centred on the first move): the whole board stays in view and the digits and icons grow by 40 %. **The double-tap mirrors the game**: it zooms on touch only and only when `settings.doubleTapZoom` is on, through the ONE detector `MinesweeperViewport.doubleTap` (`DOUBLE_TAP_MS`, `VIEW_TRANSITION_BASE_MS` and `layerStyle` are exported from the same file, so the two screens share them). The animation speed is read once (`loadMinesweeperSettings`) for both the callback and the layer. A view gesture and a double-tap zoom are logged (`Log.d('games', ...)`). Pinned in `viewport.svelte.test.ts` (the hook order, the swallowed click clearing itself, the pinch bounds, the detector) and `MinesweeperReplay.svelte.test.ts` (the fit, the refit on rotation, the wheel, the drag, no move played). **Owed:** how it feels on the phones, as for the game's own gestures.
+- **Stacking in a lesson's marks: cells, then frames, then badges.** The frames layer (`ms-layer-frames`, a group's frame above the mine and safe ones) and the badges layer (`ms-layer-badges`: every count and every reduction pill) are siblings, each its own stacking context, so a group's mine-count badge can no longer hide behind the safe frame of the cell above it. The frames' corner is concentric with the cells (`0.2 * cell + 2px`), and a badge sits where it did before the split (offset by `--ms-border-w`). Pinned in `MinesweeperMiniGrid.svelte.test.ts`; the cell's proportions in `MinesweeperCell.svelte.test.ts`.
+
+## A lesson fits the screen (owner, 2026-12-01)
+
+Measured on dev (1.8.4-alpha.9): the shell scroller overflowed on 203 of 204 goal captures (360x640: median 280 px, 444 px at text 130%, worst `chain` 614-805 px). At 360x640 the `counter` lesson needed 790 px for about 463: the hint row 279 px (Le Pic 96 px left the bubble 215 px, 7 lines, and the ghost texts reserved the tallest step), the board 242 px (no height term in `--ms-cell`), the bar 151 px, the header 62 px, four `gap-4`.
+
+**The lesson is a fixed-height flex column, deterministic CSS only (no timer, no measuring loop).** The route gives it its own column (`h-full`, `pt-2`, not the shared `min-h-full` `PageContainer`, which cannot give a child a definite height); the runner's section is `h-full min-h-0 flex-col gap-2`. `shrink-0`: the one-row header (the title, which WRAPS and is never clipped, at `text-sm` with the family as muted text after it, n / N, a 4 px progress strip: a page never clips its own name, `pageTitleNotClipped.test.ts`), the legend (one nowrap line) and the bottom bar (a fixed `h-20` row: restart, the lamp disc of 56 px with its label and dots BESIDE it, skip). Le Pic is 48 px at the left of a full-width bubble whose height is ONE value, `clamp(5.5rem, 15dvh, 12rem)`: a longer text scrolls INSIDE it (`overscroll-behavior: contain`, a fade at the foot). **The ghost texts of the D4 fix are gone**: one fixed height is the same guarantee (the panel never jumps when a hint replaces the goal) without a hidden copy of the longest text. The board region is `flex-1 min-h-0` and a SIZE container; the mini-grid sizes its cell as `max(1.5rem, min(3.75rem, width share, (100cqh - 5rem chrome - rows) / rows))`, the chrome being the counter and the gestures line. The solved panel is untouched except that it now rests in the column instead of sticking (no `sticky`, no `-mb`): the scroller's own bottom padding still reserves the tab bar.
+
+**Budget at 360x640 (24/24 insets, tab bar 49 px), computed, NOT measured in a browser** (the local dev server would not come up in this session): the column is about 503 px; header 52 (68 when a long title wraps to a second line) + bubble 96 + legend 16 + bar 80 + four gaps 32 = 276, so 227 px for the board region. `counter` (5 rows) needs 5 x 28 + 80 = 220: fits. **`chain` (8 rows, the tallest lesson) cannot: at the 24 px floor it needs 272 px, 45 px more.** The region then scrolls INSIDE itself (`overflow-y-auto`, `justify-center-safe` so the top is never cut) and nothing else moves; a lesson with fewer rows than 8 fits at 360x640. **Owed:** the real measure with `tutorial-captures/capture.mjs` against dev, at 360x640 and 393x852, text 100 % and 130 %; and whether 24 px cells are acceptable for `chain` or the bar / bubble should give it more room.
+
+## Cheat evidence: pace, odds, and a trap (owner, 2026-12-02)
+
+Someone found a one-line way to win a ranked game: a loop from the console opening every safe cell. The board
+lives in the browser, so it cannot be hidden from the person playing it (minifying, closures and devtools
+detection only slow a reader down). What can be done is to JUDGE a game by what no hand and no reasoning would
+produce, and to hold the judgement to a probability. `cheat.ts` does it, **declared identical in the client and the
+server** (`declared-duplicates.mjs`; it imports nothing, which is what lets the copies be identical), so both reach
+the same verdict from the same moves.
+
+**Pace.** More than 12 moves (digs and flags, chords included) inside one second (`paceFault`): above the clicking
+speed of the fastest hands, so an honest game never meets it. The console loop opens everything in a few
+milliseconds.
+
+**Leaps** (owner, 2026-12-02: *"flag des sauts tres rapides entre des regions eloignees"*). A hand does not cross the
+board in a blink: two moves less than 100 ms apart that land 15 cells or more apart are a leap, and 10 leaps in a
+game are no hand (`leapFault` on the log, the same count kept move by move on the client). A bot hopping between
+distant regions makes dozens; a person with two thumbs makes a few. **The three constants are a judgement, not a
+measurement** - they sit well clear of what two hands do - and the stored replays are what to tune them from.
+
+**Rhythm** (owner, 2026-12-02: *"une mesure de variance entre les coups"*, then *"plutot qu'un ecart-type, facile a
+tromper en alternant coup lent et rapide, une analyse de serie temporelle plus poussee"*). A hand is irregular, a
+program is not, and the gaps between moves are a time series. Two tests on it, one verdict each:
+
+- **`regular` (narrow):** over any 100 consecutive gaps a spread (standard deviation over the mean) under 0.2 is a
+  metronome - a fixed sleep, or that sleep plus a small random jitter. It stays because it is the only cheap answer
+  to a NARROW random bot; alternating a slow and a fast gap beats it, which is what the next test is for.
+- **`periodic` (the series):** over the last 127 gaps, on a log scale (a pause and a flick weigh by ratio),
+  **Fisher's test of a hidden periodicity**: the strongest line of the periodogram against all of them, as the
+  probability that white noise would put that much power in one frequency (the first term of Fisher's exact sum, so
+  never more accusing than the exact test), read every 16 gaps once the window is full, refused below 1e-9. The
+  window is odd so that a period of two (alternating slow and fast) is a frequency the test has. An even window
+  silently excluded it: alternating with 20 percent noise then scored 1e-2 instead of 1e-41.
+
+**Measured** (12 human games of the ranking, and synthetic bots on 700 gaps; the numbers are the worst window of a
+game): the humans never go under **8e-6** (the least regular, 456 moves) and their serial structure is close to
+white noise (lag-1 autocorrelation -0.12 to 0.35, permutation entropy 0.986 to 0.997 of its maximum). Alternating
+80/400 ms is 1e-43, with 40 percent noise 1e-28; a cycle of five gaps 1e-14; a slow sinusoid of the pace 1e-49; a
+constant gap 0. **What it cannot see, and nothing in the time series can**: a bot whose gaps are independent draws
+from a human-looking distribution (log-normal, or a shuffle of real gaps) is white noise like the humans, which is
+why the reveals have their own test.
+
+Timing fixtures never tap evenly nor in a sawtooth (`handTime`: a hash of the index): the golden ratio's fractional
+part is one frequency, and the test refuses it.
+
+**Odds.** A reveal the numbers could not have told safe is a GUESS, and a guess survives with the probability of
+not being a mine; the survivals multiply, and below **one chance in a million** (`HONEST_ODDS_FLOOR`, about 46
+guesses at a quarter mine density) the player was not guessing. "Could the numbers have told" is `analyse`: the
+reasoning the generator's own solver has and people play with - a number whose mines are all its unknown cells
+(or none), one number's cells inside another's (the 1-2 and 1-2-1), every assignment the numbers allow with the
+mines counter closing the sum (groups up to 40 cells, a counted node budget, as the engine's global tier), and
+the sea deduced all safe or all mines when every reachable total says so. Each deduction is a FACT about the
+position, nothing is opened, and facts feed the next one; **flags are a claim, not information**, so they are
+unknown cells. A cell told safe has odds 0; one the numbers leave open has the density of the numbers around it,
+taken at its lowest, so a deduction `analyse` cannot follow costs the player little and never accuses alone.
+
+**Measured** (18 boards: six seeds, three first clicks each, generator 2): the facts-only closure SOLVES every one
+(`analyse` at 1-3 ms a position), never tells a mine safe, and an honest game played on it has **zero guesses**.
+The reading-order cheat (the console loop, slowed past the pace test) leaves 1.3e-12 of honest odds, the reverse
+order 1.5e-9; a careful cheater who always opens the cell farthest from every open one stays at about 1e-6, the
+limit of what the test sees (a stronger estimate of the density would catch it; the floor is one constant).
+
+**The trap (client).** A ranked game judged a cheat has a mine put under the cell it is about to open (`trap.ts`):
+taken from a hidden mine no open number touches, so the mines count stays right and no number elsewhere moves, the
+numbers around the two cells recomputed. The reveal then does what any reveal of a mine does - the game is lost the
+way an unlucky game is - and nothing is submitted. Ranked only: an unranked game submits nothing, so a cheat there
+changes no ranking, and a player practising with the lamp opens deducible cells legitimately. The one console line
+is deliberately plain ("reveal settled"): the console is where a cheater reads. **It is a deterrent, not a lock**:
+the client's code is the cheater's to read.
+
+**The server's net.** `submit` refuses a log whose pace, leaps or rhythm are impossible (`impossible_pace`, `impossible_leaps`, `impossible_regular`, `impossible_periodic`, before the replay, the cheap tests) and a
+won replay whose guesses are past the floor (`verifySolve` takes an `observe` callback, told of each move on the
+board as the player saw it, before it is applied; it cannot change the replay). Both store the challenge as
+`rejected`, say `implausible` to the client and log the evidence (`reject impossible_pace`, `reject cheat_odds`,
+with the number of guesses and the odds). This is what holds when the client is patched. The existing "implausible
+pace" WARN (a median gap under 120 ms, a game under half the record) stays a signal for moderators, never a refusal.
+
+**What it does not catch, said plainly:** a cheater who opens only what the numbers tell safe (an automated solver)
+plays honestly by this evidence and is the moderator's, watching the replay; one who keeps under 12 moves a second
+and opens only cells beside open numbers makes few guesses `analyse` can see. **Test fixtures:** a log that opens
+every safe cell in reading order IS the cheat, so specs submit an honest one (`honest-play.it-fixture.ts`).
+
+**Pinned:** `cheat.test.ts` (pace, what the numbers tell, the 18-board measurement in miniature, the verdicts),
+`trap.test.ts`, `MinesweeperModal.trap.svelte.test.ts` (a burst of safe cells is lost, the same cells 150 ms apart
+are not, an unranked game is not watched), `minesweeper.replay.spec.ts` (the refusals and the honest win).
+
+## A game the server saw begin (owner, 2026-12-03)
+
+The behavioural tests above cannot catch a forger who solves the seed offline and writes a log with human-like
+gaps: nothing in it is abnormal. What they can be made to cost is TIME. A challenge is issued possibly hours before
+it is played (a spare, an offline game), so the time since ISSUE bounds nothing, and a forger could hold ten spares,
+fabricate ten logs, and submit each once its claimed length had passed since issue.
+
+- **The anchor is the first-dig report.** The client already reports it (`started`, durable, so it survives offline).
+  The server now keeps WHEN it first received it (`minesweeper_challenges."playedAt"`, migration 197, set once and
+  never moved by a retry).
+- **A win is `witnessed`** when its claimed length fits in the time between that report and the submit, plus 5 s of
+  slack (two network latencies; `witnessedStart` in `minesweeper.timings.ts`). A forger who reports the start and
+  submits a game of 3 minutes has to wait 3 minutes in between; one who does not report it is marked.
+- **A win that is not witnessed is ACCEPTED and marked, never refused** (a win is never lost to a clock, owner,
+  2026-11-30, and ranked is playable offline): `minesweeper_scores.witnessed` is false (null for a score that predates
+  the column), the `score ok` log line carries `witnessed=`, and the replay a global admin reads says so
+  (`replay-unwitnessed`). A member's replay does not carry the field, so an honest offline player is not marked in
+  public.
+- **Why not a live stream of the moves** (the first idea, every 5 s): it adds an endpoint, traffic and server state
+  and bounds nothing the anchor does not, since a forger can pace fabricated beats as easily as he can wait. It is
+  worth building only to judge a game WHILE it is played (live cheat verdicts), which nothing asks for.
+- **What it does not do:** a bot that really plays the game in real time is witnessed. That is a moderation matter,
+  through the replay.
+
+## The review list, repeated refusals and trusted input (owner, 2026-12-03)
+
+The behavioural tests refuse what no hand does; a bot that plays like a hand passes them, so the top of the ranking
+is read by a person. Three additions make that read cheap and the lazy script costlier.
+
+- **Repeated refusals.** A forger tuning a script against the thresholds is refused again and again. Every refusal
+  now goes through `rejectChallenge`, which counts the account's refused challenges of the last 24 h (by issue time,
+  no new column) and logs `repeated rejections user=... refused_last_24h=N` at WARN from the third
+  (`REPEATED_REJECTIONS`, `minesweeper.review.ts`).
+- **The review list.** A global admin's ranking (`GET /minesweeper/leaderboard`, the `x-global-admin` header) carries
+  `review`: the reasons a place of the TOP TEN is worth a read, `unwitnessed` (the server did not see the game begin,
+  [above](#a-game-the-server-saw-begin-owner-2026-12-03)), `low_odds` (the honest odds of the game are under 1e-3,
+  stored per score in `minesweeper_scores."honestOdds"`, migration 198, where the server used to throw the number
+  away), `repeated_rejections` (the account above). The Games page shows them under the name, for an admin only; a
+  member's ranking carries nothing. A score that predates a column is never accused by it (null = not measured).
+  Honest games measured on 12 replays had a worst odds of 1.8e-2, so the 1e-3 floor reads few of them.
+- **Trusted input** (`trust.ts`, client only). A press, click or key makes events the browser marks `isTrusted`; a
+  script calling the game from the console, or dispatching events of its own, makes none. A ranked dig with no
+  trusted input in the last 1.5 s behind it is counted, and the third in a game is a script's: the trap is sprung as
+  for a pace. Three, not one, because the first dig of a game waits for its challenge to come back. Tests say their
+  synthetic events are trusted through `isTrustedEvent`, the one seam. It stops the script copied from a chat; a
+  cheater who patches the client passes it, which is why the server judges the log (`cheat.ts`) as well.
+- **The shape of a trusted mouse press** (`noteShape`, same module, owner, 2026-12-03). Trusted is not human: an
+  automation driving the browser makes trusted events. Two tells of it, read on mouse presses only (touch has no
+  hover and is never judged): a press more than 4 px from where the pointer last was with no move event between
+  (a real mouse arrives through moves), three of them in a game; and eight presses in a row within 1 px of the
+  middle of their target (a hand scatters over a 20 px cell), a target over 80 px having no meaningful middle.
+  Either makes the game a script's, like the count above. Both are still client-side, so patched away by a cheater
+  who edits the client.
+
+**Pinned:** `minesweeper.review.spec.ts` (the rule, and the list for an admin but not a member),
+`minesweeper.replay.spec.ts` (the odds kept, the refusal line), `trust.test.ts`, `MinesweeperModal.trap.svelte.test.ts`
+(digs with no trusted input are trapped even at a human pace), `page.moderation.svelte.test.ts` (the badge).
+
 ## The replay: timed moves, and a moderator who can watch a win (owner, 2026-11-17)
 
 *"register the timings of each action (place flags, mine) during each game, and send them to the server
@@ -785,6 +962,8 @@ controller of this service does) sees every score, because judging a cheat means
 game or an earlier win. A member's read is logged at `debug` (routine traffic); **an admin's at `log`**, since
 it can reach what the ranking hides and the trace must survive in production. On the Games page every ranking row has a
 "Revoir cette partie" button (admins also keep remove and ban); it is a link to `/games/replay/<scoreId>`, a full-screen page like the game (`MinesweeperReplay.svelte`).
+
+> **SUPERSEDED 2026-12-01 for the fitting and the cell size** (`fitCellSize`, `replayGlyphSizes`, `--ms-digit` / `--ms-icon`, the stage padding and `m-auto`): the replay now draws the game's own cells in a zoomable layer, see [one tile, one viewport](#one-tile-one-viewport-and-a-lesson-that-leads-on-owner-2026-12-01). What follows in this paragraph is the history (the 13 px floor lesson included); the full-screen page, the bar and the animation setting still hold.
 
 THE SCREEN IS THE BOARD (owner, 2026-11-18: the first window was too small for the grid on a phone): the
 viewer is a full-screen PAGE (`/games/replay/[id]`, since 2026-11-25; it was a modal), with a header
@@ -825,7 +1004,7 @@ applied (the replay row stored with the score), and the first viewer as a real g
 
 **Added 2026-11-18, after that reading (owner's three follow-ups):** specs for the button shown to a non-admin
 too, who may read a replay (a member: any visible player's, their own; not a banned player's; an admin: all),
-`fitCellSize`, and the cell's transition declaration. The full-screen viewer and the fitted grid were read on a
+`fitCellSize` (since deleted), and the cell's transition declaration. The full-screen viewer and the fitted grid were read on a
 phone (2026-11-22, `1.7.3-alpha.6`); the computed transition is asserted with the component's own CSS injected (below).
 
 **Pinned without a phone (2026-11-22, `1.7.3-alpha.6`).** The dig's crossfade follows the animation setting: the
@@ -834,3 +1013,33 @@ mounted cell's computed `transition-duration` WAS 0 on "Aucune", 90 ms on "Rapid
 product is evaluated). A banned winner's game is the whole chain in `minesweeper.replay.spec.ts` (`a banned winner,
 from the win to the replay`): a win is submitted, the winner banned through `ban()`, a global admin gets the moves and a
 plain member a 404. The scrubber both ways and the refit on a stage change are `MinesweeperReplay.svelte.test.ts`.
+
+## A won ranked game is never lost, and ranked is playable offline (owner, 2026-11-30)
+
+*"tout ce qui peut se faire hors ligne dans Canari doit pouvoir se faire hors ligne ... tout ce qui a besoin d'internet est mis en attente"* (owner). He accepted the weaker anti-cheat knowingly. Charter: principle 2, the essential is never lost.
+
+**The defect.** A player's won expert game never reached the leaderboard: her challenge stayed `open`, with no score and no ban. Every refusal the server can give moves a challenge to `rejected` or `expired`, so an `open` one means NO submit was ever processed - the single `fetch` fired on the winning move was lost (network, backgrounded app, page left). An open challenge cannot tell "quit" from "won but never landed" (over 14 days: 308 submitted, 53 open, 49 of them past expiry).
+
+**1. The win is durable** (`frontend/src/lib/minesweeper/pendingSubmits.ts`). On a win the log `{challengeId, moves, claimedDurationMs}` is written to `localStorage` (per account, `ACCOUNT_KEY.minesweeperPendingSubmits`, swept at sign-out and deletion) BEFORE it is sent, and removed only when the server ANSWERS: a 2xx, or a TERMINAL 4xx (`isTerminalRefusal`: an `ApiRefusalError` from the app, status 4xx, other than 401/408/425/429, which are about the request; a 4xx page of the edge is no answer). By type and status, never by message. A transport failure or a 5xx keeps it. A live submit and a resend of one challenge share one in-flight promise.
+
+**2. It is resent wherever the app is** (`pendingResend.ts`, started from `ChatBackgroundService` once the session is answered): a pass at session start, on `online` and on each foreground (`onAppForegroundChange`), plus one when the game page mounts. Each is a trigger to TRY, never proof of reachability. An accepted or refused resend nobody is watching is a toast; the page shows its own game's inline.
+
+**3. A late win is accepted** (`MinesweeperService.submit`). The server's elapsed time is no evidence of how long a game took (a spare, a win delivered hours later), so the scored time is the CLAIMED one. What still binds: the replay, `timingsFault` (the last move's `t` IS `claimedDurationMs`), a claim of at least `MIN_DURATION_MS` (8 s, now on the claim rather than on the elapsed time), and a claim never longer than the time since issue plus the skew. The expiry refusal is gone, and so is the old network-credit scoring (`resolveScoredDurationMs`): the client's `challengeRoundTripMs` is still accepted from builds up to 1.8.3 and ignored. **The rule is keyed on the log, not on a clock**: A challenge is submittable while `open`, `played` or `expired` (the last only a legacy label of builds before 2026-11-30); `rejected` (a failed verification) and `submitted` are final. **Nothing is ever voided or refused for its age** (a first design voided old unplayed challenges; a spare held on one device was voided by games played on another and its offline win hit a terminal 400, so it was deleted): a later start touches no earlier challenge. **The status and the score are written in ONE transaction**, so a failed score save leaves the challenge submittable for the retry; a `submitted` challenge found with no score (an older build's half-write) is verified like an open one; two devices racing one win meet the unique index on `challengeId`, and the loser is answered the stored score, never a 500. An unknown generator answers a retryable 503 (the client keeps the entry); a 403 (a ban that may be lifted) is no verdict either, so the entry waits, and a resend pass ends when the session stops being the account's.
+
+**4. A re-submit converges.** A second submit of a challenge already `submitted` by its owner answers the stored score in the same shape (`durationMs`, `moveCount` from the row; `personalBestMs`, `rank` as of now; `previousRank` null, `ranksGained` 0), logged WARN, nothing replayed or written. Chosen over a typed "already submitted" code because the client keeps ONE success path. If the score row is gone (an admin removed it) the `400 Challenge is submitted` stays.
+
+**5. Ranked starts offline: one spare challenge** (`spareChallenge.ts`, key `minesweeperSpareChallenge`). The device holds ONE challenge fetched while online: on the game page mounting (ranked mode, none held) and again after each start. The first dig takes it (played once, so one seed is one game); with no spare and no network the start fails and the screen says so (`minesweeper_start_failed`), never a silent casual game (a start whose answer was lost may even have opened a challenge). The minimal server model is NO schema change (`status` is free text): `startedAt` is the ISSUE time, `expiresAt` only dates a late win for the log. A spare of an older generator than this build makes is dropped (ranked is open only to the latest, owner 2026-11-13). The prefetch is not made in unranked mode, so a casual player opens no challenge.
+
+**6. The moderator sees the cost.** With the clock weakened: a late submit (past `expiresAt`, REAL age only - never a label, which every normal game's challenge gets from the next prefetch) is accepted at WARN with its gap, and every score line carries `gap=`; and a verified win whose median gap between moves is under 120 ms or whose time is under half the best on the board logs `implausible pace` at WARN (`implausiblePace`, never a refusal). The replay stays the judge.
+
+**7. `played` means STARTED; shopping is accepted and made visible** (decided 2026-11-30). A spare is issued before it is played, so counting challenges would count unplayed ones. The client reports the first dig of a challenge (`POST /challenges/:id/started`, `MinesweeperService.markStarted`) as a durable owed write in the SAME per-account store as the pending wins (`keepPendingStarted`, `reportStarted`), sent offline-later like them; a submit implies it and replaces it. The in-flight delivery and the clearing are keyed by KIND, so a slow report settling after the win was kept can never clear or join the win. `markStarted` is a conditional `UPDATE ... WHERE status IN ('open','expired')`, so it can never overwrite `submitted` or `rejected`. The status goes `open` -> `played` -> `submitted` (free-text column, no migration).
+
+**Stats history does not move.** `stats` counts `played`, `submitted`, `rejected`, the legacy `expired`, and `open` rows issued BEFORE `STATS_STARTED_CUTOFF` (a fixed date in code, the deploy of the spare): until then a challenge was issued at the first dig, so an old `open` row was a started game. A recent `open` row is a spare and does not count.
+
+**Board shopping is the accepted residue** (owner: a win is never lost, which beats bounding it). With the clock gone an unsubmitted challenge stays submittable for ever, so a shopper can fetch many boards and play the easy ones. The cost is made VISIBLE: `startChallenge` logs a WARN `many unstarted challenges issued` when a user has been issued more than 10 challenges in the last hour that were NEVER STARTED (`open` / `expired`, no score). An honest client starts every challenge it is issued except the one spare it holds, so a lost game (`played`) never counts: only boards fetched and not played, which is what shopping looks like. **The warn judges only a build that reports starts, and says so once per episode (2026-12-02).** Measured on production over 24 h: 1039 challenges from 17 players, 541 of them never started, and 373 warnings from 4 players (one at 239 in an hour, one every 2.8 s at the median). The cause was never shopping and never the lesson, replay or mode-picker screens (only the game page asks for a challenge: `acquireChallenge` on the first ranked dig, `prefetchSpareChallenge` on mount and after a dig, one spare held per account): it was every game played on a build before the first-dig report (#4326, `1.8.4`), which fetches a fresh challenge per game and never marks it `played`. Measured per client address from the edge access log (the table has no device column; one window, aggregates only): the web client in it reports 157 first digs for 158 challenges; the phone clients that report at all (5 of 14) report 37 for 37, so a CURRENT phone build issues exactly one challenge per game and has no over-issue of its own; the other 9 phone clients never report (0 for 88), which is the pre-#4326 build. Nothing on the mobile path re-asks: the only call sites are the game page's mount and first dig, and a held spare short-circuits both, so a resume or a webview reload re-mounting the page fetches nothing while a spare is held. An honest player on such a build is indistinguishable from a shopper by the table alone, so the issue now carries the build (`X-Canari-Client-Version`, sent by `startMinesweeperChallenge` from the build that also reports starts): an absent or older version is not judged at all, and the count is not even read. The line is written only by the issue that CROSSES the limit (the count is exactly 11), read from the table and never from a clock or a memory, so fifty further unstarted boards add nothing and a new episode crosses again; it names `build=` with the PARSED major.minor.patch (never the raw header). The save and the count run in ONE transaction serialised per user (`pg_advisory_xact_lock`), so of two concurrent issues exactly one reads the crossing count. A build of 1.8.4 itself does not name itself (the header comes with 1.8.5), so it is not judged until it updates. Residue: no column says which build issued a row, so the count spans the account's devices and builds: an old build's boards count when a reporting build issues one, which can bring the crossing forward, or - if unjudged issues push the count past 11 before a judged one reads it - MASK it for that episode (the line then waits for the count to fall and cross again). The hour is a window for a signal, not a timer anything depends on.
+
+**Error bound of `STATS_STARTED_CUTOFF`** (kept at 2026-12-01, a fixed date in code): around the deploy, an `open` row issued before it counts as played even if it was an unplayed spare, and one issued after does not even if a pre-change client played it. The skew lies only in the counted PLAYS (`played`, `lost`, `winRate`), never in wins, which are the stored scores. A build before 2026-11-30 never reports a start, so a game of it that is lost is not counted as played once its row is no longer older than the cutoff.
+
+**A failed ranked start is told.** Any failure of the start other than a ban or an update-required sets `minesweeper_start_failed`; it is logged at debug when the transport failed (offline play is expected) and at WARN otherwise.
+
+**Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.

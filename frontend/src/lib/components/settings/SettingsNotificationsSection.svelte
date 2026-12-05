@@ -109,25 +109,14 @@
   <div class="space-y-5">
     {#each NOTIFICATION_CATEGORIES as category (category)}
       {@const on = notificationPreferences.isEnabled(category)}
-      <div class="flex items-center justify-between gap-4" data-category={category}>
-        <div>
-          <p class="text-text-main text-sm font-bold">{COPY[category].label()}</p>
-          <p class="text-text-muted mt-0.5 text-xs font-medium">{COPY[category].desc()}</p>
-        </div>
-
-        <button
-          role="switch"
-          aria-checked={on}
-          aria-label={m.settings_notif_switch_aria({ category: COPY[category].label() })}
-          onclick={() => void toggle(category)}
-          class="focus-visible:ring-accent-icon relative h-6 w-12 shrink-0 rounded-full transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-offset-2
- {on ? 'bg-accent' : 'bg-black/20 dark:bg-white/15'}"
-        >
-          <span
-            class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200
- {on ? 'translate-x-6' : 'translate-x-0'}"
-          ></span>
-        </button>
+      <div data-category={category}>
+        <Toggle
+          layout="row"
+          checked={on}
+          label={COPY[category].label()}
+          hint={COPY[category].desc()}
+          onchange={() => void toggle(category)}
+        />
       </div>
       {@const push = PUSH_COPY[category]}
       {#if push}
@@ -143,9 +132,8 @@
         </div>
       {/if}
     {/each}
+    <MailNotificationsSetting />
   </div>
-
-  <MailNotificationsSetting />
 
   <SettingsAccountBells />
 </div>

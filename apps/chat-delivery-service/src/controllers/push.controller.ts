@@ -55,7 +55,13 @@ import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { cutDeviceId } from '../utils/log-repeat';
 import { coreUrl, mediaUrl, socialUrl } from '../internal/service-urls';
 import { RouteParams } from '../common/route-params';
-import { PUSH_DELIVERY_RECORDER } from '../utils/push-delivery-records';
+import {
+  messageWakeCode,
+  PUSH_DELIVERY_RECORDER,
+  PushDeliveryTally,
+  type WakeCode,
+  type WakeFetchOutcome,
+} from '../utils/push-delivery-records';
 
 /**
  * Max size of an encrypted media blob the push proxy will relay for a notification thumbnail
@@ -75,8 +81,9 @@ const PUSH_MEDIA_MAX_BYTES = 2 * 1024 * 1024;
  *   `epoch_mismatch` (the caller's base is not the group's epoch, `currentEpoch` says which is),
  *   `concurrent_commit` (another commit held the lock), `not_a_member` (the target was removed),
  *   `awaiting_admission` (the target's seat is an invitation link's ask, answered only by a
- *   member's own Accept), `welcome_target_unknown` / `welcome_target_not_member` (the Welcome's target is refused) -
- *   and the caller discards what it staged.
+ *   member's own Accept), `welcome_target_unknown` / `welcome_target_not_member` (the Welcome's target is refused),
+ *   `admit_redundant` (the target's seat already holds this answer: it joined, or its Welcome is
+ *   queued) - and the caller discards what it staged.
  */
 export type BackgroundWelcomeAnswer =
   | { status: 'accepted'; newEpoch?: number }
@@ -285,6 +292,37 @@ export class PushController {
    */
   private stampFetched(userId: string, deviceId: string, route: string): void {
     PUSH_DELIVERY_RECORDER.fetched(this.pushTokenRepo.manager, userId, deviceId, route);
+  }
+
+  /**
+   * Counts one answer of `GET /mls/push/wake` in `push_delivery_daily` (kind `wake_fetch`), beside
+   * the `woken` sends it answers - so the share of wakes no device acted on is one query per day and
+   * survives a deploy, which the `[PUSH_WAKE]` lines do not (content-free-push, reading 4). Handed
+   * to the process's one writer; never awaited, never in the way of the answer.
+   *
+   * @param platform - The fetching registration's platform; `undefined` (no row any more) is counted
+   *   as `unknown`.
+   */
+  private countWakeFetch(
+    platform: string | undefined,
+    outcome: WakeFetchOutcome,
+    code: WakeCode
+  ): void {
+    const tally = new PushDeliveryTally('wake_fetch');
+    tally.wakeFetched(platform ?? 'unknown', outcome, code);
+    PUSH_DELIVERY_RECORDER.record(this.pushTokenRepo.manager, tally, 'wake');
+  }
+
+  /** The platform of this device's registration, `undefined` when it has none. */
+  private async registrationPlatform(
+    userId: string,
+    deviceId: string
+  ): Promise<string | undefined> {
+    const row = await this.pushTokenRepo.findOne({
+      where: { userId, deviceId },
+      select: { platform: true },
+    });
+    return row?.platform;
   }
 
   /**
@@ -701,6 +739,11 @@ export class PushController {
     }
     // The PushSecret of `userId:deviceId` is proven by `PushSecretGuard`, first on this route.
 
+    // The device's language decides the presentation's fallback body; its platform, the counter.
+    const token = await this.pushTokenRepo.findOne({
+      where: { userId, deviceId },
+      select: { locale: true, platform: true },
+    });
     const found = await this.queuedMessageRepo.findOne({
       where: { id: messageId, recipientId: userId, deviceId },
       relations: PAYLOAD_RELATION,
@@ -710,6 +753,7 @@ export class PushController {
       this.logger.log(
         `[PUSH_WAKE] gone queued=${messageId} device=${cutDeviceId(deviceId)} - drained or acknowledged since the push`
       );
+      this.countWakeFetch(token?.platform, 'gone', messageWakeCode(silent));
       return { status: 'gone' };
     }
     const groupId = queued.groupId ?? '';
@@ -738,15 +782,12 @@ export class PushController {
           `row carries no proto; served from the retired content column (wake)`
       );
     }
-    // The device's language decides the presentation's fallback body and nothing else.
-    const token = await this.pushTokenRepo.findOne({
-      where: { userId, deviceId },
-      select: { locale: true },
-    });
     const answer = buildWakeFrameAnswer(input, queued.proto ?? queued.content ?? '', token?.locale);
     this.logger.log(
       `[PUSH_WAKE] served queued=${messageId} device=${cutDeviceId(deviceId)} silent=${input.silent} welcome=${input.isWelcome}`
     );
+    // Counted under the bit the WAKE carried, the same the send counted it under.
+    this.countWakeFetch(token?.platform, 'served', messageWakeCode(silent));
     return answer;
   }
 
@@ -781,6 +822,7 @@ export class PushController {
         `[PUSH_WAKE] foreign envelope=${short} device=${cutDeviceId(deviceId)} - it belongs to another ` +
           `registration (a wake for an account this device no longer runs); answered gone`
       );
+      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope');
       return { status: 'gone' };
     }
     if (found.kind === 'gone') {
@@ -788,12 +830,14 @@ export class PushController {
         `[PUSH_WAKE] gone envelope=${short} device=${cutDeviceId(deviceId)} - the app opened, the ` +
           `registration went or the cap evicted it since the push`
       );
+      this.countWakeFetch(await this.registrationPlatform(userId, deviceId), 'gone', 'envelope');
       return { status: 'gone' };
     }
     this.logger.log(
       `[PUSH_WAKE] ${found.times > 1 ? `served again times=${found.times}` : 'served'} envelope=${short} ` +
         `device=${cutDeviceId(deviceId)} platform=${found.platform} kind=${found.content.data?.type ?? 'none'}`
     );
+    this.countWakeFetch(found.platform, found.times > 1 ? 'served_again' : 'served', 'envelope');
     return buildEnvelopeAnswer(found.content, found.platform, found.locale);
   }
 
@@ -1412,9 +1456,12 @@ export class PushController {
       { mayAnswerAsk: false }
     );
     if (!validation.accepted) {
-      this.logger.warn(
-        `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`
-      );
+      // `admit_redundant` is the gate answering a stale ask, already said once at LOG by the gate
+      // (`ADMIT_REDUNDANT`, with the devices and their cause): a second line here would say it twice,
+      // so it is a debug detail; every other refusal accuses.
+      const line = `[BG_WELCOME][${traceId}] REJECT commit ${validation.reason} (server epoch: ${validation.currentEpoch}, sent base: ${body.baseEpoch}) - no Welcome, answered 409`;
+      if (validation.reason === 'admit_redundant') this.logger.debug(line);
+      else this.logger.warn(line);
       throw backgroundWelcomeRefusal({
         status: 'rejected',
         reason: validation.reason ?? 'unspecified',

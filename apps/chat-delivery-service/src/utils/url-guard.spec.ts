@@ -13,6 +13,7 @@ import {
   mergeOEmbedIntoPayload,
   galleryWideCoverFor,
   fetchMiGalleryPreview,
+  LINK_PREVIEW_USER_AGENT,
 } from './url-guard';
 
 describe('isPrivateIpAddress', () => {
@@ -316,7 +317,7 @@ describe('mergeOEmbedIntoPayload', () => {
       { authorName: 'Alice', providerName: 'Vimeo' },
       page
     );
-    expect(merged.description).toBe('Vimeo • Alice');
+    expect(merged.description).toBe('Vimeo · Alice');
   });
 
   it('uses the oEmbed thumbnail when the page declared no og:image', () => {
@@ -509,5 +510,30 @@ describe('MiGallery album cover', () => {
       expect(await fetchMiGalleryPreview(new URL(`https://example.org/albums/${ID}`))).toBeNull();
       expect(fetchMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('a blank og:title', () => {
+  it('still gives a card from the fallbacks: a real <title>, description and image', () => {
+    const html =
+      '<title>Arbre</title><meta property="og:title" content=""><meta name="description" content="A tree"><meta property="og:image" content="https://x.example/c.jpg">';
+    const payload = buildLinkPreviewPayload(html, new URL('https://x.example/a'));
+    expect(payload.title).toBe('Arbre');
+    expect(payload.description).toBe('A tree');
+    expect(payload.image).toBe('https://x.example/c.jpg');
+  });
+
+  it('takes a later valid og:title over a blank one, whatever the attribute spelling', () => {
+    const html =
+      '<meta property="og:title" content=""><meta name="og:title" content="Second"><meta property=og:title content=Third>';
+    expect(buildLinkPreviewPayload(html, new URL('https://x.example/')).title).toBe('Second');
+  });
+});
+
+describe('LINK_PREVIEW_USER_AGENT', () => {
+  it('names the bot and its contact, and is a browser-shaped frame carrying our bot name', () => {
+    expect(LINK_PREVIEW_USER_AGENT).toContain('CanariLinkPreview/');
+    expect(LINK_PREVIEW_USER_AGENT).toContain('+https://');
+    expect(LINK_PREVIEW_USER_AGENT).toContain('Safari/');
   });
 });

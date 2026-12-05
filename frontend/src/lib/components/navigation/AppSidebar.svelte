@@ -148,7 +148,7 @@
         if (place.id === 'chat') return totalUnread;
         if (place.id === 'communities') return totalUnreadCommunities;
         if (place.id === 'notifications' && globalSession.isLoggedIn) return postNotifStore.unread;
-        if (place.id === 'dashboard' && globalSession.isLoggedIn) return adminQueueCounts.total;
+        if (place.id === 'dashboard' && globalSession.isLoggedIn) return adminQueueCounts.news;
         if (place.id === 'mail') return mailInboxUnread();
         return 0;
       })()}

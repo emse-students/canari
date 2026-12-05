@@ -356,6 +356,7 @@ pub(crate) fn sign_out_cause_label(cause: &str) -> &'static str {
         "account-deleted" => "account-deleted",
         "session-expired" => "session-expired",
         "device-revoked" => "device-revoked",
+        "visitor-ended" => "visitor-ended",
         "account-deleted-in-another-tab" => "account-deleted-in-another-tab",
         _ => "unknown",
     }

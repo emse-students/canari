@@ -16,6 +16,8 @@ export interface StoredComment {
   parentId?: string | null;
   /** A moderation tombstone (`comment-removal.ts`): no writer, no text. */
   removedByModeration?: boolean;
+  /** A hidden comment (`comment-identity.ts`): served as a trace to most readers, so it names nobody either. */
+  hidden?: unknown;
 }
 
 /**
@@ -30,6 +32,7 @@ export interface StoredComment {
 export function commentShownDespiteBlocks(c: StoredComment, blocked: ReadonlySet<string>): boolean {
   return (
     c.removedByModeration === true ||
+    !!c.hidden ||
     !blocked.has(c.userId ?? '') ||
     c.anonymous === true ||
     !!c.associationId

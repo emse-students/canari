@@ -64,6 +64,8 @@
     /** Used in exported / subscribed ICS (`URL` field). */
     associationSlug?: string;
     canEdit?: boolean;
+    /** The pencil (decision 8): PROPOSE_EVENT held as a member - not the platform admin's reach. */
+    canRewrite?: boolean;
     /**
      * Whether the viewer may declare a school-wide `break` band. A band is a statement about the
      * SCHOOL, not about this association, so the control belongs to the authority that speaks for
@@ -90,6 +92,7 @@
     associationId,
     associationSlug,
     canEdit = false,
+    canRewrite = false,
     canDeclareBreak = false,
     canPresentNeutral = false,
     associationName = '',
@@ -499,7 +502,8 @@
   <CalendarEventDetailModal
     open={agenda.detailModalOpen}
     event={agenda.detailEvent}
-    {canEdit}
+    canEdit={canRewrite}
+    canDelete={canEdit}
     showAssociation={agenda.detailEvent !== null &&
       agenda.detailEvent.associationId !== associationId}
     onClose={() => {
@@ -540,14 +544,16 @@
               <Check size={14} />
               {m.common_validate_button()}
             </Button>
-            <button
-              type="button"
-              onclick={() => openEdit(ev)}
-              class="ui-icon-button border-cn-border hover:bg-cn-bg text-text-main rounded-xl border"
-              title={m.common_edit_label()}
-            >
-              <Pencil size={16} />
-            </button>
+            {#if canRewrite}
+              <button
+                type="button"
+                onclick={() => openEdit(ev)}
+                class="ui-icon-button border-cn-border hover:bg-cn-bg text-text-main rounded-xl border"
+                title={m.common_edit_label()}
+              >
+                <Pencil size={16} />
+              </button>
+            {/if}
             {#if ev.associationId === associationId}
               <button
                 type="button"

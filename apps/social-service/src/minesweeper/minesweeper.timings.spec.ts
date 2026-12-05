@@ -6,7 +6,13 @@
  * runs backwards, and one whose last move is not the claimed game length - each of which is no record
  * of one play of one game, and would make the replay a moderator watches meaningless.
  */
-import { timingsFault, type TimedMove } from './minesweeper.timings';
+import {
+  implausiblePace,
+  timingsFault,
+  witnessedStart,
+  WITNESS_SLACK_MS,
+  type TimedMove,
+} from './minesweeper.timings';
 
 const at = (...times: number[]): TimedMove[] =>
   times.map((t, i) => ({ type: i % 2 === 0 ? 'reveal' : 'flag', x: i, y: 0, t }));
@@ -40,5 +46,34 @@ describe('timingsFault', () => {
     ['longer than the game', 9_500],
   ])('refuses a log that ends %s as timings_length', (_name, claimed) => {
     expect(timingsFault(at(0, 400, 9_000), claimed)).toBe('timings_length');
+  });
+});
+
+describe('implausiblePace', () => {
+  it('is empty for a human pace', () => {
+    expect(implausiblePace(at(0, 600, 1_300, 2_000), 2_000, 3_000)).toEqual([]);
+  });
+  it('names a median gap under 120 ms', () => {
+    expect(implausiblePace(at(0, 50, 100, 150), 150, null)).toEqual(['median_gap']);
+  });
+  it('names a game under half the record', () => {
+    expect(implausiblePace(at(0, 600, 1_300, 2_000), 2_000, 5_000)).toEqual(['beats_record']);
+  });
+});
+
+describe('witnessedStart', () => {
+  const now = new Date('2026-12-03T12:00:00Z');
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+
+  it('is true when the start was heard at least as long ago as the game took', () => {
+    expect(witnessedStart(ago(90_000), now, 90_000)).toBe(true);
+    expect(witnessedStart(ago(90_000), now, 90_000 + WITNESS_SLACK_MS)).toBe(true);
+  });
+  it('is false for a game longer than the time since the start was heard', () => {
+    expect(witnessedStart(ago(90_000), now, 90_000 + WITNESS_SLACK_MS + 1)).toBe(false);
+    expect(witnessedStart(ago(0), now, 60_000)).toBe(false);
+  });
+  it('is false when the server never heard the start', () => {
+    expect(witnessedStart(null, now, 60_000)).toBe(false);
   });
 });

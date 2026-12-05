@@ -1,5 +1,6 @@
 import { channelService } from '$lib/services/ChannelService';
 import { refusalCode } from '$lib/utils/apiRefusal';
+import { NICKNAME_ACTOR_MUTED } from '$lib/utils/users/nicknameRules';
 import { isBlockedWith, USER_BLOCKED_CODE } from '$lib/users/blocks';
 import {
   applyNickname,
@@ -41,6 +42,7 @@ export type NicknameOutcome =
   | 'too_long'
   | 'not_allowed'
   | 'blocked'
+  | 'muted'
   | 'not_member'
   | 'not_queued'
   | 'superseded'
@@ -136,6 +138,7 @@ export async function saveNickname(
     if (code === NICKNAME_TOO_LONG) return 'too_long';
     if (code === 'NICKNAME_REQUIRES_MODERATION') return 'not_allowed';
     if (code === USER_BLOCKED_CODE) return 'blocked';
+    if (code === NICKNAME_ACTOR_MUTED) return 'muted';
     if (code === 'NICKNAME_TARGET_NOT_MEMBER') return 'not_member';
     return 'failed';
   }

@@ -379,6 +379,29 @@ export async function exportSearchablePdf(
   el: HTMLElement,
   opts: SearchablePdfOptions
 ): Promise<void> {
+  const blob = await renderSearchablePdf(el, opts);
+  const safe = opts.filename.replace(/[^a-zA-Z0-9À-ž\- ]/g, '_').trim() || 'export';
+
+  // `pdf.save()` IS AN `<a download>` CLICK, AND THAT IS THE WHOLE OF "the download button does
+  // nothing on mobile" (user, 2026-09-29, on the agenda export). jsPDF's own save builds an object
+  // URL and clicks an anchor; a WebView installs no download handler, so on Android and iOS the
+  // click dispatches and produces no file, no error and no console line. Every other download in
+  // this app already goes through `fileDownload`, which owns that split - the PDF exports were the
+  // one path that did not. Handing it the blob routes the native runtimes through the OS save
+  // dialog and leaves the browser on the same anchor jsPDF would have clicked.
+  await downloadDecryptedFile(blob, `${safe}.pdf`);
+}
+
+/**
+ * Builds the same searchable-raster PDF as {@link exportSearchablePdf} and answers it as a Blob
+ * instead of saving it: for a caller that STORES the file rather than handing it to the reader (the
+ * agenda's published month sheet, docs/wiki/frontend/modules/calendar.md). `opts.filename` is not
+ * read.
+ */
+export async function renderSearchablePdf(
+  el: HTMLElement,
+  opts: SearchablePdfOptions
+): Promise<Blob> {
   const { default: jsPDF } = await import('jspdf');
 
   // 1. Measure the text runs while they are still visible (so colors/sizes are the real ones).
@@ -490,16 +513,7 @@ export async function exportSearchablePdf(
     drawTextSpecs(pdf, specs, mmPerPx, 0);
   }
 
-  const safe = opts.filename.replace(/[^a-zA-Z0-9À-ž\- ]/g, '_').trim() || 'export';
-
-  // `pdf.save()` IS AN `<a download>` CLICK, AND THAT IS THE WHOLE OF "the download button does
-  // nothing on mobile" (user, 2026-09-29, on the agenda export). jsPDF's own save builds an object
-  // URL and clicks an anchor; a WebView installs no download handler, so on Android and iOS the
-  // click dispatches and produces no file, no error and no console line. Every other download in
-  // this app already goes through `fileDownload`, which owns that split - the PDF exports were the
-  // one path that did not. Handing it the blob routes the native runtimes through the OS save
-  // dialog and leaves the browser on the same anchor jsPDF would have clicked.
-  await downloadDecryptedFile(pdf.output('blob'), `${safe}.pdf`);
+  return pdf.output('blob');
 }
 
 /**

@@ -21,7 +21,7 @@ par email. Suivez le lien pour definir votre mot de passe, puis connectez-vous v
 ### Le code PIN
 
 Le PIN protege vos messages localement sur votre appareil. Il est utilise pour chiffrer votre
-historique de messages stocke sur l'appareil — il n'est jamais transmis au serveur.
+historique de messages stocke sur l'appareil - il n'est jamais transmis au serveur.
 
 > **Important** : si vous perdez votre PIN et votre session expire, vous ne pourrez plus lire
 > vos anciens messages sur cet appareil. Vos futurs messages resteront accessibles apres
@@ -60,7 +60,7 @@ Le serveur ne voit que des donnees chiffrees.
 ### Multi-appareils
 
 Quand vous vous connectez sur un nouvel appareil, vous recevez les **messages futurs** mais
-pas l'historique anterieur — c'est une propriete de securite du protocole (forward secrecy).
+pas l'historique anterieur - c'est une propriete de securite du protocole (forward secrecy).
 Chaque appareil est enregistre independamment.
 
 ---

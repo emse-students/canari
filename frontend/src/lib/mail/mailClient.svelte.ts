@@ -3,6 +3,7 @@ import { serverMailMode } from '$lib/stores/appVersionCheck.svelte';
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
+import { onAppScreenChange } from '$lib/utils/appForeground';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
@@ -10,6 +11,7 @@ import { classifyMailFailure } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
+import { mailDraftStoreFor, type MailDraftStore } from './mailLocalDraft';
 import { forgetMailNoticeTaps } from './mailNotify';
 import { MailStore } from './mailStore.svelte';
 import { ZimbraSoapClient } from './soapClient';
@@ -24,8 +26,9 @@ import { ZimbraSoapClient } from './soapClient';
  * Canari sign-out ends it through `mailSignOut.ts`.
  *
  * THE TAB (D10) IS SHOWN WHEN TWO FACTS AGREE: the server's switch `mail_mode` is `on` (D12, read from
- * `/api/version`, off by default) and the account's own address is on an eligible domain (D1). Before
- * either is known the tab is hidden - never shown and then withdrawn.
+ * `/api/version`, off by default) and the account's address is not off the school domains (D1: an
+ * eligible address, or none known yet - the sign-in then asks for it). Before either is known the
+ * tab is hidden - never shown and then withdrawn.
  */
 
 /** The session, the API and the store of one Canari account's mailbox. */
@@ -37,6 +40,9 @@ export class MailClient {
 
   /** Whether {@link readEligibility} has answered once: before that the tab is not drawn at all. */
   eligibilityRead = $state(false);
+
+  /** Stops {@link retireConnectionOffScreen}'s subscription; called by {@link end}. */
+  private stopFollowingScreen: (() => void) | null = null;
 
   constructor(
     soap: MailSoap,
@@ -59,15 +65,14 @@ export class MailClient {
   }
 
   /**
-   * Whether the account has no school address on this device yet: an existing account gets it only
-   * at its next full MiConnect sign-in (the `school_mail` claim, lot 1), so this is the ordinary
-   * state before that - the screen offers "Activer le mail", never an error.
+   * The kept mails being written in `mailbox` (`mailLocalDraft.ts`), sealed under the device key
+   * - which stays inside this folder: the composer gets save, load and clear, never the key.
    */
-  needsActivation(): boolean {
-    return this.eligibilityRead && this.store.eligibility === 'unknown';
+  draftStore(mailbox: string): MailDraftStore {
+    return mailDraftStoreFor(this.userId, () => this.context.deviceKey(), mailbox);
   }
 
-  /** The account's own school address, as the sign-in screen shows it (`null`: not handed yet). */
+  /** The account's own school address, as the sign-in screen prefills it (`null`: not handed yet). */
   ownAddress(): Promise<string | null> {
     return this.context.mailAddress();
   }
@@ -84,8 +89,28 @@ export class MailClient {
     } catch (err) {
       const failure = classifyMailFailure(err);
       this.store.error = failure;
-      Log.w('MAIL', `the mailbox did not open from the remembered password (${failure.kind})`);
+      Log.w(
+        'MAIL',
+        `the mailbox did not open from the remembered password (${failure.kind}, ${failure.code})`
+      );
     }
+  }
+
+  /**
+   * Retires the screens' connection AT EVERY SCREEN EDGE, the leave and the return
+   * (`ZimbraSoapClient.retire`): off screen the process may be frozen and the network path cut
+   * without a word, so no connection opened before an edge is proven alive after it - one the page
+   * opened off screen (an iOS background refresh, a watcher's delta, a renewal) included. A request
+   * written on a silently dead one fails only once the kernel gives up, ~2 min on the bench Mi 9T
+   * (1.8.4-alpha.7, 2026-11-30). The calls in flight finish; the next call opens a fresh connection.
+   * On the web and the desktop the same code follows `visibilitychange`: a hidden tab's connection
+   * is retired too, which costs one handshake on its return and nothing else.
+   */
+  retireConnectionOffScreen(retire: (reason: string) => void): void {
+    this.stopFollowingScreen?.();
+    this.stopFollowingScreen = onAppScreenChange((onScreen) => {
+      retire(onScreen ? 'the app came back on screen' : 'the app left the screen');
+    });
   }
 
   /**
@@ -94,6 +119,8 @@ export class MailClient {
    */
   async end(reason: string, options: { keepRemembered?: boolean } = {}): Promise<void> {
     Log.d('MAIL', `mail client ended (${reason})`);
+    this.stopFollowingScreen?.();
+    this.stopFollowingScreen = null;
     // Signed out FIRST: the store still follows the session, so the sign-out empties it (its
     // `signed_out` reset) before it stops listening.
     await this.session.signOut(options);
@@ -104,10 +131,12 @@ export class MailClient {
 /** The production client of `userId`: the platform's transport (D4), TLS in the client (D3). */
 function buildClient(userId: string): MailClient {
   const soap = new ZimbraSoapClient(mailStreamOpener(platformTransport(gatewayUrl())));
-  return new MailClient(
+  const client = new MailClient(
     soap,
     canariMailContext(userId, () => globalSession.deviceKeyB64 || null)
   );
+  client.retireConnectionOffScreen((reason) => soap.retire(reason));
+  return client;
 }
 
 let current = $state<MailClient | null>(null);
@@ -153,8 +182,8 @@ export function currentMailClient(): MailClient | null {
 
 /**
  * Whether the Mail tab is shown (D10): the server's switch is on (D12) AND the account's eligibility
- * has been read and is not a refusal (D1) - an eligible address, or no address yet (the screen then
- * offers "Activer le mail", the decided product rule). An address off the school domains hides it.
+ * has been read and is not a refusal (D1) - an eligible address, or no address yet (the sign-in then
+ * asks for it, owner 2026-11-29). An address off the school domains hides it.
  * Reactive: a bar that reads it follows both.
  */
 export function mailTabVisible(): boolean {
@@ -198,7 +227,29 @@ export function watchMailTab(): void {
       // writes as it opens is not, or every state change would open it again.
       untrack(() => followMailSwitch(userId, on));
     });
+    // THE KEY'S ARRIVAL IS THE EVENT: a cold start opens the mailbox before the Canari unlock has
+    // put the device key in memory, which reads `device_locked`. Its only dependency is whether the
+    // key is held, so the remembered mailbox resumes the moment it is - no timer, no retry loop.
+    $effect(() => {
+      const keyHeld = Boolean(globalSession.deviceKeyB64);
+      untrack(() => resumeOnDeviceKey(keyHeld));
+    });
   });
+}
+
+/**
+ * Resumes the current mailbox from its remembered password once the device key is held, when the
+ * session asked for the password ONLY because the key was not held yet (`device_locked`): what was
+ * missing is now present, so the ask is answered without the member. Any other state is left as it
+ * is - a mailbox already open, a password refused, nothing remembered. Exported for its test.
+ */
+function resumeOnDeviceKey(keyHeld: boolean): void {
+  const client = current;
+  if (!keyHeld || !client) return;
+  const state = client.session.state;
+  if (state.kind !== 'needs_password' || state.reason !== 'device_locked') return;
+  Log.i('MAIL', 'the device key is held now - the remembered mailbox is resumed');
+  void client.warmUp();
 }
 
 /**
@@ -225,7 +276,10 @@ export function followMailSwitch(
   openTabOf(userId, build);
 }
 
-/** Builds `userId`'s client, reads its eligibility, and opens an eligible mailbox for the badge. */
+/**
+ * Builds `userId`'s client, reads its eligibility, and opens a remembered mailbox for the badge - for
+ * an eligible address AND for none known (a typed one may be remembered); never for an ineligible one.
+ */
 function openTabOf(userId: string, build: (userId: string) => MailClient): void {
   const client = mailClientFor(userId, build);
   void (async () => {
@@ -241,11 +295,15 @@ function openTabOf(userId: string, build: (userId: string) => MailClient): void 
       Log.d('MAIL', 'the mail tab stays hidden (not an eligible address)');
       return;
     }
-    if (eligibility === 'unknown') {
-      Log.i('MAIL', 'the mail tab is shown to activate (no school address on this device yet)');
-      return;
-    }
-    Log.d('MAIL', 'the mail tab is shown');
+    // `unknown` (no school address on this device) is warmed up too: a member who TYPED the address
+    // and ticked "Se souvenir" has a sealed entry to resume from (D6); with nothing remembered the
+    // resume is a no-op and the sign-in asks.
+    Log.d(
+      'MAIL',
+      eligibility === 'unknown'
+        ? 'the mail tab is shown (no school address on this device: the sign-in asks for it)'
+        : 'the mail tab is shown'
+    );
     if (client.session.state.kind === 'signed_out') await client.warmUp();
   })();
 }

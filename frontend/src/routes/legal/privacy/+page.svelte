@@ -2,7 +2,11 @@
   import LegalDocument from '$lib/components/legal/LegalDocument.svelte';
   import { m } from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
-  import { refreshAppVersionCheck, serverRetention } from '$lib/stores/appVersionCheck.svelte';
+  import {
+    refreshAppVersionCheck,
+    serverPushMode,
+    serverRetention,
+  } from '$lib/stores/appVersionCheck.svelte';
   import { retentionInForce } from '$lib/legal/retention';
   import { durationLabel } from '$lib/legal/retentionLabel';
   import { getLocale } from '$lib/paraglide/runtime';
@@ -62,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="29/11/2026"
+  updated="05/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -125,16 +129,23 @@
           lire (principe 1 de « Nos principes », vos messages sont à vous). Il n'en connaît que
           l'heure, la durée et le volume de chaque connexion, rattachés à votre compte. Vos mails
           restent dans la mémoire de l'application le temps de les lire et ne sont jamais copiés
-          ailleurs. Votre mot de passe n'est conservé que si vous cochez « Se souvenir », et
-          seulement sur votre appareil, chiffré avec la clé de cet appareil ; il est effacé à la
-          déconnexion. Sur iPhone, si vous activez « Notifications de nouveaux mails », Canari
-          retient seulement que cet appareil le demande, et lui envoie toutes les dix minutes une
-          notification silencieuse qui ne contient rien d'autre que son type : c'est votre iPhone
-          qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend ni
-          votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez la
-          fonction, à la déconnexion et à la suppression du compte. Les images distantes d'un mail
-          ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache
-          quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
+          ailleurs. Seul le mail que vous êtes en train d'écrire est gardé sur votre appareil,
+          chiffré avec la clé de cet appareil et rattaché à la boîte d'où vous l'écrivez, pour qu'un
+          réseau perdu ou une fermeture de l'application ne vous le fasse pas perdre : il est effacé
+          dès que le serveur de l'École le détient, et à la déconnexion de la boîte (il reste sur
+          l'appareil, rattaché à sa boîte, si le service Mail est coupé côté serveur). Vous pouvez y
+          ouvrir n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une
+          boîte partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé
+          que si vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé
+          de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion.
+          Sur iPhone, si vous activez « Notifications de nouveaux mails », Canari retient seulement
+          que cet appareil le demande, et lui envoie toutes les dix minutes une notification
+          silencieuse qui ne contient rien d'autre que son type : c'est votre iPhone qui consulte
+          alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend ni votre adresse,
+          ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez la fonction, à la
+          déconnexion et à la suppression du compte. Les images distantes d'un mail ne sont chargées
+          que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache quand et où vous
+          l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>
@@ -455,7 +466,16 @@
           publie la carte de la vie associative, votre nom, votre photo de profil et votre rôle dans
           les associations qui y figurent peuvent y être affichés, visibles de tous sans compte sur
           le portail, jusqu'à la prochaine publication ou la suppression de votre compte, qui les en
-          retire.
+          retire. Quand le BDE de votre espace publie le calendrier d'un mois, Canari conserve,
+          chiffrés, la photo de fond choisie tant qu'un mois enregistré l'utilise, et le PDF et le
+          PNG publiés (titres et organisateurs des événements, sans nom de personne, dessinés sur
+          cette photo) jusqu'à leur retrait ou la publication suivante : la photo reste donc visible
+          dans ces fichiers tant qu'ils ne sont pas remplacés ou retirés. Quand un fichier n'est
+          plus utilisé (remplacé, retiré, ou l'espace supprimé), Canari cesse aussitôt d'en servir
+          la clé de déchiffrement, le libère dans l'heure, puis l'efface après le délai d'inactivité
+          des fichiers, compté depuis son dernier accès ; les sauvegardes suivent leur propre durée
+          de conservation. Seuls les membres connectés dont l'agenda couvre cet espace peuvent les
+          télécharger.
         </dd>
       </div>
       <div>
@@ -634,7 +654,21 @@
           décidée par une personne, jamais par un nombre de signalements. Un retrait du droit de
           diffuser est enregistré de la même façon. Un blocage, dans un sens ou dans l'autre,
           empêche de voir le direct de l'autre et masque ses messages et réactions dans un chat,
-          mais il ne retire personne du nombre de spectateurs.
+          mais il ne retire personne du nombre de spectateurs. Quand l'administration de la
+          plateforme ou un modérateur du BDE de vos espaces efface votre bio, le texte effacé est
+          conservé avec l'identité et la fonction de la personne qui l'a effacée et son motif, pour
+          qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
+          nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
+          la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
+          Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un compte,
+          traiter un signalement, ouvrir un contenu non publié pour le modérer...) est inscrit dans
+          un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne visés, le
+          lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date. Ce
+          journal est lu par les autres modérateurs du même lieu et par l'administration de la
+          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
+          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
+          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
+          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
         </dd>
       </div>
       <div>
@@ -817,16 +851,19 @@
         </p>
         <p>
           Acheminent les notifications vers votre téléphone (Google LLC et Apple Inc., États-Unis).
-          Google reçoit le jeton de l'appareil et la notification elle-même : le message chiffré, et
-          <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon. Apple reçoit
-          le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur le fil
-          (commentaire, mention, événement), la notification contient aussi en clair le nom de l'auteur
-          et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une notification
-          lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une personne que
-          vous suivez, ou une association dont le public vous comprend, lance un direct, la notification
-          contient en clair son nom, des identifiants techniques (le direct, l'association, l'image affichée)
-          et le titre du direct s'il en a un, sans autre texte ; un avis de coupure, de suspension ou
-          de retrait du droit de diffuser est une phrase fixe, sans nom.
+          <!-- The switch's value, live (`push.mode`): the policy says what the estate does, and a
+               binary shipped before the switch moved cannot outrun it (content-free push, reading 5). -->
+          {#if serverPushMode() === 'wake'}{m.legal_privacy_push_wake_google()}{:else}Google reçoit
+            le jeton de l'appareil et la notification elle-même : le message chiffré, et
+            <strong>en clair</strong> le nom de l'expéditeur et le nom du groupe ou du salon.{/if} Apple
+          reçoit le jeton et le titre affiché (nom de l'expéditeur ou du groupe). Pour une activité sur
+          le fil (commentaire, mention, événement), la notification contient aussi en clair le nom de
+          l'auteur et le début du texte, 60 caractères au plus. Ce choix technique permet d'afficher une
+          notification lisible ; le contenu des messages privés n'y figure jamais en clair. Quand une
+          personne que vous suivez, ou une association dont le public vous comprend, lance un direct,
+          la notification contient en clair son nom, des identifiants techniques (le direct, l'association,
+          l'image affichée) et le titre du direct s'il en a un, sans autre texte ; un avis de coupure,
+          de suspension ou de retrait du droit de diffuser est une phrase fixe, sans nom.
         </p>
       </li>
       <li>
@@ -1208,6 +1245,17 @@
             <td>90 jours après leur traitement</td>
           </tr>
           <tr>
+            <td>Journal des actes de modération</td>
+            <td>90 jours après l'acte ; votre nom en sort à la suppression de votre compte</td>
+          </tr>
+          <tr>
+            <td>Bio effacée par la modération (texte effacé, motif, fonction de l'auteur)</td>
+            <td
+              >Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
+              longtemps que votre compte, supprimée avec lui</td
+            >
+          </tr>
+          <tr>
             <td>Achats, paiements et remboursements</td>
             <td>
               Conservés pour la comptabilité des associations ; détachés de votre compte à sa
@@ -1295,10 +1343,16 @@
           <tr>
             <td>Préférences et brouillons (stockage local)</td>
             <td>
-              Thème, émojis récents, brouillon de publication, identifiant de l'appareil, visite
-              guidée déjà vue
+              Thème, émojis récents, identifiant de l'appareil, visite guidée déjà vue. Ce que vous
+              êtes en train de saisir (réponses à un formulaire, publication, commentaire, bio,
+              textes d'une association) est gardé sur l'appareil jusqu'à son envoi ; les réponses à
+              un formulaire et le mail en cours d'écriture y sont chiffrés avec la clé de l'appareil
+              (le mail est rattaché à sa boîte et survit à une coupure du service Mail côté serveur)
             </td>
-            <td>Jusqu'à leur effacement</td>
+            <td>
+              Jusqu'à l'envoi, puis effacés ; tout est effacé à la déconnexion et à la suppression
+              du compte
+            </td>
           </tr>
           <tr>
             <td>Raccourcis de conversation (application Android)</td>

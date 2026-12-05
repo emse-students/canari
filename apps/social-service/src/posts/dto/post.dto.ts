@@ -28,6 +28,7 @@ import {
 import { COMMENT_MAX_LENGTH, COMMENT_PAGE_MAX, type CommentOrder } from '../comment-page';
 import { LIST_POST_FEEDS, type ListPostsFeed } from '../list-feed';
 import { FOR_YOU_AS_OF_PATTERN, FOR_YOU_CURSOR_PATTERN } from '../for-you-feed';
+import { BELL_PAGE_MAX } from '../post-notifications.service';
 
 /**
  * A post needs a body OR a media entry - the rule the composer's Publier button already applies
@@ -232,6 +233,17 @@ export class PollInputDto {
   @IsBoolean()
   @IsOptional()
   anonymous?: boolean;
+}
+
+/**
+ * The bell rows a page seen takes off the unread count (`POST /posts/notifications/read`). The cap is
+ * the bell's own page (`BELL_PAGE_MAX`), so a request names no more rows than a reader is ever shown.
+ */
+export class MarkNotificationsReadDto {
+  @IsArray()
+  @ArrayMaxSize(BELL_PAGE_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
 }
 
 /**

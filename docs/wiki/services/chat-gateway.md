@@ -11,7 +11,7 @@ The chat-gateway is the real-time transport layer. It:
 - Accepts WebSocket connections from clients and routes MLS frames to the correct recipient.
 - Manages online presence in Redis.
 
-It does **not** perform encryption, store messages, or make business logic decisions — those belong to `chat-delivery-service`.
+It does **not** perform encryption, store messages, or make business logic decisions - those belong to `chat-delivery-service`.
 
 ## Routes
 
@@ -372,11 +372,11 @@ Published by `chat-delivery-service` when a message is queued for a specific dev
 }
 ```
 
-**Control frames** (`isWelcomeRequest: true`): the `proto` field contains a base64-encoded JSON notification (welcome invite). The gateway decodes it and relays as plain JSON text — no MLS envelope.
+**Control frames** (`isWelcomeRequest: true`): the `proto` field contains a base64-encoded JSON notification (welcome invite). The gateway decodes it and relays as plain JSON text - no MLS envelope.
 
 **MLS frames**: the gateway relays the full JSON as-is to the client's WebSocket channel.
 
-If the target device is not connected, the message stays in the DB queue in `chat-delivery-service` and is fetched via `fetchPendingMessages` on reconnect — it is not lost.
+If the target device is not connected, the message stays in the DB queue in `chat-delivery-service` and is fetched via `fetchPendingMessages` on reconnect - it is not lost.
 
 ### Inbound frames: `typing` is seat-checked, `welcome_request` is retired (2026-11-01)
 

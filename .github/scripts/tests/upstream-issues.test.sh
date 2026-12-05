@@ -8,6 +8,7 @@
 #  - a THIRD failure with the issue open does nothing (one issue, not twenty);
 #  - a success while an issue is open comments with the downtime and closes it;
 #  - a success between two failures clears the suspicion (the failures were not consecutive);
+#  - `slow` and `unhealthy` readings open "is slow" / "is unhealthy" (ONE issue per target, whatever the class);
 #  - an `edge-refused` reading (the edge refused the MONITOR) opens "cannot read", never "is down",
 #    with its evidence; it neither closes nor confirms an open outage; any answer the name wrote
 #    closes it, no answer at all does not;
@@ -89,7 +90,7 @@ chmod +x "$TMP/gh"
 # step <class> <label>: one reading of the target `svc`, then the script.
 step() {
   local class="$1" code=530
-  case "$class" in up) code=200 ;; edge-refused) code=403 ;; origin-failing) code=502 ;; esac
+  case "$class" in up | slow | unhealthy) code=200 ;; edge-refused) code=403 ;; origin-failing) code=502 ;; esac
   printf 'svc\t%s\t%s\thttps://svc.test/h\tserver=cloudflare cf-mitigated=challenge body=Just a moment...\n' "$class" "$code" >"$TMP/r.tsv"
   OUT="$(GH="$TMP/gh" REPO=x/y UPSTREAM_RESULTS="$TMP/r.tsv" NOW="$2" bash "$SCRIPT" 2>&1)"
   RC=$?
@@ -136,6 +137,29 @@ step origin-failing 2026-11-06T10:00:00Z
 step up 2026-11-06T10:15:00Z
 step origin-failing 2026-11-06T10:30:00Z
 [ "$(count_open "$T")" = 0 ] && ok 'fail, ok, fail is not two CONSECUTIVE failures: no issue' || fail 'alarmed on non-consecutive failures'
+
+# --- slow and unhealthy (Le Cercle, 2026-12-03): worded from the class, ONE issue per target ---------
+S='Upstream svc is slow'
+U='Upstream svc is unhealthy'
+reset
+step slow 2026-12-03T10:00:00Z
+[ "$(count_open "$S")" = 0 ] && ok 'a first slow reading is only a suspect' || fail 'opened on the first slow reading'
+step slow 2026-12-03T10:15:00Z
+[ "$(count_open "$S")" = 1 ] && [ "$(count_open "$T")" = 0 ] && ok 'two slow readings open "is slow", not "is down"' || fail "slow $(count_open "$S"), down $(count_open "$T")"
+grep -q 'class: slow' "$DB"/*/body && ok 'the issue names the class' || fail 'no class in the issue'
+step unhealthy 2026-12-03T10:30:00Z
+[ "$(count_open "$U")" = 0 ] && [ "$(count_open "$S")" = 1 ] && ok 'a different bad class while open adds no second issue (one per target)' || fail "unhealthy $(count_open "$U"), slow $(count_open "$S")"
+step up 2026-12-03T11:00:00Z
+[ "$(count_open "$S")" = 0 ] && grep -q 'after 1h 0m' "$DB"/*/comments && ok 'a good reading closes it with the downtime' || fail 'the slow issue stayed open'
+
+reset
+step unhealthy 2026-12-03T10:00:00Z
+step unhealthy 2026-12-03T10:15:00Z
+[ "$(count_open "$U")" = 1 ] && [ "$(count_open "$T")" = 0 ] && ok 'two unhealthy readings open "is unhealthy"' || fail "unhealthy $(count_open "$U")"
+step tunnel-down 2026-12-03T10:30:00Z
+[ "$(count_open "$T")" = 0 ] && [ "$(count_open "$U")" = 1 ] && ok 'and an outage reading while it is open is recorded in that same issue' || fail 'a second issue opened'
+step up 2026-12-03T10:45:00Z
+[ "$(count_open "$U")" = 0 ] && ok 'closed by the first good reading' || fail 'the unhealthy issue stayed open'
 
 # --- edge-refused: the monitor is blind, which is neither an outage nor health ---------------------
 B='Upstream monitor cannot read svc'

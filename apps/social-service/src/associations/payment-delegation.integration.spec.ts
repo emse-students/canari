@@ -18,6 +18,7 @@ import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { AssociationProduct } from './entities/association-product.entity';
+import { AssociationMember, AssociationPermissionFlag } from './entities/association-member.entity';
 import { Association } from './entities/association.entity';
 import { AssociationAudience } from '../spaces/association-audience.entity';
 import { Space } from '../spaces/space.entity';
@@ -65,6 +66,8 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
       Form,
       Submission,
       FormSeatHold,
+      // A request is told to the receiver's MANAGE_PRODUCTS holders (`delegation-request-notice.ts`).
+      AssociationMember,
     ],
     synchronize,
     uuidExtension: 'pgcrypto' as const,
@@ -126,6 +129,20 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
         } as Partial<Association>)
       );
     }
+
+    // The receiver's own shop manager, told of a request; the BDE star holds nothing of its own there.
+    await ds.query(
+      `INSERT INTO association_members ("associationId", "userId", role, permissions)
+       VALUES ($1, $2, 'member', $3), ($1, $4, 'member', $5), ($6, $2, 'member', $3)`,
+      [
+        RECEIVER,
+        TREASURER,
+        AssociationPermissionFlag.MANAGE_PRODUCTS,
+        BDE_STAR,
+        AssociationPermissionFlag.POST_AS_ASSO,
+        OTHER_RECEIVER,
+      ]
+    );
 
     associations = Object.assign(Object.create(AssociationsService.prototype) as object, {
       assoRepo,
@@ -205,6 +222,21 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
     expect(row.paymentDelegationStatus).toBe('pending');
     expect(await acceptances()).toEqual([]);
     expect(await associations.collectsNow(LIST)).toBe(false);
+    // The receiver's own shop manager was told of the request, in its transaction, naming it.
+    const [stamp] = await ds.query(
+      `SELECT "paymentDelegationRequestedAt" AS at FROM associations WHERE id = $1`,
+      [LIST]
+    );
+    const told = await ds.query(
+      `SELECT "recipientId", "postId", meta FROM post_notifications WHERE type = 'delegation_requested'`
+    );
+    expect(told).toEqual([
+      {
+        recipientId: TREASURER,
+        postId: RECEIVER,
+        meta: { childId: LIST, requestedAt: new Date(stamp.at).toISOString() },
+      },
+    ]);
 
     takeLogged(
       'warn',
@@ -564,6 +596,12 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
         [[A, B]]
       );
       await ds.query(`DELETE FROM associations WHERE id = ANY($1)`, [[A, B, C]]);
+      // Each receiver has its shop manager, told of the request it receives.
+      await ds.query(
+        `INSERT INTO association_members ("associationId", "userId", role, permissions)
+         SELECT unnest($1::uuid[]), $2, 'member', $3 ON CONFLICT DO NOTHING`,
+        [[A, B, C], TREASURER, AssociationPermissionFlag.MANAGE_PRODUCTS]
+      );
       const repo = ds.getRepository(Association);
       for (const id of [A, B, C]) {
         await repo.save(

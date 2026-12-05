@@ -119,7 +119,7 @@ export interface MailCheckDestination {
   platform: 'ios';
 }
 
-/** Every iPhone that asked for the mail check (migration 060's partial index serves it). */
+/** Every iPhone that asked for the mail check (migration 061's partial index serves it). */
 export async function findMailCheckDestinations(
   manager: EntityManager
 ): Promise<MailCheckDestination[]> {

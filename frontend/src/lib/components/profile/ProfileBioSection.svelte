@@ -7,6 +7,15 @@
   import MarkdownComposerField from '$lib/components/shared/MarkdownComposerField.svelte';
   import { trimComposerText } from '$lib/utils/markdown/composerText';
   import { m } from '$lib/paraglide/messages';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import {
+    clearLocalDraft,
+    dropStaleLocalDraft,
+    isDraftRecord,
+    keepOrClearLocalDraft,
+    loadLocalDraft,
+  } from '$lib/utils/localDraft';
+  import { onMount } from 'svelte';
 
   interface Props {
     profile: UserProfile;
@@ -21,12 +30,47 @@
   let saving = $state(false);
   let error = $state('');
 
+  const BIO_DRAFT_KIND = 'profile-bio';
+
+  // A bio typed and never saved (a failed save, a kill, no network) is kept on the device
+  // (`$lib/utils/localDraft`, owner 2026-11-30) and opens again in the editor.
+  onMount(() => {
+    const kept = loadLocalDraft(BIO_DRAFT_KIND, '', (raw) =>
+      isDraftRecord(raw) && typeof raw.bio === 'string' && typeof raw.base === 'string'
+        ? { bio: raw.bio, base: raw.base }
+        : null
+    );
+    if (kept === null) return;
+    // Typed against a bio the server has since changed (another device): dropped, never laid over it.
+    if (kept.base !== (profile.bio || '')) {
+      dropStaleLocalDraft(BIO_DRAFT_KIND, '');
+      return;
+    }
+    if (kept.bio === (profile.bio || '')) return;
+    Log.d('profile.bio draft restored from the device');
+    input = kept.bio;
+    editing = true;
+    showToast(m.local_draft_restored(), 'info');
+  });
+
+  $effect(() => {
+    const typed = input;
+    if (!editing) return;
+    keepOrClearLocalDraft(
+      BIO_DRAFT_KIND,
+      '',
+      { bio: typed, base: profile.bio || '' },
+      typed !== (profile.bio || '')
+    );
+  });
+
   function startEdit() {
     input = profile.bio || '';
     editing = true;
   }
 
   function cancelEdit() {
+    clearLocalDraft(BIO_DRAFT_KIND, '');
     editing = false;
     input = profile.bio || '';
   }
@@ -37,6 +81,7 @@
     try {
       input = trimComposerText(input);
       onSaved(await updateMyProfile({ bio: input }));
+      clearLocalDraft(BIO_DRAFT_KIND, '');
       editing = false;
     } catch (err) {
       Log.d('profile.saveBio failed', err);

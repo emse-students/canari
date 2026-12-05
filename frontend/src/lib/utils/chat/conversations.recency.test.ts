@@ -102,14 +102,57 @@ describe('a call record is activity, a notice is not', () => {
   });
 });
 
-describe('a freshly created conversation holding only its creation notice', () => {
-  it('ranks by its creation seed, above an older quieter conversation', () => {
+describe('a conversation with no activity sorts after every one that has some (owner, 2026-12-01)', () => {
+  const ids = (list: Conversation[]) => [...list].sort(compareConversationRecency).map((x) => x.id);
+
+  it('puts a fresh conversation holding only its creation notice below an older quieter one', () => {
     const fresh = convo('fresh', [notice('1', 5000)], 4000);
     const old = convo('old', [msg('1', 1000)]);
-    expect([old, fresh].sort(compareConversationRecency).map((x) => x.id)).toEqual([
-      'fresh',
-      'old',
-    ]);
+    expect(ids([fresh, old])).toEqual(['old', 'fresh']);
+  });
+
+  it('puts an empty conversation, and one holding only a community invitation, last', () => {
+    const invite = (at: number): ChatMessage => ({
+      ...msg('inv', at),
+      senderId: 'system',
+      isSystem: true,
+      content: 'channel invitation',
+    });
+    const empty = convo('empty', [], 9000);
+    const inviteOnly = { ...convo('invite', [invite(9500)], 9500), serverLastMessageAt: 9500 };
+    const real = convo('real', [msg('1', 10)]);
+    expect(ids([empty, inviteOnly, real])).toEqual(['real', 'invite', 'empty']);
+  });
+
+  it('a legacy stub with no server floor keeps its rank (restored as having history)', () => {
+    const meta = { id: 'old', name: 'old', lifecycle: 'active', updatedAt: 500 } as never;
+    const stub = restoredConversationRow(meta, 'me');
+    expect(stub.hasRealMessage).toBe(true);
+    expect(ids([convo('empty', [], 9000), stub])).toEqual(['old', 'empty']);
+  });
+
+  it('a stub whose persisted fact is false sinks, one whose fact is true stays', () => {
+    const no = { ...convo('no', [], 9000), hasRealMessage: false };
+    const yes = { ...convo('yes', [], 10), hasRealMessage: true };
+    expect(ids([no, yes])).toEqual(['yes', 'no']);
+  });
+
+  it('persists the fact: real message true, notices alone false, an unsettled stub keeps its own', () => {
+    expect(toConversationMeta('c', convo('c', [msg('1', 7)]), 'me').hasRealMessage).toBe(true);
+    expect(toConversationMeta('c', convo('c', [notice('1', 7)]), 'me').hasRealMessage).toBe(false);
+    expect(toConversationMeta('c', convo('c', []), 'me').hasRealMessage).toBeUndefined();
+    expect(
+      toConversationMeta('c', { ...convo('c', []), hasRealMessage: true }, 'me').hasRealMessage
+    ).toBe(true);
+  });
+
+  it('orders the rows without activity by their seed, newest first', () => {
+    expect(ids([convo('a', [], 10), convo('b', [], 20)])).toEqual(['b', 'a']);
+  });
+
+  it('keeps a conversation whose history is not restored yet above the empty ones, by the server fact', () => {
+    const unrestored = { ...convo('unrestored', []), serverLastMessageAt: 50 };
+    expect(ids([convo('empty', [], 9000), unrestored])).toEqual(['unrestored', 'empty']);
   });
 });
 

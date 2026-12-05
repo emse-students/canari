@@ -2,9 +2,11 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
+import { eraseMailLocalDrafts } from './mailLocalDraft';
 import type { MailAccount } from './mailTypes';
 import {
   forgetMailPassword,
+  hasRememberedMailPassword,
   readRememberedMailPassword,
   type RememberedMailPassword,
   rememberMailPassword,
@@ -54,9 +56,10 @@ export interface MailContext {
   /** The device key (base64), or `null` while the Canari session is locked. */
   deviceKey(): string | null;
   /**
-   * The account's own address from its MiConnect identity, read client-side (owner, 2026-11-27:
-   * the sign-in asks ONLY the password - the address is never typed). `null` when the identity
-   * carries none.
+   * The account's own school address from its MiConnect identity, read client-side: what the
+   * sign-in PREFILLS and what D1 is read from before any sign-in (owner, 2026-11-29: the sign-in is
+   * an address and a password, the address prefilled when known). `null` when the identity carries
+   * none - the member then types it.
    */
   mailAddress(): Promise<string | null>;
 }
@@ -91,7 +94,7 @@ export type MailSessionState =
   | { kind: 'closed'; account: string | null };
 
 /** The part of `ZimbraSoapClient` the session uses (a test double needs only these). */
-export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close'>;
+export type MailSoap = Pick<ZimbraSoapClient, 'call' | 'exchange' | 'close' | 'restart'>;
 
 /** Reads one HTTP answer of the session (an upload, a download), or throws it typed. */
 export type HttpAnswerReader<T> = (response: HttpResponse) => T;
@@ -165,24 +168,20 @@ export class MailSession {
   }
 
   /**
-   * Signs in to the account's OWN mailbox - its address comes from {@link MailContext.mailAddress},
-   * never from what a user typed - with `password`, and remembers the password sealed under the
+   * Signs in to the mailbox `address` - the one the sign-in screen holds: prefilled from
+   * {@link MailContext.mailAddress} when the identity carries it, typed otherwise (owner,
+   * 2026-11-29) - with `password`, and remembers the address and the password sealed under the
    * device key when `remember` is set (forgets any remembered one otherwise). An address off the
-   * eligible domains is refused before a byte is sent (D1). A session already open is ended on the
-   * server once the new one is in place.
+   * eligible domains is refused before a byte is sent (D1); Partage still demands the mailbox's own
+   * password, and the relay admits on the Canari account's class. A session already open is ended
+   * on the server once the new one is in place.
    *
-   * @throws {MailError} `address_unknown`, `not_eligible`, `bad_credentials`, `not_signed_in` (a
-   * sign-out overtook it), ...
+   * @throws {MailError} `not_eligible`, `bad_credentials`, `not_signed_in` (a sign-out overtook it),
+   * ...
    */
-  async signIn(password: string, remember: boolean): Promise<MailAccount> {
+  async signIn(address: string, password: string, remember: boolean): Promise<MailAccount> {
     const epoch = ++this.epoch;
     Log.d('MAIL', `sign-in requested (remember: ${remember})`);
-    const address = await this.context.mailAddress();
-    if (epoch !== this.epoch) throw superseded();
-    if (address === null) {
-      Log.w('MAIL', 'sign-in refused: the account identity carries no address');
-      throw new MailError('address_unknown', 'no-identity-address');
-    }
     const name = normalized(address);
     if (mailClassOf(name) === null) {
       Log.d('MAIL', 'sign-in refused: the address is not on an eligible domain');
@@ -195,6 +194,9 @@ export class MailSession {
       await this.endQuietly(token);
       throw superseded();
     }
+    // The mailbox is named by the server's CANONICAL address from here on, never the spelling typed
+    // (an alias): the sealed entry, the renewal and the native watch's copy all compare that one.
+    const canonical = normalized(account.address);
     let remembered = false;
     if (remember) {
       const key = this.context.deviceKey();
@@ -205,7 +207,7 @@ export class MailSession {
           remembered = await rememberMailPassword(
             this.context.userId,
             key,
-            { account: name, password },
+            { account: canonical, password },
             this.store,
             () => epoch === this.epoch
           );
@@ -222,7 +224,7 @@ export class MailSession {
     }
     const previous = this.token;
     this.token = token;
-    this.authName = name;
+    this.authName = canonical;
     this.setState({ kind: 'ready', account, remembered });
     if (previous && previous !== token) {
       Log.d('MAIL', 'the session this sign-in replaced is ended on the server');
@@ -283,6 +285,19 @@ export class MailSession {
   }
 
   /**
+   * A RETRY STARTS ON A NEW CONNECTION. The member pressed "Réessayer" after a failure: nothing
+   * proves the connection the next call would reuse is alive, and a call still pending on it (an
+   * answer that never came) would hold every call queued behind it. `ZimbraSoapClient.restart`
+   * retires it - a call still in flight on it, a `SendMsg`, finishes, never cut - closes what drains
+   * from before a screen edge and aborts an open in flight; the retry opens a fresh connection. The
+   * session's token is untouched.
+   */
+  restartConnection(reason: string): void {
+    Log.i('MAIL', `the connection is restarted (${reason})`);
+    this.soap.restart(reason);
+  }
+
+  /**
    * Signs out: the epoch moves, the token is dropped and the remembered password forgotten BEFORE
    * the first await (a renewal or a sign-in in flight finds the epoch moved and installs nothing),
    * then the server is told, then the connection closed.
@@ -300,7 +315,12 @@ export class MailSession {
     const token = this.token;
     this.token = null;
     this.authName = null;
-    if (!options.keepRemembered) forgetMailPassword(this.context.userId, this.store);
+    if (!options.keepRemembered) {
+      forgetMailPassword(this.context.userId, this.store);
+      // What was being written belongs to the mailbox just left: a later sign-in, possibly to another
+      // mailbox, never finds it (and a seal in flight never lands after this).
+      eraseMailLocalDrafts(this.context.userId, this.store);
+    }
     this.setState({ kind: 'signed_out' });
     if (token) await this.endQuietly(token);
     this.soap.close();
@@ -457,8 +477,9 @@ export class MailSession {
 
   /**
    * Signs in again from the remembered password, or sets the state that asks for it. The address is
-   * the account's own (never the one stored beside the password): an entry for another address is
-   * removed, and an ineligible address is refused before a byte is sent.
+   * the one stored beside the password - the mailbox the member signed in to - and, while a session
+   * names its mailbox, it must be that one: an entry for another address is removed. An ineligible
+   * address is refused before a byte is sent.
    */
   private async renewFromRemembered(): Promise<void> {
     const epoch = this.epoch;
@@ -468,43 +489,37 @@ export class MailSession {
         : this.current.kind === 'needs_password' || this.current.kind === 'unavailable'
           ? this.current.account
           : this.authName;
+    // Nothing remembered is answered BEFORE the device key is asked for: an account with no entry
+    // is told "nothing remembered", never "the device is locked" - the lock would hide nothing.
+    if (!hasRememberedMailPassword(this.context.userId, this.store)) {
+      return this.nothingRemembered(known);
+    }
     const key = this.context.deviceKey();
     if (!key) {
       this.dropToken('device_locked', known);
       throw new MailError('session_expired', 'device-locked');
     }
-    const address = await this.context.mailAddress();
-    if (epoch !== this.epoch) throw superseded();
-    if (address === null) {
-      Log.w('MAIL', 'renewal refused: the account identity carries no address');
-      throw new MailError('address_unknown', 'no-identity-address');
-    }
-    const name = normalized(address);
-    if (mailClassOf(name) === null) {
-      Log.w('MAIL', 'renewal refused: the account address is not on an eligible domain');
-      throw new MailError('not_eligible', 'domain');
-    }
     const read = await readRememberedMailPassword(this.context.userId, key, this.store);
     if (epoch !== this.epoch) throw superseded();
-    if (read.kind === 'none') {
-      if (this.authName === null && this.current.kind === 'signed_out') {
-        Log.d('MAIL', 'nothing is remembered: the mailbox stays signed out');
-      } else {
-        this.dropToken('not_remembered', known ?? name);
-      }
-      throw new MailError('session_expired', 'not-remembered');
-    }
+    if (read.kind === 'none') return this.nothingRemembered(known);
     if (read.kind === 'unopenable') {
       forgetMailPassword(this.context.userId, this.store);
-      this.dropToken('remembered_unopenable', known ?? name);
+      this.dropToken('remembered_unopenable', known);
       throw new MailError('session_expired', 'remembered-unopenable');
     }
     const { remembered } = read;
-    if (normalized(remembered.account) !== name) {
+    const name = normalized(remembered.account);
+    if (this.authName !== null && name !== this.authName) {
       Log.w('MAIL', 'ERROR: the remembered password is for another mailbox - removed');
       forgetMailPassword(this.context.userId, this.store);
-      this.dropToken('not_remembered', name);
+      this.dropToken('not_remembered', known);
       throw new MailError('session_expired', 'remembered-other-account');
+    }
+    if (mailClassOf(name) === null) {
+      Log.w('MAIL', 'ERROR: the remembered address is not on an eligible domain - removed');
+      forgetMailPassword(this.context.userId, this.store);
+      this.dropToken('not_remembered', known);
+      throw new MailError('not_eligible', 'domain');
     }
     let signedIn: { token: string; account: MailAccount };
     try {
@@ -525,9 +540,22 @@ export class MailSession {
       throw superseded();
     }
     this.token = signedIn.token;
-    this.authName = name;
+    this.authName = normalized(signedIn.account.address);
     this.setState({ kind: 'ready', account: signedIn.account, remembered: true });
     Log.d('MAIL', 'the session was renewed from the remembered password');
+  }
+
+  /**
+   * A renewal found no remembered password: a mailbox never signed in stays signed out, any other
+   * asks for the password. Always throws, so the renewal's caller sees "the session ended".
+   */
+  private nothingRemembered(known: string | null): never {
+    if (this.authName === null && this.current.kind === 'signed_out') {
+      Log.d('MAIL', 'nothing is remembered: the mailbox stays signed out');
+    } else {
+      this.dropToken('not_remembered', known);
+    }
+    throw new MailError('session_expired', 'not-remembered');
   }
 
   /** The session is over with nothing to renew it now: the password is asked for `account`. */

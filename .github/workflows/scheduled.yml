@@ -371,6 +371,21 @@ jobs:
           set -euo pipefail
           bash infrastructure/authentik/blueprint-drift.sh released-prod/infrastructure/authentik/apply-blueprints.sh
 
+      # NO CACHED DECISION ON PRODUCTION MICONNECT (2026-11-30): server and worker run with
+      # AUTHENTIK_CACHE__TIMEOUT_FLOWS/POLICIES=0, read from each container (deploy-stack.sh caches,
+      # read-only). RED once the released tree carries the stable's step that writes them (its compose
+      # file names them): a missing value then means someone took it off. Before that release, a
+      # warning saying the next stable will write them - the morning preflight warns the same way.
+      - name: Check production MiConnect plans from no cache
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if grep -q '^      AUTHENTIK_CACHE__TIMEOUT_FLOWS: "0"$' released-prod/infrastructure/authentik/compose.yml; then
+            bash infrastructure/authentik/deploy-stack.sh caches --project miconnect
+          else
+            bash infrastructure/authentik/deploy-stack.sh caches --project miconnect --warn
+          fi
+
       # THE PROFILE EDITOR'S REACH: the account Canari writes MiConnect profiles with holds nothing
       # beyond the RELEASED blueprint's grant, and every write it authored went through its one write
       # path (editor-reach.sh, read-only). The script is main's, the allowlist the released file's.
@@ -418,7 +433,8 @@ jobs:
           bash infrastructure/authentik/deploy-stack.sh preflight --project miconnect --newer keep
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
-  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER?
+  # DO THE PUBLIC NAMES THE ESTATE DEPENDS ON STILL ANSWER? (Le Cercle too since 2026-12-03: its
+  # health body, its schema and its latency; same issues, same cadence)
   #
   # 2026-11-05: two outages, 25 minutes and five hours, were a public name whose tunnel had no live
   # connector, and nothing reported either. One reader (`upstream-reachability-report.sh`) asks every

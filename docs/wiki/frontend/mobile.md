@@ -16,7 +16,7 @@ Canari runs as a native mobile app on Android and iOS via Tauri 2, using the sam
 | WebSocket auth | `canari_ws_token` cookie | `?token=` query param (cookie not sent on cross-origin WS) |
 | MLS snapshot | Argon2 in worker thread → IndexedDB | Direct filesystem write under `mls_bin_write_lock` |
 | Prekeys | 50 OTKPs | 200 OTKPs (more frequent offline periods) |
-| Push notifications | — | FCM (Android), APNs via FCM (iOS) |
+| Push notifications | - | FCM (Android), APNs via FCM (iOS) |
 
 ## Which implementation a build ships, and why it is not a runtime choice
 
@@ -91,7 +91,7 @@ save and KeyPackage commands fall back to that cache. Resolving per call would i
 
 ### Tauri-specific MLS
 
-- **Epoch caching**: `_epochByGroupId` + `refreshEpochCache()` — Tauri cannot read the WASM group directly, so epoch is cached and refreshed after each queue item, Welcome, and commit.
+- **Epoch caching**: `_epochByGroupId` + `refreshEpochCache()` - Tauri cannot read the WASM group directly, so epoch is cached and refreshed after each queue item, Welcome, and commit.
 - **Queue priority**: `group_reset` control → Welcome queue → application queue.
 - **Filesystem state**: MLS state persisted under `mls_bin_write_lock` (no IndexedDB).
 
@@ -430,14 +430,14 @@ iOS push work there.
 
 **Branch on the runtime helpers, not on ad-hoc checks:** `isIosTauriRuntime()` and
 `isMobileTauriRuntime()` in `appVersion.ts`. Several behaviours shipped Android-only and had to be
-widened to all-mobile afterwards (heartbeat, notification suppression, `reloadStateFromDisk`) —
+widened to all-mobile afterwards (heartbeat, notification suppression, `reloadStateFromDisk`) -
 when adding one, decide deliberately which of the two it belongs to.
 
 **A WebView has no download manager, so `<a download>` is a silent no-op on both platforms.**
 Saving a file on the web is an instruction to the *shell*, not to the page: Chrome and Safari own a
 download manager, Android's WebView forwards the request to a `DownloadListener` the host app must
 install, iOS needs a `WKDownloadDelegate`. Tauri installs neither. The anchor click still dispatches
-and still "succeeds", so there is no exception to catch and nothing in any log — which is how eleven
+and still "succeeds", so there is no exception to catch and nothing in any log - which is how eleven
 download buttons shipped dead on mobile without a single report until someone tried one. Everything
 that saves a file goes through `utils/fileDownload.ts`, which keeps the anchor on the web and writes
 through the native save dialog on Tauri (`ACTION_CREATE_DOCUMENT` on Android, the document picker on
@@ -487,13 +487,13 @@ matches it - without one, a second save became `X.mp3 (1)` and lost its type. Tw
 - **Never ask for a directory.** Android's storage access framework offers a *document* picker;
   `dialog.open({ directory: true })` has no equivalent there. `save()` is the portable shape.
 - **`fs:default` is READ-ONLY.** It grants reading the app-specific directories and creating them,
-  nothing more — so `fs` appearing in `capabilities/default.json` says nothing about whether a write
+  nothing more - so `fs` appearing in `capabilities/default.json` says nothing about whether a write
   is allowed. `fs:allow-write-file` is what makes this work, and like every ACL gap it builds, ships
   and installs before rejecting on a user's device. `tauriCapabilities.test.ts` pins it by command
   name. The destination itself needs no broad grant: the dialog plugin adds whatever the user picked
   to the `fs` scope.
 
-**Kotlin nested types go on the outer class body, never inside a companion object** — declared
+**Kotlin nested types go on the outer class body, never inside a companion object** - declared
 there they are unreachable by class name, and the failure only appears in the release build, which
 is the [first real Kotlin compile](../cicd.md).
 
@@ -651,6 +651,29 @@ removing the read-side call fails it; a line this build stored, capped or not, n
 writer's amplification test pins at zero, and it would buy nothing: the read-side pass already
 covers every line, and it also covers whatever a FUTURE rule change finds in lines stored today.
 
+### A line lost at a record seam is counted, not inferred (1.8.4)
+
+**The question.** In the iPhone ring pulled on 2026-11-26 the line naming a sweep's cause was absent
+while the pass's own line was present, with a record seam at that exact spot. The audit of
+`appLog.ts` found no defect (a batch is one record, a failed write re-queues its lines in front of the
+ones that arrived, the only silent drops are the memory bound and the capture re-entrancy guard, both
+counted in the header) - but nothing PROVED it, and a pulled ring did not carry the counters.
+
+**The proof, in the ring.** Every line gets a sequence number when it is captured (per session, from 1,
+kept through a re-queue); every record stores its `session`, `firstSeq`, `lastSeq` and `droppedFront` (the
+numbers the memory bound dropped from its front). `readAppLog` compares each record with the HIGHEST
+number an earlier record of THE SAME session reached (two tabs interleave; an older build's record has no
+numbers and is skipped) and `countSeamGaps` counts what is missing, minus what `droppedFront` explains:
+`G` is the UNEXPLAINED loss only, and a memory-bound drop (counted in `D`) is not in it. A number stored
+twice is counted as overlap. The export header says it: `# N lines - ... - D lines dropped - G lines
+missing at a record seam - O lines stored twice`, or `record seams not measured` when the records were
+not read (no storage, a discarded log, a failed read). A non-zero `G` is also ONE `[APPLOG]` warning per
+gap, keyed durably by the record's key (`canari_applog_gaps_said`), so an export never repeats it. A
+seam that loses lines with `D` at 0 is a defect of the writer, and the next iPhone pull now says which it was.
+
+Tests (`appLog.test.ts`): the pure seam rule, the high-water mark (1-10, 5-7, 11-12 is no hole), the front-drop subtraction, a record removed from the middle reported once and not again, a re-queued failed write, a memory drop, ring eviction, two sessions interleaved, and `null` when not read. Reading owed:
+[reading entry](../backlog.d/reading-owed-the-in-app-log-reports-a-lost-line-at-a-record-seam.md).
+
 ### The push service's lines in the in-app log (2026-11-04)
 
 **The log above is the WebView's console, and the Android push service is not in it.** The FCM
@@ -802,7 +825,7 @@ compiler compares:
 | `gen/android/…/AndroidManifest.xml` | Android | What is actually compiled into the APK |
 
 **A path restriction written for iOS has no effect on Android.** The two platforms express the claim
-in different places, and `assetlinks.json` — Android's half of the verification — has no notion of a
+in different places, and `assetlinks.json` - Android's half of the verification - has no notion of a
 path at all: on Android the filtering can only live in the intent-filter. That is not a detail of
 this codebase, it is how the two systems differ, and it is why the lists must be generated rather
 than maintained side by side. `androidAppLinkPaths()` does the translation (`/x/*` → `pathPrefix`,
@@ -810,7 +833,7 @@ anything else → exact `path`; Android has no negation, so what is not listed i
 and `appSiteAssociation.test.ts` fails when any of the three drifts.
 
 **A host with no path attribute claims the entire host.** Android shipped exactly that, so the app
-captured `/auth/callback?code=…&state=…` — the OIDC redirect belonging to whichever browser had
+captured `/auth/callback?code=…&state=…` - the OIDC redirect belonging to whichever browser had
 started the login. The browser never completed its round trip and returned to the login page, on
 every retry; only phones with the app installed were affected, and only in browsers that honour App
 Links, which is why it read as "some people, some browsers". Never widen this claim to a bare host,
@@ -825,7 +848,7 @@ https://digitalassetlinks.googleapis.com/v1/statements:list
 ```
 
 Both association files are prerendered by SvelteKit (`routes/.well-known/`) and served by nginx from
-`build/.well-known/`, so they follow the ordinary deploy — see [`seo.md`](seo.md) for that pipeline.
+`build/.well-known/`, so they follow the ordinary deploy - see [`seo.md`](seo.md) for that pipeline.
 
 ### Leaving an in-app browser for the app
 
@@ -868,7 +891,7 @@ Whether Messenger, Instagram, Facebook and Threads hand a tapped `fr.emse.canari
 `intent:` to the system at all is the owner's reading ([leaving-in-app-browsers](leaving-in-app-browsers.md#4-what-the-owner-reads-on-his-phone)):
 no bench phone carries a Meta app.
 
-### How a deep link actually reaches the app — two paths, only one of them gated
+### How a deep link actually reaches the app - two paths, only one of them gated
 
 Every deep link (`fr.emse.canari://chat/<groupId>`, the OIDC callback, a Stripe return, an App Link)
 enters through `hooks.client.ts`, but **by one of two mechanisms depending on whether the app was
@@ -876,14 +899,14 @@ already running**, and they do not have the same failure modes:
 
 | The app was… | Mechanism | Needs a capability grant |
 |---|---|---|
-| running (foreground or backgrounded) | `onOpenUrl` — an event channel the Rust side registers | **no** |
-| closed | `getCurrent()` — a plugin **command** | **yes** (`deep-link:default`) |
+| running (foreground or backgrounded) | `onOpenUrl` - an event channel the Rust side registers | **no** |
+| closed | `getCurrent()` - a plugin **command** | **yes** (`deep-link:default`) |
 
 `deep-link` was absent from `capabilities/default.json` entirely, so `getCurrent()` rejected with
 `deep-link.get_current not allowed` on every launch and every cold-start deep link was lost:
 tapping a message notification with the app closed opened Canari on the default route and left it
 there (WP-DEEPLINK-1, fixed `916ed696`). **A plugin declared in `Cargo.toml` and configured in
-`tauri.conf.json` is still granted nothing** — see
+`tauri.conf.json` is still granted nothing** - see
 [`development.md`](../development.md#contracts-the-compiler-does-not-check), and
 `tauriCapabilities.test.ts`, which now fails on the gap.
 
@@ -891,8 +914,8 @@ Two consequences worth carrying:
 
 - **The warm path passing says nothing about the cold one.** Anyone checking a deep link has just
   used the app, so they check the ungated path. `check H` in
-  [`device-verification.md`](../device-verification.md) must be run **twice** — backgrounded and from
-  a killed process — and that is why NOTIF-7 does.
+  [`device-verification.md`](../device-verification.md) must be run **twice** - backgrounded and from
+  a killed process - and that is why NOTIF-7 does.
 - **This is not platform-specific.** One capability file, one `hooks.client.ts`: iOS was equally
   affected and has never been checked on hardware.
 
@@ -1123,9 +1146,61 @@ Notification Center over an open app was lost. The fix:
   `quickReplyDrain.test.ts` (the sweep before any take), and `an_android_hand_over_*` and
   `the_sweep_reads_the_waiting_ids_without_claiming_them` in `quick_reply_tests`. Read on a phone (2026-11-22, `1.7.3-alpha.6`)
   and pinned by `quickReplyDrain.test.ts` for the page that dies holding a reply.
-- `CanariHandleQuickReplyAction` asks the fact first (`canari_ios_page_holds_mls`, Rust
-  `live_manager_in_process`).
-- When a manager is loaded, `CanariHandQuickReplyToPage` APPENDS the reply to
+- **`CanariHandleQuickReplyAction` asks THE fact the refusal reads first, as Android does (2026-11-30):
+  the foreground guard** (`canari_ios_foreground_guard_holds`, Rust `foreground_is_active`), and logs
+  the route (`route PAGE` / `route NATIVE (foreground guard released)`). Held - the page in front,
+  Notification Center pulled over it, or its leave still in flight - a native encrypt would be
+  refused, and the running page sends the reply. Released, the page has handed the state over at its
+  leave (the leaving deliveries, the outbox hand-off that parks every later MLS operation until the
+  return, the checkpoint, then `pause_mls_foreground`), so the NATIVE drain is the sender:
+  `CanariSendQuickReplyNatively`, from `mls.bin`, which that leave made current - when its
+  checkpoint succeeded: a FAILED checkpoint still releases (`runLeave`'s `finally`), over a live
+  manager ahead of the file, and a native send then re-issues a generation it spent. Rare (a failed
+  seal or write at the leave), not closed here: [entry](../backlog.d/p2-a-failed-leave-checkpoint-releases-the-guard-over-a-live-manager-ahead.md).
+  "Delivered" is decided on THE REPLY'S OWN ID (`receivedAts[messageId]`, every entry the drain sent,
+  a receive time of 0 included - else the durable record `outbox_sent.ndjson`, read under the mirror
+  lock by `CanariOutboxSentReceivedAt`, since the reply's journal append is outside that lock and a
+  push's or the retry's drain may send it first: its row, banner and read mark are still this
+  branch's to write), never on "nothing remaining": with the guard released the mirror
+  also holds the page's handed-off lines, so a reply delivered beside one left queued wrote no row,
+  kept its banner and invited a second send (review of #4304, M1). An undelivered native reply stays
+  a native line of the mirror (kept by the page's write, adopted at its return), and says so: the
+  pending-sync notice and the outbox retry (`CanariMaybeNotifyPendingSync`); a delivered one beside
+  entries still queued schedules their retry with no notice. The drain itself asks the guard before
+  its encrypt, so the refusal it would meet in front is said as expected (`the foreground guard
+  holds - the page sends its own queue`), never as `encryptQueuedMessages: ok=false`.
+  **The guard is partly a DEADLINE.** It is the in-flight critical section OR a deadline the page's
+  10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
+  (`pause_mls_foreground`); a leave that never ran it - its hold failed, or the page was frozen
+  first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
+  page ([the failed hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
+  to the page, whose MLS operations are parked by then: its send waits for the return, the page
+  answers `pending`, and the line leaves with the next native drain once the release has run.
+  **Why the fact changed.** The route was "a manager is loaded" (`canari_ios_page_holds_mls`,
+  `live_manager_in_process`), which stays true for an app in the background. Read on the iPhone 12
+  (`1.6.12-alpha.2`):
+  the app on the home screen, a reply handed to the page, 25.9 s of background time, the expiry, the
+  pending-sync notice, and the reply left only when the app was opened by hand. Whichever of the two
+  causes the entry named held - WebKit suspends the page's content process with the app, whatever
+  task the app holds; the page parks its sends at the hand-off - neither can be fixed on the page's
+  side, and the native drain is what the hand-off exists to hand to. **Considered and refused:**
+  encrypting through the page's live manager from the native shell (a second sender of a state the
+  page's protocol has already handed to `mls.bin`), and keeping WebKit's content process awake (no
+  public API; an evaluated promise holds it only by an implementation detail).
+  **One case still goes to the page with the guard released:** NO push context at all
+  (`push_context.json` absent, a session whose device key never reached it) while the page holds a
+  manager - the native drain cannot send it, and the page, which needs no context (L2), sends it at
+  its return (its take drops another account's line, said as lost). A context of ANOTHER account is
+  not that case: another account is signed in, and the reply is refused and said "not sent" (review
+  of #4304, S1).
+  **Left, and named:** a reply routed to the page while the guard held whose app then leaves before
+  the page settled it - the hand-off parks the send, the page answers `pending`, and the page's own
+  mirror line leaves with the next native drain.
+  **Read on the iPhone 12 on `1.8.4-alpha.9` (2026-12-01):** a reply from a card over the app on the
+  Home screen went `route NATIVE`, `drainOutboxBackground: 1 sent, 0 remaining`, and reached the peer
+  once without the app being opened ([readings](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
+- When the guard holds, `CanariHandQuickReplyToPage` APPENDS the reply to
   `pending_quick_replies.ndjson` (one `O_APPEND` line) and dispatches `canari:quick-reply`.
 - **The line is SEALED and names the ACCOUNT THE NOTIFICATION WAS ADDRESSED TO (reviews A2, M3).**
   Its plaintext is `{"replyId","accountId","groupId","text","notifiedAt","repliedAt"}`, sealed under
@@ -1177,10 +1252,11 @@ Notification Center over an open app was lost. The fix:
   the throw: `OutboxEnqueueError` for a refusal before any write (no storage layer, the write
   failed), `MessageWrittenError` (`$lib/utils/chat/messageWrittenError.ts`) once the row is on disk.
   The drain answers a `MessageWrittenError` "pending". Putting it back sent it twice.
-- **A SUSPENDED PAGE GETS THE TIME TO SEND THE REPLY (reviews A1, H1).** The decision cannot move to
-  "the app is active": `canari_ios_page_holds_mls()` stays true while the app is in the background
-  with its manager warm, and a native write under a warm manager is persisted over. What changed is
-  the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
+- **A PAGE HANDED A REPLY GETS THE TIME TO SETTLE IT (reviews A1, H1).** (Until 2026-11-30 this was
+  "a suspended page gets the time to send the reply": the route then handed a backgrounded app's
+  reply to its page, and the reading above refuted that the page sends it in that time. The route is
+  now the guard, so the page receives a reply while it runs, or one the native side cannot send.)
+  What the hold changes is the WAIT. `CanariHoldQuickReply` begins a background task and keeps the response's completion
   handler, BEFORE the line is written. The page acknowledges each reply with how its OUTBOX SETTLED
   it, never merely that it queued it: `OutboxController.awaitSettled` answers `sent`, `failed` (a
   failed row the page shows) or `pending` (still queued, and no running flush can move it before a
@@ -1215,8 +1291,9 @@ Notification Center over an open app was lost. The fix:
   thread - an end is never left queued behind a handler that saw the id gone (round 4). Each task is
   ended exactly once. The expiry is iOS's own end
   of the background time, not a clock of ours: it logs an ERROR naming the reply and reads it as
-  pending; the reply is in the page's queue or in its file. Whether a suspended WebView's JavaScript
-  runs inside that background time is a reading owed on the iPhone.
+  pending; the reply is in the page's queue or in its file. On `1.6.12-alpha.2` this expiry WAS the
+  path for every reply typed over a backgrounded app; since the route reads the guard, those go
+  native and the expiry is left to a page that stopped running mid-settle.
 - **One loss is left, and it is named:** the take CLAIMS the file (a rename) before the page sends.
   A process that dies between that claim and the send's durable write (the echo plus outbox entry)
   loses the replies of that take. A take-then-acknowledge file, as the push cache has
@@ -1429,13 +1506,13 @@ right answer for a given install, and **the app has to work it out at runtime**.
 > an `.aab`, so the binary users get from Play is re-signed by **Google Play App Signing**, while the
 > APK attached to the same GitHub release is signed with our upload key. Different signatures means
 > Android refuses the install outright (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`), and switching sides
-> requires uninstalling first — which wipes `mls.bin`, the keystore entry and the whole local message
+> requires uninstalling first - which wipes `mls.bin`, the keystore entry and the whole local message
 > history. So sending a sideloaded user to the Play Store is not a slightly wrong link, it is a dead
 > end that ends in data loss if they follow it far enough. The update target is a **runtime fact**,
 > never a build-time constant, and that is why the store URLs are plain constants in `appVersion.ts`
 > with no env plumbing behind them: the thing that varies is the *install*, not the build.
 
-`android.yml` must therefore keep attaching the APK to every GitHub release — it is the only
+`android.yml` must therefore keep attaching the APK to every GitHub release - it is the only
 update path sideload users have.
 
 ### The install-source probe
@@ -1447,19 +1524,19 @@ update path sideload users have.
 | Map it to `'play' \| 'sideload'` and pick a target | `probeAndroidInstallSource` / `buildUpdateTarget` in `appVersion.ts` |
 
 Kotlin uses `packageManager.getInstallSourceInfo(packageName).installingPackageName` on API ≥ 30
-(`Build.VERSION_CODES.R`) and the deprecated `getInstallerPackageName` below it — `minSdk` is under
+(`Build.VERSION_CODES.R`) and the deprecated `getInstallerPackageName` below it - `minSdk` is under
 30, so the version guard is required, not defensive. `com.android.vending` is Google Play; anything
 else (or nothing at all, which is what `adb install` leaves) is a sideload. No `<queries>` manifest
 entry is needed: reading the installer *name* is not subject to package-visibility filtering.
 
-The file hop is the same cross-process pattern as `push_context.json` and `get_native_flags` —
+The file hop is the same cross-process pattern as `push_context.json` and `get_native_flags` -
 Kotlin writes into `MlsContextLoader.tauriDataDir(context)`, Rust reads the same directory through
 `app.path().app_data_dir()`. It is deliberately **not** a Tauri plugin: a new local plugin forces
 `gen/android/tauri.settings.gradle` and `app/tauri.build.gradle.kts` to be regenerated, which risks
 clobbering the hand-maintained `AndroidManifest.xml`, and this needs no ACL, no `build.rs` and no
 capability entry. Nothing type-checks either end of that path, so
 `src/lib/mobile/installerPackageContract.test.ts` pins the filename, the directory helper, the
-command registration in `generate_handler!` and the `com.android.vending` literal — the same role
+command registration in `generate_handler!` and the `com.android.vending` literal - the same role
 `fcmCacheFields.test.ts` plays for the FCM cache.
 
 A failed or empty probe resolves to `'play'` **and logs a warning**: every build carrying this code
@@ -1471,7 +1548,7 @@ entirely off Android, where there is only ever one possible target.
 
 ### What actually prompts
 
-Only `minClientVersion` does. There is no optional update prompt — the store handles ordinary
+Only `minClientVersion` does. There is no optional update prompt - the store handles ordinary
 updates, and `/settings` shows the installed version passively. See
 [admin](modules/admin.md#platform-configuration-adminplatform) for the rollout-timing trap that
 comes with raising the minimum.
@@ -1519,16 +1596,70 @@ altool failure, a validation rejection included, still fails the step.
 - Budget: ~30 seconds; 2 MB media cap
 
 The NSE shares data with the main app via App Group `group.fr.emse.canari`:
-- `push_context.json` — device ID, user ID, backend base URL, push token. No key material: the
+- `push_context.json` - device ID, user ID, backend base URL, push token. No key material: the
   device key comes from the shared keychain item `mls_bg_key_<alias>` (see
   [auth](modules/auth.md) "Where the key lives")
-- `mls.bin` — read-only copy of the persisted MLS state, rewritten at EVERY write of the state (below); the NSE never writes it
-- `graine_seeds.json` — the salon seed mirror, SEALED at rest; only Rust opens it (see "The native caches are sealed at rest")
-- `push_secret.txt` — read-only mirror of the PushSecret for backend fetch paths
+- `mls.bin` - read-only copy of the persisted MLS state, rewritten at EVERY write of the state (below); the NSE never writes it
+- `graine_seeds.json` - the salon seed mirror, SEALED at rest; only Rust opens it (see "The native caches are sealed at rest")
+- `push_secret.txt` - read-only mirror of the PushSecret for backend fetch paths
 
 (`channel_keys.json`, the epoch-key mirror Graine replaced, had no reader left; the first run of a 2026-10-22 build deletes it.)
 
 The NSE does **not** write `mls.bin`, process Welcome pushes, or drain the outbox. Those remain app-process responsibilities.
+
+### The extension's memory budget (2026-12-01)
+
+**The limit is the kernel's, 65 MB of physical footprint on an iPhone 12** (`memorystatus: CanariNotifications
+exceeded mem limit: ActiveHard 65 MB (fatal)`), and a kill gives the member the generic "<sender> / New
+message" banner, no actions (so no quick reply) and no communication donation.
+
+**Measured on the bench iPhone 12, `1.8.4-alpha.8` (build 100800408), two DMs to the killed app:** the
+kernel killed the extension 35-39 ms after `didReceive`, both times, and the app's next drain wrote
+`[NSE_OUTCOME] {"outcome":"killed","stage":"decrypt","stateKB":31593,"peakMB":33}` for each. `mls.bin`
+was 32 351 336 bytes (read over `house_arrest`). The account was at its device limit, and every key
+package round had persisted fifty private bundles, then had its fallback refused
+(`DeviceLimitReachedError`) and never sent the pool: the app's census read **11 601 bundles (11 600
+one-time) from 232 mint instants**, growing by about 850 in 25 minutes. At ~2.4 KB a bundle, that is
+most of the 31 MB.
+
+**Why 31 MB of state was fatal: the state was held four times at once.** Swift read the file into a
+heap `Data` (the 33 MB the marker carries, entering `decrypt`), Rust copied it (`to_vec`), decrypted it
+into a plaintext, and built the keystore from that plaintext while it was still alive. Not a
+regression of `1.8.4`: the extension's decrypt path, the Rust push loader and the key package round are
+unchanged since `1.8.3`; what changed is the account's state. The last decrypted run read on this
+phone was `1.8.0-alpha.4` (2026-11-23, [device-verification](../device-verification.md)).
+
+**The fix, at both ends:**
+
+- **The extension maps `mls.bin` (`Data(..., options: .alwaysMapped)`) and reads it ONCE per run**,
+  handed to the direct decrypt, the locality read and the commit catch-up (each re-read it before).
+  Clean file-backed pages are not in the footprint; the app replaces the file by tmp + rename, so a
+  mapping never sees it change.
+- **The push paths load a read-only VIEW** (`MlsManager::load_for_push`, `background.rs`
+  `load_manager_for_push`, shared with Android): the blob is borrowed, the plaintext is released as
+  soon as it is parsed, and every `KeyPackage` entry is dropped AS IT IS READ
+  (`byte_compat::skipping_storage_prefix`) - only a Welcome consumes a key package, and these paths
+  process none. The view REFUSES to be written (`MlsError::PartialStateNotWritable`): its bytes would
+  erase the pool this device published. `mls-core/tests/push_view_memory.rs` counts every allocation
+  and fails if the view's heap peak exceeds 1.25x the sealed blob (measured 1.00x; the writable load,
+  2.03x, is printed beside it and not asserted), and the view logs at debug how many key package
+  entries it skipped - the CI gate this process has, since nothing in CI runs the extension.
+- **The leak itself:** `BaseMlsService.publishMintedRound`, the one publish step of the web and the
+  native round, forgets the pool when the FALLBACK's publication throws - the pool's request is only
+  made after it, so no peer can hold one of them. A pool whose own request failed is kept: it may
+  have landed. See [key-package-pool](../protocols/key-package-pool.md).
+
+**What it does not do:** the 11 600 bundles already on the bench phone are not reclaimed (nothing can
+prove they were never published); the 84-day prune takes them, or a sign-out. And an account at its
+device limit still runs a refused round at every external join - wasted work, now without growth.
+
+**Every stage says its footprint.** `didReceive` logs `footprintMB=<now> processPeakMB=<p>` and every
+`trace.mark` logs `[CanariNSE] stage=<s> footprintMB=<now> peakMB=<run peak> processPeakMB=<p>`.
+`peakMB` is the RUN's peak, the largest footprint sampled at its stages - the value `[NSE_OUTCOME]`
+records. `processPeakMB` is the kernel's ledger (`ledger_phys_footprint_peak`): it also counts an
+allocation that came and went between two samples, but it spans the PROCESS, which the system reuses
+across pushes, so it is a separate field and never a run's record. A stage that starts costing memory
+is seen in a reading before jetsam is the one to say it.
 
 ### Communication notifications (owner, 2026-11-21)
 
@@ -1912,10 +2043,10 @@ says why.
 
 **It also never sees a silent frame, so it can never cancel anything.** The extension runs on
 `mutable-content: 1` ALERT pushes only; a `content-available: 1` background push is MEANT for the app.
-So `channel_read` — the frame that clears a salon's notification after it was read on another device
-— is the app's to handle, and listing it in the extension's switch (as it was until 2026-08-16) is a
+So `channel_read` (the frame that clears a salon's notification after it was read on another device)
+is the app's to handle, and listing it in the extension's switch (as it was until 2026-08-16) is a
 branch that cannot execute. The removal itself must key on `threadIdentifier`, since the identifier
-differs between the two posters — see [social-service](../services/social-service.md) "Cross-device
+differs between the two posters - see [social-service](../services/social-service.md) "Cross-device
 read dismissal".
 
 #### Silent frames reach the app through a method Canari ADDS (2026-10-17)
@@ -2097,6 +2228,11 @@ DOM, never on `themeStore.isDark`** (2026-10-01): the bar's `onMount` runs befor
 said light, were filed as light, and the switch to light found "light" already drawn - the resting
 glyphs stayed `#e4e6eb` on the light bar until a relaunch. Since the plugin REBUILDS its items on
 configuration - clearing every badge - the dot is sent again after each one.
+**A badge is sent only for a tab the plugin holds** (2026-12-05): `places` leads the bar while a
+reconfiguration is in flight (the Mail gate opens a few hundred ms after load, the glyphs are still
+drawing), and `setBadge('mail')` reached a 4-tab bar, refused with `unknown tab id: mail` once per cold
+start. The effect iterates the ids `configureTabBar` last answered (`configuredIds`), and that answer
+re-runs it for the new tab.
 
 **Nothing here has run on an iPhone.** `NativeTabBar.svelte.test.ts` pins what Canari ASKS of the
 plugin (mocked); `ios.yml`'s dispatch compiles the Swift; how the bar LOOKS, where the reserve
@@ -2330,7 +2466,7 @@ the eight `--text-*` tokens of `app.css` AND their `--text-*--line-height` multi
 `canari.xcodeproj/project.pbxproj` is **hand-maintained** (not xcodegen). Key details:
 - Three targets: `Canari` (app) + `CanariNotifications` (NSE) + `CanariShare` (the Share Extension, `canari_Share/`, [sharing](sharing.md#share-in-ios---the-path)); both extensions are embedded by the app's "Embed Foundation Extensions" phase, and `.github/scripts/ios-extensions.sh` FAILS both `ios.yml` builds unless `PlugIns/` holds exactly the two
 - Custom URL scheme, `NS*UsageDescription` keys
-- `FirebaseAppDelegateProxyEnabled` — must stay enabled
+- `FirebaseAppDelegateProxyEnabled` - must stay enabled
 - Localized `InfoPlist.strings` (fr/en `PBXVariantGroup`)
 - `aps-environment: production` for TestFlight/App Store
 - Provisioning profiles: three named profiles matching `PROVISIONING_PROFILE_SPECIFIER` - `Canari`, `CanariNotifications`, `CanariShare` (secrets `APPLE_PROVISIONING_PROFILE`, `_NSE`, `_SHARE`) - team "Les Rootz" `4CLNB8SR6L`. The share extension's carries the App Group only
@@ -2560,6 +2696,35 @@ warning - where it previously reached the orphan, which no one could see. Gated 
 WebView itself, so the override is deleted rather than doubled). **Owed: one Mi 9T reading on the
 next pre-release - switch the navigation mode twice, then CDP must list ONE page and a salon text
 refused before the switch must come back to its composer.**
+
+### `AppOps: attributionTag  not declared in manifest` is the system's audio service, not this app (2026-12-05)
+
+The Mi 9T (Android 16) logs `E AppOps: attributionTag  not declared in manifest of fr.emse.canari`
+about 20 times an hour of ordinary use and 208 times in 11 minutes of calls. **No Canari code
+passes an attribution tag**: nothing in the app or its plugins calls `createAttributionContext`,
+and the manifest declares no `<attribution>`. Read on the phone on 2026-12-05, `1.8.7`:
+
+- **The tag is EMPTY, not missing.** The two spaces are the whole tag: the bytes of the line read
+  `attributionTag`, two spaces, `not declared`. Android writes `null` for an absent tag, so the
+  caller hands `""`, which no manifest can declare (an `<attribution>` needs a non-empty
+  `android:tag`) and which the app could not opt out of anyway.
+- **The writer is `system_server`** (uid 1000, its binder threads), and the line comes in PAIRS.
+- **The pairs are the start and the finish of `CONTROL_AUDIO` and `CONTROL_AUDIO_PARTIAL`.** The
+  pair at `22:42:15.128/.129` is, to the millisecond, the `Access` start of those two ops in
+  `adb shell dumpsys appops --package fr.emse.canari`, with `duration=+10s33ms`; the next pair at
+  `22:42:25.161/.162` is their finish. The system UI's own pairs (`03:34:24.724/.725`, then
+  `03:34:27.403`) match its `CONTROL_AUDIO` access of `+2s679ms` the same way.
+- **Every app that plays sound draws it.** In the same buffer the line names the system UI (54) and
+  another installed app (several hundred), neither of which shares any code with Canari.
+
+So each audio playback this phone's audio framework tracks (a ring, a notification sound, the call's
+audio, a WebView media element) costs two pairs, which is why a call of a few minutes, with its rings
+and its routing changes, logs hundreds. The cause is the platform's audio service starting its
+audio-control ops with an empty tag, and the fix belongs there; there is nothing to declare and
+nothing to stop passing in this app. **How to re-read it**: `adb logcat -v uid,threadtime | grep
+attributionTag` beside `adb shell dumpsys appops --package fr.emse.canari | grep -A3 CONTROL_AUDIO` -
+a pair whose instant is NOT an access of those two ops would be a new cause, and is worth a new
+entry.
 
 ### Wry main pipe patch
 
@@ -2820,8 +2985,62 @@ edge no longer reaches the home indicator is given `safeAreaInsets.bottom == 0` 
 was shrinking - ~56 pt with the keyboard up on the chat list, the header off the screen - and nothing
 moved it back once the content shrank under it; the page saw nothing. `CanariClampDocumentScroll`
 runs on every change of the scroll view's offset and content size (KVO) and at the end of the
-keyboard animation, puts an offset outside `[-inset.top, contentSize - bounds + inset.bottom]` back
-on its edge, and leaves a drag, its deceleration and its bounce to UIKit.
+keyboard animation, puts an offset outside `[-inset.top, contentSize - bounds]` back
+on its edge (the range ignores a bottom inset since 2026-11-30, below), and leaves a drag, its deceleration and its bounce to UIKit.
+
+**The frame is the keyboard's ONE inset, on both sides (2026-11-30).** On the iPhone 12
+(`1.8.0-alpha.6`, 2026-11-24) the page twice read `keyboard open 602px` for a 301 pt keyboard, the
+screen blank below a 195 px page and the native "+" stranded mid-screen until the keyboard hid
+([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+Two sources had taken the keyboard off: the shell's frame and WebKit's own scroll-view inset. #4058
+detached WebKit's keyboard observers (`CanariDetachWebKitKeyboardInset`); three more pieces make the
+frame the only source whatever survives:
+
+- **Why the screen stayed blank.** The settled line read `native offset=301.0 content=543.0
+  bounds=543.0`: the document scrolled one keyboard up, so the 543 pt view showed the empty space
+  below a 195 px page. `CanariClampDocumentScroll` left that offset alone because its range added
+  `adjustedContentInset.bottom`, and WebKit's inset had opened that range. **The range is now the
+  content's alone** (`contentSize - bounds`). Nothing of the shell's insets the bottom (the page is
+  edge to edge), so a bottom inset is never followed, and the put-back line names it (`inset
+  bottom`). The settled report adds an ERROR of its own when a bottom inset survives a settle.
+- **The page reads the frame alone** (`readShellFrame`, `keyboardViewport.svelte.ts`). In the iOS
+  shell the layout viewport is the room the frame leaves. A visual viewport shorter than the layout is
+  WebKit's inset: it is reported once per change (WARN `ERROR a second keyboard inset`), never
+  followed. The hand-off (`imeTarget.ts`) is spent only by the layout viewport. A visual viewport that
+  shrinks on its own is WebKit insetting against a frame not yet set, and spending the hand-off on
+  it let the page read the keyboard from WebKit.
+- **What no viewport reading can tell, the shell's settled frame can.** Had only the visual
+  viewport carried the 301 (layout 496, visual 195), the double-report rule would have absorbed it and
+  the page would have read 301. It read 602, so the LAYOUT viewport was short too. That looks exactly
+  like a real keyboard from the viewports alone. So every settle tells the page the frame's height
+  (`window.canariKeyboardSettled`, from `CanariKeyboardLayoutSettled`). Whatever stands between the
+  frame and `innerHeight` (the 47 pt WebKit keeps out at the top) is constant at one width, so the
+  layout must move exactly as far as the frame between two settles (`settledFrameMismatch`). A
+  difference is a WARN `ERROR the layout viewport left the shell's frame`, once per value, with the
+  frame, layout and visual heights, so the next occurrence names the viewport that carried it. The
+  syslog's `page` half is `<private>` on a TestFlight build, and the in-app log is not.
+- **No witness judges what it cannot.** An overtaken keyboard change never settles, so a height change
+  after a rise (the predictive bar) or a frame mid-animation is never compared. A reference holds for
+  one width, so a rotation is never compared either. The visual-viewport report is judged only when
+  the two viewports agree on the width (a rotation reaches them in different steps) and a keyboard is
+  in play (a target held, or the frame shrunk) (`strayInsetJudged`). The native settle ERROR is
+  logged once per WebView while it lasts: the "detached too late" case keeps its inset for life.
+- **A hand-off is never left unspent.** A focus and a blur fast enough to be one resize left the frame
+  full height before the page read it short, so the target was never spent and the page stayed one
+  keyboard short: the same blank screen. The shell now sends `canariImeTarget(0)` on EVERY fall, not
+  only one with a rise pending. The page also drops a held hand-off on `canariKeyboardFall` and at a
+  settle (an ERROR `outlived its frame`, since the frame was set and the page never saw it).
+- **In the shell the visual viewport's pan is not read either**: `updateOffsetOnly` writes 0 there,
+  as `readShellFrame` does.
+
+Tests: `readShellFrame`, `strayInsetJudged` and `settledFrameMismatch` in `keyboardViewport.test.ts`.
+`keyboardViewport.iosShell.test.ts` drives `initKeyboardViewport` in the iOS shell: a rise reports
+nothing; a second inset is reported once per change; the 602 shape is accused once; a rotation and a
+height change after a rise log nothing; a fall, a 0 and a settle each end a hand-off the page never
+saw land. The clamp's range, the settle's once-per-WebView ERROR, the settle's word to the page, the
+always-0 fall and the page's order (frame read before the hand-off is resolved) are checked as text
+in `iosKeyboardRiseHandoff.test.ts`. Verified by compiling and by tests only. The reading is in the
+entry.
 
 **A rise from no keyboard is handed to the page first (2026-11-13).** Animating the frame on a rise
 drew the page one keyboard overlap lower and slid it up behind the keyboard, the composer hidden for
@@ -3008,9 +3227,9 @@ overwrite the pending record INCLUDING its resolver, so the first promise never 
 
 ### Push notification handling
 
-`CanariFirebaseMessagingService.kt` — the single FCM handler:
+`CanariFirebaseMessagingService.kt` - the single FCM handler:
 
-- `onMessageReceived` — processes data pushes (MLS messages, calls, channel events)
+- `onMessageReceived` - processes data pushes (MLS messages, calls, channel events)
 - Decrypts messages via JNI (`nativeDecryptMessage`)
 - Decrypts media thumbnails via JNI (`nativeDecryptMedia`)
 - Shows notifications: MessagingStyle for messages, CallStyle for calls
@@ -3028,7 +3247,8 @@ into `userInfo`, stage `wake-fetch`, the run re-kinded to the fetched type, caus
 letter-only), the iOS app
 `CanariHandleWakeBackgroundFrame` -> `CanariHandleBackgroundFrame` for a silent frame. A failed fetch
 is a `[PUSH_WAKE]` ERROR and a notification that says the message could not be loaded - never the
-generic text. Design, failure table and the P1 interlock:
+generic text. On Android a fetch that never reached the server is also HELD and replayed once a
+network is back ([below](#a-wake-up-push-the-network-refused-is-held-too-2026-12-03)). Design, failure table and the P1 interlock:
 [push-payloads-carry-nothing](../backlog.d/push-payloads-carry-nothing-for-google-and-apple.md).
 
 MessagingStyle takes two `Person`s and **both** need an icon. The sender's comes from `fetchAvatar(senderId)`; ours comes from `fetchAvatar(loadUserId())` - Android attributes the inline reply to the self `Person` while the reply is in flight, so an iconless self is a blank face on the only message in that thread the user actually wrote. `MlsContextLoader.loadUserId` reads just the `userId` field of `push_context.json`, deliberately not `loadPushContext`, whose expensive half is a Keystore round trip this caller has no use for. iOS shows a single attachment image rather than a thread, so it has no self `Person` and nothing to fix there.
@@ -3136,9 +3356,8 @@ patch, and no desktop notification code has ever lived in one.)
 #### What the shade cannot remember
 
 **"Is it still showing" is strictly weaker than "has the user been told", and the builder had only
-the first.** The shade goes empty on a swipe - and on every launch, because
-`MainActivity.onResume` cancels every message notification as the visible half of cross-device read
-sync. After either, a redelivery is indistinguishable from a first arrival.
+the first.** The shade goes empty on a swipe, a tap (`setAutoCancel`) or a read. After any of them,
+a redelivery is indistinguishable from a first arrival.
 
 And a launch is exactly when a redelivery happens: a push the app was never awake to ACK is still
 queued, and the startup drain hands it back over the socket. So a notification the user had read and
@@ -3152,10 +3371,87 @@ dismissed came back every time they opened the app (`G2`, 2026-09-18).
   anybody whose clock runs behind - a correctness bug traded for a duplicate. The question is *have I
   announced THIS message*, and only membership answers it.
 - **`commit()`, not `apply()`**, because the case it serves is the process dying between the
-  notification and the next launch - exactly when an in-flight `apply()` is lost.
+  notification and the next launch - exactly when an in-flight `apply()` is lost. The write (the
+  whole set, ~56 KB at the cap) runs on the builder's own thread, outside the read-elsewhere lock.
 - **Written AFTER the post**, so a builder that threw on the way leaves nothing suppressing the retry.
-- **Only where a sender stamp exists.** A reaction and a salon push both reach the builder with
-  `sentAt = 0` and identify no message of their own; the record never guesses.
+- **Only where an instant identifies the message.** A reaction from an old reactor reaches the
+  builder with neither instant and identifies no message of its own; the record never guesses.
+- **The sender's instant decides, the server's when either side lacks it** (`AlertedMessage.same`,
+  key `2|<conversation>|<sender>|<sentAt>|<serverAt>`; the 2026-11-25 three-part keys still read).
+  The server's instant is one millisecond wide: two rows of one conversation queued in the same
+  millisecond, compared on it because one side is a blind line, are one message here - the trade
+  the unknown-sender rule already makes.
+- **Bounded to 512 keys** (128 until 2026-12-01), and an eviction logs `rememberAlerted: set full`.
+  Not measured on a device - the bench runs a release build, whose private files `run-as` cannot
+  read - but sized by arithmetic: ~110 bytes a key.
+- **A catch-up banner asks for EVERY message it stands for** (2026-12-01). The flush draws the last
+  of N; the page sends all N as `announced`, and `notify_native_message` hands them to the builder
+  (`<at>:<serverAt>:<sender>;...`, `AlertedMessage.parseAnnounced`). The server's instant rides
+  along so a message whose push could not be read - recorded by that instant alone - is found too.
+  One of them nobody announced is enough to alert, and all of them are recorded - the rule iOS's
+  `claim_message_announcement` applies. Before, only the last was asked, so a flush whose last
+  message was announced raised nothing for the rest.
+
+##### A message the push showed is not announced again at the boot
+
+**The defect (owner, Pixel, Play `1.8.3`, 2026-12-01)**: opening Canari in the morning posted
+again the message notices already received, messages only. **Measured from the owner's in-app log**
+(tags, conversation refs and outcomes only): three `[PUSH_SHOW] outcome=posted` for two
+conversations, 10 to 27 minutes before the launch; then, at the launch, the boot pull
+(`[PENDING] boot pull issued`, `fetched 6 pending`), `Batch into ...: 2 added, 0 upgraded` and
+`1 added` with `[NOTIF] ... asking` / `Raised ... by the native builder` for the same two
+conversations; only THEN `[FCM_CACHE] 3 message(s)`, each `already a full envelope, preview
+dropped`, `Injection done 0/3`; and no `[PUSH_SHOW]` line for the re-raise (the in-app log records
+`posted` and `redrawn` only, so the builder ended `ALREADY_IN_SHADE` or
+`SUPPRESSED_ALREADY_ALERTED`). The pushes WERE decrypted; the generic line is not involved.
+
+Three defects compounded, each fixed where it lives:
+
+1. **The order of the login (the cause the log shows).** `sessionAuth.ts` consumed the FCM cache
+   AFTER the boot drain, which the restore's seeding issues (#3073 put the drain first so the outbox
+   reconcile and the restore verdict read the conversations as the queue left them). The drain
+   therefore met the pushed messages as unknown ids, stored their bodies and ANNOUNCED them as new
+   arrivals - the second ask of the builder for each message the push had drawn - and the cache's
+   previews were dropped behind it. **The cache is now written to the store BEFORE the restore**:
+   the drain finds a stored row, settles it as an upgrade (`batchAddMessages` -> `settleStoredBodies`)
+   and announces nothing. The store writes are compare-and-set (`previewMayReplace`), so a preview
+   never replaces a body whatever the order; the memory merge stays after the drain, for a row past
+   the restored window, and finds the upgraded rows and leaves them. Pinned by
+   `startupOrder.test.ts`. The resume path (`flushFcmCache`) already injected before its drain.
+2. **A record that outlived its banner.** `ReadElsewhereMarks.bannerOf` answers from what THIS
+   process last posted (the shade lags a `notify`), and a swipe forgets it through the delete
+   intent. A TAP does not: `setAutoCancel` removes the banner and the system sends the delete intent
+   on a swipe only (`NotificationManagerService` cancels a clicked notification with `sendDelete`
+   false). With the record still there, the next post of the same message read "still in the
+   shade", skipped the announced set, and re-posted the id - and `notify` on an id the shade no
+   longer shows is a NEW post, which alerts whatever `setOnlyAlertOnce` says. The banner's tap intent
+   now names it (`groupId`, `bannerNotifId`), and `MainActivity` hands every tap to
+   `forgetTappedBanner` -> `ReadElsewhereMarks.tapped`, which drops the record and does not ask the
+   shade either (it may lag the auto-cancel). `ReadElsewhereMarksTest`.
+3. **An update that teaches nothing re-dated the line.** A second trigger for a line still in the
+   shade was handed to `notify` as an update, which re-dates the notification and lifts it to the
+   top. It now posts only when the line learned an instant or a sender, or the banner stands for a
+   message nobody announced; otherwise `already in the shade, nothing new to draw -> not re-posted`.
+
+**A line the push could not decrypt is recorded too.** The generic "nouveau message" line carries no
+`sentAt` (it is inside the ciphertext), so it used to record NO key, and the drain's post of that
+message found nothing. Both sides know the queued row's `createdAt` without decrypting (the push's
+`serverAt`, the drain's `queuedCreatedAt`), so the line is recorded by it: a later post of the
+message posts nothing once the line is gone, and replaces it silently at its place while it is up
+(`SupersededLines.standInFor`, `RepostAlert`) - unless the real line is a MENTION and the generic one
+sat on the plain channel, which Do Not Disturb may have silenced: that replacement alerts on the
+mentions channel. A salon's blind line (no sender) is replaced the same way, by the row's
+`createdAt`. This half was read from the code; the owner's log does not involve it.
+
+**What was measured, and what was not.** Mi 9T, `1.8.4-alpha.8`, the bench account's DM: two DMs
+pushed with the app in the background, then the app brought back - one line each, the drain logged
+`0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
+a page started anew (whether its native process survived is not in the log), and the reading owed
+is one:
+[the entry](../backlog.d/reading-owed-a-pushed-message-is-not-announced-again-at-a-cold-start-on-the-mi-9t.md).
+Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
+`announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
+`nativeNotification.test.ts`.
 
 **The web half of the same defect is elsewhere and is not this mechanism.** There, the replay is a
 peer's ARCHIVE being merged into an empty store, which `batchAddMessages` counted as arrivals; the
@@ -3901,9 +4197,9 @@ Both Android and the iOS NSE run the same ladder when an encrypted MLS message p
 
 1. Try a direct decrypt (`tryDecrypt` / `decryptProto`). **A refusal at an epoch this device already holds stops here** (reason `mls-refused-for-good`, Kotlin `PushDecrypt.RefusedForGood`, since 2026-10-04): `background.rs` `refused_by_mls` splits MLS refusals by `DecryptErrorKind`, and a spent generation, a same-epoch refusal, a past epoch, our own frame or an eviction cannot be read by any later epoch. So no catch-up and no worker - each used to cost `fetchCommitsFromBackend` and an enqueue per message to learn `no commit to catch up`. A visible push still gets the generic banner, **and since NOTIF-10 (b) that banner is paired with the real one** (`push/GenericBannerLedger.kt`, tested by `GenericBannerLedgerTest`): the refusal means another engine (the WebView, alive but backgrounded) holds the message and posts the real line through `notifyMessageFromWebSocket`. Generic first: its MessagingStyle instant is remembered and the real post REPLACES it (`supersedes`, the channel path's mechanism). Real first (the order measured on the Mi 9T, 2026-10-06, 56 ms apart): a credit, kept only while a push for that group is in flight, makes the refused push post nothing. No clock; a real post with no push behind it leaves no credit. **ONE REAL POST CAN STAND FOR N MESSAGES** (2026-10-06, Mi 9T: a 600 s radio cut ended in ONE banner, `messages=5`, against three refused pushes - the first was covered, the second left a generic line, the third was suppressed): a catch-up flush raises a single banner for the last of N, so `covers` (N, 1 for a live frame) crosses the bridge (`useMessaging` flush -> `nativeNotification.ts` -> `notify_native_message` -> `notifyMessageFromWebSocket`) and `realPosted(groupId, covers)` answers up to N pushes: it replaces up to N generic lines (`supersedes` plus `alsoSupersedes`) and credits the rest, still capped by the pushes in flight. (The in-app iOS path, `canari_push.mm`, does not read the reason yet.)
 2. If that fails, ask where the group stands: `groupLocality` / `GroupLocality` returns `LOCAL`, `ABSENT` or `UNKNOWN`.
-3. `UNKNOWN` — the state could not be reached at all (lock not acquired, `mls.bin` unreadable, device key missing, JNI absent). **Neither recovery runs**, because neither is an answer to it. The push falls through to the fallback below.
-4. `LOCAL` (epoch ≥ 0) — run in-memory commit catch-up (`tryDecryptWithCommitCatchup` / `decryptWithCommitCatchup`) immediately. On Android its answer is never a bare "nothing" for two cases that are not refusals (2026-11-25): **a server the commit fetch could not reach** is `PushDecrypt.Unreachable` (classified at the throw, `push/ServerFetch.kt`; the ciphertext fetch of step 1 answers it too), **an MLS state lock held elsewhere** is `PushDecrypt.StateBusy`, and **a foreground that took over** while it waited is `PushDecrypt.Yielded` - it used to be `null`, read as `Refused`, which enqueued a worker and posted the accusing fallback while the app was in front.
-5. `ABSENT` — **nothing is waited for**, and the push falls through to the fallback below. On Android a frame whose Welcome is QUEUED on the push lane never reaches this step: it is queued again behind that Welcome (`WELCOMES_ON_LANE`, [channel-encryption §20](../protocols/channel-encryption.md#how-it-is-built)). What this step was until 2026-09-28 - three decrypts 1.8 s apart on both platforms, betting that another engine joined the group meanwhile - was a clock nobody had seen win, and on Android it sat in front of the very Welcome it waited for (NOTIF-21). Deleted on both at the user's word (*"Supprime ce délai"*).
+3. `UNKNOWN` - the state could not be reached at all (lock not acquired, `mls.bin` unreadable, device key missing, JNI absent). **Neither recovery runs**, because neither is an answer to it. The push falls through to the fallback below.
+4. `LOCAL` (epoch ≥ 0) - run in-memory commit catch-up (`tryDecryptWithCommitCatchup` / `decryptWithCommitCatchup`) immediately. On Android its answer is never a bare "nothing" for two cases that are not refusals (2026-11-25): **a server the commit fetch could not reach** is `PushDecrypt.Unreachable` (classified at the throw, `push/ServerFetch.kt`; the ciphertext fetch of step 1 answers it too), **an MLS state lock held elsewhere** is `PushDecrypt.StateBusy`, and **a foreground that took over** while it waited is `PushDecrypt.Yielded` - it used to be `null`, read as `Refused`, which enqueued a worker and posted the accusing fallback while the app was in front.
+5. `ABSENT` - **nothing is waited for**, and the push falls through to the fallback below. On Android a frame whose Welcome is QUEUED on the push lane never reaches this step: it is queued again behind that Welcome (`WELCOMES_ON_LANE`, [channel-encryption §20](../protocols/channel-encryption.md#how-it-is-built)). What this step was until 2026-09-28 - three decrypts 1.8 s apart on both platforms, betting that another engine joined the group meanwhile - was a clock nobody had seen win, and on Android it sat in front of the very Welcome it waited for (NOTIF-21). Deleted on both at the user's word (*"Supprime ce délai"*).
 6. If everything fails, a visible push shows the generic fallback line (a silent one returns quietly), and what Android does besides depends on WHY:
    - **refused** (`PushDecrypt.Refused`): `MlsBackgroundWorker` is enqueued, and **it does not retry the frame** - it sweeps the pending DB (`background.rs` `cleanup_pending_db`) and never fetches, decrypts or re-posts. The generic line stays until the app's drain reads the message. The log line says so (`MLS refused the frame -> MlsBackgroundWorker enqueued to sweep the pending DB ...`); it used to read `Decryption failed -> MlsBackgroundWorker enqueued`, promising a retry that does not exist.
    - **the server could not be reached** (`PushDecrypt.Unreachable`): no `MlsBackgroundWorker`; the frame is HELD and replayed once a network is back, and the real line replaces the generic one - [below](#a-push-the-network-refused-is-held-and-replayed-2026-11-25).
@@ -4023,20 +4319,185 @@ skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
 [the reading](../backlog.d/reading-owed-a-push-the-network-refused-is-replayed-on-the-mi-9t.md).
 
+##### A wake-up push the network refused is held too (2026-12-03)
+
+**What happened.** The owner's 1.8.4 Android log of 2026-12-02 evening, Battery Saver on (20 of the
+23 lines after a failure read `powerSave=true`): 22 content-free wake pushes whose fetch failed with
+`UnknownHostException` - `[PUSH_WAKE] no response (phase=connecting)`, then `fetch FAILED ...
+stage=transport`. 12 were silent and drew nothing; 10 drew "could not be loaded". Unlike a frame
+whose decrypt could not reach the server (held above), a wake was only logged: the message appeared
+when the user opened the conversation.
+
+**The mechanism - the held-frame one, not a second one.**
+
+- **Classified where it is known, by CAUSE** (reviews of #4398, rounds 3 and 4).
+  `WakeAnswer.Outcome.Failed` carries a `WakeAnswer.Cause`, set at the throw and never read back from
+  the stage: `SILENCE` - the network said nothing about the row (the transport branch of `classify`,
+  a 5xx, 408 or 429); `WINDOW` - our own window closed first (every `WakeAnswer.deadline` phase,
+  `deadline-queued` on a pool backlog, a ticket's deadline); `FAULT` - a device fault or a defect
+  (`no-push-context`, `no-push-secret`, `uncaught`, `not-scheduled`, `unreadable-body`, via
+  `WakeAnswer.fault`); `VERDICT` - an answer about the row (a 4xx, a body that names no frame). Only
+  `SILENCE` and `WINDOW` are HELD (`Failed.held`): nothing about the row was learnt. A `FAULT` is
+  accused at ERROR and NOT held, live or replayed (a replay that meets one ends `FAILED`, dropped and
+  said; its line stays and the row stays queued for the next open): a network coming back changes
+  none of it, so holding it would only replay a known failure, and blaming it on the network - or
+  letting it stop a pass - would point the reader at the wrong cause. The first cut held only
+  "unreachable" failures, so a burst of 200 held wakes on the four-thread pool ended mostly in
+  `deadline-queued` and was settled out of the store without ever being fetched.
+- **Held in the same store, under ONE key.** `HeldFrames.wake` holds the wake's data map as it arrived
+  under `HeldFrames.WAKE_QUEUE` (a wake names no conversation, so every held wake shares one
+  `HeldFrameWorker` job), keyed by its `queuedMessageId`, with the identity of the "could not be
+  loaded" line it posted (none for a silent wake) and the account it was pushed for. Same file, same
+  lock (`HeldStore.LOCK`), same `NetworkType.CONNECTED` job, same takeover and hand-back - and every
+  held frame or wake gets its job back at process start too (`resumeAtStart`: an app that died in
+  front never handed them back). The store holds at most `WAKE_CAP` wakes, the oldest dropped at ERROR.
+- **Replayed by re-arriving, in PASSES, never on the lane's time** (`push/WakeReplayPasses.kt`).
+  `rearriveHeldWakes` runs ONE pass per process at a time - a trigger while one runs joins it, so the
+  same wake is never fetched side by side. A pass first takes EVERY held wake's `WAKE_ORDER` ticket,
+  in hold order, on the trigger's thread (`arriveHeldWake` -> `arriveWake`, which returns the ticket
+  as a `WakeTicket`): a push that triggered the pass takes its own ticket after all of them, so a held
+  Welcome in ANY place still joins before the salon push sealed on it (round 4 - only the first held
+  wake kept its place before). The fetches then run in bounded batches on one waiting thread: the
+  first wake alone (a probe), then two at a time (half the pool, which live wakes share). The pass
+  STOPS at the first wake that meets a fact about the device (`HeldFrames.stopsRun`: `SILENCE`, a
+  held lock, the app in front, a closed window); the wakes after it are left UNTRIED at once
+  (`Arrival.leaveUntried` settles their tickets, kept), so no push behind them waits for a fetch that
+  will not come.
+  - **No unbounded wait, by proof, not by timeout.** The pass thread waits only on a ticket's RELEASE,
+    and every ticket is released: its deadline is scheduled at arrival (or it is settled at once when
+    that fails), so it is released at most `WAKE_FETCH_DEADLINE_MS` (awake time) after the latest
+    arrival ahead of it - all the same pass's tickets, taken together. The release completes the
+    pass's future in a `finally`. The frame's DECRYPT, on the MLS lane, is not waited for by the pass:
+    it is handed off (`Report.handed`), and `Report.decided()` combines it without blocking a thread
+    - the job waits for it cancellably, the pass's line is said when it completes.
+  - **A window that closes** (a late batch's tickets reaching their deadline) leaves the rest
+    `UNTRIED`, blamed on nothing. If the pass made progress, the next pass starts at once; it
+    terminates, since each pass with progress settles at least one wake out of the bounded store and a
+    pass with none starts nothing.
+  - **An UNTRIED wake does not keep its place before the push behind it - the bounded case, stated
+    exactly** (round 5). When a pass stops, its untried tickets are released without a fetch, and a
+    push whose ticket is behind them is released next. That push may be sealed on an untried held
+    Welcome, which then joins only in a later pass: its frame meets the group unjoined and takes the
+    path any frame refused for a missing group takes. This happens ONLY when a pass stops before
+    reaching that Welcome, which is one of two cases. (a) The network is silent: no fetch could have
+    joined the Welcome before the push anyway. (b) The window closed: the held wakes ahead of the push
+    took longer than `WAKE_FETCH_DEADLINE_MS`, two at a time, to fetch. Deferring the push would not
+    help in (b): every ticket of the pass reaches its deadline at the same instant, so the untried
+    tickets would be released at that instant whatever this code did. It is the contract
+    `WakeOrder` already has for a live wake whose fetch outlives its deadline: order within the
+    bound, never an unbounded wait. Holding the push past the bound (a second order keyed on held
+    Welcomes) was refused: it trades a bounded overtaking for a wait with no bound.
+  - **One pass, one line**: `[PUSH_WAKE] replay pass source=... upgraded= replayed= drained= ended=
+    failed= kept= untried= stoppedAt=` at `HeldFrames.passLevel` (WARN with the network's state when
+    the network stayed silent, INFO when messages reached the user, debug otherwise).
+  Triggers: the job, any push reaching the device in the background (before its own ticket), the
+  recovery watch below.
+- **A replay never re-enters the live dispatcher** (review of #4398, MUST-FIX). A frame is decrypted
+  on the lane by `replayWakeFrameOnLane` -> `replayDecryptOnLane`, the same function a held frame's
+  replay uses: a refusal for good ends at `CONSUMED` and posts NOTHING (the live push draws the generic
+  line and counts on an in-memory pairing a replay's process does not have, and the wake fetch never
+  ACKs its row, so a row the page drained without its ACK landing still answers `frame`). A silent
+  frame runs as the silent push it is. A frame whose `type` is not the MLS row a wake stands for
+  (`WAKE_FRAME_TYPE`) is not run at all - a call ring replayed late must not ring.
+- **The same wake is drawn once, and a crash never drops it: the ledger records the DRAW** (rounds 3
+  and 4). A push path never persists `mls.bin`, so a held replay, a live copy and a redelivered live
+  copy each decrypt the same frame. `wake_draws.json` (`DrawnWakes`, the last 500 ids, under
+  `HeldStore.LOCK`) holds each id as `drawing:<process run>` or `drawn`. A visible message copy CLAIMS
+  its id before decrypting (`HeldFrameWorker.claimDraw`) and records `drawn` once the message is
+  POSTED (`markDrawn`): the replay around `replayDecryptOnLane`, the live path where
+  `handleMlsFrame` presents it (`onLiveWakePresented`, found through `HeldFrames.LIVE_WAKE_KEY` on the
+  dispatched map - not after `dispatchPush`, since the frame may be re-queued behind its Welcome). A
+  recorded draw refuses for good (the replay ends `GONE`: its line is false). A claim of THIS run
+  refuses while it stands - the other copy is drawing now - and the replay ends `DRAWING`: kept, its
+  line untouched. A claim of ANOTHER run is one a dead process left between claim and post: it is
+  RE-TAKEN, so a process killed mid-decrypt costs a replay in the next run, never a refusal that
+  withdraws a line nothing proved false (round 3's ledger recorded the intent, and did). A claim whose
+  draw did not happen, or threw, is released; a crash after the post and before `drawn` costs a second
+  post, never a lost one. A LIVE copy's claim ends in a `finally` (round 5,
+  `DrawnWakes.afterLiveFrame`). It is recorded only when `presentFrame` actually POSTED: a message
+  yielded to the app in front or read meanwhile does not count. It is carried along when the frame
+  is re-queued behind its Welcome. It is given back otherwise: a throw, a frame that stopped before
+  the lane at a guard of `dispatchPush` (the app in front, a signed-out device), a message not
+  posted. Without this, a claim left behind kept the held copy as `DRAWING` for the rest of the
+  process. The live copy takes the held copy out of the store (`supersedeHeldWake`) only
+  once it posted, and the replay checks on the lane that it is still held.
+- **What it comes to** (`HeldFrames.afterWakeFetch`, then the decrypt): `UPGRADED` (a visible wake's
+  message drawn), `REPLAYED` (a silent one's), `DRAINED` (the server answered `gone`), `CONSUMED`,
+  `GONE`, `STILL_UNREACHABLE`, `NOT_READABLE`, `FAILED` (a fault), and three kept ones: `FOREGROUND`
+  (kept for the hand-back), `UNTRIED` (no line of its own), `DRAWING`. Each wake's own
+  line `[PUSH_WAKE] replay <name> queued=... lineWithdrawn=...` is debug unless it accuses something of
+  its own (`HeldFrames.wakeLevel`: `NOT_READABLE` WARN, `FAILED` ERROR); the counts are the pass's line.
+- **The "could not be loaded" line is withdrawn only when false and standing for nothing else**
+  (`HeldFrames.withdrawsWakeLine`): after `UPGRADED`, `DRAINED` or `GONE` (read elsewhere, or drawn
+  by its live copy) -
+  when the line the shade shows carries the identity of a HELD wake (a random 64-bit id in its extras,
+  not its `when`, which two failures in one millisecond shared), and no other held wake drew a line.
+  Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
+  a failure never held cannot post between a replay reading the shade and cancelling it
+  (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
+  its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
+  network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried
+  on backoff (`HeldFrames.wakeRunEnd`: only a held lock retries): the next push, the app leaving the
+  front or the next process start replays it (`resumeAtStart`, off the main thread). A wake whose
+  account is no longer signed in, or held with no account at all (`_heldForUser` missing), answers
+  nothing and is dropped with a log (`HeldFrames.belongsTo`).
+- **Waiting for the REAL event, not a clock** (rounds 3 and 4). A pass stopped by the network's
+  silence (or by a window that closed with nothing answered) starts a watch, once per process: a
+  default-network callback that fires a pass when a network passes VALIDATION that the last one had
+  not (`NetworkDiagnostics.recovery` - the network current at registration does not count), and a
+  run-time receiver for `ACTION_RESTRICT_BACKGROUND_CHANGED` that fires one when Data Saver lets the
+  app back on. Both are delivered on the main thread; their work runs on the pass thread
+  (`onPassThread`). They die with the process, and a FROZEN process (cached in the background) hears
+  them only when it is thawed, late: the job covers what outlives either. Under Data Saver
+  (`restrictBackgroundStatus` `ENABLED`), `CONNECTED` is satisfied by the metered network the app is
+  barred from - the job would run, fail and wait for nothing - so the job ALSO enqueues a sibling with
+  `NetworkType.UNMETERED` (its own unique name, `KEEP`, under the takeover tag): Data Saver does not
+  restrict an unmetered network, so that constraint is met exactly when the fetch can work, and
+  WorkManager runs it whether this process is frozen, dead or alive. It is cancelled once the store
+  holds no wake (`cancelUnmeteredWhenIdle`, called from the pass thread: WorkManager is never called
+  from under the store's lock or the wake order's monitor). A callback alone was refused (dead or frozen with the process);
+  `UNMETERED` alone was refused (it would never run on mobile data with Data Saver off, where
+  `CONNECTED` is the right event).
+
+**Which network refused (Defect B, diagnostics only).** The `[PUSH_WAKE] no response` line and the
+background `fetchCommitsFromBackend` failure line now end with
+`net(restrictBackground=<disabled|allowed|ENABLED> active=<b> internet=<b> validated=<b>)`
+(`push/NetworkDiagnostics.kt`, read by `networkState()`): Data Saver's verdict on this app
+(`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
+`VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
+validated network is the OS withholding the network from a background app. Nothing else changed.
+
+Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job with its account,
+redelivery merged, the replay's next step by cause, the takeover while a fetch runs, the wake and
+pass levels, no retry without a held lock, the cap, the withdrawal rule, `DRAWING` kept without
+stopping), `WakeReplayPassesTest` (on real threads with the real `WakeOrder`: a 200-wake pool backlog
+keeps every wake it never fetched, at most a batch in flight; EVERY held wake released before the
+triggering push, the untried at once with no deadline needed; a closed window is untried, not
+unreachable; a frame handed to the lane never holds the pass; a trigger joins the running pass, said
+once), `DrawnWakesTest` (a crash between claim and post re-taken by the next run; a replay while the
+live copy draws kept, refused for good once drawn; two live copies and a replay racing on threads:
+one draw; release never undoes a recorded draw; cap), `WakeLineShadeTest` (an unheld post racing the
+withdrawal on real threads), `WakeAnswerTest` (every failure's cause), `NetworkDiagnosticsTest`
+(`restricted`, `recovery`); the service's shape (`pushWakeReplay.test.ts`: no dispatcher in a replay,
+the pass and the fetch off the lane, the draw recorded at the post, the recovery watch on the pass
+thread and the unmetered job, the start-up hand-back off the main thread). Owed on the Mi 9T:
+[the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
+
 #### One lane for everything that touches `mls.bin`
 
-Android runs the ladder — and the two Welcome paths — on a **single process-wide executor**
+Android runs the ladder - and the two Welcome paths - on a **single process-wide executor**
 (`MLS_PUSH_LANE`, entered via `runSerializedWithWakeLock`). Work that does not touch the MLS state
 (token refresh, channel notifications) keeps a thread of its own via `runWithWakeLock`.
 
 This is not a throttle and costs no latency: `MlsStateLock` had already made the work serial. A
-thread per push only added the contention around it — 5 s per timeout, a full 1.6 MB state read per
-winner, and a retry per loser — which behind a backlog reached 97 timeouts and 20+ threads and
+thread per push only added the contention around it - 5 s per timeout, a full 1.6 MB state read per
+winner, and a retry per loser - which behind a backlog reached 97 timeouts and 20+ threads and
 ended with `ActivityManager` killing the process for `excessive cpu`. The lane must live in the
 companion object: the FCM service object is recreated per delivery, so an instance field would be a
 new lane per push wearing a queue as a disguise.
 
-The iOS NSE needs no equivalent — the extension is invoked serially by the system — but it carried
+The iOS NSE needs no equivalent - the extension is invoked serially by the system - but it carried
 the same `UNKNOWN`/`ABSENT` conflation and got the same tri-state.
 
 #### AND IT MUST NOT CROSS THE IPC BRIDGE, WHICH IT DID TWICE UNTIL 2026-09-15
@@ -4294,7 +4755,12 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
   "holds nothing" for every salon. `nativeCacheSeal.test.ts` allows exactly one raw read.
 - **One key read per push, and absence said once.** A salon push on Android unwraps the key once
   and hands it down. `take_fcm_cache` runs on a poll, so `app_cache_key` logs a missing key when it
-  goes missing and again when it comes back, never once per poll.
+  goes missing and again when it comes back, never once per poll. **And the key is read only when
+  there is something to open** (1.8.4-alpha.8): a take first asks `fcm_cache_waiting` - the live
+  cache, or a taken file never acknowledged - and with neither (and the once-per-process legacy
+  pass done) it answers empty without touching the keystore. Until then every empty take read the
+  key, one `[KEYSTORE] retrieve_device_key: unattended read` line every 5 s for as long as the app
+  was on screen (Mi 9T, 1.8.4-alpha.7). The poll itself is still a clock: [its entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
 - **Backups**: Android already excludes its whole data domain (`data_extraction_rules.xml`, see
   below). **Since 1.7.2 iOS excludes the DIRECTORIES whole at every launch**, the data directory,
   WebKit's stores and the App Group's `store/` included ([below](#nothing-local-travels-to-another-phone-2026-11-20)),
@@ -4402,7 +4868,7 @@ Both platforms write decrypted message previews to `fcm_message_cache.ndjson` af
 - Android: `CanariFirebaseMessagingService.writeFcmCache` → `{app_data_dir}` directly. The FCM service runs in the app's own process, so it shares that directory.
 - iOS NSE: `NotificationService.writeFcmCache` → the **App Group container**, then `CanariDrainAppGroupFcmCache` (called from `canari_ios_bootstrap` and on `didBecomeActive`) moves the entries into `{app_data_dir}`.
 
-That extra hop is not optional: an app extension has its own data container, so `app_data_dir` resolved inside the NSE is a directory the app can never read. The App Group is the only storage the two processes share — the same reason `mls.bin` is mirrored there. The NSE also writes with `completeFileProtectionUntilFirstUserAuthentication`, because it runs on a locked device where the default protection class cannot be written.
+That extra hop is not optional: an app extension has its own data container, so `app_data_dir` resolved inside the NSE is a directory the app can never read. The App Group is the only storage the two processes share - the same reason `mls.bin` is mirrored there. The NSE also writes with `completeFileProtectionUntilFirstUserAuthentication`, because it runs on a locked device where the default protection class cannot be written.
 
 The file is bounded to 50 entries and taken at boot by `take_fcm_cache` (Rust) so the app can pre-inject messages into the local store before the full MLS sync finishes. The take RENAMES it to a new generation (`fcm_message_cache.taken.<n>.ndjson`, atomic, so a native write lands in it or in the next live file) and `ack_fcm_cache` deletes each named file only once `consumeFcmCache` has run its writes (2026-10-18). A take a dead process never acknowledged is handed over again at the next take, which the injection's never-downgrade rule makes harmless. The ack carries each file's size when read: a file a native write grew after the read is kept for the next take, never deleted unread. Takes are serialized in the frontend (two callers), so a leftover generation means a process death, and is logged as one. A failed per-entry write is logged and NOT replayed: replaying a take every 5 s poll would re-inject what the user deleted since. Account deletion removes every taken generation with the live file. Both writers must produce the same JSON fields (`groupId`, `messageId`, `senderId`, `senderName`, `groupName`, `content`, `timestamp`, `type`, plus optional `isGroup`, `replyTo` and `mediaKind`). `fcmCacheFields.test.ts` pins the fields **and** both halves of the iOS path - off macOS it is the only gate on either.
 
@@ -4499,7 +4965,7 @@ included. Whether the rows already stuck are worth recovering is the user's deci
 
 **The cache also carries OUTGOING messages, not only received ones.** A notification quick reply is built and delivered entirely natively (`writeSentMessageToCache` on Android, `CanariWriteSentMessageToCache` on iOS), so it never becomes a TypeScript outbox entry - and `reconcileOutboxSent` only *deletes* entries. Without an entry here, a reply the peers received would leave no trace whatsoever on the device that sent it, which from the app is indistinguishable from a reply that was never sent. The entry carries OUR user id as `senderId`, which is all the injection path needs: `mapStoredMessagesToChatMessages` derives `isOwn` from it, so the row renders as our own message and raises no phantom unread. It is written only once the drain reports the reply delivered - an undelivered reply must not appear as sent.
 
-An undelivered quick reply is kept in `outbox_pending.ndjson` only, and `store_outbox_mirror` **rewrites** that file from the TypeScript queue — which has never heard of an entry the native side appended. That used to erase it on the next foreground outbox mutation. `adoptOrphanedMirrorEntries` closes it: see [Outbox mirror](#outbox-mirror) below. The notification is still left up as the immediate retry affordance, since adoption only happens at the next login.
+An undelivered quick reply is kept in `outbox_pending.ndjson` only, and `store_outbox_mirror` **rewrites** that file from the TypeScript queue - which has never heard of an entry the native side appended. That used to erase it on the next foreground outbox mutation. `adoptOrphanedMirrorEntries` closes it: see [Outbox mirror](#outbox-mirror) below. The notification is still left up as the immediate retry affordance, since adoption only happens at the next login.
 
 ### Background execution
 
@@ -4781,7 +5247,7 @@ Both platforms maintain an `outbox_pending.ndjson` mirror for background sends:
 - Preserves `silent` flag per entry
 - Shared drain path: encrypt via JNI/FFI → POST `/api/mls/push/send`
 
-The mirror is not one-way, and that is the part worth remembering. The native quick reply **appends** to it, so an entry can exist there that the TypeScript outbox has never heard of — and since `store_outbox_mirror` rewrites the file wholesale from the TS queue, the next foreground mutation would delete it. Two passes keep the two sides in step, and they are twins:
+The mirror is not one-way, and that is the part worth remembering. The native quick reply **appends** to it, so an entry can exist there that the TypeScript outbox has never heard of - and since `store_outbox_mirror` rewrites the file wholesale from the TS queue, the next foreground mutation would delete it. Two passes keep the two sides in step, and they are twins:
 
 | Direction | Pass | What it does |
 |---|---|---|
@@ -4790,9 +5256,9 @@ The mirror is not one-way, and that is the part worth remembering. The native qu
 
 Notes on the adoption pass:
 
-- It runs **before** `loadAndRestoreConversations`, so the adopted message is picked up by the ordinary history load and marked `pending` by `applyOutboxPendingStatuses` — there is no separate in-memory merge path to keep correct.
+- It runs **before** `loadAndRestoreConversations`, so the adopted message is picked up by the ordinary history load and marked `pending` by `applyOutboxPendingStatuses` - there is no separate in-memory merge path to keep correct.
 - `read_outbox_mirror` deliberately does **not** clear the file: the mirror stays authoritative for the background service until the next rewrite.
-- The proto is decoded, not replayed opaquely, so an adopted entry becomes a first-class `text`/`reply` that the flusher re-encodes identically (same `messageId`, same `sentAt`). A `silent` entry stays `control` — sent verbatim and without a push, which is what silent means. Anything else logs and is left alone.
+- The proto is decoded, not replayed opaquely, so an adopted entry becomes a first-class `text`/`reply` that the flusher re-encodes identically (same `messageId`, same `sentAt`). A `silent` entry stays `control` - sent verbatim and without a push, which is what silent means. Anything else logs and is left alone.
 - A delivered send is removed from the mirror by the native drain, so an entry still present was not delivered. Should one race through, `reconcileOutboxSent` deletes it moments later; adoption is idempotent on the stable `messageId` either way.
 - **No entry is queued without its row (2026-11-22).** A text or a reply is adopted ROW FIRST, ENTRY SECOND, and only once `getConversation` finds its conversation stored; otherwise the line stays native (one WARN per page life) and **the write of that conversation's row adopts it**: SQLite's `saveConversation`/`mergeConversation` announce every row (`db/conversationStored.ts`), and the outbox controller runs a pass when a waiting line names it. **A conversation this device DELETED is told apart from one not stored YET by a durable fact, never by the server's refusal (2026-11-26, owner decision of 2026-11-22):** SQLite's `deleteConversation` writes the id to `deleted_conversations`, a row written for a non-`removed` conversation clears it (`wasConversationDeleted`, optional on `IStorage`: only SQLite runs the mirror). A waiting line naming a deleted conversation is SHOWN: `mergeConversation` recreates it as a `removed` stub named "Deleted conversation" and the reply is adopted parked failed, typed `nativeRefusal: 'conversation_deleted'`, with its Delete (charter principles 1 and 2). A conversation deleted before this build left no mark, so its line still waits. The row is the ENVELOPE an own send stores (`ownRowOfQueuedText`: `serializeEnvelope(mkTextEnvelope(text, quote))`), never the raw text, so a reply keeps its quote and a JSON-looking text stays text. **Claim passes run one at a time** (`claimNativeEntries` chains the start pass, the return to the front and the row-write pass): two passes that read before either wrote re-inserted an entry a flush had sent in between. Until then the entry was queued first and the row written "best-effort": on the Mi 9T (1.7.3-alpha.6) a shade reply to a group whose Welcome this device had not yet processed had its row refused by SQLite's foreign key (`messages.conversation_id`), and the entry stayed queued alone - parked failed (the native drain had marked it unsendable on a 403), invisible and undeletable, and accused at ERROR (`is queued with no stored message`) on every page life for a day. The comment beside the write claimed the flusher would drop such an entry; it parks it. The order is safe because the mirror line is the durable record until the queue holds it: a tear between the two writes leaves the row, and the line is adopted at the next pass. An entry already left alone by an older build gets its row back from its own text in `restoreQueuedRow` (one accusing line, then nothing: the row exists). Pinned by `outboxMirror.ownership.test.ts`.
 - **An unsendable line carries its cause (2026-11-22).** The Android drain writes `unsendableCause` beside the mark, typed where the answer is read (`push/UnsendableCause.kt`: `refused` for a final 4xx, `not_encryptable` for a frame the batch could not encrypt for good), and `outbox_mirror.rs` keeps it through the page's write (`NATIVE_VERDICTS`). The page adopts it as `OutboxEntry.nativeRefusal` (encrypted payload; `unrecorded` for a line an older build marked), and `terminalFailureCause` says the failure as that cause. Before, the adopted entry, parked at the 5xx bound, was logged "the server answered 5xx on 5 attempts in a row" for what was a 403. The member's Retry clears it. Pinned by `QueuedSendAnswerTest.kt` (every NEVER cause has a verdict, no other has), `outboxMirror.adopt.test.ts` and `outboxMirror.ownership.test.ts`. **The page's own parks carry theirs too (2026-11-22, `OutboxEntry.parkedCause`: `server_error` or `not_now`)**, so a parked entry read back after a start says what it really failed on; one with neither field was parked by an older build and says so. **A park is accused once**: the adoption (native) or the park itself (page) logs it at ERROR; every later start finds it already terminal and says only `N parked entries carried forward`, at log level.
@@ -4801,25 +5267,25 @@ Notes on the adoption pass:
 
 The drain used to call the single-message native entry point once per queued message. Each call
 re-read `mls.bin`, CBOR-decoded the entire OpenMLS keystore, encrypted one message, re-serialised
-the whole keystore and wrote it back — `O(N x |mls.bin|)` on a 2.7 MB file, inside the **60 s the OS
+the whole keystore and wrote it back - `O(N x |mls.bin|)` on a 2.7 MB file, inside the **60 s the OS
 allows a `goAsync()` BroadcastReceiver**. With the per-byte decode below multiplying it, that is
 what ANRed the app from `CanariBootReceiver`, which fires after every Play Store update.
 
 `send_messages_background_with_key` (`src-tauri/src/mobile/background.rs`) is now the one entry
-point on both platforms — `nativeSendMessagesBackground` on Android,
-`canari_native_send_messages_background` on iOS — and the platform loops only POST. Four properties,
+point on both platforms - `nativeSendMessagesBackground` on Android,
+`canari_native_send_messages_background` on iOS - and the platform loops only POST. Four properties,
 each of which a plausible-looking implementation gets wrong:
 
 | Property | Why it is not optional |
 |---|---|
 | **One load, one save** | The whole point: `O(\|mls.bin\| + N)` instead of `O(N x \|mls.bin\|)`. |
-| **The save precedes any returned ciphertext** | A frame handed to the caller **is** a frame the caller POSTs. Returning one whose ratchet advance is not yet durable is exactly WP-LOSS-1: the sender rewinds and the peer can never decrypt what follows. A save failure therefore discards the entire batch. `one_load_and_one_save_cover_every_advance_in_the_batch` proves it by sending a further message from the *reloaded* file and having the peer decrypt it — a save that persisted only the first advance fails there and nowhere else. |
-| **The batch is capped (`DRAIN_MAX_BATCH` / `kCanariDrainMaxBatch`, 100)** | The cap is on the ENCRYPT, not on the POST. Encrypting consumes a generation whether or not the frame is ever sent, so encrypting a backlog the drain has no time to deliver runs this sender ahead of the peer — eventually past OpenMLS's maximum forward distance, which is `GenerationTooFarAhead` and **no retry repairs it**. The surplus is not touched at all. |
+| **The save precedes any returned ciphertext** | A frame handed to the caller **is** a frame the caller POSTs. Returning one whose ratchet advance is not yet durable is exactly WP-LOSS-1: the sender rewinds and the peer can never decrypt what follows. A save failure therefore discards the entire batch. `one_load_and_one_save_cover_every_advance_in_the_batch` proves it by sending a further message from the *reloaded* file and having the peer decrypt it - a save that persisted only the first advance fails there and nowhere else. |
+| **The batch is capped (`DRAIN_MAX_BATCH` / `kCanariDrainMaxBatch`, 100)** | The cap is on the ENCRYPT, not on the POST. Encrypting consumes a generation whether or not the frame is ever sent, so encrypting a backlog the drain has no time to deliver runs this sender ahead of the peer - eventually past OpenMLS's maximum forward distance, which is `GenerationTooFarAhead` and **no retry repairs it**. The surplus is not touched at all. |
 | **Per-entry failures are isolated** | One group not yet joined on this device (`GroupNotFound`) must not strand the rest of the backlog. Each entry gets its own result; the id is echoed so a caller cannot mis-zip its own list. |
 
 Two bounds sit on top of the POST loop, and they are different in kind. `DRAIN_POST_BUDGET_MS`
 (35 s) is the safety net for a slow network: it leaves already-encrypted frames unsent, so it is the
-abnormal exit, not the normal one — the cap above is what makes the normal case fit. And the mirror
+abnormal exit, not the normal one - the cap above is what makes the normal case fit. And the mirror
 is rewritten every `DRAIN_CHECKPOINT_EVERY` (25) deliveries rather than only at the end, because the
 mirror is the *only* record of what is still owed: between two rewrites, a hard kill re-sends
 everything already delivered. That bounds the duplicate window instead of letting it be the whole
@@ -4831,29 +5297,29 @@ device-only before) without a device build.
 
 ##### Measured on hardware, 2026-08-11
 
-`adb install -r` over a device with a 110-line outbox mirror **is** the reproduction — nothing else
+`adb install -r` over a device with a 110-line outbox mirror **is** the reproduction - nothing else
 triggers `MY_PACKAGE_REPLACED`, and there is no gesture for it. The run went offline first (radios
 disabled with `svc wifi/data disable`), which costs nothing: `drainOutboxBackground` calls
 `encryptQueuedMessages` for the whole batch *before* the first POST and without consulting
-connectivity, so the expensive half runs identically and only the POSTs then fail — the messages
+connectivity, so the expensive half runs identically and only the POSTs then fail - the messages
 stay queued, which is the outbox behaving as designed.
 
 | Measurement | Before | This run |
 |---|---|---|
 | Receiver window, `onReceive` → `drainPendingOutbox: done` | **58.6 s** against a 60 s deadline | **2 331 ms** |
-| The encrypt phase alone, 100 messages | — | **216 ms** (15:35:42.278 → .494) |
+| The encrypt phase alone, 100 messages | - | **216 ms** (15:35:42.278 → .494) |
 | MLS keystore loads for 100 encrypts | 100 | **1** (2 `MlsDeviceKeyStore.retrieve` for the whole process) |
 | ANR lines | the user seeing "Canari ne repond pas" | **0** |
 
-**The wall clock alone would not have earned the verdict.** A drain that gave up before encrypting —
-offline, that is a plausible implementation — would also finish in 2 s, and the check as first
+**The wall clock alone would not have earned the verdict.** A drain that gave up before encrypting -
+offline, that is a plausible implementation - would also finish in 2 s, and the check as first
 written could not tell the two apart. What settles it is the mechanism in the log: 100
 `PrivateMessage::try_from_authenticated_content` and 100 *distinct* ratchet generations, against a
 single keystore load. That is the `O(|mls.bin| + N)` shape, observed rather than assumed.
 
 **The verdict is asymmetric, and saying so is the point.** This installed a DEBUG build over a debug
 build, and debug measured ~10x release on the same fixture. A PASS here is therefore *stronger* than
-a release pass — if the slow build clears the deadline, the fast one does a fortiori. A FAIL would
+a release pass - if the slow build clears the deadline, the fast one does a fortiori. A FAIL would
 have been INCONCLUSIVE, and interpreting it would have needed a release build, which costs an
 uninstall and therefore that phone's identity and history.
 
@@ -5160,10 +5626,10 @@ Rust FFI functions shared across both platforms via `frontend/src-tauri/src/mobi
 | `*_ffi.rs` | Platform-specific FFI exports (JNI for Android, C-ABI for iOS) |
 
 Key FFI functions:
-- `nativeDecryptMessage` / `canari_native_decrypt_message` — MLS decrypt in background
-- `nativeDecryptMedia` / `canari_native_decrypt_media` — Media blob decrypt
-- `nativeBuildTextMessageProto` / `canari_native_build_text_message_proto` — Reply proto encoder
-- `nativeBuildReadWatermarkProto` / `canari_native_build_read_watermark_proto` — Read-watermark proto encoder
+- `nativeDecryptMessage` / `canari_native_decrypt_message` - MLS decrypt in background
+- `nativeDecryptMedia` / `canari_native_decrypt_media` - Media blob decrypt
+- `nativeBuildTextMessageProto` / `canari_native_build_text_message_proto` - Reply proto encoder
+- `nativeBuildReadWatermarkProto` / `canari_native_build_read_watermark_proto` - Read-watermark proto encoder
 
 ## Acknowledging a conversation from the notification shade
 
@@ -5392,19 +5858,19 @@ CallKit against a full-screen intent, no self `Person` on iOS, and a quick-reply
 relaunches a killed process on iOS where Android uses a broadcast receiver.
 
 **That audit read SOURCE files, so it structurally could not see a divergence expressed in
-CONFIGURATION** — and every parity defect found since has been exactly that. A second pass on
+CONFIGURATION** - and every parity defect found since has been exactly that. A second pass on
 2026-08-07 covered the configuration surface; what it found and what now guards each one:
 
 | Surface | Expressed in | State |
 |---|---|---|
-| Plugin ACL (`deep-link`, and every other plugin) | `capabilities/*.json` — **shared** | Was missing for `deep-link`, breaking **both** platforms' cold-start deep links. Fixed; `tauriCapabilities.test.ts` guards it |
+| Plugin ACL (`deep-link`, and every other plugin) | `capabilities/*.json` - **shared** | Was missing for `deep-link`, breaking **both** platforms' cold-start deep links. Fixed; `tauriCapabilities.test.ts` guards it |
 | App Link **hosts** | `appSiteAssociation.ts`, `AndroidManifest.xml`, `canari_iOS.entitlements` | iOS claimed `applinks:www.canari-emse.fr` alone, which can never validate (`www` 301s, and Apple does not follow redirects). Removed; `appSiteAssociation.test.ts` now asserts all three agree |
 | App Link **paths** | the same three files | Generated from one list, already guarded |
 | Custom URL scheme | `AndroidManifest.xml` (per host), `Info.plist` `CFBundleURLTypes` (per scheme) | Equivalent by construction: iOS claims the scheme, so all five hosts follow |
 | `push_context.json` fields | Rust writer, three native readers | `pushContextFields.test.ts` |
 | `push_context.json` **identity** fields | `store_device_identity` - a SECOND writer, with no precondition | `pushContextFields.test.ts`; see [above](#a-devices-identity-survived-only-a-successful-network-call) |
 | FCM manifest entries | `AndroidManifest.xml` | `androidFcmManifest.test.ts` (Android-only by nature) |
-| Cookie-jar durability | `commands/cookies.rs` | Android-only **by API**, not by decision — iOS has no flush to call and has never been observed. `check P` |
+| Cookie-jar durability | `commands/cookies.rs` | Android-only **by API**, not by decision - iOS has no flush to call and has never been observed. `check P` |
 | Server CORS allowlist | `apps/*-service/src/cors-origins.ts`, `ALLOW_ORIGIN` in `serve-prod.yml` | Named the Android origins ONLY. Broke iOS login outright - see below. One module per service now, with a test naming each platform's origin individually |
 | Third-party cookie acceptance | `MainActivity.kt` (Android), nothing on iOS | MEASURED 2026-08-27: Android opts in and survives `am force-stop` (1 refresh, 200); iOS presented `cookies=[]` on 120. WKWebView has no equivalent API, so on `tauri://localhost` the credential is carried in a header instead - [`sessions.md`](../sessions.md#the-credential-a-client-carries-itself) |
 | Push token acquisition | `canari_push.mm` (iOS), `MainActivity.kt` + FCM SDK (Android) | MEASURED 2026-08-27: `push_token` held 49 `android` rows and had NEVER held one `ios` row. The iOS launch-time FCM fetch was written as Android's mirror, but iOS has a precondition Android does not - see [below](#the-fcm-token-an-iphone-could-never-obtain-and-the-silence-that-hid-it-for-the-platforms-life). Fixed 2026-08-28; a device now REPORTS the absence, so one `GROUP BY` settles it |
@@ -5413,7 +5879,7 @@ CONFIGURATION** — and every parity defect found since has been exactly that. A
 Two rules come out of that table, and they are the ones to apply before adding anything native:
 
 - **Parity of code is not parity of the manifests, entitlements and served association files.** Those
-  are a separate surface with its own tests — and it is the surface every divergence has been on.
+  are a separate surface with its own tests - and it is the surface every divergence has been on.
 - **A no-op on one platform must say WHY.** "Nothing to do here" and "there is no API for this and
   nobody has looked" are different statements, and only the first is evidence of parity. Where the
   answer needs hardware, it becomes a lettered check in
@@ -5879,11 +6345,11 @@ width. The `@md` forms also apply to a phone panel wider than 28rem (up to 767 p
 
 ## See also
 
-- [`frontend/architecture.md`](../architecture.md) — SvelteKit architecture, stores, routing
-- [`frontend/mls-wasm.md`](mls-wasm.md) — WASM MLS client (Web counterpart)
-- [`frontend/modules/calls.md`](modules/calls.md) — CallKit and call signaling
-- [`services/chat-delivery.md`](../services/chat-delivery.md) — Push notification backend (FCM, APNs VoIP)
-- [`cicd.md`](../cicd.md) — Mobile build workflows
+- [`frontend/architecture.md`](../architecture.md) - SvelteKit architecture, stores, routing
+- [`frontend/mls-wasm.md`](mls-wasm.md) - WASM MLS client (Web counterpart)
+- [`frontend/modules/calls.md`](modules/calls.md) - CallKit and call signaling
+- [`services/chat-delivery.md`](../services/chat-delivery.md) - Push notification backend (FCM, APNs VoIP)
+- [`cicd.md`](../cicd.md) - Mobile build workflows
 
 ## Back at a root tab goes to the background (owner, 2026-11-14)
 
@@ -5908,12 +6374,57 @@ The bundle needs Chrome 111 or newer: Vite's default build target, Tailwind 4 an
 
 **Native side: log only.** `CanariApplication.logWebViewVersion` logs the WebView package and version at startup, at info level (`adb logcat -s CanariApplication`, whatever `TAG` holds). It is not sent with the device registration: that payload is being changed in another pull request, and the page already knows the version from its user agent.
 
+## How the last process ended is written at the next start
+
+`[APPLOG] the previous session ended while on screen (killed or crashed)` could not say which, and a
+death IN FRONT is not an Android background reclaim (the 1.8.2 log of a MiGallery handoff,
+[sessions](../sessions.md#one-tap-is-one-open-the-handoff-has-an-in-flight-guard-owners-log-of-2026-11-27-184)).
+Android 11+ keeps the reason of each of an app's last deaths. `CanariApplication.reportPreviousProcessExit`
+reads them (`ActivityManager.getHistoricalProcessExitReasons`, the newest of the MAIN process among five)
+in the storage-backed start-up, after `logWebViewVersion`, and writes ONE line through the push
+service's own log (`FcmLog`, the file the page takes into the in-app log as `[NATIVE_PUSH]`):
+
+`[PROCESS_EXIT] the previous process ended at <local time>: reason=<name> importance=<bucket> status=<n>`
+
+- **Pure formatter** `fr.emse.canari.push.ProcessExitLine` (JVM-tested, `ProcessExitLineTest`): the
+  reason's name (`low-memory`, `native-crash`, `anr`, `user-stopped`, ... - an unknown code keeps its
+  number), the importance bucket the process had when it died (`foreground` ... `cached`), the status
+  (the signal for a kill, the exit code for a self-exit) and the instant. No description string - the
+  system fills it with free text - and nothing of the app's content, so the line is safe under the
+  native log-content rule.
+- **Which level.** A WARNING must accuse something. Crash, native crash, ANR, initialisation failure and
+  excessive resource usage are `W` whatever the process was doing. A kill by the system (low memory,
+  a signal, a dead dependency) is `W` only when the process was one the user could see or hear
+  (importance at or below `perceptible`); a CACHED or service process reclaimed is the system working
+  as designed and an `I`, recorded on purpose (`FcmLog.iRecorded`). A stop the user, the app or an
+  update asked for is an `I`.
+- **Once per death, by identity.** The SET of the instants of the deaths reported is durable state
+  (`canari_one_time_steps` / `process_exits_reported`), compared for EQUALITY, never ordered: a clock
+  corrected backwards cannot silence a later death. Every record read that is not in it is reported,
+  oldest first, so several deaths during direct boot are all said. **It was the newest identity only
+  until 2026-12-03** (`last_process_exit_reported`, `pid:instant`), and everything in front of it was
+  new: once that record was no longer among those read, every record read was reported again - the
+  owner's 1.8.4 log of 2026-12-02 carried the same `excessive-resource-usage` death at several later
+  starts. The set keeps only the identities still listed (`ProcessExitLine.remember`: the system's list
+  only loses its oldest records), and the old marker seeds it once (`ProcessExitLine.seeded`: its record
+  and every older one count as reported) and is then removed. The set moves only once the line REACHED the in-app log (`NativePushLog.recordLine` answers
+  its success); a refused append is tried again at the next start. Each silent return (before Android
+  11, no manager, no main-process record, already reported) leaves a logcat-only `Log.d`. A low-memory
+  kill is `W` for a `top-sleeping` process too. The time carries its UTC offset.
+- **Never fatal, never noisy.** A failed read is one error line by class (`FcmLog.e`, so it reaches the in-app log); a locked (direct boot) start
+  defers with the rest of the storage-backed work.
+
+Tests: `ProcessExitLineTest` (the line, every documented reason named, the importance thresholds, the
+level table, once-only whichever records are read beside it, the seed from the old marker). The Kotlin
+compiles locally (`:app:compileArm64DebugKotlin`). Reading owed
+on the Mi 9T: [reading entry](../backlog.d/reading-owed-the-next-start-logs-why-the-last-process-died.md).
+
 ## The background join says WHY it failed (owner's log of 2026-11-27, 1.8.4)
 
 `nativeProcessWelcomeBackground` used to answer a bare boolean, so the push service logged
 `processReceivedWelcomeBackground: join failed group=...` at error with no cause, and the Rust line
-that held it is lost in a killed app (no logger yet,
-[entry](../backlog.d/p2-the-rust-half-of-a-push-in-a-killed-android-app-logs-nowhere.md)). It answers
+that held it was lost in a killed app (no logger yet; one is installed at `JNI_OnLoad` since 1.8.4,
+[below](#the-rust-half-of-a-push-in-a-killed-android-app-logs-184)). It answers
 a token classified where it is thrown (`BackgroundJoinError`): `joined`, or `failed:<cause>:<prospect>`
 with the cause `write-refused` (foreground active, `mls.bin` moved: NOT_YET, warn - the app's own load
 joins the group), `welcome-refused` or `state-unreadable` (never from this state: error).
@@ -5927,3 +6438,47 @@ success (`process_welcome` answers it `Ok`), so it never reaches the failure bra
 send path says ONE warn line (`drainOutboxBackground: batch encrypt failed (<prospect>: <cause>) -> N
 message(s) stay queued`): an info line reaches logcat only, so the cause would vanish from the exported
 log, and NOT_YET also covers untyped OpenMls faults.
+
+## The Rust half of a push in a killed Android app logs (1.8.4)
+
+**The hole.** `tauri_plugin_log` installs the logger when Tauri starts. A push in a dead app calls
+Rust through JNI in a process where Tauri never starts, so every `[PushBG]` line of
+`mobile/background.rs` went to the `log` crate's no-op logger - exactly the lines a killed-app
+notification defect needs.
+
+**One logger for the whole life of the process** (`src-tauri/src/process_logger.rs`):
+
+- `JNI_OnLoad` - the first Rust code any push can run - installs `ProcessLogger` as the global logger,
+  before it logs anything. Until the plugin's sink exists, a record goes to logcat through
+  `android_logger::log`, the very call the plugin's own stdout target makes, so a line reads the same
+  either way; `openmls` is filtered as the plugin's builder does (`level_for("openmls", Off)`), and the
+  level is Debug.
+- A NORMAL start must not break on it: the plugin's setup returns an error when its own
+  `set_boxed_logger` finds the slot taken. So on Android the plugin is no longer registered in the
+  builder chain. The first thing `setup` does is `Builder::split` (the same configuration,
+  `log_plugin_builder()`, shared with desktop and iOS, which keep the ordinary plugin), hand the sink to
+  `ProcessLogger::attach` and register the split plugin. From then on a record goes to the plugin's sink
+  (logcat, the log file, the WebView) and NOT also to the fallback: one write per record.
+- A second attach is refused and said at error (setup ran twice); a failed `set_logger` at load is
+  written to logcat directly, there being no logger to tell.
+
+**What reaches only logcat, stated.** The plugin's sink needs the `AppHandle` (the log directory, the
+WebView), which exists only in `setup`, so it cannot be attached earlier: the Rust lines of the other
+plugins' initialisation, and EVERY line of a killed-app process (no WebView lives there to carry a line
+into the in-app log), go to logcat only, in the plugin's own `[target] message` shape so one grep works on
+both phases. The exported in-app log therefore never contains a killed-app push's Rust lines; what that
+push says to the in-app log is the Kotlin service's file (`NativePushLog`). The level and the silenced
+`openmls` target are one constant each (`process_logger::MAX_LEVEL`, `SILENCED_TARGET`), read by the
+plugin builder too. A source test (`android_never_builds_the_plugin_as_a_logger`) fails if
+`log_plugin_builder().build()` ever becomes reachable on Android, which is what would bring the second
+`set_boxed_logger` back. Dependency: `android_logger` at the version the log plugin already locks.
+
+**Still open.** The same typed answer as the Welcome join
+([above](#the-background-join-says-why-it-failed-owners-log-of-2026-11-27-184)) for the other native
+entry points that answer a bare boolean ([entry](../backlog.d/p2-the-other-native-push-entry-points-answer-a-bare-boolean.md)).
+
+Tests: `process_logger::tests` (a record before the sink reaches the fallback; after it, the sink only;
+a second sink is refused; the fallback drops `openmls` and trace as the plugin does, and a module merely
+starting with the same letters is kept). Android-only code compiles on CI's Android job. Read on the Mi 9T
+(2026-12-01, `1.8.5-alpha.3`; [readings](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)):
+a killed-app text push logged `[PushText]` and `[mls_core::state]`, and a re-admission Welcome logged `[BG_JOIN]`.

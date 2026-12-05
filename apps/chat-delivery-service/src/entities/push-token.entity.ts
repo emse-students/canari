@@ -21,7 +21,7 @@ export type PushPlatform = 'android' | 'ios';
 // Migration 059's two indexes, which the one-owner eviction reads by (names must match it exactly).
 @Index('IDX_push_token_token', ['token'])
 @Index('IDX_push_token_voip_token', ['voipToken'], { where: '"voipToken" IS NOT NULL' })
-// Migration 060's partial index, the mail-check scheduler's one read (name must match it exactly).
+// Migration 061's partial index, the mail-check scheduler's one read (name must match it exactly).
 @Index('IDX_push_token_mail_check', ['userId', 'deviceId'], {
   where: `"mailCheck" AND platform = 'ios'`,
 })
@@ -148,7 +148,7 @@ export class PushToken {
   lastPushFetchedAt: Date | null;
 
   /**
-   * Whether this iPhone asked for the periodic SILENT mail-check push (migration 060, owner
+   * Whether this iPhone asked for the periodic SILENT mail-check push (migration 061, owner
    * 2026-11-29; docs/wiki/mail-client-transport.md, "As built - lot 4c"): every round of
    * `MailCheckPushService` wakes it with a push that carries only `type: mail_check`, and the woken
    * app checks the school mailbox ITSELF - the password stays sealed on the phone, and no mail and no

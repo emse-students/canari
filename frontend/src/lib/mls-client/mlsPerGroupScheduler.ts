@@ -75,6 +75,16 @@ export interface MlsPerGroupDrainHooks {
   onDrainEnd?: (hadWork: boolean) => void | Promise<void>;
 }
 
+/**
+ * How a commit's groups are named in a log line: the group, or the batch's count and first group.
+ * `cut` shortens the ids (the holder label); the full id is kept everywhere else, as before.
+ */
+function describeGroups(groups: readonly string[], cut?: number): string {
+  const id = (g: string | undefined) => (g === undefined ? 'none' : cut ? g.slice(0, cut) : g);
+  if (groups.length === 1) return id(groups[0]);
+  return `${groups.length} groups (${id(groups[0])}...)`;
+}
+
 /** One acquirer waiting for the MLS client mutex. */
 interface MlsLockWaiter {
   /**
@@ -83,8 +93,19 @@ interface MlsLockWaiter {
    * may borrow a loan ({@link MlsPerGroupScheduler.lendMlsLockWhile}).
    */
   readonly frameKey: string | null;
-  /** The group whose commit this acquirer runs, set as the mutex is GRANTED - see `committingGroup`. */
-  readonly commitGroup: string | null;
+  /**
+   * The groups whose commits this acquirer runs, READ as the mutex is GRANTED - see
+   * `committingGroups`. A function, because a batch of commits learns its members only at the grant
+   * (`commitBatch.ts`). `null` for every acquirer that runs no commit.
+   */
+  readonly commitGroups: (() => readonly string[]) | null;
+  /**
+   * For ONE commit run alone ({@link MlsPerGroupScheduler.runCommitUnderMlsLock}): its group and
+   * the stamp of its request on the scheduler's arrival order, which a batch read at its grant
+   * compares with its own members' ({@link MlsPerGroupScheduler.loneCommitWaitsBefore}). Absent for
+   * every other acquirer, a batch of commits included.
+   */
+  readonly loneCommit?: { readonly groupId: string; readonly arrival: number };
   /** What a plain acquirer names itself as while it holds the mutex - see `holderLabel`. */
   readonly holder?: string;
   readonly grant: (release: () => void) => void;
@@ -98,8 +119,8 @@ interface MlsLockWaiter {
 
 /** The mutex lent by a commit to the drain while that commit's request is on the network. */
 interface MlsLockLoan {
-  /** The committing group: none of its frames may borrow, nor may an unaddressed one. */
-  readonly groupId: string;
+  /** What lends it, for the log: the committing group, or the batch of them. */
+  readonly label: string;
   /** A frame of another group is being applied under the loan right now. */
   borrowed: boolean;
   /** The network answered: no new borrower, and the commit waits for the current one to finish. */
@@ -222,15 +243,18 @@ export class MlsPerGroupScheduler {
   private lockHeld = false;
   /** Acquirers waiting for the mutex, in arrival order. */
   private readonly lockWaiters: MlsLockWaiter[] = [];
+  /** The last stamp {@link stampArrival} handed out. */
+  private arrivals = 0;
   /**
-   * The group whose commit HOLDS the mutex ({@link runCommitUnderMlsLock}), or `null`.
+   * The groups whose commits HOLD the mutex - one ({@link runCommitUnderMlsLock}) or a batch of them
+   * ({@link runCommitsUnderMlsLock}) - or `null`.
    *
-   * While it is set, {@link pickNext} holds back every frame that could touch that group - its own,
+   * While it is set, {@link pickNext} holds back every frame that could touch those groups - theirs,
    * the unaddressed ones, and a group whose next frame is a Welcome (a Welcome takes the mutex
    * exclusively, so picking one would stall the drain behind the commit). Everything else can be
    * applied under the commit's loan, which is the point: see {@link lendMlsLockWhile}.
    */
-  private committingGroup: string | null = null;
+  private committingGroups: ReadonlySet<string> | null = null;
   /** The loan currently open, or `null`. At most one: only the commit holding the mutex lends it. */
   private loan: MlsLockLoan | null = null;
   /**
@@ -495,6 +519,16 @@ export class MlsPerGroupScheduler {
     return n;
   }
 
+  /**
+   * Wakes `groupId`'s {@link whenGroupFrameApplied} waiters for a change of its state that went
+   * through neither the queue nor {@link runCommitUnderMlsLock}: an external join of it settled
+   * (accepted, refused or dropped). Its commit is this device's too, and a waiter re-reading the
+   * group's epoch must hear its end like any other commit's.
+   */
+  noteGroupCommitSettled(groupId: string): void {
+    this.notifyGroupFrameApplied(groupId);
+  }
+
   /** Wakes the {@link whenGroupFrameApplied} waiters of the bucket whose frame was just applied. */
   private notifyGroupFrameApplied(key: string): void {
     const waiters = this.groupFrameWaiters.get(key);
@@ -582,14 +616,71 @@ export class MlsPerGroupScheduler {
    * picking a frame in the microtask between the two would otherwise pick one of this group's.
    */
   async runCommitUnderMlsLock<T>(groupId: string, fn: () => Promise<T>): Promise<T> {
-    const release = await this.acquireExclusive(groupId);
+    return this.runCommitHold(
+      () => [groupId],
+      () => fn(),
+      { groupId, arrival: this.stampArrival() }
+    );
+  }
+
+  /**
+   * Runs a BATCH of commits - at most one per group - under ONE hold of the mutex, exactly as
+   * {@link runCommitUnderMlsLock} runs one: exclusive of every other acquirer, holding back the
+   * frames of EVERY group it names, and able to lend the mutex across its requests
+   * ({@link lendMlsLockWhile} with those groups). `groupsAtGrant` is called once, in the grant's
+   * synchronous step, and its answer is what `fn` receives (`commitBatch.ts`: a batch is what
+   * waited for the mutex).
+   */
+  async runCommitsUnderMlsLock<T>(
+    groupsAtGrant: () => readonly string[],
+    fn: (groups: readonly string[]) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitHold(groupsAtGrant, fn, undefined);
+  }
+
+  /**
+   * A stamp on the ONE arrival order shared by every commit asking for the mutex: a lone commit's
+   * request ({@link runCommitUnderMlsLock}) takes one, and so does a commit joining a batch queue
+   * (`BaseMlsService.runCommitTransaction`). A counter, never a clock: it orders, and nothing else.
+   */
+  stampArrival(): number {
+    return ++this.arrivals;
+  }
+
+  /**
+   * Whether a commit of `groupId` run ALONE asked for the mutex before `arrival` and still waits for
+   * it. A batch reads it at its grant (`CommitBatchQueue.takeAtGrant`) and leaves such a group's
+   * commit for its next batch, so the group's commits are granted in the order they asked - a Remove
+   * or a leaf refresh is never overtaken by a later Add batched into an earlier hold.
+   */
+  loneCommitWaitsBefore(groupId: string, arrival: number): boolean {
+    return this.lockWaiters.some(
+      (w) => w.loneCommit?.groupId === groupId && w.loneCommit.arrival < arrival
+    );
+  }
+
+  /** {@link runCommitUnderMlsLock} and {@link runCommitsUnderMlsLock}: one hold of commits. */
+  private async runCommitHold<T>(
+    groupsAtGrant: () => readonly string[],
+    fn: (groups: readonly string[]) => Promise<T>,
+    loneCommit: MlsLockWaiter['loneCommit']
+  ): Promise<T> {
+    let granted: readonly string[] = [];
+    const release = await this.acquireExclusive(
+      () => {
+        granted = groupsAtGrant();
+        return granted;
+      },
+      undefined,
+      loneCommit
+    );
     try {
-      return await fn();
+      return await fn(granted);
     } finally {
       release();
-      // The commit SETTLED (merged or cleared): the group's state may have moved without a frame -
+      // The commits SETTLED (merged or cleared): each group's state may have moved without a frame -
       // our own accepted commit is merged here, never through the queue.
-      this.notifyGroupFrameApplied(groupId);
+      for (const groupId of granted) this.notifyGroupFrameApplied(groupId);
     }
   }
 
@@ -630,18 +721,30 @@ export class MlsPerGroupScheduler {
    * MUST be called by the holder of {@link runCommitUnderMlsLock} for `groupId`; anything else is a
    * defect, refused before `work` starts so no request leaves under a wrong lock.
    */
-  async lendMlsLockWhile<T>(groupId: string, work: () => Promise<T>): Promise<T> {
-    if (!this.lockHeld || this.committingGroup !== groupId || this.loan !== null) {
+  async lendMlsLockWhile<T>(
+    groupIds: string | readonly string[],
+    work: () => Promise<T>
+  ): Promise<T> {
+    const groups = typeof groupIds === 'string' ? [groupIds] : groupIds;
+    const label = describeGroups(groups);
+    const committing = this.committingGroups;
+    if (
+      !this.lockHeld ||
+      committing === null ||
+      groups.length === 0 ||
+      !groups.every((g) => committing.has(g)) ||
+      this.loan !== null
+    ) {
       const why =
         this.loan !== null
-          ? `a loan for ${this.loan.groupId} is already open`
-          : `the mutex is held for ${this.committingGroup ?? (this.lockHeld ? 'no commit' : 'nobody')}`;
+          ? `a loan for ${this.loan.label} is already open`
+          : `the mutex is held for ${committing ? describeGroups([...committing]) : this.lockHeld ? 'no commit' : 'nobody'}`;
       console.error(
-        `[MLS_LOCK] refused to lend the MLS mutex for ${groupId}: ${why} - only the commit holding it may lend it`
+        `[MLS_LOCK] refused to lend the MLS mutex for ${label}: ${why} - only the commit holding it may lend it`
       );
-      throw new Error(`MLS mutex loan refused for ${groupId}: ${why}`);
+      throw new Error(`MLS mutex loan refused for ${label}: ${why}`);
     }
-    const loan: MlsLockLoan = { groupId, borrowed: false, closing: false, reclaim: null };
+    const loan: MlsLockLoan = { label, borrowed: false, closing: false, reclaim: null };
     this.loan = loan;
     this.offerLoan();
     try {
@@ -650,10 +753,10 @@ export class MlsPerGroupScheduler {
       loan.closing = true;
       if (loan.borrowed) {
         console.log(
-          `[MLS_LOCK] the commit of ${groupId} has its answer - waiting for the frame applied under its loan`
+          `[MLS_LOCK] the commit of ${label} has its answer - waiting for the frame applied under its loan`
         );
         await this.guarded(
-          `the reclaim of the MLS mutex lent by the commit of ${groupId}`,
+          `the reclaim of the MLS mutex lent by the commit of ${label}`,
           () =>
             new Promise<void>((resolve) => {
               loan.reclaim = resolve;
@@ -679,22 +782,38 @@ export class MlsPerGroupScheduler {
     return new Promise((resolve) => {
       this.enqueueWaiter({
         frameKey,
-        commitGroup: null,
+        commitGroups: null,
         grant: resolve,
         bounce: () => resolve(null),
       });
     });
   }
 
-  /** Whether a commit holds the mutex right now, and of which group. Diagnostics and tests. */
-  get committingGroupId(): string | null {
-    return this.committingGroup;
+  /** Whether a commit holding the mutex right now is a commit of `groupId` (alone or in a batch). */
+  isCommittingIn(groupId: string): boolean {
+    return this.committingGroups?.has(groupId) === true;
   }
 
-  /** An acquirer exclusive of everything, a commit of `commitGroup` when it is not `null`. */
-  private acquireExclusive(commitGroup: string | null, holder?: string): Promise<() => void> {
+  /** Whether a commit - one, or a batch - holds the mutex right now. Diagnostics and tests. */
+  get commitHolds(): boolean {
+    return this.committingGroups !== null;
+  }
+
+  /** An acquirer exclusive of everything, a commit of the groups `commitGroups` names at the grant. */
+  private acquireExclusive(
+    commitGroups: (() => readonly string[]) | null,
+    holder?: string,
+    loneCommit?: MlsLockWaiter['loneCommit']
+  ): Promise<() => void> {
     return new Promise((resolve) => {
-      this.enqueueWaiter({ frameKey: null, commitGroup, holder, grant: resolve, bounce: null });
+      this.enqueueWaiter({
+        frameKey: null,
+        commitGroups,
+        ...(loneCommit ? { loneCommit } : {}),
+        holder,
+        grant: resolve,
+        bounce: null,
+      });
     });
   }
 
@@ -718,13 +837,13 @@ export class MlsPerGroupScheduler {
    * would clear or fork that stage.
    */
   private isFrameHeldBack(frameKey: string): boolean {
-    const committing = this.committingGroup;
-    return committing !== null && (frameKey === committing || frameKey === MLS_QUEUE_ORPHAN_KEY);
+    const committing = this.committingGroups;
+    return committing !== null && (committing.has(frameKey) || frameKey === MLS_QUEUE_ORPHAN_KEY);
   }
 
   private bounceFrame(waiter: MlsLockWaiter): void {
     console.log(
-      `[MLS_LOCK] a frame of ${waiter.frameKey} waits for the commit of ${this.committingGroup} - put back, applied after it`
+      `[MLS_LOCK] a frame of ${waiter.frameKey} waits for the commit of ${describeGroups([...(this.committingGroups ?? [])])} - put back, applied after it`
     );
     waiter.bounce?.();
   }
@@ -732,7 +851,10 @@ export class MlsPerGroupScheduler {
   /** Hands the mutex itself to `waiter`, naming the commit it runs - in the same synchronous step. */
   private grantMain(waiter: MlsLockWaiter): void {
     this.lockHeld = true;
-    this.committingGroup = waiter.commitGroup;
+    // READ HERE, IN THE GRANT'S SYNCHRONOUS STEP: a batch learns its members now (`commitBatch.ts`),
+    // and a drain picking a frame in the next microtask must already see them held back.
+    const groups = waiter.commitGroups?.() ?? null;
+    this.committingGroups = groups !== null && groups.length > 0 ? new Set(groups) : null;
     // THE ONE CHOKEPOINT OF EVERY MLS STATE CHANGE HOLDS THE TAB'S LEAD (`leadHolds.ts`, second
     // review of #4053): a frame, a Welcome, a catch-up, a rejoin, a commit - whatever runs under the
     // mutex holds the lead from its GRANT to its release, so a session ending meanwhile gives the
@@ -740,14 +862,14 @@ export class MlsPerGroupScheduler {
     // grant, never at the request: a wait for the mutex holds nothing. A borrower of a commit's loan
     // runs inside that commit's hold.
     const holder =
-      waiter.commitGroup !== null
-        ? `commit in ${waiter.commitGroup.slice(0, 8)}`
+      this.committingGroups !== null
+        ? `commit in ${describeGroups([...this.committingGroups], 8)}`
         : waiter.frameKey !== null
           ? `frame of ${waiter.frameKey.slice(0, 8)}`
           : (waiter.holder ?? 'MLS mutex');
     this.holderLabel = holder;
     const releaseLead = takeLeadHold(holder);
-    if (this.committingGroup !== null) {
+    if (this.committingGroups !== null) {
       // THE FRAMES PICKED BEFORE THIS COMMIT WAS GRANTED and queued behind it: the ones it holds back
       // would hold the drain for the whole commit, so they go back to their buckets now.
       for (let i = this.lockWaiters.length - 1; i >= 0; i--) {
@@ -765,10 +887,10 @@ export class MlsPerGroupScheduler {
         // `lendMlsLockWhile` closes its loan before returning, so a holder releasing with one open
         // released from inside its own loan - a defect, said as one. The loan is left to its owner.
         console.error(
-          `[MLS_LOCK] the MLS mutex was released while its loan for ${this.loan.groupId} was still open`
+          `[MLS_LOCK] the MLS mutex was released while its loan for ${this.loan.label} was still open`
         );
       }
-      this.committingGroup = null;
+      this.committingGroups = null;
       this.lockHeld = false;
       this.holderLabel = null;
       const next = this.lockWaiters.shift();
@@ -798,7 +920,7 @@ export class MlsPerGroupScheduler {
     const loan = this.loan!;
     loan.borrowed = true;
     console.log(
-      `[MLS_LOCK] a frame of ${waiter.frameKey} is applied while the commit of ${loan.groupId} awaits its answer`
+      `[MLS_LOCK] a frame of ${waiter.frameKey} is applied while the commit of ${loan.label} awaits its answer`
     );
     let released = false;
     waiter.grant(() => {
@@ -1158,7 +1280,7 @@ export class MlsPerGroupScheduler {
    * them.
    */
   private isHeldBackByCommit(key: string, bucket: GroupBuckets, tier: keyof GroupBuckets): boolean {
-    if (this.committingGroup === null) return false;
+    if (this.committingGroups === null) return false;
     if (this.isFrameHeldBack(key)) return true;
     if (tier === 'welcome') return true;
     if (tier === 'messages') {
@@ -1182,7 +1304,7 @@ export class MlsPerGroupScheduler {
    * committing group's), and the rest of it queues behind that frame.
    */
   getRunnableCount(): number {
-    if (this.committingGroup === null) return this.getPendingCount();
+    if (this.committingGroups === null) return this.getPendingCount();
     let n = 0;
     for (const [key, bucket] of this.buckets) {
       for (const tier of ['control', 'welcome', 'messages'] as const) {

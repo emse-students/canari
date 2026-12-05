@@ -46,6 +46,7 @@ const {
   schoolMailAddress,
   startSchoolMailActivation,
   clearAuth,
+  leaveAfterPassingEnding,
 } = await import('$lib/stores/auth');
 
 /** A promise the test settles by hand - the in-app browser's answer, which comes when its sheet goes. */
@@ -410,7 +411,93 @@ describe('which sign-outs end MiConnect', () => {
       return text.slice(start, text.indexOf('\n  }\n', start));
     };
     expect(body('handlePinSignOut')).toContain('await leaveSignedOut()');
-    // Nobody chose to leave MiConnect there, and its cookie is what makes the sign-in one tap.
-    expect(body('handleSessionExpired')).not.toContain('leaveSignedOut');
+    // Nobody chose to leave MiConnect there, and its cookie is what makes the sign-in one tap...
+    const expired = body('handleSessionExpired');
+    expect(expired).not.toContain('leaveSignedOut()');
+    // ...EXCEPT a passing computer's ending, which leaves through its identity providers INSTEAD of
+    // /login (P1, 2026-12-04): the exit is `leaveEndedSession`, inside `endExpiredSessionAndLeave`, driven
+    // in revokedDeviceReset.test.ts and signOutDuringLogin.test.ts.
+    expect(expired).toContain('endExpiredSessionAndLeave({');
+    expect(expired).toContain('leavePassing: () => leaveAfterPassingEnding()');
+    expect(expired).toMatch(/goToLogin: \(\) => void goto\(resolve\(internalPath\(loginPath\)\)/);
+  });
+
+  it('the PIN gate answers ANY failure of a passing ending by leaving at once, before its own states', () => {
+    // The decision (`leaveAfterPassingEnding`) is driven in revokedDeviceReset.test.ts and
+    // passingLeave.test.ts; what is pinned here is that the gate asks it FIRST and stops there.
+    const text = src('lib/components/layout/ChatBackgroundService.svelte');
+    const start = text.indexOf('function applyPinFailure(');
+    expect(start).toBeGreaterThan(-1);
+    const head = text.slice(start, text.indexOf('const removedNotice', start));
+    expect(head).toMatch(/if \(leaveAfterPassingEnding\(\)\) \{[\s\S]*?return;\s*\}/);
+  });
+});
+
+describe("a passing leave is never decided by Canari's own backend (review of #4438)", () => {
+  beforeEach(() => {
+    mobile.value = false;
+    gotoMock.mockReset().mockResolvedValue(undefined);
+    connectivity.reset();
+    localStorage.clear();
+  });
+
+  it('the backend unreachable: an ordinary sign-out stays local, a PASSING one still sends the document to MiConnect', async () => {
+    const { PASSING_LEAVE_KEY, owePassingLeave } = await import('$lib/stores/passingLeave');
+    const navigations: string[] = [];
+    vi.stubGlobal('location', {
+      origin: 'https://canari.example',
+      href: 'https://canari.example/chat',
+      assign: (url: string) => navigations.push(url),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    connectivity.notifyServerUnreachable('test: core-service does not answer');
+    expect(connectivity.isOffline).toBe(true);
+    localStorage.setItem('canari_oidc_id_token', idToken());
+    owePassingLeave();
+
+    await leaveSignedOut();
+
+    expect(navigations).toHaveLength(1);
+    const url = new URL(navigations[0]!);
+    expect(url.pathname).toBe('/application/o/canari/end-session/');
+    expect(url.searchParams.get('post_logout_redirect_uri')).toBe('https://canari.example/login');
+    expect(gotoMock).not.toHaveBeenCalled();
+    // Still owed until MiConnect comes back: an error page here is retried by the next load.
+    expect(localStorage.getItem(PASSING_LEAVE_KEY)).not.toBeNull();
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('MiConnect session NOT ended'));
+    vi.unstubAllGlobals();
+    warn.mockRestore();
+  });
+
+  it('in the phone or desktop app nothing is sent: a passing sign-in is a web-only thing', async () => {
+    const { PASSING_LEAVE_KEY, owePassingLeave, passingLeaveOwed } =
+      await import('$lib/stores/passingLeave');
+    const navigations: string[] = [];
+    vi.stubGlobal('location', {
+      origin: 'tauri://localhost',
+      href: 'tauri://localhost/chat',
+      assign: (url: string) => navigations.push(url),
+    });
+    localStorage.setItem('canari_oidc_id_token', idToken());
+    owePassingLeave();
+    (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      // A marker found there is never sent, nor holds the sign-in button...
+      expect(leaveAfterPassingEnding(new URL('tauri://localhost/chat'))).toBe(false);
+      expect(navigations).toEqual([]);
+      expect(passingLeaveOwed()).toBe(false);
+      // ...and none is ever written there, which would hold the sign-in disabled for good.
+      localStorage.removeItem(PASSING_LEAVE_KEY);
+      owePassingLeave();
+      expect(localStorage.getItem(PASSING_LEAVE_KEY)).toBeNull();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('installed app'));
+    } finally {
+      delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });

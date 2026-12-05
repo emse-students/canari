@@ -3,7 +3,7 @@
    * THE MAIL TAB (docs/wiki/mail-client-transport.md#as-built---lot-3; mockups validated by the owner,
    * 2026-11-27).
    *
-   * It renders what the session's state says: the sign-in (password only), a closed or unavailable
+   * It renders what the session's state says: the sign-in (an address, prefilled when known, and a password), a closed or unavailable
    * account, or the mailbox. The mailbox is ONE column below `xl` - the list, the open conversation in
    * its place, the folders in a drawer, "Écrire" as a floating button - and THREE from `xl` up:
    * folders, list, conversation. The layout is chosen by the viewport (`overlayLayout`), not hidden
@@ -34,7 +34,6 @@
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import type { MenuListSection } from '$lib/components/ui/menuList';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
   import MailActionBar from './MailActionBar.svelte';
   import MailCompose from './MailCompose.svelte';
   import MailFolderList from './MailFolderList.svelte';
@@ -61,7 +60,6 @@
   import { overlayLayout } from '$lib/stores/phoneViewport.svelte';
   import { startSchoolMailActivation } from '$lib/stores/auth';
   import { showToast } from '$lib/stores/toast.svelte';
-  import { getInitials } from '$lib/utils/avatar';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -112,6 +110,8 @@
   });
 
   const account = $derived(session.kind === 'ready' ? session.account : null);
+  /** The mailbox the composer writes from: its kept drafts are this mailbox's alone. */
+  const composeMailbox = $derived(account?.address ?? address ?? '');
   const self = $derived(account ? [account.address, ...account.aliases] : []);
   const folders = $derived(store.folders);
   const currentFolder = $derived(store.currentFolder);
@@ -176,6 +176,8 @@
   });
 
   async function refresh() {
+    // A refresh over a failure is a retry: it starts on a new connection (`restartConnection`).
+    if (store.error) client.session.restartConnection('a retry after a failure');
     await store.refreshFolders();
     if (view) await openView(view);
   }
@@ -256,7 +258,7 @@
           : kind === 'reply_all'
             ? m.mail_reply_all()
             : m.mail_reply();
-    compose = { initial, title };
+    compose = { initial, title, kind };
   }
 
   /** A new message prefilled from a `mailto:` link of a mail (`mailtoMessage`). */
@@ -265,13 +267,21 @@
     compose = { initial, title: m.mail_compose_new() };
   }
 
-  async function signIn(password: string, remember: boolean) {
-    await client.session.signIn(password, remember);
+  async function signIn(mailbox: string, password: string, remember: boolean) {
+    await client.session.signIn(mailbox, password, remember);
   }
 
   /**
-   * "Activer le mail": lot 1's re-run of the MiConnect sign-in, which brings the school address and
-   * comes back here. It leaves the page.
+   * The address the sign-in prefills: the mailbox whose password is asked again, else the account's
+   * own school address (MiConnect's claim), else none - the member types it (owner, 2026-11-29).
+   */
+  const prefill = $derived(
+    session.kind === 'needs_password' && session.account ? session.account : address
+  );
+
+  /**
+   * After the relay refused the account (4005): lot 1's re-run of the MiConnect sign-in, which
+   * writes the account's mail class and comes back here. It leaves the page.
    */
   async function activate() {
     await startSchoolMailActivation('/mail');
@@ -382,14 +392,6 @@
       >
         {listTitle}
       </h1>
-      {#if account && !wide}
-        <AvatarPlaceholder
-          seed={account.address}
-          initials={getInitials(account.displayName ?? account.address)}
-          class="h-10 w-10 shrink-0 rounded-full text-base"
-          ariaLabel={account.address}
-        />
-      {/if}
     </header>
   {/if}
   <MailList
@@ -403,6 +405,7 @@
     onOpen={(id) => onNavigate(id)}
     onSwipe={swiped}
     onRefresh={refresh}
+    fabClearance={!wide}
   />
 {/snippet}
 
@@ -475,10 +478,11 @@
     </MailStatePanel>
   {:else if addressRead}
     <MailSignIn
-      {address}
+      address={prefill}
       reason={session.kind === 'needs_password' ? session.reason : null}
       onSignIn={signIn}
       onActivate={activate}
+      relayRefused={store.error?.kind === 'relay_not_eligible'}
     />
   {/if}
 </div>
@@ -502,14 +506,17 @@
     else compose = null;
   }}
   label={compose?.title ?? m.mail_compose_new()}
-  panelClass="h-full w-full max-w-3xl overflow-hidden rounded-2xl sm:h-[min(85vh,100%)]"
+  phoneFullScreen
+  panelClass="bg-cn-surface h-full w-full max-w-3xl overflow-hidden sm:h-[min(85vh,100%)] sm:rounded-2xl"
 >
   {#if compose}
     <MailCompose
       bind:this={composer}
       api={client.api}
+      drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
+      kind={compose.kind}
       initial={compose.initial}
-      from={account?.address ?? address ?? ''}
+      from={composeMailbox}
       title={compose.title}
       onClose={() => (compose = null)}
       onSent={() => {

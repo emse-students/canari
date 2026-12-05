@@ -52,6 +52,7 @@ function deliverLive(conversations: SvelteMap<string, Conversation>, id: string)
 function mls(overrides: Record<string, unknown> = {}) {
   return {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     notifyConversationsRestored: vi.fn(),
     notifyConversationRowsSeeded: vi.fn(),

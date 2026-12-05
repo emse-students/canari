@@ -5,14 +5,17 @@ import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/u
 import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
+import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { clearWorkspaceSnapshots } from '$lib/utils/chat/workspaceSnapshot';
 import { eraseNotificationPreferenceCopies } from '$lib/notifications/preferencesSnapshot';
 import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
+import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
+import { readmitTabCommitAccount } from '$lib/utils/chat/tabCommitStore';
 // The notepad envelope is the same on both sides (AES-256-GCM under a hex key
 // held by its owner), so the association vault's implementation is reused rather
 // than copied - one envelope, one place to get right.
@@ -108,6 +111,10 @@ export function saveUserLocally(user: { id: string; displayName?: string; admin?
   }
   localStorage.setItem(USER_STORAGE_KEY, user.id);
   setGlobalAdmin(!!user.admin);
+  // A SIGN-IN IN THIS DOCUMENT - its own signed-in account changes to this one - is what readmits an
+  // account whose tab-commit store a wipe closed (here or in another tab). A refresh of the account
+  // this document already names is not one: a stale tab still names the account another tab wiped.
+  if (signedInUserId() !== user.id) readmitTabCommitAccount(user.id);
   setCurrentUserId(user.id);
 }
 
@@ -125,6 +132,9 @@ export function clearUserLocally(): void {
   // device key, which costs a PIN to rebuild, while this list costs nothing but the first listing
   // after the next sign-in - a moment that needs the network anyway (wiki: community-open-budget).
   clearWorkspaceSnapshots();
+  // What the account was typing and no server holds (`localDraft.ts`, `mailLocalDraft.ts`) is the
+  // leaving account's: it never waits on a shared install for the next one.
+  clearLocalDrafts();
   // And the device copies of the notification settings, every account's - by prefix, so a sign-out
   // the store never saw bound (during a sign-in, behind the PIN gate) still erases them.
   eraseNotificationPreferenceCopies();
@@ -143,6 +153,8 @@ export function clearUserLocally(): void {
   if (leaving) {
     forgetConversationNicknames(leaving);
     forgetConversationPins(leaving);
+    // The device's copy of its group names (sealed names, slice B) leaves with the account.
+    void forgetGroupNameMirror(leaving);
   }
   setCurrentUserId(null);
 }

@@ -1,6 +1,12 @@
 ## Reading owed - a phone with notifications switched off states it, and the daily count shows it
 
-target: 1.8.4
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 _2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
@@ -48,3 +54,5 @@ mobile-browser-only members are one information line; the page reads the state t
 **2026-11-25, `1.8.1-alpha.1` (iPhone 12): row 2 PASS, and row 5 on the iPhone.** Read on dev's `key_package` row of the phone's device (read-only): `on` -> Allow Notifications OFF, app brought to the foreground with no unlock -> `off`; Allow ON with the Lock Screen, Notification Centre and Banners all unticked -> `alerts-off`; everything back on -> `on`. Each state was on the row within about 14 s of the foreground, with no unlock. **Still owed:** row 3, the next daily `[PUSH_COVERAGE]` line on dev counting the phone under `[PUSH_PERMISSION_OFF]` (the last line predated the sitting; the phone was restored to `on`, so the line is read by whoever reads the dev log); `not-asked`, which needs a fresh install before the dialog (it costs the bench account its enrolled device); row 4, an old build.
 
 **2026-11-25, `1.8.1-alpha.2` (Mi 9T): rows 1 and 5 PASS again.** `on` -> `off` -> `on` by the permission, and `channel-off` with `messages=none` by the channel, each following the foreground return. **Still owed:** row 3 (the daily `[PUSH_COVERAGE]` line, read tomorrow; the one read predated the sitting) and row 4 (an old build, not made on the Mi).
+
+**2026-11-30, dev database, read-only: row 4 PASS.** `notificationState` is NULL for every key package of a build before `1.7.3` and `on` for the recent Mi 9T builds. **Still owed:** row 3, the daily `[PUSH_COVERAGE]` line (written at 11:28 UTC; the last one counted 0 `[PUSH_PERMISSION_OFF]` and its WARN named no `web-` device), read the day after a phone is left with the permission off.

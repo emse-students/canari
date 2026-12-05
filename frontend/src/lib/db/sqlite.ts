@@ -1,3 +1,4 @@
+import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
@@ -88,6 +89,7 @@ import {
   conversationNameRankStatements,
   conversationKindStatement,
   conversationServerLastMessageAtStatement,
+  conversationHasRealMessageStatement,
   conversationNameSyncStatement,
   conversationLocalReadSeedStatement,
   CONVERSATION_LOCAL_READ_SEED_VALUE,
@@ -241,12 +243,14 @@ export class SqliteStorage implements IStorage {
   private readonly dbPath: string;
   /** The bytes of queued attachments: IndexedDB, never the SQL bridge (see outboxBlob.ts). */
   private readonly blobs: OutboxBlobStore;
+  private readonly userId: string;
   /** One order-key derivation in flight per conversation (`$lib/db/orderKeyDerivation`). */
   private readonly orderKeyDerivations = new OrderKeyDerivations();
 
   /** Create a storage instance for the given user. Call init() before using. */
   constructor(userId: string) {
     this.dbPath = `sqlite:canari_${userId}.db`;
+    this.userId = userId;
     this.blobs = new OutboxBlobStore(userId);
   }
 
@@ -366,14 +370,15 @@ export class SqliteStorage implements IStorage {
                 name_rename_at   INTEGER,
                 name_renamed_by  TEXT,
                 kind             TEXT,
-                server_last_message_at INTEGER
+                server_last_message_at INTEGER,
+                has_real_message INTEGER
             )
         `);
 
     // TEXT (base64) columns for iv/cipher_text.
     // The old schema used BLOB columns, which caused the Tauri SQL plugin to
     // serialise Uint8Array values as JSON text "[1,2,3]" → unreadable after restart.
-    // No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key
+    // No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key
     // (no PBKDF2 derivation needed per message).
     // Keyed by `(conversation_id, id)` since v23 (`messagesTableStatement`): an older file keeps
     // its single-column key until the v23 rebuild below.
@@ -544,7 +549,7 @@ export class SqliteStorage implements IStorage {
 
     if (currentVersion < 5) {
       // v4→v5: PBKDF2+salt replaced by direct deviceKeyB64 AES-256-GCM.
-      // All encrypted rows are dropped — messages will be re-fetched from the server
+      // All encrypted rows are dropped - messages will be re-fetched from the server
       // and re-encrypted with the device key. Conversations (plaintext) are preserved.
       await this.db.execute('DELETE FROM messages');
       await this.db.execute('DELETE FROM outbox');
@@ -801,6 +806,12 @@ export class SqliteStorage implements IStorage {
       console.info('[SQLite] conversations server_last_message_at column added');
       await this.db.execute(addServerLast);
     }
+    // EVERY OPEN too: "a real message was ever stored" (`ConversationMeta.hasRealMessage`).
+    const addHasReal = conversationHasRealMessageStatement(rankColumns.map((c) => String(c.name)));
+    if (addHasReal) {
+      console.info('[SQLite] conversations has_real_message column added');
+      await this.db.execute(addHasReal);
+    }
 
     // EVERY OPEN, not a migration: a build older than v16 that opened this file meanwhile wrote its
     // rows with no order key (`MESSAGE_ORDER_MISSING_INDEX_STATEMENT`), and no page would reach
@@ -871,9 +882,9 @@ export class SqliteStorage implements IStorage {
   /** Upsert a conversation metadata row (INSERT OR REPLACE). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
     await this.db.execute(
-      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
+      'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
         CONVERSATION_LOCAL_READ_SEED_VALUE +
-        ', $12, $13, $14, $15, $16, $17, $18)',
+        ', $12, $13, $14, $15, $16, $17, $18, $19)',
       [
         conv.id,
         conv.name,
@@ -893,6 +904,7 @@ export class SqliteStorage implements IStorage {
         conv.nameRenamedBy ?? null,
         conv.kind === 'self' ? 'self' : null,
         conv.serverLastMessageAt ?? null,
+        conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
       ]
     );
     await this.clearDeletedMark(conv);
@@ -952,7 +964,7 @@ export class SqliteStorage implements IStorage {
         ...(typeof r.name_renamed_by === 'string' ? { nameRenamedBy: r.name_renamed_by } : {}),
       }),
       // JSON TEXT, validated on the way out: an unreadable value reads as nothing owed.
-      ...nameSyncField(parseNameSync(r.name_sync)),
+      ...nameSyncField(parseNameSync(r.name_sync, r.id)),
       // NULL is a state of its own here (no seed: a backup import or an older build), never read as 0.
       localReadSeed: parseLocalReadSeed(r.local_read_seed),
       // "Mes notes", or nothing: any other value is an ordinary conversation.
@@ -961,6 +973,10 @@ export class SqliteStorage implements IStorage {
       ...(Number(r.server_last_message_at) > 0
         ? { serverLastMessageAt: Number(r.server_last_message_at) }
         : {}),
+      // NULL is "never stated" (a legacy row), a state of its own: neither true nor false.
+      ...(r.has_real_message === null || r.has_real_message === undefined
+        ? {}
+        : { hasRealMessage: Number(r.has_real_message) === 1 }),
     };
   }
 
@@ -1063,7 +1079,7 @@ export class SqliteStorage implements IStorage {
    * Encrypt and persist a batch of messages wrapped in a single SQLite transaction.
    * Binary iv/cipherText are stored as base64 TEXT to avoid a Tauri SQL plugin
    * serialisation bug where BLOB bindings are read back as JSON arrays on restart.
-   * No salt column — the deviceKeyB64 is imported directly as an AES-256-GCM key.
+   * No salt column - the deviceKeyB64 is imported directly as an AES-256-GCM key.
    */
   async saveMessages(msgs: StoredMessage[], deviceKeyB64: string): Promise<void> {
     // Every write through this class passes here - `saveMessage` and `updateMessage` both delegate
@@ -1856,7 +1872,7 @@ export class SqliteStorage implements IStorage {
     await this.db.execute(
       // An imported row keeps the seed state it was exported with; one from before the column is
       // NULL and covers nothing: only the v20 migration writes a seed, and no load seeds a row.
-      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)',
+      'INSERT OR IGNORE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)',
       [
         conv.id,
         conv.name,
@@ -1876,6 +1892,7 @@ export class SqliteStorage implements IStorage {
         conv.nameRenamedBy ?? null,
         conv.kind === 'self' ? 'self' : null,
         conv.serverLastMessageAt ?? null,
+        conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
       ]
     );
     await this.clearDeletedMark(conv);
@@ -2228,10 +2245,14 @@ export class SqliteStorage implements IStorage {
 
   /** See {@link IStorage.sweepOutboxBlobs}. */
   async sweepOutboxBlobs(): Promise<number> {
-    const removed = await this.blobs.sweep(async () => {
-      const rows: any[] = await this.db.select('SELECT id FROM outbox');
-      return rows.map((r) => String(r.id));
-    });
+    const removed = await this.blobs.sweep(
+      async () => {
+        const rows: any[] = await this.db.select('SELECT id FROM outbox');
+        return rows.map((r) => String(r.id));
+      },
+      Date.now(),
+      () => heldSalonAttachmentIds(this.userId)
+    );
     return removed.length;
   }
 
