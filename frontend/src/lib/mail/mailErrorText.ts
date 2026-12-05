@@ -26,6 +26,10 @@ const ERROR_TEXT: Readonly<Record<MailErrorKind, () => string>> = {
   not_eligible: m.mail_error_not_eligible,
   not_signed_in: m.mail_error_not_signed_in,
   transport: m.mail_error_transport,
+  upload_expired: m.mail_error_upload_expired,
+  try_again: m.mail_error_try_again,
+  answer_unreadable: m.mail_error_answer_unreadable,
+  device_storage: m.mail_error_device_storage,
   server: m.mail_error_server,
   internal: m.mail_error_internal,
   not_sent: m.mail_error_not_sent,
@@ -47,17 +51,39 @@ export function mailErrorText(kind: MailErrorKind): string {
  * closed account, a bad search or a server this build cannot speak to (`incompatible`, until an
  * update) are not retried as they are - something else changes first. Neither is a relay refusal:
  * not eligible is final, and a cap or an unreadable eligibility is held by the client's own back-off
- * (`relayRefusalGate.ts`) - a press during it would be refused again without a byte sent.
+ * (`relayRefusalGate.ts`) - a press during it would be refused again without a byte sent. An
+ * unreadable answer is retried as a READ is (a read does nothing twice); a send never reaches this
+ * press, it is held UNCERTAIN by the outbox and resent with the same `suid` (D14).
  */
 export function mailErrorRetryable(kind: MailErrorKind): boolean {
   return (
     kind === 'transport' ||
     kind === 'server' ||
+    kind === 'try_again' ||
+    kind === 'answer_unreadable' ||
     kind === 'maintenance' ||
     kind === 'internal' ||
     kind === 'not_sent' ||
     kind === 'wait_lost'
   );
+}
+
+/** The failures that hold a send for want of an open session (a sign-in to make again). */
+const SESSION_WAITS: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
+  'session_expired',
+  'not_signed_in',
+  'bad_credentials',
+  'password_change_required',
+]);
+
+/**
+ * What the reader is told when a send stays owed, by the failure that holds it: no network, a
+ * session to reopen, or a server unavailable for now (a cap, maintenance, a busy send).
+ */
+export function mailSendQueuedText(cause: MailErrorKind): string {
+  if (cause === 'transport' || cause === 'not_sent') return m.mail_send_queued_offline();
+  if (SESSION_WAITS.has(cause)) return m.mail_send_queued_session();
+  return m.mail_send_queued_busy();
 }
 
 const ASK_TEXT: Readonly<Record<PasswordAskReason, () => string>> = {

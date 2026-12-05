@@ -7,7 +7,7 @@ import { onAppScreenChange } from '$lib/utils/appForeground';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
-import { classifyMailFailure } from './mailErrors';
+import { classifyMailFailure, type MailErrorKind } from './mailErrors';
 import { canariMailContext } from './mailContext';
 import { MailSession, type MailContext, type MailSoap } from './mailSession';
 import { registerMailSignOut } from './mailSignOut';
@@ -53,6 +53,8 @@ export class MailClient {
   private stopFollowingReconnect: (() => void) | null = null;
   private readonly stopFollowingSession: () => void;
   private readonly stopFollowingOutbox: () => void;
+  /** Why the last {@link warmUp} did not open the mailbox (`null`: it did, or none ran). */
+  private lastOpenFailure: MailErrorKind | null = null;
 
   constructor(
     soap: MailSoap,
@@ -80,6 +82,7 @@ export class MailClient {
         const state = this.session.state;
         return state.kind === 'ready' ? normalizeMailAddress(state.account.address) : null;
       },
+      notReadyCause: () => this.lastOpenFailure ?? 'not_signed_in',
     });
     this.store = new MailStore(this.api, this.session, undefined, {
       copyFor: (mailbox) => mailCopyFor(this.userId, deviceKey, mailbox, storage),
@@ -90,7 +93,7 @@ export class MailClient {
       if (state.kind === 'ready') void this.outbox.drain();
     });
     this.stopFollowingOutbox = this.outbox.onEvent((event) => {
-      if (event.kind === 'acts_applied') void this.store.afterReplay();
+      if (event.kind === 'acts_settled') void this.store.afterReplay();
     });
   }
 
@@ -125,8 +128,10 @@ export class MailClient {
     Log.d('MAIL', 'warm up');
     try {
       if (await this.session.resume()) await this.store.ensureFolders();
+      this.lastOpenFailure = null;
     } catch (err) {
       const failure = classifyMailFailure(err);
+      this.lastOpenFailure = failure.kind;
       this.store.error = failure;
       Log.w(
         'MAIL',

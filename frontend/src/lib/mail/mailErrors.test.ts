@@ -43,7 +43,9 @@ describe('faultKind', () => {
       'mail.NO_SUCH_FOLDER': 'not_found',
       'mail.NO_SUCH_ITEM': 'not_found',
       'mail.NO_SUCH_PART': 'not_found',
-      'mail.NO_SUCH_UPLOAD': 'not_found',
+      'mail.NO_SUCH_UPLOAD': 'upload_expired',
+      'mail.TRY_AGAIN': 'try_again',
+      'mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN': 'try_again',
       'mail.QUERY_PARSE_ERROR': 'invalid_query',
       'mail.MESSAGE_TOO_BIG': 'too_large',
       'mail.UPLOAD_REJECTED': 'too_large',
@@ -109,7 +111,7 @@ describe('classifyMailFailure', () => {
     });
   });
 
-  it('transport, TLS and HTTP framing failures are transport; an unreadable answer is server', () => {
+  it('transport, TLS and HTTP framing failures are transport; an unreadable answer is its own kind', () => {
     expect(classifyMailFailure(new MailTransportError('unreachable', 'x'))).toMatchObject({
       kind: 'transport',
       code: 'unreachable',
@@ -123,7 +125,7 @@ describe('classifyMailFailure', () => {
       code: 'http-ended',
     });
     expect(classifyMailFailure(new ZimbraUnreadableAnswer(502, 'x'))).toMatchObject({
-      kind: 'server',
+      kind: 'answer_unreadable',
       code: 'unreadable-502',
     });
   });

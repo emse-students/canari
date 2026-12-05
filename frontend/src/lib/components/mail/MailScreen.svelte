@@ -49,8 +49,8 @@
   import { m } from '$lib/paraglide/messages';
   import type { MailClient } from '$lib/mail/mailClient.svelte';
   import { emptyMessage, forwardMessage, replyMessage } from '$lib/mail/mailCompose';
-  import type { OutboxEvent } from '$lib/mail/mailOutbox.svelte';
-  import { classifyMailFailure } from '$lib/mail/mailErrors';
+  import { retakenMessage, type OutboxEvent } from '$lib/mail/mailOutbox.svelte';
+  import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
   import { mailErrorText } from '$lib/mail/mailErrorText';
   import { mailListQuery, type MailListFilter } from '$lib/mail/mailFormat';
   import { mailSwipeSides, type MailSwipeAction } from '$lib/mail/mailGestures';
@@ -118,8 +118,8 @@
   /** The mailbox drawn: the session's, or the device copy's while the network is gone. */
   const account = $derived(session.kind === 'ready' ? session.account : store.deviceAccount);
   const outbox = $derived(client.outbox);
-  const owedSends = $derived(outbox.items.filter((i) => i.kind === 'send' && !i.refused).length);
-  const refusedSends = $derived(outbox.items.filter((i) => i.kind === 'send' && i.refused));
+  const owedSends = $derived(outbox.items.filter((i) => i.kind === 'send' && !i.held).length);
+  const heldSends = $derived(outbox.items.filter((i) => i.kind === 'send' && i.held));
 
   /** What a drain did to an item nobody waits on: said once. */
   function onOutboxEvent(event: OutboxEvent) {
@@ -127,13 +127,17 @@
       case 'sent':
         showToast(m.mail_outbox_sent_toast(), 'info');
         break;
-      case 'send_refused':
-        showToast(m.mail_outbox_refused_toast({ reason: mailErrorText(event.failure) }));
+      case 'send_held':
+        showToast(
+          event.hold.verdict === 'uncertain'
+            ? m.mail_outbox_uncertain_toast()
+            : m.mail_outbox_refused_toast({ reason: mailErrorText(event.hold.failure) })
+        );
         break;
       case 'act_refused':
         showToast(mailErrorText(event.failure));
         break;
-      case 'acts_applied':
+      case 'acts_settled':
         break;
     }
   }
@@ -143,19 +147,37 @@
     return client.outbox.onEvent(onOutboxEvent);
   });
 
-  /** "Reprendre": a refused send opens in the composer, kept in the outbox until the server holds it. */
-  async function retake(slot: string) {
-    const message = await client.outbox.message(slot);
-    if (!message) return;
+  /**
+   * "Reprendre": a refused send opens in the composer (`retakenMessage`: its own suid, its expired
+   * uploads dropped and said), kept in the outbox until the server holds it.
+   */
+  async function retake(slot: string, failure: MailErrorKind) {
+    const kept = await client.outbox.message(slot);
+    if (!kept) return;
     Log.d('MAIL-UI', 'a refused send is taken back into the composer');
-    // A fresh suid: the refused one must never be answered as "already sent" by the server.
+    const { message, dropped } = retakenMessage(kept, failure);
+    if (dropped > 0) {
+      Log.i('MAIL-UI', `${dropped} expired upload(s) dropped from a retaken send`);
+      showToast(m.mail_outbox_upload_dropped({ count: dropped }));
+    }
     compose = {
-      initial: { ...message, suid: emptyMessage().suid },
+      initial: message,
       title: m.mail_compose_new(),
       kind: message.origin ? message.origin.kind : 'new',
       retakenSlot: slot,
     };
   }
+
+  /** "Renvoyer" on an uncertain send: owed again under the same suid, the reader having checked. */
+  async function resend(slot: string) {
+    Log.d('MAIL-UI', 'an uncertain send is sent again by the reader');
+    try {
+      await client.outbox.resend(slot);
+    } catch (err) {
+      showToast(mailErrorText(classifyMailFailure(err).kind));
+    }
+  }
+
   /** The mailbox the composer writes from: its kept drafts are this mailbox's alone. */
   const composeMailbox = $derived(account?.address ?? address ?? '');
   const self = $derived(account ? [account.address, ...account.aliases] : []);
@@ -460,14 +482,44 @@
       {m.mail_outbox_waiting({ count: owedSends })}
     </p>
   {/if}
-  {#each refusedSends as item (item.slot)}
-    <div class="flex flex-wrap items-center gap-2 px-4 pb-2" role="alert" data-mail-outbox-refused>
+  {#if outbox.unreadable > 0}
+    <div
+      class="flex flex-wrap items-center gap-2 px-4 pb-2"
+      role="alert"
+      data-mail-outbox-unreadable
+    >
       <p class="text-red-err min-w-0 flex-1 text-sm break-words">
-        {m.mail_outbox_refused({ subject: item.subject || m.mail_no_subject() })} -
-        {mailErrorText(item.refused!)}
+        {m.mail_outbox_unreadable({ count: outbox.unreadable })}
       </p>
-      <Button variant="soft" onclick={() => void retake(item.slot)}>{m.mail_outbox_retake()}</Button
-      >
+      <Button variant="ghost" onclick={() => void outbox.discardUnreadable()}>
+        {m.mail_outbox_discard()}
+      </Button>
+    </div>
+  {/if}
+  {#each heldSends as item (item.slot)}
+    {@const hold = item.held!}
+    {@const subject = item.subject || m.mail_no_subject()}
+    <div
+      class="flex flex-wrap items-center gap-2 px-4 pb-2"
+      role="alert"
+      data-mail-outbox-held={hold.verdict}
+    >
+      {#if hold.verdict === 'uncertain'}
+        <div class="min-w-0 flex-1 text-sm break-words">
+          <p class="text-text-main">{m.mail_outbox_uncertain({ subject })}</p>
+          <p class="text-text-muted">{m.mail_outbox_uncertain_hint()}</p>
+        </div>
+        <Button variant="soft" onclick={() => void resend(item.slot)}>
+          {m.mail_outbox_resend()}
+        </Button>
+      {:else}
+        <p class="text-red-err min-w-0 flex-1 text-sm break-words">
+          {m.mail_outbox_refused_reason({ subject, reason: mailErrorText(hold.failure) })}
+        </p>
+        <Button variant="soft" onclick={() => void retake(item.slot, hold.failure)}>
+          {m.mail_outbox_retake()}
+        </Button>
+      {/if}
       <Button variant="ghost" onclick={() => client.outbox.discard(item.slot)}>
         {m.mail_outbox_discard()}
       </Button>

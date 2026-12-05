@@ -7,6 +7,7 @@ import { mailFailureWaits, type MailOutbox } from './mailOutbox.svelte';
 import type { MailEligibility, MailSession, MailSessionState } from './mailSession';
 import type {
   ConversationSummary,
+  ItemFlags,
   MailAccount,
   MailActionOp,
   MailConversation,
@@ -216,6 +217,8 @@ export class MailStore {
     }
     Log.i('MAIL-STORE', 'the mailbox is shown from the copy kept on this device');
     this.deviceAccount = account;
+    // The offline banner says it; the failure that led here is not an error line under it.
+    this.error = null;
     return true;
   }
 
@@ -445,7 +448,9 @@ export class MailStore {
    *
    * OWED WHEN THE NETWORK STOPS IT: offline, or when the call failed for want of the network
    * (`mailFailureWaits`) and the outbox may queue, the action is written to the outbox, applied to the
-   * list at once, and resolves `queued`; the outbox replays it (a SET, so twice is once).
+   * list at once, and resolves `queued`; the outbox replays it (a SET, so twice is once). AND WHILE ANY
+   * ACTION IS OWED, every new one goes through the outbox too, behind it: sent directly, a newer action
+   * would be overwritten by the older owed one replayed after it.
    */
   async act(
     op: MailActionOp,
@@ -458,6 +463,17 @@ export class MailStore {
     const generation = this.generation;
     const listedRole = this.currentFolder?.role ?? null;
     if (this.offline) return this.owe(op, targets, folderId, listedRole);
+    const outbox = this.local?.outbox;
+    if (outbox?.owesActions()) {
+      if (outbox.canQueue()) {
+        Log.d('MAIL-STORE', `act ${op}: actions are owed - it goes behind them`);
+        return this.owe(op, targets, folderId, listedRole);
+      }
+      // Nothing may be queued now (the password no longer remembered): what is owed is replayed
+      // FIRST, then this one is made directly - the order holds either way.
+      Log.d('MAIL-STORE', `act ${op}: actions are owed - they are replayed first`);
+      await outbox.drain();
+    }
     try {
       await this.api.act('conversation', op, targets, { folderId, listedRole });
     } catch (err) {
@@ -474,7 +490,7 @@ export class MailStore {
       return 'applied';
     }
     this.selected = this.selected.filter((id) => !targets.includes(id));
-    if (op === 'delete') this.copy()?.dropThreads(targets);
+    this.keepActedThreads(op, targets);
     if (op === 'read' || op === 'unread') await this.reloadListed();
     else this.applyLocally(op, targets, folderId);
     this.keepListCopy();
@@ -483,26 +499,52 @@ export class MailStore {
   }
 
   /**
-   * Writes `op` to the outbox and applies it to the list now - the read state too, which the server
-   * would otherwise count. Throws when it could not be written: nothing was applied then.
+   * Writes `op` to the outbox, applies it to the list now - the read state too, which the server
+   * would otherwise count - then drains it: `applied` once the server answered it, `queued` while it
+   * is owed. Throws the typed failure when it could not be written (`device_storage`, or nothing may
+   * be queued): nothing was applied then.
    */
   private async owe(
     op: MailActionOp,
     targets: string[],
     folderId: string | undefined,
     listedRole: string | null
-  ): Promise<'queued'> {
+  ): Promise<'applied' | 'queued'> {
     const outbox = this.local?.outbox;
-    if (!outbox || !(await outbox.queueAction(op, targets, folderId ?? null, listedRole))) {
-      Log.w('MAIL-STORE', `ERROR: act ${op} could not be owed on this device`);
-      throw new MailError('transport', 'not-owed');
-    }
+    if (!outbox) throw new MailError('not_signed_in', 'no-outbox');
+    const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole);
     this.tellActed(op, targets);
     this.selected = this.selected.filter((id) => !targets.includes(id));
-    if (op === 'delete') this.copy()?.dropThreads(targets);
+    this.keepActedThreads(op, targets);
     this.applyLocally(op, targets, folderId);
     this.keepListCopy();
-    return 'queued';
+    // Answered: the drain's `acts_settled` reads the list again (`afterReplay`).
+    return (await outbox.settle(slot)) ? 'applied' : 'queued';
+  }
+
+  /**
+   * The kept threads follow an action on them: deleted for good, they go; read, unread, flagged or
+   * unflagged, they are kept so - a thread read offline is not owed a second `read` when reopened.
+   */
+  private keepActedThreads(op: MailActionOp, targets: string[]): void {
+    const copy = this.copy();
+    if (!copy) return;
+    if (op === 'delete') {
+      copy.dropThreads(targets);
+      return;
+    }
+    const flag: Partial<Record<MailActionOp, Partial<ItemFlags>>> = {
+      read: { unread: false },
+      unread: { unread: true },
+      flag: { flagged: true },
+      unflag: { flagged: false },
+    };
+    const change = flag[op];
+    if (!change) return;
+    void copy.updateThreads(targets, (c) => ({
+      ...c,
+      messages: c.messages.map((msg) => ({ ...msg, flags: { ...msg.flags, ...change } })),
+    }));
   }
 
   /** The outbox replayed owed actions: the list and the counts are read from the server again. */

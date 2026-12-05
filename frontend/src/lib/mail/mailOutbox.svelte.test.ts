@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountLocalStorageKeysIn } from '$lib/utils/accountLocalKeys';
 import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import { emptyMessage } from './mailCompose';
 import { MailError } from './mailErrors';
+import { mailCopyFor, mailLocalCopyKeys } from './mailLocalCopy';
 import { eraseMailLocalData } from './mailLocalData';
 import {
   MailOutbox,
   mailOutboxKeys,
   resealMailOutbox,
+  retakenMessage,
   type OutboxEvent,
 } from './mailOutbox.svelte';
+import { owedMailSendCount } from './mailOutboxSlots';
 import type { MailActionOp, OutgoingMessage } from './mailTypes';
 
 vi.mock('./mailWatchCursor', () => ({
@@ -21,6 +24,7 @@ vi.mock('./mailWatchCursor', () => ({
 /**
  * WHAT IS OWED TO THE MAILBOX SURVIVES A KILL AND IS SENT ONCE (decision 14; principle 2). A "kill" is a
  * new `MailOutbox` over the same storage, with nothing of the old one's memory: only the device remains.
+ * A second TAB is the same: another `MailOutbox` over the same storage, behind the same Web Lock.
  */
 
 const KEY_A = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
@@ -44,16 +48,18 @@ function message(subject = 'Gala secret'): OutgoingMessage {
 function fakeServer() {
   const delivered: OutgoingMessage[] = [];
   const seen = new Map<string, string>();
+  const deliver = (m: OutgoingMessage) => {
+    const known = seen.get(m.suid);
+    if (known) return known;
+    delivered.push(m);
+    const id = `sent-${delivered.length}`;
+    seen.set(m.suid, id);
+    return id;
+  };
   return {
     delivered,
-    send: vi.fn(async (m: OutgoingMessage) => {
-      const known = seen.get(m.suid);
-      if (known) return known;
-      delivered.push(m);
-      const id = `sent-${delivered.length}`;
-      seen.set(m.suid, id);
-      return id;
-    }),
+    deliver,
+    send: vi.fn(async (m: OutgoingMessage) => deliver(m)),
     act: vi.fn(
       async (_t: string, _op: MailActionOp, _ids: readonly string[], _o?: unknown) => undefined
     ),
@@ -64,21 +70,76 @@ type Server = ReturnType<typeof fakeServer>;
 
 function outbox(
   server: Pick<Server, 'send' | 'act'>,
-  opts: { ready?: boolean; remembered?: boolean; key?: string | null; mailbox?: string } = {}
+  opts: {
+    ready?: boolean;
+    remembered?: boolean;
+    key?: string | null;
+    mailbox?: string;
+    storage?: Storage;
+  } = {}
 ) {
-  const { ready = true, remembered = true, key = KEY_A, mailbox = BOX } = opts;
+  const { ready = true, remembered = true, key = KEY_A, mailbox = BOX, storage } = opts;
   const state = { ready, remembered, key };
   const box = new MailOutbox({
     userId: USER,
     deviceKey: () => state.key,
     api: server,
-    queueMailbox: () => (state.ready && state.remembered ? mailbox : null),
+    queueMailbox: () => (state.remembered ? mailbox : null),
     readyMailbox: () => (state.ready ? mailbox : null),
+    notReadyCause: () => 'transport',
+    storage,
   });
   return { box, state };
 }
 
 const transport = () => new MailError('transport', 'socket-closed');
+
+/**
+ * A `Storage` that refuses writes the way a browser does: past `limit` characters with a
+ * `QuotaExceededError`, or every write with another error while `broken` is set.
+ */
+class TightStorage implements Storage {
+  private readonly map = new Map<string, string>();
+  broken = false;
+  constructor(public limit = Infinity) {}
+  get length() {
+    return this.map.size;
+  }
+  key(i: number) {
+    return [...this.map.keys()][i] ?? null;
+  }
+  getItem(k: string) {
+    return this.map.get(k) ?? null;
+  }
+  removeItem(k: string) {
+    this.map.delete(k);
+  }
+  clear() {
+    this.map.clear();
+  }
+  setItem(k: string, v: string) {
+    if (this.broken) throw new Error('storage unavailable');
+    const used = [...this.map.entries()].reduce(
+      (sum, [key, value]) => sum + (key === k ? 0 : value.length),
+      0
+    );
+    if (used + v.length > this.limit) throw new DOMException('full', 'QuotaExceededError');
+    this.map.set(k, v);
+  }
+}
+
+/** A Web Lock manager shared by every "tab": one holder at a time, the others queued in order. */
+function installSharedLocks() {
+  let tail: Promise<unknown> = Promise.resolve();
+  const locks = {
+    request: (_name: string, run: () => Promise<unknown>) => {
+      const turn = tail.then(run);
+      tail = turn.catch(() => {});
+      return turn;
+    },
+  };
+  Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -88,11 +149,15 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'locks');
+});
+
 describe('a send through the outbox', () => {
   it('is sent once when the network answers, and nothing stays owed', async () => {
     const server = fakeServer();
     const { box } = outbox(server);
-    expect(await box.send(message())).toBe('sent');
+    expect(await box.send(message())).toEqual({ kind: 'sent' });
     expect(server.delivered).toHaveLength(1);
     expect(mailOutboxKeys(USER)).toEqual([]);
     await box.drain();
@@ -103,17 +168,30 @@ describe('a send through the outbox', () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(transport());
     const { box } = outbox(server);
-    expect(await box.send(message())).toBe('queued');
+    expect(await box.send(message())).toEqual({ kind: 'queued', cause: 'transport' });
     const keys = mailOutboxKeys(USER);
     expect(keys).toHaveLength(1);
     const raw = localStorage.getItem(keys[0])!;
     expect(raw).not.toContain('Gala');
     expect(raw).not.toContain('samedi');
     expect(raw).not.toContain('bde@');
-    // Another key opens nothing (and removes what it cannot open: never retried forever).
+  });
+
+  it('an entry that no longer opens is PARKED: counted, never sent, never dropped unseen', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    await outbox(server).box.send(message());
     const other = outbox(server, { key: KEY_B }).box;
     await other.refresh();
+    await other.drain();
     expect(other.items).toEqual([]);
+    expect(other.unreadable).toBe(1);
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    expect(server.send).toHaveBeenCalledOnce();
+    // The reader's choice, and only theirs.
+    await other.discardUnreadable();
+    expect(other.unreadable).toBe(0);
+    expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
   it('survives a kill while offline, and the next session sends it exactly once', async () => {
@@ -121,7 +199,7 @@ describe('a send through the outbox', () => {
     server.send.mockRejectedValueOnce(transport());
     const before = outbox(server);
     const sent = message();
-    expect(await before.box.send(sent)).toBe('queued');
+    expect(await before.box.send(sent)).toMatchObject({ kind: 'queued' });
     expect(server.delivered).toHaveLength(0);
 
     // Killed: a new page, the same device.
@@ -141,12 +219,8 @@ describe('a send through the outbox', () => {
     // The first call reaches the server (it sends) but its answer is never read: the page dies.
     let reached = false;
     server.send.mockImplementationOnce(async (m: OutgoingMessage) => {
-      server.delivered.push(m);
+      server.deliver(m);
       reached = true;
-      // The server records the suid it sent, as Zimbra does.
-      server.send.mockImplementation(async (again: OutgoingMessage) =>
-        again.suid === m.suid ? 'sent-1' : 'other'
-      );
       return new Promise<string>(() => {});
     });
     const before = outbox(server);
@@ -165,6 +239,18 @@ describe('a send through the outbox', () => {
     );
   });
 
+  it('a failure that PROVES the call did not run takes the attempt back: no false warning', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(new MailError('not_sent', 'http-not_sent'));
+    const { box } = outbox(server);
+    expect(await box.send(message())).toEqual({ kind: 'queued', cause: 'not_sent' });
+    await outbox(server).box.drain();
+    expect(server.delivered).toHaveLength(1);
+    expect(console.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('replayed under the SAME suid')
+    );
+  });
+
   it('two drains at once send it once', async () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(transport());
@@ -175,6 +261,38 @@ describe('a send through the outbox', () => {
     expect(server.delivered).toHaveLength(1);
   });
 
+  it('TWO TABS draining at once call the server once, behind the shared Web Lock', async () => {
+    installSharedLocks();
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    await outbox(server).box.send(message());
+    const tabA = outbox(server).box;
+    const tabB = outbox(server).box;
+    await Promise.all([tabA.drain(), tabB.drain(), tabA.drain(), tabB.drain()]);
+    expect(server.send).toHaveBeenCalledTimes(2); // the failed attempt, then ONE replay
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('a send another tab answered while this one waited on the lock resolves sent, not queued', async () => {
+    installSharedLocks();
+    const server = fakeServer();
+    const tabA = outbox(server).box;
+    const tabB = outbox(server).box;
+    // Tab B holds the lock; tab A's send is written and waits for it; B's drain sends it.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const bTurn = navigator.locks.request('canari-mail-outbox-user-a', async () => {
+      await held;
+      await (tabB as unknown as { drainOnce(): Promise<void> }).drainOnce();
+    });
+    const pending = tabA.send(message());
+    await vi.waitFor(() => expect(mailOutboxKeys(USER)).toHaveLength(1));
+    release();
+    await bTurn;
+    expect(await pending).toEqual({ kind: 'sent' });
+    expect(server.send).toHaveBeenCalledOnce();
+  });
+
   it('a refusal is thrown to the press and nothing stays owed (the composer holds the message)', async () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(new MailError('too_large', 'mail.MESSAGE_TOO_BIG'));
@@ -183,27 +301,79 @@ describe('a send through the outbox', () => {
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
-  it('a replay the server refuses is kept, shown, and NEVER sent again by itself', async () => {
+  it('a replay the server refuses is HELD, shown, and NEVER sent again by itself', async () => {
     const server = fakeServer();
     server.send.mockRejectedValueOnce(transport());
     const before = outbox(server);
-    await before.box.send(message('Trop gros'));
+    const sent = message('Trop gros');
+    await before.box.send(sent);
 
     server.send.mockRejectedValueOnce(new MailError('quota_exceeded', 'mail.QUOTA_EXCEEDED'));
     const after = outbox(server);
     const events: OutboxEvent[] = [];
     after.box.onEvent((e) => events.push(e));
     await after.box.drain();
-    expect(events).toEqual([{ kind: 'send_refused', failure: 'quota_exceeded' }]);
+    const hold = { verdict: 'refused', failure: 'quota_exceeded' };
+    expect(events).toEqual([{ kind: 'send_held', hold }]);
     expect(after.box.items).toEqual([
-      expect.objectContaining({ kind: 'send', subject: 'Trop gros', refused: 'quota_exceeded' }),
+      expect.objectContaining({ kind: 'send', subject: 'Trop gros', held: hold }),
     ]);
     await after.box.drain();
     expect(server.send).toHaveBeenCalledTimes(2);
-    // Taken back or deleted by the reader: gone.
+    // Taken back ("Reprendre") with its OWN suid: Zimbra forgot the one it refused.
     const [item] = after.box.items;
-    expect((await after.box.message(item.slot))?.subject).toBe('Trop gros');
+    expect(await after.box.message(item.slot)).toMatchObject({
+      subject: 'Trop gros',
+      suid: sent.suid,
+    });
     after.box.discard(item.slot);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('an UNREADABLE answer holds the send as UNCERTAIN: never resent alone, "Renvoyer" keeps the suid', async () => {
+    const server = fakeServer();
+    // The server sent it, then a proxy answered 502: the answer cannot be read.
+    server.send.mockImplementationOnce(async (m: OutgoingMessage) => {
+      server.deliver(m);
+      throw new MailError('answer_unreadable', 'unreadable-502');
+    });
+    const { box } = outbox(server);
+    const sent = message('Incertain');
+    expect(await box.send(sent)).toEqual({ kind: 'uncertain' });
+    expect(box.items).toEqual([
+      expect.objectContaining({
+        subject: 'Incertain',
+        held: { verdict: 'uncertain', failure: 'answer_unreadable' },
+      }),
+    ]);
+    await outbox(server).box.drain();
+    expect(server.send).toHaveBeenCalledOnce();
+
+    // The reader checked and resends: the SAME suid, which the server answers without sending.
+    await box.resend(box.items[0].slot);
+    expect(server.send).toHaveBeenCalledTimes(2);
+    expect(server.send.mock.calls[1][0].suid).toBe(sent.suid);
+    expect(server.delivered).toHaveLength(1);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('a throw no layer typed on a send is uncertain too, never a refusal', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(new Error('a bug'));
+    const { box } = outbox(server);
+    expect(await box.send(message())).toEqual({ kind: 'uncertain' });
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+  });
+
+  it('a send still pending at the server (TRY_AGAIN) stays owed, and is sent once after', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(
+      new MailError('try_again', 'mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN')
+    );
+    const { box } = outbox(server);
+    expect(await box.send(message())).toEqual({ kind: 'queued', cause: 'try_again' });
+    await box.drain();
+    expect(server.delivered).toHaveLength(1);
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
@@ -213,6 +383,13 @@ describe('a send through the outbox', () => {
     const { box } = outbox(server, { remembered: false });
     await expect(box.send(message())).rejects.toMatchObject({ kind: 'transport' });
     expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('with no session open, the press is told why (the cause the client reports)', async () => {
+    const server = fakeServer();
+    const { box } = outbox(server, { ready: false });
+    expect(await box.send(message())).toEqual({ kind: 'queued', cause: 'transport' });
+    expect(server.send).not.toHaveBeenCalled();
   });
 
   it('an older owed send leaves before a newer one', async () => {
@@ -241,20 +418,104 @@ describe('a send through the outbox', () => {
   });
 });
 
+describe('"Reprendre" on a refused send', () => {
+  const upload = { uploadId: 'u-1', filename: 'cv.pdf', contentType: 'application/pdf', size: 10 };
+  const forwarded = { messageId: 'm-9', part: '2' };
+
+  it('keeps the SAME suid: never a second message for one the server may have sent', () => {
+    const kept = { ...message(), attachments: [upload] };
+    const { message: retaken, dropped } = retakenMessage(kept, 'too_large');
+    expect(retaken).toEqual(kept);
+    expect(retaken.suid).toBe(kept.suid);
+    expect(dropped).toBe(0);
+  });
+
+  it('drops the uploads Zimbra no longer holds, keeps the forwarded parts, and counts what it dropped', () => {
+    const kept = {
+      ...message(),
+      attachments: [upload, { ...upload, uploadId: 'u-2' }],
+      forwardedParts: [forwarded],
+    };
+    const { message: retaken, dropped } = retakenMessage(kept, 'upload_expired');
+    expect(dropped).toBe(2);
+    expect(retaken.attachments).toEqual([]);
+    expect(retaken.forwardedParts).toEqual([forwarded]);
+    expect(retaken.suid).toBe(kept.suid);
+  });
+});
+
+describe('the outbox and the room on the device', () => {
+  it('a send refused for room ERASES THE DEVICE COPY and is written: the copy never blocks a send', async () => {
+    const storage = new TightStorage(60_000);
+    const copy = mailCopyFor(USER, () => KEY_A, BOX, storage);
+    await copy.saveThread({ id: 't1', subject: 's', messages: [] });
+    await copy.saveList('2', []);
+    // Fill the device with the copy, as weeks of reading would, until a write no longer lands.
+    for (let i = 0, kept = -1; kept !== mailLocalCopyKeys(USER, storage).length; i++) {
+      kept = mailLocalCopyKeys(USER, storage).length;
+      await copy.saveThread({ id: `pad${i}`, subject: 'x'.repeat(300), messages: [] });
+    }
+    expect(storage.limit - usedOf(storage)).toBeLessThan(2_000);
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    const { box } = outbox(server, { storage });
+    const long = { ...message(), text: 'y'.repeat(4_000) };
+    expect(await box.send(long)).toMatchObject({ kind: 'queued' });
+    expect(mailLocalCopyKeys(USER, storage)).toEqual([]);
+    expect(mailOutboxKeys(USER, storage)).toHaveLength(1);
+  });
+
+  it('a send that cannot be kept at all is a device_storage failure to the press', async () => {
+    const storage = new TightStorage(10);
+    const { box } = outbox(fakeServer(), { storage });
+    await expect(box.send(message())).rejects.toMatchObject({ kind: 'device_storage' });
+  });
+
+  it('a refusal whose mark cannot be written is held in memory: NOT resent at every drain', async () => {
+    const storage = new TightStorage();
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    const { box } = outbox(server, { storage });
+    await box.send(message());
+    storage.broken = true;
+    server.send.mockRejectedValueOnce(new MailError('too_large', 'mail.MESSAGE_TOO_BIG'));
+    await box.drain();
+    await box.drain();
+    await box.drain();
+    // The attempt mark failed too, and the send still went once: the refusal is what holds it.
+    expect(server.send).toHaveBeenCalledTimes(2);
+    expect(box.items).toEqual([
+      expect.objectContaining({ held: { verdict: 'refused', failure: 'too_large' } }),
+    ]);
+  });
+});
+
 describe('a folder action owed', () => {
   it('is replayed once, in order, and an item the mailbox no longer holds owes nothing', async () => {
     const server = fakeServer();
-    const { box } = outbox(server);
-    expect(await box.queueAction('flag', ['c1'], null, 'inbox')).toBe(true);
-    expect(await box.queueAction('move', ['c2'], '7', 'inbox')).toBe(true);
+    const { box, state } = outbox(server);
+    state.ready = false;
+    await box.queueAction('flag', ['c1'], null, 'inbox');
+    await box.queueAction('move', ['c2'], '7', 'inbox');
+    expect(box.owesActions()).toBe(true);
+    state.ready = true;
     server.act.mockRejectedValueOnce(new MailError('not_found', 'mail.NO_SUCH_CONV'));
     const events: OutboxEvent[] = [];
     box.onEvent((e) => events.push(e));
     await box.drain();
     expect(server.act.mock.calls.map((c) => c[1])).toEqual(['flag', 'move']);
     expect(server.act.mock.calls[1][3]).toEqual({ folderId: '7', listedRole: 'inbox' });
-    expect(events).toEqual([{ kind: 'acts_applied', count: 1 }]);
+    expect(events).toEqual([{ kind: 'acts_settled', count: 2 }]);
     expect(mailOutboxKeys(USER)).toEqual([]);
+    expect(box.owesActions()).toBe(false);
+  });
+
+  it('settle drains it: answered is true, a network still gone leaves it owed', async () => {
+    const server = fakeServer();
+    const { box } = outbox(server);
+    expect(await box.settle(await box.queueAction('read', ['c1'], null, null))).toBe(true);
+    server.act.mockRejectedValueOnce(transport());
+    expect(await box.settle(await box.queueAction('read', ['c2'], null, null))).toBe(false);
   });
 
   it('waits while the network is gone, and the drain stops at the first that waits', async () => {
@@ -266,6 +527,14 @@ describe('a folder action owed', () => {
     await box.drain();
     expect(server.act).toHaveBeenCalledOnce();
     expect(mailOutboxKeys(USER)).toHaveLength(2);
+  });
+
+  it('cannot be owed with nothing to replay it: a typed failure, nothing written', async () => {
+    const { box } = outbox(fakeServer(), { remembered: false });
+    await expect(box.queueAction('read', ['c1'], null, null)).rejects.toMatchObject({
+      kind: 'not_signed_in',
+    });
+    expect(mailOutboxKeys(USER)).toEqual([]);
   });
 });
 
@@ -288,12 +557,16 @@ describe('the erasure and the key change', () => {
     server.send.mockRejectedValue(transport());
     const { box } = outbox(server);
     await box.send(message());
+    expect(owedMailSendCount(USER)).toBe(1);
     expect(accountLocalStorageKeysIn(localStorage, USER)).toEqual(mailOutboxKeys(USER));
     eraseMailLocalData(USER);
     expect(mailOutboxKeys(USER)).toEqual([]);
 
     await box.send(message());
-    expect(clearLocalDrafts()).toBe(1);
+    await box.queueAction('read', ['c1'], null, null);
+    // What the sign-out's confirmation counts: the sends, not the actions.
+    expect(owedMailSendCount(USER)).toBe(1);
+    expect(clearLocalDrafts()).toBe(2);
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
@@ -306,4 +579,34 @@ describe('the erasure and the key change', () => {
     await moved.drain();
     expect(server.delivered).toHaveLength(1);
   });
+
+  it('a re-seal is one attempt per entry: one that fails leaves the next re-sealed, and is PARKED', async () => {
+    const storage = new TightStorage();
+    const server = fakeServer();
+    server.send.mockRejectedValue(transport());
+    const { box } = outbox(server, { storage });
+    await box.send(message('premier'));
+    await box.send(message('second'));
+    const [first] = mailOutboxKeys(USER, storage);
+    const write = storage.setItem.bind(storage);
+    storage.setItem = (k: string, v: string) => {
+      if (k === first) throw new Error('this entry cannot be written');
+      write(k, v);
+    };
+    const logs: string[] = [];
+    await resealMailOutbox(USER, KEY_A, KEY_B, (msg) => logs.push(msg), storage);
+    expect(logs.some((l) => l.includes('could not be re-sealed'))).toBe(true);
+    const moved = outbox(server, { key: KEY_B, storage }).box;
+    await moved.refresh();
+    expect(moved.items.map((i) => i.subject)).toEqual(['second']);
+    // Still under the old key: parked, there for the reader, never removed by the re-seal.
+    expect(moved.unreadable).toBe(1);
+    expect(mailOutboxKeys(USER, storage)).toHaveLength(2);
+  });
 });
+
+function usedOf(storage: Storage): number {
+  let used = 0;
+  for (let i = 0; i < storage.length; i++) used += storage.getItem(storage.key(i)!)!.length;
+  return used;
+}

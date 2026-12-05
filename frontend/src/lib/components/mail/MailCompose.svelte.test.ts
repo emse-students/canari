@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
+import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
 import { mailDraftStoreFor, mailLocalDraftKeys } from '$lib/mail/mailLocalDraft';
 import MailCompose from './MailCompose.svelte';
 
@@ -35,7 +36,7 @@ function render(
   device?: { userId: string; mailbox?: string; kind?: string }
 ) {
   const api = {
-    send: vi.fn(async (_message: OutgoingMessage): Promise<'sent' | 'queued'> => 'sent'),
+    send: vi.fn(async (_message: OutgoingMessage): Promise<SendOutcome> => ({ kind: 'sent' })),
     saveDraft: vi.fn(async (_message: OutgoingMessage) => 'draft-1'),
     upload: vi.fn(),
     directory: vi.fn(async () => []),

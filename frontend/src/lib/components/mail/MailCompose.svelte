@@ -24,7 +24,8 @@
   import type { MailApi } from '$lib/mail/mailApi';
   import { composeDirty, emptyMessage } from '$lib/mail/mailCompose';
   import { classifyMailFailure, type MailErrorKind } from '$lib/mail/mailErrors';
-  import { mailErrorText } from '$lib/mail/mailErrorText';
+  import { mailErrorText, mailSendQueuedText } from '$lib/mail/mailErrorText';
+  import type { SendOutcome } from '$lib/mail/mailOutbox.svelte';
   import type { OutgoingMessage, UploadedAttachment } from '$lib/mail/mailTypes';
   import { formatFileSize } from '$lib/utils/fileSize';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -39,8 +40,11 @@
 
   interface Props {
     api: Pick<MailApi, 'saveDraft' | 'upload' | 'directory'>;
-    /** Sends the message through the outbox (`MailOutbox.send`): `sent`, or `queued` while owed. */
-    send: (message: OutgoingMessage) => Promise<'sent' | 'queued'>;
+    /**
+     * Sends the message through the outbox (`MailOutbox.send`): `sent`, `queued` while owed, or
+     * `uncertain` (held by the outbox, which shows it); a refusal throws and keeps the composer open.
+     */
+    send: (message: OutgoingMessage) => Promise<SendOutcome>;
     /** The message the composer opens with. */
     initial: OutgoingMessage;
     /**
@@ -205,9 +209,11 @@
     failure = null;
     try {
       const outcome = await sendMessage(outgoing());
-      // Owed: the outbox holds it sealed now, so the composer's own copy is over as well.
-      settleLocalCopy(outcome === 'sent' ? 'sent' : 'owed by the outbox');
-      showToast(outcome === 'sent' ? m.mail_sent() : m.mail_send_queued(), 'info');
+      // Owed or held: the outbox holds it sealed now, so the composer's own copy is over as well.
+      settleLocalCopy(outcome.kind === 'sent' ? 'sent' : `${outcome.kind} in the outbox`);
+      if (outcome.kind === 'sent') showToast(m.mail_sent(), 'info');
+      else if (outcome.kind === 'queued') showToast(mailSendQueuedText(outcome.cause), 'info');
+      else showToast(m.mail_outbox_uncertain_toast());
       onSent();
     } catch (err) {
       failure = classifyMailFailure(err).kind;

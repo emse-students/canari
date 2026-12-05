@@ -9,8 +9,8 @@ import type { ConversationSummary, MailAccount, MailConversation, MailFolder } f
  *
  * What the mail screens drew last, so that the mailbox opens on something without the network: the
  * account, its folder tree, the latest {@link MAIL_COPY_LIST_SIZE} conversations of each folder opened
- * (the first page, as the server answered it), and the threads opened, newest-opened kept first
- * within a byte budget. The screens DRAW IT FIRST and replace it by the server's answer - the
+ * (the first page, as the server answered it), and the threads opened, newest-opened kept first -
+ * the whole copy within ONE budget ({@link MAIL_COPY_BUDGET_CHARS}). The screens DRAW IT FIRST and replace it by the server's answer - the
  * community list's rule (`workspaceSnapshot.ts`) - so it is never a fallback for a failed read.
  *
  * SEALED under the device key exactly like the remembered password and the mail being written: one
@@ -29,14 +29,19 @@ const store = sealedDraftStore({ keyOf: ACCOUNT_KEY.mailLocalCopy, label: 'mail 
 /** The conversations kept per folder: the first page the list loads (decision 14: "~50 per folder"). */
 export const MAIL_COPY_LIST_SIZE = 50;
 /** A thread whose plaintext is longer than this is not kept: one long mail must not evict the rest. */
-export const MAIL_COPY_THREAD_MAX_CHARS = 256 * 1024;
+export const MAIL_COPY_THREAD_MAX_CHARS = 128 * 1024;
 /**
- * The characters the kept THREADS may take in storage, sealed: the oldest-opened go first. Bounded
- * because `localStorage` is shared with every other store of the app (a few MiB per origin).
+ * The characters the WHOLE copy may take in storage, sealed: the account, the folder tree, the lists
+ * and the threads together. `localStorage` is shared with every other store of the app and WebKit
+ * holds ~5 MB per origin (UTF-16, two bytes a character): 800 000 characters is ~1.6 MB, a third of
+ * it. Past the budget the oldest-opened threads leave first, then the lists; the account and the tree
+ * are small and stay. The outbox comes before the copy: a send refused for room erases the copy and
+ * is written again (`mailOutbox.svelte.ts`), so the copy can never block what is owed.
  */
-export const MAIL_COPY_THREADS_BUDGET_CHARS = 1_500_000;
+export const MAIL_COPY_BUDGET_CHARS = 800_000;
 
 const THREAD = 'thread:';
+const LIST = 'list:';
 /** A sealed entry is base64 of the plaintext plus its envelope: the estimate an eviction plans with. */
 const sealedSize = (plainChars: number) => Math.ceil(plainChars * 1.4) + 256;
 
@@ -49,9 +54,17 @@ export interface MailCopy {
   /** Keeps the first {@link MAIL_COPY_LIST_SIZE} conversations of `folderId`, as listed now. */
   saveList(folderId: string, items: readonly ConversationSummary[]): Promise<void>;
   loadList(folderId: string): Promise<ConversationSummary[] | null>;
-  /** Keeps `conversation` as the newest-opened thread, evicting the oldest-opened past the budget. */
+  /** Keeps `conversation` as the newest-opened thread, evicting what is past the budget. */
   saveThread(conversation: MailConversation): Promise<void>;
   loadThread(id: string): Promise<MailConversation | null>;
+  /**
+   * Rewrites the kept threads of `ids` through `change` in place (an action applied to them: a thread
+   * read offline is kept read, so opening it again owes nothing more).
+   */
+  updateThreads(
+    ids: readonly string[],
+    change: (conversation: MailConversation) => MailConversation
+  ): Promise<void>;
   /** Forgets the kept threads of `ids` (a conversation deleted for good). */
   dropThreads(ids: readonly string[]): void;
 }
@@ -71,6 +84,35 @@ function threadEntries(
       return { key, seq: Number(rest.slice(0, colon)), id: rest.slice(colon + 1) };
     })
     .filter((e) => Number.isSafeInteger(e.seq) && e.id.length > 0);
+}
+
+/**
+ * Makes room for `needed` sealed characters in `slot` within {@link MAIL_COPY_BUDGET_CHARS}: the
+ * oldest-opened threads are evicted first, then the lists, never the slot being written. Resolves
+ * whether it fits.
+ */
+function fit(userId: string, slot: string, needed: number, storage: Storage): boolean {
+  const prefix = ACCOUNT_KEY.mailLocalCopy(userId, '');
+  const own = prefix + slot;
+  const size = (key: string) => storage.getItem(key)?.length ?? 0;
+  const others = store.keys(userId, storage).filter((key) => key !== own);
+  let used = others.reduce((sum, key) => sum + size(key), 0);
+  const victims = [
+    ...threadEntries(userId, storage)
+      .filter((e) => e.key !== own)
+      .sort((a, b) => a.seq - b.seq)
+      .map((e) => e.key),
+    ...others.filter((key) => key.startsWith(prefix + LIST)).sort(),
+  ];
+  let evicted = 0;
+  while (used + needed > MAIL_COPY_BUDGET_CHARS && victims.length > 0) {
+    const victim = victims.shift()!;
+    used -= size(victim);
+    store.clear(userId, victim.slice(prefix.length), storage);
+    evicted++;
+  }
+  if (evicted > 0) Log.d('MAIL-COPY', `${evicted} kept entr(ies) evicted for the budget`);
+  return used + needed <= MAIL_COPY_BUDGET_CHARS;
 }
 
 const isArray = (v: unknown): v is unknown[] => Array.isArray(v);
@@ -94,13 +136,18 @@ export function mailCopyFor(
 ): MailCopy {
   const binding = mailbox.trim().toLowerCase();
 
+  /** Keeps `value` in `slot` within the budget; a copy is a cache, so a refusal is logged, not thrown. */
   async function save(slot: string, value: unknown): Promise<void> {
     const key = deviceKey();
     if (!key) {
       Log.d('MAIL-COPY', 'the device key is not held - nothing kept');
       return;
     }
-    await store.save(userId, key, slot, binding, value, storage);
+    if (!fit(userId, slot, sealedSize(JSON.stringify(value).length), storage)) {
+      Log.d('MAIL-COPY', 'an entry larger than the whole budget is not kept');
+      return;
+    }
+    await store.write(userId, key, slot, binding, value, storage);
   }
 
   async function load(slot: string): Promise<unknown | null> {
@@ -124,9 +171,9 @@ export function mailCopyFor(
       const raw = await load('folders');
       return isArray(raw) ? (raw as MailFolder[]) : null;
     },
-    saveList: (folderId, items) => save(`list:${folderId}`, items.slice(0, MAIL_COPY_LIST_SIZE)),
+    saveList: (folderId, items) => save(`${LIST}${folderId}`, items.slice(0, MAIL_COPY_LIST_SIZE)),
     async loadList(folderId) {
-      const raw = await load(`list:${folderId}`);
+      const raw = await load(`${LIST}${folderId}`);
       return isArray(raw) ? (raw as ConversationSummary[]) : null;
     },
 
@@ -141,18 +188,6 @@ export function mailCopyFor(
         Log.d('MAIL-COPY', `a thread of ${plain} characters is over the cap - not kept`);
         return;
       }
-      const others = entries.filter((e) => e.id !== conversation.id).sort((a, b) => a.seq - b.seq);
-      let used = others.reduce((sum, e) => sum + (storage.getItem(e.key)?.length ?? 0), 0);
-      const needed = sealedSize(plain);
-      let evicted = 0;
-      while (others.length > 0 && used + needed > MAIL_COPY_THREADS_BUDGET_CHARS) {
-        const oldest = others.shift()!;
-        used -= storage.getItem(oldest.key)?.length ?? 0;
-        store.clear(userId, `${THREAD}${oldest.seq}:${oldest.id}`, storage);
-        evicted++;
-      }
-      if (evicted > 0)
-        Log.d('MAIL-COPY', `${evicted} oldest-opened thread(s) evicted for the budget`);
       const seq = Math.max(0, ...entries.map((e) => e.seq)) + 1;
       await save(`${THREAD}${seq}:${conversation.id}`, conversation);
     },
@@ -163,6 +198,15 @@ export function mailCopyFor(
         .sort((a, b) => b.seq - a.seq)[0];
       if (!newest) return null;
       return asConversation(await load(`${THREAD}${newest.seq}:${newest.id}`));
+    },
+
+    async updateThreads(ids, change) {
+      for (const e of threadEntries(userId, storage)) {
+        if (!ids.includes(e.id)) continue;
+        const slot = `${THREAD}${e.seq}:${e.id}`;
+        const kept = asConversation(await load(slot));
+        if (kept) await save(slot, change(kept));
+      }
     },
 
     dropThreads(ids) {

@@ -73,7 +73,25 @@ export type MailErrorKind =
    * because what is new is read from the device's own cursor, not from the wait set.
    */
   | 'wait_lost'
-  /** The server answered with a fault this client does not name, or an unreadable answer. */
+  /**
+   * The upload an attachment named is gone (`mail.NO_SUCH_UPLOAD`): Zimbra keeps an upload 15 minutes
+   * after its last use (`FileUploadServlet.UPLOAD_TIMEOUT_MSEC`, docs/wiki/mail-client.md D14), so a
+   * message owed longer than that must have its attachments added again.
+   */
+  | 'upload_expired'
+  /**
+   * The server asks for the same request again (`mail.TRY_AGAIN`, or the send of the same `suid`
+   * still in flight there: `mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN`). Nothing was done.
+   */
+  | 'try_again'
+  /**
+   * An answer came back and could not be read (a proxy 502/504, a 200 with no message id). Unlike a
+   * fault, the request MAY have been carried out: a send is not marked refused, it is UNCERTAIN.
+   */
+  | 'answer_unreadable'
+  /** The device refused to keep what Canari wrote (storage full or unavailable). */
+  | 'device_storage'
+  /** The server answered with a fault this client does not name. */
   | 'server'
   /** A throw no layer typed: a bug, logged as one. */
   | 'internal';
@@ -111,7 +129,9 @@ export const FAULT_KINDS: Readonly<Record<string, MailErrorKind>> = {
   'mail.NO_SUCH_FOLDER': 'not_found',
   'mail.NO_SUCH_ITEM': 'not_found',
   'mail.NO_SUCH_PART': 'not_found',
-  'mail.NO_SUCH_UPLOAD': 'not_found',
+  'mail.NO_SUCH_UPLOAD': 'upload_expired',
+  'mail.TRY_AGAIN': 'try_again',
+  'mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN': 'try_again',
   'mail.QUERY_PARSE_ERROR': 'invalid_query',
   'mail.MESSAGE_TOO_BIG': 'too_large',
   'mail.UPLOAD_REJECTED': 'too_large',
@@ -152,7 +172,7 @@ export function classifyMailFailure(err: unknown, origin: FaultOrigin = 'call'):
   if (err instanceof MailError) return err;
   if (err instanceof ZimbraFault) return new MailError(faultKind(err.code, origin), err.code, err);
   if (err instanceof ZimbraUnreadableAnswer) {
-    return new MailError('server', `unreadable-${err.status}`, err);
+    return new MailError('answer_unreadable', `unreadable-${err.status}`, err);
   }
   if (err instanceof MailTransportError) {
     if (err.kind === 'refused' && err.refusal) {

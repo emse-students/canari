@@ -36,6 +36,8 @@ import { isTauriRuntime } from '$lib/utils/openExternal';
 import { discardSharedOut } from '$lib/sharing/shareOutCleanup';
 import { eraseAccountShortcuts } from '$lib/sharing/shareTargetsNative';
 import { endMailOnSignOut } from '$lib/mail/mailSignOut';
+import { owedMailSendCount } from '$lib/mail/mailOutboxSlots';
+import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
@@ -1284,9 +1286,25 @@ export async function leaveSignedOut(): Promise<void> {
  *
  * A failure is not swallowed by the `void` a click handler gives it: it is logged as an error and
  * the user is told the sign-out did not finish, so they can retry rather than believe they left.
+ *
+ * MAILS OWED ON THIS DEVICE ARE SAID BEFORE THEY ARE ERASED (D14): the sign-out sweeps the mail
+ * outbox, so when sends are still owed or held the user confirms first, told how many.
  */
 export async function signOutByChoice(): Promise<void> {
   alog('signout requested by the user');
+  const leaving = currentUserId();
+  const owed = leaving ? owedMailSendCount(leaving) : 0;
+  if (owed > 0) {
+    const go = await showConfirm(m.mail_signout_owed_confirm({ count: owed }), {
+      confirmLabel: m.mail_signout_owed_confirm_label(),
+      danger: true,
+    });
+    if (!go) {
+      alog(`signout cancelled: ${owed} mail send(s) owed on this device`);
+      return;
+    }
+    alog(`signout confirmed with ${owed} mail send(s) owed - they are erased`);
+  }
   try {
     await endSessionByChoice('chosen');
     await leaveSignedOut();

@@ -29,7 +29,10 @@ vi.mock('./mailWatchCursor', () => ({
 
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { followMailSwitch, MailClient, watchMailTab } from './mailClient.svelte';
+import { emptyMessage } from './mailCompose';
+import { mailLocalCopyKeys } from './mailLocalCopy';
 import { hasRememberedMailPassword, rememberMailPassword } from './sealedMailPassword';
+import { MailTransportError } from './transport';
 import { ZimbraSoapClient } from './soapClient';
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
@@ -107,5 +110,32 @@ describe('a cold start that opens the mailbox before the device key is unlocked'
     expect(client.session.state.kind).toBe('ready');
     expect(native.erase).not.toHaveBeenCalled();
     followMailSwitch('user-inactive', false, () => client);
+  });
+
+  it('the network gone at a cold start: the copy kept on the device is shown, and a send is owed', async () => {
+    globalSession.deviceKeyB64 = KEY;
+    await rememberMailPassword('user-off', KEY, { account: ADDRESS, password: 'pw' });
+    // An earlier visit, online: the mailbox opened and was kept on the device.
+    const earlier = clientOf('user-off', mailbox({ inactive: false }));
+    await earlier.warmUp();
+    expect(earlier.session.state.kind).toBe('ready');
+    await vi.waitFor(() => expect(mailLocalCopyKeys('user-off').length).toBeGreaterThan(1));
+
+    // Killed; the next start has no network.
+    const school = mailbox({ inactive: false });
+    school.refuseOpen = new MailTransportError('unreachable', 'down');
+    const client = clientOf('user-off', school);
+    await client.warmUp();
+    expect(client.store.deviceAccount).toMatchObject({ address: ADDRESS });
+    expect(client.store.offline).toBe(true);
+    // The banner says it; no red line under it.
+    expect(client.store.error).toBeNull();
+    // A send there is owed, and the press is told it is the network.
+    const sent = await client.outbox.send({
+      ...emptyMessage(),
+      to: [{ address: 'bde@etu.emse.fr', name: null }],
+      subject: 'Hors ligne',
+    });
+    expect(sent).toEqual({ kind: 'queued', cause: 'transport' });
   });
 });

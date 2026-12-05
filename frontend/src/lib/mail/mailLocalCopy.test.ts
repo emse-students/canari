@@ -6,7 +6,7 @@ import { eraseMailLocalData } from './mailLocalData';
 import {
   MAIL_COPY_LIST_SIZE,
   MAIL_COPY_THREAD_MAX_CHARS,
-  MAIL_COPY_THREADS_BUDGET_CHARS,
+  MAIL_COPY_BUDGET_CHARS,
   mailCopyFor,
   mailLocalCopyKeys,
   resealMailLocalCopy,
@@ -108,8 +108,9 @@ describe('the copy of the mailbox on the device', () => {
 
   it('keeps the threads opened within the budget, the oldest-opened leaving first', async () => {
     // Five such threads fit the budget sealed, six do not.
-    const big = 'x'.repeat(200_000);
-    expect(5 * 200_000 * 1.4).toBeLessThan(MAIL_COPY_THREADS_BUDGET_CHARS);
+    const big = 'x'.repeat(100_000);
+    expect(5 * 100_000 * 1.4).toBeLessThan(MAIL_COPY_BUDGET_CHARS);
+    expect(6 * 100_000 * 1.4).toBeGreaterThan(MAIL_COPY_BUDGET_CHARS);
     for (const id of ['t1', 't2', 't3', 't4', 't5']) await copy().saveThread(thread(id, big));
     // Re-opened: t1 is now the newest-opened, t2 the oldest.
     await copy().saveThread(thread('t1', big));
@@ -119,6 +120,36 @@ describe('the copy of the mailbox on the device', () => {
       expect(await copy().loadThread(id)).not.toBeNull();
     }
     expect(mailLocalCopyKeys(USER).filter((k) => k.includes(':thread:'))).toHaveLength(5);
+  });
+
+  it('ONE budget for the whole copy: threads leave first, then lists; the account and the tree stay', async () => {
+    const used = () =>
+      mailLocalCopyKeys(USER).reduce((sum, k) => sum + localStorage.getItem(k)!.length, 0);
+    await copy().saveAccount({ address: BOX, displayName: 'Ada', aliases: [] });
+    await copy().saveFolders([]);
+    await copy().saveThread(thread('t1', 'x'.repeat(100_000)));
+    // Lists of long rows: each first page ~150 000 characters sealed.
+    const fat = (i: number) =>
+      Array.from({ length: MAIL_COPY_LIST_SIZE }, (_, j) => ({
+        ...row(`f${i}-${j}`),
+        fragment: 'y'.repeat(2_000),
+      }));
+    for (let i = 0; i < 6; i++) await copy().saveList(`folder-${i}`, fat(i));
+    expect(used()).toBeLessThanOrEqual(MAIL_COPY_BUDGET_CHARS);
+    // The thread went first, then the oldest lists; the newest list, the account and the tree stay.
+    expect(await copy().loadThread('t1')).toBeNull();
+    expect(await copy().loadList('folder-5')).toHaveLength(MAIL_COPY_LIST_SIZE);
+    expect(await copy().loadAccount()).not.toBeNull();
+    expect(await copy().loadFolders()).toEqual([]);
+  });
+
+  it('a thread acted on offline is kept as acted on (read once, never owed twice)', async () => {
+    await copy().saveThread(thread('t1'));
+    await copy().updateThreads(['t1'], (c) => ({
+      ...c,
+      messages: c.messages.map((msg) => ({ ...msg, flags: { ...msg.flags, unread: false } })),
+    }));
+    expect((await copy().loadThread('t1'))!.messages[0].flags.unread).toBe(false);
   });
 
   it('does not keep one thread over the cap', async () => {
