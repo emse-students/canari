@@ -655,6 +655,16 @@ export function isMlsManagerAbsent(error: unknown): boolean {
 }
 
 /**
+ * True when a native key-package mint or forget failed at its CHECKPOINT - the export, the seal or
+ * the write (`MLS_STATE_NOT_WRITTEN` of `state.rs`, read as a code like {@link isMlsManagerAbsent},
+ * never the sentence after it). The change was taken back natively. Every other refusal of those
+ * commands (no manager, no key, a mint that failed) does not carry it and keeps its own meaning.
+ */
+export function isMlsStateNotWritten(error: unknown): boolean {
+  return /\bMLS_STATE_NOT_WRITTEN:/.test(String(error));
+}
+
+/**
  * Thrown by {@link IMlsService.reloadStateFromDisk} when a resume finds no native MLS session under a
  * signed-in session. The loss is already reported (`reportMlsSessionLost`, which ends the session on
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than

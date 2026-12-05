@@ -101,11 +101,7 @@ import {
 } from '$lib/mls-client/stateLedgers';
 import { adoptLegacyLedgers } from '$lib/mls-client/stateLedgerMigration';
 import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
-import {
-  KeyPackageRoundNotWrittenError,
-  fingerprintKeyPackage,
-  type DatedKeyPackage,
-} from '$lib/mls-client/keyPackages';
+import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
@@ -5112,10 +5108,12 @@ export abstract class BaseMlsService implements IMlsService {
     // AND IT MAY STILL BE RUNNING WHEN ITS SUCCESSOR MINTS: A DOUBLE MINT, NAMED (review of #4461).
     // The successor's timer starts when the abandoned round's DEADLINE fired, not when its work
     // ended, so both can count the same empty pool and both mint, each through its own checkpoint
-    // (shared turns overlap). Every bundle is still durable before it is published - each round's
-    // mint and write are one checkpoint, and a failed write takes its mint back - so the cost is
-    // weight: up to two pools published for one count, the surplus consumed by peers or pruned at 84
-    // days. Making the successor wait for the abandoned work is not done: that wait is exactly the
+    // (shared turns overlap). Every bundle is still durable before it is published: each round's
+    // mint and write are one checkpoint, a failed write takes its mint back, and a round that
+    // REPUBLISHES a held last-resort waits for a mint still writing (natively `last_resort_tenu` takes
+    // the checkpoint ordering lock; the web round awaits `mintWriteInFlight`, re-review of #4461). So
+    // the cost is weight: up to two pools published for one count, the surplus consumed by peers or
+    // pruned at 84 days. Making the successor wait for the abandoned work is not done: that wait is exactly the
     // unbounded one this deadline removes (a hung native call would park every later round).
     //
     // TWO COSTS OF ABANDONING, stated: (1) the native promise stays pending, so a device whose
@@ -5813,25 +5811,6 @@ export abstract class BaseMlsService implements IMlsService {
     if (pool.length > 0) {
       await this.publishKeyPackages(pool);
     }
-  }
-
-  /**
-   * The error a key package round throws when the write that was to make its private halves
-   * durable failed - the ONE classification for both platforms, and the round publishes nothing:
-   * publishing past it would hand peers packages whose private half a kill loses, a
-   * `NoMatchingKeyPackage` for the first that consumes one.
-   *
-   * LOGS NOTHING, so a failure is said once: the checkpoint's own failure line (the persister's, in a
-   * session) and the caller's line, which reads the TYPE ({@link KeyPackageRoundNotWrittenError})
-   * and so never calls it a deferral. A refusal of the write itself (`MlsStateWriteRefusedError`: a
-   * follower tab, an ended session) is an answer, not a storage failure, and passes through as it is.
-   *
-   * Nothing is retried here and no clock is armed: the checkpoint body restaged its ledgers, the
-   * bundles minted were taken back, and the next round mints from the server's pool count.
-   */
-  protected keyPackageRoundNotWritten(e: unknown, takenBack?: number): unknown {
-    if (e instanceof MlsStateWriteRefusedError) return e;
-    return new KeyPackageRoundNotWrittenError(e, takenBack);
   }
 
   /**

@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 import { TauriMlsService } from './TauriMlsService';
 import type { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { KeyPackageRoundNotWrittenError } from '$lib/mls-client/keyPackages';
+import { MlsCheckpointNotWrittenError } from '$lib/utils/hex';
 import {
   hydrateStateLedgers,
   resetStateLedgersForTests,
@@ -113,7 +114,9 @@ describe('TauriMlsService - the key-package writers carry the seen marks of the 
     readAFrame();
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'lire_emis') return {};
-      if (cmd === 'generer_key_packages_et_persister') throw new Error('disk full');
+      if (cmd === 'generer_key_packages_et_persister') {
+        throw 'MLS_STATE_NOT_WRITTEN: write mls.bin: disk full';
+      }
       return 1;
     });
 
@@ -168,5 +171,40 @@ describe('TauriMlsService - the key-package writers carry the seen marks of the 
 
     expect(argsOf('generer_key_packages_et_persister')).toMatchObject({ count: 0 });
     expect(svc.publishMintedRound).toHaveBeenCalledTimes(1);
+  });
+
+  // SHOULD-FIX C of the re-review of #4461: classified at the throw. Only the native code of a
+  // checkpoint that failed at its seal or write is a state that could not be written.
+  it.each([
+    ['no manager', 'MLS_MANAGER_ABSENT: no MLS session is installed in this process'],
+    ['no key', 'KEYSTORE_KEY_UNAVAILABLE: the device key is not in the keystore'],
+    ['a mint that failed', 'OpenMls(key package generation failed)'],
+  ])('%s passes through untyped as a write failure', async (_, refusal) => {
+    const svc = makeService(2);
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'lire_emis') return {};
+      if (cmd === 'generer_key_packages_et_persister') throw refusal;
+      return 1;
+    });
+
+    const got = await svc.generateKeyPackageImpl(svc._deviceKeyB64).catch((e: unknown) => e);
+
+    expect(got).toBe(refusal);
+    expect(svc.publishMintedRound).not.toHaveBeenCalled();
+  });
+
+  it('rows not stored yet refuse the mint with their own transient type', async () => {
+    const svc = makeService(2);
+    invoke.mockImplementation(async (cmd: string) => (cmd === 'lire_emis' ? {} : 1));
+    (svc as unknown as { bulkIngestObservers: unknown[] }).bulkIngestObservers.push({
+      holdRowsForCheckpoint: () => Promise.reject(new Error('idb busy')),
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const got = await svc.generateKeyPackageImpl(svc._deviceKeyB64).catch((e: unknown) => e);
+
+    expect(got).toBeInstanceOf(MlsCheckpointNotWrittenError);
+    expect((got as MlsCheckpointNotWrittenError).step).toBe('rows');
+    expect(commands()).not.toContain('generer_key_packages_et_persister');
   });
 });

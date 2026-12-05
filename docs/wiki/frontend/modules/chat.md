@@ -4901,7 +4901,14 @@ ledgers, makes the change and writes. A failed write restages the ledgers.
   The web round does the same on its live client (`takeBackUnwrittenMint`). Without that, the next
   round found the unwritten last-resort held (`last_resort_tenu`, `heldLastResortKeyPackage`) and
   published it with no private half on disk. A pool that fails to mint takes back the last-resort
-  minted just before it. A forget is not undone: what it dropped is still in the file on disk.
+  minted just before it. A forget is not undone: what it dropped is still in the file on disk. If
+  the manager is gone or its lock poisoned when the write fails, nothing can be taken back, and the
+  ERROR line says so.
+- **A held last-resort is read only once no mint is still writing** (re-review of #4461). Natively,
+  `last_resort_tenu` takes the checkpoint ordering lock before the manager lock: a mint holds that
+  lock until its write landed or was undone, so the reader never answers a package that is minted
+  but not yet sealed and written. On the web, a round waits for `mintWriteInFlight`, the checkpoint
+  of a mint still running (an abandoned round beside it), before it reads `heldLastResortKeyPackage`.
 - **Every writer the body runs WRITES.** The body declares the ledgers it handed over, and the inbound
   mark (`durableApplied`), durable once the writer answers. So the round that mints nothing (a full
   pool, a valid last-resort) no longer enters the native mint: it asks `last_resort_tenu` (read only)
@@ -4916,10 +4923,14 @@ ledgers, makes the change and writes. A failed write restages the ledgers.
   before the gate: it would then be a mutation apart from its write, which is the resume-reload
   window above.
 - **A failed write publishes nothing, on both platforms.** The web round used to log a failed
-  structural checkpoint and publish anyway. Now both rounds throw `KeyPackageRoundNotWrittenError`
-  (`keyPackageRoundNotWritten`; a refused write, `MlsStateWriteRefusedError`, passes through as it
-  is). The round logs nothing itself, so the failure is said once: by the checkpoint's own line, and
-  by the connection, which reads the type. `syncConnectionAfterWsOpen` says it at ERROR once per
+  structural checkpoint and publish anyway. Now both rounds throw `KeyPackageRoundNotWrittenError`,
+  CLASSIFIED AT THE THROW (re-review of #4461), for a checkpoint that failed at its export, seal or
+  write only. Natively, Rust says it with the `MLS_STATE_NOT_WRITTEN` code
+  (`CheckpointFailure::NotWritten`, read by `isMlsStateNotWritten`). On the web, it is
+  `MlsCheckpointNotWrittenError` at `export` or `store`. Everything else passes through with its own
+  type and line: rows not stored yet (`rows`, transient), a refused write, no manager, no key, a
+  failed mint. The round logs nothing itself. The checkpoint logs its own line, and the connection
+  says the failure once, reading the type. `syncConnectionAfterWsOpen` says it at ERROR once per
   connection with the cause, and never as "deferred to next connection", because an unwritable
   state refuses every connection the same way. The checkpoint body has restaged the marks. The next
   round mints again from the server's pool count, which this round never raised. No timer is involved.
@@ -4947,7 +4958,10 @@ received.
 - `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
 - `WebMlsService.keyPackageRound.test.ts`, "a key package round whose checkpoint fails": nothing is
   published, the failure is thrown typed with its cause, and the mark stays staged; the next round
-  publishes only what its own checkpoint wrote.
+  publishes only what its own checkpoint wrote; a round asked while a mint is still writing waits for
+  that write; rows not stored yet and a refused write pass through with their own type.
+- `TauriMlsService.keyPackageCheckpoint.test.ts`: only `MLS_STATE_NOT_WRITTEN` is wrapped; no manager,
+  no key and a failed mint pass through, and rows not stored yet refuse with their own type.
 - `mlsStatePersister.test.ts`: a structural checkpoint that fails rejects in a session, and the next
   one writes the state.
 - `initializeConnection.sync.test.ts`: an unwritable state is said once at error with its cause, never
@@ -4958,7 +4972,9 @@ received.
 - `key_package_checkpoint_tests` (`src-tauri/src/commands/mls.rs`): the state the mint or the forget
   wrote, reopened as a cold start opens it, carries the marks and the minted private halves; a
   forget that drops nothing still writes; a failed write keeps the marks live and the advance
-  unsaved, takes back every bundle it minted, and keeps the durable last-resort it republished.
+  unsaved, takes back every bundle it minted, and keeps the durable last-resort it republished; the
+  reader behind `last_resort_tenu` answers only after a mint's write settled; only a failed write
+  carries `MLS_STATE_NOT_WRITTEN`.
 - `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
   re-seal woken by the same release never overlap.
 

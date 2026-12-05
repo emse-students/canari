@@ -832,7 +832,8 @@ fn forget_and_checkpoint(
         },
         |_, _| {},
         write,
-    )?;
+    )
+    .map_err(crate::state::checkpoint_failure_error)?;
     Ok(forgotten)
 }
 
@@ -852,18 +853,34 @@ pub(crate) async fn last_resort_tenu(
 ) -> Result<Option<crate::state::DatedKeyPackagePayload>, String> {
     let manager_state = state.mls_manager.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let lock = manager_state
-            .lock()
-            .map_err(|_| "Failed to lock state".to_string())?;
-        let manager = crate::state::live_manager(&lock)?;
-        let held = manager
-            .existing_last_resort_key_package(unix_now_secs()?)
-            .map_err(|e| e.to_string())?;
+        let held = held_last_resort_in_order(&manager_state, unix_now_secs()?)?;
         log::debug!("last_resort_tenu: held={}", held.is_some());
         Ok::<_, String>(held.map(Into::into))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// [`last_resort_tenu`]'s read, IN CHECKPOINT ORDER: the ordering lock, then the manager.
+///
+/// THE ORDERING LOCK IS WHAT MAKES THE ANSWER DURABLE (re-review of #4461). A mint releases the
+/// manager lock after its export and seals and writes off it, for seconds on a large state; read
+/// under the manager lock alone, this would answer a last-resort minted and NOT yet written, an
+/// overlapping round would publish it, and a failed write (which takes it back) or a kill would
+/// leave peers a package with no private half. The mint holds the ordering lock until its write
+/// landed or was undone, so this waits for that.
+fn held_last_resort_in_order(
+    manager_state: &Mutex<Option<MlsManager>>,
+    now_secs: u64,
+) -> Result<Option<mls_core::DatedKeyPackage>, String> {
+    let _ordered = crate::concurrency::foreground_checkpoint_lock();
+    let lock = manager_state
+        .lock()
+        .map_err(|_| "Failed to lock state".to_string())?;
+    let manager = crate::state::live_manager(&lock)?;
+    manager
+        .existing_last_resort_key_package(now_secs)
+        .map_err(|e| e.to_string())
 }
 
 /// Seconds since the UNIX epoch, for the key-package lifetimes.
@@ -979,7 +996,8 @@ fn mint_and_checkpoint(
             }
         },
         write,
-    )?;
+    )
+    .map_err(crate::state::checkpoint_failure_error)?;
     log::debug!(
         "generer_key_packages_et_persister done count={} state_bytes={}",
         count,
@@ -3450,5 +3468,74 @@ mod key_package_checkpoint_tests {
                 .map(|kp| kp.public),
             Some(round.fallback.public)
         );
+    }
+
+    // MUST-FIX A of the re-review of #4461: the reader behind `last_resort_tenu` answers only once a
+    // mint's write landed or was undone - never the last-resort minted and still being sealed.
+    #[test]
+    fn the_held_last_resort_is_read_only_after_the_mint_write_settles() {
+        let _s = serialise();
+        let manager = std::sync::Arc::new(advanced_manager());
+        let (in_write_tx, in_write_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let minting = {
+            let manager = manager.clone();
+            std::thread::spawn(move || {
+                mint_and_checkpoint(&manager, 0, None, unix_now_secs().unwrap(), &KEY, |_| {
+                    in_write_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Err("disk full".into())
+                })
+            })
+        };
+        in_write_rx.recv().unwrap();
+        let (answered_tx, answered_rx) = std::sync::mpsc::channel();
+        let reading = {
+            let manager = manager.clone();
+            std::thread::spawn(move || {
+                let held = held_last_resort_in_order(&manager, unix_now_secs().unwrap()).unwrap();
+                answered_tx.send(held.map(|kp| kp.public)).unwrap();
+            })
+        };
+        // The mint is inside its write: the manager lock is free, the ordering lock is not.
+        assert!(
+            answered_rx
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the reader answered while the mint's write was still in flight"
+        );
+        release_tx.send(()).unwrap();
+        assert!(minting.join().unwrap().is_err());
+        assert_eq!(
+            answered_rx.recv().unwrap(),
+            None,
+            "the failed write took the last-resort back before the reader saw it"
+        );
+        reading.join().unwrap();
+    }
+
+    // SHOULD-FIX C: only a checkpoint that failed at its export, seal or write carries the code the
+    // app reads as `KeyPackageRoundNotWrittenError`; a refusal before it keeps its own string.
+    #[test]
+    fn only_a_failed_write_carries_the_not_written_code() {
+        let _s = serialise();
+        let manager = advanced_manager();
+        let failed = mint_and_checkpoint(&manager, 1, None, unix_now_secs().unwrap(), &KEY, |_| {
+            Err("disk full".into())
+        })
+        .err()
+        .unwrap();
+        assert!(failed.starts_with("MLS_STATE_NOT_WRITTEN: "), "{failed}");
+
+        let absent: Mutex<Option<MlsManager>> = Mutex::new(None);
+        let refused =
+            mint_and_checkpoint(&absent, 1, None, unix_now_secs().unwrap(), &KEY, |_| Ok(()))
+                .err()
+                .unwrap();
+        assert!(refused.starts_with("MLS_MANAGER_ABSENT: "), "{refused}");
+        let refused = forget_and_checkpoint(&absent, &[], None, &KEY, |_| Ok(()))
+            .err()
+            .unwrap();
+        assert!(!refused.contains("MLS_STATE_NOT_WRITTEN"), "{refused}");
     }
 }

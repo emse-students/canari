@@ -17,6 +17,7 @@ import {
   LocalStateNotReadyError,
   isMlsManagerAbsent,
   isMlsReloadUnreadable,
+  isMlsStateNotWritten,
   MlsReloadFailedError,
   MlsSessionVacantError,
   type MlsInitOptions,
@@ -51,7 +52,7 @@ import type {
   KeyPackageVerdict,
   MembershipEvidence,
 } from '$lib/mls-client/deviceTrust';
-import type { DatedKeyPackage } from '$lib/mls-client/keyPackages';
+import { KeyPackageRoundNotWrittenError, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { liveMlsFrameMessage } from '$lib/mls-client/liveFrame';
 import { gatewaySocketUrl } from '$lib/mls-client/frameDelivery';
 import {
@@ -1676,8 +1677,11 @@ export class TauriMlsService extends BaseMlsService {
         });
       });
     } catch (e) {
-      // The native mint took back what it minted when its write failed (`mint_and_checkpoint`).
-      throw this.keyPackageRoundNotWritten(e);
+      // CLASSIFIED AT THE THROW (re-review of #4461): only a checkpoint that failed at its export,
+      // seal or write is a state that could not be written - the native mint took back what it minted
+      // (`mint_and_checkpoint`). A refusal before it keeps its own type and line: rows not stored yet
+      // (`MlsCheckpointNotWrittenError('rows')`, transient), no manager, no key, a mint that failed.
+      throw isMlsStateNotWritten(e) ? new KeyPackageRoundNotWrittenError(e) : e;
     }
     const fallback = dated(nativeBatch.fallback);
     const poolPackages = nativeBatch.pool_packages.map(dated);

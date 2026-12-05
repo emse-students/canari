@@ -73,6 +73,29 @@ pub(crate) fn checkpoint_live_manager(
 ) -> Result<usize, String> {
     checkpoint_live_manager_with_change(manager_state, key, |_| Ok(()), |_, ()| {}, write)
         .map(|((), len)| len)
+        .map_err(CheckpointFailure::into_message)
+}
+
+/// Why [`checkpoint_live_manager_with_change`] failed, CLASSIFIED WHERE IT IS DECIDED: before the
+/// export (the manager absent, the change refused - nothing was exported or changed), or at the
+/// export, the seal or the write (the checkpoint itself failed; the change was undone). Only the
+/// second is a state that could not be WRITTEN, which the key-package round reports as such
+/// (`MLS_STATE_NOT_WRITTEN`); the first keeps its own error.
+#[derive(Debug)]
+pub(crate) enum CheckpointFailure {
+    /// Nothing was exported: the manager lock, the manager, or `change` refused.
+    BeforeExport(String),
+    /// The export, the seal or the write failed; `undo` ran when the manager was still there.
+    NotWritten(String),
+}
+
+impl CheckpointFailure {
+    /// The plain message, for a caller that does not distinguish the two.
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::BeforeExport(e) | Self::NotWritten(e) => e,
+        }
+    }
 }
 
 /// [`checkpoint_live_manager`] for a checkpoint that CHANGES the state as it exports it (the
@@ -94,21 +117,22 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
     change: impl FnOnce(&mut mls_core::MlsManager) -> Result<T, String>,
     undo: impl FnOnce(&mls_core::MlsManager, &T),
     write: impl FnOnce(&[u8]) -> Result<(), String>,
-) -> Result<(T, usize), String> {
+) -> Result<(T, usize), CheckpointFailure> {
     let _ordered = foreground_checkpoint_lock();
     let started = std::time::Instant::now();
     let (changed, plain, ratchet_was_unsaved) = {
         let mut lock = manager_state
             .lock()
-            .map_err(|_| "Failed to lock state".to_string())?;
-        let manager = crate::state::live_manager_mut(&mut lock)?;
-        let changed = change(manager)?;
+            .map_err(|_| CheckpointFailure::BeforeExport("Failed to lock state".to_string()))?;
+        let manager =
+            crate::state::live_manager_mut(&mut lock).map_err(CheckpointFailure::BeforeExport)?;
+        let changed = change(manager).map_err(CheckpointFailure::BeforeExport)?;
         let ahead = manager.has_unsaved_ratchet_advance();
         match manager.save_state() {
             Ok(plain) => (changed, plain, ahead),
             Err(e) => {
                 undo(manager, &changed);
-                return Err(e.to_string());
+                return Err(CheckpointFailure::NotWritten(e.to_string()));
             }
         }
     };
@@ -134,14 +158,14 @@ pub(crate) fn checkpoint_live_manager_with_change<T>(
                         undo(manager, &changed);
                     }
                     None => log::error!(
-                        "[MLS] checkpoint failed ({e}) and the manager is gone - no ratchet flag to restore"
+                        "[MLS] checkpoint failed ({e}) and the manager is gone - no ratchet flag to restore, and what the change made (a mint's bundles) was NOT taken back; it went with the manager"
                     ),
                 },
                 Err(_) => log::error!(
-                    "[MLS] checkpoint failed ({e}) and the manager lock is poisoned - the ratchet flag stays DOWN over a file that is behind"
+                    "[MLS] checkpoint failed ({e}) and the manager lock is poisoned - the ratchet flag stays DOWN over a file that is behind, and what the change made (a mint's bundles) was NOT taken back"
                 ),
             }
-            return Err(e);
+            return Err(CheckpointFailure::NotWritten(e));
         }
     };
     log::debug!(
