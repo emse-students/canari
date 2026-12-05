@@ -72,6 +72,13 @@ export type MlsDecryptErrorKind =
    * like `own-message`, never a heal, and never a loss to reconcile.
    */
   | 'sender-mismatch'
+  /**
+   * `GroupNotFound` (mls-core `Group not found: <id>`): this device holds NO state for the frame's
+   * group - it was admitted but its join has not landed, or the group is not ours. A known state of a
+   * fresh device, not an error and not a ratchet position: nothing can be decrypted until a join
+   * arrives. Distinct from `evicted` (we were removed) and from `unknown` (out of sync, re-add).
+   */
+  | 'group-unknown'
   /** Everything else -> likely out-of-sync; the policy (re-add, log) is up to the caller. */
   | 'unknown';
 
@@ -97,6 +104,7 @@ export function classifyIncomingDecryptError(error: unknown): MlsDecryptErrorKin
   // membership - and because the fall-through it used to take (`unknown` -> out-of-sync -> re-add)
   // is the single most destructive answer of the set.
   if (s.includes('EVICTED:')) return 'evicted';
+  if (s.includes('Group not found:')) return 'group-unknown';
   if (s.includes('CannotDecryptOwnMessage')) return 'own-message';
   if (s.includes('SecretReuseError')) return 'secret-reuse';
   if (s.includes('out of memory') || s.includes('unreachable')) return 'oom';

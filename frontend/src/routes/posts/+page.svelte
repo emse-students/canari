@@ -79,6 +79,7 @@
   import { getToken } from '$lib/stores/auth';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import { isTransportFailure } from '$lib/utils/transportFailure';
+  import { isSessionEnded } from '$lib/utils/tokenVerdict';
   import { settings } from '$lib/stores/settingsStore.svelte';
   import { currentUserId } from '$lib/stores/user';
   import { RefreshCw, SquarePen, Inbox, Clock } from '@lucide/svelte';
@@ -862,6 +863,10 @@
     } catch (e) {
       if (isTransportFailure(e)) {
         console.log('[POSTS] no access token without the server - post media wait for the link');
+        return;
+      }
+      if (isSessionEnded(e)) {
+        console.log('[POSTS] the session ended - post media wait for the next sign-in');
         return;
       }
       console.error('[POSTS] the access token could not be read', e);

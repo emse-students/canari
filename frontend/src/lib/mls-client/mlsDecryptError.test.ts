@@ -152,3 +152,11 @@ describe('classifyIncomingDecryptError - a frame refused for its sender (WP-G2-1
     ).not.toBe('sender-mismatch');
   });
 });
+
+describe('classifyIncomingDecryptError - a frame for a group this device holds no state for', () => {
+  it('reads mls-core GroupNotFound as group-unknown, never as an out-of-sync unknown', () => {
+    expect(classifyIncomingDecryptError(new Error('Group not found: 4ca35caf'))).toBe(
+      'group-unknown'
+    );
+  });
+});

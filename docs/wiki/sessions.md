@@ -939,6 +939,10 @@ offered there, and the browser erases the account's local copy - that account on
 at the next refused refresh. The whole
 chain: [visitor-sign-in](visitor-sign-in.md).
 
+## Work a session's ending cancels says one line, never an error (web readings of 2026-12-04)
+
+A session ending (expiry, a revoked device, a sign-out under way) is an OUTCOME the session store reports once. Background work it cancels (a presence beat, a post page's access token, an attached form's read) classifies it by the verdict the error CARRIES (`isSessionEnded` in `tokenVerdict.ts`, set at the throw by `SessionExpiredError`, its revocation subtype and `SignOutInProgressError`; never a name or a message) and stops with one `log` line; any other failure of the same work still accuses at `error`. `identity-split` is a defect, not an ending. A refused passing sign-in (`OidcSignInError`, `failure === 'visitor-refused'`) is a designed outcome already said at `warn` by `[VISITOR] passing sign-in refused`: the callback page shows the person's sentence and logs one `info` line, while `verifier-lost` and `code-refused` still log at `error`.
+
 ## A sign-out keeps "Rester connecte sur cet appareil", by design (2026-11-16)
 
 **What a reading sees, and why it is not a defect.** With the box ticked (the app's default since the owner's

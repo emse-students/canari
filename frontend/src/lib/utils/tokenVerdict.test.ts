@@ -5,7 +5,7 @@ import {
   SignOutInProgressError,
 } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
-import { tokenVerdictOf } from './tokenVerdict';
+import { isSessionEnded, tokenVerdictOf } from './tokenVerdict';
 
 /**
  * THE FOUR TYPES THE SESSION'S TOKEN SOURCE THROWS INSTEAD OF A TOKEN, each carrying its verdict as a
@@ -35,5 +35,18 @@ describe('tokenVerdictOf', () => {
     expect(tokenVerdictOf(new Error('x'))).toBeNull();
     expect(tokenVerdictOf('session-expired')).toBeNull();
     expect(tokenVerdictOf(null)).toBeNull();
+  });
+});
+
+describe('isSessionEnded', () => {
+  it('is true for an expired, revoked or signing-out session, false for a defect or an identity split', () => {
+    expect(isSessionEnded(new SessionExpiredError())).toBe(true);
+    expect(
+      isSessionEnded(new SessionEndedByDeviceRevocationError({ userId: 'u', deviceId: 'd' }))
+    ).toBe(true);
+    expect(isSessionEnded(new SignOutInProgressError('request'))).toBe(true);
+    expect(isSessionEnded(new IdentitySplitError({ tokenSub: 'a', localId: 'b' }))).toBe(false);
+    expect(isSessionEnded(new Error('x'))).toBe(false);
+    expect(isSessionEnded(undefined)).toBe(false);
   });
 });

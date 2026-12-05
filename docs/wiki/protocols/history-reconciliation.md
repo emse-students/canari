@@ -3334,3 +3334,7 @@ deleted because each records why an alternative was rejected, which is the part 
   later entry cancels - two mechanisms, both permanent, for a window that closes on its own.
   Re-open it only if the log's retention is ever extended far enough for "until eviction" to stop
   being an answer.
+
+## A replay frame of a group this device holds no state for is counted, not printed (2026-12-05)
+
+mls-core answers `Group not found: <id>` for a frame of a group the device has no state for (its join has not landed). `classifyIncomingDecryptError` reads it as `group-unknown`, a state of a fresh device and not an out-of-sync (the live path still treats it as before: only the history replay has a dedicated arm). The replay consumes the row exactly as the old catch-all did and counts it; one `info` line per page names the count (`[HISTORY] N frame(s) of <group> skipped: this device holds no state for the group yet`), replacing about 500 `History msg error` warnings per new web device. Why the replay re-reads one group's frames hundreds of times in a pass stays open ([entry](../backlog.d/p3-noise-met-during-the-2026-12-04-web-readings.md)).

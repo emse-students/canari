@@ -1,6 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { PostEntity } from '$lib/posts/api';
 import { Log } from '$lib/utils/Log';
+import { isSessionEnded } from '$lib/utils/tokenVerdict';
 
 /** One form a post names: its id, and its title when the post carries it (the `forms` list). */
 export interface AttachedFormSource {
@@ -102,6 +103,13 @@ export function attachedFormsLoader(
     } catch (e) {
       // NO ANSWER: a transport failure. With a title the card is drawn, its state UNKNOWN (null),
       // never "not answered"; the form page re-checks on open.
+      if (isSessionEnded(e)) {
+        // The session ended under the read (sign-out, expiry, revocation): an outcome the session
+        // store already reported, so the placeholder stays and nothing accuses.
+        console.log(`[POSTS] attached form ${src.id}: the session ended - read dropped`);
+        if (src.title) answered.set(src.id, { id: src.id, title: src.title, submitted: null });
+        return;
+      }
       if (!src.title) {
         console.error(
           `[POSTS] attached form ${src.id} could not be read - left as a placeholder`,
