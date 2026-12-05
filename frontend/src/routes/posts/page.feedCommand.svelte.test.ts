@@ -44,6 +44,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 // The Alumni link card at the top of the feed reads the own profile: none is due here.
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => 'u1',
+  getSavedUserId: () => 'u1',
   fetchMyProfile: () => Promise.resolve({}),
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));

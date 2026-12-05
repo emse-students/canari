@@ -15,6 +15,8 @@ import {
   Logger,
   Inject,
   HttpException,
+  HttpCode,
+  NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
@@ -625,8 +627,16 @@ export class PushController {
           `its envelopes wait for the next registration or the cap: ${String(e)}`
       );
     }
+    // WHAT THE ROW HOLDS FOR THE iPHONE'S MAIL CHECK (lot 4c): a NEW row starts unsubscribed, a kept
+    // one keeps its subscription, and only the row can say which. Answered here, so a launch - a cold
+    // one woken by the mail-check push included - learns it from the registration it makes anyway,
+    // and states its want only when the row does not hold it (`mailCheckSubscription.ts`).
+    const held = await this.pushTokenRepo.findOne({
+      where: { userId, deviceId },
+      select: { id: true, mailCheck: true },
+    });
     // rawSecret returned ONCE - the client must persist it.
-    return { status: 'registered', pushSecret: rawSecret };
+    return { status: 'registered', pushSecret: rawSecret, mailCheck: held?.mailCheck === true };
   }
 
   /**
@@ -1039,6 +1049,55 @@ export class PushController {
     await this.pushTokenRepo.delete({ userId, deviceId });
     this.logger.log(`[PUSH_UNREGISTER] user=${userId} device=${deviceId}`);
     return { status: 'unregistered' };
+  }
+
+  /**
+   * An iPhone stating whether it wants the periodic SILENT mail-check push (owner, 2026-11-29;
+   * `MailCheckPushService`, docs/wiki/mail-client-transport.md "As built - lot 4c").
+   *
+   * The device's OWN switch ("Notifications de nouveaux mails", with the facts that make a check
+   * possible): it sends `subscribed` whenever that want changes and again after each registration it
+   * wrote, so this column follows the device's durable fact. Idempotent - the same statement twice
+   * stores the same boolean. Nothing else is stored: no address, no mail data.
+   *
+   * ONE statement, scoped to the caller's own iOS row. No such row answers 404 typed
+   * `MAIL_CHECK_NOT_REGISTERED` (never a 401/403): the device has no iOS push registration yet, and
+   * states its want again once it has registered. A body without a boolean is a 400.
+   */
+  @UseGuards(HeaderAuthGuard, UserThrottlerGuard)
+  @Post('mls/push/mail-check')
+  @HttpCode(200)
+  async setMailCheck(
+    @Body() body: { deviceId?: string; subscribed?: unknown },
+    @Headers('x-user-id') userIdRaw: string
+  ): Promise<{ subscribed: boolean }> {
+    const userId = sanitizeQueryValue(userIdRaw, 'userId');
+    const deviceId = sanitizeQueryValue(body.deviceId, 'deviceId');
+    if (typeof body.subscribed !== 'boolean') {
+      throw new BadRequestException({
+        code: 'MAIL_CHECK_UNREADABLE',
+        message: '`subscribed` must be a boolean.',
+      });
+    }
+    const subscribed = body.subscribed;
+    const res = await this.pushTokenRepo.update(
+      { userId, deviceId, platform: 'ios' },
+      { mailCheck: subscribed }
+    );
+    if ((res.affected ?? 0) === 0) {
+      this.logger.log(
+        `[MAIL_CHECK] user=${userId} device=${cutDeviceId(deviceId)} subscribed=${subscribed} ` +
+          `- no iOS push registration yet (MAIL_CHECK_NOT_REGISTERED); the device states it again after registering`
+      );
+      throw new NotFoundException({
+        code: 'MAIL_CHECK_NOT_REGISTERED',
+        message: 'This device holds no iOS push registration.',
+      });
+    }
+    this.logger.log(
+      `[MAIL_CHECK] user=${userId} device=${cutDeviceId(deviceId)} subscribed=${subscribed}`
+    );
+    return { subscribed };
   }
 
   // ── Background-service (PushSecret) endpoints ─────────────────────────────

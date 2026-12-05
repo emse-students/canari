@@ -441,6 +441,110 @@ waiting deploy. What serialises them is that exactly one self-hosted runner runs
 executes one job at a time ([cicd](../cicd.md#there-is-one-runner-so-a-workflow-that-asks-for-it-must-say-what-it-may-not-overlap-with)).
 The day a second runner runs, that is false and this job needs a lock it can wait on.
 
+## authentik 2026.11 (2026-12-05): what changed, the rollout, the way back
+
+**The bump** (owner, 2026-12-05): `2026.8.6` -> `2026.11.0`, Dependabot's #4228, with the gate's
+`nginx:1.31.10-alpine` (#4229) in the same pull request. Every release note between the two was read
+(`version/2026.8.7`, a patch, and the `2026.11` notes and changelog at `version-2026.11`), and the
+source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which authentik allows.
+
+### What changed, and what each change meant here
+
+| Upstream change | Here |
+| --- | --- |
+| **Multi-tenancy removed**: `authentik.tenants.models.Tenant` is gone; an instance holding extra tenant schemas stops before its migrations | `apply-blueprints.py`, `migrate-profile.py`, `export-profiles.py` and three tests entered `with Tenant...:`, so the first apply on 2026.11 died on `ModuleNotFoundError` (the bump's own CI said so). They enter nothing now: `ak shell` already runs on the one schema, on 2026.8 too (the instance never enabled tenancy), and `apply-blueprints.py` must work on BOTH, since the pre-release's dry run and the daily drift check read production on 2026.8 until the stable upgrades it. No extra tenant schema exists to stop the upgrade |
+| **Base URL required**: 2026.11 refuses to start once set up without one. At its first start it fills an EMPTY Base URL setting from `AUTHENTIK_WEB__BASE_URL`, else from the embedded outpost's `authentik_host`, each normalized (whitespace, then trailing slashes, dropped) and validated as an http(s) URL - an invalid one is discarded, and an invalid variable is discarded without the outpost being read; a setting already set is kept | Read on both stacks on 2026-12-05 (read-only, by the lead): neither server sets the variable; production's outpost names a public name that now only redirects, the test stack's is empty. So **the release renders it**: `deploy-stack.sh` writes `AUTHENTIK_WEB__BASE_URL` into the stack's `.env` with the version line, from the repository secret `MICONNECT_BASE_URL` (production) or `DEV_MICONNECT_BASE_URL` (the test stack), handed as `AK_BASE_URL` by `serve-prod`, `serve-dev` and the two morning preflights - no hand step on the host, and no public name in this repository. Every deploy and preflight REFUSES before reading the stack when the secret is missing or not an http(s) URL a `.env` line can carry; an upgrade crossing 2026.11 reads the 2026.8 database (`base-url-probe.sql`: the setting and the outpost, states and digests only, no value printed), refuses when 2026.11 would start with none or keep an invalid setting, and WARNS when the setting or the outpost holds another value than the secret (production's stale outpost name stays visible this way). **After the crossing the secret is no longer what authentik reads**: 2026.11 fills its setting ONCE, at its first start, and keeps it. A later change of the base URL goes through a blueprint or the admin interface, never the secret alone; every preflight of a stack on 2026.11 or later compares the setting with the secret (`base-url-setting.sql`, digests only) and warns on a difference |
+| **Passwords are password devices**: `user.set_password()` raises | Four tests set a password that way; they call `PasswordDevice.set_password(user, ...)`. No blueprint expression sets a password. Existing hashes migrate by themselves |
+| **`GET /core/applications/` no longer evaluates policies** (view permissions only); the dashboard reads `@accessible/` | The two library checks of `test-blueprints.sh` read `/core/applications/@accessible/`. The handoff reader reads one application by slug, on the object permissions it already holds (unchanged) |
+| **The flow page's title moved** from a JS string (`window.authentik.flow.title`) to `<meta name="ak-flow-title">` | `test-consent-flow.py` reads the meta attribute, decoded once as the browser does. The typographic apostrophes of the titles stay |
+| **SAML sources verify the audience**: an `AudienceRestriction` must list the source's entity ID, `source.get_issuer(request)` (the source's issuer, else its metadata URL built from the request) | **Expected to pass, by inference, not measured** (the reading of 2026-12-05, [below](#the-alumni-audience-check-inferred-not-measured-2026-12-05)). A mismatch logs `Assertion audience does not match source entity ID` and refuses every Alumni sign-in; the first Alumni sign-in after the production stable is an owed reading |
+| SAML providers verify logout signatures; ML-DSA; RAC endpoints become devices; Entra ID, Platform SSO, the read-only role, GeoIP | No SAML provider, no RAC, no Entra source, no Platform SSO here. The managed read-only role's members gain the admin interface |
+| **Property mappings must return a dict or `None`** | Every mapping of `10-mappings.yaml` and `30-sources.yaml` returns a dict (`{}` included), read one by one |
+| OAuth2: refresh tokens hashed at rest, a reused one revokes its family, an inactive user's is refused; RP logins tracked per session for logout; logout with unfinished flows allowed | Existing refresh tokens keep working (looked up by their plaintext column, hashed at their next save, no backfill - migration `0039`). The refresh grant is closed on gated providers anyway ([below](#the-refresh-grant-is-closed-on-gated-providers-181)); the end-session tests pass unchanged |
+| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column. Measured in the CI upgrade leg (2026-12-05): the first 2026.11 worker rejects the tasks 2026.8 left queued, one `Failed to decode task, rejecting` error each (`django_dramatiq_postgres.broker`), in one burst at the first start. Expected at the upgrade and only then: the dev reading checks that the test stack's worker logs none after it ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)) |
+| Image: Debian krb5 deb13u2 and zstd deb13u1 | The 15 allowlist entries for them are deleted (the scan named them dead); setuptools and the QUIC-only OpenSSL entries stay |
+
+### The order of the rollout
+
+1. **This pull request merges** with `MiConnect blueprints (fresh)` and `(upgraded)` green. Since the
+   review of 2026-12-05 the `upgraded` leg runs THE VERSION UPGRADE itself when the first parent pins
+   another image: it boots the previous pin (2026.8.6), builds it from the previous blueprints with
+   THIS tree's applier (so the tenant-less `apply-blueprints.py` is proven on 2026.8.6), reads
+   `base-url-probe.sql` on that database, writes `AUTHENTIK_WEB__BASE_URL` as the release does,
+   re-pins and recreates server and worker on 2026.11.0 (authentik's own migrations: tenant to system
+   settings, passwords to devices, the base URL backfill, asserted), then applies these blueprints
+   and runs every assertion. Before that review it applied the previous BLUEPRINTS on the new image
+   only, which proved no migration of a 2026.8 database.
+2. **The two secrets are set** (`MICONNECT_BASE_URL`, `DEV_MICONNECT_BASE_URL`, repository level, by
+   the lead): until then every MiConnect deploy and preflight refuses, by name.
+3. **The morning preflights** (`drift`'s test-stack preflight, and `MiConnect production preflight`)
+   run `main`'s pin: an upgrade to 2026.11 that would start without a base URL is refused there,
+   read-only, and a stale outpost value is a warning.
+4. **The next pre-release** upgrades `miconnect-test` first (dump, recreate, checks, rollback on
+   failure), then deploys dev. The [readings](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)
+   are taken on dev.
+5. **The next stable** upgrades production first, once gate 8 has seen the morning preflight pass on
+   the `2026.11.0` pin, then applies the blueprints. Sign-in is down while `server` migrates.
+
+### The Alumni audience check: inferred, not measured (2026-12-05)
+
+2026.11's SAML source refuses an assertion whose `AudienceRestriction` does not list the source's
+entity ID, `source.get_issuer(request)` (`_verify_audience`). The Alumni source sets no issuer, so its
+entity ID is its metadata URL built from the request - the same value our AuthnRequest already sends
+as its `Issuer`. The reading of 2026-12-05, by the lead with the owner, on production 2026.8.6:
+
+- **two real Alumni sign-ins succeeded**;
+- **the SAMLResponse could not be captured**: the browser's network log keeps only the last three
+  navigations, and an injected script does not survive the identity provider's own pages - so the
+  `<Audience>` value was **not measured**;
+- **what was measured**: the identity provider's login page names, as the requesting service
+  provider, the entity ID our AuthnRequest sent - authentik's request-built metadata URL of the alumni
+  source (https, MiConnect's current public name, `/source/saml/alumni/metadata/`). The identity
+  provider is SimpleSAMLphp (its AuthState / ssoservice pattern), whose saml2 IdP sets the
+  `AudienceRestriction` to the SP metadata entry's entity ID, which is keyed by that same value.
+
+**So the check is EXPECTED to pass, by inference.** The residual risk: it breaks only if the scheme or
+host authentik sees differs between the AuthnRequest and the ACS POST, which the gate's forwarded
+headers make identical today. The first Alumni sign-in after the production stable stays an owed
+reading ([entry](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)), with
+`docker logs` of the server read for `Assertion audience does not match source entity ID`.
+
+**The forward fix, if it fails, is NOT one line.** The field is the source's `issuer_override`.
+Setting it changes `source.get_issuer()` everywhere: the audience compared, but ALSO the `Issuer` of
+every AuthnRequest and the SP entity ID the identity provider trusts (its metadata entry is keyed by
+it). So it is set to the value the identity provider already trusts - the request-built URL named in
+the failure log - through `30-sources.yaml`, never to another value without the identity provider's
+side changing with it. The way back to 2026.8.6 is a restore that loses every write since the upgrade
+([below](#the-way-back-a-retag-is-not-a-rollback-once-202611-has-started)), so this is fixed forward.
+
+### The way back: a retag is NOT a rollback once 2026.11 has started
+
+**Pinning `2026.8.6` again does not bring a migrated instance back.** On its first start 2026.11 adds
+its row to `authentik_version_history`, and 2026.8.6's `ensure_allowed_version`
+(`lifecycle/migrate.py`, read at `version/2026.8.6`) accepts only a database of its own family or the
+previous one: on a database that says `2026.11.0` it raises `Major version skips are not allowed` and
+**does not start**. Some migrations were written to tolerate the old code (refresh tokens, the kept
+password columns), but the version check stops the old image first. And `--newer keep` keeps
+production on 2026.11 if the pin goes back. So the way back is **the dump restored**, never the tag:
+
+- **During the release it is automatic**: `deploy-stack.sh` dumps the database before the change
+  (`pg_dump -Fc` in the postgres container, read back in full by `pg_restore --list` and
+  `pg_restore -f /dev/null`, as `<stamp>-2026.8.6-to-2026.11.0.dump` under the runner account's
+  `~/authentik-release-dumps/<project>/`, kept three copies and 30 days), and a failed check restores
+  it (the state moved, so `ak_rollback_plan` says `restore`) and starts 2026.8.6 again.
+- **After a release that passed its checks, it is a hand restore, and it LOSES every write since the
+  upgrade** (accounts enrolled, profiles edited, Alumni links, consents): stop `server` and `worker`,
+  drop and recreate the database, `pg_restore` that dump, set the `.env` line back to `2026.8.6` and
+  delete the `AUTHENTIK_WEB__BASE_URL` line the upgrade wrote (the `.env` backup beside the dump is
+  the file as it was),
+  `docker compose up -d --no-deps server worker` - the hand procedure of
+  [the release's section](#the-release-deploys-miconnects-version-2026-11-13), on the host, so an
+  owner's decision. Copy the dump aside first: the retention prunes it after 30 days. The nightly
+  archive's `authentik_db.sql.gz` ([backup](backup.md)) is the second copy.
+- **So a defect found after the upgrade is fixed forward** (a blueprint, or authentik's next patch; the
+  Alumni audience [above](#the-alumni-audience-check-inferred-not-measured-2026-12-05)),
+  unless sign-in is broken for everybody.
+
 ## The configuration is code: `infrastructure/authentik/blueprints/` (2026-09-30)
 
 Seven authentik blueprints, numbered in dependency order, name every object that was built by hand

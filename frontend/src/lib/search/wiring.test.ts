@@ -1,0 +1,71 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * THE SEARCH CAN MOUNT BEFORE THE SESSION ID IS KNOWN (a cold load on the home page). The account is
+ * read when a section asks, never once at mount: a search that captured an empty id at mount kept
+ * the stored conversations and the message index disabled for the rest of its opening.
+ */
+const session = vi.hoisted(() => ({
+  userId: null as string | null,
+  isLoggedIn: false,
+  storage: null as unknown,
+  deviceKeyB64: null as string | null,
+}));
+const saved = vi.hoisted(() => ({ id: null as string | null }));
+const readStored = vi.hoisted(() => vi.fn(async (_uid: string) => [] as unknown[]));
+
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
+  globalSession: session,
+  globalConvs: { conversations: new Map(), conversationsRestored: false },
+  globalChannels: { channelWorkspaces: [] },
+}));
+vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => saved.id }));
+vi.mock('$lib/utils/chat/heldConversations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/chat/heldConversations')>()),
+  readStoredConversations: readStored,
+}));
+
+const { wireUniversalSearch } = await import('./wiring');
+
+function discussions() {
+  const wiring = wireUniversalSearch({ onStoreChanged: () => {}, onOpenEvent: () => {} });
+  const provider = wiring.providers.find((p) => p.section === 'discussions');
+  if (!provider) throw new Error('no discussions provider');
+  return { wiring, provider };
+}
+
+beforeEach(() => {
+  session.userId = null;
+  session.isLoggedIn = false;
+  saved.id = null;
+  readStored.mockClear();
+});
+
+describe('wireUniversalSearch reads the account when a section asks', () => {
+  it('reads no stored conversation while no account is known, and reads them once it is', async () => {
+    const { wiring, provider } = discussions();
+    await provider.search({ query: 'camille', limit: 3 });
+    expect(readStored).not.toHaveBeenCalled();
+
+    session.userId = 'u-1';
+    await provider.search({ query: 'camille', limit: 3 });
+    expect(readStored).toHaveBeenCalledTimes(1);
+    expect(readStored).toHaveBeenCalledWith('u-1');
+
+    await provider.search({ query: 'camille', limit: 3 });
+    expect(readStored).toHaveBeenCalledTimes(1);
+    wiring.close();
+  });
+
+  it('keeps the first account it saw: another one signed in later reads that one, not its own', async () => {
+    saved.id = 'u-1';
+    const { wiring, provider } = discussions();
+    await provider.search({ query: 'camille', limit: 3 });
+    session.userId = 'u-2';
+    await provider.search({ query: 'camille', limit: 3 });
+    expect(readStored.mock.calls.every(([uid]) => uid === 'u-1')).toBe(true);
+    wiring.close();
+  });
+});
