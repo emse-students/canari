@@ -42,68 +42,23 @@ import { BaseMlsService } from './BaseMlsService';
 import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
 import { noteMlsStateLoaded, resetStateAuthorityForTests } from '$lib/mls-client/stateAuthority';
 import type * as HexModule from '$lib/utils/hex';
-import { MLS_STATE_VERSION_KEY as VERSION_KEY } from '$lib/utils/hex';
+import { installFakeMlsIndexedDb } from '$lib/utils/fakeMlsIndexedDb.test-helper';
+import { MLS_STATE_VERSION_KEY as VERSION_KEY, MlsStateWriteRefusedError } from '$lib/utils/hex';
 
 /**
  * A FOLLOWER TAB NEVER WRITES THE ACCOUNT'S MLS STATE - the owner's two-tab report on web `1.6.10`
  * (2026-11-11). A second tab loaded the state as a follower, closed a history window and
  * checkpointed its copy, tagged one above the version it loaded; the leader's next checkpoint
- * reached the same number and was refused as a collision, and while the follower's counter ran
+ * reached the same number and was refused as a collision (the guard compared counters across
+ * documents until 2026-12-05), and while the follower's counter ran
  * ahead every leader write was refused as stale - the disk held the follower's copy, behind every
  * frame and commit the leader had applied.
  *
  * TWO DOCUMENTS, ONE DISK. Each tab gets its OWN instance of `utils/hex` (its own snapshot counter
- * and its own record of what it last stored - both per document in a browser), over ONE IndexedDB.
+ * and its own writer id and adopted record - all per document in a browser), over ONE IndexedDB.
  */
 function installSharedIndexedDb(): Map<string, unknown> {
-  const store = new Map<string, unknown>();
-  const makeStore = () => ({
-    get(key: string) {
-      const req: { result: unknown; onsuccess: (() => void) | null; onerror: null } = {
-        result: undefined,
-        onsuccess: null,
-        onerror: null,
-      };
-      queueMicrotask(() => {
-        req.result = store.get(key);
-        req.onsuccess?.();
-      });
-      return req;
-    },
-    put(value: unknown, key: string) {
-      store.set(key, value);
-      return { onsuccess: null, onerror: null };
-    },
-    delete() {
-      return { onsuccess: null, onerror: null };
-    },
-  });
-  const makeTx = () => {
-    const tx: { objectStore: typeof makeStore; oncomplete: (() => void) | null; onerror: null } = {
-      objectStore: makeStore,
-      oncomplete: null,
-      onerror: null,
-    };
-    // Completes in a later TASK, as a real transaction does: every request placed first answers.
-    setTimeout(() => tx.oncomplete?.(), 0);
-    return tx;
-  };
-  vi.stubGlobal('indexedDB', {
-    open() {
-      const req = {
-        result: { transaction: makeTx, createObjectStore: () => {} },
-        onupgradeneeded: null as ((event: { oldVersion: number }) => void) | null,
-        onsuccess: null as (() => void) | null,
-        onerror: null,
-      };
-      queueMicrotask(() => {
-        req.onupgradeneeded?.({ oldVersion: 0 });
-        req.onsuccess?.();
-      });
-      return req;
-    },
-  });
-  return store;
+  return installFakeMlsIndexedDb().store;
 }
 
 /** One tab: its own `hex` module instance, and a document whose checkpoint writes through it. */
@@ -132,15 +87,21 @@ async function openTab(storedVersion: number) {
         hex.tagMlsSnapshot(new Uint8Array([storedVersion % 256]), 'checkpoint'),
         latch
       );
-      if (outcome === 'stale' || outcome === 'collision' || outcome === 'ended')
-        throw new hex.MlsStateWriteRefusedError(outcome);
+      // The class `BaseMlsService` itself imported: the per-tab `hex` instance has its own.
+      if (outcome === 'stale')
+        throw new MlsStateWriteRefusedError('stale', hex.mlsStaleRefusalCause('u'));
+      if (outcome === 'ended') throw new MlsStateWriteRefusedError(outcome);
     }),
+    // A live session: a stale refusal ends the document and reloads it (observed, never run).
+    stateWritesEnded: false,
+    initSettled: true,
+    endDocumentAfterRefusedRotation: vi.fn(),
   };
   const persist = () =>
     (
       BaseMlsService.prototype as unknown as { persistCheckpoint(): Promise<void> }
     ).persistCheckpoint.call(doc);
-  return { doc, persist };
+  return { doc, persist, hex };
 }
 
 describe('BaseMlsService.persistCheckpoint in two tabs of one account', () => {
@@ -224,6 +185,87 @@ describe('BaseMlsService.persistCheckpoint in two tabs of one account', () => {
     await tab.persist();
     expect(tab.doc.writeCheckpoint).toHaveBeenCalledTimes(1);
     expect(store.get(VERSION_KEY)).toBe(8);
+  });
+});
+
+/**
+ * A CHECKPOINT REFUSED AS STALE ENDS THE DOCUMENT AND RELOADS IT (2026-12-05). The refusal is
+ * permanent - the stored state is not one this client descends from, and no later capture of it can
+ * be - so a leader that kept running would be a page that saves nothing and looks alive. The two
+ * ways a leader meets it, each through the real guard.
+ */
+describe('BaseMlsService.persistCheckpoint refused as stale', () => {
+  let store: Map<string, unknown>;
+  let errors: string[];
+  let warnings: string[];
+
+  beforeEach(() => {
+    store = installSharedIndexedDb();
+    resetStateAuthorityForTests();
+    errors = [];
+    vi.spyOn(console, 'error').mockImplementation((line: string) => void errors.push(String(line)));
+    warnings = [];
+    vi.spyOn(console, 'warn').mockImplementation(
+      (line: string) => void warnings.push(String(line))
+    );
+    vi.spyOn(console, 'debug').mockImplementation(() => {});
+    role.now = 'leader';
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    role.now = 'undecided';
+  });
+
+  async function expectEnded(
+    tab: Awaited<ReturnType<typeof openTab>>,
+    cause: 'restore' | 'another-writer'
+  ): Promise<void> {
+    await expect(tab.persist()).rejects.toMatchObject({ outcome: 'stale', staleCause: cause });
+    expect(tab.doc.stateWritesEnded).toBe(true);
+    expect(tab.doc.endDocumentAfterRefusedRotation).toHaveBeenCalledTimes(1);
+    // A restore is MEANT to refuse every live client: said at warn. Another writer: at error.
+    const said = cause === 'restore' ? warnings : errors;
+    expect(said.some((l) => l.includes('checkpoint refused as stale'))).toBe(true);
+    if (cause === 'restore') expect(errors).toEqual([]);
+    // Latched: the next write is refused before anything is captured, and reloads nothing again.
+    await expect(tab.persist()).rejects.toMatchObject({ outcome: 'ended' });
+    expect(tab.doc.endDocumentAfterRefusedRotation).toHaveBeenCalledTimes(1);
+  }
+
+  it("(a) another document's untagged write - a backup restore - under a live leader", async () => {
+    const leader = await openTab(0);
+    await leader.persist();
+    const other = await openTab(0);
+    expect(await other.hex.saveMlsStateEncrypted('u', new Uint8Array([9, 9]))).toBe('written');
+
+    await expectEnded(leader, 'restore');
+    expect(store.get(VERSION_KEY)).toBe(1);
+  });
+
+  it("(b) a former leader's late put landing before the new leader's first write", async () => {
+    const former = await openTab(0);
+    await former.persist();
+    // The new leader loads that state (a promotion reloads) and installs its client over it.
+    const leader = await openTab(0);
+    const read = (await leader.hex.loadMlsState('u'))!;
+    leader.hex.adoptLoadedMlsState('u', read);
+    // The former leader's put, sealed before it knew it had lost the lead, lands first.
+    await former.persist();
+
+    await expectEnded(leader, 'another-writer');
+  });
+
+  it('a refusal during the init fails the init and reloads nothing: the login releases the client', async () => {
+    const leader = await openTab(0);
+    leader.doc.initSettled = false;
+    await leader.persist();
+    const other = await openTab(0);
+    await other.hex.saveMlsStateEncrypted('u', new Uint8Array([9, 9]));
+    await expect(leader.persist()).rejects.toMatchObject({ outcome: 'stale' });
+    expect(leader.doc.stateWritesEnded).toBe(true);
+    expect(leader.doc.endDocumentAfterRefusedRotation).not.toHaveBeenCalled();
   });
 });
 

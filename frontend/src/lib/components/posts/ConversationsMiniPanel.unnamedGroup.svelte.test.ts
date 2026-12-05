@@ -26,6 +26,7 @@ vi.mock('$lib/db', () => ({
 vi.mock('$lib/stores/user', () => ({ getSavedUserId: () => 'me' }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { userId: 'me', isLoggedIn: true },
+  globalChannels: { channelWorkspaces: [] },
   globalConvs: {
     conversationsRestored: false,
     conversations: new Map([
