@@ -104,7 +104,7 @@ export interface MailMessage extends MessageSummary {
   attachments: AttachmentRef[];
 }
 
-/** A conversation opened: its messages, oldest first. */
+/** A conversation opened: its messages, newest first. */
 export interface MailConversation {
   id: string;
   subject: string;
