@@ -340,7 +340,14 @@ object NativeMailWatcher {
         override fun mailMode(): NativeMailMode {
             checkStopped()
             val base = MlsContextLoader.loadBaseUrl(context) ?: return NativeMailMode.NO_ESTATE
-            val conn = URL("${base.trimEnd('/')}$NATIVE_VERSION_PATH").openConnection() as HttpURLConnection
+            val url = try {
+                URL("${base.trimEnd('/')}$NATIVE_VERSION_PATH")
+            } catch (e: java.net.MalformedURLException) {
+                // Not a transport failure: no retry can make this address valid. Said once, at error.
+                Log.e(TAG, "ERROR: the push context's baseUrl is not a URL (${e.javaClass.simpleName}) - no estate to ask")
+                return NativeMailMode.NO_ESTATE
+            }
+            val conn = url.openConnection() as HttpURLConnection
             publishConnection(conn)
             try {
                 conn.instanceFollowRedirects = false
@@ -416,6 +423,10 @@ object NativeMailWatcher {
 
         override fun debug(line: String) {
             Log.d(TAG, line) // log-safe: the same lines as `log`, when nothing changed
+        }
+
+        override fun error(line: String) {
+            Log.e(TAG, "ERROR: $line") // log-safe: the same lines as `log`, when they accuse
         }
 
         /**

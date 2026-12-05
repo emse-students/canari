@@ -339,11 +339,23 @@ writes `none`.
 not create the account, so it can NEVER have one (the mapping refuses even an Alumni account linked
 to the CAS later). NULL: no granted sign-in has reached the account yet - "not known", which is every
 account before the blueprint applies, and an existing one until it signs in again. "Never" is never
-inferred from NULL: it is written by the one sign-in that can know it. The relay refuses `none` like
-NULL (4005; `InternalMailController` answers it `null` without the accusation an unknown value gets),
-and no migration was needed: the column is a `VARCHAR(16)` with no constraint. An image older than
-this one reads `none` as an unknown value and logs it at ERROR at each relay admission - a rollback's
-noise, never a wrong answer.
+inferred from NULL: it is written by the one sign-in that can know it. **A known class is never
+downgraded to `none` by a sign-in without the claim** (review of #4459): the CAS creating an account
+is permanent, so a claim that vanishes for a `student` or `staff` (an e-mail edited in MiConnect, a
+mapping that throws) is the mapping's fault, not a fact. The upsert keeps the stored class and
+accuses it once per sign-in (`[MAIL_CLASS_KEPT]`, `users.service.ts`); that sign-in hands the client
+neither an address nor `no_school_mail`, so the device reads "not known" and the tab stays - no
+way back is needed because nothing was taken. Only an account that never had a class (NULL) is
+written `none`. The relay refuses `none` like NULL (4005; `InternalMailController` answers it `null`
+without the accusation an unknown value gets), and no migration was needed: the column is a
+`VARCHAR(16)` with no constraint.
+
+**Rolling back across this change.** The `none` rows stay in the column. An older core-service reads
+them as an unknown value: its relay route answers `null` (the right refusal) and logs one ERROR per
+relay admission of such an account - noise for as long as the rollback lasts, never a wrong
+answer; it also writes NULL over `none` at that account's next granted sign-in, which is "not known"
+again, as before this change. An older client ignores `no_school_mail` and shows the tab as before;
+an older Android build never asks the switch (the page's forget remains its only path).
 
 **Only a sign-in GRANTED the scope writes the class.** An older client does not ask for
 `school_mail`; were its sign-in read as "no claim", it would clear the class, and the class would
@@ -768,13 +780,16 @@ The `mail_mode` off used to reach the copy through the PAGE only, so a phone tha
 server turned the mail off, its app never opened, resumed the native watch from the copy and signed
 in to Partage. Now the RUN asks the estate before EVERY sign-in (`NativeMailRun.signIn`, port
 `mailMode`): one `GET <baseUrl>/api/version` - the `baseUrl` of the push context, the estate every
-background call of the app talks to - read by `nativeMailModeOf`. `on` signs in; `off`, or an absent
-or unknown value (the contract of `version.service.ts`), erases EVERY copy as the page's mail-off
-forget does (`NativeEraseReason.MAIL_OFF`, no cursor) and ends the run (`MAIL_OFF`) with no sign-in.
-A transport failure, or an answer that is not the version document (a non-2xx status included), is a
-failure on the run's existing ladder and never a sign-in. No push context (`NO_ESTATE`: the copy
-names no estate to ask) ends the run with no sign-in, erases nothing, is said at ERROR and SUSPENDS
-the copy until the page arms again. Every sign-in, not only the first: a watch nobody opens signs in
+background call of the app talks to - read by `nativeMailModeOf`. **What a version document IS is the
+page's rule** (`parseServerVersionInfo`, `appVersion.ts`): a JSON object with a non-blank `version`.
+Within one, `on` signs in; `off`, or an absent or unknown `mail.mode` (the contract of
+`version.service.ts`), erases EVERY copy as the page's mail-off forget does
+(`NativeEraseReason.MAIL_OFF`, no cursor) and ends the run (`MAIL_OFF`) with no sign-in. Anything
+that is not a version document (`{}`, a proxy's `{"message": ...}`, HTML, a non-2xx status) and a
+transport failure are failures on the run's existing ladder: never a sign-in, never an erase. No push
+context, or a `baseUrl` that is not a URL (`NO_ESTATE`: the copy names no estate to ask) ends the run
+with no sign-in, erases nothing, is said at ERROR level (the run's `error` port, `Log.e`) and
+SUSPENDS the copy until the page arms again. Every sign-in, not only the first: a watch nobody opens signs in
 again when its Partage session lapses (about 48 h), and learns the switch then.
 A forget that finds nothing (the mail-off forget of EVERY launch on a phone that never armed a copy)
 is said at debug and starts no service; one that erased or stopped something tells the service only
@@ -2007,7 +2022,8 @@ the run after it with nothing more asked, refused / closed / inactive at sign-in
 rule, the copy reopened at each sign-in, a page that does not advance, the wait set released after a
 stop, the estate's switch asked before every sign-in: off erases every copy with no sign-in, an
 unreachable or unreadable answer pauses on the ladder with no sign-in, no estate ends with nothing
-erased); `NativeMailWatchTest.kt` (`nativeMailModeOf`, the requests, the measured answers, the fault table equal to the
+erased and is said through the `error` port); `NativeMailWatchTest.kt` (`nativeMailModeOf`: `{}`,
+`{"message":...}`, a blank `version` and HTML are unreadable, a version with no `mail` is off; the requests, the measured answers, the fault table equal to the
 contract with both origins, the one address normalisation, the cursor file byte for byte, the delta,
 the baseline, the notice, the ladder, the copy's file name and associated data); `MailWatchTest.kt`
 (the two-mode table with no PAGE mode, `Forgotten` and an earlier run's end, the nine bridge ops,

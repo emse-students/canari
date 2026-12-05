@@ -331,16 +331,19 @@ class NativeMailWatchTest {
     @Test
     fun `the estate's mail switch is read from the version document, absent or unknown read as off`() {
         assertEquals(NativeMailMode.ON, nativeMailModeOf("""{"version":"1.9.0","mail":{"mode":"on"}}"""))
-        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":{"mode":"off"}}"""))
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"version":"1.9.0","mail":{"mode":"off"}}"""))
         // The contract (version.service.ts): an absent or unknown value is off - an older server has no mail.
         assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"version":"1.7.0"}"""))
-        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":{"mode":"ON"}}"""))
-        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"mail":"on"}"""))
-        // Not a document at all (a proxy's HTML page): no answer, retried - never read as either.
-        try {
-            nativeMailModeOf("<html>502</html>")
-            throw AssertionError("an HTML body was read as a switch")
-        } catch (_: NativeMailUnreadable) {
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"version":"1.9.0","mail":{"mode":"ON"}}"""))
+        assertEquals(NativeMailMode.OFF, nativeMailModeOf("""{"version":"1.9.0","mail":"on"}"""))
+        // Not a version document (the page's `parseServerVersionInfo` rule: a non-blank `version`):
+        // no answer, retried - never read as either, so never an erase.
+        for (body in listOf("<html>502</html>", "{}", """{"message":"x"}""", """{"version":"  ","mail":{"mode":"off"}}""")) {
+            try {
+                nativeMailModeOf(body)
+                throw AssertionError("$body was read as a switch")
+            } catch (_: NativeMailUnreadable) {
+            }
         }
     }
 }

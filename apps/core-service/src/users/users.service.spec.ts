@@ -528,10 +528,44 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       { id: 's1' },
       expect.objectContaining({ mailClass: 'student' })
     );
-    // And a claim that vanished takes the class away: `none`, never a stale "student".
+    // And a claim for the OTHER class moves it: the mapping's answer, when there is one, is applied.
     const back = makeService({ ...stored, mailClass: 'student' });
-    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...profile,
+      mailClass: 'staff',
+    });
     expect(back.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'staff' })
+    );
+  });
+
+  it('never downgrades a known class to none on one sign-in without the claim, and accuses it', async () => {
+    // A CAS student whose claim vanished once (an edited e-mail, a mapping that threw) keeps the tab.
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { service, update } = makeService(stored);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+      expect(update).not.toHaveBeenCalled();
+      expect(user.mailClass).toBe('student');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[MAIL_CLASS_KEPT]'));
+    } finally {
+      warn.mockRestore();
+    }
+    // An account that never had a class (NULL) does get `none`: the one sign-in that can know it.
+    const fresh = makeService({ ...stored, mailClass: null });
+    await fresh.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    expect(fresh.update).toHaveBeenCalledWith(
       { id: 's1' },
       expect.objectContaining({ mailClass: 'none' })
     );

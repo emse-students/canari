@@ -45,6 +45,7 @@ const {
   startOidcLogin,
   schoolMailAddress,
   accountHasNoSchoolMail,
+  adoptRestoredSession,
   startSchoolMailActivation,
   clearAuth,
   leaveAfterPassingEnding,
@@ -246,6 +247,21 @@ describe('from sign-in to sign-out', () => {
     });
     await clearAuth('session-expired');
     expect(await accountHasNoSchoolMail()).toBe(false);
+    log.mockRestore();
+  });
+
+  it('a restored session carries no MiConnect answer, so it removes "never a school address" too', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      no_school_mail: true,
+      user: { id: 'user-1' },
+    });
+    expect(await accountHasNoSchoolMail()).toBe(true);
+    await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
+    expect(await accountHasNoSchoolMail()).toBe(false);
+    expect(await schoolMailAddress()).toBeNull();
     log.mockRestore();
   });
 

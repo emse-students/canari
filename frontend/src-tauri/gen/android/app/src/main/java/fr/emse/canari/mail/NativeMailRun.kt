@@ -137,6 +137,9 @@ interface NativeMailPorts {
 
     /** A line that reports nothing changed (the NOISE rule): debug level. */
     fun debug(line: String)
+
+    /** A line that ACCUSES (a state the design says should not exist): error level. */
+    fun error(line: String)
 }
 
 /** A fault, classified at the throw. */
@@ -276,7 +279,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
                 throw NativeEnds(NativeRunEnd.MAIL_OFF)
             }
             NativeMailMode.NO_ESTATE -> {
-                ports.log("ERROR: a sealed copy with no estate to ask the mail switch of - no sign-in, nothing erased")
+                ports.error("a sealed copy with no estate to ask the mail switch of - no sign-in, nothing erased")
                 throw NativeEnds(NativeRunEnd.NO_ESTATE)
             }
             NativeMailMode.ON -> ports.debug("the estate's mail switch is on")
@@ -342,7 +345,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             if (!seen.add(next)) {
                 // A page cursor met before in this read would be asked for forever (a repeat, or a
                 // cycle): the read stops here, and says so.
-                ports.log("ERROR: an inbox page did not advance - the read stops there")
+                ports.error("an inbox page did not advance - the read stops there")
                 break
             }
             after = next
@@ -350,7 +353,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
         val highest = nativeNextHighest(cursor, above)
         ensureArmed()
         if (highest != cursor.highest && !ports.writeCursor(nativeCursorText(cursor.copy(highest = highest)))) {
-            ports.log("ERROR: the cursor was not written - nothing notified, the next read retries")
+            ports.error("the cursor was not written - nothing notified, the next read retries")
             return
         }
         val fresh = above.filter { it.unread }
@@ -378,14 +381,14 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             mailShownCheckOf(shown, inboxPageOf(call(mailShownCheckRequest(shown))))
         } catch (f: NativeFault) {
             if (f.kind != NativeMailFault.OTHER) throw f
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) refused (${f.code}) - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) refused (${f.code}) - nothing cancelled")
             return
         } catch (e: NativeMailUnreadable) {
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) unreadable (${e.message}) - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) unreadable (${e.message}) - nothing cancelled")
             return
         }
         if (check == null) {
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) answered a partial page - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) answered a partial page - nothing cancelled")
             return
         }
         if (check.cancel.isEmpty()) {

@@ -26,6 +26,7 @@ import { AlumniMergeService } from './alumni-merge.service';
 import { cursusEntryFilter } from './cursus-filter';
 import { earliestCursus, type UserSearchRow } from './user-search-row';
 import { UserBlocksService } from './user-blocks.service';
+import { isMailClass, NO_SCHOOL_MAIL } from './mail-class';
 import {
   EMPTY_PROFILE,
   legacyColumns,
@@ -406,6 +407,22 @@ export class UsersService implements OnModuleInit {
       (u.promo ?? null) === promo &&
       (u.formation ?? null) === formation;
     const user = await this.userRepository.findOne({ where: { id } });
+    if (
+      user &&
+      profile.mailClass === NO_SCHOOL_MAIL &&
+      user.mailClass &&
+      isMailClass(user.mailClass)
+    ) {
+      // A KNOWN CLASS IS NEVER TAKEN AWAY BY ONE SIGN-IN WITHOUT THE CLAIM (mail-client D10). `none`
+      // means "can NEVER have a school address", and the CAS creating the account is permanent: a
+      // claim that vanishes for a student (an edited e-mail in MiConnect, a mapping that throws) is
+      // the mapping's fault, never a fact - so the class stays, and the line accuses.
+      this.logger.warn(
+        `[MAIL_CLASS_KEPT] ${id.slice(0, 8)} signed in granted school_mail with no school address while its class is ${user.mailClass}: the class is kept, never downgraded to ${NO_SCHOOL_MAIL}`
+      );
+      const { mailClass: _vanished, ...withoutClass } = profile;
+      profile = withoutClass;
+    }
     if (user) {
       const changes: QueryDeepPartialEntity<User> = {};
       if (displayName && user.displayName !== displayName) changes.displayName = displayName;

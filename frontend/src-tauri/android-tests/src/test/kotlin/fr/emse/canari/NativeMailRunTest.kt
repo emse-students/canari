@@ -52,6 +52,7 @@ class NativeMailRunTest {
         val cleared = mutableListOf<List<Long>>()
         val lines = mutableListOf<String>()
         val debugLines = mutableListOf<String>()
+        val errorLines = mutableListOf<String>()
 
         /** The recheck's answer, by its query. */
         var check: (String) -> JSONObject = { ok("SearchResponse", """{"m":[],"more":false}""") }
@@ -92,7 +93,7 @@ class NativeMailRunTest {
                         search(body.getJSONObject(name).optJSONObject("cursor")?.getString("id"))
                     }
                 }
-                else -> error("unexpected $name")
+                else -> kotlin.error("unexpected $name")
             }
         }
 
@@ -161,6 +162,10 @@ class NativeMailRunTest {
 
         override fun debug(line: String) {
             debugLines += line
+        }
+
+        override fun error(line: String) {
+            errorLines += line
         }
     }
 
@@ -374,14 +379,14 @@ class NativeMailRunTest {
         assertTrue(refused.cleared.isEmpty())
         assertTrue(refused.pauses.isEmpty())
         assertTrue("WaitSetRequest" in refused.requests)
-        assertTrue(refused.lines.any { it.startsWith("ERROR: recheck") })
+        assertTrue(refused.errorLines.any { it.startsWith("recheck") })
 
         val partial = Fake()
         partial.shown += listOf(95L, 96L)
         partial.check = { ok("SearchResponse", """{"m":[{"id":"96","f":"u"}],"more":true}""") }
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(partial).watch())
         assertTrue(partial.cleared.isEmpty())
-        assertTrue(partial.lines.any { it.contains("partial page") })
+        assertTrue(partial.errorLines.any { it.contains("partial page") })
     }
 
     @Test
@@ -432,7 +437,9 @@ class NativeMailRunTest {
         assertEquals(NativeRunEnd.NO_ESTATE, NativeMailRun(fake).watch())
         assertEquals(0, fake.signIns)
         assertTrue(fake.erased.isEmpty())
-        assertTrue(fake.lines.any { it.startsWith("ERROR:") })
+        // Said at ERROR level (the port), not as an info line carrying the word.
+        assertTrue(fake.errorLines.any { it.contains("no estate") })
+        assertTrue(fake.lines.none { it.contains("no estate") })
     }
 
     @Test

@@ -203,8 +203,10 @@ const val NATIVE_MAIL_MODE_ON = "on"
 /**
  * The mail switch of a 2xx `/api/version` answer [text]: [NativeMailMode.ON] for `mail.mode` `on`,
  * [NativeMailMode.OFF] for anything else, absent included (the contract, `version.service.ts`: a
- * client reads an absent or unknown value as `off`). A body that is not a JSON object is no answer at
- * all: [NativeMailUnreadable], retried on the run's ladder, never read as either.
+ * client reads an absent or unknown value as `off`). The page's rule decides what IS a version
+ * document (`parseServerVersionInfo`, `appVersion.ts`): a JSON object with a non-blank `version`.
+ * Anything else - not JSON, `{}`, a proxy's `{"message": ...}` - is no answer at all:
+ * [NativeMailUnreadable], retried on the run's ladder, never read as either, so it never erases.
  */
 fun nativeMailModeOf(text: String): NativeMailMode {
     val document = try {
@@ -212,6 +214,7 @@ fun nativeMailModeOf(text: String): NativeMailMode {
     } catch (_: Exception) {
         throw NativeMailUnreadable("version document")
     }
+    if (document.optString("version").isBlank()) throw NativeMailUnreadable("version document without a version")
     val mode = document.optJSONObject("mail")?.optString("mode")
     return if (mode == NATIVE_MAIL_MODE_ON) NativeMailMode.ON else NativeMailMode.OFF
 }
