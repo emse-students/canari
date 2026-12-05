@@ -1321,7 +1321,7 @@ export async function leaveSignedOut(): Promise<void> {
 }
 
 /**
- * MAILS OWED ON THIS DEVICE ARE SAID BEFORE A CHOSEN SIGN-OUT ERASES THEM (D14): every exit a person
+ * MAILS OWED ON THIS DEVICE ARE SAID BEFORE A CHOSEN SIGN-OUT ERASES THEM (D16): every exit a person
  * presses (the navbar, the dashboard, the PIN gate, the platform gate, the identity-split notice)
  * asks this FIRST, and goes on only on `true`. With sends owed or held - any account's, as the sweep
  * erases every account's - the person confirms, told how many; with none, nothing is asked. An end
@@ -1925,7 +1925,7 @@ export async function clearAuth(
 /** What a sign-out keeps that an ordinary one erases. */
 export interface ClearAuthOptions {
   /**
-   * Keep the school mail's OUTBOX (`mailOutbox.svelte.ts`, D14): set by an end NOBODY CHOSE (the
+   * Keep the school mail's OUTBOX (`mailOutbox.svelte.ts`, D16): set by an end NOBODY CHOSE (the
    * server ended the session). Its entries are sealed under the device key, which an expiry does not
    * touch, and bound to this Canari account and its mailbox: they are replayed once the same account
    * signs in again and its mailbox opens. Only a chosen sign-out (after {@link confirmChosenSignOut}),

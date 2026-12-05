@@ -652,7 +652,7 @@ describe('MailSession.signOut', () => {
     expect(localStorage.getItem(kept)).toBeNull();
   });
 
-  it('keeps the owed mail at an end nobody chose, erases it otherwise, and the device copy both times (D14)', async () => {
+  it('keeps the owed mail at an end nobody chose, erases it otherwise, and the device copy both times (D16)', async () => {
     const server = mailbox();
     const { s } = session(server);
     await s.signIn(ADDRESS, GOOD, true);

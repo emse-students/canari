@@ -10,13 +10,12 @@
    */
   import { Archive, Check, Paperclip, Star, Trash2 } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import AvatarPlaceholder from '$lib/components/shared/AvatarPlaceholder.svelte';
+  import MailSenderAvatar from './MailSenderAvatar.svelte';
   import { longPress } from '$lib/actions/longPress';
   import { m } from '$lib/paraglide/messages';
   import type { ConversationSummary } from '$lib/mail/mailTypes';
   import type { MailSwipeAction } from '$lib/mail/mailGestures';
   import { displayNameOf, mailListDate, sendersLine } from '$lib/mail/mailFormat';
-  import { getInitials } from '$lib/utils/avatar';
 
   interface Props {
     conversation: ConversationSummary;
@@ -52,7 +51,7 @@
 
   const unread = $derived(conversation.unreadCount > 0 || conversation.flags.unread);
   const firstSender = $derived(conversation.senders[0] ?? null);
-  const initials = $derived(firstSender ? getInitials(displayNameOf(firstSender)) : '?');
+  const firstSenderName = $derived(firstSender ? displayNameOf(firstSender) : '');
   const senders = $derived(sendersLine(conversation.senders, self));
   const subject = $derived(conversation.subject || m.mail_no_subject());
 
@@ -114,9 +113,10 @@
           <Check size={22} strokeWidth={3} aria-hidden="true" />
         </span>
       {:else}
-        <AvatarPlaceholder
-          seed={firstSender?.address ?? conversation.id}
-          {initials}
+        <MailSenderAvatar
+          address={firstSender?.address ?? null}
+          name={firstSenderName}
+          seed={conversation.id}
           class="h-11 w-11 rounded-full text-base"
         />
       {/if}

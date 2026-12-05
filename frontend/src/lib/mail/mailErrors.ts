@@ -76,7 +76,7 @@ export type MailErrorKind =
   | 'wait_lost'
   /**
    * The upload an attachment named is gone (`mail.NO_SUCH_UPLOAD`): Zimbra keeps an upload 15 minutes
-   * after its last use (`FileUploadServlet.UPLOAD_TIMEOUT_MSEC`, docs/wiki/mail-client.md D14), so a
+   * after its last use (`FileUploadServlet.UPLOAD_TIMEOUT_MSEC`, docs/wiki/mail-client.md D16), so a
    * message owed longer than that must have its attachments added again.
    */
   | 'upload_expired'

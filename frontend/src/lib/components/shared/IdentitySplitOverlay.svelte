@@ -16,7 +16,7 @@
   let signingOut = $state(false);
 
   async function handleSignOut() {
-    // Mails owed on the device are said first (D14).
+    // Mails owed on the device are said first (D16).
     if (!(await confirmChosenSignOut())) return;
     signingOut = true;
     try {

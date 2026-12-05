@@ -1310,7 +1310,7 @@
    * lasts. `PlatformGateOverlay` holds its own gate the same way, on the same argument.
    */
   async function handlePinSignOut() {
-    // Mails owed on the device are said first; a "no" leaves the person at the gate (D14).
+    // Mails owed on the device are said first; a "no" leaves the person at the gate (D16).
     if (!(await confirmChosenSignOut())) return;
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;

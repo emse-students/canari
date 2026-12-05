@@ -80,7 +80,7 @@ describe('every sign-out exit names itself', () => {
   });
 });
 
-describe('every sign-out a person presses says the owed mails first (D14)', () => {
+describe('every sign-out a person presses says the owed mails first (D16)', () => {
   const CHOSEN = EXITS.filter(([, , labels]) =>
     labels.some((l) => ['chosen', 'pin-gate', 'platform-gate', 'identity-split'].includes(l))
   );

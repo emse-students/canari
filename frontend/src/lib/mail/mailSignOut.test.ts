@@ -57,7 +57,7 @@ describe('endMailOnSignOut', () => {
     unregisterSecond();
   });
 
-  it('hands the client what an end nobody chose keeps: the owed mail (D14)', async () => {
+  it('hands the client what an end nobody chose keeps: the owed mail (D16)', async () => {
     const end = vi.fn(async () => {});
     const unregister = registerMailSignOut(end);
     await endMailOnSignOut('signed out', 'user-1', storeWithPassword('user-1'), {

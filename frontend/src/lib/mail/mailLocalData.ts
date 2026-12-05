@@ -13,7 +13,8 @@ import { forgetNativeMailWatch } from './mailWatchCursor';
  * ALLOWLIST of the keys the erasure may remove, never a prefix or a pattern, so the erasure cannot
  * reach a key the mail client did not write. Lot 2 keeps the sealed password at rest; lot 4 adds the
  * new-mail watcher's cursor (an address and an item id, never a subject or a sender) and the
- * account's "Notifications de nouveaux mails" switch. Decision 14 (2026-11-30) adds three sealed stores,
+ * account's "Notifications de nouveaux mails" switch. The Gravatar switch's OFF (D14) is deliberately NOT
+ * here: an opt-out survives a closed mailbox. Decision 14 of 2026-11-30 adds three sealed stores,
  * one key per slot, reached by their ACCOUNT-SCOPED prefix ({@link mailLocalPrefixes}): the mail being
  * written (`mailLocalDraft.ts`), the device copy of the mailbox (`mailLocalCopy.ts`) and what is owed to
  * it (`mailOutbox.svelte.ts`). A later lot that persists mail adds its key or prefix HERE, and

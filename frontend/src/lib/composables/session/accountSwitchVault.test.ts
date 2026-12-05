@@ -255,7 +255,7 @@ describe('the login carries the vault owner from the vault to the init', () => {
       'async function handlePinSignOut(',
       'async function handleSessionExpired(',
     ]) {
-      // The PIN gate's "no" to the owed-mail confirmation (D14) leaves the person AT the gate,
+      // The PIN gate's "no" to the owed-mail confirmation (D16) leaves the person AT the gate,
       // nothing signed out: that return is not an exit, so it is not one this flag must precede.
       const fn = shell
         .slice(shell.indexOf(head))

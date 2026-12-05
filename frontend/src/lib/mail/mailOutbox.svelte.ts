@@ -15,7 +15,7 @@ import type { MailActionOp, OutgoingMessage } from './mailTypes';
 
 /**
  * WHAT IS OWED TO THE SCHOOL MAILBOX, KEPT ON THE DEVICE UNTIL THE SERVER HAS IT (decision 14 of
- * `docs/wiki/decisions/owner-decisions-of-2026-11-30.md`; `docs/wiki/mail-client.md` D14; offline rows 46
+ * `docs/wiki/decisions/owner-decisions-of-2026-11-30.md`; `docs/wiki/mail-client.md` D16; offline rows 46
  * and 48). Charter principle 2: a mail written and sent is never lost to a kill or a lost network.
  *
  * EVERY SEND GOES THROUGH HERE, so there is ONE path from "Envoyer" to `SendMsg`: the message is
@@ -29,7 +29,7 @@ import type { MailActionOp, OutgoingMessage } from './mailTypes';
  * A SEND IS SENT ONCE. Each message carries its own `suid` from the composer's open (`OutgoingMessage`),
  * kept in its entry and in its key, and kept by "Reprendre" and "Renvoyer"; a replay sends the SAME
  * suid, and Zimbra answers a suid it has already sent with the first send's id instead of sending
- * again (`SendMsg.java`: the last 5 suids per mailbox, in memory - D14), and forgets a suid it refused,
+ * again (`SendMsg.java`: the last 5 suids per mailbox, in memory - D16), and forgets a suid it refused,
  * so resending a refused one is safe. The entry is removed only when the server ANSWERED the send.
  * Before every attempt its `attempts` count is written, so a replay of an attempt whose answer was
  * never read (a kill, a connection cut mid-call) is logged as one; a failure that PROVES the request
@@ -214,7 +214,7 @@ function touched(entry: OutboxEntry): string[] {
  * still answer "already sent" instead of delivering a second copy - which a fresh suid would.
  *
  * WITHOUT ITS UPLOADS when Zimbra no longer holds them (`upload_expired`: it keeps one 15 minutes
- * after its last use, D14). The fault names ONE upload (the first it missed), and the uploads of one
+ * after its last use, D16). The fault names ONE upload (the first it missed), and the uploads of one
  * message were made and last used together, so they age together: all of them are dropped, never a
  * guess at which one survived - `dropped` says how many, for the reader. The parts forwarded from a
  * message already in the mailbox are not uploads: they stay.

@@ -78,7 +78,7 @@ Recorded so no question answered here is asked again. Most were given during the
     per folder, plus drafts and pending sends, sealed under the device key like the remembered password and
     erased at sign-out and at account deletion. The first piece is built: what is being typed is kept sealed
     (`lib/mail/mailLocalDraft.ts`); the mail copy and the queued send were built on 2026-12-05
-    ([mail-client](../mail-client.md) D13 and D14, [offline](../offline.md)). It extends D8 of [mail-client](../mail-client.md) (the allowlist a closed
+    ([mail-client](../mail-client.md) D15 and D16, [offline](../offline.md)). It extends D8 of [mail-client](../mail-client.md) (the allowlist a closed
     account erases) to these keys, and to nothing else.
 
 15. **The web stays an online client** (owner, 2026-11-30): there is NO service worker, and the offline

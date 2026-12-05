@@ -53,7 +53,7 @@ export function mailErrorText(kind: MailErrorKind): string {
  * not eligible is final, and a cap or an unreadable eligibility is held by the client's own back-off
  * (`relayRefusalGate.ts`) - a press during it would be refused again without a byte sent. An
  * unreadable answer is retried as a READ is (a read does nothing twice); a send never reaches this
- * press, it is held UNCERTAIN by the outbox and resent with the same `suid` (D14).
+ * press, it is held UNCERTAIN by the outbox and resent with the same `suid` (D16).
  */
 export function mailErrorRetryable(kind: MailErrorKind): boolean {
   return (

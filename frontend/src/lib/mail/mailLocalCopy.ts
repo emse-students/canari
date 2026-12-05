@@ -5,7 +5,7 @@ import type { ConversationSummary, MailAccount, MailConversation, MailFolder } f
 
 /**
  * THE SCHOOL MAILBOX, KEPT ON THE DEVICE (decision 14 of `docs/wiki/decisions/owner-decisions-of-2026-11-30.md`;
- * `docs/wiki/mail-client.md` D13; offline rows 45 and 48).
+ * `docs/wiki/mail-client.md` D15; offline rows 45 and 48).
  *
  * What the mail screens drew last, so that the mailbox opens on something without the network: the
  * account, its folder tree, the latest {@link MAIL_COPY_LIST_SIZE} conversations of each folder opened

@@ -67,7 +67,7 @@ describe('a session loss releases every waiting caller, not only the first', () 
     // refresh cookie server-side, and a second `goto` mid-navigation is a wasted round trip.
     expect(after).toMatch(/_sessionExpiredHandled = true;/);
     expect(after).toMatch(/await endExpiredSessionAndLeave\(/);
-    // An end nobody chose: the mail outbox is kept for the same account (D14).
+    // An end nobody chose: the mail outbox is kept for the same account (D16).
     expect(after).toMatch(/signOut: \(cause\) => clearAuth\(cause, \{ keepOwedMail: true \}\)/);
     expect(after).toMatch(/goto\(resolve\(internalPath\(loginPath\)\)/);
     expect(handlerBody.slice(0, guard)).not.toMatch(/clearAuth/);

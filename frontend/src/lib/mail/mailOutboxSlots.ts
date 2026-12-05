@@ -1,7 +1,7 @@
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /**
- * THE OUTBOX'S SLOT NAMES, AND WHAT A KEY ALONE SAYS (`mailOutbox.svelte.ts`, D14). A slot is
+ * THE OUTBOX'S SLOT NAMES, AND WHAT A KEY ALONE SAYS (`mailOutbox.svelte.ts`, D16). A slot is
  * `<sequence>:<kind>:<id>`: the sequence orders the owed items, the kind says a send from an action
  * without opening the sealed entry. Kept apart from the outbox so the Canari sign-out (`auth.ts`) can
  * count the owed sends without importing the mail client's graph, as `mailSignOut.ts` does.
