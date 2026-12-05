@@ -5121,11 +5121,14 @@ export abstract class BaseMlsService implements IMlsService {
     // overlap this method exists to remove. The wait itself needs no clock: the predecessor is a
     // bounded round too, so it settles within its own deadline, and so on down the chain.
     //
-    // THE ROUND'S OWN WORK NOW INCLUDES ONE WAIT (second review of #4375): on native the mint takes a
-    // shared checkpoint turn (`inSharedCheckpointTurn`), so it waits for a re-seal standing or queued.
-    // A re-seal is one write and bounded, but its time counts against this deadline. A round abandoned
-    // there still mints once the turn opens, under the NEW key read inside it: the bundles are sealed
-    // under the key the disk now holds, and publishing them is what the next round would do - harmless.
+    // THE ROUND'S OWN WORK INCLUDES THE CHECKPOINT'S WAITS (reviews of #4375): a mint that writes is a
+    // checkpoint on both platforms (native: `checkpointWithChange`; web: the structural checkpoint),
+    // so it waits for a re-seal standing or queued and for the rows-before-ratchet holds - the rows of
+    // frames already decrypted. Those are bounded by their own writes, and their time counts against
+    // this deadline; a row write that never settles holds every checkpoint, and this round is then
+    // abandoned like any other. A round abandoned there still mints once the turn opens, under the NEW
+    // key read inside it: the bundles are sealed under the key the disk now holds, and publishing them
+    // is what the next round would do - harmless.
     const runBounded = (): Promise<DatedKeyPackage> =>
       raceDeadline('key-package-round', round(), KEY_PACKAGE_ROUND_DEADLINE_MS, (late) =>
         console.warn(
@@ -6345,38 +6348,53 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
-   * Runs a NATIVE WRITER OF `mls.bin` THAT IS NOT A CHECKPOINT (the key-package mint and forget,
-   * which export the state themselves) in a shared checkpoint turn ({@link CheckpointTurns}, review
-   * of #4375). Such a writer seals under a key it reads: read outside a turn, it could be the key a
-   * re-seal is moving away from, and its write land after the re-seal's - the state sealed under a
-   * key the vault no longer holds. So the writer reads its key INSIDE `write`, where no re-seal can
-   * move it until the write settled. What these writers still skip (the rows-before-ratchet holds and
-   * the ledgers) is an open entry of its own.
+   * A CHECKPOINT WHOSE WRITE ALSO CHANGES THE STATE: a native command that mutates the live manager
+   * and exports it in the same critical section (the key-package mint and forget). It runs the ONE
+   * checkpoint body ({@link checkpointBody}) in a shared turn, exactly as {@link persistCheckpoint}
+   * does; only the writer differs, and it may answer with what the change produced.
    *
+   * WHY THE CHANGE AND ITS EXPORT STAY ONE COMMAND, rather than a mutation followed by a plain
+   * checkpoint: between the two, a resume reload could install `mls.bin` over the live manager and
+   * drop the bundles just minted (`storage.rs`, measured on the Mi 9T 2026-09-08), and they would be
+   * published with no private half anywhere. Inside one command the manager lock spans both.
+   *
+   * WHY IT IS A CHECKPOINT AT ALL (TAB-3b, review of #4375): these commands export `mls.bin`. Outside
+   * the body they made durable the ratchet advances of frames whose rows were only in memory (the
+   * two rows-before-ratchet holds), and wrote those advances WITHOUT the seen marks staged for them,
+   * so a cold start after one re-accused frames already read. Through the body the holds are taken,
+   * the ledgers ride the same write (restaged if it fails), and a row that cannot be stored refuses
+   * the write ({@link MlsCheckpointNotWrittenError} at `rows`).
+   *
+   * The writer reads its key INSIDE the call, where no re-seal can move it until the write settled.
    * NEVER NESTED: a writer calling this from inside a turn would wait for a re-seal queued behind
    * that very turn.
    */
-  protected async inSharedCheckpointTurn<T>(write: () => Promise<T>): Promise<T> {
+  protected async checkpointWithChange<T>(
+    what: 'key-package mint' | 'key-package forget',
+    write: (ledgers?: StateLedgerChanges) => Promise<T>
+  ): Promise<T> {
     const endTurn = await this.checkpointTurns.shared();
     try {
-      return await write();
+      return await this.checkpointBody(what, (_latch, ledgers) => write(ledgers));
     } finally {
       endTurn();
     }
   }
 
   /**
-   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint} and the re-seal of
-   * {@link changeDeviceKey}: the follower and latch refusals, both holds of rows before ratchet in
-   * their order, the ledgers staged in the same write (restaged on a failure), the decrypt gate
-   * reopened at the capture where the platform has one. Only the WRITER differs - the current key's
-   * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
+   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint}, the re-seal of
+   * {@link changeDeviceKey} and the native writers that change the state as they export it
+   * ({@link checkpointWithChange}): the follower and latch refusals, both holds of rows before
+   * ratchet in their order, the ledgers staged in the same write (restaged on a failure), the decrypt
+   * gate reopened at the capture where the platform has one. Only the WRITER differs, so no path can
+   * drift from the others. Every writer WRITES: one that declined would leave the ledgers it was
+   * handed and the inbound mark below declared durable over a disk that does not hold them.
    */
-  private async checkpointBody(
-    what: 'checkpoint' | 're-seal',
-    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
+  private async checkpointBody<T>(
+    what: 'checkpoint' | 're-seal' | 'key-package mint' | 'key-package forget',
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<T>,
     options?: { endsDocumentOnRefusal?: boolean }
-  ): Promise<void> {
+  ): Promise<T> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
     // follower's. NOT across the row waits before the export (second review of #4053): those end when
@@ -6451,10 +6469,11 @@ export abstract class BaseMlsService implements IMlsService {
           // ON THE WEB THE EXPORT IS TAKEN BY NOW (the call's synchronous part): a frame decrypted from
           // here on is not in it, so the decrypts resume without waiting for the seal and the put.
           if (this.checkpointCapturesAtCall) releaseOwed();
-          await writing;
+          const written = await writing;
           // Only a write that LANDED holds what it exported: the ledgers in it, and the frames counted
           // into `appliedAtExport`.
           if (appliedAtExport > this.durableApplied) this.durableApplied = appliedAtExport;
+          return written;
         } catch (e) {
           // The next checkpoint carries them. A client that already took them re-applies the same
           // value, a no-op; one that never got them (a native call refused before it ran) takes them then.

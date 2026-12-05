@@ -4882,13 +4882,27 @@ Two writes of the MLS state ran outside `persistCheckpoint`, so outside both hol
   wait on a hung row write**: the write waits for its rows like any checkpoint, and a row write that
   never settles holds it (no timeout, for the reason given above).
 
-**Two more writers stay outside both holds**: the native `oublier_key_packages` and
-`generer_key_packages_et_persister` export `mls.bin` themselves, without ledgers
-([backlog](../../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
-They DO take a shared turn now (`inSharedCheckpointTurn`, second review of #4375) and read the key
-inside it, so neither can seal under a key a re-seal is moving away from. The Tauri re-seal also
-moves its own key field (`_deviceKeyB64`) only once its write landed: set before it, a rejected
-write left the next forget sealing `mls.bin` under a key the vault never received.
+**The native key-package writers are checkpoints too (2026-12-05).** `generer_key_packages_et_persister`
+and `oublier_key_packages` export `mls.bin` themselves. They ran in a shared turn (second review of
+#4375), but outside both holds and without the ledgers. Now they run the same body through
+`BaseMlsService.checkpointWithChange`: both holds, then ONE native command that applies the staged
+ledgers, makes the change and writes. A failed write restages the ledgers.
+
+- **The change and its write stay one command.** Split into a mutation and a later
+  `persistCheckpoint`, a resume reload between the two could install a `mls.bin` without the bundles
+  just minted, and they would be published with no private half (`storage.rs`, measured on the Mi 9T,
+  2026-09-08). One manager lock spans both.
+- **Every writer the body runs WRITES.** The body declares the ledgers it handed over, and the inbound
+  mark (`durableApplied`), durable once the writer answers. So the round that mints nothing (a full
+  pool, a valid last-resort) no longer enters the native mint: it asks `last_resort_tenu` (read only)
+  first and republishes what it answers, as the web round asks `heldLastResortKeyPackage`. A forget
+  writes even when it dropped nothing.
+- **The round now waits for the rows**, as the web round already did through its structural
+  checkpoint: a row write that never settles holds the mint, and the round deadline abandons it.
+
+The Tauri re-seal also moves its own key field (`_deviceKeyB64`) only once its write landed: set
+before it, a rejected write left the next forget sealing `mls.bin` under a key the vault never
+received.
 
 **Pinned by:**
 
@@ -4904,6 +4918,12 @@ write left the next forget sealing `mls.bin` under a key the vault never receive
   the one native write, a failed re-seal leaves the key where the disk is, and a forget asked during
   the re-seal runs after it under the new key.
 - `WebMlsService.changeDeviceKey.test.ts`: the ledgers are applied before the re-sealed export.
+- `TauriMlsService.keyPackageCheckpoint.test.ts`: the mint and the forget hand the staged mark to their
+  one native write; a failed mint leaves it staged and publishes nothing; a forget waits for an owed
+  row; a full pool with a valid last-resort writes nothing.
+- `key_package_checkpoint_tests` (`src-tauri/src/commands/mls.rs`): the state the mint or the forget
+  wrote, reopened as a cold start opens it, carries the marks and the minted private halves; a
+  forget that drops nothing still writes; a failed write keeps the marks live and the advance unsaved.
 - `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
   re-seal woken by the same release never overlap.
 

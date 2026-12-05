@@ -3321,10 +3321,13 @@ whole set per frame ([performance-audit](../frontend/performance-audit-2026-10-1
 Since 2026-12-02 two app-side writes that left their marks for the next checkpoint go through the
 checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
-**Two native writers still export `mls.bin` without ledgers or the row holds**, possibly during a drain
-(they take a checkpoint turn, so at least never under a stale key):
-`oublier_key_packages` and `generer_key_packages_et_persister`
-([backlog](../backlog.d/p2-the-native-key-package-writers-export-mls-bin-outside-the-checkpoint.md)).
+**The last two followed on 2026-12-05**: the native key-package writers (`generer_key_packages_et_persister`,
+`oublier_key_packages`) exported `mls.bin` without the ledgers or the row holds. They are checkpoints now
+(`checkpointWithChange`), so every writer of the state carries its marks in the write that holds their
+advance ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02)).
+`mint_and_checkpoint` and `forget_and_checkpoint` (`src-tauri/src/commands/mls.rs`) are pinned by a cold
+start: the written state, reopened, carries the marks it was handed. What is left is the reading
+([backlog](../backlog.d/p2-a-cold-start-re-accuses-frames-it-already-read-because-the-ratchet-advance.md)).
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would
