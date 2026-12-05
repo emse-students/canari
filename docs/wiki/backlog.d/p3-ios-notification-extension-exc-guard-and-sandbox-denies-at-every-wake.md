@@ -1,6 +1,8 @@
 ## P3 - iOS: the notification extension takes an `EXC_GUARD` and about 47 sandbox denies at every wake (S17, 2026-11-20)
 
-target: 1.9.0
+target: 1.10.0
+
+_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 

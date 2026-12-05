@@ -1,8 +1,8 @@
 ## P2 - a comment, and its edit or delete, tapped offline is refused and its text handed back; it must be a queued row with a client id (2026-11-30)
 
-target: 1.9.0
+target: 1.9.2
 
-_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Found** by the offline audit of 2026-11-30 ([offline](../offline.md) rows 20, 21 and the comments of 25).
 The comment box keeps its text as a draft and hands it back on a failure, so nothing typed is lost,
