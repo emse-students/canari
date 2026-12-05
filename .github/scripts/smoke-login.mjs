@@ -54,6 +54,41 @@ export class SmokeError extends Error {
   }
 }
 
+/**
+ * The response headers that separate one hop from the next, read from an ALLOWLIST: a server or
+ * proxy banner, the edge's request or ray id, an upstream status, a retry hint. Never cookies,
+ * authorization or anything a body carries, so a failure line is safe to print in a public log.
+ */
+export const HOP_HEADERS = [
+  'server',
+  'via',
+  'cf-ray',
+  'cf-cache-status',
+  'x-request-id',
+  'x-correlation-id',
+  'x-envoy-upstream-service-time',
+  'x-upstream-status',
+  'x-powered-by',
+  'retry-after',
+  'content-type',
+];
+
+/**
+ * The evidence that names the hop which answered a failed request: which side it was (`idp` or
+ * `app`), the method and path (never the host or query), the status, the elapsed time of THAT request
+ * and the allowlisted headers. A bare gateway timeout and an application error differ exactly here.
+ * @param {Response} res
+ * @param {{ side: string, method: string, path: string, ms: number }} meta
+ */
+export function hopEvidence(res, { side, method, path, ms }) {
+  const seen = HOP_HEADERS.flatMap((name) => {
+    const value = res.headers.get(name);
+    return value ? [`${name}=${value.slice(0, 80)}`] : [];
+  });
+  const headers = seen.length > 0 ? seen.join('; ') : 'none of the identifying headers present';
+  return `HTTP ${res.status} from ${side} ${method} ${path} after ${ms} ms [${headers}]`;
+}
+
 /** A tiny cookie jar: name -> value, enough for the IdP session and its CSRF cookie. */
 export class Jar {
   #cookies = new Map();
@@ -221,17 +256,43 @@ export async function smokeLogin(o) {
   const jar = new Jar();
   const stages = [];
 
+  const appOrigin = origin.replace(/\/+$/, '');
+  /** What each response needs to name its hop: filled by `timed`, read by `evidenceOf`. */
+  const meta = new WeakMap();
+
+  /**
+   * One request, timed. A transport failure (timeout, reset) is a SmokeError naming the side, the
+   * path and the elapsed time - the case where no status exists to name the hop.
+   */
+  const timed = async (url, init = {}, timeoutMs = 20_000) => {
+    const target = new URL(url);
+    const where = {
+      side: target.origin === appOrigin ? 'app' : 'idp',
+      method: init.method ?? 'GET',
+      path: target.pathname,
+    };
+    const started = Date.now();
+    let res;
+    try {
+      res = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (err) {
+      throw new SmokeError(
+        'transport',
+        `no response from ${where.side} ${where.method} ${where.path} after ${Date.now() - started} ms (${err?.name ?? 'error'})`
+      );
+    }
+    meta.set(res, { ...where, ms: Date.now() - started });
+    return res;
+  };
+  /** The one-line evidence of a response `timed` produced. */
+  const evidenceOf = (res) => hopEvidence(res, meta.get(res));
+
   /** One request with the jar, never following a redirect (the code is IN the redirect). */
   const send = async (url, init = {}) => {
     const headers = { ...init.headers };
     const cookie = jar.header();
     if (cookie) headers.Cookie = cookie;
-    const res = await fetchImpl(url, {
-      ...init,
-      headers,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(20_000),
-    });
+    const res = await timed(url, { ...init, headers, redirect: 'manual' });
     jar.absorb(res);
     return res;
   };
@@ -260,7 +321,7 @@ export async function smokeLogin(o) {
         if (!slug) {
           throw new SmokeError(
             'authorize',
-            `stopped on ${landed.pathname} (HTTP ${res.status}) with no code and no flow - is the client id right?`
+            `stopped on ${landed.pathname} with no code and no flow - is the client id right? ${evidenceOf(res)}`
           );
         }
         return { code: null, flow: { slug, query: landed.search.replace(/^\?/, '') } };
@@ -292,7 +353,7 @@ export async function smokeLogin(o) {
         continue;
       }
       if (!res.ok) {
-        throw new SmokeError('flow', `the ${slug} flow executor answered HTTP ${res.status}`);
+        throw new SmokeError('flow', `the ${slug} flow executor failed: ${evidenceOf(res)}`);
       }
       const challenge = await res.json();
       const errors = challenge.response_errors;
@@ -361,18 +422,18 @@ export async function smokeLogin(o) {
   }
   log(`smoke-login: MiConnect issued a code (stages: ${stages.join(' > ') || 'none'})`);
 
-  const cb = await fetchImpl(`${origin.replace(/\/+$/, '')}/api/auth/oidc/callback`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, redirect_uri: redirectUri }),
-    signal: AbortSignal.timeout(30_000),
-  });
+  const cb = await timed(
+    `${appOrigin}/api/auth/oidc/callback`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    },
+    30_000
+  );
   if (cb.status !== 200) {
     const text = (await cb.text().catch(() => '')).slice(0, 300);
-    throw new SmokeError(
-      'oidc-callback',
-      `POST /api/auth/oidc/callback answered HTTP ${cb.status}: ${text}`
-    );
+    throw new SmokeError('oidc-callback', `${evidenceOf(cb)}: ${text}`);
   }
   const session = await cb.json();
   if (!session.access_token || !session.user?.id) {
@@ -383,14 +444,13 @@ export async function smokeLogin(o) {
   }
   log('smoke-login: the callback minted a session');
 
-  const verify = await fetchImpl(`${origin.replace(/\/+$/, '')}/api/auth/verify`, {
+  const verify = await timed(`${appOrigin}/api/auth/verify`, {
     headers: { Authorization: `Bearer ${session.access_token}` },
-    signal: AbortSignal.timeout(20_000),
   });
   if (verify.status !== 200 || verify.headers.get('x-logged-in') !== 'true') {
     throw new SmokeError(
       'verify',
-      `the minted token was not accepted: HTTP ${verify.status}, X-Logged-In=${verify.headers.get('x-logged-in')}`
+      `the minted token was not accepted, X-Logged-In=${verify.headers.get('x-logged-in')}: ${evidenceOf(verify)}`
     );
   }
   log('smoke-login: the token is accepted by the auth_request that guards every route');

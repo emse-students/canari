@@ -1332,6 +1332,15 @@ against fakes and died on it with `flow executor answered HTTP 302`:
   pointing at the authorize URL, which then `302`s to `/auth/callback?code=...` on the session cookie.
   No consent stage and no CSRF header were needed.
 
+**A failure names the hop that answered (2026-12-05).** The `v1.8.7-alpha.2` deploy failed once with a bare
+`flow executor answered HTTP 50x` after 25 s, and nothing recorded whether the provider or a gateway in front
+of it had answered. Every failed request of the walk now reports `HTTP <status> from <idp|app> <METHOD> <path>
+after <n> ms [<headers>]`, the headers read from the allowlist `HOP_HEADERS` (server, via, edge ray and request
+ids, upstream status, retry hint, content type; never cookies or authorization), and a request that gets no
+answer is a `transport` failure with its elapsed time. Hosts and queries are left out of the line. **There is
+deliberately no retry**: it would hide the event; a retry is a separate decision with its own measured rate.
+`smoke-login.test.mjs` pins 502, 504 and 500 stubs with distinct headers.
+
 The fake in `.github/scripts/tests/smoke-login.test.mjs` copies that shape, the CAS-only denial
 included. A different component named in a failure is the flow asking for a stage the account cannot
 answer; the message names it, and says "second factor" only for an `ak-stage-authenticator-*`.

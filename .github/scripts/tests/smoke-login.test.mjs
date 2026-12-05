@@ -23,6 +23,7 @@ import {
   codeFromLocation,
   credentialsVerdict,
   smokeLogin,
+  hopEvidence,
 } from '../smoke-login.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -470,6 +471,118 @@ check(
   vf.err instanceof SmokeError && vf.err.stage === 'verify',
   'a token the auth_request refuses fails at verify'
 );
+
+// --- a failing hop is NAMED: status, elapsed, side, and the allowlisted headers that identify it
+const hopCases = [
+  {
+    status: 502,
+    headers: { server: 'gateway-a', via: '1.1 proxy-a' },
+    expect: ['server=gateway-a', 'via=1.1 proxy-a'],
+  },
+  {
+    status: 504,
+    headers: { 'cf-ray': 'ray-123-XX', 'retry-after': '5' },
+    expect: ['cf-ray=ray-123-XX', 'retry-after=5'],
+  },
+  {
+    status: 500,
+    headers: { server: 'app-b', 'x-request-id': 'req-77' },
+    expect: ['server=app-b', 'x-request-id=req-77'],
+  },
+];
+for (const c of hopCases) {
+  const hop = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response('boom', {
+        status: c.status,
+        headers: {
+          ...c.headers,
+          'set-cookie': 'sess=SECRETCOOKIE; Path=/',
+          authorization: 'SECRETAUTH',
+        },
+      }),
+  });
+  let err = null;
+  try {
+    await smokeLogin({
+      origin: 'http://127.0.0.1:1',
+      idpUrl: `http://127.0.0.1:${hop.port}`,
+      clientId: 'cid',
+      username: 'smoke',
+      password: PASSWORD,
+      flowSlug: 'password-login',
+      log: () => {},
+    });
+  } catch (e) {
+    err = e;
+  } finally {
+    hop.stop(true);
+  }
+  const msg = err?.message ?? '';
+  check(
+    err instanceof SmokeError &&
+      msg.includes(`HTTP ${c.status} from idp GET /api/v3/flows/executor/password-login/`),
+    `HTTP ${c.status}: the failure names the status, the side and the path`
+  );
+  check(/after \d+ ms/.test(msg), `HTTP ${c.status}: the failure carries the elapsed time`);
+  check(
+    c.expect.every((e) => msg.includes(e)),
+    `HTTP ${c.status}: the failure carries its own identifying headers`
+  );
+  check(
+    !/SECRET|sess=|authorization/i.test(msg) &&
+      !msg.includes('127.0.0.1') &&
+      !msg.includes(PASSWORD),
+    `HTTP ${c.status}: no cookie, credential or host reaches the line`
+  );
+}
+{
+  const a = hopEvidence(new Response(null, { status: 502, headers: { server: 'x' } }), {
+    side: 'app',
+    method: 'POST',
+    path: '/p',
+    ms: 3,
+  });
+  const b = hopEvidence(new Response(null, { status: 504 }), {
+    side: 'app',
+    method: 'POST',
+    path: '/p',
+    ms: 3,
+  });
+  check(
+    a !== b && b.includes('none of the identifying headers present'),
+    'a bare answer says it carried no identifying header'
+  );
+}
+{
+  const slow = Bun.serve({ port: 0, fetch: () => new Promise(() => {}) });
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = () => realTimeout.call(AbortSignal, 50);
+  let err = null;
+  try {
+    await smokeLogin({
+      origin: 'http://127.0.0.1:1',
+      idpUrl: `http://127.0.0.1:${slow.port}`,
+      clientId: 'cid',
+      username: 'smoke',
+      password: PASSWORD,
+      flowSlug: 'password-login',
+      log: () => {},
+    });
+  } catch (e) {
+    err = e;
+  } finally {
+    AbortSignal.timeout = realTimeout;
+    slow.stop(true);
+  }
+  check(
+    err instanceof SmokeError &&
+      err.stage === 'transport' &&
+      /no response from idp GET .* after \d+ ms/.test(err.message),
+    'a request with no answer at all is named as a transport failure with its elapsed time'
+  );
+}
 
 // --- the process: skip is loud and green, failure is red
 const base = { ...process.env, GITHUB_STEP_SUMMARY: '' };
