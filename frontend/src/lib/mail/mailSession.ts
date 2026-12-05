@@ -62,6 +62,12 @@ export interface MailContext {
    * none - the member then types it.
    */
   mailAddress(): Promise<string | null>;
+  /**
+   * Whether the Canari account can NEVER have a school address - its last MiConnect sign-in said so
+   * (not a CAS account; mail-client D10). Distinct from {@link mailAddress} answering `null`, which is
+   * also "not known yet": only this fact makes D1 `not_eligible` before any sign-in.
+   */
+  noSchoolAddress(): Promise<boolean>;
 }
 
 /** D1 as the session answers it before and after a sign-in. */
@@ -161,8 +167,10 @@ export class MailSession {
    */
   async eligibility(): Promise<MailEligibility> {
     const address = await this.context.mailAddress();
-    const verdict: MailEligibility =
-      address === null ? 'unknown' : mailClassOf(address) !== null ? 'eligible' : 'not_eligible';
+    let verdict: MailEligibility;
+    if (address !== null) verdict = mailClassOf(address) !== null ? 'eligible' : 'not_eligible';
+    // "Never" is a fact the sign-in stored, not the absence of an address: only it hides the tab.
+    else verdict = (await this.context.noSchoolAddress()) ? 'not_eligible' : 'unknown';
     Log.d('MAIL', `eligibility from the account's own address: ${verdict}`);
     return verdict;
   }

@@ -34,6 +34,28 @@ enum class NativeRunEnd {
 
     /** The account is inactive (`account.ACCOUNT_INACTIVE`): nothing erased, the run ends. */
     UNAVAILABLE,
+
+    /** The estate's `mail_mode` answered OFF before a sign-in: every sealed copy erased, no sign-in. */
+    MAIL_OFF,
+
+    /** This device names no estate to ask the switch of (no push context): nothing erased, no sign-in. */
+    NO_ESTATE,
+}
+
+/**
+ * What the estate's `GET /api/version` says of the mail (`mail.mode`, D12), asked before EVERY sign-in
+ * to Partage - the switch is the server's, and a native run that signs in without its answer is the
+ * leftover of the re-review of #4213 (P3-3): a phone rebooted after the mail was turned off, its app
+ * never opened, resumed the watch from the sealed copy and signed in anyway.
+ */
+enum class NativeMailMode {
+    ON,
+
+    /** `off`, or an absent or unknown value (the contract: a client reads those as `off`). */
+    OFF,
+
+    /** The device names no estate (no `baseUrl` in its push context): nobody to ask. */
+    NO_ESTATE,
 }
 
 /** Why the run erases its sealed copy itself. */
@@ -43,6 +65,9 @@ enum class NativeEraseReason {
 
     /** The account is gone (D8): the copy AND the cursor go. */
     ACCOUNT_CLOSED,
+
+    /** The estate turned the mail off: EVERY copy goes, as the page's mail-off forget (no cursor). */
+    MAIL_OFF,
 }
 
 /** The run was stopped from outside: thrown by [NativeMailPorts] at its next step. */
@@ -64,6 +89,14 @@ interface NativeMailPorts {
 
     /** A MONOTONIC clock in ms: only to bound the rate of waits the server answers empty at once. */
     fun elapsedMs(): Long
+
+    /**
+     * The estate's mail switch, asked NOW - before every sign-in. [NativeMailMode.NO_ESTATE] when the
+     * device names no estate. Throws [IOException] on a transport failure and [NativeMailUnreadable] on
+     * an answer that is not the version document (a status other than 2xx included): both go on the
+     * run's ladder, and neither is ever read as "on".
+     */
+    fun mailMode(): NativeMailMode
 
     /** Opens the sealed copy NOW (at each sign-in: the password is never held for the run), or `null`. */
     fun openVault(): NativeVaultRecord?
@@ -104,6 +137,9 @@ interface NativeMailPorts {
 
     /** A line that reports nothing changed (the NOISE rule): debug level. */
     fun debug(line: String)
+
+    /** A line that ACCUSES (a state the design says should not exist): error level. */
+    fun error(line: String)
 }
 
 /** A fault, classified at the throw. */
@@ -233,6 +269,21 @@ class NativeMailRun(private val ports: NativeMailPorts) {
     private fun signIn() {
         if (token != null) return
         val record = ports.openVault() ?: throw NativeEnds(if (account == null) NativeRunEnd.NOTHING_SEALED else NativeRunEnd.DISARMED)
+        // THE SWITCH IS ASKED BEFORE EVERY SIGN-IN, never remembered: the copy was sealed while the
+        // mail was on, and the estate may have turned it off since - with no page to say so (a reboot,
+        // the process restarted, a session lapsed in a watch nobody opened). Its answer decides.
+        when (ports.mailMode()) {
+            NativeMailMode.OFF -> {
+                ports.log("the estate's mail switch is off - every sealed copy is erased, no sign-in")
+                ports.eraseVault(NativeEraseReason.MAIL_OFF)
+                throw NativeEnds(NativeRunEnd.MAIL_OFF)
+            }
+            NativeMailMode.NO_ESTATE -> {
+                ports.error("a sealed copy with no estate to ask the mail switch of - no sign-in, nothing erased")
+                throw NativeEnds(NativeRunEnd.NO_ESTATE)
+            }
+            NativeMailMode.ON -> ports.debug("the estate's mail switch is on")
+        }
         ports.log("signing in from the sealed copy")
         val envelope = ports.call(nativeAuthRequest(record.account, record.password), null)
         val code = faultCodeOf(envelope)
@@ -294,7 +345,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             if (!seen.add(next)) {
                 // A page cursor met before in this read would be asked for forever (a repeat, or a
                 // cycle): the read stops here, and says so.
-                ports.log("ERROR: an inbox page did not advance - the read stops there")
+                ports.error("an inbox page did not advance - the read stops there")
                 break
             }
             after = next
@@ -302,7 +353,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
         val highest = nativeNextHighest(cursor, above)
         ensureArmed()
         if (highest != cursor.highest && !ports.writeCursor(nativeCursorText(cursor.copy(highest = highest)))) {
-            ports.log("ERROR: the cursor was not written - nothing notified, the next read retries")
+            ports.error("the cursor was not written - nothing notified, the next read retries")
             return
         }
         val fresh = above.filter { it.unread }
@@ -330,14 +381,14 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             mailShownCheckOf(shown, inboxPageOf(call(mailShownCheckRequest(shown))))
         } catch (f: NativeFault) {
             if (f.kind != NativeMailFault.OTHER) throw f
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) refused (${f.code}) - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) refused (${f.code}) - nothing cancelled")
             return
         } catch (e: NativeMailUnreadable) {
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) unreadable (${e.message}) - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) unreadable (${e.message}) - nothing cancelled")
             return
         }
         if (check == null) {
-            ports.log("ERROR: recheck of ${shown.size} shown notice(s) answered a partial page - nothing cancelled")
+            ports.error("recheck of ${shown.size} shown notice(s) answered a partial page - nothing cancelled")
             return
         }
         if (check.cancel.isEmpty()) {
