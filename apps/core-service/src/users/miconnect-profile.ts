@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { readSchoolMail, type MailClass } from './mail-class';
+import { NO_SCHOOL_MAIL, readSchoolMail, type StoredMailClass } from './mail-class';
 
 /** The campuses MiConnect enrols a person on (D6: the person's own choice, never deduced). */
 export const CAMPUSES = ['saint-etienne', 'gardanne'] as const;
@@ -29,15 +29,16 @@ export interface MiconnectProfile {
   alumniLinked: boolean | null;
   /**
    * The class of the account's school address (claim `school_mail`, scope `school_mail`, owner
-   * 2026-11-27): `student`, `staff`, or `null` - not offered. The ADDRESS is never part of the
-   * profile: it is not stored (charter principle 1).
+   * 2026-11-27): `student`, `staff`, or {@link NO_SCHOOL_MAIL} - the sign-in was granted the scope
+   * and carried no school address, so the account can never have one (D10, 2026-12-05). The ADDRESS
+   * is never part of the profile: it is not stored (charter principle 1).
    *
    * ABSENT (the key, not `null`) when the sign-in was NOT GRANTED the scope: an older client that
    * does not ask for it, or a provider without the mapping. Such a sign-in says nothing about the
    * class, so the stored one is left as it is - otherwise every sign-in from an old client would
    * clear it and the class would flip with the device the person last signed in from.
    */
-  mailClass?: MailClass | null;
+  mailClass?: StoredMailClass;
 }
 
 /** The claims authentik emits on scope `profile` for Canari (WP1), all optional by contract. */
@@ -132,7 +133,7 @@ export function parseProfileClaims(
       `profile claim: school_mail is not an address on a listed domain (${typeof claims.school_mail}), read as not offered`
     );
   }
-  return { ...profile, mailClass: schoolMail?.mailClass ?? null };
+  return { ...profile, mailClass: schoolMail?.mailClass ?? NO_SCHOOL_MAIL };
 }
 
 /**
