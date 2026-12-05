@@ -30,11 +30,15 @@ import {
   chat_group_remove_member_confirm,
   chat_system_removed_from_group,
   chat_unopenable_start_again_failed,
+  common_delete_button,
+  conversation_self_delete_confirm,
   group_rename_failed,
   group_rename_failed_clock,
   group_rename_pending,
 } from '$lib/paraglide/messages';
 import { confirmMemberRemoval } from '$lib/utils/users/memberRemovalConfirm';
+import { showConfirm } from '$lib/stores/confirm.svelte';
+import type { PendingGroupExit } from '$lib/db/types';
 import { showToast } from '$lib/stores/toast.svelte';
 import { withMlsBulkIngest } from '$lib/mls-client/mlsBulkIngest';
 import { publishConversationRead } from '$lib/mls-client/tabMessageSync';
@@ -57,6 +61,7 @@ import {
 } from '$lib/utils/chat/groupName';
 import {
   fetchGroupRoster,
+  fetchGroupRosterView,
   fetchUniqueGroupMembers,
   removeMemberAndBroadcast,
   renameGroupAndBroadcast,
@@ -67,7 +72,14 @@ import {
   purgeOrphanGroup,
   historyRangeStartFor,
   sendHistoryRangeRequest,
+  grantHistoryToNewcomer,
 } from '$lib/utils/chat/groupActions';
+import {
+  canOfferHistoryTo,
+  floorDrawsGrantNotice,
+  HISTORY_GRANT_NOTICE_FIRST_VERSION,
+} from '$lib/utils/chat/historyGrant';
+import { getAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import {
   clearPendingGroupExit,
   classifyExitFailure,
@@ -158,8 +170,15 @@ import {
   closeHistoryOverlayFromUi,
   abandonHistoryOverlay,
   isMobileOverlayLayout,
+  type OverlayClose,
 } from '$lib/utils/historyOverlayStack';
 import type { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { mergeReactions } from '$lib/utils/chat/messageReactions';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { currentEntryKey, memoryFor } from '$lib/navigation/historyEntry';
+import { sectionOf } from '$lib/navigation/backToOrigin';
+import { captureSelectionTurn, type SelectionTurn } from '$lib/utils/chat/selectionTurn';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 /** Messages loaded per scroll-up DB page request. */
 const OLDER_MESSAGES_PAGE = 50;
@@ -198,6 +217,12 @@ export interface ConversationContext {
 }
 
 /**
+ * How `startNewConversation` ends: `silent` finds or creates the DM without selecting it (a salon
+ * invitation's DMs), otherwise it is selected for `from`.
+ */
+export type StartConversationOptions = { silent: true } | { silent?: false; from: SelectionCause };
+
+/**
  * The four things a conversation can show BESIDE itself.
  *
  * `settings` is a CHANNEL's settings and `conversation` is a group's or a DM's - two screens
@@ -234,6 +259,10 @@ export function useConversations() {
     isMobileOverlayLayout() ? null : 'members'
   );
   let groupMembers = $state<string[]>([]);
+  /** The people of `groupMembers` with no active device in the group: the panel mutes them. */
+  let groupMembersWithoutDevice = $state<string[]>([]);
+  /** The people of `groupMembers` whose Add landed and whose Welcome is not opened yet. */
+  let groupMembersJoining = $state<string[]>([]);
   /** The conversation `groupMembers` belongs to, so a switch can drop the previous one's list. */
   let groupMembersFor = '';
   // Optimistic invite feedback: user IDs with an add-member operation in flight,
@@ -313,6 +342,26 @@ export function useConversations() {
    */
   let skeletonSalon: string | null = null;
   /**
+   * THE SKELETON HAS ONE OWNER MODEL, KEYED BY THE CONVERSATION IT IS FOR: a salon load owns
+   * `isLoadingHistory` + `skeletonSalon` (the last raiser lowers it, `salonSkeletonOwner`), and a
+   * discussion load - owner or joiner - holds ONE entry naming its conversation in this list. The
+   * getter shows a skeleton only for the selected conversation: the salon's flag when it is the
+   * selected salon, a hold when its conversation is the selected one. So neither kind can lower or
+   * raise the other's, and a hold of a conversation the reader has left is never shown on the next.
+   */
+  let heldDiscussions = $state<string[]>([]);
+  /** Raises the skeleton of `contactName` for one discussion load; returns the one-shot release. */
+  function holdDiscussionSkeleton(contactName: string): () => void {
+    heldDiscussions = [...heldDiscussions, contactName];
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const at = heldDiscussions.indexOf(contactName);
+      if (at >= 0) heldDiscussions = heldDiscussions.filter((_, i) => i !== at);
+    };
+  }
+  /**
    * How many times a salon copy was declared stale ({@link invalidateChannelHistoryCache}): the
    * declarations made for EVERY salon (a stream transition) plus the ones made for this salon alone
    * ({@link staleDeclarationsOf}) - another salon's declaration says nothing about this one's page
@@ -358,6 +407,15 @@ export function useConversations() {
   }
 
   function invalidateChannelHistoryCache(channelConversationId?: string) {
+    // EVERY DECLARATION IS SAID, because it is the only thing that can make a load unjoinable: one
+    // open that fetched the same page several times (S17, 2026-11-20) left no line naming who
+    // declared the salon stale in between, so the overlap could not be named from the log.
+    Log.d(
+      'CHANNEL',
+      `history of ${channelConversationId ? channelConversationId.slice(0, 16) : 'every salon'} declared stale (${
+        salonLoadsInFlight.size
+      } load(s) in flight)`
+    );
     if (channelConversationId) {
       staleBySalon.set(channelConversationId, (staleBySalon.get(channelConversationId) ?? 0) + 1);
       channelHistoryLoadedAt.delete(channelConversationId);
@@ -405,7 +463,7 @@ export function useConversations() {
     await loadChannelHistory(open, ctx);
   }
 
-  let mobileConvoHistoryClose: (() => void) | null = null;
+  let mobileConvoHistoryClose: OverlayClose | null = null;
   let drawerHistoryClose: (() => void) | null = null;
   /** What the app owns OUTSIDE this composable that leaving a thread ends (the salon selection). */
   let threadLeftListener: (() => void) | null = null;
@@ -429,10 +487,29 @@ export function useConversations() {
   }
   let sidePanelHistoryClose: (() => void) | null = null;
 
+  /** Records the open conversation against the history entry a navigation is leaving. */
+  function rememberConversationOnEntry(name: string) {
+    const key = currentEntryKey();
+    if (key === undefined) {
+      Log.w('conversations', 'no history entry key: the open conversation is not carried');
+      return;
+    }
+    const memory = memoryFor(key);
+    memory.conversation = name;
+    memory.conversationSection =
+      typeof window === 'undefined' ? undefined : sectionOf(window.location.pathname);
+    Log.d('conversations', `entry ${key} left on conversation ${name.slice(0, 8)}...`);
+  }
+
   function ensureMobileConvoHistory() {
     if (!isMobileOverlayLayout() || !selectedContact || mobileConvoHistoryClose) return;
-    mobileConvoHistoryClose = () => {
+    mobileConvoHistoryClose = (reason) => {
       mobileConvoHistoryClose = null;
+      // A NAVIGATION OUT OF THE THREAD (a shared post opened from it) drains this overlay, and the
+      // thread closes with it. The conversation is carried on the entry being left, explicitly, so
+      // the Back that returns to this entry reopens it instead of the list (owner report,
+      // 2026-12-03). Only a navigation: the reader's own Back is meant to land on the list.
+      if (reason === 'navigation' && selectedContact) rememberConversationOnEntry(selectedContact);
       // IT ENDS THE LANDING, FOR THE REASON `goBackToMenu` ALREADY SPELLS OUT: "or the target would
       // be re-selected instantly". There are two ways out of a thread - the in-app back control,
       // which goes through `goBackToMenu`, and the HARDWARE Back press, which arrives here - and
@@ -615,6 +692,15 @@ export function useConversations() {
         base = base.filter((m) => !withdrawn.has(m.id));
       }
     }
+    // MEMORY FIRST, THE STORE SECOND: while a catch-up window holds reaction writes
+    // (`catchupWrites.ts`) the stored row can be BEHIND what a frame already applied, so a page
+    // opened mid-drain must not replace the reactions memory holds with the stored ones. The two are
+    // merged as the convergent set they are, pair by pair, the later state winning.
+    for (const m of msgs) {
+      const held = ctx.messageReactions.get(id, m.id);
+      if (!held || held.length === 0) continue;
+      m.reactions = mergeReactions(held, m.reactions ?? []) ?? held;
+    }
     conversations.set(contactName, {
       ...current,
       messages: mergeMessagePage(base, msgs),
@@ -639,6 +725,85 @@ export function useConversations() {
       return;
     }
 
+    // ONE OPEN IS ONE LOAD, FOR A DISCUSSION TOO. The press, a notification landing and the
+    // reconnect catch-up each start this load, and only the salon path used to join one in flight:
+    // every opener of a discussion ran its own probe and replay of the same stream.
+    //
+    // A LOAD IN FLIGHT ANSWERS A SECOND NON-FORCED ONE ONLY WHEN IT IS THE SAME QUESTION ON THE SAME
+    // LINK: same account, same row key, no stream change since it started (`staleEverywhere`) and
+    // no reachability return since (`connectivity.reconnectCount`, bumped BEFORE any reconnect
+    // listener runs, so the owed-archive replay never joins a request that left into the dead link).
+    //
+    // TERMINATION, STATED AT ITS REAL SIZE: the NETWORK part of a load ends with the link - it
+    // answers, it rejects, or the link is declared offline (`connectivity.isOffline`), and from that
+    // moment nothing joins it; the return then bumps the count, so the first open after it runs its
+    // own load. What a join does NOT escape is a stuck storage or WASM step after the answer: that
+    // holds the entry, and a fresh load would wait on the same lock, so joining loses nothing. No
+    // clock decides any of it.
+    const running = discussionLoadsInFlight.get(id);
+    if (
+      !options?.force &&
+      running &&
+      running.userId === ctx.userId &&
+      running.contactName === contactName &&
+      running.staleAt === staleEverywhere &&
+      running.reconnects === connectivity.reconnectCount &&
+      !connectivity.isOffline
+    ) {
+      ctx.log(
+        `[HISTORY] ${id.slice(0, 8)}... load joins the one in flight (same account, no stream change or reconnect since it started)`
+      );
+      // A press joining a load started elsewhere still shows the skeleton until that load settles,
+      // and lowers ONLY its own hold (see `holdDiscussionSkeleton`).
+      const release =
+        options?.atTap || selectedContact === contactName
+          ? holdDiscussionSkeleton(contactName)
+          : null;
+      try {
+        await running.done;
+      } finally {
+        release?.();
+      }
+      return;
+    }
+    const entry = {
+      userId: ctx.userId,
+      contactName,
+      staleAt: staleEverywhere,
+      reconnects: connectivity.reconnectCount,
+      done: Promise.resolve(),
+    };
+    discussionLoadsInFlight.set(id, entry);
+    entry.done = loadDiscussionHistory(contactName, id, ctx, options).finally(() => {
+      if (discussionLoadsInFlight.get(id) === entry) discussionLoadsInFlight.delete(id);
+    });
+    await entry.done;
+  }
+
+  /**
+   * The load of each discussion (by group id) still in flight, and the account, row key, stream
+   * state and link it started in. A plain `Map`: nothing renders it, and a reactive one would make
+   * the `$effect` of any caller re-run on every `set`.
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry, never read by a screen
+  const discussionLoadsInFlight = new Map<
+    string,
+    {
+      userId: string;
+      contactName: string;
+      staleAt: number;
+      reconnects: number;
+      done: Promise<void>;
+    }
+  >();
+
+  /** The probe, replay and redraw of one discussion; the single owner behind `loadHistoryForConversation`. */
+  async function loadDiscussionHistory(
+    contactName: string,
+    id: string,
+    ctx: ConversationContext,
+    options?: { force?: boolean; atTap?: boolean }
+  ) {
     // A CONVERSATION WHOSE GROUP IS GONE HAS NO SERVER HISTORY, AND ASKING FOR IT COSTS A 403.
     //
     // The row is kept at `lifecycle: 'removed'` on purpose, so the UI can explain the absence
@@ -668,11 +833,8 @@ export function useConversations() {
       return;
     }
 
-    const isSelected = selectedContact === contactName;
-    if (isSelected) {
-      isLoadingHistory = true;
-      skeletonSalon = null;
-    }
+    const releaseSkeleton =
+      selectedContact === contactName ? holdDiscussionSkeleton(contactName) : null;
     // The rows the fast path drew before the probe, which the reload after a replay supersedes.
     let drawnFirst: ChatMessage[] = [];
     try {
@@ -752,7 +914,7 @@ export function useConversations() {
         ctx.log(`[HISTORY] History load failed (${id.slice(0, 8)}…): ${String(e)}`);
       }
     } finally {
-      if (isSelected) isLoadingHistory = false;
+      releaseSkeleton?.();
     }
   }
 
@@ -837,6 +999,7 @@ export function useConversations() {
       ...(m.isEdited ? { isEdited: true } : {}),
       ...(m.editedAt ? { editedAt: m.editedAt.getTime() } : {}),
       ...(m.isDeleted ? { isDeleted: true } : {}),
+      ...(m.everyoneVouched ? { everyoneVouched: true } : {}),
     }));
     // THE PARENT ROW FIRST: the salon listing builds a salon's conversation in MEMORY only
     // (`useChannelWorkspaces`), so the row of a salon this device meets for the first time is not on
@@ -905,6 +1068,18 @@ export function useConversations() {
     // had just decoded - see `loadGenerations.ts` for the exact sequence. Not a refetch afterwards:
     // that was the heal that hid the race.
     const generation = salonLoadGenerations.begin(channelConversationId);
+    // A LOAD THAT STARTS IS A DECISION, and the reason it did not join is the answer to "why did one
+    // open fetch the page twice": `force`, the press, and what the load in flight was (sent before
+    // the last stale declaration, or none at all).
+    ctx.log(
+      `[CHANNEL] history load of ${channelConversationId.slice(0, 16)} starts (generation ${generation}, ${
+        force ? 'forced' : atTap ? 'at the tap' : 'not forced'
+      }, ${
+        running
+          ? `the one in flight is not joined: stale declaration ${staleDeclarationsOf(channelConversationId)} is newer than its request`
+          : 'none in flight'
+      })`
+    );
     let finishLoad: () => void = () => {};
     const inFlight = {
       sentAt: null as number | null,
@@ -1064,6 +1239,7 @@ export function useConversations() {
             serverTimestamp: decoded.message.serverTimestamp,
             isOwn: decoded.message.isOwn,
             isSystem: decoded.message.isSystem,
+            ...(decoded.message.everyoneVouched ? { everyoneVouched: true } : {}),
           });
         }
         return { loaded, clientIdOf, edits, pollMetas };
@@ -1537,6 +1713,8 @@ export function useConversations() {
     retired.owedReconnectOff?.();
     retired.owedReconnectOff = null;
     retired.owedArchives.clear();
+    // The ending account's loads in flight are never joined by the next login's opens.
+    discussionLoadsInFlight.clear();
     restoreGeneration = newRestoreGeneration(retired.id + 1);
     // The re-planner re-plans into THIS session's map: the next account must not inherit it. Its
     // entries stay in the leaving account's own record.
@@ -2023,8 +2201,43 @@ export function useConversations() {
     notifNav.clear();
   }
 
-  function selectConversation(name: string) {
+  /**
+   * What every selection does first: says it, with its cause, and ends a deep-link landing for
+   * another target. A TAP is also the reader's gesture (`readerGesture.ts`): it drops what was
+   * carried to the chat page and makes any earlier flow give up its selection. Every other cause
+   * COMPLETES something - a flow's own closing selection, a landing reaching its row, a restore -
+   * and notes no gesture: a restore is not a pick, so it can never make a flow the reader started
+   * give up.
+   */
+  function beginSelection(name: string, from: SelectionCause, gesture: boolean) {
+    console.log(`[SELECT] ${name.slice(0, 8)}... from=${from}`);
+    if (gesture) noteReaderGesture({ label: `${name.slice(0, 8)}...`, from });
     endLandingUnlessTarget(name);
+  }
+
+  /**
+   * The selection that ENDS A FLOW WHICH AWAITED (a creation): made only if the reader made no newer
+   * gesture since the flow's own captured `turn` (`selectionTurn.ts`). It completes that gesture,
+   * so it notes none. Returns whether it selected.
+   */
+  function selectAfterAwait(
+    turn: SelectionTurn,
+    name: string,
+    ctx: ConversationContext,
+    from: SelectionCause
+  ): boolean {
+    return turn.select(name, from, () => selectConversationWithCtxAs(name, ctx, from, false));
+  }
+
+  /** Asks the history of a conversation just opened by this composable, as the page does for a tap. */
+  function loadHistoryOf(name: string, ctx: ConversationContext) {
+    const groupId = conversations.get(name)?.id;
+    if (groupId) void loadHistoryForConversation(name, groupId, ctx);
+  }
+
+  /** Selects a conversation, naming why (`selectionCause.ts`). */
+  function selectConversation(name: string, from: SelectionCause) {
+    beginSelection(name, from, from === 'tap');
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2042,8 +2255,18 @@ export function useConversations() {
   }
 
   /** Call this version when you have the ctx available (inside handlers). */
-  function selectConversationWithCtx(name: string, ctx: ConversationContext) {
-    endLandingUnlessTarget(name);
+  function selectConversationWithCtx(name: string, ctx: ConversationContext, from: SelectionCause) {
+    selectConversationWithCtxAs(name, ctx, from, from === 'tap');
+  }
+
+  /** {@link selectConversationWithCtx}, saying whether it is a gesture or completes one. */
+  function selectConversationWithCtxAs(
+    name: string,
+    ctx: ConversationContext,
+    from: SelectionCause,
+    gesture: boolean
+  ) {
+    beginSelection(name, from, gesture);
     dismissDrawerHistoryIfAny();
     dismissSidePanelIfAny();
     selectedContact = name;
@@ -2143,23 +2366,36 @@ export function useConversations() {
     if (!ctx) return;
     if (isChannelConversationId(id)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       return;
     }
     const key = findConversationKeyByGroupId(conversations, id);
     if (membershipIsDurablyLost(key ? conversations.get(key) : undefined)) {
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
       ctx.log(`[VERIFY] Roster of ${id.slice(0, 8)}… not requested - conversation retired`);
       return;
     }
     // Another conversation's members are never shown while this one's are fetched: the @mention
     // picker would offer group A's people in group B. The same group's refresh keeps its list.
-    if (groupMembersFor !== id) groupMembers = [];
+    if (groupMembersFor !== id) {
+      groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
+    }
     groupMembersFor = id;
     try {
-      groupMembers = await fetchGroupRoster(ctx.ensureMls(), id, opts);
+      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+      groupMembers = view.members;
+      groupMembersWithoutDevice = view.withoutDevice;
+      groupMembersJoining = view.joining;
     } catch (e) {
       console.warn('[GroupMembers]', e);
       groupMembers = [];
+      groupMembersWithoutDevice = [];
+      groupMembersJoining = [];
     }
   }
 
@@ -2308,7 +2544,7 @@ export function useConversations() {
             conversations,
             getSelectedContact: () => selectedContact,
             setSelectedContact: (id: string | null) => {
-              if (id) selectConversationWithCtx(id, ctx);
+              if (id) selectConversationWithCtx(id, ctx, 'group-create');
             },
             saveConversation: (name: string) => saveConversation(name, ctx),
             onGroupReady: captureGroupReadyAnnouncer(),
@@ -2384,7 +2620,7 @@ export function useConversations() {
     convo: Conversation,
     serverAction: (mlsService: IMlsService) => Promise<void>,
     label: string,
-    exitKind: 'delete' | 'leave',
+    exitKind: PendingGroupExit['kind'],
     ctx: ConversationContext
   ) {
     const mlsService = ctx.ensureMls();
@@ -2407,6 +2643,8 @@ export function useConversations() {
     isConversationDrawerOpen = false;
     sendError = '';
     groupMembers = [];
+    groupMembersWithoutDevice = [];
+    groupMembersJoining = [];
     ctx.log(`[${label}] ${convo.id.slice(0, 8)}… retired locally before the server action`);
     // THE SERVER CALL IS OWED BEFORE IT IS ATTEMPTED, and that row is what DEL-10 was missing. The
     // purge below is unconditional by design - the user has left, and a conversation they cannot
@@ -2424,10 +2662,11 @@ export function useConversations() {
     // itself, and every ordinary flush withdraw the group's rows - so a kill before this drain leaves
     // nothing that the relaunch's replay of the exit could race into a 403. The leave's own `memberLeft` notice is not in the outbox: it is a direct send whose
     // acceptance `leaveGroupAndBroadcast` awaits.
-    await drainOutboxForExit(convo.id, exitKind).catch((e: unknown) =>
-      ctx.log(
-        `[${label}] outbox of ${convo.id.slice(0, 8)}… NOT settled before the server step - any entry left will be refused once the membership ends: ${String(e)}`
-      )
+    await drainOutboxForExit(convo.id, exitKind === 'leave' ? 'leave' : 'delete').catch(
+      (e: unknown) =>
+        ctx.log(
+          `[${label}] outbox of ${convo.id.slice(0, 8)}… NOT settled before the server step - any entry left will be refused once the membership ends: ${String(e)}`
+        )
     );
     try {
       const onServer = await isGroupActiveOnServer(mlsService, ctx.userId, convo.id);
@@ -2498,12 +2737,18 @@ export function useConversations() {
     nameRaw: string,
     ctx: ConversationContext
   ): Promise<ConversationOutcome> {
+    const turn = noteReaderGesture({
+      label: 'a new group',
+      from: 'group-create',
+      releaseLanding: true,
+    });
     // A FOLLOWER TAB HANDS THE CREATION TO THE LEADER, which alone may commit (`tabCommitDelegation`).
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'create-group', name: nameRaw }),
         ctx,
-        false
+        'group-create'
       );
     }
     return createGroup(nameRaw, {
@@ -2513,7 +2758,7 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => selectAfterAwait(turn, name, ctx, 'group-create'),
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2523,18 +2768,41 @@ export function useConversations() {
    * Opens "Mes notes", creating it the first time (`createSelfConversation`). The row is drawn in
    * the list whether or not this device holds it yet, so this is the one gesture behind it.
    * Forwards the outcome: `self-conversation-arriving` is said to the reader, not swallowed.
+   *
+   * `silent` creates or finds it without selecting it - the notepad's move posts into it from the
+   * background (`notepadMigration.ts`), and a conversation opening by itself would take the screen.
+   *
+   * Otherwise it is the reader's gesture, and it OPENS what it selects - selection and history, as a
+   * tap does - so the page never selects again after it: a page re-select would land over a pick the
+   * reader made while notes were created, and wrote a second `[SELECT]` line when they existed.
    */
-  async function openSelfConversation(ctx: ConversationContext): Promise<ConversationOutcome> {
-    ctx.log('[SELF] open requested');
+  async function openSelfConversation(
+    ctx: ConversationContext,
+    opts: { silent?: boolean } = {}
+  ): Promise<ConversationOutcome> {
+    const silent = opts.silent === true;
+    ctx.log(`[SELF] ${silent ? 'held or created for a background post' : 'open requested'}`);
     // A FOLLOWER TAB HANDS THE CREATION TO THE LEADER, which alone may commit (`tabCommitDelegation`).
     // A row this tab already draws is simply opened: opening commits nothing.
     const held = findSelfConversation(conversations);
     if (held) {
-      selectConversationWithCtx(held[0], ctx);
+      if (!silent) {
+        selectConversationWithCtx(held[0], ctx, 'tap');
+        loadHistoryOf(held[0], ctx);
+      }
       return { ok: true, key: held[0] };
     }
+    const turn = silent
+      ? captureSelectionTurn()
+      : noteReaderGesture({ label: 'Mes notes', from: 'tap', releaseLanding: true });
     if (getTabLeadership() === 'follower') {
-      return createThroughLeader(() => delegateCommitToLeader({ kind: 'create-self' }), ctx, false);
+      return createThroughLeader(
+        turn,
+        () => delegateCommitToLeader({ kind: 'create-self' }),
+        ctx,
+        silent ? null : 'tap',
+        (key) => loadHistoryOf(key, ctx)
+      );
     }
     return createSelf({
       mlsService: ctx.ensureMls(),
@@ -2543,7 +2811,11 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: silent
+        ? (name) => ctx.log(`[SELF] ${name.slice(0, 8)}... ready, left unselected (background)`)
+        : (name) => {
+            if (selectAfterAwait(turn, name, ctx, 'tap')) loadHistoryOf(name, ctx);
+          },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
     });
@@ -2552,8 +2824,11 @@ export function useConversations() {
   /**
    * A creation a FOLLOWER tab handed to the leader (`tabCommitDelegation.ts`): the leader created the
    * conversation in its own map and store, and this tab draws it from the store - which both tabs
-   * share - then selects it unless `silent`. A refusal of the hand-over is a creation refusal like
-   * any other, said by the modal (`delegationCreationRefusal`).
+   * share - then selects it for `select`, its cause, unless that is null (a background creation) or
+   * the reader picked something else while the leader answered (`turn`, captured at the gesture: a
+   * leader in its own reload can take seconds).
+   * A refusal of the hand-over is a creation refusal like any other, said by the modal
+   * (`delegationCreationRefusal`).
    *
    * THIS TAB'S MLS COPY DOES NOT HOLD THE NEW GROUP, and never will before a reload: it was loaded
    * once. That is the condition every follower is already in for a group the leader joined after the
@@ -2561,13 +2836,15 @@ export function useConversations() {
    * outbox) nor decrypts a group it does not hold ({@link loadHistoryForConversation}).
    */
   async function createThroughLeader(
+    turn: SelectionTurn,
     delegate: () => Promise<
       | DelegatedOutcome<'create-group'>
       | DelegatedOutcome<'create-self'>
       | DelegatedOutcome<'start-direct'>
     >,
     ctx: ConversationContext,
-    silent: boolean
+    select: SelectionCause | null,
+    onSelected?: (key: string) => void
   ): Promise<ConversationOutcome> {
     const answer = await delegate();
     if (answer.status === 'refused') {
@@ -2577,7 +2854,9 @@ export function useConversations() {
     const outcome = answer.value;
     if (!outcome.ok || outcome.key === null) return outcome;
     await adoptConversationFromStore(outcome.key, ctx);
-    if (!silent && conversations.has(outcome.key)) selectConversationWithCtx(outcome.key, ctx);
+    if (select && conversations.has(outcome.key)) {
+      if (selectAfterAwait(turn, outcome.key, ctx, select)) onSelected?.(outcome.key);
+    }
     return outcome;
   }
 
@@ -2796,7 +3075,7 @@ export function useConversations() {
         deviceKeyB64: ctx.deviceKeyB64,
         historyBaseUrl: ctx.historyBaseUrl,
         conversations,
-        selectConversation: (name) => selectConversationWithCtx(name, ctx),
+        selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
         saveConversation: (name) => saveConversation(name, ctx),
         addMessageToChat: ctx.addMessageToChat,
         log: ctx.log,
@@ -2840,7 +3119,7 @@ export function useConversations() {
           deviceKeyB64: ctx.deviceKeyB64,
           historyBaseUrl: ctx.historyBaseUrl,
           conversations,
-          selectConversation: (name) => selectConversationWithCtx(name, ctx),
+          selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
           saveConversation: (name) => saveConversation(name, ctx),
           log: ctx.log,
           addMessageToChat: ctx.addMessageToChat,
@@ -2867,7 +3146,7 @@ export function useConversations() {
             deviceKeyB64: ctx.deviceKeyB64,
             historyBaseUrl: ctx.historyBaseUrl,
             conversations,
-            selectConversation: (name) => selectConversationWithCtx(name, ctx),
+            selectConversation: (name) => selectConversationWithCtx(name, ctx, 'group-create'),
             saveConversation: (name) => saveConversation(name, ctx),
             addMessageToChat: ctx.addMessageToChat,
             log: ctx.log,
@@ -2918,13 +3197,21 @@ export function useConversations() {
   async function startNewConversation(
     contactNameRaw: string,
     ctx: ConversationContext,
-    opts?: { silent?: boolean }
+    opts: StartConversationOptions
   ): Promise<ConversationOutcome> {
+    const select = opts.silent ? null : opts.from;
+    // A press of the reader's own (a contact picked) is a gesture; the DM a profile asked for is
+    // opened by the landing that consumed that press (`pending-open`), so it notes none.
+    const turn =
+      select === 'tap'
+        ? noteReaderGesture({ label: 'a DM', from: 'tap', releaseLanding: true })
+        : captureSelectionTurn();
     if (getTabLeadership() === 'follower') {
       return createThroughLeader(
+        turn,
         () => delegateCommitToLeader({ kind: 'start-direct', contact: contactNameRaw }),
         ctx,
-        opts?.silent ?? false
+        select
       );
     }
     return startConversation(contactNameRaw, {
@@ -2934,10 +3221,12 @@ export function useConversations() {
       deviceKeyB64: ctx.deviceKeyB64,
       historyBaseUrl: ctx.historyBaseUrl,
       conversations,
-      selectConversation: (name) => selectConversationWithCtx(name, ctx),
+      selectConversation: (name) => {
+        if (select) selectAfterAwait(turn, name, ctx, select);
+      },
       saveConversation: (name) => saveConversation(name, ctx),
       log: ctx.log,
-      silent: opts?.silent,
+      silent: select === null,
     });
   }
 
@@ -2949,6 +3238,62 @@ export function useConversations() {
   function patchConversation(key: string, patch: Partial<Conversation>): void {
     const current = conversations.get(key);
     if (current) conversations.set(key, { ...current, ...patch });
+  }
+
+  /**
+   * Whether the selected conversation's `memberAdded` notice offers "Envoyer l'historique des
+   * messages" for `userId` - the newcomer predicate (`canOfferHistoryTo`), read against the roster
+   * this composable holds for the selected group, and gated on the served client floor
+   * (`floorDrawsGrantNotice`: every admitted build must draw the grant's notice, principle 1).
+   */
+  function canSendHistoryTo(userId: string, selfId: string): boolean {
+    const key = selectedContact;
+    const minClientVersion = getAppVersionCheck()?.minClientVersion ?? null;
+    noteHistoryGrantFloor(minClientVersion);
+    return canOfferHistoryTo({
+      conversation: key ? conversations.get(key) : null,
+      target: userId,
+      self: selfId,
+      members: groupMembers,
+      minClientVersion,
+    });
+  }
+
+  /**
+   * The floor the grant gate last read, so its decision is said once per change - the predicate
+   * runs at every render of every `memberAdded` notice.
+   */
+  let historyGrantFloorSeen: string | null | undefined = undefined;
+
+  /** Logs, at debug and once per value, whether the served floor lets a grant be offered. */
+  function noteHistoryGrantFloor(minClientVersion: string | null) {
+    if (minClientVersion === historyGrantFloorSeen) return;
+    historyGrantFloorSeen = minClientVersion;
+    console.debug(
+      `[HISTORY_GRANT] client floor ${minClientVersion ?? 'unknown'} - "Envoyer l'historique" ${floorDrawsGrantNotice(minClientVersion) ? 'offered' : `not offered (below ${HISTORY_GRANT_NOTICE_FIRST_VERSION}, the first build that draws the notice)`}`
+    );
+  }
+
+  /**
+   * Grants `newcomer` the history THIS device holds in the selected group from `since` (owner,
+   * 2026-11-25, `historyGrant.ts`): the visible notice every member reads, this device's own row
+   * included. Throws when it could not be sent, so the dialog says so.
+   */
+  async function handleSendHistory(newcomer: string, since: number, ctx: ConversationContext) {
+    const key = selectedContact;
+    const convo = key ? conversations.get(key) : undefined;
+    if (!key || !convo || !canSendHistoryTo(newcomer, ctx.userId)) {
+      ctx.log(`[HISTORY_GRANT] no grant to ${newcomer.slice(0, 8)} from here - not offered`);
+      return;
+    }
+    await grantHistoryToNewcomer({
+      mlsService: ctx.ensureMls(),
+      groupId: convo.id,
+      userId: ctx.userId,
+      newcomer,
+      since,
+      own: { contactName: key, actor: ctx.userId, addMessageToChat: ctx.addMessageToChat },
+    });
   }
 
   /** Renames the currently selected group on the server, broadcasts the change via MLS, and writes this device's own notice under the frame's id. No-op for DMs and channels. */
@@ -2981,14 +3326,7 @@ export function useConversations() {
         const outcome =
           'unanswered' in result
             ? pendingRenameOutcome(current, { name, ...result.unanswered, over })
-            : ownRenameOutcome(
-                current,
-                name,
-                result.delivered.nameAt,
-                result.delivered.serverCopyOwed,
-                over,
-                ctx.userId
-              );
+            : ownRenameOutcome(current, name, result.delivered.nameAt, ctx.userId);
         if ('row' in outcome) {
           conversations.set(key, outcome.row);
           await saveConversation(key, ctx);
@@ -3065,6 +3403,47 @@ export function useConversations() {
         }),
       'DELETE',
       'delete',
+      ctx
+    );
+  }
+
+  /**
+   * Deletes "Mes notes" on every device of the account (owner, 2026-11-22: a self row has no
+   * settings, so this is its one delete): the same exit as a group's - retired first, owed durably,
+   * the server's answer classified - with the kind the server requires stated (`?kind=self`), in the
+   * call and in the owed row (`delete-self`) its replay reads. ASKED FIRST: nothing on the server can
+   * bring the notes back (charter principle 2), so the dialog is the only chance to notice.
+   */
+  async function handleDeleteSelfConversation(ctx: ConversationContext) {
+    if (!selectedContact) return;
+    const key = selectedContact;
+    const convo = conversations.get(key);
+    if (!convo || convo.conversationType !== 'self') {
+      ctx.log(`[DELETE_SELF] ${key.slice(0, 8)}... is not "Mes notes" - nothing deleted`);
+      return;
+    }
+    const confirmed = await showConfirm(conversation_self_delete_confirm(), {
+      danger: true,
+      confirmLabel: common_delete_button(),
+    });
+    if (!confirmed) {
+      ctx.log(`[DELETE_SELF] ${convo.id.slice(0, 8)}... declined at its confirmation`);
+      return;
+    }
+    await exitGroupAndCleanup(
+      key,
+      convo,
+      (mls) =>
+        deleteGroupAndBroadcast({
+          mlsService: mls,
+          groupId: convo.id,
+          userId: ctx.userId,
+          deviceKeyB64: ctx.deviceKeyB64,
+          log: ctx.log,
+          kind: 'self',
+        }),
+      'DELETE_SELF',
+      'delete-self',
       ctx
     );
   }
@@ -3346,6 +3725,14 @@ export function useConversations() {
     },
     /** Whether the channel settings modal is open. */
     /** Deduplicated list of userIds currently in the selected group. */
+    /** The members of `groupMembers` holding no active device in the group (shown muted). */
+    get groupMembersWithoutDevice() {
+      return groupMembersWithoutDevice;
+    },
+    /** The members of `groupMembers` whose device has not opened its Welcome yet. */
+    get groupMembersJoining() {
+      return groupMembersJoining;
+    },
     get groupMembers() {
       return groupMembers;
     },
@@ -3360,7 +3747,11 @@ export function useConversations() {
     },
     /** True while history is being fetched and decrypted for the selected conversation. */
     get isLoadingHistory() {
-      return isLoadingHistory && (skeletonSalon === null || skeletonSalon === selectedContact);
+      if (selectedContact === null) return false;
+      return (
+        (isLoadingHistory && skeletonSalon === selectedContact) ||
+        heldDiscussions.includes(selectedContact)
+      );
     },
     /** Last send or membership error message to display to the user. */
     get sendError() {
@@ -3437,10 +3828,14 @@ export function useConversations() {
     startNewConversation,
     /** Renames the currently selected group and broadcasts the change. */
     handleRenameGroup,
+    canSendHistoryTo,
+    handleSendHistory,
     /** Sets the currently selected group's avatar and broadcasts the change. */
     handleSetGroupImage,
     /** Deletes the currently selected group and clears the UI. */
     handleDeleteGroup,
+    /** Deletes "Mes notes" on every device of the account, after a confirmation. */
+    handleDeleteSelfConversation,
     /** Removes only the local conversation entry (no server call). Used when the group was deleted remotely. */
     handleDeleteGroupLocally,
     handleStartAgainWithSamePeople,

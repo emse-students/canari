@@ -5,6 +5,7 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <BackgroundTasks/BackgroundTasks.h>
 #import <CoreMotion/CoreMotion.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
@@ -138,21 +139,30 @@ static void CanariPublishActive(void);
 /// shrink is what strands the offset), and leaves the user's own gestures alone - a drag, its
 /// deceleration and its bounce are UIKit's, which returns inside the range by itself. An offset
 /// inside the range is never touched, so a page that does scroll scrolls as before.
+///
+/// THE RANGE IS THE CONTENT'S, NEVER WIDENED BY A BOTTOM INSET. The frame `CanariApplyKeyboardLayout`
+/// sets is the keyboard's one inset, and nothing of the shell's insets the scroll view's bottom (the
+/// page is edge to edge, `CanariApplyEdgeToEdge`). A bottom inset is WebKit's own keyboard inset, and a
+/// range that carried it held the defect in place: iPhone 12, `1.8.0-alpha.6`, 2026-11-24, `keyboard
+/// settled: native offset=301.0 content=543.0 bounds=543.0` - the document scrolled one keyboard up,
+/// inside a range the inset had opened, the screen blank below a 195 px page and the native "+"
+/// stranded mid-screen until the keyboard hid. Clamped to the content, that offset is put back on the
+/// change that made it, and the line below names the inset that tried.
 static void CanariClampDocumentScroll(UIScrollView *scrollView) {
   if (scrollView.tracking || scrollView.dragging || scrollView.decelerating) {
     return;
   }
   UIEdgeInsets inset = scrollView.adjustedContentInset;
   CGFloat minY = -inset.top;
-  CGFloat maxY =
-      MAX(minY, scrollView.contentSize.height - CGRectGetHeight(scrollView.bounds) + inset.bottom);
+  CGFloat maxY = MAX(minY, scrollView.contentSize.height - CGRectGetHeight(scrollView.bounds));
   CGFloat y = scrollView.contentOffset.y;
   if (y >= minY - 0.5 && y <= maxY + 0.5) {
     return;
   }
   CGFloat clamped = MIN(MAX(y, minY), maxY);
-  NSLog(@"[CanariIOS] WebView scroll view off its content (y=%.1f, range %.1f..%.1f) - put back to %.1f",
-        y, minY, maxY, clamped);
+  NSLog(@"[CanariIOS] WebView scroll view off its content (y=%.1f, range %.1f..%.1f, inset bottom %.1f) "
+        @"- put back to %.1f",
+        y, minY, maxY, inset.bottom, clamped);  // log-safe: scroll view geometry in points, no content
   scrollView.contentOffset = CGPointMake(scrollView.contentOffset.x, clamped);
 }
 
@@ -277,6 +287,19 @@ static void CanariReportSettledKeyboardGeometry(WKWebView *webView) {
   CGFloat bounds = CGRectGetHeight(scrollView.bounds);
   // A second keyboard inset shows here first (`CanariDetachWebKitKeyboardInset`): 0 with the shell alone.
   CGFloat inset = scrollView.adjustedContentInset.bottom;
+  // The doubled inset of 2026-11-24 in its native form: an ERROR of its own, not only a number - ONCE
+  // per WebView while it lasts. A WebView that heard a keyboard before the detach keeps its inset for
+  // life ("detached too late"), and every later settle would say the same thing again.
+  static __weak WKWebView *accusedInset = nil;
+  if (inset > 0.5 && webView != accusedInset) {
+    accusedInset = webView;
+    NSLog(@"[CanariIOS] ERROR a second keyboard inset survives the settle: the scroll view's bottom inset "
+          @"is %.1f with the frame already %.1f tall - the frame must be the keyboard's one inset",
+          inset, bounds);
+  } else if (inset <= 0.5 && webView == accusedInset) {
+    accusedInset = nil;
+    NSLog(@"[CanariIOS] the second keyboard inset is gone from the scroll view");
+  }
   NSString *js =
       @"(function(){var s=document.scrollingElement,v=window.visualViewport,"
        "f=document.querySelector('.chat-composer-footer'),"
@@ -364,10 +387,18 @@ static void CanariTellPageKeyboardAtRest(void);
 
 /// What follows every keyboard layout once it is in place: the scroll range, the safe area, the
 /// one settled report - and the keyboard's rest, if it came before this frame.
+///
+/// The page is told the settled frame's height (`window.canariKeyboardSettled`,
+/// `keyboardViewport.svelte.ts`): the shell's word it compares its layout viewport with, and the end
+/// of any hand-off the page never saw its frame for. An overtaken change never reaches this, so the
+/// word always belongs to the frame on screen.
 static void CanariKeyboardLayoutSettled(WKWebView *webView) {
   CanariClampDocumentScroll(webView.scrollView);
   CanariPublishSafeAreaInsets();
   CanariReportSettledKeyboardGeometry(webView);
+  NSString *settled = [NSString stringWithFormat:@"window.canariKeyboardSettled?.(%.2f)",
+                                                  CGRectGetHeight(webView.frame)];
+  [webView evaluateJavaScript:settled completionHandler:nil];
   if (g_keyboardRestOwed && !g_keyboardRisePending) {
     CanariTellPageKeyboardAtRest();
   }
@@ -714,13 +745,14 @@ static void CanariApplyKeyboardLayout(NSNotification *note) {
   }
 
   // Anything else ends a rise still waiting for the page - BEFORE the no-change test, because a fall
-  // that lands while a rise is pending finds the frame still full height, already its target. Only
-  // then is there a target on the page to withdraw (`imeTarget.ts` drops it on 0); a rise that landed
-  // spent its own target when the WebView shrank.
+  // that lands while a rise is pending finds the frame still full height, already its target.
+  // EVERY FALL WITHDRAWS THE PAGE'S TARGET (`imeTarget.ts` drops it on 0), a pending rise's or not: a
+  // rise whose frame was set and taken away again before the page read it (a focus and a blur
+  // coalesced into one resize) left a target the page never spent, and the page one keyboard short.
   BOOL riseWasPending = g_keyboardRisePending;
   CanariEndPendingRise(@"the keyboard changed again");
   g_keyboardChangeSeq++;
-  if (overlap == 0 && riseWasPending) {
+  if (overlap == 0 && (riseWasPending || fromOverlap > 0)) {
     [webView evaluateJavaScript:@"window.canariImeTarget?.(0)" completionHandler:nil];
   }
   if (CGRectEqualToRect(webView.frame, target)) {
@@ -1493,6 +1525,8 @@ static void CanariObserveCallIdleTimer(void) {
 /// activation was absent when the call screen posted its hold), at the end of a page load, and at
 /// every activation. Each handler keeps its own `static handler != nil` guard, so a second call
 /// registers nothing twice. The first point that found the WebView is logged once.
+static void CanariMailRefreshPageAppeared(void);
+
 static void CanariRegisterCallPageHandlers(NSString *where) {
   static BOOL registered = NO;
   if (CanariFindWebView() == nil) {
@@ -1501,6 +1535,9 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
     }
     return;
   }
+  // The same moments the WebView may have just come to exist: a background refresh waiting for a
+  // page (a cold launch by the system) runs now.
+  CanariMailRefreshPageAppeared();
   CanariObserveCallProximity();
   CanariObserveCallIdleTimer();
   if (!registered) {
@@ -2232,6 +2269,136 @@ static void CanariInstallSceneLaunchUrlHook(void) {
   NSLog(@"[CanariDeepLink] launch-url hook installed on TaoSceneDelegate");
 }
 
+// ---------------------------------------------------------------------------------------------------
+// THE NEW-MAIL WATCHER'S BACKGROUND REFRESH (mail lot 4, D11; docs/wiki/mail-client-transport.md).
+//
+// iOS freezes the app in the background, so the page's watcher cannot wait on the school mailbox
+// there. When the system ALLOWS - best effort, no promise of immediacy (owner, 2026-11-27) - a
+// BGAppRefreshTask asks the page for ONE check (`window.__canariMailRefresh`, `mailWatch.svelte.ts`):
+// the delta since the device's cursor, notified. Whether to keep asking is the page's fact, read from
+// ONE flag file it writes when the want changes (`mail_watch_flag`, `mail_watch.rs`): present while
+// the account's switch is on, the server's `mail_mode` on and its mailbox open.
+//
+// No earliest begin date is set: when to run is the system's decision, and no clock of ours is part
+// of it. The request is submitted at every background entry and after every run, while the flag
+// says so; a run with the flag gone submits nothing more.
+// ---------------------------------------------------------------------------------------------------
+
+/// The task identifier; MUST match BGTaskSchedulerPermittedIdentifiers in Info.plist.
+static NSString *const kCanariMailRefreshTaskId = @"fr.emse.canari.mailRefresh";
+/// The flag's file name in the app's data directory - `MAIL_WATCH_FLAG_FILE` in `mail_watch.rs`.
+static NSString *const kCanariMailWatchFlagFile = @"mail_watch_on";
+
+/// Whether the page last said the refresh is wanted (the flag file exists).
+static BOOL CanariMailRefreshWanted(void) {
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
+    NSLog(@"[CanariMail] no data directory - the refresh is not asked for");
+    return NO;
+  }
+  return [[NSFileManager defaultManager]
+      fileExistsAtPath:[dir stringByAppendingPathComponent:kCanariMailWatchFlagFile]];
+}
+
+/// Asks the system for the next refresh while the flag says so; withdraws any pending one otherwise.
+static void CanariSubmitMailRefresh(void) {
+  if (!CanariMailRefreshWanted()) {
+    [[BGTaskScheduler sharedScheduler] cancelTaskRequestWithIdentifier:kCanariMailRefreshTaskId];
+    NSLog(@"[CanariMail] refresh not wanted - no request pending");
+    return;
+  }
+  BGAppRefreshTaskRequest *request =
+      [[BGAppRefreshTaskRequest alloc] initWithIdentifier:kCanariMailRefreshTaskId];
+  NSError *error = nil;
+  if (![[BGTaskScheduler sharedScheduler] submitTaskRequest:request error:&error]) {
+    NSLog(@"[CanariMail] refresh submit failed: code=%ld", (long)error.code);
+  } else {
+    NSLog(@"[CanariMail] refresh requested");
+  }
+}
+
+/// A refresh the system started before any WebView existed (a cold launch in the background): run
+/// when the page appears (`CanariMailRefreshPageAppeared`), bounded by the task's own budget - its
+/// expiration handler clears it. Main queue only.
+static void (^g_pendingMailRefresh)(void) = nil;
+
+/// The page exists now: a refresh waiting for it runs. Main queue only.
+static void CanariMailRefreshPageAppeared(void) {
+  if (g_pendingMailRefresh == nil || CanariFindWebView() == nil) return;
+  void (^run)(void) = g_pendingMailRefresh;
+  g_pendingMailRefresh = nil;
+  NSLog(@"[CanariMail] the page appeared - the waiting refresh runs");
+  run();
+}
+
+/// The page's answer to one refresh. The script AWAITS the hook's readiness
+/// (`__canariMailRefreshReady`, or the `canari:mail-refresh-ready` event `mailWatch.svelte.ts`
+/// dispatches once its facts are read): a page still starting is waited for, never answered "absent".
+static NSString *const kCanariMailRefreshScript =
+    @"if (window.__canariMailRefreshReady !== true) {"
+     "  await new Promise((r) => window.addEventListener('canari:mail-refresh-ready', () => r(), { once: true }));"
+     "}"
+     "return await window.__canariMailRefresh();";
+
+/// Registers the refresh's launch handler. MUST run before the app finishes launching (same rule as
+/// `CanariRegisterBackgroundTasks`): called from `canari_ios_bootstrap`.
+static void CanariRegisterMailRefreshTask(void) {
+  [[BGTaskScheduler sharedScheduler]
+      registerForTaskWithIdentifier:kCanariMailRefreshTaskId
+                         usingQueue:dispatch_get_main_queue()
+                      launchHandler:^(__kindof BGTask *task) {
+                        // The system keeps one pending request per identifier: the next one first.
+                        CanariSubmitMailRefresh();
+                        __block BOOL completed = NO;
+                        void (^complete)(BOOL, NSString *) = ^(BOOL success, NSString *why) {
+                          if (completed) return;
+                          completed = YES;
+                          NSLog(@"[CanariMail] refresh ended: %@ success=%d", why, success);  // log-safe: a fixed reason literal and a BOOL, never a mail
+                          [task setTaskCompletedWithSuccess:success];
+                        };
+                        task.expirationHandler = ^{
+                          dispatch_async(dispatch_get_main_queue(), ^{
+                            g_pendingMailRefresh = nil;
+                            complete(NO, @"expired");
+                          });
+                        };
+                        if (!CanariMailRefreshWanted()) {
+                          complete(YES, @"not-wanted");
+                          return;
+                        }
+                        void (^ask)(void) = ^{
+                          WKWebView *webView = CanariFindWebView();
+                          if (webView == nil) {
+                            complete(NO, @"no-page");
+                            return;
+                          }
+                          [webView callAsyncJavaScript:kCanariMailRefreshScript
+                                             arguments:@{}
+                                               inFrame:nil
+                                        inContentWorld:WKContentWorld.pageWorld
+                                     completionHandler:^(id result, NSError *error) {
+                                       if (error != nil) {
+                                         complete(NO, @"page-error");
+                                         return;
+                                       }
+                                       BOOL done = [result isKindOfClass:[NSString class]] &&
+                                                   ([result isEqualToString:@"done"] ||
+                                                    [result isEqualToString:@"off"]);
+                                       complete(done, done ? @"page-done" : @"page-not-done");
+                                     }];
+                        };
+                        if (CanariFindWebView() == nil) {
+                          // A cold launch: the page does not exist yet. Asked when it appears, within
+                          // this task's budget (the expiration handler above ends the wait).
+                          NSLog(@"[CanariMail] refresh waits for the page");
+                          g_pendingMailRefresh = ask;
+                          return;
+                        }
+                        ask();
+                      }];
+  NSLog(@"[CanariMail] refresh handler registered");
+}
+
 void canari_ios_bootstrap(void) {
   NSLog(@"[CanariIOS] bootstrap dataDir=%@", CanariTauriDataDir());
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
@@ -2273,6 +2440,8 @@ void canari_ios_bootstrap(void) {
                 // if its camera is still live (`cameraHardware.svelte.ts`).
                 CanariApplyCameraArmed(NO, @"didEnterBackground");
                 CanariPublishForeground(nil);
+                // The new-mail watcher cannot wait in the background: the system's refresh may.
+                CanariSubmitMailRefresh();
               }];
   // The resume BEGINS here and is announced when it completes (`g_resumePending`): a tapped
   // notification reaches the delegate in between, and its link rides the edge.
@@ -2344,6 +2513,8 @@ void canari_ios_bootstrap(void) {
   // BGTaskScheduler requires every launch handler to be registered before the app finishes
   // launching, and registering later (e.g. from the DidFinishLaunching observer) would throw.
   CanariRegisterBackgroundTasks();
+  // The new-mail watcher's refresh (mail lot 4), under the same deadline.
+  CanariRegisterMailRefreshTask();
   [nc addObserverForName:UIApplicationDidFinishLaunchingNotification
                   object:nil
                    queue:[NSOperationQueue mainQueue]

@@ -68,7 +68,7 @@ describe('loadHistoryForConversation - the full replay path', () => {
   it('logs and clears isLoadingHistory instead of leaving an unhandled rejection', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     const { ctx, log } = makeCtx();
     replayConversationHistory.mockRejectedValue(new Error('decrypt failed'));
 
@@ -82,7 +82,7 @@ describe('loadHistoryForConversation - the full replay path', () => {
   it('still updates the conversation and clears isLoadingHistory on the happy path', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     const { ctx, log } = makeCtx();
     replayConversationHistory.mockResolvedValue(undefined);
 
@@ -105,7 +105,7 @@ describe('loadHistoryForConversation - a conversation whose group is gone', () =
   it('renders what is on disk and asks the server for nothing', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, { ...conversation(), lifecycle: 'removed' } as Conversation);
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     const { ctx, log } = makeCtx();
 
     await convs.loadHistoryForConversation(DM, GROUP_ID, ctx);
@@ -122,7 +122,7 @@ describe('loadHistoryForConversation - a conversation whose group is gone', () =
   it('still replays an ACTIVE conversation, so the guard is the lifecycle and not the branch', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, { ...conversation(), lifecycle: 'active' } as Conversation);
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     const { ctx } = makeCtx();
     replayConversationHistory.mockResolvedValue(undefined);
 
@@ -153,7 +153,7 @@ describe('loadHistoryForConversation - the stored page is drawn before the serve
   it('shows the held rows while the probe and the replay are still in flight', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     readHistoryStreamCursor.mockReturnValue('cursor-1');
     const { ctx } = ctxWithStorage([storedRow('m1', 1_000), storedRow('m2', 2_000)]);
     let releaseProbe: (v: { rows: unknown[] }) => void = () => {};
@@ -181,7 +181,7 @@ describe('loadHistoryForConversation - the stored page is drawn before the serve
     // would hide every stored row between the two windows for good.
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     readHistoryStreamCursor.mockReturnValue('cursor-1');
     const held = Array.from({ length: 60 }, (_, i) => storedRow(`m${i + 1}`, (i + 1) * 1_000));
     const fresh = Array.from({ length: 60 }, (_, i) => storedRow(`m${i + 101}`, (i + 101) * 1_000));
@@ -200,7 +200,7 @@ describe('loadHistoryForConversation - the stored page is drawn before the serve
   it('keeps the early-drawn rows the fresh page overlaps', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     readHistoryStreamCursor.mockReturnValue('cursor-1');
     const held = [storedRow('m1', 1_000), storedRow('m2', 2_000)];
     const fresh = [...held, storedRow('m3', 3_000)];
@@ -219,7 +219,7 @@ describe('loadHistoryForConversation - the stored page is drawn before the serve
   it('still skips the replay when the probe finds nothing newer', async () => {
     const convs = useConversations();
     convs.conversations.set(DM, conversation());
-    convs.selectConversation(DM);
+    convs.selectConversation(DM, 'tap');
     readHistoryStreamCursor.mockReturnValue('cursor-1');
     const { ctx } = ctxWithStorage([storedRow('m1', 1_000)]);
     (ctx as unknown as { ensureMls: () => { fetchHistory: ReturnType<typeof vi.fn> } })

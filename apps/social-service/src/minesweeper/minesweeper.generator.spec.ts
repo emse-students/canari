@@ -11,11 +11,12 @@
  *  - a challenge stored with a version nobody can replay being judged on another's board, or being
  *    stored as rejected so that a roll-forward could not retry an honest solve.
  */
-import { BadRequestException, HttpException } from '@nestjs/common';
+import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { issuedGeneratorVersion, MinesweeperService } from './minesweeper.service';
 import type { TimedMove } from './minesweeper.timings';
-import { CHALLENGE, createBoard, revealCell } from './engine/game';
+import { CHALLENGE } from './engine/game';
+import { honestWin } from './honest-play.it-fixture';
 import type { MinesweeperBan } from './entities/minesweeper-ban.entity';
 import type { MinesweeperChallenge } from './entities/minesweeper-challenge.entity';
 import type { MinesweeperReplay } from './entities/minesweeper-replay.entity';
@@ -27,9 +28,7 @@ function build() {
     findOne: jest.fn(),
     create: jest.fn((row: Partial<MinesweeperChallenge>) => ({ id: 'challenge-1', ...row })),
     save: jest.fn(async (row: Partial<MinesweeperChallenge>) => void saved.push({ ...row })),
-    createQueryBuilder: jest.fn(() => ({
-      update: () => ({ set: () => ({ where: () => ({ execute: async () => ({}) }) }) }),
-    })),
+    query: jest.fn(async () => [[], 0]),
   };
   const bans = { count: async () => 0 };
   const service = new MinesweeperService(
@@ -75,7 +74,7 @@ describe('the generator a challenge is issued with', () => {
       });
       // Nothing was issued, and the challenge the client already held was not expired.
       expect(challenges.create).not.toHaveBeenCalled();
-      expect(challenges.createQueryBuilder).not.toHaveBeenCalled();
+      expect(challenges.query).not.toHaveBeenCalled();
     }
   );
 });
@@ -84,21 +83,7 @@ describe('the replay honours the challenge version', () => {
   /** A log that clears the generator-2 board of this seed: the first click, then every other safe cell. */
   const seed = '8601e326fcef5ef936a1c69d6ab6ac41';
   const [x, y] = [9, 16];
-  const winningLogForV2 = () => {
-    const board = createBoard(CHALLENGE, seed, 2);
-    revealCell(board, x, y);
-    const moves: TimedMove[] = [{ type: 'reveal', x, y, t: 0 }];
-    board.cells.forEach((cell, i) => {
-      if (!cell.mine)
-        moves.push({
-          type: 'reveal',
-          x: i % board.width,
-          y: Math.floor(i / board.width),
-          t: moves.length * 10,
-        });
-    });
-    return moves;
-  };
+  const winningLogForV2 = () => honestWin(seed, 2, [x, y]);
   /** The claimed game length of a log: where its last move is. */
   const lengthOf = (moves: TimedMove[]) => moves[moves.length - 1].t;
   const challengeRow = (generatorVersion: number): MinesweeperChallenge =>
@@ -125,13 +110,13 @@ describe('the replay honours the challenge version', () => {
     expect(saved[saved.length - 1]?.status).toBe('rejected');
   }, 60_000);
 
-  it('refuses a challenge stored with a generator nobody can replay, WITHOUT storing a verdict', async () => {
+  it('refuses a challenge stored with a generator nobody can replay with a retryable 503, WITHOUT storing a verdict', async () => {
     const { service, challenges, saved } = build();
     challenges.findOne.mockResolvedValue(challengeRow(7));
     const moves = winningLogForV2();
     await expect(
       service.submit('user-1', 'challenge-1', { moves, claimedDurationMs: lengthOf(moves) })
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toThrow(ServiceUnavailableException);
     // A rollback past a generator must not turn an honest in-flight solve into a permanent rejection.
     expect(saved).toHaveLength(0);
   }, 60_000);

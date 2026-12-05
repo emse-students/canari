@@ -79,6 +79,7 @@ function held(
     isReady: true,
     unreadCount: 0,
     imageMediaId: null,
+    order: { id, messages: [], lastMessageAt: 0, hasRealMessage: true },
   };
 }
 

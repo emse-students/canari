@@ -1236,12 +1236,33 @@ server.** The accepted limit: a post seen on another device is not recognised th
     the `removeDeliveredNotificationsWithIdentifiers` of
     [social-service](services/social-service.md). **Dropping the push outright needs the filtering
     entitlement** (`com.apple.developer.usernotifications.filtering`, which lets the extension return no
-    content); applying for it is an owner action, and with it the stamp and the cleanup go.
+    content); **requested 2026-11-30 by the Account Holder, awaiting Apple** - when granted: add the
+    entitlement to the NSE, then drop the blank-row cleanup path (the stamp and the cleanup go).
     `canari_push.mm` (the app-side twin that re-posts a background push) returns before it posts.
-- **Never silent**: a withheld trend is logged where the exported log keeps it and without the post id -
-  `[SEEN_TREND] bell: a campus trend row withheld` once per row (`console.log`), Android a RECORDED info
-  line (`Log.iRecorded`, the INFO stream the app log carries), iOS an `[CanariNSE] [SEEN_TREND]` notice and the
-  `seen-trend` outcome of `[NSE_OUTCOME]`, ObjC an `NSLog`.
+- **The push names its post in its DATA** (`pushData: { postId }` in `announceCampusTrend`): `pushNotice`
+  writes no row and reads no `postId` of its own, so until 1.8.3-alpha.1 the `postId` spread in beside the
+  others was dropped without a word - read on the Mi 9T (2026-11-27): a displayed post's trend still
+  raised a banner, no `[SEEN_TREND]` line, and the banner opened `fr.emse.canari://posts`, not the post.
+  The rows were right (they take `postId` themselves), which is why the bell half passed.
+  `campus-trend.integration.spec.ts` now asserts the push data.
+- **Never silent, and EVERY END IS NAMED** (2026-11-27): a bare `false` is what hid the missing `postId`.
+  Each native reader returns a VERDICT - `withheld`, `not-displayed`, `no-post-id`, `other-account`,
+  `signed-out`, `no-record`, `not-a-trend` (Android `SeenTrends.Verdict`, Swift `SeenTrendVerdict`, ObjC
+  `CanariSeenTrendVerdict`), the contract's `reason` per case - and logs every one reached by a trend,
+  without the post id: Android the withheld one as the RECORDED `[PUSH_SHOW] outcome=suppressed-seen-trend`,
+  each shown one as a recorded `[SEEN_TREND] a campus trend shown: <reason>`, and `no-post-id` as a WARN
+  that accuses the server's payload; iOS the same words as `[CanariNSE] [SEEN_TREND]` notices (and the
+  `seen-trend` outcome of `[NSE_OUTCOME]`), `no-post-id` at `.error` with `ERROR ... (server defect)`,
+  the NSE's level for a line accusing the server (there is no warning level in `os.Logger` the NSE
+  uses), ObjC as `NSLog` with the same `ERROR`. ONE line per decision: `no-record` is said by the
+  file's reader (absent, unreadable, no App Group) and not again. A push that is not a trend says
+  nothing: no decision is taken.
+- **The rows and the push share fields only through `SharedNoticeFields`** (`post-notifications.service.ts`):
+  an object built for both a row call and `pushNotice` is declared `satisfies` it, so a field only the
+  row reads (`postId`, `associationLogoUrl`) is a compile error there, not a field the push drops. The
+  campus trend and the booking notices use it. The bell logs `[SEEN_TREND] bell: a campus trend row withheld` once per row
+  (`console.log`). `seenTrendBlankRow.test.ts` pins every reason to both iOS spellings (nothing compiles
+  them on Windows, and the Swift contract test is not wired to a target).
 - **Proof**: `seenPosts.test.ts` (noting, pruning by age and by cap, the sealed body, and the shared
   contract cases), `seenPosts.svelte.test.ts` (the store: one account's, flush to the sealed copy and
   Rust, erase at sign-out), `postNotifStore.seenTrend.svelte.test.ts` (the bell filter and badge, the
@@ -1758,6 +1779,18 @@ A post header does not know whether its association is archived (the feed payloa
   or already withdrawn) is 404 `FOLLOW_REQUEST_NOT_FOUND`. The old `DELETE users/:userId/follow`
   stays for unfollowing and for old clients; every WP-2 surface withdraws through the new route, so a
   tap on "Demande envoyee" that raced an acceptance is never a silent unfollow.
+- **The feed page carries the same fact (2026-12-02, weak-network audit C2).** `GET /api/posts` adds
+  `authorFollow` (`accepted`, `pending` or `none`) to every row that serves a person author other than
+  the reader (`PostsService.withAuthorFollowFacts`, ONE `userFollowStatuses` call per page, so the
+  same answer as the batch route). It is added at SERVE time, on the cached page too, and never
+  stored with it. The client hands it to the ledger at the LIVE answer only
+  (`follows/servedFollows.ts`: keyed by the reader the page was asked for, consumed by the first chip
+  that asks, cleared by the ledger's reset), so the chips draw with the posts and a feed page costs no
+  `follow-statuses` request; a stored copy of a page never feeds it, and a row without the field (an
+  older server) asks as before. A held hint older than the page cache window (30 s) is discarded at take
+  time (the time only discards, never asserts). **Cost, deliberate:** a cache-hit serve now costs one
+  `user_follows` read (the fact must be fresh per serve). **Suggested posts** (`decorateListRows` via
+  `listSuggestedPosts`) do not carry the field; their chips ask as before.
 
 **The ledger** (`follows/followState.svelte.ts`) is the ONE source of truth in the session, and every
 writer goes through it: the chips, the profile page (`askPerson`, `withdrawPerson`, `leavePerson`,

@@ -143,6 +143,92 @@ describe('whenGroupDrained', () => {
     expect(drained).toBe(true);
   });
 
+  it("resolves when the listing lands, not when OTHER groups' frames are all applied", async () => {
+    // A call answered on the ring waits for its own group (calls.md, "The answer joins on its own
+    // group"): another conversation's frame still queued - here never drained - holds the pull's
+    // settle, and must not hold the group whose listing already proved it has nothing queued.
+    const svc = liveService();
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    let callGroup = false;
+    let pullDone = false;
+    void svc.whenGroupDrained('g-call').then(() => (callGroup = true));
+    void inner(svc)
+      .fetchPendingMessages()
+      .then(() => (pullDone = true));
+    await flushMacrotask();
+
+    expect(callGroup).toBe(true);
+    expect(pullDone).toBe(false);
+    expect(svc.isGroupDrained('g-other')).toBe(false);
+  });
+
+  it("pullForGroup ends at the listing, never at the drain of OTHER groups' frames", async () => {
+    // The answer on the call ring asks this pull (calls.md, "The answer joins on its own group"):
+    // another conversation's frame queued and never applied holds the whole pull's end, and the
+    // call's own ask must be answered the moment its listing landed.
+    const svc = liveService();
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    const pull = svc as unknown as { pullForGroup(g: string): Promise<'listed' | 'incomplete'> };
+    let answer: string | null = null;
+    void pull.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+
+    expect(answer).toBe('listed');
+    // The drain of the other conversation is still owed: the ask did not wait for it.
+    expect(svc.isGroupDrained('g-other')).toBe(false);
+  });
+
+  it('pullForGroup owed behind a running pull ends at ITS listing, not at the drain after it', async () => {
+    const svc = liveService();
+    let release!: () => void;
+    const pullJson = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((r) => (release = r)))
+      .mockResolvedValue(undefined);
+    Object.assign(svc, {
+      delivery: {
+        ackMessages: vi.fn().mockResolvedValue(undefined),
+        pullPendingMessagesJson: pullJson,
+      },
+    });
+    const pull = svc as unknown as { pullForGroup(g: string): Promise<'listed' | 'incomplete'> };
+    void inner(svc).fetchPendingMessages();
+    await flushMacrotask();
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    let answer: string | null = null;
+    void pull.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+    expect(answer).toBeNull();
+
+    release();
+    await flushMacrotask();
+
+    expect(pullJson).toHaveBeenCalledTimes(2);
+    expect(answer).toBe('listed');
+  });
+
+  it("pullForGroup asked during the seeding hold ends at the boot pull's listing, not at its drain", async () => {
+    // A cold start: the ask joins the ONE boot pull the seeding issues; another conversation's
+    // frame never applied holds that pull's `done`, and must not hold the call's own ask.
+    const svc = liveService();
+    Object.assign(svc, { awaitingRowSeeding: true });
+    inner(svc).messageScheduler.enqueue(frameOf('g-other'));
+    const hold = svc as unknown as {
+      pullForGroup(g: string): Promise<'listed' | 'incomplete'>;
+      releaseRowSeedingHold(trigger: string): void;
+    };
+    let answer: string | null = null;
+    void hold.pullForGroup('g-call').then((a) => (answer = a));
+    await flushMacrotask();
+    expect(answer).toBeNull();
+
+    hold.releaseRowSeedingHold('the restore seeded the conversation rows');
+    await flushMacrotask();
+
+    expect(answer).toBe('listed');
+    expect(svc.isGroupDrained('g-other')).toBe(false);
+  });
+
   it('asked from INSIDE one of the group frames, resolves only once that frame has returned', async () => {
     const svc = liveService();
     Object.assign(svc, { mailboxEmptiedByAPull: true });
@@ -223,6 +309,19 @@ describe('whenGroupDrained', () => {
     svc.destroy();
 
     await expect(waiting).rejects.toBeInstanceOf(GroupDrainAbandonedError);
+    expect(
+      (svc as unknown as { pendingGroupDrainWaiters(): number }).pendingGroupDrainWaiters()
+    ).toBe(0);
+  });
+
+  it('a waiter whose caller stopped is removed at once, never left for the next pull to wake', async () => {
+    const svc = liveService();
+    const stop = new AbortController();
+    const waiting = svc.whenGroupDrained('g-1', stop.signal);
+
+    stop.abort(new Error('the call ended'));
+
+    await expect(waiting).rejects.toThrow('the call ended');
     expect(
       (svc as unknown as { pendingGroupDrainWaiters(): number }).pendingGroupDrainWaiters()
     ).toBe(0);

@@ -1,4 +1,4 @@
-# Signing in (miconnect-auth: the CAS and the Alumni SSO), its failure page, the password flow the test campaign uses, Canari's sign-out flow and the MINO logout redirect.
+# Signing in (miconnect-auth: the CAS and the Alumni SSO), its failure page, the password flow the test campaign uses, Canari's sign-out flow and MinoWiki's.
 #
 # Applied by infrastructure/authentik/apply-blueprints.py, never by the worker's own discovery
 # (instantiate: false) - see infrastructure/authentik/README.md. Every reference is a !Find on a
@@ -22,13 +22,17 @@ entries:
       pk: !Find [authentik_flows.flow, [slug, "mino-provider-invalidation-flow"]]
     attrs:
       slug: "miconnect-invalidation-mino"
+  # RENAME (2026-11-27), the same shape: Archives MINO is retired (owner), so MinoWiki's sign-out
+  # redirect no longer names it. Renamed IN PLACE, so its binding on miconnect-invalidation-mino is
+  # kept rather than a second stage bound beside it; its target is repointed below. Dead once
+  # production has taken it.
   - model: authentik_stages_redirect.redirectstage
     conditions:
-      - !Find [authentik_stages_redirect.redirectstage, [name, "Archives MINO logout redirect"]]
+      - !Find [authentik_stages_redirect.redirectstage, [name, "miconnect-logout-redirect-archives"]]
     identifiers:
-      pk: !Find [authentik_stages_redirect.redirectstage, [name, "Archives MINO logout redirect"]]
+      pk: !Find [authentik_stages_redirect.redirectstage, [name, "miconnect-logout-redirect-archives"]]
     attrs:
-      name: "miconnect-logout-redirect-archives"
+      name: "miconnect-logout-redirect-mino"
   - model: authentik_flows.flow
     identifiers:
       slug: "miconnect-auth"
@@ -51,7 +55,8 @@ entries:
       slug: "miconnect-auth-cas"
     attrs:
       name: "miconnect-auth-cas"
-      title: "Connexion avec le CAS de l'École"
+      # A typographic apostrophe: an ASCII one reaches the loading card as `&#x27;` (45-consent.yaml, the title).
+      title: "Connexion avec le CAS de l’École"
       designation: "authentication"
       authentication: "require_unauthenticated"
       background: "no_background.png"
@@ -69,6 +74,8 @@ entries:
       name: "password-login"
       title: "Connexion par mot de passe"
       designation: "authentication"
+  # MinoWiki's sign-out: its one stage redirects to the wiki. Until Archives MINO was retired (owner,
+  # 2026-11-27) it redirected to the archives, so signing out of the WIKI ended on the archives.
   - model: authentik_flows.flow
     identifiers:
       slug: "miconnect-invalidation-mino"
@@ -115,10 +122,10 @@ entries:
       deny_message: "La connexion n'a pas abouti. Ce n'est pas ton compte : le service d'authentification de l'école (CAS) est revenu sans réponse valide. Retourne dans l'application et relance la connexion, elle aboutit généralement à la deuxième tentative."
   - model: authentik_stages_redirect.redirectstage
     identifiers:
-      name: "miconnect-logout-redirect-archives"
+      name: "miconnect-logout-redirect-mino"
     attrs:
       mode: "static"
-      target_static: "https://archives.canari-emse.fr/s/memoires-des-mines/"
+      target_static: "https://mino.emse.fr/"
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "miconnect-auth"]]
@@ -234,8 +241,55 @@ entries:
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "miconnect-invalidation-mino"]]
-      stage: !Find [authentik_stages_redirect.redirectstage, [name, "miconnect-logout-redirect-archives"]]
+      stage: !Find [authentik_stages_redirect.redirectstage, [name, "miconnect-logout-redirect-mino"]]
       order: 10
     attrs:
       evaluate_on_plan: true
       re_evaluate_policies: false
+  # CANARI'S PASSING LEAVE WITHOUT A RETURN (P1, 2026-12-04, docs/wiki/visitor-sign-in.md): where a
+  # passing computer's sign-out goes when MiConnect's end-session cannot come back (no usable id_token,
+  # or a leg that never returned). The authentik logout, then the school CAS's logout - both identity
+  # providers, no hint needed, no interactive stage (test-end-session.py drives it and pins that).
+  # Reached by URL only (`/if/flow/canari-passing-leave/`): no provider names it, and the brand NAMES
+  # its own logout (`default-invalidation-flow`, 70-brand.yaml) - left unset, the default lookup takes
+  # the first invalidation flow by slug, which would be this one. Nothing on the CAS is configured:
+  # its logout is a plain GET.
+  - model: authentik_flows.flow
+    identifiers:
+      slug: "canari-passing-leave"
+    attrs:
+      name: "canari-passing-leave"
+      title: "Tu es déconnecté de MiConnect."
+      designation: "invalidation"
+      authentication: "none"
+  - model: authentik_stages_redirect.redirectstage
+    identifiers:
+      name: "canari-passing-leave-cas"
+    attrs:
+      mode: "static"
+      target_static: "https://cas.emse.fr/cas/logout"
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, "canari-passing-leave"]]
+      stage: !Find [authentik_stages_user_logout.userlogoutstage, [name, "default-invalidation-logout"]]
+      order: 10
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, "canari-passing-leave"]]
+      stage: !Find [authentik_stages_redirect.redirectstage, [name, "canari-passing-leave-cas"]]
+      order: 20
+  # AUTHENTIK'S OWN TOTP SETUP FLOW, its TITLE only (2026-11-30). Set by hand in French on 2026-09-25
+  # with an ASCII apostrophe, which its loading card printed as `&#x27;` (45-consent.yaml, the title);
+  # still reachable - it is the configure flow of the live TOTP stage, offered under the MFA settings
+  # of the user interface. The other default flows retitled that day (`default-request`,
+  # `default-source-enrollment`) are named by nothing on production, so they are left alone.
+  # UPDATE-ONLY: the condition skips the entry while authentik's default blueprint has not made the
+  # flow yet, so an apply can never try to CREATE it from a title alone (it would fail, and fail the
+  # whole file).
+  - model: authentik_flows.flow
+    conditions:
+      - !Find [authentik_flows.flow, [slug, "default-authenticator-totp-setup"]]
+    identifiers:
+      slug: "default-authenticator-totp-setup"
+    attrs:
+      title: "Configurer l’authentification à deux facteurs"

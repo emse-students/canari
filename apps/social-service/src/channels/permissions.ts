@@ -101,12 +101,28 @@ export function roleGrantsChannelManagement(permissions: readonly string[]): boo
  * `channel.manage` and `workspace.manage` subsume `channel.moderate`.
  */
 export function roleGrantsModeration(permissions: readonly string[]): boolean {
-  return (
-    permissions.includes(CHANNEL_PERMISSIONS.MANAGE_MESSAGES) ||
-    permissions.includes(CHANNEL_PERMISSIONS.MANAGE_CHANNEL) ||
-    permissions.includes(CHANNEL_PERMISSIONS.MANAGE_WORKSPACE)
-  );
+  return MODERATION_GRANTING_PERMISSIONS.some((key) => permissions.includes(key));
 }
+
+/** The keys that grant moderation ({@link roleGrantsModeration}): `channel.moderate` and the two subsuming it. */
+export const MODERATION_GRANTING_PERMISSIONS: readonly ChannelPermission[] = [
+  CHANNEL_PERMISSIONS.MANAGE_MESSAGES,
+  CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+  CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+];
+
+/**
+ * The STORED spellings that grant moderation: {@link MODERATION_GRANTING_PERMISSIONS} and every legacy
+ * key the entity maps onto one of them on load (`ChannelRole.normalizePermissions`). What a statement
+ * reading `channel_roles.permissions` raw must compare with, so it answers as `roleGrantsModeration`
+ * does on the loaded row.
+ */
+export const MODERATION_GRANTING_STORED_KEYS: readonly string[] = [
+  ...MODERATION_GRANTING_PERMISSIONS,
+  ...Object.entries(LEGACY_PERMISSION_MAPPING)
+    .filter(([, mapped]) => MODERATION_GRANTING_PERMISSIONS.includes(mapped))
+    .map(([legacy]) => legacy),
+];
 
 /**
  * Whether a role lets its holder manage roles - create them, edit what they grant, assign them.

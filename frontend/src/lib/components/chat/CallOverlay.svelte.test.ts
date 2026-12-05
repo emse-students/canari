@@ -78,6 +78,7 @@ afterAll(adoptTransitionAnimations());
 function fakeService(state: CallState) {
   return {
     callState: writable<CallState>(state),
+    noteCallScreenShown: vi.fn(),
     remoteStream: writable<MediaStream | null>(null),
     remoteStreams: writable(new Map<string, MediaStream>()),
     isGroupCall: writable(false),
@@ -95,6 +96,7 @@ function fakeService(state: CallState) {
     reconnecting: writable(false),
     peerLost: writable(false),
     e2eProven: writable(false),
+    connectingWaitsFor: writable(null),
     localMicSuspended: writable(false),
     audioFocusHeld: writable(false),
     peerMicSuspended: writable(false),
@@ -793,5 +795,39 @@ describe('a group call (WP-GC2)', () => {
       m.call_group_audio_label()
     );
     expect(document.querySelector('[data-testid="call-group-grid"]')).toBeNull();
+  });
+
+  // An abort caused by our own cleanup (the stream going: pause, source cleared) says nothing of the
+  // gesture: a refusal already shown stays shown.
+  it('leaves "tap to hear" untouched when the start was interrupted by the sink release', async () => {
+    let rejectPlay: (e: unknown) => void = () => {};
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(
+      () => new Promise<void>((_, rej) => (rejectPlay = rej))
+    );
+    const service = fakeService('incall');
+    await render(service);
+    callView.setAudioBlocked(true);
+
+    service.remoteStream.set(new MediaStream());
+    flushSync();
+    service.remoteStream.set(null);
+    flushSync();
+    rejectPlay(new DOMException('interrupted', 'AbortError'));
+    await vi.waitFor(() => expect(logs.join('\n')).toContain('ended by the sink'));
+    expect(callView.audioBlocked).toBe(true);
+  });
+
+  // The OS or the WebView paused the sink during the call: the source is still attached, nothing of
+  // ours explains the abort, and a tap can play again.
+  it('says "tap to hear" when an abort arrives on a paused element with a live source', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(
+      new DOMException('interrupted', 'AbortError')
+    );
+    const service = fakeService('incall');
+    await render(service);
+
+    service.remoteStream.set(new MediaStream());
+    flushSync();
+    await vi.waitFor(() => expect(callView.audioBlocked).toBe(true));
   });
 });

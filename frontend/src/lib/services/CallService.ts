@@ -11,6 +11,7 @@ import { canari } from '../proto/canari.js';
 import {
   callEndReasonFromWire,
   groupHangupEndsRecord,
+  groupHangupStopsRing,
   encodeAppMessage,
   mkCallAnswered,
   mkCallBusy,
@@ -25,7 +26,21 @@ import { flushAppLogAtMilestone } from '$lib/utils/appLog';
 import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { countVideoInputs } from '$lib/reels/cameraAccess';
-import { takePendingCallAccept } from '$lib/stores/pendingCallAccept';
+import { takePendingCallAccept, whenNextCatchUp } from '$lib/stores/pendingCallAccept';
+import {
+  MlsSessionEndedError,
+  mlsReadyClient,
+  whenMlsReady,
+} from '$lib/composables/session/mlsReadiness';
+import { getTabLeadership } from '$lib/mls-client/tabLeader';
+import {
+  CallGroupSessionEndedError,
+  CallGroupUnprovenError,
+  callGroupUnreachable,
+  waitForCallGroupCurrent,
+  type CallGroupWait,
+  type CallGroupWaitingFor,
+} from './callGroupCurrent';
 import { getToken } from '$lib/stores/auth';
 import {
   buildCallAudioConstraints,
@@ -44,6 +59,7 @@ import {
 } from '$lib/utils/callKeys';
 import { GROUP_CALL_VERSION, roomTokenSeats } from '$lib/utils/callRoomToken';
 import { CallLeg, ONE_TO_ONE_LEG, peerAwayCauseOf, peerUserOf } from './callLeg';
+import { CallRoomOccupancy } from './callRoomOccupancy';
 import { callMediaKind, type CallTransformOptions } from '$lib/utils/callFrameAad';
 import {
   CallE2eBypassedError,
@@ -315,7 +331,7 @@ export async function inboundAudioPackets(pc: RTCPeerConnection): Promise<number
  * every frame to its leg by them.
  */
 export type SignalFrame =
-  | { type: 'Joined'; room_id?: string; resume_token?: string }
+  | { type: 'Joined'; room_id?: string; resume_token?: string; others?: number }
   | { type: 'PeerReady'; initiator: boolean; resumed?: boolean; peer?: string }
   | { type: 'PeerLeft'; peer?: string }
   | { type: 'PeerAway'; peer?: string; disposition?: string }
@@ -361,6 +377,18 @@ export function wireDescription(
  * through `call-service`'s two-person relay (`/api/call`, `mode: "p2p"`), MLS-derived keys for the
  * mandatory E2E frame transform, and Cloudflare TURN as the last-resort relay.
  */
+/**
+ * A call service read its client after it was RETIRED, or while the session holds another account
+ * than the one it was built for: nothing it would send may leave as that other account. Typed at
+ * the throw (`CallService.mlsService`), never told by its message.
+ */
+class CallServiceRetiredError extends Error {
+  constructor(why: string) {
+    super(`the call service is retired: ${why}`);
+    this.name = 'CallServiceRetiredError';
+  }
+}
+
 export class CallService {
   /**
    * THE CALL'S LEGS (WP-GC2): one peer connection, and its whole negotiation, per other participant
@@ -416,6 +444,31 @@ export class CallService {
   /** `performance.now()` at the user's tap (call or answer): the origin of `dur_ms`. */
   private tapAt: number | null = null;
   /**
+   * Epoch ms of the NATIVE tap that answered this call on a system surface (the intent's
+   * `acceptedAt`), or `null` for an answer in the page. The origin of the `[CallAccept] timing:`
+   * lines that say where an answer from the ring spends its time.
+   */
+  private nativeTapAt: number | null = null;
+  /** The join's wait for the call's own group ({@link waitForCallGroupCurrent}), while it runs. */
+  private callGroupWait: CallGroupWait | null = null;
+  /**
+   * Hangup notices held behind their group's proof after their call ended here ({@link endCall}),
+   * by call id: each leaves at the proof, or is dropped by {@link dropHeldHangup}. `caller` and
+   * `group` say whose hangup ends that call for everyone.
+   */
+  private readonly heldHangups = new Map<
+    string,
+    { wait: CallGroupWait; caller: string | null; group: boolean }
+  >();
+  /**
+   * Every call this service ended, for the session (`endCall`): an invite of one still queued
+   * behind its hangup - the ghost ring of an answer from the ring hung up during the wait - is
+   * never admitted again. Call ids are unique per call, so the set needs no clock.
+   */
+  private readonly endedCallIds = new Set<string>();
+  /** The call screen shapes already timed for this call ({@link noteCallScreenShown}). */
+  private screenShapesTimed = new Set<string>();
+  /**
    * `performance.now()` when the ring started: on the caller once the ring LEFT (the server's
    * fan-out answered, then the invite - the setup before it is the app's time, not the human's), on
    * the callee its page starting to ring (an answer from a system surface rings the page only as long as the join takes;
@@ -443,6 +496,12 @@ export class CallService {
    * the seat back after the old one dropped. Replaced by every `Joined`.
    */
   private resumeToken: string | null = null;
+  /**
+   * Who else holds a seat in this call's room, as the relay's frames say it - never as this
+   * device's legs say it (a leg that failed is not a participant gone). A group call's answer into
+   * an empty room and its `roomEmpty` hangup are read from it.
+   */
+  private readonly room = new CallRoomOccupancy();
   /** The signalling socket dropped after the room was joined and has not been resumed yet. */
   private signallingLost = false;
   /** Resume attempts since the loss; reset when a resume is joined. See the attempt budget. */
@@ -612,6 +671,11 @@ export class CallService {
    */
   public reconnecting = writable<boolean>(false);
   /**
+   * What a call answered on the ring waits for while it connects ({@link waitForCallGroupCurrent}):
+   * the network, or the conversation catching up - said on the call screen. `null` otherwise.
+   */
+  public connectingWaitsFor = writable<CallGroupWaitingFor | null>(null);
+  /**
    * THE UI's "<name> a perdu la connexion..." flag (`m.call_peer_lost()`): `true` while the other
    * party of a 1:1 call is AWAY (`PeerAway`: the relay saw its signalling socket die and holds its
    * seat for a resume) BEFORE this call's media ever connected. {@link reconnecting} is the
@@ -708,7 +772,44 @@ export class CallService {
   /** Ends the `callState` subscription that feeds {@link syncPageRingingCall}. */
   private pageRingUnsubscribe: (() => void) | null = null;
 
-  constructor(private mlsService: IMlsService) {
+  /** The session's client, read at each use: a login may replace it after this service was built. */
+  private readonly mlsSource: () => IMlsService;
+  /** The session's signed-in account, read at each use; `null` when the service is not bound. */
+  private readonly sessionAccount: (() => string | null) | null;
+  /** The account this service serves: the session's at construction, or its first one after. */
+  private boundAccount: string | null;
+  /** Set by {@link retire}: nothing is read or sent through this service any more. */
+  private retired = false;
+
+  /**
+   * The session's CURRENT client ({@link mlsSource}) - ONLY while the session holds the account
+   * this service was built for, and until it is retired.
+   *
+   * @throws {CallServiceRetiredError} once retired, or while another account holds the session: a
+   *   hangup or a key derivation of account A's call must never leave as account B.
+   */
+  private get mlsService(): IMlsService {
+    if (this.retired) throw new CallServiceRetiredError('a newer service holds the session');
+    if (this.sessionAccount) {
+      const now = this.sessionAccount();
+      if (this.boundAccount === null) this.boundAccount = now;
+      else if (now !== this.boundAccount) {
+        throw new CallServiceRetiredError('the session holds another account');
+      }
+    }
+    return this.mlsSource();
+  }
+
+  /**
+   * @param mls the session's client, or a getter of it - the session passes its holder's, so an
+   *   answer given before a login replaced the client joins on the live one.
+   * @param account the session's signed-in account: the client is read only while it is the one
+   *   this service was built for. Left out, the service is bound to no account (a test's client).
+   */
+  constructor(mls: IMlsService | (() => IMlsService), account?: () => string | null) {
+    this.mlsSource = typeof mls === 'function' ? mls : () => mls;
+    this.sessionAccount = account ?? null;
+    this.boundAccount = account?.() ?? null;
     // NO LEAF REFRESH IN A GROUP WHILE ONE OF ITS CALLS RINGS, IS SET UP OR RUNS. Each end derives
     // the media keys from the group's CURRENT epoch (`setupEncryption`), the caller before the
     // ring and the callee after the answer: a refresh in between - a read receipt sent while it
@@ -764,6 +865,32 @@ export class CallService {
       this.pageRingingCall = null;
       reportPageRingingCall(this.pageRingHolder, null);
     }
+  }
+
+  /**
+   * RETIRES this instance: the session replaced it (an account switch, a new client). Its call,
+   * if any, ends LOCALLY - the screen closes, nothing is sent, no record is written - because every
+   * send would leave through the session's client, which may now be another account's
+   * ({@link mlsService} throws from here on). Hangup notices held behind a group wait are dropped
+   * with their waits. Then it leaves the native ring's facts ({@link retireFromPageRing}).
+   * Idempotent.
+   */
+  public retire(why: string): void {
+    if (this.retired) return;
+    this.retired = true;
+    const state = get(this.callState);
+    if (state !== 'idle') {
+      appendLog(
+        `[Call] WARN call=${this.currentCallId} ended locally (state=${state}) - its service is retired: ${why}`
+      );
+    }
+    for (const [callId, held] of this.heldHangups) {
+      appendLog(`[Call] WARN hangup notice of ${callId} dropped - its service is retired`);
+      held.wait.stop();
+    }
+    this.heldHangups.clear();
+    if (state !== 'idle') this.cleanup();
+    this.retireFromPageRing();
   }
 
   /** Takes, moves or releases the leaf-refresh hold to follow the call's state and group. */
@@ -837,8 +964,14 @@ export class CallService {
     const signalDeviceId = (callMsg.deviceId ?? '').trim();
 
     if (callMsg.hangup) {
+      // The call's own end, from another device: a notice of ours still held for it says nothing
+      // more to anyone.
+      if (signalDeviceId !== currentDeviceId) this.dropHeldHangupOnEnd(senderNorm, callMsg);
       if (this.currentCallId === callMsg.callId) {
-        if (group && !this.groupHangupEnds(senderNorm, callMsg)) return;
+        if (group) {
+          this.onGroupHangup(senderNorm, callMsg);
+          return;
+        }
         // Remote origin. A device that was IN the 1:1 call writes its record from its own facts
         // (`endCall`); otherwise `handleCallSignalForChat` writes it from the same frame.
         this.endCall(false, callEndReasonFromWire(callMsg.endReason), true);
@@ -894,6 +1027,12 @@ export class CallService {
         appendLog('[Call] ignoring invite from own account on another device');
         return;
       }
+      // A CALL THIS DEVICE ALREADY ENDED never rings again: its invite still queued behind the
+      // answer (an answer from the ring, hung up while the group caught up) is history.
+      if (this.endedCallIds.has(callMsg.callId)) {
+        appendLog(`[Call] invite ${callMsg.callId} not rung - this device already ended that call`);
+        return;
+      }
       // The server's kill switch (`calls_mode`, B12): with calls closed the server refuses every
       // call request, so an invite that reaches us anyway (a caller on an older client, or one
       // that skipped the server) must not ring a call this estate does not allow.
@@ -905,7 +1044,9 @@ export class CallService {
       }
       // The conversation's call permission: the server already withheld the ring push, and the
       // in-app invite is the half it cannot read. The missed-call line is `handleCallSignalForChat`'s
-      // to write, from the same predicate, so the timeline has one writer.
+      // to write, from the same predicate, so the timeline has one writer. NEVER AWAITED: a ring does
+      // not wait on the network (missing a call is worse than an unwanted ring), so it reads the set in
+      // memory - the server's answer, else the device copy of the last one, else the default (rings).
       if (!notificationPreferences.callsAllowed(groupId)) {
         appendLog(
           `[Call] invite ${callMsg.callId} in ${groupId} not rung - calls are not allowed in this conversation`
@@ -978,9 +1119,11 @@ export class CallService {
    * permission, blocks) and is applied AGAIN by the room token this join asks for - a closed window
    * or a block set since is its `410`/`403`, an answer, not a guess.
    *
-   * Called by `pendingCallAccept.ts` once BOTH an intent is held and the session's socket has
-   * caught up (`ConnectionDeps.onCaughtUp`), whichever comes second; the intent is taken once
-   * ({@link takePendingCallAccept}).
+   * Called by `pendingCallAccept.ts` AS SOON AS an intent is held and this service is registered,
+   * whichever comes second; the intent is taken once ({@link takePendingCallAccept}). The call
+   * screen shows at once, connecting; only the join waits, and only for the call's OWN group to be
+   * proven current ({@link waitForCallGroupCurrent}) - never for the catch-up of every conversation,
+   * which was 10.7 s of a 1.8.2 answer (calls.md, "The answer joins on its own group").
    *
    * @param why What called it, for the log.
    */
@@ -988,6 +1131,18 @@ export class CallService {
     if (!CALLS_ENABLED) return;
     const intent = takePendingCallAccept();
     if (!intent) return;
+    // THE NATIVE RING IS THE LEADER'S: the leader holds the socket and the MLS state the join reads,
+    // and a follower never drains the native answer (`drainNativePendingCallAccept`). A follower
+    // that holds one anyway cannot join it and cannot hand it on: it is dropped, said at ERROR, and
+    // the call's ring is ended so the native call does not hang on an answer nobody serves.
+    if (getTabLeadership() === 'follower') {
+      appendLog(
+        `[Call] ERROR system-surface answer of call=${intent.callId} (${why}) reached a FOLLOWER tab - dropped, its ring ended`
+      );
+      showToast(m.call_answer_not_joinable_here(), 'error');
+      void this.endServerRing(intent.groupId, intent.callId, 'ended');
+      return;
+    }
     const state = get(this.callState);
     if (state !== 'idle' && state !== 'incoming' && this.currentCallId === intent.callId) {
       // This answer's call is already being joined, held, or just ended here: a second answer of
@@ -1000,7 +1155,8 @@ export class CallService {
     );
     if (state === 'incoming' && this.currentCallId === intent.callId) {
       // The invite did reach this device (it was online when it left): the same call, answered.
-      void this.acceptCall(intent.groupId, intent.callId);
+      this.nativeTapAt = intent.acceptedAt;
+      void this.acceptCall(intent.groupId, intent.callId, undefined, { awaitCallGroup: true });
       return;
     }
     if (state === 'ended') this.cleanup();
@@ -1016,12 +1172,72 @@ export class CallService {
     this.currentGroupId = intent.groupId;
     this.incomingCallerId = intent.callerId ? intent.callerId.toLowerCase() : null;
     this.incomingHasVideo = CALLS_VIDEO_ENABLED && intent.hasVideo;
+    this.nativeTapAt = intent.acceptedAt;
     this.callState.set('incoming');
     this.ringStartAt = performance.now();
     appendLog(
       `[Call] joining call=${intent.callId} from the system-surface answer - no invite awaited`
     );
-    void this.acceptCall(intent.groupId, intent.callId);
+    void this.acceptCall(intent.groupId, intent.callId, undefined, { awaitCallGroup: true });
+  }
+
+  /**
+   * ` (N ms after the native tap)` for an answer given on a system surface, empty otherwise - the
+   * suffix of every step line, so one reading of the log says where the time between the tap and the
+   * media went.
+   */
+  private sinceNativeTap(): string {
+    return this.nativeTapAt === null
+      ? ''
+      : ` (${Date.now() - this.nativeTapAt} ms after the native tap)`;
+  }
+
+  /**
+   * Said by the call screen whenever what it shows changes (`CallOverlay`): for an answer from the
+   * ring, the first moment the user sees the call in each shape - the full screen, or the banner the
+   * PIN lock leaves - timed once per shape. An invite that arrived first had the screen up already:
+   * the answer's own state change says it again, now that the tap is known.
+   */
+  public noteCallScreenShown(shape: 'full screen' | 'banner'): void {
+    if (this.nativeTapAt === null || this.screenShapesTimed.has(shape)) return;
+    this.screenShapesTimed.add(shape);
+    appendLog(`[CallAccept] timing: call screen shown as ${shape}${this.sinceNativeTap()}`);
+  }
+
+  /**
+   * Drops the hangup notice still held for `callId` ({@link endCall}): the call's end already
+   * reached the others by another way - `why` names it - so the notice would only repeat it. Its
+   * wait stops with it. A call with no held notice is a no-op.
+   */
+  private dropHeldHangup(callId: string, why: string): void {
+    const held = this.heldHangups.get(callId);
+    if (!held) return;
+    this.heldHangups.delete(callId);
+    appendLog(`[Call] hangup notice of ${callId} dropped - ${why}`);
+    held.wait.stop();
+  }
+
+  /**
+   * A hangup frame met a notice of ours still held for its call: dropped only when that frame
+   * ENDED the call for everyone - the 1:1 peer's hangup, or in a group call the caller's that ends
+   * the ring for all (`groupHangupEndsRecord`). Any other member leaving a group call ends nothing,
+   * and our notice still tells the others we left.
+   */
+  private dropHeldHangupOnEnd(senderNorm: string, callMsg: canari.ICallMsg): void {
+    const callId = callMsg.callId;
+    const held = callId ? this.heldHangups.get(callId) : undefined;
+    if (!callId || !held) return;
+    const fromCaller = held.caller !== null && senderNorm === held.caller;
+    const ends =
+      fromCaller &&
+      (!held.group || groupHangupEndsRecord(callEndReasonFromWire(callMsg.endReason)));
+    if (!ends) {
+      appendLog(
+        `[Call] hangup of ${callId} from ${senderNorm} ends nothing for everyone - our held notice stays`
+      );
+      return;
+    }
+    this.dropHeldHangup(callId, `${senderNorm}'s hangup already ended the call`);
   }
 
   /**
@@ -1110,20 +1326,34 @@ export class CallService {
   }
 
   /**
-   * Whether a GROUP call's hangup from `senderNorm` ends this device's part (WP-C11, decided
-   * 2026-11-13, reversible). One member's decline, or a participant leaving, ends nothing for the
-   * others - the call ends when the last other participant has left the room ({@link closeLeg}).
-   * Only the CALLER's unanswered end (cancelled, or its window closed) stops a ring still sounding
-   * here: no room is open for this device to join.
+   * A GROUP call's hangup from `senderNorm` (WP-C11, decided 2026-11-13, reversible). One member's
+   * decline, or a participant leaving, ends nothing for the others - the call ends when the last
+   * other participant has left the room ({@link closeLeg}). A ring still sounding here stops on two
+   * facts only ({@link groupHangupStopsRing}): the CALLER's unanswered end (cancelled, or its window
+   * closed) - its outcome closes the record - or the LAST participant leaving an answered call
+   * (`roomEmpty`): no room is left to join, and this device writes its own missed record.
    */
-  private groupHangupEnds(senderNorm: string, callMsg: canari.ICallMsg): boolean {
+  private onGroupHangup(senderNorm: string, callMsg: canari.ICallMsg): void {
     const outcome = callEndReasonFromWire(callMsg.endReason);
     const ringing = get(this.callState) === 'incoming';
-    const ends = ringing && senderNorm === this.incomingCallerId && groupHangupEndsRecord(outcome);
+    const stop = ringing
+      ? groupHangupStopsRing(callMsg, senderNorm === this.incomingCallerId)
+      : null;
+    const verdict =
+      stop === 'caller-ended'
+        ? 'the caller ended the ring, it stops here'
+        : stop === 'room-empty'
+          ? 'the last participant left the room, the ring stops here'
+          : 'the call goes on for this device';
     appendLog(
-      `[Call] group call ${callMsg.callId}: hangup from ${senderNorm} (outcome=${outcome ?? 'answered'}) - ${ends ? 'the caller ended the ring, it stops here' : 'the call goes on for this device'}`
+      `[Call] group call ${callMsg.callId}: hangup from ${senderNorm} (outcome=${outcome ?? 'answered'}${callMsg.roomEmpty ? ', room empty' : ''}) - ${verdict}`
     );
-    return ends;
+    if (stop === 'caller-ended') {
+      // Remote origin: `handleCallSignalForChat` writes this call's record from the same frame.
+      this.endCall(false, outcome, true);
+    } else if (stop === 'room-empty') {
+      this.missIncomingGroupCall(callMsg.callId!, 'stopped ringing: the room it rang for is empty');
+    }
   }
 
   /**
@@ -1133,9 +1363,22 @@ export class CallService {
    * for this device, so it writes its own missed record, then stops ringing.
    */
   private ringOutIncoming(callId: string): void {
+    if (this.incomingKind === 'group') {
+      this.missIncomingGroupCall(callId, 'rang out here');
+      return;
+    }
+    this.dismissIncomingCall();
+  }
+
+  /**
+   * A GROUP call stops ringing on this device unanswered while the others' hangups carry no outcome
+   * (someone else answered it): nobody writes this device's record, so it writes its own missed
+   * one, then stops ringing. `why` names the fact that stopped it.
+   */
+  private missIncomingGroupCall(callId: string, why: string): void {
     const groupId = this.currentGroupId;
-    if (this.incomingKind === 'group' && groupId) {
-      appendLog(`[Call] group call ${callId} rang out here - recorded as missed on this device`);
+    appendLog(`[Call] group call ${callId} ${why} - recorded as missed on this device`);
+    if (groupId) {
       void this.chatNotifier?.onCallEnded(
         groupId,
         callId,
@@ -1185,9 +1428,13 @@ export class CallService {
     appMsgPartial: canari.IAppMessage,
     sentAt?: number
   ): Promise<EventTime> {
+    return this.sendMlsNotification(groupId, this.callSignalFrame(appMsgPartial), sentAt);
+  }
+
+  /** The frame {@link sendCallSignal} sends, shaped NOW for the call's kind (a held send keeps it). */
+  private callSignalFrame(appMsgPartial: canari.IAppMessage): canari.IAppMessage {
     const group = this.groupCall || this.incomingKind === 'group';
-    const msg = group ? asGroupCallSignal(appMsgPartial) : appMsgPartial;
-    return this.sendMlsNotification(groupId, msg, sentAt);
+    return group ? asGroupCallSignal(appMsgPartial) : appMsgPartial;
   }
 
   /**
@@ -1409,8 +1656,19 @@ export class CallService {
     return seq === this.callSetupSeq && state !== 'idle' && state !== 'ended';
   }
 
-  /** Accepts an incoming call after the user taps accept. */
-  public async acceptCall(groupId: string, callId: string, video?: boolean) {
+  /**
+   * Accepts an incoming call after the user taps accept.
+   *
+   * @param opts.awaitCallGroup the answer came from a system surface, possibly while this device is
+   *   still catching up: the screen goes to `incall` (connecting) at once, and the setup waits for
+   *   the call's own group to be proven current first ({@link waitForCallGroupCurrent}).
+   */
+  public async acceptCall(
+    groupId: string,
+    callId: string,
+    video?: boolean,
+    opts: { awaitCallGroup?: boolean } = {}
+  ) {
     if (get(this.callState) !== 'incoming') return;
 
     this.currentGroupId = groupId;
@@ -1430,6 +1688,54 @@ export class CallService {
       }
       this.callState.set('incall');
       this.markAnswered('this device answered');
+      /** What the keys and the "answered" notice wait for: the call's group proven current. */
+      let groupProof: Promise<unknown> = Promise.resolve();
+      if (opts.awaitCallGroup) {
+        appendLog(`[CallAccept] timing: call screen asked for${this.sinceNativeTap()}`);
+        // THE KEYS AND THE "ANSWERED" NOTICE NEED THE CALL'S GROUP AT ITS CURRENT EPOCH, and nothing
+        // else the session catches up on changes them: only they wait for the proof. The token, the
+        // ICE servers and the microphone wait only for MLS to be up for this session, so nothing
+        // reaches the server or the hardware for a session that is not there (a cold start's PIN).
+        const wait = waitForCallGroupCurrent(
+          {
+            // THE SESSION'S CURRENT CLIENT, read when MLS is up: an answer given at the PIN gate,
+            // whose login was retried on a new client, joins on the live one.
+            mls: () => {
+              try {
+                return this.mlsService;
+              } catch (e: unknown) {
+                if (e instanceof CallServiceRetiredError) {
+                  throw new CallGroupSessionEndedError(groupId, e);
+                }
+                throw e;
+              }
+            },
+            whenMlsReady,
+            isReadyClient: (client) => mlsReadyClient() === client,
+            whenNextCatchUp,
+            onWaiting: (reason) => {
+              if (this.setupLive(seq)) this.connectingWaitsFor.set(reason);
+            },
+            log: appendLog,
+          },
+          groupId,
+          callId
+        );
+        this.callGroupWait = wait;
+        await this.timedStep('mls-ready', () => wait.mlsReady);
+        this.assertSetupLive(seq, 'after MLS was ready');
+        appendLog(`[CallAccept] timing: the setup starts${this.sinceNativeTap()}`);
+        groupProof = this.timedStep('call-group-current', () => wait.proof).then(() => {
+          // Only THIS call's handle: a later call may hold the field by now.
+          if (this.callGroupWait === wait) this.callGroupWait = null;
+          // A hang-up during the wait keeps it running for its own notice (`endCall`): the proof
+          // then reaches a call that is over, and nothing of the join may follow it.
+          if (get(this.callState) !== 'incall' || !this.setupLive(seq)) {
+            throw new CallSetupAbandonedError('its group was proven after the call ended');
+          }
+          appendLog(`[CallAccept] timing: the keys may be derived${this.sinceNativeTap()}`);
+        });
+      }
       // FOUR STEPS SIDE BY SIDE, joined before the room: none needs another's result. Serial, they
       // were 1.2-2.6 s of "connecting" (Android 1.5.3, 2026-10-31). Each logs its own duration.
       // - The token is where the server refuses (a block set while the call rang, a closed window),
@@ -1449,6 +1755,11 @@ export class CallService {
         this.assertSetupLive(seq, 'after the room token');
         this.currentRoomToken = roomToken;
         this.adoptCallKind(roomToken, 'the room token', kindFromInvite);
+      });
+      // The notice leaves once the token is in hand (a refused answer tells nobody) AND the group is
+      // current (it is sent in that group, at that epoch).
+      const answered = Promise.all([token, groupProof]).then(() => {
+        this.assertSetupLive(seq, 'before the answered notice');
         this.announceAnswered(groupId, callId);
       });
       const keys = () => this.setupEncryption(groupId, callId, 'callee', seq);
@@ -1456,18 +1767,46 @@ export class CallService {
         token,
         this.timedStep('ice-servers', () => this.fetchIceServers(groupId, callId)),
         this.timedStep('media', () => this.setupMedia(useVideo, seq)),
-        this.timedStep('keys', () => (kindFromInvite ? keys() : token.then(keys))),
+        this.timedStep('keys', () =>
+          groupProof.then(() => (kindFromInvite ? keys() : token.then(keys)))
+        ),
+        answered,
       ]);
       this.assertSetupLive(seq, 'after the parallel setup');
       this.adoptIceServers(ice);
       this.installBackgroundHandler();
       await this.timedStep('join', () => this.connectSignalling(callId, seq));
       this.assertSetupLive(seq, 'after the join');
+      if (this.endIfAnsweredIntoEmptyRoom(callId)) return;
+      if (opts.awaitCallGroup) {
+        appendLog(`[CallAccept] timing: joined the room${this.sinceNativeTap()}`);
+      }
       this.syncCallPresence(true);
     } catch (e) {
       // The call already ended (and was cleaned up, or is showing its summary): nothing to undo,
       // and a step that failed BECAUSE it ended (its socket closed under it) is no failure to show.
       if (e instanceof CallSetupAbandonedError) return;
+      // THE GROUP CANNOT BE PROVEN CURRENT - an answer, not a wait: the call fails visibly, and
+      // nothing is sent in a group at an epoch nobody else holds (the server's ring-end still stops
+      // the rings). What happens to the group was decided once, at the wait's settlement.
+      if (e instanceof CallGroupUnprovenError) {
+        const unreachable = callGroupUnreachable(e.kind);
+        appendLog(
+          `[Call] ${unreachable ? 'WARN' : 'ERROR'} call=${callId} not joined (${e.kind}) - ${e.message}`
+        );
+        if (!this.setupLive(seq)) return;
+        showToast(unreachable ? m.call_group_unreachable() : m.call_group_not_current(), 'error');
+        void this.endServerRing(groupId, callId, 'ended');
+        this.endCall(false, undefined, false, true);
+        return;
+      }
+      // THE SESSION ENDED UNDER THE WAIT (a sign-out, an account switch): no failure to show, and
+      // nothing sent through a client that is gone - the screen simply closes.
+      if (e instanceof CallGroupSessionEndedError || e instanceof MlsSessionEndedError) {
+        appendLog(`[Call] call=${callId} set aside - the session ended before it could join`);
+        if (this.setupLive(seq)) this.cleanup();
+        return;
+      }
       if (!this.setupLive(seq)) {
         appendLog(`[Call] a setup step failed after its call ended: ${String(e)} - not reported`);
         return;
@@ -1477,6 +1816,36 @@ export class CallService {
       showToast(describeCallFailure(e), 'warning');
       this.endCall(true, undefined, false, true);
     }
+  }
+
+  /**
+   * An answer to a GROUP call whose room every other participant already left: the relay's
+   * `Joined` said `others: 0`, so no `PeerReady` will ever come and nothing else would end it - a
+   * room holding nobody, microphone open. The fact ends it, never a timer: the call ends here as an
+   * answered call (no missed record - this device did answer), and its hangup says the room is
+   * empty. The CALLER never comes here: its room is empty by design until someone answers. A relay
+   * older than the count states nothing, and the call waits for a pairing as it always did.
+   * Returns whether the call was ended.
+   */
+  private endIfAnsweredIntoEmptyRoom(callId: string): boolean {
+    if (!this.groupCall) return false;
+    const others = this.room.statedAtJoin;
+    if (others === null) {
+      appendLog(
+        `[Call] group call ${callId}: the relay states no seat count (a relay older than its others field) - waiting for a pairing, an empty room cannot be told`
+      );
+      return false;
+    }
+    if (others > 0) {
+      appendLog(`[Call] group call ${callId}: answered, ${others} other seat(s) held in the room`);
+      return false;
+    }
+    appendLog(
+      `[Call] group call ${callId}: answered into an EMPTY room (others=0) - every other participant already left, the call ends here`
+    );
+    showToast(m.call_group_already_over(), 'info');
+    this.endCall(true);
+    return true;
   }
 
   /**
@@ -1530,6 +1899,16 @@ export class CallService {
     // and the relay's `PeerLeft`), and a second pass would write a second "call ended" message.
     const state = get(this.callState);
     if (state === 'idle' || state === 'ended') return;
+    if (callId) this.endedCallIds.add(callId);
+    // A KEY WAIT STILL RUNNING is taken off the call here, not by the summary's cleanup. If a hangup
+    // notice is to leave, it is held behind that wait's proof - sent at the group's current epoch,
+    // never at one the caller may have left - and the wait goes on for it alone; otherwise it stops.
+    const pendingWait = this.callGroupWait;
+    this.callGroupWait = null;
+    const holdNotice = notify && pendingWait !== null && !pendingWait.settled;
+    if (pendingWait && !holdNotice) pendingWait.stop();
+    // Priority in the drain serves a live call only: the held notice waits without it.
+    if (holdNotice) pendingWait?.releaseLead();
     // Captured BEFORE cleanup: 'calling' means nobody answered yet (ring cancellation).
     const wasCalling = state === 'calling';
     // Typed, and only for a call nobody answered: incoming = a ring this device refused; calling =
@@ -1572,11 +1951,57 @@ export class CallService {
     // can hold it for minutes, and a kill meanwhile would leave the row unfinalised); the server's
     // acceptance is patched in once the send answers (`onCallEndAnswered`).
     let hangup: Promise<EventTime | null> = Promise.resolve(null);
+    // A GROUP call's room, as the relay last said it: whether other users still hold seats, and
+    // whether this device leaving it leaves it EMPTY - which its hangup says, so a member still rung
+    // for a room nobody is in stops ringing. A device that never sat in the room (a decline, a
+    // setup that failed before its join) claims nothing.
+    const othersInRoom = this.groupCall ? this.room.count : 0;
+    const roomEmpty = this.groupCall && this.room.leavesEmpty;
+    /** This device's id for the hangup - none when the service may no longer send. */
+    let ownDeviceId: string | null = null;
     if (notify && groupId && callId) {
-      hangup = this.sendCallSignal(
-        groupId,
-        mkCallHangup(callId, this.mlsService.getDeviceId(), outcome),
-        endedAt
+      try {
+        ownDeviceId = this.mlsService.getDeviceId();
+      } catch (e: unknown) {
+        if (!(e instanceof CallServiceRetiredError)) throw e;
+        appendLog(`[Call] WARN hangup of ${callId} not sent - ${e.message}`);
+      }
+    }
+    if (ownDeviceId !== null && groupId && callId) {
+      const frame = this.callSignalFrame(mkCallHangup(callId, ownDeviceId, outcome, roomEmpty));
+      const send = () => this.sendMlsNotification(groupId, frame, endedAt);
+      if (holdNotice && pendingWait) {
+        appendLog(
+          `[Call] hangup notice of ${callId} held until its group is proven current - the screen and the record do not wait`
+        );
+        this.heldHangups.set(callId, {
+          wait: pendingWait,
+          caller: this.incomingCallerId,
+          group: this.groupCall || this.incomingKind === 'group',
+        });
+      }
+      /** Whether the held notice is still owed: not dropped, never sent twice. */
+      const stillHeld = () => {
+        if (this.heldHangups.get(callId)?.wait !== pendingWait) return false;
+        this.heldHangups.delete(callId);
+        return true;
+      };
+      hangup = (
+        holdNotice && pendingWait
+          ? pendingWait.proof.then(
+              () => (stillHeld() ? send() : null),
+              (e: unknown) => {
+                if (stillHeld()) {
+                  const ended =
+                    e instanceof CallGroupSessionEndedError || e instanceof MlsSessionEndedError;
+                  appendLog(
+                    `[Call] ${ended ? 'WARN' : 'ERROR'} hangup notice of ${callId} not sent - its group was never proven current: ${String(e)}`
+                  );
+                }
+                return null;
+              }
+            )
+          : send()
       ).catch((e: unknown) => {
         console.error(
           `[Call] hangup of ${callId} not sent - its record carries no server time: ${String(e)}`
@@ -1588,16 +2013,22 @@ export class CallService {
       // every member's ring, so it is not sent while other participants are still in the call: a
       // member still ringing may join them. A member's own ring-end stops only that member's
       // devices on the server, as a decline should.
-      const othersRemain = this.groupCall && this.connectedLegCount() > 0;
-      if (othersRemain) {
+      if (othersInRoom > 0) {
         appendLog(
-          `[Call] group call ${callId}: ${this.connectedLegCount()} participant(s) still in it - no ring-end, the members still rung may join them`
+          `[Call] group call ${callId}: ${othersInRoom} participant(s) still in the room - no ring-end, the members still rung may join them`
         );
       } else {
+        if (roomEmpty) {
+          appendLog(
+            `[Call] group call ${callId}: this device leaves the room empty - said on its hangup`
+          );
+        }
+        // `room-empty` (WP-GC7) names the fact that closed the ring: the answered call's last
+        // participant left. The server decides what it reaches (the caller's: every member).
         void this.endServerRing(
           groupId,
           callId,
-          wasCalling && !this.peerArrived ? 'cancelled' : 'ended'
+          wasCalling && !this.peerArrived ? 'cancelled' : roomEmpty ? 'room-empty' : 'ended'
         );
       }
     }
@@ -1689,7 +2120,15 @@ export class CallService {
 
   /** Publishes Redis-backed call presence so sibling devices can detect an active call. */
   private syncCallPresence(active: boolean): void {
-    const deviceId = this.mlsService.getDeviceId();
+    let deviceId: string;
+    try {
+      deviceId = this.mlsService.getDeviceId();
+    } catch (e: unknown) {
+      // A retired service's presence is not published: the session may hold another account now.
+      if (!(e instanceof CallServiceRetiredError)) throw e;
+      appendLog(`[Call] WARN call presence (active=${active}) not published - ${e.message}`);
+      return;
+    }
     if (!deviceId?.trim()) return;
 
     void publishCallPresence({
@@ -1730,7 +2169,13 @@ export class CallService {
     this.e2eProven.set(false);
     this.clearRingTimer();
     this.clearResumeTimer();
+    // A join still waiting for its group stops here: its lead on the drain ends with the call.
+    this.callGroupWait?.stop();
+    this.callGroupWait = null;
     this.tapAt = null;
+    this.nativeTapAt = null;
+    this.connectingWaitsFor.set(null);
+    this.screenShapesTimed.clear();
     this.ringStartAt = null;
     this.answeredAt = null;
     this.ringMs = null;
@@ -1739,6 +2184,7 @@ export class CallService {
     this.ringWindowOpen = false;
     this.peerArrived = false;
     this.resumeToken = null;
+    this.room.reset();
     this.signallingLost = false;
     this.resumeAttempts = 0;
     this.resumeInFlight = false;
@@ -1864,12 +2310,13 @@ export class CallService {
   /**
    * Stops the system-surface rings on every member device (WP-XP-5): POST /api/calls/ring-end.
    * `reason`: 'answered' (someone picked up), 'cancelled' (caller gave up before pickup),
-   * 'ended' (call over). Best-effort - the 60s local timeout covers a lost signal.
+   * 'ended' (call over), 'room-empty' (a GROUP call's last participant left, WP-GC7). Best-effort -
+   * the 60s local timeout covers a lost signal.
    */
   private async endServerRing(
     groupId: string,
     callId: string,
-    reason: 'answered' | 'cancelled' | 'ended'
+    reason: 'answered' | 'cancelled' | 'ended' | 'room-empty'
   ) {
     try {
       const { historyUrl } = resolveMlsPublicUrls();
@@ -2296,6 +2743,9 @@ export class CallService {
           appendLog(`[Call] unparseable signalling frame: ${String(err)}`);
           return;
         }
+        // The room's occupancy follows the relay's frames in the order they arrive, BEFORE any
+        // queued step runs: a hangup between two frames reads the room as the relay last said it.
+        this.trackRoomSeat(frame);
         if (frame.type === 'Joined') {
           clearTimers();
           joined = true;
@@ -2324,6 +2774,29 @@ export class CallService {
         void this.serialized(`signalling ${frame.type}`, () => this.handleSignalFrame(frame));
       };
     });
+  }
+
+  /**
+   * Keeps {@link room} in step with the relay: `Joined` seats this device with the count it states,
+   * `PeerReady` / `PeerAway` name another user's seat, `PeerLeft` frees one. A `PeerLeft` naming
+   * nobody is this device's own seat taken by a sibling - the call ends on it, and `cleanup` resets
+   * the room.
+   */
+  private trackRoomSeat(frame: SignalFrame): void {
+    switch (frame.type) {
+      case 'Joined':
+        this.room.joined(frame.others);
+        return;
+      case 'PeerReady':
+      case 'PeerAway':
+        if (frame.peer) this.room.named(peerUserOf(frame.peer));
+        return;
+      case 'PeerLeft':
+        if (frame.peer) this.room.left(peerUserOf(frame.peer));
+        return;
+      default:
+        return;
+    }
   }
 
   /**
@@ -3244,16 +3717,11 @@ export class CallService {
     this.updateReconnecting();
     if (this.legs.size > 0) return;
     appendLog('[Call] the last other participant left the group call - it ends here');
-    // Notified: the hangup ends nothing for anyone (it carries no unanswered outcome), and the
-    // ring-end stops the system rings of members still rung for a room nobody is in any more.
+    // Notified: the hangup carries no unanswered outcome, so it ends nobody's call; when the relay
+    // says no other seat is held, it says `roomEmpty` and a member still rung in the app stops
+    // ringing (`onGroupHangup`). A leg that failed while its participant is still seated leaves the
+    // room occupied: nothing is claimed.
     this.endCall(true);
-  }
-
-  /** The legs whose party is in the call now (paired, not away): who a leaving caller leaves. */
-  private connectedLegCount(): number {
-    let n = 0;
-    for (const leg of this.legs.values()) if (leg.arrived && !leg.away && leg.pc) n += 1;
-    return n;
   }
 
   /**
@@ -4276,7 +4744,7 @@ export class CallService {
       this.connectMs = performance.now() - this.answeredAt;
     }
     appendLog(
-      `[Call] E2E proven: this device encrypted a frame and decrypted one from ${this.groupCall ? 'every participant' : 'the peer'} (connect_ms=${this.connectMs === null ? '-' : Math.round(this.connectMs)})`
+      `[Call] E2E proven: this device encrypted a frame and decrypted one from ${this.groupCall ? 'every participant' : 'the peer'} (connect_ms=${this.connectMs === null ? '-' : Math.round(this.connectMs)})${this.sinceNativeTap()}`
     );
   }
 

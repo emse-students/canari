@@ -183,6 +183,8 @@ jobs:
           HANDOFF_SIGNING_KEY: ${{ secrets.HANDOFF_SIGNING_KEY }}
           # The READ-ONLY MiConnect account a handoff mint asks whether the user may enter (F3-bound).
           MICONNECT_READER_TOKEN: ${{ secrets.MICONNECT_READER_TOKEN }}
+          # The shared secret MiConnect's push of a completed Alumni merge carries (D54, 85-alumni-merge-push.yaml).
+          MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET: ${{ secrets.MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET }}
           GOOGLE_SAFE_BROWSING_API_KEY: ${{ secrets.GOOGLE_SAFE_BROWSING_API_KEY }}
           KLIPY_API_KEY: ${{ secrets.KLIPY_API_KEY }}
           ANDROID_APP_LINK_SHA256: ${{ secrets.ANDROID_APP_LINK_SHA256 }}
@@ -346,6 +348,25 @@ jobs:
               ;;
           esac
 
+      # NO CACHED DECISION ON MICONNECT, THEN THE GATE (2026-11-30). The authorization flow decides at
+      # PLAN time whether the terms or the Alumni step is owed (45-consent.yaml), and authentik caches a
+      # plan per flow and account and a policy result per session and account for 300 s by default: a
+      # cached plan could OMIT a stage that is owed (an impersonation's plan replayed for the person,
+      # another session's plan skipping its reminder, a date boundary crossed). `set-caches` writes
+      # AUTHENTIK_CACHE__TIMEOUT_FLOWS/POLICIES=0 into the stack's `.env` (backed up first; the one file
+      # of the stack this runner may write, which compose hands to server and worker) and recreates
+      # server and worker ONLY when that changed something or they do not run with it; `caches` then
+      # REFUSES unless `docker inspect` shows both at 0 in BOTH containers. Either failing fails this
+      # step, so the blueprints below never apply onto a MiConnect that caches its plans. Run on a kept
+      # newer version too: the setting is the stack's, whatever its version.
+      # infrastructure/authentik/deploy-stack.sh; docs/wiki/infrastructure/authentik.md.
+      - name: Put MiConnect's cache timeouts at 0, and refuse its blueprints without them
+        working-directory: ${{ env.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          bash infrastructure/authentik/deploy-stack.sh set-caches --project miconnect
+          bash infrastructure/authentik/deploy-stack.sh caches --project miconnect
+
       # MICONNECT'S CONFIGURATION IS THE BLUEPRINTS IN THIS TREE, applied on every stable release.
       # The runner lives on the host MiConnect runs on, so it reaches the worker container directly;
       # the blueprints travel on stdin, so nothing is copied into the MiConnect directory. ONE transaction:
@@ -362,6 +383,8 @@ jobs:
       # keeps the applier's own status.
       - name: Apply MiConnect's blueprints
         if: ${{ steps.miconnect-version.outputs.outcome != 'kept-newer' }}
+        # A step with an `if:` and no status function still runs only when every step above succeeded:
+        # a failed cache step below the version deploy stops the job HERE, before any blueprint.
         working-directory: ${{ env.DEPLOY_PATH }}
         run: |
           set -euo pipefail

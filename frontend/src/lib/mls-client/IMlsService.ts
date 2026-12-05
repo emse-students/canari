@@ -1,5 +1,6 @@
 import type { DeliveryRefusalReason } from './mlsDeliveryHttp';
 import type { GraineSignatureEngine } from '$lib/crypto/graineV2';
+import type { BaseStoreRefusal } from './baseStoreAnswer';
 import type { HistorySealEngine } from '$lib/crypto/historySeal';
 import type { AuthorVerdict } from '$lib/crypto/messageAuthorship';
 import type { DatedKeyPackage } from './keyPackages';
@@ -97,7 +98,35 @@ export type WelcomeRequestAnswer =
     }
   /** The server REFUSED the ask on membership (`DeliveryRefusal`): no seat, so nothing was put. */
   | { status: 'refused'; reason: DeliveryRefusalReason }
+  /**
+   * The server ANSWERED the ask itself: this device's seat already holds what a member's Add would
+   * give it, so no member was asked (the commit gate would refuse that Add, `admit_redundant`).
+   * `welcome_queued`: the admission's Welcome is in this device's own mailbox - the drain delivers
+   * it. `active`: the seat says this device joined; a device asking anyway has lost the group, so it
+   * demotes its own seat AT `seatStamp` - the seat's last write as the server read it - and asks again
+   * (`askAMemberToReAddUs`). A seat written since that stamp is not demoted (`SEAT_CHANGED`).
+   */
+  | { status: 'answered'; cause: 'active' | 'welcome_queued'; seatStamp?: string }
   | null;
+
+/**
+ * What became of a device's report of its own seat (`POST mls/invitations/status`), as a value the
+ * caller DECIDES on - the report itself never throws.
+ *
+ * - `reported`: the server wrote the seat.
+ * - `refused`: the server ANSWERED no - a 4xx carrying the server's typed refusal `code`
+ *   (`NOT_A_MEMBER` with `no_seat`, `kicked`, `not_on_roster`...; `SEAT_CHANGED`). A refusal is an
+ *   answer; repeating the same report cannot change it.
+ * - `unanswered`: nobody said what became of the seat - a transport failure, a 5xx (the report may or
+ *   may not have been written), or a 4xx WITHOUT the server's code: a proxy's 404, a firewall's 403,
+ *   a 408 or an unrenewed 401 is somebody else speaking, never the seat's answer. The one outcome a caller holding a Welcome's ACK must NOT
+ *   acknowledge on: the commit gate reads an admitted `pending` seat whose Welcome is gone as a lost
+ *   Welcome and lets a member re-Add it, so the Welcome stays queued until the report is answered.
+ */
+export type InvitationReportOutcome =
+  | { kind: 'reported' }
+  | { kind: 'refused'; status: number; code: string | null; reason: string | null }
+  | { kind: 'unanswered'; status: number | null };
 
 /**
  * What a `no_peer_online` answer says about the requester's group, read by the server IN THAT SAME
@@ -160,7 +189,8 @@ export interface DistributionGroupInfoTransport {
   } | null>;
   /**
    * Publishes a committed base. Monotonic on the far side: `stored: false` is a base that was not
-   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors.
+   * newer, or a first publish lost to a concurrent one - legitimate outcomes, not errors - unless
+   * `refused` names a cause (a base ahead of the group), which the reader must not take for either.
    */
   publish(
     scope: DistributionScope,
@@ -177,7 +207,7 @@ export interface DistributionGroupInfoTransport {
      * not answer. A private salon with two members did not work. Found on prod 2026-08-20.
      */
     deviceId: string
-  ): Promise<{ stored: boolean }>;
+  ): Promise<{ stored: boolean; refused?: BaseStoreRefusal }>;
 }
 
 /**
@@ -202,7 +232,8 @@ export type ExternalJoinOutcome =
       alreadyHeld?: true;
       /**
        * Set only when THIS call's commit was accepted and the tree it was built on held no leaf of
-       * this account (`no-leaf-of-user`, read under `asAFurtherDevice: 'ask'`): the epoch that
+       * this account (`no-leaf-of-user`, on a conversation join that did not pass
+       * `asANewPerson: 'ask'` - a 1:1): the epoch that
        * commit created - the entry every member reports as `[UNINVITED_ENTRY]`, which the caller
        * reports too, as the entrant (`reportOwnUninvitedEntry`).
        */
@@ -239,6 +270,13 @@ export type ExternalJoinOutcome =
    * member says as one nobody made. Its door is a member's Add; the caller asks for it.
    */
   | { joined: false; reason: 'further_device' }
+  /**
+   * NOT ATTEMPTED (`asANewPerson: 'ask'`, a GROUP conversation): the served tree holds no leaf of
+   * this device's user, so the commit would be an entry no member made - the one a group's admission
+   * rule names `Uninvited`. A new person's door is a member's Add; the caller asks for it and never
+   * joins by itself (slice 3 of the admission fix-forward).
+   */
+  | { joined: false; reason: 'no_leaf_of_user' }
   /**
    * NOT ATTEMPTED (`welcomeOwed: 'ask'`): the seat served WITH the base this attempt would build on
    * says somebody else's Welcome is this device's door - `welcome-queued` or `add-in-flight`.
@@ -451,6 +489,18 @@ export class LocalStateNotReadyError extends Error {
   }
 }
 
+/** Where a commit of this device stands for a group ({@link IMlsService.ownCommitState}). */
+export type OwnCommitState = 'none' | 'in-flight' | 'unresolved';
+
+/** What a commit-log catch-up did ({@link IMlsService.catchUpFromCommitLog}). */
+export type CommitLogCatchUp = 'healed' | 'held' | 'still-behind' | 'unreachable';
+
+/**
+ * Where the listing of this device's mailbox stands on the current link
+ * ({@link IMlsService.mailboxListing}).
+ */
+export type MailboxListing = 'listed' | 'pending' | 'unlisted';
+
 /**
  * What a pending {@link IMlsService.whenGroupDrained} rejects with when its service is destroyed
  * (sign-out): the group will never be drained by THIS client, and a waiter left pending would hold
@@ -610,6 +660,29 @@ export function isMlsManagerAbsent(error: unknown): boolean {
  * this device and reopens it at the PIN gate); the type tells the resume sequence to stop rather than
  * run its later steps on a session that is ending.
  */
+/**
+ * True when the native resume reload could not OPEN the saved state with this session's key - the
+ * key does not decode, or `mls.bin` does not decrypt or parse under it (`MLS_RELOAD_UNREADABLE` of
+ * `state.rs`, read as a code like {@link isMlsManagerAbsent}, never the sentence after it). Retrying
+ * cannot change that: the session reopens at the PIN gate, which opens the state as the disk holds it.
+ */
+export function isMlsReloadUnreadable(error: unknown): boolean {
+  return /\bMLS_RELOAD_UNREADABLE:/.test(String(error));
+}
+
+/**
+ * Thrown by {@link IMlsService.reloadStateFromDisk} when the resume reload failed for a reason that
+ * may pass (a lock, a read, the bridge). The state was NOT reloaded: the hand-off stays held, so the
+ * return stops there with its socket paused and is owed again (a touch, the network back) - never
+ * carried on over a warm state the background engines may have overtaken.
+ */
+export class MlsReloadFailedError extends Error {
+  constructor(cause: unknown) {
+    super(`the resume reload failed and may pass: ${String(cause).slice(0, 200)}`, { cause });
+    this.name = 'MlsReloadFailedError';
+  }
+}
+
 export class MlsSessionVacantError extends Error {
   constructor(cause: unknown) {
     super('no native MLS session is installed under the signed-in session', { cause });
@@ -987,6 +1060,18 @@ export type DismissedGroupsRead =
   | { kind: 'refused'; status: number }
   | { kind: 'failed'; transport: boolean; error: unknown };
 
+/**
+ * What publishing this device's external-join base came to ({@link IMlsService.refreshGroupInfo}):
+ * whether the server took it, the epoch it was offered under, and - when the server refused it with
+ * a cause - that cause, typed. `base-ahead-of-group`: the epoch is above the group's, and the stored
+ * base never runs ahead of the group.
+ */
+export type PublishedBase = {
+  stored: boolean;
+  baseEpoch: number;
+  refused?: BaseStoreRefusal;
+};
+
 export interface IMlsService {
   /** Initialises the MLS identity for the given user, decrypting stored state with the device key. */
   init(
@@ -1053,9 +1138,24 @@ export interface IMlsService {
    * `mls.bin`; without reloading on resume the warm in-memory state is stale and its next save
    * would clobber that advance (lost-update -> SecretReuse). No-op where there is no background
    * engine (web/desktop). Rejects with {@link MlsSessionVacantError} - and only with it - when no
-   * native session is installed any more; every other failure is logged and resolved.
+   * native session is installed any more, or the saved state cannot be opened with this session's
+   * key (both reported to `reportMlsSessionLost` first: the session reopens at the PIN gate), and
+   * with {@link MlsReloadFailedError} when the reload failed for a reason that may pass. On success it
+   * ends the hand-off ({@link releaseHandOff}): the state the background engines left is current.
    */
   reloadStateFromDisk(): Promise<void>;
+  /**
+   * Hands the MLS state to the background engines (a mobile app leaving the screen): every MLS
+   * operation in flight settles - a send's encrypt, a frame's decrypt, a commit, a join - and every
+   * later one is PARKED until {@link releaseHandOff}. Idempotent. Taken by the leave BEFORE its
+   * checkpoint, so the export holds every advance this client made and none follows it.
+   */
+  holdForHandOff(): Promise<void>;
+  /**
+   * Ends {@link holdForHandOff}; a no-op when nothing is held. The resume reload ends it once the
+   * state is reloaded, and a destroyed client ends it too. `why` goes to the log line.
+   */
+  releaseHandOff(why: string): void;
   /**
    * Returns the at-rest key this session actually initialised with, base64-encoded, or `null`
    * where the caller already holds it. Only the Tauri biometric path answers: it calls
@@ -1298,6 +1398,20 @@ export interface IMlsService {
    * exclusive without holding the lock across their network preamble.
    */
   runUnderMlsLock<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Holds the global MLS mutex for `groupId` through `fn`, request included: a READ of the group's
+   * local state and a server request decided by it run as ONE hold, so nothing exclusive of the
+   * mutex - a Welcome install above all - lands between the read and the request's answer.
+   *
+   * The hold is the commit's (`runCommitUnderMlsLock`): `groupId`'s frames are held back, and the
+   * request runs through `lend`, which lends the mutex to frames of OTHER groups while it is on the
+   * network (`lendMlsLockWhile`), so no other conversation waits for it. The request passed to
+   * `lend` MUST be bounded by a deadline, and must await nothing that needs the mutex.
+   */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T>;
   /** Exports a derived secret from a group's epoch key material using the given label and context. */
   exportSecret(
     groupId: string,
@@ -1531,7 +1645,7 @@ export interface IMlsService {
    * called after every commit (a new group's first member-add is itself a commit) so a member lacking
    * state can self-join. [[Phase 4]]
    */
-  refreshGroupInfo(groupId: string): Promise<{ stored: boolean; baseEpoch: number } | null>;
+  refreshGroupInfo(groupId: string): Promise<PublishedBase | null>;
   /**
    * Attempts to (re)join `groupId` via an external commit built from the stored GroupInfo, without a
    * peer Welcome (self-service recovery). The outcome is a TYPE, not a boolean: see
@@ -1547,6 +1661,12 @@ export interface IMlsService {
        * leaves it unset.
        */
       asAFurtherDevice?: 'ask';
+      /**
+       * `ask` for a GROUP conversation: a join whose served tree holds no leaf of this device's
+       * user is not built ({@link ExternalJoinOutcome} `no_leaf_of_user`) - a new person enters by a
+       * member's Add. Never asked in a 1:1, whose peer IS the conversation, nor for a key group.
+       */
+      asANewPerson?: 'ask';
       /**
        * `ask` for a KEY GROUP, which an admitter may Welcome this device into: each attempt reads
        * this device's seat from the SAME answer as its base ({@link DistributionSeat}), and an owed
@@ -1769,6 +1889,19 @@ export interface IMlsService {
    */
   isGroupDrained(groupId: string): boolean;
   /**
+   * {@link isGroupDrained} read SILENTLY - the same evidence without its debug line, for a waiter
+   * that re-reads it on every event (a call's group wait).
+   */
+  groupDrainedNow(groupId: string): boolean;
+  /**
+   * Where the listing of the mailbox stands on the CURRENT link, as a fact read now: `listed` - a
+   * pull listed it whole since the socket opened, and none is running or owed; `pending` - a pull
+   * is running or owed, and its end will say; `unlisted` - nothing listed it on this link and
+   * nothing will (the socket down, or a pull that failed - a refused page, a 502 - with none after
+   * it). For a waiter that must tell "something is coming" from "nothing will".
+   */
+  mailboxListing(): MailboxListing;
+  /**
    * Resolves the first time {@link isGroupDrained} holds for `groupId` - at once when it holds now.
    *
    * AN EVENT, NEVER A POLL: it is re-checked only where a piece of that evidence can change - the
@@ -1780,8 +1913,58 @@ export interface IMlsService {
    *   already was when asked.
    * @throws {MailboxListingIncompleteError} (as a rejection) when a pull ends without listing the
    *   whole mailbox while it waits: the state is unknown, and the caller says what that means for it.
+   * @param signal aborting it REMOVES the waiter and rejects with the signal's reason.
    */
-  whenGroupDrained(groupId: string): Promise<void>;
+  whenGroupDrained(groupId: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Applies `groupId`'s queued frames ahead of every other group's until the returned release is
+   * called (idempotent). Order within the group is unchanged. For a decision that needs ONE group
+   * current while a catch-up applies everybody's - a call answered on the native ring, whose media
+   * keys are that group's `exportSecret` (calls.md, "The answer joins on its own group").
+   */
+  leadGroup(groupId: string): () => void;
+  /**
+   * Pulls the mailbox for `groupId` and resolves when that pull's LISTING has landed - NOT when the
+   * drain of every other conversation's frames has ended ({@link fetchPendingMessages} does that);
+   * the group's own idleness is {@link whenGroupDrained}'s. Says whether the pull LISTED
+   * it whole on this link: `incomplete` when it could not (the socket down, a page refused, a pull
+   * still owed). For a caller that must tell "nothing more is coming" from "nothing was asked".
+   */
+  pullForGroup(groupId: string): Promise<'listed' | 'incomplete'>;
+  /**
+   * Where a commit of THIS device for `groupId` stands: `in-flight` while it holds the MLS mutex
+   * (staged, sent, being merged - it settles by itself and wakes {@link whenGroupFrameApplied}) or
+   * while an external join of the group is in flight (held at `base + 1` before the gate answers),
+   * `unresolved` when the state keeps one whose outcome is unknown (settled by
+   * {@link settleUnresolvedCommits}, which nothing runs before the next send or reconnect), `none`
+   * otherwise.
+   */
+  ownCommitState(groupId: string): Promise<OwnCommitState>;
+  /**
+   * Rung 1 for a group KNOWN behind the server with its mailbox listed: the commits it lacks are
+   * read from the server's commit log and applied (`replayAndRecord`, held behind a refused
+   * backlog), under the MLS lock - the same first, non-destructive step a refused commit takes.
+   * Its own books mark the epoch gap and un-mark it on a heal; the caller marks nothing. Never
+   * forgets or rejoins anything.
+   *
+   * `healed`: the group is no longer behind what the log holds; `held`: frames refused for lack of
+   * a row are still queued and bring the epochs - their pull is asked, nothing replayed;
+   * `still-behind`: the log ANSWERED and could not close the gap (holed, pruned below its floor, a
+   * commit that will not apply), which is left to the sync watchdog (rung 2) - the one outcome that
+   * keeps the mark; `unreachable`: the log could not be read (a transport failure) - nothing is
+   * known about the gap, so the mark this call set is taken back.
+   */
+  catchUpFromCommitLog(groupId: string): Promise<CommitLogCatchUp>;
+  /**
+   * Resolves once the NEXT frame of `groupId` has been applied, or the next commit of it settled
+   * (merged or cleared: our own accepted commit is merged outside the queue) - the event at which a
+   * fact only that group's frames and commits can change (its epoch) is worth reading again. AN EVENT, NEVER A POLL, and it
+   * never resolves while nothing of the group arrives, so it is always raced with a wait that does.
+   *
+   * @throws {GroupDrainAbandonedError} (as a rejection) once the service is destroyed.
+   * @param signal aborting it REMOVES the waiter and rejects with the signal's reason.
+   */
+  whenGroupFrameApplied(groupId: string, signal?: AbortSignal): Promise<void>;
   /**
    * Tells the service the local conversation store is now authoritative.
    *
@@ -1852,8 +2035,6 @@ export interface IMlsService {
   /** Notifies the server that this device is leaving a group unrecoverably.
    *  Deletes the DeviceGroupMembership and removes the device from Redis routing. */
   forceLeaveGroup(groupId: string): Promise<void>;
-  /** Updates the display name of a group on the delivery service. */
-  renameGroup(groupId: string, name: string): Promise<void>;
   /** Sets (or clears, with mediaId=null) the group's avatar on the delivery service. */
   setGroupImage(groupId: string, mediaId: string | null): Promise<void>;
   /**
@@ -1988,8 +2169,11 @@ export interface IMlsService {
   getGroupRosters(groupIds: string[]): Promise<GroupRosterBatch>;
   /**
    * Which of `identities` (leaves of `groupId`'s tree, `userId:deviceId`) belong to a revoked device
-   * (`POST /api/mls/groups/:groupId/revoked-leaves`) - the revocation read a KEY group has. Throws
-   * when the server did not answer; only an identity sent can come back.
+   * - the revocation read a KEY group has. Asked by `GET /api/mls/groups/:groupId/revoked-leaves`
+   * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked
+   * `POST` of the same path for the leaves the `GET` does not cover only - or for the whole tree when
+   * the `GET` is absent (`404`) or refuses the group as too large (`413`). Throws when the server did
+   * not answer; only an identity sent can come back.
    */
   getRevokedLeaves(groupId: string, identities: string[]): Promise<string[]>;
   /** Returns all groups the given user belongs to according to the delivery service. */
@@ -2024,13 +2208,17 @@ export interface IMlsService {
    * See the implementation for why one caller cannot live with the two collapsed.
    */
   getDeviceMemberships(userId: string, deviceId: string): Promise<DeviceMembershipRow[]>;
-  /** Update the status of a device-group membership on the server */
+  /**
+   * Update the status of a device-group membership on the server. Never rejects on the network: what
+   * became of the report is the returned {@link InvitationReportOutcome}.
+   */
   updateInvitationStatus(
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void>;
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome>;
 
   /** Reset a specific device in a group to pending (after MLS remove commit for that device). */
   kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void>;
@@ -2159,10 +2347,22 @@ export interface IMlsService {
    * `selfJoinIfNobody`: the ask of a FURTHER device that joins by itself when no member device is
    * online (D1) - the server then stores, queues and wakes nothing, so a member's background Add
    * never races the device's own commit. One door per answer.
+   *
+   * `asANewPerson`: the ask of a device whose served tree holds no leaf of its account (slice 3 of
+   * the admission fix-forward) - only a member's gesture admits it, so the server wakes no phone to
+   * answer it in the background (which would only refuse it `newcomer`) and says it at its 1st, 10th,
+   * 100th repeat, as for an invitation link's ask. Every ask, of any kind, keeps ONE queued copy per
+   * member (the previous copy is removed in the same transaction).
+   *
+   * `spentWelcomeId`: the queued id of a Welcome this device has just HANDLED for the group and could
+   * not join from (`NoMatchingKeyPackage`, `GroupAlreadyExists`). The server acknowledges that row
+   * before any member can see the ask, so the commit gate - which refuses an Add of a device whose
+   * admission's Welcome is still queued (`admit_redundant`) - judges the re-Add this ask leads to on
+   * the Welcome being spent, not on whether the drain's own acknowledgement got there first.
    */
   sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer>;
 
   /**
@@ -2204,6 +2404,21 @@ export interface IMlsService {
    * identity to continue under here, so the session ends and the device is wiped.
    */
   onDeviceRevoked(callback: () => void): void;
+
+  /**
+   * Register a callback invoked when the server tells this device, while it is connected, that the
+   * account's PIN was RESET from another device (`pin_reset_elsewhere`): a session still unlocked on
+   * a PIN-derived key re-seals its history under the new PIN while it holds the old key in memory.
+   */
+  onPinResetElsewhere(callback: () => void): void;
+
+  /**
+   * Register a callback invoked when the server tells this device, while it is connected, that a
+   * claim left its one-time KeyPackage pool low (`key_packages_low`, with the usable count or `null`
+   * when the frame carried none): the session runs the key package round now rather than at the next
+   * connection (`topUpKeyPackagesOnLowSignal`).
+   */
+  onKeyPackagesLow(callback: (usable: number | null) => void): void;
 
   /**
    * Asks the server whether the named device is denylisted. `false` when the question cannot be

@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
 The settlement of an unresolved commit classifies a refusal from its body once, and treats it as
 final even when the reason is a state that can change later (a seat, a block). Owed: name which
 refusal reasons are definitive, and re-plan rather than settle on the others, with a test per reason.

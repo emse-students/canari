@@ -52,7 +52,7 @@ export interface MiconnectAccount {
  * handoff mint passes a person through the consent flow's bindings only when they accepted THIS
  * text, which is what the flow itself would have asked of them.
  */
-export const CONSENT_VERSION = '2026-11-24';
+export const CONSENT_VERSION = '2026-11-30';
 
 /** The consent flow's slug: the only flow on which bindings are recognised by an allowlist. */
 export const CONSENT_FLOW_SLUG = 'miconnect-authorization';
@@ -90,6 +90,9 @@ export const CONSENT_FLOW_ALLOWLIST: ReadonlyMap<
  * THE ALUMNI GATE (D42-D43, 60-applications.yaml), recognised on these applications only, and only
  * in its exact shape: engine mode `any`, the policy {@link ALUMNI_GATE_POLICY} and the group
  * `acces-<application>`, both not negated, and nothing else bound. Answered by alumni-access.ts.
+ * NOT MinoWiki (gated since 2026-11-27): it carries a THIRD binding, the wiki's own roles
+ * (`miconnect-mino-wiki-roles`), whose rule this side does not re-derive, and it is in no handoff
+ * registry - were it ever asked, it would be refused `policy_bound`, the safe direction.
  */
 export const ALUMNI_GATED_APPLICATIONS: ReadonlySet<string> = new Set(['migallery', 'cercle']);
 export const ALUMNI_GATE_POLICY = 'miconnect-access-window-post-or-cotisant';

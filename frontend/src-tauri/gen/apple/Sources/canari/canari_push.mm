@@ -227,6 +227,12 @@ static NSLock *g_cacheLock = nil;
 @property(nonatomic, copy, nullable) NSString *callId;
 @property(nonatomic, assign) BOOL callEnded;
 @property(nonatomic, assign) BOOL hasVideo;
+// The people in the group's current tree after the push catch-up, as Rust read them after its commit
+// catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED group's
+// banner is titled by (CanariGroupTitle). nil when the answer carried none, with Rust's
+// reason in `treeMembersError` when it could not read the tree.
+@property(nonatomic, copy, nullable) NSString *treeMembersJson;
+@property(nonatomic, copy, nullable) NSString *treeMembersError;
 @end
 
 @implementation CanariDecryptedMessage
@@ -283,6 +289,15 @@ static CanariDecryptedMessage *_Nullable CanariParseDecryptedJson(NSString *json
   msg.callId = [dict[@"callId"] isKindOfClass:[NSString class]] ? dict[@"callId"] : nil;
   msg.callEnded = [dict[@"callEnded"] boolValue];
   msg.hasVideo = [dict[@"hasVideo"] boolValue];
+  id members = dict[@"treeMembers"];
+  if ([members isKindOfClass:[NSArray class]]) {
+    NSData *membersData = [NSJSONSerialization dataWithJSONObject:members options:0 error:nil];
+    msg.treeMembersJson =
+        membersData == nil ? nil
+                           : [[NSString alloc] initWithData:membersData encoding:NSUTF8StringEncoding];
+  }
+  id membersError = dict[@"treeMembersError"];
+  msg.treeMembersError = [membersError isKindOfClass:[NSString class]] ? membersError : nil;
   CanariPopulateMediaFields(msg, dict);
   return msg;
 }
@@ -520,7 +535,7 @@ static CanariPushContext *_Nullable CanariLoadPushContext(void) {
   // WP-SEC-1: the device key is no longer in the JSON; source it from the Keychain.
   // Ordering constraint: the account name needs userId + deviceId from the JSON, so
   // parse the JSON first, then hit the Keychain. An empty key means the Keychain is
-  // unavailable — the push falls back to the generic text, but that is the acceptable
+  // unavailable - the push falls back to the generic text, but that is the acceptable
   // one-push cost (see B5 migration).
   NSString *deviceKeyB64 = CanariRetrieveDeviceKey(userId, deviceId) ?: @"";
   CanariPushContext *ctx = [[CanariPushContext alloc] init];
@@ -824,6 +839,8 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     // A new item in a global admin's queue (owner, 2026-11-18): the content-free rule.
     @"social_admin_profile_correction" : @"admin_profile_correction",
     @"social_admin_report" : @"admin_report",
+    @"social_admin_alumni_duplicate" : @"admin_alumni_duplicate",
+    @"social_community_nickname_report" : @"community_nickname_report",
   };
   NSString *fixedStem = fixedSocial[key];
   if (fixedStem) {
@@ -1358,7 +1375,10 @@ static CanariDecryptedMessage *_Nullable CanariTryDecryptWithCommitCatchup(
  * Each line is SEALED under the install's native cache key before it touches the disk. With no key
  * the entry is NOT written - never in the clear: the message is still on the server.
  */
-static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) {
+// `cacheKey`: the install's cache key when the caller already read it for this push, nil to read it
+// here.
+static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
+                                      NSString *_Nullable cacheKey) {
   NSData *entryData = [NSJSONSerialization dataWithJSONObject:entry options:0 error:nil];
   if (entryData == nil) {
     NSLog(@"[CanariPush] writeFcmCache: JSON encoding failed");
@@ -1366,8 +1386,8 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
   }
   NSString *plainLine =
       [[NSString alloc] initWithData:entryData encoding:NSUTF8StringEncoding];
-  char *sealedPtr = canari_native_seal_cache_line(CanariRetrieveNativeCacheKey().UTF8String,
-                                                  plainLine.UTF8String);
+  char *sealedPtr = canari_native_seal_cache_line(
+      (cacheKey ?: CanariRetrieveNativeCacheKey()).UTF8String, plainLine.UTF8String);
   if (sealedPtr == nil) {
     NSLog(@"[CanariPush] writeFcmCache: ERROR no cache key - entry NOT written messageId=%@",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
@@ -1406,7 +1426,7 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId) 
 
 static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString *senderName,
                                 NSString *groupName, NSNumber *isGroup,
-                                CanariDecryptedMessage *msg) {
+                                CanariDecryptedMessage *msg, NSString *cacheKey) {
   if (msg.messageId.length == 0) {
     return;
   }
@@ -1431,7 +1451,7 @@ static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString 
   if (msg.mediaKind.length > 0) {
     entry[@"mediaKind"] = msg.mediaKind;
   }
-  CanariAppendFcmCacheEntry(entry, msg.messageId);
+  CanariAppendFcmCacheEntry(entry, msg.messageId, cacheKey);
 }
 
 /**
@@ -1469,7 +1489,7 @@ static void CanariWriteSentMessageToCache(NSString *groupId, NSString *selfUserI
           @"its sentAt until the app dates it",
           [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
   }
-  CanariAppendFcmCacheEntry(entry, messageId);
+  CanariAppendFcmCacheEntry(entry, messageId, nil);
 }
 
 /**
@@ -2207,6 +2227,38 @@ static void CanariAppendOutboxSent(NSArray<NSString *> *ids) {
 }
 
 /**
+ * The server's receive time `outbox_sent.ndjson` records for `entryId` (0 when the drain that sent
+ * it was answered none), or -1 when no drain recorded it as sent. Read UNDER THE MIRROR LOCK, the one
+ * every drain holds while it appends there (`CanariAppendOutboxSent`), so a drain in flight has
+ * either finished its record or not begun it.
+ *
+ * WHY: a quick reply is appended to the journal OUTSIDE that lock, so a drain triggered by a push or
+ * the outbox retry can take the lock first and send the reply. The reply's own drain then finds it
+ * gone, and deciding "delivered" on its own drain alone dropped the reply's row from this device's
+ * history, kept its banner and sent no read mark (review of #4304). The durable record of every
+ * drain is what says it left, whichever drain sent it.
+ */
+static long long CanariOutboxSentReceivedAt(NSString *entryId) {
+  __block long long found = -1;
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil || entryId.length == 0) {
+    return -1;
+  }
+  NSString *path = [dir stringByAppendingPathComponent:kOutboxSentFileName];
+  CanariWithOutboxMirrorLock(^{
+    NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
+      NSArray<NSString *> *fields = [line componentsSeparatedByString:@"\t"];
+      if (fields.count == 0 || ![fields[0] isEqualToString:entryId]) {
+        continue;
+      }
+      found = fields.count > 1 ? MAX(0LL, [fields[1] longLongValue]) : 0;
+    }
+  });
+  return found;
+}
+
+/**
  * Encrypts every pending message in ONE FFI call under g_mlsStateLock (the Rust side loads mls.bin
  * once, advances the ratchet per entry, and rewrites mls.bin once - before returning any ciphertext,
  * so a frame is never handed out while its ratchet advance is not durable).
@@ -2375,6 +2427,16 @@ static int CanariDrainOutboxBackgroundLocked(
   if (entries.count == 0) {
     return 0;
   }
+  // THE FACT THE WRITE WOULD BE REFUSED ON, ASKED FIRST (never learn by failing): while the
+  // foreground guard holds, the page sends its own queue and the background `mls.bin` write is
+  // refused, so an encrypt here only burned a load and logged `ok=false (foreground active ...)` as
+  // if something had failed (review of #4304). Expected, and said as such.
+  if (canari_ios_foreground_guard_holds()) {
+    NSLog(@"[CanariPush] drainOutboxBackground: the foreground guard holds - the page sends its own "
+          @"queue, %lu entr(ies) left to it",
+          (unsigned long)entries.count);
+    return (int)entries.count;
+  }
   NSString *secret = CanariRetrievePushSecret();
   if (secret == nil) {
     NSLog(@"[CanariPush] drainOutboxBackground: pushSecret absent (%lu remaining)",
@@ -2412,8 +2474,9 @@ static int CanariDrainOutboxBackgroundLocked(
     }
     long long receivedAt = CanariSendQueuedMessagePush(ctx, secret, entry.groupId, ciphertext,
                                                        entry.entryId, entry.silent, entry.durable);
-    if (receivedAt > 0) {
-      // Handed to a caller that writes a row of its own (the quick reply's cache entry).
+    if (receivedAt >= 0) {
+      // EVERY entry this drain delivered, with the server's receive time (0 when it answered none):
+      // a caller that queued one decides on ITS id, never on the whole queue (the quick reply).
       receivedAtOut[entry.entryId] = @(receivedAt);
     }
     if (receivedAt >= 0) {
@@ -2623,13 +2686,20 @@ static void CanariSendCallDecline(NSString *groupId, NSString *callId) {
   NSLog(@"[CanariCallKit] decline call=%@ sent=%d", callId, sent);
 }
 
+static void CanariMaybeNotifyPendingSync(int remaining);
+
 /**
  * Notification quick action (WP-XP-1): builds a plaintext text `AppMessage` proto for the typed
- * reply (via the Rust FFI, no TS runtime involved), queues it into the same `outbox_pending.ndjson`
- * mirror the composer writes to, and drains it immediately. The notification is cleared only once
- * actually delivered (drain returns 0 remaining) - a queued-but-undelivered reply must keep the
- * notification so the user can retry from the app. Android twin: handleReply in
- * CanariNotificationActionReceiver.kt.
+ * reply (via the Rust FFI, no TS runtime involved), appends it to the outbox journal (folded into
+ * `outbox_pending.ndjson` by the next holder of the mirror lock), and drains it at once.
+ *
+ * DELIVERED IS SAID OF THIS REPLY'S ID, never of the queue: sent by this drain (`receivedAts`) or by
+ * another one that took the mirror lock first (`outbox_sent.ndjson`, `CanariOutboxSentReceivedAt`).
+ * Only then are its row written (`CanariWriteSentMessageToCache`), its notification cleared and the
+ * read mark sent. Undelivered, the reply stays a NATIVE line of the mirror: the page's write keeps it
+ * and adopts it into its queue when it returns to the front, where it shows with its state; the
+ * member is told it waits and the outbox retry is scheduled (`CanariMaybeNotifyPendingSync`), and the
+ * notification stays up. Android twin: handleReply in CanariNotificationActionReceiver.kt.
  *
  * `ctx` is the push context of the account the notification was addressed to - the caller checked
  * it (`CanariHandleQuickReplyAction`). NO when the reply could not even be queued, which the caller
@@ -2666,24 +2736,50 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
 
   NSMutableDictionary<NSString *, NSNumber *> *receivedAts = [NSMutableDictionary dictionary];
   int remaining = CanariDrainOutboxBackground(ctx, receivedAts);
-  if (remaining == 0) {
+  // DELIVERED IS SAID OF THIS REPLY, NEVER OF THE QUEUE. With the guard released the mirror also
+  // holds the page's handed-off lines, so "nothing remaining" said nothing about this reply: a reply
+  // delivered beside an entry left queued wrote no row, kept its banner and invited a second send
+  // (review of #4304, M1). Android decides on the reply's own id too (`handleReply`).
+  // AND SAID OF IT WHICHEVER DRAIN SENT IT: the journal append above is outside the mirror lock, so
+  // another drain (a push's, the outbox retry) may have taken the lock first and sent this reply -
+  // its durable record in `outbox_sent.ndjson` says so (`CanariOutboxSentReceivedAt`).
+  long long receivedAt = receivedAts[messageId] != nil ? receivedAts[messageId].longLongValue
+                                                       : CanariOutboxSentReceivedAt(messageId);
+  BOOL delivered = receivedAt >= 0;
+  if (delivered) {
+    if (receivedAts[messageId] == nil) {
+      NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ was sent by another drain - its row, "
+            @"banner and read mark are this one's to write",
+            [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+    }
     // Delivered: record it locally BEFORE clearing the notification, so the one visible trace of
     // the reply is never dropped before the durable one exists - with the server's receive time,
-    // so the row is placed where the server put it (0 when this drain did not deliver it itself).
-    CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt,
-                                  receivedAts[messageId].longLongValue);
+    // so the row is placed where the server put it (0 when the server answered none).
+    CanariWriteSentMessageToCache(groupId, ctx.userId, messageId, text, sentAt, receivedAt);
     CanariCancelConversationNotification(groupId, nil);
     // ANSWERING A CONVERSATION IS READING IT (product decision, 2026-08-31). Only on the delivered
     // branch: a reply still sitting in the outbox has not been seen by anyone, and announcing a
     // read state for it would state something no peer can yet corroborate.
     CanariSendReadWatermark(groupId, notifiedAt);
+    if (remaining > 0) {
+      // This reply left; other entries did not (the page's handed-off lines, an earlier native
+      // one). Their retry is scheduled, with no notice about THIS reply.
+      NSLog(@"[CanariPush] handleQuickReplyAction: reply delivered, %d other entr(ies) still queued",
+            remaining);
+      CanariScheduleOutboxRetryTask();
+    }
   } else {
     // Not delivered: NO cache entry, or the app would show as sent a message that never left.
-    // The notification stays up, which is the only retry affordance - `store_outbox_mirror`
-    // rewrites outbox_pending.ndjson from the TypeScript queue, so this entry is wiped by the
-    // next foreground outbox mutation rather than flushed (WP-NOTIF-1).
-    NSLog(@"[CanariPush] handleQuickReplyAction: reply still queued (remaining=%d) - notification left as-is, entry NOT persisted",
-          remaining);
+    // The entry stays a NATIVE line of the mirror - the page's write keeps it (`merge_outbox_mirror`)
+    // and adopts it when it returns to the front. The member is told it waits, and the outbox retry
+    // is scheduled (`CanariMaybeNotifyPendingSync`), as for a reply the page left pending. The
+    // notification stays up.
+    NSLog(@"[CanariPush] handleQuickReplyAction: reply id=%@ NOT delivered by this drain "
+          @"(remaining=%d) - notification left as-is, the entry stays in the outbox mirror",
+          [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)], remaining);
+    // `remaining` counts this reply while it is queued (a send by another drain is the branch
+    // above, read from the durable record).
+    CanariMaybeNotifyPendingSync(remaining);
   }
   return YES;
 }
@@ -2702,16 +2798,16 @@ static NSString *const kPendingQuickRepliesFileName = @"pending_quick_replies.nd
 
 // --- A quick reply handed to the page holds the process until the page SETTLES it ----------------
 //
-// THE PAGE MAY BE SUSPENDED. `canari_ios_page_holds_mls()` is true from the manager's load to the
-// session's end, so it is true for an app in the background too - and there the native encrypt
-// stays forbidden for the same reason (a write under a warm manager is persisted over), so the
-// decision cannot move to "the app is active". What changes is the WAIT: the notification response
-// used to be completed at once, the process re-suspended, and the reply sat unsent and unannounced
-// until the next opening (review of #2843, A1). So the response and a background task are HELD
-// until the page says how its outbox SETTLED the reply - sent, failed, or still pending - never
-// merely that it queued it (H1): `acknowledge_quick_reply` -> `CanariPageSettledQuickReply`.
+// A reply reaches the page only while the foreground guard holds - the page running in front, or
+// its leave still in flight (`canari_ios_foreground_guard_holds`, 2026-11-30). The notification
+// response used to be completed at once, the process re-suspended, and the reply sat unsent and
+// unannounced until the next opening (review of #2843, A1). So the response and a background task
+// are HELD until the page says how its outbox SETTLED the reply - sent, failed, or still pending -
+// never merely that it queued it (H1): `acknowledge_quick_reply` -> `CanariPageSettledQuickReply`.
 // The background task's expiration handler is iOS's own end of that time, not a clock of ours: it
-// is read as "still pending" and accuses the page that did not answer.
+// is read as "still pending" and accuses the page that did not answer. With the guard released the
+// page is no longer the sender (it parked its sends at the hand-over), so it gets no reply then,
+// except one the native side has no push context to send.
 
 /// What became of a quick reply. The codes are `QuickReplyOutcome` in `commands/push.rs`.
 typedef NS_ENUM(int32_t, CanariQuickReplyOutcome) {
@@ -3023,18 +3119,20 @@ static BOOL CanariAppendQuickReplyLine(NSString *sealed) {
 }
 
 /**
- * Hands a quick reply to the PAGE, which holds the MLS state and sends it through its own composer
- * path (`$lib/mobile/quickReplyDrain`), and holds `completion` until the page settles it.
+ * Hands a quick reply to the PAGE, which sends it through its own composer path
+ * (`$lib/mobile/quickReplyDrain`), and holds `completion` until the page settles it. Called in two
+ * cases only (`CanariHandleQuickReplyAction`): the foreground guard holds (the page is running, or
+ * its leave is in flight), or the guard is released and there is NO push context at all while the
+ * page holds a manager - the native drain cannot send then, and the page sends at its return.
  * APPENDED, never rewritten: two replies before a take are two lines, and a line the page could not
  * send is appended back by the page. Then the page is told (`canari:quick-reply`), on the main queue.
  * The line names `recipientId`, the notification's own account - so no `push_context.json` is needed
- * here, and a session whose context was never written still gets its reply sent (review of #2843, L2).
+ * here (review of #2843, L2); a take by another account drops it, said as lost.
  *
- * WHY: with a manager loaded, the native encrypt is refused by the foreground guard, and the entry
- * this file used to leave in `outbox_pending.ndjson` was erased by the page's next
- * `store_outbox_mirror` - a reply typed in Notification Center over an open app was lost (review of
- * #2843, F7). No second path when this fails: the native encrypt would be refused for the same
- * manager, so a failure is LOST and the user is told it is not sent - in front too.
+ * WHY THE PAGE AND NOT THE NATIVE SIDE: while the guard holds, the native `mls.bin` write is
+ * refused (the page holds state newer than the file). No second path when this fails: the native
+ * encrypt would be refused for the same guard, so a failure is LOST and the user is told it is not
+ * sent - in front too.
  */
 static void CanariHandQuickReplyToPage(NSString *recipientId, NSString *groupId, NSString *text,
                                        long long notifiedAt, void (^completion)(void)) {
@@ -3073,13 +3171,33 @@ static void CanariHandleQuickReplyAction(NSString *recipientId, NSString *groupI
     completion();
     return;
   }
-  // DECIDED ON THE FACT, before any encrypt: a page holding a manager owns the state, and a native
-  // encrypt would only be refused (never learn by failing what a fact could tell).
-  if (canari_ios_page_holds_mls()) {
+  // DECIDED ON THE FACT THE REFUSAL READS, before any encrypt, as on Android (`QuickReplyRoute`):
+  // while the foreground guard holds, a native encrypt would only be refused (never learn by failing
+  // what a fact could tell) and the page is running - it sends the reply. Released, the page has
+  // handed the state over at its leave (checkpoint, then `pause_mls_foreground`) and parks its own
+  // sends until the return: the native drain is the sender. Routed on "a manager is loaded" until
+  // 2026-11-30, a reply typed over an app in the background was handed to a suspended page and
+  // waited for the next opening (iPhone 12, `1.6.12-alpha.2`).
+  BOOL guardHolds = canari_ios_foreground_guard_holds();
+  NSLog(@"[CanariPush] handleQuickReplyAction: route %@ (foreground guard %@)",
+        guardHolds ? @"PAGE" : @"NATIVE", guardHolds ? @"held" : @"released");
+  if (guardHolds) {
     CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);
     return;
   }
   CanariPushContext *ctx = CanariLoadPushContext();
+  if (ctx == nil && canari_ios_page_holds_mls()) {
+    // NO push context at all - a session whose device key never reached it (L2) - so the native
+    // drain cannot send; the page holds a manager and needs none: it sends the reply once it runs
+    // again (its take drops a line of another account than its own, said as lost), and the hold's
+    // end says the reply is still pending meanwhile. Only when the context is ABSENT: a context of
+    // ANOTHER account means another account is signed in, and the reply is refused below, said
+    // (review of #4304, S1). Decided on two facts before anything is attempted.
+    NSLog(@"[CanariPush] handleQuickReplyAction: no push context here - handed to the page, which "
+          @"sends it once it runs again");
+    CanariHandQuickReplyToPage(recipientId, groupId, text, notifiedAt, completion);
+    return;
+  }
   if (ctx == nil || ![ctx.userId isEqualToString:recipientId]) {
     NSLog(@"[CanariPush] ERROR the reply's account has no push context here (%@) - NOT sent, and the "
           @"user is told",
@@ -3453,52 +3571,70 @@ static BOOL CanariIsTrendKey(NSString *_Nullable key) {
          [key isEqualToString:@"social_campus_trend_video"];
 }
 
-static BOOL CanariSeenTrendWithheld(NSDictionary *_Nullable root, NSString *_Nullable me,
-                                    NSString *_Nullable contentKey, NSString *_Nullable postId) {
-  NSString *who = [[me stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
-      lowercaseString];
+// WHICH END OF THE RULE A PUSH REACHES, as the contract's `reason` (1.8.3-alpha.1: a trend reached the
+// Mi 9T with no `postId` and a bare NO said nothing). Twins: Android `SeenTrends.decide`, Swift
+// `NotificationService.seenTrendVerdict`. `root` nil is no record (absent or unreadable).
+static NSString *CanariSeenTrendVerdict(NSDictionary *_Nullable root, NSString *_Nullable me,
+                                        NSString *_Nullable contentKey, NSString *_Nullable postId) {
+  if (!CanariIsTrendKey(contentKey)) return @"not-a-trend";
   NSString *wanted = [[postId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
       lowercaseString];
-  if (![root isKindOfClass:[NSDictionary class]] || who.length == 0 || wanted.length == 0 ||
-      !CanariIsTrendKey(contentKey)) {
-    return NO;
-  }
+  if (wanted.length == 0) return @"no-post-id";
+  if (![root isKindOfClass:[NSDictionary class]]) return @"no-record";
+  NSString *who = [[me stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+      lowercaseString];
+  if (who.length == 0) return @"signed-out";
   id owner = root[@"userId"];
   if (![owner isKindOfClass:[NSString class]] || ![[owner lowercaseString] isEqualToString:who]) {
-    return NO;
+    return @"other-account";
   }
   id posts = root[@"posts"];
-  if (![posts isKindOfClass:[NSDictionary class]]) return NO;
-  for (NSString *known in (NSDictionary *)posts) {
-    if ([[known lowercaseString] isEqualToString:wanted]) return YES;
+  if ([posts isKindOfClass:[NSDictionary class]]) {
+    for (NSString *known in (NSDictionary *)posts) {
+      if ([[known lowercaseString] isEqualToString:wanted]) return @"withheld";
+    }
   }
-  return NO;
+  return @"not-displayed";
 }
 
-// Whether this push is withheld on this device; a withheld trend is logged WITHOUT the post id.
+// Whether this push is withheld on this device. The file is read only for a trend that names a post.
+// EVERY END OF A TREND'S DECISION IS LOGGED ONCE, with no post id: the withheld one, each shown one by
+// its reason (no record by the read below, which says why), and a trend naming no post as an ERROR
+// that accuses the server, as this file's other server-defect lines do.
 static BOOL CanariWithholdsSeenTrend(NSDictionary *data) {
   NSString *key = [data[@"contentKey"] isKindOfClass:[NSString class]] ? data[@"contentKey"] : nil;
   if (!CanariIsTrendKey(key)) return NO;
   NSString *postId = [data[@"postId"] isKindOfClass:[NSString class]] ? data[@"postId"] : nil;
-  NSString *dir = CanariTauriDataDir();
-  NSData *file = dir == nil ? nil
-                            : [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:
-                                                                      @"seen_posts.json"]];
-  if (file == nil) {
-    NSLog(@"[CanariPush] [SEEN_TREND] no seen_posts.json - no trend is withheld");
-    return NO;
-  }
-  id root = [NSJSONSerialization JSONObjectWithData:file options:0 error:nil];
-  if (![root isKindOfClass:[NSDictionary class]]) {
-    NSLog(@"[CanariPush] [SEEN_TREND] WARN seen_posts.json unreadable");
-    return NO;
+  BOOL named = [postId stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]
+                   .length > 0;
+  id root = nil;
+  if (named) {
+    NSString *dir = CanariTauriDataDir();
+    NSData *file = dir == nil ? nil
+                              : [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:
+                                                                        @"seen_posts.json"]];
+    if (file == nil) {
+      NSLog(@"[CanariPush] [SEEN_TREND] no seen_posts.json - no trend is withheld");
+    } else {
+      root = [NSJSONSerialization JSONObjectWithData:file options:0 error:nil];
+      if (![root isKindOfClass:[NSDictionary class]]) {
+        NSLog(@"[CanariPush] [SEEN_TREND] WARN seen_posts.json unreadable");
+        root = nil;
+      }
+    }
   }
   CanariPushContext *ctx = CanariLoadPushContext();
-  BOOL withheld = CanariSeenTrendWithheld(root, ctx.userId, key, postId);
-  if (withheld) {
+  NSString *verdict = CanariSeenTrendVerdict(root, ctx.userId, key, postId);
+  if ([verdict isEqualToString:@"withheld"]) {
     NSLog(@"[CanariPush] [SEEN_TREND] a campus trend withheld - its post was already displayed on this device");
+    return YES;
   }
-  return withheld;
+  if ([verdict isEqualToString:@"no-post-id"]) {
+    NSLog(@"[CanariPush] [SEEN_TREND] ERROR a campus trend names no postId - shown, the device cannot tell a displayed post (server defect)");
+  } else if (![verdict isEqualToString:@"no-record"]) {  // no record: said once, by the read above
+    NSLog(@"[CanariPush] [SEEN_TREND] a campus trend shown: %@", verdict);
+  }
+  return NO;
 }
 
 // The notification extension cannot DROP an alert push (that needs the filtering entitlement,
@@ -3847,6 +3983,9 @@ static NSString *CanariRenderMentions(NSString *text, NSString *_Nullable myUser
 // `NotificationLevelGate.EVERYONE_TOKEN` and the extension's `everyoneToken`, pinned for all of them
 // by `libs/contracts/mention-decision.cases.json`.
 static BOOL CanariCallsEveryone(NSString *body) {
+  // A nil or empty body calls nobody (messaging a nil string answers a zero location, which is not
+  // NSNotFound): said here, so no caller has to remember the guard.
+  if (body.length == 0) return NO;
   return [body rangeOfString:@"@[everyone]" options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
@@ -4719,6 +4858,101 @@ static void CanariCallKitSetup(void) {
   NSLog(@"[CanariCallKit] PushKit registry + CallKit provider installed");
 }
 
+// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the name
+// the device holds for it, else `serverName` when the push still carries one (a server before sealed
+// names slice C), else its other members' first names. Composed by Rust
+// (`canari_native_unnamed_group_title`, the one native copy of the app's rule, the extension's too)
+// from the copies in the app's data directory - `group_names.json`, and for the members the current
+// tree the decrypt of `decrypted` caught up to with the copies CanariReadDisplayNames and
+// CanariReadConversationNicknames read; nothing about it rode the push. A message this process
+// could not open has no tree, but its group's name is still read. Every reason there is none is said
+// here: Rust's own log reaches no logger on this path. Twin of the extension's `groupTitle` and
+// Android's `CanariFirebaseMessagingService.groupTitle`.
+static NSString *_Nullable CanariGroupTitle(NSString *groupId,
+                                            CanariDecryptedMessage *_Nullable decrypted,
+                                            NSString *serverName, NSString *cacheKey) {
+  NSString *members = @"";
+  if (decrypted == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ unreadable message - no tree to name, only a name the device holds",
+          groupId);
+  } else if (decrypted.treeMembersJson == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the decrypt answer named no tree members (%@) - only a name the device holds",
+          groupId, decrypted.treeMembersError ?: @"absent"); // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+  } else {
+    members = decrypted.treeMembersJson;
+  }
+  CanariPushContext *ctx = CanariLoadPushContext();
+  if (ctx == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ WARN no push context - the generic title", groupId);
+    return nil;
+  }
+  NSString *dir = CanariTauriDataDir();
+  if (dir == nil) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR no data directory - the generic title", groupId);
+    return nil;
+  }
+  char *raw = canari_native_unnamed_group_title(dir.UTF8String, ctx.userId.UTF8String,
+                                                groupId.UTF8String,
+                                                members.UTF8String,
+                                                (ctx.locale ?: @"").UTF8String,
+                                                cacheKey.UTF8String);
+  if (raw == NULL) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR the title call returned nothing - the generic title",
+          groupId);
+    return nil;
+  }
+  NSString *json = [NSString stringWithUTF8String:raw];
+  canari_free_string(raw);
+  NSData *jsonData = [json dataUsingEncoding:NSUTF8StringEncoding];
+  id parsed = jsonData == nil ? nil : [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
+  NSDictionary *answer = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+  id label = answer[@"label"];
+  BOOL hasLabel = [label isKindOfClass:[NSString class]] && [(NSString *)label length] > 0;
+  NSString *nameReason =
+      [answer[@"nameReason"] isKindOfClass:[NSString class]] ? answer[@"nameReason"] : @"";
+  if (hasLabel && [answer[@"source"] isEqual:@"sealed"]) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by the name the device holds", groupId);
+    return label;
+  }
+  if (serverName.length > 0) {
+    // Said ONCE per process per group: the line measures the drain until slice C.
+    static NSMutableSet<NSString *> *legacyTitled = nil;
+    static dispatch_once_t legacyOnce;
+    dispatch_once(&legacyOnce, ^{
+      legacyTitled = [NSMutableSet set];
+    });
+    BOOL firstTime = NO;
+    @synchronized(legacyTitled) {
+      firstTime = ![legacyTitled containsObject:groupId];
+      [legacyTitled addObject:groupId];
+    }
+    if (firstTime)
+      NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ [LEGACY] titled by the name the push carried - the device holds none (%@)",
+            groupId, nameReason); // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    return serverName;
+  }
+  if (hasLabel) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ titled by its members' first names", groupId);
+    return label;
+  }
+  NSString *reason = [answer[@"reason"] isKindOfClass:[NSString class]] ? answer[@"reason"]
+                                                                        : @"unreadable-answer";
+  long unknown = [answer[@"unknown"] respondsToSelector:@selector(longValue)]
+                     ? [answer[@"unknown"] longValue]
+                     : 0;
+  // A group of one, a member the phone has never named (added while the app was away), a phone that
+  // never resolved a name, or a message with no tree to read: ordinary states. Anything else is a fault.
+  if ([@[ @"alone", @"name-unknown", @"no-name-file", @"other-account", @"no-tree" ]
+          containsObject:reason]) {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ no label (%@ unknown=%ld) - the generic title",
+          groupId, reason, unknown);
+  } else {
+    NSLog(@"[CanariPush] [GROUP_LABEL] group=%@ ERROR no label (%@) - the generic title", groupId,
+          reason);
+  }
+  return nil;
+}
+
 static void CanariHandleMlsMessage(NSDictionary *data) {
   NSString *groupId = [data[@"groupId"] isKindOfClass:[NSString class]] ? data[@"groupId"] : @"";
   NSString *groupName = [data[@"groupName"] isKindOfClass:[NSString class]] ? data[@"groupName"] : @"";
@@ -4774,6 +5008,9 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
         CanariConversationNicknameLookup(CanariLoadPushContext().userId, NO, groupId,
                                          @"[NOTIF_NAME]")(senderId)
             ?: senderName;
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    NSString *cacheKey = CanariRetrieveNativeCacheKey();
     NSString *body = decrypted.text;
     if (body.length == 0) {
       if (queuedMessageId.length > 0) {
@@ -4782,13 +5019,21 @@ static void CanariHandleMlsMessage(NSDictionary *data) {
       }
       body = CanariBuildFallbackText(shownName, groupName, isGroup);
     } else {
-      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted);
+      CanariWriteFcmCache(groupId, senderId, senderName, groupName, isGroup, decrypted, cacheKey);
+    }
+
+    // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
+    // the one Rust rule reads the copy in the data directory, else a name the push still carries,
+    // else the members' first names (owner, 2026-11-17).
+    NSString *titleName = groupName;
+    if (isGroup != nil && isGroup.boolValue) {
+      titleName = CanariGroupTitle(groupId, decrypted, groupName, cacheKey) ?: groupName;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
       // MLS: the server cannot know who is mentioned, so the body scan inside decides. The
       // payload's `isGroup` decides the shape: an unnamed group is still a group.
-      CanariShowMessageNotification(shownName, groupName, body, groupId, senderId, decrypted, NO,
+      CanariShowMessageNotification(shownName, titleName, body, groupId, senderId, decrypted, NO,
                                     shownName, NO, YES, nil, isGroup);
     });
 
@@ -6594,6 +6839,80 @@ static BOOL CanariCompleteOwedDeletionLocked(void) {
     return NO;
   }
   CanariCancelConversationNotification(groupId, nil);
+  return YES;
+}
+
+@end
+
+/// THE NOTICE BANNERS OF THE NOTIFICATION CENTER, listed and removed by where their tap leads (owner,
+/// 2026-11-30: a booking or a follow request never left the Notification Center once seen). A social
+/// or form push carries the `deepLink` the server wrote for its tap (`socialDeepLink`), top-level in
+/// `userInfo` like every other key, and the page - which resolves it with the app's own router
+/// (`noticeShade.ts`) - asks for the list and then names the links whose notice it has seen. A remote
+/// push's request identifier is not one the notification plugin's `removeActive` can name, which is why
+/// this is native. A message, a reaction to a message and a call are never listed: only `type` social or
+/// form_reminder with a link. Reached from the page by `list_delivered_notices` and
+/// `remove_delivered_notices` (`commands/notifications.rs`) through the Objective-C runtime, as
+/// `CanariConversationNotifications` is.
+@interface CanariNoticeBanners : NSObject
+/// The deep links of the notice banners now delivered, newline-joined ("" for none), handed to `done`
+/// ONCE, from the center's own completion handler. Nothing here waits: the caller (an async Rust
+/// command) is resumed by the handler, so no thread is held and no clock decides when it ends.
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done;
+/// Removes every delivered notice banner whose link is in `deepLinks` (newline-joined); the badge is
+/// the unread-messages count, which a notice does not move.
++ (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks;
+@end
+
+/// The deep link a delivered request's userInfo names when it is a notice's, nil otherwise.
+static NSString *CanariNoticeDeepLinkOf(NSDictionary *userInfo) {
+  id type = userInfo[@"type"];
+  if (![type isKindOfClass:[NSString class]] ||
+      !([type isEqualToString:@"social"] || [type isEqualToString:@"form_reminder"])) {
+    return nil;
+  }
+  // A reaction to a message rides on `social` too: its banner belongs to its conversation.
+  if ([userInfo[@"reaction"] isKindOfClass:[NSString class]] &&
+      [userInfo[@"reaction"] isEqualToString:@"true"]) {
+    return nil;
+  }
+  id link = userInfo[@"deepLink"];
+  return [link isKindOfClass:[NSString class]] && [(NSString *)link length] > 0 ? link : nil;
+}
+
+@implementation CanariNoticeBanners
+
++ (void)deliveredDeepLinksThen:(void (^)(NSString *joined))done {
+  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableOrderedSet<NSString *> *links = [NSMutableOrderedSet orderedSet];
+    for (UNNotification *n in delivered) {
+      NSString *link = CanariNoticeDeepLinkOf(n.request.content.userInfo);
+      if (link != nil) [links addObject:link];
+    }
+    done([[links array] componentsJoinedByString:@"\n"]);
+  }];
+}
+
++ (BOOL)removeDeliveredWithDeepLinks:(NSString *)deepLinks {
+  if (deepLinks.length == 0) {
+    NSLog(@"[CanariPush] removeDeliveredWithDeepLinks: nothing named - nothing removed");
+    return NO;
+  }
+  NSArray<NSString *> *wanted = [deepLinks componentsSeparatedByString:@"\n"];
+  UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray array];
+    for (UNNotification *n in delivered) {
+      NSString *link = CanariNoticeDeepLinkOf(n.request.content.userInfo);
+      if (link != nil && [wanted containsObject:link]) [identifiers addObject:n.request.identifier];
+    }
+    if (identifiers.count > 0) {
+      [center removeDeliveredNotificationsWithIdentifiers:identifiers];
+    }
+    NSLog(@"[CanariPush] %lu notice banner(s) removed - their notice was seen",
+          (unsigned long)identifiers.count);
+  }];
   return YES;
 }
 

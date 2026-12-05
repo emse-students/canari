@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Bomb, Flag, Pickaxe } from '@lucide/svelte';
+  import { Bomb } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import MinesweeperCell from '$lib/components/settings/MinesweeperCell.svelte';
   import {
@@ -10,7 +10,8 @@
     type MinesweeperBoard,
   } from '$lib/minesweeper/game';
   import { EMPTY_CELL_VIEWS, syncCellViews } from '$lib/minesweeper/cellViews';
-  import { boardFromLayout } from '$lib/minesweeper/tutorial/layout';
+  import { loadMinesweeperSettings } from '$lib/minesweeper/settings';
+  import { boardFromLayout, pictureOf } from '$lib/minesweeper/tutorial/layout';
   import { lessonDone, type Lesson, type MarkKind } from '$lib/minesweeper/tutorial/lessons';
   import { m } from '$lib/paraglide/messages';
 
@@ -30,9 +31,15 @@
     onSolved: () => void;
     /** Called once, when a mine was opened: the lesson cannot continue, the parent offers to start over. */
     onLost: () => void;
+    /** The player's gestures (`controls.ts`): true, a short press flags and a long press digs. */
+    flagPrimary: boolean;
+    /** Names the gestures for a finger (short / long press) or a mouse (left / right click). */
+    touch: boolean;
+    /** Swaps the two gestures, for here and for the game. */
+    onInvert: () => void;
   }
 
-  let { lesson, hintStep, onSolved, onLost }: Props = $props();
+  let { lesson, hintStep, onSolved, onLost, flagPrimary, touch, onInvert }: Props = $props();
 
   let board = $state.raw<MinesweeperBoard>(untrack(() => boardFromLayout(lesson.rows)));
   let views = $state.raw(
@@ -41,33 +48,35 @@
       EMPTY_CELL_VIEWS
     ).next
   );
-  /** What a tap does: dig (and chord on a number), or flag. A right-click always flags. */
-  let flagMode = $state(false);
+  /** How long a finger stays down before the press is a LONG one: the game's own setting. */
+  const longPressMs = loadMinesweeperSettings().longPressMs;
+  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The click that ends a long press must not run the short press too. */
+  let longPressed = false;
   let finished = false;
 
   /** The mines counter, as the game's HUD draws it: the mines minus the flags, which is not a proof. */
   let remaining = $state(untrack(() => remainingMines(board)));
 
   /**
-   * THE CELLS THE PICTURE ONLY SUGGESTS, in an open grid: hidden, and no revealed number touches them. Read
-   * once from the picture (opening a cell later does not make one of them part of the pattern).
+   * WHAT THE PICTURE HIDES, read once from it (opening a cell later does not change it): `fog` the cells the
+   * picture only suggests (drawn `~`/`X`, or in an open grid a hidden cell no shown number touches), `unknown`
+   * the open cells whose number is hidden (`?`). Neither can be played: they are there so that the pattern is
+   * the only reasoning the picture allows (owner, 2026-11-27).
    */
-  const far = untrack(() =>
-    board.cells.map((cell, i) => {
-      if (!lesson.open || cell.state === 'revealed') return false;
-      const x = i % board.width;
-      const y = Math.floor(i / board.width);
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx;
-          const ny = y + dy;
-          const inside = nx >= 0 && nx < board.width && ny >= 0 && ny < board.height;
-          if ((dx || dy) && inside && board.cells[ny * board.width + nx].state === 'revealed')
-            return false;
-        }
-      }
-      return true;
-    })
+  const { fog: far, unknown } = untrack(() => pictureOf(lesson.rows, lesson.open === true));
+
+  /**
+   * A CELL THE PLAYER OPENS in an open picture shows "?" too (owner, 2026-11-27: *"les nombres en dessous sont
+   * souvent bizarres"*): its number counts the fog beyond the pattern, which the picture does not show anywhere
+   * else, so it would be a number about nothing. The pattern is what tells the cell is safe; that is all it says.
+   */
+  const hiddenAtStart = untrack(() => board.cells.map((cell) => cell.state !== 'revealed'));
+  const opened = $derived(
+    views.views.map(
+      (cell, i) =>
+        lesson.open === true && hiddenAtStart[i] && cell.state === 'revealed' && !cell.mine
+    )
   );
 
   /** The numbers the shown explanation reads, ringed (`read`). */
@@ -115,6 +124,14 @@
     safe: 'border-green-ok bg-green-ok/15',
   };
 
+  /** A frame's corner is concentric with the cells it wraps: the cell's own proportion (`MinesweeperCell`) plus the 2 px it sits outside. */
+  const FRAME_RADIUS = 'border-radius: calc(var(--ms-cell) * 0.2 + 2px);';
+
+  /** The box of an outline, in cells: placed with `calc` on the cell size, 2 px outside the cells it frames. */
+  function boxOf(o: { x: number; y: number; w: number; h: number }): string {
+    return `left: calc(${o.x} * (var(--ms-cell) + 1px) - 2px); top: calc(${o.y} * (var(--ms-cell) + 1px) - 2px); width: calc(${o.w} * var(--ms-cell) + ${o.w - 1} * 1px + 4px); height: calc(${o.h} * var(--ms-cell) + ${o.h - 1} * 1px + 4px);`;
+  }
+
   /** Publishes what the engine changed, and tells the parent when the lesson is over. */
   function commit() {
     views = syncCellViews(board.cells, views).next;
@@ -131,14 +148,28 @@
     }
   }
 
-  function act(index: number, flag: boolean) {
-    if (finished || far[index]) return;
+  /**
+   * THE GAME'S GESTURES (owner, 2026-11-27): a short press (a left click) digs, or flags when the player chose
+   * the flag first; a long press (a right click) does the other. A short press on a number chords it whatever
+   * the choice, as in the game.
+   */
+  function act(index: number, long: boolean) {
+    if (finished || far[index] || unknown[index] || opened[index]) return;
     const x = index % board.width;
     const y = Math.floor(index / board.width);
-    // A number is chorded by a tap whatever the mode: flagging a revealed cell is meaningless.
-    if (flag && board.cells[index].state !== 'revealed') toggleFlag(board, x, y);
+    const flag = long !== flagPrimary;
+    if (board.cells[index].state === 'revealed') {
+      // A short press on a number always chords it, as in the game; a long press only when it digs.
+      if (long && !flagPrimary) return;
+      revealCell(board, x, y);
+    } else if (flag) toggleFlag(board, x, y);
     else revealCell(board, x, y);
     commit();
+  }
+
+  function clearLongPress() {
+    if (longPressTimer) clearTimeout(longPressTimer);
+    longPressTimer = null;
   }
 
   function indexOf(event: Event): number | null {
@@ -147,101 +178,184 @@
   }
 
   function handleClick(event: MouseEvent) {
+    clearLongPress();
+    if (longPressed) {
+      longPressed = false;
+      return;
+    }
     const i = indexOf(event);
-    if (i !== null) act(i, flagMode);
+    if (i !== null) act(i, false);
   }
 
   function handleContextMenu(event: MouseEvent) {
     event.preventDefault();
+    // A finger's long press already ran; the contextmenu it raises must not run it twice.
+    if (longPressed) return;
     const i = indexOf(event);
     if (i !== null) act(i, true);
   }
+
+  /** A finger held on a cell for the game's long-press time is a long press. */
+  function handlePointerDown(event: PointerEvent) {
+    if (event.pointerType !== 'touch') return;
+    const i = indexOf(event);
+    if (i === null) return;
+    longPressed = false;
+    clearLongPress();
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      longPressed = true;
+      act(i, true);
+    }, longPressMs);
+  }
+
+  const dig = m.minesweeper_controls_action_dig();
+  const flagWord = m.minesweeper_controls_action_flag();
+  /** What each gesture does, said once under the grid. */
+  const gestures = $derived.by(() => {
+    const [short, long] = flagPrimary ? [flagWord, dig] : [dig, flagWord];
+    return touch
+      ? m.minesweeper_controls_touch({ short, long })
+      : m.minesweeper_controls_mouse({ short, long });
+  });
 </script>
 
-<div class="flex flex-col items-center gap-3">
-  <span
-    role="img"
-    aria-label={lesson.open
-      ? m.minesweeper_tutorial_counter_unknown()
-      : m.minesweeper_tutorial_counter({ n: String(remaining) })}
-    class="text-text-main flex items-center gap-1.5 text-sm font-bold"
-    data-testid="tutorial-counter"
+<!-- THE ROOT IS A COLUMN: the counter above and the gestures below take the height their text needs, at any text size
+     (they wrap), and the BOARD SLOT between them takes exactly what is left. -->
+<div class="flex h-full w-full flex-col items-center justify-center-safe gap-2">
+  <!-- THE MINE COUNTER, ONLY WHEN THE LESSON GIVES A COUNT (owner, 2026-11-28: "le nombre de bombes est parfois important").
+       An open grid is a window on a larger board whose total is unknown, so it shows nothing instead of a "?";
+       a closed one - the "Le compteur de mines" lesson, the counting patterns - shows what is left, since its
+       reasoning uses the total. Derived from the lesson data (`open`), never from a list of names. -->
+  {#if !lesson.open}
+    <span
+      role="img"
+      aria-label={m.minesweeper_tutorial_counter({ n: String(remaining) })}
+      class="text-text-main flex shrink-0 items-center gap-1.5 text-sm font-bold"
+      data-testid="tutorial-counter"
+    >
+      <Bomb size={16} class="text-cn-dark" />
+      {remaining}
+    </span>
+  {/if}
+
+  <!-- The two layers share the cell size, so an outline is placed in cells with `calc`, no measuring. THE CELLS ARE
+       BIG (owner mockup, 2026-11-28: 60 px on a phone, numbers in the display face): as wide as the screen allows
+       for this board's columns, capped at 3.75rem and floored at 1rem, so a 7-column pattern still fits a 360 px phone. -->
+  <!-- THE BOARD SLOT IS A SIZE CONTAINER (2026-12-01, the lesson read at text 130% on 360 px: the last row was cut): the
+       cell size is measured on the slot's own width AND height (`cqw`, `cqh`), so it is exact whatever height the counter
+       and the gestures take, and never a guessed `chrome` allowance that a larger text size outgrows. The slot centres SAFELY and scrolls if a floor ever binds, so no row is unreachable. NEEDS A PARENT WITH A DEFINITE HEIGHT (size containment gives the slot no intrinsic height). -->
+  <div
+    class="flex min-h-0 w-full flex-1 items-center-safe justify-center-safe overflow-auto"
+    style="container-type: size;"
+    data-testid="tutorial-board-slot"
   >
-    <Bomb size={16} class="text-cn-dark" />
-    {lesson.open ? '?' : remaining}
-  </span>
-
-  <!-- The two layers share the cell size, so an outline is placed in cells with `calc`, no measuring. -->
-  <div class="relative w-max [--ms-cell:2.5rem] sm:[--ms-cell:2.75rem]">
     <div
-      role="presentation"
-      class="grid w-max gap-px"
-      style="grid-template-columns: repeat({board.width}, var(--ms-cell));"
-      aria-label={m.minesweeper_tutorial_grid_label()}
-      onclick={handleClick}
-      oncontextmenu={handleContextMenu}
+      class="relative w-max [--ms-cell:max(1rem,min(3.75rem,calc((100cqw-var(--ms-cols)*1px)/var(--ms-cols)),calc((100cqh-var(--ms-rows)*1px)/var(--ms-rows))))]"
+      style="--ms-cols: {board.width}; --ms-rows: {board.height};"
     >
-      {#each views.views as cell, i (i)}
-        <MinesweeperCell
-          {cell}
-          index={i}
-          pending={false}
-          highlight={reading[i] ?? (far[i] ? 'far' : null)}
-        />
-      {/each}
-    </div>
+      <div
+        role="presentation"
+        class="grid w-max gap-px"
+        style="grid-template-columns: repeat({board.width}, var(--ms-cell));"
+        aria-label={m.minesweeper_tutorial_grid_label()}
+        onclick={handleClick}
+        oncontextmenu={handleContextMenu}
+        onpointerdown={handlePointerDown}
+        onpointerup={clearLongPress}
+        onpointercancel={clearLongPress}
+        onpointerleave={clearLongPress}
+      >
+        {#each views.views as cell, i (i)}
+          <MinesweeperCell
+            {cell}
+            index={i}
+            pending={false}
+            highlight={reading[i] ?? (unknown[i] || opened[i] ? 'unknown' : far[i] ? 'far' : null)}
+          />
+        {/each}
+      </div>
 
-    <div class="pointer-events-none absolute inset-0" aria-hidden="true">
-      {#each outlines as o, i (i)}
-        <div
-          data-mark={o.kind}
-          class="absolute rounded-lg border-2 {OUTLINE[o.kind]}"
-          style="left: calc({o.x} * (var(--ms-cell) + 1px) - 2px); top: calc({o.y} * (var(--ms-cell) + 1px) - 2px); width: calc({o.w} * var(--ms-cell) + {o.w -
-            1} * 1px + 4px); height: calc({o.h} * var(--ms-cell) + {o.h - 1} * 1px + 4px);"
-        >
+      <!-- ONE STACKING ORDER, by class (owner, 2026-12-01: a group's count badge hid behind the safe frame of the cell above):
+         the cells, then the FRAMES layer (a group's frame above the mine and safe frames beside it), then the BADGES
+         layer (every count and reduction, above every frame). Each layer is its own stacking context, so no frame can
+         ever paint over a badge whatever the order of the marks. -->
+      <div class="ms-layer ms-layer-frames pointer-events-none absolute inset-0" aria-hidden="true">
+        {#each outlines as o, i (i)}
+          <div
+            data-mark={o.kind}
+            class="ms-frame ms-frame-{o.kind} absolute border-(length:--ms-border-w) {OUTLINE[
+              o.kind
+            ]}"
+            style="{boxOf(o)} {FRAME_RADIUS}"
+          ></div>
+        {/each}
+      </div>
+
+      <div class="ms-layer ms-layer-badges pointer-events-none absolute inset-0" aria-hidden="true">
+        {#each outlines as o, i (i)}
           {#if o.badge !== undefined}
-            <span
-              data-mark-count={o.badge}
-              class="bg-accent text-on-accent absolute -top-3 -right-2 flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
-            >
-              <Bomb size={10} />
-              {o.badge}
-            </span>
+            <div class="absolute" style={boxOf(o)}>
+              <span
+                data-mark-count={o.badge}
+                class="bg-accent text-on-accent absolute flex items-center gap-0.5 rounded-full px-1.5 text-xs font-bold"
+                style="top: calc(var(--ms-border-w) - 0.75rem); right: calc(var(--ms-border-w) - 0.5rem);"
+              >
+                <Bomb size={10} />
+                {o.badge}
+              </span>
+            </div>
           {/if}
-        </div>
-      {/each}
-      {#each reductions as r (`${r.cell[0]}-${r.cell[1]}`)}
-        <span
-          data-reduced={r.value}
-          class="bg-cn-dark text-cn-surface absolute z-10 rounded-full px-1.5 text-xs font-bold"
-          style="left: calc({r
-            .cell[0]} * (var(--ms-cell) + 1px) + var(--ms-cell) - 1.1rem); top: calc({r
-            .cell[1]} * (var(--ms-cell) + 1px) - 0.55rem);"
-        >
-          → {r.value}
-        </span>
-      {/each}
+        {/each}
+        {#each reductions as r (`${r.cell[0]}-${r.cell[1]}`)}
+          <span
+            data-reduced={r.value}
+            class="bg-cn-dark text-cn-surface absolute rounded-full px-1.5 text-xs font-bold"
+            style="left: calc({r
+              .cell[0]} * (var(--ms-cell) + 1px) + var(--ms-cell) - 1.1rem); top: calc({r
+              .cell[1]} * (var(--ms-cell) + 1px) - 0.55rem);"
+          >
+            → {r.value}
+          </span>
+        {/each}
+      </div>
     </div>
   </div>
 
-  <div class="flex items-center gap-1" role="group" aria-label={m.minesweeper_mode_hint()}>
+  <!-- The gestures, said once and kept quiet (owner, 2026-11-27: the mode buttons were too prominent). -->
+  <p
+    class="text-text-muted flex shrink-0 flex-wrap items-center justify-center gap-x-2 text-xs"
+    data-testid="tutorial-gestures"
+  >
+    <span>{gestures}</span>
     <Button
-      size="compact"
-      variant={flagMode ? 'ghost' : 'secondary'}
-      aria-pressed={!flagMode}
-      onclick={() => (flagMode = false)}
+      variant="bare"
+      class="text-accent-text font-semibold hover:underline"
+      onclick={onInvert}
+      data-testid="tutorial-invert"
     >
-      <Pickaxe size={16} strokeWidth={2.25} />
-      {m.minesweeper_mode_dig()}
+      {m.minesweeper_controls_invert()}
     </Button>
-    <Button
-      size="compact"
-      variant={flagMode ? 'secondary' : 'ghost'}
-      aria-pressed={flagMode}
-      onclick={() => (flagMode = true)}
-    >
-      <Flag size={16} strokeWidth={2.25} />
-      {m.minesweeper_mode_flag()}
-    </Button>
-  </div>
+  </p>
 </div>
+
+<style>
+  /* THE STACKING ORDER: cells (the grid, unpositioned) < frames < badges. Each layer makes its own stacking context. */
+  .ms-layer-frames {
+    z-index: 1;
+  }
+
+  .ms-layer-badges {
+    z-index: 2;
+  }
+
+  /* Inside the frames layer: a group's frame is above the mine and safe frames of the cells beside it. */
+  .ms-frame-mine,
+  .ms-frame-safe {
+    z-index: 0;
+  }
+
+  .ms-frame-group {
+    z-index: 1;
+  }
+</style>

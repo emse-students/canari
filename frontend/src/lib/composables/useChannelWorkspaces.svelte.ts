@@ -50,6 +50,13 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { getSavedUserId } from '$lib/stores/user';
 import { applyChannelEdit, revertChannelEdit } from '$lib/utils/chat/channelEdit';
 import { deliverSalonWrite, nothingLeftTheDevice } from '$lib/utils/chat/salonOwed';
+import { forgetOwedWritesFor } from '$lib/utils/chat/owedWrites';
+import {
+  OWED_SALON_EDIT,
+  OWED_SALON_REACTION,
+  type SalonEditPayload,
+  type SalonReactionPayload,
+} from '$lib/utils/chat/owedWriteHandlers';
 import { applyChannelReactionFrame, getChannelReactions } from '$lib/stores/reactionStore.svelte';
 import {
   activeReactions,
@@ -62,7 +69,10 @@ import { m } from '$lib/paraglide/messages';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import { channelMemberAddedData } from '$lib/utils/chat/channelNotice';
 import { notifyReaction } from '$lib/utils/chat/reactionNotify';
-import { describeCommunityRefusal } from '$lib/utils/chat/communityErrors';
+import {
+  describeCommunityRefusal,
+  permissionsOfRefusalBody,
+} from '$lib/utils/chat/communityErrors';
 import {
   ensureCommunityDistributionGroup,
   enterPrivateSalonGroup,
@@ -95,6 +105,7 @@ import {
   type SettledListing,
 } from '$lib/utils/graine/salonSendGate';
 import { abandonMlsReadyWaiters, whenMlsReady } from '$lib/composables/session/mlsReadiness';
+import { abandonCatchUpWaiters, clearPendingCallAccept } from '$lib/stores/pendingCallAccept';
 import {
   readWorkspaceSnapshot,
   serializeWorkspaceSnapshot,
@@ -105,6 +116,8 @@ import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listing
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
 
 /** One channel entry shown in the sidebar under its workspace. */
 export interface ChannelSidebarItem {
@@ -190,7 +203,7 @@ export interface ChannelWorkspaceContext {
   /** Removes a conversation from IndexedDB (optional - skipped during boot). */
   deleteConversation?: (id: string) => Promise<void>;
   /** Selects a conversation in the UI. */
-  selectConversation: (id: string) => void;
+  selectConversation: (id: string, from: SelectionCause) => void;
   /** Returns (or lazily initialises) the MLS service instance - required for key distribution. */
   ensureMls?: () => IMlsService | Promise<IMlsService>;
   /**
@@ -202,7 +215,7 @@ export interface ChannelWorkspaceContext {
    * and already treats a failure as "the member misses one key, their next request fetches it".
    * Typing the answer here would invite a second reading of it that nothing would act on.
    */
-  startDirectConversation?: (targetUserId: string, opts?: { silent?: boolean }) => Promise<unknown>;
+  startDirectConversation?: (targetUserId: string, opts: { silent: true }) => Promise<unknown>;
   /** Returns the conversation ID currently visible in the chat panel. */
   getSelectedConversationId?: () => string | null;
   /**
@@ -930,12 +943,14 @@ export function useChannelWorkspaces() {
   function classifyApiError(error: unknown): {
     status?: number;
     code?: string;
+    permissions: string[];
     detail: string | null;
   } {
     if (error instanceof ChannelApiError) {
       return {
         status: error.status,
         code: error.code ?? undefined,
+        permissions: permissionsOfRefusalBody(error.message),
         detail: readErrorDetail(error.message),
       };
     }
@@ -944,7 +959,7 @@ export function useChannelWorkspaces() {
     // message is English and is not a sentence for a reader - it used to be interpolated straight
     // into `channel_action_error_generic`, so a `TypeError: x is not a function` was shown to a
     // member as the reason their community would not load.
-    return { detail: null };
+    return { permissions: [], detail: null };
   }
 
   /**
@@ -969,10 +984,10 @@ export function useChannelWorkspaces() {
     // THE USER IS SIGNING OUT: the action stopped because of what they chose, so no error toast is
     // raised over the sign-out. The session line is still returned, for the log and an inline field.
     if (error instanceof SignOutInProgressError) return m.channel_action_error_session({ action });
-    const { status, code, detail } = classifyApiError(error);
+    const { status, code, permissions, detail } = classifyApiError(error);
 
     // A typed refusal is answered from its code, which is more precise than any status.
-    const coded = describeCommunityRefusal(code);
+    const coded = describeCommunityRefusal(code, permissions);
     if (coded) {
       if (toast) showToast(coded, 'error');
       return coded;
@@ -1562,6 +1577,11 @@ export function useChannelWorkspaces() {
     resetSalonSendGate();
     const abandoned = abandonMlsReadyWaiters('signed out');
     if (abandoned > 0) log(`[WORKSPACE-LOAD] signed out: ${abandoned} key-group wait(s) abandoned`);
+    // A call's wait for its group re-reads on the next catch-up: never the next account's.
+    const catchUps = abandonCatchUpWaiters('signed out');
+    if (catchUps > 0) log(`[CallAccept] signed out: ${catchUps} catch-up wait(s) abandoned`);
+    // An answer from the ring the signed-out account left pending is not the next account's.
+    clearPendingCallAccept('signed out');
     // A gesture this tab handed to the main tab belongs to the session that just ended: never run
     // for the next one (`tabCommitDelegation.ts`).
     const handedOver = abandonDelegatedCommits('signed out');
@@ -1876,6 +1896,12 @@ export function useChannelWorkspaces() {
   ): Promise<ChannelSidebarWorkspace> {
     const slug = slugifyWorkspace(nameRaw.trim());
     if (!slug) throw new Error('Invalid community name.');
+    // The reader's gesture: its first salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new community',
+      from: 'channel-autoselect',
+      releaseLanding: true,
+    });
 
     const workspace = await service.createWorkspace({ slug, name: nameRaw.trim() });
     const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
@@ -1953,8 +1979,11 @@ export function useChannelWorkspaces() {
     // Auto-select the first channel (usually "general")
     const freshWorkspace = channelWorkspaces.find((w) => w.id === sidebarWorkspace.id);
     if (freshWorkspace && freshWorkspace.channels.length > 0) {
-      selectedChannelConversationId = freshWorkspace.channels[0].id;
-      ctx.selectConversation(freshWorkspace.channels[0].id);
+      const first = freshWorkspace.channels[0].id;
+      turn.select(first, 'channel-autoselect', () => {
+        selectedChannelConversationId = first;
+        ctx.selectConversation(first, 'channel-autoselect');
+      });
     }
     return freshWorkspace ?? sidebarWorkspace;
   }
@@ -1989,6 +2018,12 @@ export function useChannelWorkspaces() {
     // authority on what is refused (empty, too long, control characters).
     const normalizedChannelName = nameRaw.trim();
     if (!normalizedChannelName) return;
+    // The reader's gesture: the salon is opened only if no newer one came while it was created.
+    const turn = noteReaderGesture({
+      label: 'a new salon',
+      from: 'group-create',
+      releaseLanding: true,
+    });
 
     try {
       const createdChannel = await service.createChannel({
@@ -2026,8 +2061,6 @@ export function useChannelWorkspaces() {
         });
       }
 
-      selectedChannelConversationId = channelId;
-
       ctx.conversations.set(
         channelId,
         buildConversationRow({
@@ -2038,7 +2071,10 @@ export function useChannelWorkspaces() {
         })
       );
       await ctx.saveConversation(channelId);
-      ctx.selectConversation(channelId);
+      turn.select(channelId, 'group-create', () => {
+        selectedChannelConversationId = channelId;
+        ctx.selectConversation(channelId, 'group-create');
+      });
       ctx.log(`Channel created: ${channelId} (${visibility})`);
     } catch (error) {
       ctx.log(toUiActionError(m.channel_action_channel_create(), error));
@@ -2116,64 +2152,62 @@ export function useChannelWorkspaces() {
       }
 
       if (ctx.ensureMls && ctx.startDirectConversation) {
-        const previousSelection = ctx.getSelectedConversationId?.() ?? null;
-        try {
-          await ctx.startDirectConversation(memberId, { silent: true });
-          // The LIVE DM just opened, never a retired one with the same member: an invitation
-          // written into a deleted conversation reaches nobody.
-          const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
+        // NOTHING IS SELECTED, AND NOTHING IS PUT BACK: the DM is found or created `silent`, so the
+        // reader's selection is never borrowed. A put-back here re-selected, after every await of
+        // the invitation, the conversation open at its start - over one the reader picked meanwhile.
+        await ctx.startDirectConversation(memberId, { silent: true });
+        // The LIVE DM just opened, never a retired one with the same member: an invitation
+        // written into a deleted conversation reaches nobody.
+        const directConvo = findDirectConversationByPeer(ctx.conversations, memberId);
 
-          if (directConvo) {
-            const mlsService = await ctx.ensureMls();
+        if (directConvo) {
+          const mlsService = await ctx.ensureMls();
 
-            // Send a channel_invitation message, visible in the DM conversation
-            const inviterId = currentUserId();
-            if (inviterId) {
-              const getName = await resolveDisplayNames([memberId, inviterId]);
-              const invitationMsg = encodeAppMessage(
-                mkSystem(
-                  'channel_invitation',
-                  JSON.stringify({
+          // Send a channel_invitation message, visible in the DM conversation
+          const inviterId = currentUserId();
+          if (inviterId) {
+            const getName = await resolveDisplayNames([memberId, inviterId]);
+            const invitationMsg = encodeAppMessage(
+              mkSystem(
+                'channel_invitation',
+                JSON.stringify({
+                  channelId,
+                  channelName: channelDisplayName,
+                  workspaceName: workspaceDisplayName,
+                  workspaceImageMediaId,
+                  inviterId,
+                  inviterName: getName(inviterId),
+                  inviteeId: memberId,
+                  inviteeName: getName(memberId),
+                })
+              )
+            );
+            try {
+              // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
+              await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
+              // MLS never hands a device back its own application message, so the inviter's
+              // copy of the card would never appear on THIS device. Insert it locally; their
+              // other devices build the same envelope from the incoming event.
+              await ctx.addMessageToChat?.(
+                'system',
+                serializeEnvelope(
+                  mkChannelInviteSentEnvelope(
                     channelId,
-                    channelName: channelDisplayName,
-                    workspaceName: workspaceDisplayName,
-                    workspaceImageMediaId,
-                    inviterId,
-                    inviterName: getName(inviterId),
-                    inviteeId: memberId,
-                    inviteeName: getName(memberId),
-                  })
-                )
+                    workspaceDisplayName || channelDisplayName,
+                    workspaceDisplayName,
+                    getName(memberId),
+                    workspaceImageMediaId
+                  )
+                ),
+                directConvo[0],
+                { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
               );
-              try {
-                // From whichever tab invites: a follower hands it to the leader (`frameFromAnyTab`).
-                await sendFrameFromThisTab(mlsService, directConvo[1].id, invitationMsg);
-                // MLS never hands a device back its own application message, so the inviter's
-                // copy of the card would never appear on THIS device. Insert it locally; their
-                // other devices build the same envelope from the incoming event.
-                await ctx.addMessageToChat?.(
-                  'system',
-                  serializeEnvelope(
-                    mkChannelInviteSentEnvelope(
-                      channelId,
-                      workspaceDisplayName || channelDisplayName,
-                      workspaceDisplayName,
-                      getName(memberId),
-                      workspaceImageMediaId
-                    )
-                  ),
-                  directConvo[0],
-                  { isSystem: true, messageId: channelInviteMessageId(channelId, memberId) }
-                );
-              } catch (err) {
-                console.warn('[Channel Invite] Failed to send invitation message:', err);
-              }
+            } catch (err) {
+              console.warn('[Channel Invite] Failed to send invitation message:', err);
             }
-          } else {
-            throw new Error('Private MLS conversation not found after creation');
           }
-        } finally {
-          if (previousSelection) ctx.selectConversation(previousSelection);
+        } else {
+          throw new Error('Private MLS conversation not found after creation');
         }
       }
 
@@ -2367,6 +2401,12 @@ export function useChannelWorkspaces() {
     if (!channelConversationId || !messageId) return;
     try {
       await service.deleteChannelMessage(channelConversationId, messageId);
+      // What was owed for a message that no longer exists (its edit, its reactions) is not sent.
+      const owner = currentUserId();
+      if (owner) {
+        forgetOwedWritesFor(owner, OWED_SALON_EDIT, messageId);
+        forgetOwedWritesFor(owner, OWED_SALON_REACTION, `${messageId}:`);
+      }
       markChannelMessageDeleted(channelConversationId, messageId, ctx);
       ctx.invalidateChannelHistoryCache?.(channelConversationId);
     } catch (error) {
@@ -2444,6 +2484,20 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] edit of ${messageId.slice(0, 8)} outcome unknown, kept on screen`);
         }
         ctx.log(toUiActionError(m.channel_action_message_edit(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_EDIT,
+          target: messageId,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            text,
+            editedAt,
+          } satisfies SalonEditPayload,
+        },
       }
     );
   }
@@ -2537,6 +2591,24 @@ export function useChannelWorkspaces() {
           ctx.log(`[CHANNEL] reaction outcome unknown, local pill kept: the server may hold it`);
         }
         ctx.log(toUiActionError(m.channel_action_message_react(), outcome.error));
+      },
+      {
+        userId,
+        spec: {
+          kind: OWED_SALON_REACTION,
+          target: `${messageId}:${emoji}`,
+          clientId: rowId,
+          payload: {
+            channelId: channelConversationId,
+            messageId,
+            emoji,
+            at,
+            removed: standing,
+            targetAuthorId: ctx.conversations
+              .get(channelConversationId)
+              ?.messages.find((msg) => msg.id === messageId)?.senderId,
+          } satisfies SalonReactionPayload,
+        },
       }
     );
   }

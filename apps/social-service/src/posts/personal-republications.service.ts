@@ -17,6 +17,7 @@ import { ModerationService } from '../moderation/moderation.service';
 import {
   ProposalsService,
   type AfterCommit,
+  type ConsentedRequest,
   type UserProposal,
   type UserProposalKindHandler,
   type UserProposalView,
@@ -59,8 +60,6 @@ export const PERSONAL_REPOST_CODES = {
   notPersonal: 'REPOST_PERSONAL_NOT_PERSONAL',
   /** An anonymous post: republishing it under an association would tie it back to its author. */
   anonymous: 'REPOST_PERSONAL_ANONYMOUS',
-  /** The proposer wrote the post: they would be asking themselves. */
-  ownPost: 'REPOST_PERSONAL_OWN_POST',
   /**
    * The proposing association may not ask: a kind nobody listed in
    * `PERSONAL_REPUBLISHING_ASSOCIATION_TYPES` (every kind of today is listed, 2026-11-02), or an
@@ -111,10 +110,15 @@ interface ProposerAssociationRow {
  * WHAT IS REFUSED, each for a reason a test names: a post the proposer cannot see (404, before
  * anything about it is confirmed); an association post (D38's routes); an ANONYMOUS post (an
  * association's name beside it would tie it back to its author, and the request itself would tell
- * the proposer whose it is - so it is refused before anything is written); the proposer's own post;
- * a hidden, scheduled or expired one (404); a block either way between proposer and author; a muted
- * proposer (the controller); an association that already carries it; a second request (409, and a
- * refusal stands); and the two caps above.
+ * the proposer whose it is - so it is refused before anything is written); a hidden, scheduled or
+ * expired one (404); a block either way between proposer and author; a muted proposer (the
+ * controller); an association that already carries it; a second request (409, and a refusal
+ * stands); and the two caps above.
+ *
+ * THE AUTHOR AS THE ONE ASKING (D38b amended, 2026-11-29: "Je veux reposter en tant qu'asso"): an
+ * author who holds `POST_AS_ASSO` asks themselves, which IS the consent. `resolveRecipient` answers
+ * them as the recipient, after every refusal above but the block and the caps (no request is
+ * stored, so none is counted), and `ProposalsService.proposeToUser` runs `apply` at once.
  */
 @Injectable()
 export class PersonalRepublicationsService implements OnModuleInit, UserProposalKindHandler {
@@ -135,7 +139,10 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     this.proposals.register(this);
   }
 
-  /** `actorId` asks, in `associationId`'s name, the author of `postId` to let it republish the post. */
+  /**
+   * `actorId` asks, in `associationId`'s name, the author of `postId` to let it republish the post -
+   * or, when `actorId` IS that author, republishes it at once (`AppliedByRecipient`).
+   */
   request(postId: string, associationId: string, actorId: string) {
     return this.proposals.proposeToUser(this.kind, postId, associationId, actorId);
   }
@@ -174,11 +181,11 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
       this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: anonymous`);
       throw refusal(BadRequestException, PERSONAL_REPOST_CODES.anonymous, 'An anonymous post');
     }
-    if (post.authorId === actorId) {
-      throw refusal(BadRequestException, PERSONAL_REPOST_CODES.ownPost, 'Your own post');
-    }
+    // The author asking is the author consenting (D38b amended 2026-11-29): the caller applies at
+    // once, so neither a block with oneself nor a cap on waiting requests means anything.
+    const own = post.authorId === actorId;
     await this.assertProposingAssociation(manager, fromAssociationId);
-    if (await isBlockedBetween(manager, actorId, post.authorId)) {
+    if (!own && (await isBlockedBetween(manager, actorId, post.authorId))) {
       this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: a block with its author`);
       throw refusal(ForbiddenException, PERSONAL_REPOST_CODES.blocked, 'A block stands');
     }
@@ -193,13 +200,19 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
         'This association already republishes this post'
       );
     }
-    await this.assertWithinCaps(manager, post.authorId, fromAssociationId);
+    if (own) {
+      this.logger.debug(
+        `[REPOST-P] ${postId.slice(0, 8)}: asked by its own author, applied at once`
+      );
+    } else {
+      await this.assertWithinCaps(manager, post.authorId, fromAssociationId);
+    }
     return post.authorId;
   }
 
   async apply(
     manager: EntityManager,
-    proposal: UserProposal,
+    proposal: ConsentedRequest,
     actorId: string
   ): Promise<AfterCommit> {
     // Judged again, NOW: the post may have been hidden, or its author restricted, since the ask.
@@ -213,12 +226,14 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
       throw refusal(BadRequestException, PERSONAL_REPOST_CODES.anonymous, 'An anonymous post');
     }
     if (await this.moderation.isUserMuted(actorId)) {
-      this.logger.debug(`[REPOST-P] ${proposal.id.slice(0, 8)} refused: its author is muted`);
+      this.logger.debug(
+        `[REPOST-P] ${proposal.subjectId.slice(0, 8)} refused: its author is muted`
+      );
       throw refusal(ForbiddenException, PERSONAL_REPOST_CODES.authorMuted, 'Account restricted');
     }
     await this.assertProposingAssociation(manager, proposal.fromAssociationId);
     // The republication is IN THE ASSOCIATION'S NAME, and the member who asked is who republished:
-    // the author consented, they did not speak for the association.
+    // the author consented, they did not speak for the association - unless the author asked.
     const written = await this.republications.writeRepublication(
       manager,
       post,

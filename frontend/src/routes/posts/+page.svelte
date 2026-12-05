@@ -68,13 +68,14 @@
   import { initialScrollDirection, nextScrollDirection } from '$lib/utils/scrollDirection';
   import LiveFeedCard from '$lib/components/live/LiveFeedCard.svelte';
   import BirthdayFeedCard from '$lib/components/posts/BirthdayFeedCard.svelte';
+  import AlumniLinkCard from '$lib/components/posts/AlumniLinkCard.svelte';
   import LiveViewer from '$lib/components/live/LiveViewer.svelte';
   import { livesAvailable } from '$lib/utils/livesAvailability';
   import { serverLivesMode } from '$lib/stores/appVersionCheck.svelte';
   import type { LiveListItem } from '$lib/live/types';
   import { getToken } from '$lib/stores/auth';
   import { connectivity } from '$lib/stores/connectivity.svelte';
-  import { isTransportFailure } from '$lib/utils/transportFailure';
+  import { reportTokenReadFailure } from '$lib/posts/tokenReadFailure';
   import { settings } from '$lib/stores/settingsStore.svelte';
   import { currentUserId } from '$lib/stores/user';
   import { RefreshCw, SquarePen, Inbox, Clock } from '@lucide/svelte';
@@ -794,11 +795,7 @@
     try {
       authToken = await getToken();
     } catch (e) {
-      if (isTransportFailure(e)) {
-        console.log('[POSTS] no access token without the server - post media wait for the link');
-        return;
-      }
-      console.error('[POSTS] the access token could not be read', e);
+      reportTokenReadFailure(e);
     }
   }
 
@@ -1026,6 +1023,7 @@
   <!-- THE BIRTHDAY CARD: quiet, dismissed once for good, only while the own birthday is empty. -->
   {#if userId && !searchActive}
     <BirthdayFeedCard />
+    <AlumniLinkCard />
   {/if}
   <!-- THE SCHEDULED POSTS, above the first post of EVERY tab (owner, 2026-11-13), only for those who may
        edit them (the server hands nobody else one): the same cards, dimmed and dashed like a proposed

@@ -56,6 +56,7 @@ describe('isChannelEventFrame', () => {
     for (const type of [
       'typing',
       'device_revoked',
+      'pin_reset_elsewhere',
       'welcome_request',
       'history_request',
       'epoch_rejected',

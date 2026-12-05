@@ -524,7 +524,7 @@ describe('F1 - the saved community list', () => {
     const store = useChannelWorkspaces();
     store.hydrateFromSnapshot(ALICE, vi.fn());
     // The saved row was tapped before the session: a landing.
-    notifNav.navigate('channel_closed');
+    notifNav.navigate('channel_closed', 'tap');
     listUserWorkspaces.mockResolvedValue([ws('ws1', 'One', 'one')]);
     listChannels.mockResolvedValue([salon('c1', 'general')]);
 
@@ -546,7 +546,7 @@ describe('F1 - the saved community list', () => {
     const store = useChannelWorkspaces();
     const loading = store.loadChannelWorkspacesFromBackend(makeContext());
     // A notification for a salon this listing could not know.
-    notifNav.navigate('channel_new');
+    notifNav.navigate('channel_new', 'tap');
     answer([ws('ws1', 'One', 'one')]);
     await loading;
 

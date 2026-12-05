@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 Found while building KILL-2 (#2515, the ledgers carried inside the MLS state), not fixed there. The web
 catch-up walk decrypts in a session of its own and stages "seen" marks for the frames it read BEFORE
 that session's state is installed into the live client. A checkpoint taken in the middle of the walk
@@ -16,3 +18,9 @@ REFUSED (`installUnlessOvertaken` saw a live mutation, `swapClientMonotonic` saw
 `finalize` threw), the walk's marks stay pending in the shared seen set and the next checkpoint
 stages them, while the advance they describe was discarded. The fix above covers it if the marks of
 a session are staged only once ITS state was installed, and dropped when it was not.
+
+**Built 2026-12-02 (#4382)** - both doors are closed. The walk's marks stay in its own set until its
+rows are written and its session's install succeeded (`MlsDecryptSession.finish()` resolves the
+verdict), and they are dropped when the install was refused ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)). **Owed: the reading** - on
+the web, reload in the middle of the catch-up of a long conversation, then reload again: every message
+of it is there, and no `frame never read here` line appears.

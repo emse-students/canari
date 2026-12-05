@@ -1,9 +1,14 @@
+import { PUSH_MODES, type PushMode } from '$lib/admin/pushMode';
+import { compareSemver } from '$lib/utils/semverCompare';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { APP_STORE_URL, PLAY_STORE_URL } from '$lib/mobile/storeUrls';
 import { parseRetention, type RetentionDays } from '$lib/legal/retention';
 import { platform } from '@tauri-apps/plugin-os';
 
 import { isTauriRuntime, openExternal } from '$lib/utils/openExternal';
+
+/** Re-exported: the comparison lives in the one file copied to core-service ({@link compareSemver}). */
+export { compareSemver };
 
 /** GitHub repository where release artifacts (the Android APK) are published. */
 export const CANARI_RELEASES_REPO = 'emse-students/canari';
@@ -80,6 +85,20 @@ export type LiveReplaysMode = 'off' | 'on';
 export const LIVE_REPLAYS_MODES: readonly LiveReplaysMode[] = ['off', 'on'];
 
 /**
+ * The server's switch for the Mail tab (`platform_config.mail_mode`, published by `/api/version` as
+ * `mail.mode`): `off` - the tab is hidden; `on` - it is shown to eligible accounts (an address on
+ * etu.emse.fr or emse.fr). A DISPLAY switch only: the web relay is gated by chat-gateway's own
+ * `MAIL_RELAY_ENABLED`, not by this.
+ */
+export type MailMode = 'off' | 'on';
+
+/**
+ * Every value of {@link MailMode}. Copies of these two strings exist (the SQL CHECK, core's entity,
+ * this, the admin page through this) and `mailModesAgree.test.ts` fails the day one drifts.
+ */
+export const MAIL_MODES: readonly MailMode[] = ['off', 'on'];
+
+/**
  * The server's switch for group calls (`platform_config.group_calls_mode`, published by
  * `/api/version` as `calls.groupMode`): `off` - a group conversation shows no call control and the
  * server refuses a group `initiate` (403 `GROUP_CALLS_DISABLED`); `mesh` - group calls go peer to
@@ -119,6 +138,9 @@ export type ServerVersionInfo = {
   callRelay: CallRelay;
   livesMode: LivesMode;
   liveReplaysMode: LiveReplaysMode;
+  mailMode: MailMode;
+  /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
+  pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   /** Whether this core-service redeems a code with a PKCE verifier - see {@link AppVersionCheckResult}. */
   oidcPkce: boolean;
@@ -160,6 +182,14 @@ export type AppVersionCheckResult = {
   livesMode: LivesMode;
   /** Whether lives are kept as replays (the client asks for them only then); `off` until a server has said otherwise. */
   liveReplaysMode: LiveReplaysMode;
+  /** Whether the Mail tab is shown to eligible accounts; `off` until a server has said otherwise. */
+  mailMode: MailMode;
+  /**
+   * What an MLS push tells Google and Apple (`platform_config.push_mode`); `full` until a server has
+   * said otherwise - the description that never understates what they see. Read by the privacy
+   * policy only: chat-delivery-service enforces the switch on every push.
+   */
+  pushMode: PushMode;
   /** Whether a receive-only drain may defer its MLS checkpoint; `off` until a server has said otherwise. */
   checkpointSkipMode: CheckpointSkipMode;
   /**
@@ -302,6 +332,25 @@ function normalizeLiveReplaysMode(raw: unknown): LiveReplaysMode {
 }
 
 /**
+ * The mail mode a `/api/version` body carries (`mail.mode`). ABSENT OR UNKNOWN READS AS `off`: a
+ * server that does not publish the switch has no Mail tab to offer, so the tab stays hidden.
+ */
+function normalizeMailMode(raw: unknown): MailMode {
+  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
+  return MAIL_MODES.find((known) => known === mode) ?? 'off';
+}
+
+/**
+ * The push mode a `/api/version` body carries (`push.mode`). ABSENT OR UNKNOWN READS AS `full`: the
+ * privacy policy then describes the full payload, which says MORE than the estate may send - a
+ * server older than the field, or a value this client does not know, never makes it claim less.
+ */
+function normalizePushMode(raw: unknown): PushMode {
+  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
+  return PUSH_MODES.find((known) => known === mode) ?? 'full';
+}
+
+/**
  * The checkpoint-skip mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is
  * the behaviour every client has always had, so a server that does not publish the switch - or a
  * value this client does not know - can only ever mean today's durability.
@@ -320,6 +369,8 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     maintenance?: unknown;
     calls?: unknown;
     liveReplays?: unknown;
+    mail?: unknown;
+    push?: unknown;
     lives?: unknown;
     checkpointSkip?: unknown;
     oidcPkce?: unknown;
@@ -345,6 +396,8 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     callRelay: normalizeCallRelay(obj.calls),
     livesMode: normalizeLivesMode(obj.lives),
     liveReplaysMode: normalizeLiveReplaysMode(obj.liveReplays),
+    mailMode: normalizeMailMode(obj.mail),
+    pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
     oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
@@ -372,6 +425,8 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   calls: { mode: CallsMode; groupMode: GroupCallsMode; relay: CallRelay };
   lives: { mode: LivesMode };
   liveReplays: { mode: LiveReplaysMode };
+  mail: { mode: MailMode };
+  push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
   oidcPkce: boolean;
   presencePost: boolean;
@@ -391,6 +446,8 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     calls: { mode: info.callsMode, groupMode: info.groupCallsMode, relay: info.callRelay },
     lives: { mode: info.livesMode },
     liveReplays: { mode: info.liveReplaysMode },
+    mail: { mode: info.mailMode },
+    push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
     oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
@@ -441,80 +498,6 @@ export function withClientVersionHeader(
   headers: Record<string, string> = {}
 ): Record<string, string> {
   return { ...headers, [CLIENT_VERSION_HEADER]: getClientAppVersion() };
-}
-
-/**
- * Splits a version into the numeric core and the pre-release identifiers that decide ties.
- *
- * Build metadata is dropped here and nowhere else: semver gives `+...` no part in precedence, and
- * `deploy-build.ts` is the reason a `+` should never reach this function at all.
- */
-function semverParts(version: string): { core: number[]; pre: string[] } {
-  const withoutBuild = version.trim().split('+', 1)[0] ?? '';
-  const dash = withoutBuild.indexOf('-');
-  const core = dash === -1 ? withoutBuild : withoutBuild.slice(0, dash);
-  const pre = dash === -1 ? '' : withoutBuild.slice(dash + 1);
-  return {
-    core: core.split('.').map((n) => parseInt(n, 10) || 0),
-    pre: pre ? pre.split('.') : [],
-  };
-}
-
-/**
- * Compares two semver strings by PRECEDENCE, pre-releases included.
- *
- * WHY THE PRE-RELEASE HALF EXISTS. Until 2026-09-03 every release here was a bare
- * `major.minor.patch`, and this function split on `.` and `parseInt`ed the pieces. The
- * deploy-at-bump model introduced `X.Y.Z-alpha.N` to feed the store tester channels, and that shape
- * broke the naive version IN THE REASSURING DIRECTION: `parseInt('0-alpha')` is `0`, so
- * `0.15.0-alpha.1` read as `[0, 15, 0, 1]` and compared ABOVE its own stable `0.15.0`. A tester
- * would have considered themselves newer than the release they were testing for and never been
- * offered it - a population stuck on a pre-release for ever, with nothing to say so. The same bug
- * made `-alpha.1` and `-beta.1` compare EQUAL, the suffix contributing nothing at all.
- *
- * Semver 2.0.0 precedence, in the order applied: the numeric core; then a version WITH a
- * pre-release ranks BELOW the same core without one; then the identifiers left to right, numeric
- * ones compared numerically, the rest ASCII-lexically, numeric ranking below alphanumeric, and a
- * shorter identifier list losing once every shared identifier is equal.
- *
- * @returns negative if a < b, positive if a > b, else 0
- */
-export function compareSemver(a: string, b: string): number {
-  const va = semverParts(a);
-  const vb = semverParts(b);
-
-  const len = Math.max(va.core.length, vb.core.length, 3);
-  for (let i = 0; i < len; i++) {
-    const diff = (va.core[i] ?? 0) - (vb.core[i] ?? 0);
-    if (diff !== 0) return diff < 0 ? -1 : 1;
-  }
-
-  // Equal cores: the one carrying a pre-release is the earlier version.
-  if (va.pre.length === 0 && vb.pre.length === 0) return 0;
-  if (va.pre.length === 0) return 1;
-  if (vb.pre.length === 0) return -1;
-
-  const preLen = Math.max(va.pre.length, vb.pre.length);
-  for (let i = 0; i < preLen; i++) {
-    const ia = va.pre[i];
-    const ib = vb.pre[i];
-    // Running out of identifiers first is ranking lower - `alpha` precedes `alpha.1`.
-    if (ia === undefined) return -1;
-    if (ib === undefined) return 1;
-    if (ia === ib) continue;
-
-    const aNumeric = /^\d+$/.test(ia);
-    const bNumeric = /^\d+$/.test(ib);
-    if (aNumeric && bNumeric) {
-      const diff = parseInt(ia, 10) - parseInt(ib, 10);
-      if (diff !== 0) return diff < 0 ? -1 : 1;
-      continue;
-    }
-    // A numeric identifier always ranks below an alphanumeric one.
-    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
-    return ia < ib ? -1 : 1;
-  }
-  return 0;
 }
 
 const VERSION_FETCH_TIMEOUT_MS = 8_000;
@@ -585,6 +568,8 @@ export function buildAppVersionCheckResult(
     callRelay: serverInfo?.callRelay ?? 'none',
     livesMode: serverInfo?.livesMode ?? 'off',
     liveReplaysMode: serverInfo?.liveReplaysMode ?? 'off',
+    mailMode: serverInfo?.mailMode ?? 'off',
+    pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
     oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,

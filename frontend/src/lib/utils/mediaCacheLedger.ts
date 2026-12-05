@@ -26,7 +26,12 @@
  * exact to the day, which is all an LRU over weeks needs.
  */
 import { appendLog } from './sessionLog';
-import { planEviction, readMediaCacheCap, type LedgerRecord } from './mediaCacheCap';
+import {
+  planEviction,
+  readMediaCacheCap,
+  type EvictionPlan,
+  type LedgerRecord,
+} from './mediaCacheCap';
 
 /** The ciphertext bucket; `deviceStorage.ts` measures and clears it, `mediaBlobCache.ts` fills it. */
 export const CIPHER_CACHE_NAME = 'canari-media-ciphertext-v1';
@@ -36,6 +41,8 @@ export const LEDGER_CACHE_NAME = 'canari-media-ledger-v1';
 const H_BYTES = 'x-canari-bytes';
 const H_USED = 'x-canari-used';
 const H_CONFIRMED = 'x-canari-confirmed';
+/** The window the server named, in ms; `none` = no sweep takes the object; absent = none named. */
+const H_WINDOW = 'x-canari-window';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The key a ciphertext is cached under; the ledger uses the same one. */
@@ -63,6 +70,9 @@ function toResponse(record: LedgerRecord): Response {
       [H_BYTES]: String(record.bytes),
       [H_USED]: String(record.lastUsed),
       [H_CONFIRMED]: String(record.confirmedAt),
+      ...(record.holdWindowMs === undefined
+        ? {}
+        : { [H_WINDOW]: record.holdWindowMs === null ? 'none' : String(record.holdWindowMs) }),
     },
   });
 }
@@ -72,7 +82,14 @@ function fromResponse(res: Response): LedgerRecord | null {
   const lastUsed = Number(res.headers.get(H_USED));
   const confirmedAt = Number(res.headers.get(H_CONFIRMED));
   if (![bytes, lastUsed, confirmedAt].every(Number.isFinite)) return null;
-  return { bytes, lastUsed, confirmedAt };
+  const window = res.headers.get(H_WINDOW);
+  if (window === null) return { bytes, lastUsed, confirmedAt };
+  if (window === 'none') return { bytes, lastUsed, confirmedAt, holdWindowMs: null };
+  const holdWindowMs = Number(window);
+  // An unreadable window is the same as none named: the constant holds, the safe direction.
+  return Number.isFinite(holdWindowMs)
+    ? { bytes, lastUsed, confirmedAt, holdWindowMs }
+    : { bytes, lastUsed, confirmedAt };
 }
 
 /** Writes one record to the bucket; a failure is said and costs only that record's persistence. */
@@ -159,22 +176,46 @@ export async function recordCipherUsed(key: string, now = Date.now()): Promise<v
 
 /**
  * The server acknowledged a touch for these objects (`mediaTouch.ts`): it holds them, so their
- * copies are evictable for `SERVER_HOLD_WINDOW_MS`. An object with no record is skipped: it is not
- * in the cache, or is reconciled before the next enforcement.
+ * copies are evictable for the window it named for each (`windows`: ms, or `null` for an object no
+ * sweep takes), or for `SERVER_HOLD_WINDOW_MS` when it named none (`windows` `null`: an older
+ * server). An object with no record is skipped: it is not in the cache, or is reconciled before the
+ * next enforcement.
+ *
+ * AN ID A SERVER THAT NAMES WINDOWS LEAVES OUT IS ONE IT HOLDS NOTHING FOR (unknown, purged): its copy
+ * may be the only one left, so it is NOT confirmed - its confirmation is withdrawn, which makes it a
+ * sole copy the cap never evicts (charter principle 2). An older server cannot say so, and every id
+ * it acknowledged is confirmed as before.
  */
 export async function recordServerConfirmed(
   baseUrl: string,
   mediaIds: readonly string[],
+  windows: Readonly<Record<string, number | null>> | null = null,
   now = Date.now()
 ): Promise<void> {
   if (typeof caches === 'undefined') return;
   const records = await ledger();
+  let notHeld = 0;
   for (const mediaId of mediaIds) {
     const key = absoluteKey(cipherCacheKey(baseUrl, mediaId));
     const record = records.get(key);
     if (!record) continue;
-    record.confirmedAt = now;
+    if (windows === null) {
+      record.confirmedAt = now;
+      delete record.holdWindowMs;
+    } else if (Object.hasOwn(windows, mediaId)) {
+      record.confirmedAt = now;
+      record.holdWindowMs = windows[mediaId];
+    } else {
+      notHeld++;
+      record.confirmedAt = 0;
+      delete record.holdWindowMs;
+    }
     await persist(key, record);
+  }
+  if (notHeld > 0) {
+    appendLog(
+      `[MEDIA_CAP] ${notHeld} cached cop(ies) the server no longer holds - kept as sole copies, never evicted`
+    );
   }
 }
 
@@ -223,27 +264,51 @@ async function enforceOnce(now: number): Promise<void> {
   const records = await ledger();
   await reconcileLedger(records);
   const plan = planEviction(records, cap, now);
-  if (plan.evict.length === 0) {
-    if (plan.overCapBytes > 0) {
-      appendLog(
-        `[MEDIA_CAP] ${plan.overCapBytes} bytes over the cap, ${plan.keptSole} copies kept as possibly sole`
-      );
+  if (plan.evict.length > 0) {
+    const cipher = await caches.open(CIPHER_CACHE_NAME);
+    for (const key of plan.evict) {
+      await cipher.delete(key);
+      await forgetCipher(key);
     }
-    return;
+    evictedSinceSaid += plan.evict.length;
   }
-  const cipher = await caches.open(CIPHER_CACHE_NAME);
-  for (const key of plan.evict) {
-    await cipher.delete(key);
-    await forgetCipher(key);
-  }
-  appendLog(
-    `[MEDIA_CAP] ${plan.evict.length} cached media evicted (LRU), ${plan.keptSole} kept as possibly sole, ${plan.overCapBytes} bytes still over the cap`
-  );
+  sayCapStateOnChange(plan);
 }
+
+/**
+ * The cap's STATE, as the log says it: under the cap, or over it with this many copies kept as
+ * possibly sole. An LRU eviction is the cap working, not news; what a reader needs is the moment
+ * the cache crosses the cap or the count of sole copies moves. Said once per change of that state,
+ * with the evictions counted since the last line - never once per download (owner web log
+ * `1.8.3`: 110 identical lines, one per download, "736 kept as possibly sole, 753716399 bytes still
+ * over the cap"). Why it stays over: docs/wiki/services/media-service.md ("Why a device stays over
+ * its cap").
+ */
+function sayCapStateOnChange(plan: EvictionPlan): void {
+  const state =
+    plan.overCapBytes > 0 ? `over the cap, ${plan.keptSole} kept as possibly sole` : UNDER_THE_CAP;
+  if (state === lastSaidCapState) return;
+  lastSaidCapState = state;
+  appendLog(
+    `[MEDIA_CAP] ${state}` +
+      (plan.overCapBytes > 0 ? ` (${plan.overCapBytes} bytes over)` : '') +
+      ` - ${evictedSinceSaid} cached media evicted (LRU) since the last change`
+  );
+  evictedSinceSaid = 0;
+}
+
+/** Under the cap until said otherwise: a cache that never crosses it says nothing at all. */
+const UNDER_THE_CAP = 'under the cap';
+/** The last state {@link sayCapStateOnChange} said. */
+let lastSaidCapState = UNDER_THE_CAP;
+/** LRU evictions since that line. */
+let evictedSinceSaid = 0;
 
 /** Forgets the in-memory ledger, after a wipe emptied the buckets (and between tests). */
 export function dropMediaCacheLedgerMemory(): void {
   loaded = null;
+  lastSaidCapState = UNDER_THE_CAP;
+  evictedSinceSaid = 0;
   persistedUsed.clear();
   enforcing = null;
   enforceAgain = false;

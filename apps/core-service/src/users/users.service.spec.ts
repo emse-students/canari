@@ -5,6 +5,14 @@ import { UsersService } from './users.service';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
 import { UserRowGoneError } from './user-write';
+import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
+import {
+  HELD_NOTEPAD_SQL,
+  NotepadChangedException,
+  NotepadMovedException,
+  heldNotepad,
+  notepadDigest,
+} from './notepad';
 import { REVIEW_COHORT_BOUNDARY, ReviewCohortBoundaryException } from '../review-cohort';
 
 /**
@@ -57,37 +65,47 @@ describe('UsersService.search type guard', () => {
 });
 
 /**
- * The notepad is stored as opaque ciphertext under a per-user key. These cover
- * the two things that would silently defeat that: leaking the legacy plaintext
- * once an encrypted copy exists, and regenerating the key on every read.
+ * The notepad is stored as opaque ciphertext under a per-user key, and is RETIRED into "Mes notes"
+ * (`notepad.ts`). These cover what would silently defeat either: leaking the legacy plaintext once
+ * an encrypted copy exists, regenerating the key on every read, writing or minting for a notepad
+ * that has moved, and deleting a notepad other than the one the mover read.
  */
 describe('UsersService notepad', () => {
   /**
-   * One stored row: `update` writes the columns it names into it (0 rows once `gone`), and `query`
-   * plays the key's `COALESCE` statement in PostgreSQL's `[rows, count]` shape.
+   * One stored row. `query` plays the three statements the service writes in PostgreSQL's
+   * `[rows, count]` shape - the key's `COALESCE`, the conditional save and the conditional move -
+   * against that row, with `HELD_NOTEPAD_SQL`'s rule (ciphertext, else legacy plaintext, '' = none).
    */
   function makeService(user: Partial<User>) {
     const stored = { id: 'u1', ...user } as User;
     let gone = false;
     const save = jest.fn();
-    const update = jest.fn(async (_where: { id: string }, patch: Partial<User>) => {
-      if (gone) return { affected: 0 };
-      Object.assign(stored, patch);
-      return { affected: 1 };
-    });
-    const query = jest.fn(async (_sql: string, [, minted]: [string, string]) => {
+    const held = () => (gone ? '' : heldNotepad(stored));
+    const query = jest.fn(async (sql: string, params: string[]) => {
       if (gone) return [[], 0];
-      stored.notesKey = stored.notesKey ?? minted;
-      return [[{ notesKey: stored.notesKey }], 1];
+      if (sql.includes('COALESCE("notesKey"')) {
+        stored.notesKey = stored.notesKey ?? params[1];
+        return [[{ notesKey: stored.notesKey }], 1];
+      }
+      if (sql.includes('SET "notesCiphertext" = $2')) {
+        if (!held()) return [[], 0];
+        stored.notesCiphertext = params[1];
+        stored.notes = null;
+        return [[{ id: 'u1' }], 1];
+      }
+      if (sql.includes('"notesKey" = NULL')) {
+        if (held() !== params[1]) return [[], 0];
+        stored.notes = null;
+        stored.notesCiphertext = null;
+        stored.notesKey = null;
+        return [[{ id: 'u1' }], 1];
+      }
+      throw new Error(`unexpected statement: ${sql}`);
     });
-    const userRepository = {
-      findOne: jest.fn(async () => ({ ...stored })),
-      save,
-      update,
-      query,
-    } as unknown as Repository<User>;
+    const findOne = jest.fn(async () => (gone ? null : { ...stored }));
+    const userRepository = { findOne, save, query } as unknown as Repository<User>;
     const service = new UsersService(userRepository, {} as DataSource, makeBlocksStub());
-    return { service, stored, save, update, query, erase: () => (gone = true) };
+    return { service, stored, save, query, findOne, erase: () => (gone = true) };
   }
 
   it('returns the ciphertext and hides the legacy plaintext once one exists', async () => {
@@ -106,18 +124,36 @@ describe('UsersService notepad', () => {
     });
   });
 
-  it('drops the plaintext when a ciphertext is saved - keeping it defeats the change', async () => {
-    const { service, stored, update, save } = makeService({ notes: 'my bank pin', admin: false });
+  it('answers NOTEPAD_MOVED to a read when no notepad is held', async () => {
+    const { service } = makeService({ notesCiphertext: '', notes: null });
+    await expect(service.getNotes('u1')).rejects.toBeInstanceOf(NotepadMovedException);
+    await expect(service.getNotes('u1')).rejects.toMatchObject({
+      response: { code: 'NOTEPAD_MOVED' },
+      status: 410,
+    });
+  });
+
+  it('drops the plaintext when a ciphertext is saved over a held notepad', async () => {
+    const { service, stored, query, save } = makeService({ notes: 'my bank pin', admin: false });
     await service.setNotes('u1', 'BBBB');
     expect(stored.notesCiphertext).toBe('BBBB');
     expect(stored.notes).toBeNull();
-    // The two notepad columns and nothing else: no other column can ride a notepad write.
-    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { notesCiphertext: 'BBBB', notes: null });
+    // ONE statement, conditioned on a notepad still held, naming the two notepad columns only.
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][0]).toContain(`AND ${HELD_NOTEPAD_SQL} IS NOT NULL`);
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('creates no notepad: a save with none held is NOTEPAD_MOVED and writes nothing', async () => {
+    const { service, stored } = makeService({});
+    await expect(service.setNotes('u1', 'BBBB')).rejects.toBeInstanceOf(NotepadMovedException);
+    expect(stored.notesCiphertext).toBeUndefined();
+  });
+
   it('refuses a notepad write to a row that is gone, and writes nothing', async () => {
-    const { service, erase, save } = makeService({});
+    const { service, erase, findOne, save } = makeService({ notesCiphertext: 'AAAA' });
+    // Read before the erasure, written after it.
+    findOne.mockImplementationOnce(async () => ({ id: 'u1', notesCiphertext: 'AAAA' }) as User);
     erase();
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await expect(service.setNotes('u1', 'BBBB')).rejects.toBeInstanceOf(UserRowGoneError);
@@ -125,8 +161,8 @@ describe('UsersService notepad', () => {
     warn.mockRestore();
   });
 
-  it('generates a 32-byte hex key once, then returns the same one', async () => {
-    const { service, query, save } = makeService({});
+  it('generates a 32-byte hex key once for a held notepad, then returns the same one', async () => {
+    const { service, query, save } = makeService({ notes: 'legacy' });
     const key = await service.getOrCreateNotesKey('u1');
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     expect(query).toHaveBeenCalledTimes(1);
@@ -138,12 +174,14 @@ describe('UsersService notepad', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
+  it('serves and mints no key when no notepad is held', async () => {
+    const { service, query } = makeService({ notesKey: 'k'.repeat(64) });
+    await expect(service.getOrCreateNotesKey('u1')).rejects.toBeInstanceOf(NotepadMovedException);
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('answers the key another first call stored, not the one it minted', async () => {
-    const { service, stored } = makeService({});
-    const findOne = jest.spyOn(
-      (service as unknown as { userRepository: Repository<User> }).userRepository,
-      'findOne'
-    );
+    const { service, stored, findOne } = makeService({ notes: 'legacy' });
     // This call read the row before the other call's key landed.
     findOne.mockImplementationOnce(async () => {
       const answer = { ...stored };
@@ -155,11 +193,66 @@ describe('UsersService notepad', () => {
   });
 
   it('mints no key for a row that is gone', async () => {
-    const { service, erase } = makeService({});
+    const { service, erase, findOne } = makeService({ notes: 'legacy' });
+    findOne.mockImplementationOnce(async () => ({ id: 'u1', notes: 'legacy' }) as User);
     erase();
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await expect(service.getOrCreateNotesKey('u1')).rejects.toBeInstanceOf(UserRowGoneError);
     warn.mockRestore();
+  });
+
+  describe('the move into "Mes notes"', () => {
+    it('deletes the notepad, its legacy plaintext and its key when the digest names it', async () => {
+      const { service, stored } = makeService({ notesCiphertext: 'AAAA', notesKey: 'k' });
+      await service.moveNotes('u1', notepadDigest('AAAA'));
+      expect(stored.notesCiphertext).toBeNull();
+      expect(stored.notes).toBeNull();
+      expect(stored.notesKey).toBeNull();
+      // Every route has retired for this account now.
+      await expect(service.getNotes('u1')).rejects.toBeInstanceOf(NotepadMovedException);
+    });
+
+    it('moves a legacy plaintext notepad by the digest of the plaintext served', async () => {
+      const { service, stored } = makeService({ notes: 'written before encryption' });
+      await service.moveNotes('u1', notepadDigest('written before encryption'));
+      expect(stored.notes).toBeNull();
+    });
+
+    it('deletes nothing when the digest names another notepad (saved since its read)', async () => {
+      const { service, stored, query } = makeService({ notesCiphertext: 'NEWER' });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await expect(service.moveNotes('u1', notepadDigest('OLDER'))).rejects.toMatchObject({
+        response: { code: 'NOTEPAD_CHANGED' },
+        status: 409,
+      });
+      expect(stored.notesCiphertext).toBe('NEWER');
+      expect(query).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('deletes nothing when a save lands between the read and the conditional delete', async () => {
+      const { service, stored, findOne } = makeService({ notesCiphertext: 'AAAA' });
+      // The mover's read sees AAAA; an older build's save lands before its statement runs.
+      findOne.mockImplementationOnce(async () => {
+        const answer = { ...stored };
+        stored.notesCiphertext = 'SAVED';
+        return answer;
+      });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await expect(service.moveNotes('u1', notepadDigest('AAAA'))).rejects.toBeInstanceOf(
+        NotepadChangedException
+      );
+      expect(stored.notesCiphertext).toBe('SAVED');
+      warn.mockRestore();
+    });
+
+    it('answers NOTEPAD_MOVED to a second mover: another device moved it first', async () => {
+      const { service } = makeService({ notesCiphertext: 'AAAA' });
+      await service.moveNotes('u1', notepadDigest('AAAA'));
+      await expect(service.moveNotes('u1', notepadDigest('AAAA'))).rejects.toBeInstanceOf(
+        NotepadMovedException
+      );
+    });
   });
 });
 
@@ -220,6 +313,93 @@ describe('UsersService.update', () => {
   });
 });
 
+describe('UsersService.eraseBio', () => {
+  const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
+
+  /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
+  function make(bio: string | null | undefined, affected = 1, pendingErasure = 0) {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) return [];
+      if (sql.includes('account_erasure_jobs')) return [{ pending: pendingErasure, blocked: 0 }];
+      return bio === undefined ? [] : [{ bio }];
+    });
+    const save = jest.fn(async (_e: unknown, row: unknown) => row);
+    const update = jest.fn().mockResolvedValue({ affected });
+    const manager = {
+      query,
+      save,
+      create: jest.fn((_e: unknown, row: unknown) => row),
+      getRepository: jest.fn(() => ({ update })),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    return {
+      service: new UsersService({} as Repository<User>, dataSource, makeBlocksStub()),
+      query,
+      save,
+      update,
+    };
+  }
+
+  it('records the erased text, actor, role and reason, and sets the bio to NULL, in ONE transaction', async () => {
+    const { service, save, update, query } = make('an offensive bio');
+    await expect(service.eraseBio('u1', record)).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    // THE RACE: the per-subject erasure lock comes FIRST, then the erasure state, then the row.
+    const order = query.mock.calls.map(([sql]) => sql);
+    expect(order[0]).toContain('pg_advisory_xact_lock');
+    expect(order[1]).toContain('account_erasure_jobs');
+    expect(order[2]).toContain('FOR UPDATE');
+    expect((query.mock.calls[0] as unknown[])[1]).toEqual(['account-erasure:u1']);
+    expect(save).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targetUserId: 'u1',
+        actorUserId: 'actor-1',
+        actorRole: 'bde-moderator',
+        erasedBio: 'an offensive bio',
+        reason: 'insult',
+      })
+    );
+    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });
+  });
+
+  it('records NOTHING while the account is being erased (409), and never reads the bio', async () => {
+    const { service, save, update, query } = make('text', 1, 1);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(
+      BioErasureAccountBeingErasedError
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => sql.includes('FOR UPDATE'))).toBe(false);
+    log.mockRestore();
+  });
+
+  it('writes nothing for a bio already empty', async () => {
+    for (const empty of [null, '', '  ']) {
+      const { service, save, update } = make(empty);
+      await expect(service.eraseBio('u1', record)).resolves.toBe(false);
+      expect(save).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers 404 for a row that is gone, and records nothing', async () => {
+    const { service, save } = make(undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('fails as a whole when the update finds no row (the transaction rolls the record back)', async () => {
+    const { service } = make('text', 0);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await expect(service.eraseBio('u1', record)).rejects.toBeInstanceOf(UserRowGoneError);
+    warn.mockRestore();
+  });
+});
+
 /**
  * The MiConnect profile is REPLACED at every sign-in (WP3): a claim that vanished at authentik must
  * clear the column, and `promo`/`formation` follow the first cursus entry.
@@ -246,6 +426,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
     cursus: [{ formation: 'ISMIN', promo: 2025 }],
     posts: ['ALUMNI' as const],
     alumniLinked: null,
+    mailClass: null,
   };
 
   function makeService(existing: Partial<User> | null, affected = 1) {
@@ -272,6 +453,7 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
         cursus: [],
         posts: [],
         alumniLinked: null,
+        mailClass: null,
       });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[OIDC_PROFILE_SHRANK]'));
       warn.mockClear();
@@ -312,12 +494,22 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       cursus: [],
       posts: ['EMSE'],
       alumniLinked: false,
+      mailClass: null,
     });
     // The changed claims as one column update; the row read is never saved back.
     expect(save).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith({ id: 's1' }, expect.not.objectContaining({ admin: true }));
     expect(Object.keys(update.mock.calls[0][1]).sort()).toEqual(
-      ['alumniLinked', 'campus', 'cursus', 'formation', 'miconnectUuid', 'posts', 'promo'].sort()
+      [
+        'alumniLinked',
+        'campus',
+        'cursus',
+        'formation',
+        'mailClass',
+        'miconnectUuid',
+        'posts',
+        'promo',
+      ].sort()
     );
     expect(user).toMatchObject({
       campus: 'saint-etienne',
@@ -326,6 +518,65 @@ describe('UsersService.findOrCreateFromOidc profile', () => {
       promo: null,
       formation: null,
     });
+  });
+
+  it('refreshes the mail class at each sign-in, the class and never an address', async () => {
+    const stored = { id: 's1', displayName: 'A B', ...profile, promo: 2025, formation: 'ISMIN' };
+    const { service, update } = makeService(stored);
+    await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', { ...profile, mailClass: 'student' });
+    expect(update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: 'student' })
+    );
+    // And a claim that vanished takes the class away: not offered, never a stale "student".
+    const back = makeService({ ...stored, mailClass: 'student' });
+    await back.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', profile);
+    expect(back.update).toHaveBeenCalledWith(
+      { id: 's1' },
+      expect.objectContaining({ mailClass: null })
+    );
+  });
+
+  it('leaves the stored class alone when the sign-in carried none (scope not granted)', async () => {
+    const stored = {
+      id: 's1',
+      displayName: 'A B',
+      firstName: 'A',
+      lastName: 'B',
+      ...profile,
+      mailClass: 'student' as const,
+      promo: 2025,
+      formation: 'ISMIN',
+    };
+    const { mailClass: _granted, ...ungranted } = profile;
+    const { service, update } = makeService(stored);
+    const user = await service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', ungranted);
+    expect(update).not.toHaveBeenCalled();
+    expect(user.mailClass).toBe('student');
+    // And a change elsewhere does not carry the class with it.
+    const other = makeService(stored);
+    await other.service.findOrCreateFromOidc('s1', 'A B', 'A', 'B', {
+      ...ungranted,
+      campus: 'saint-etienne',
+    });
+    expect(other.update.mock.calls[0][1]).not.toHaveProperty('mailClass');
+  });
+
+  it('returns the STORED class when the update is refused, and the other claims as before', async () => {
+    const stored = { id: 's1', displayName: 'A B', ...profile, promo: 2025, formation: 'ISMIN' };
+    const { service, update } = makeService(stored);
+    update.mockRejectedValueOnce(new Error('database refused'));
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const user = await service.findOrCreateFromOidc('s1', 'A B 2', 'A', 'B', {
+      ...profile,
+      campus: 'saint-etienne',
+      mailClass: 'student',
+    });
+    // The class is the one thing the answer must not claim unwritten (the relay reads the column).
+    expect(user.mailClass).toBeNull();
+    // Every other claim joins the answer whatever the write did, exactly as before the mail class.
+    expect(user).toMatchObject({ campus: 'saint-etienne', displayName: 'A B 2' });
+    warn.mockRestore();
   });
 
   it('does not write when nothing changed', async () => {

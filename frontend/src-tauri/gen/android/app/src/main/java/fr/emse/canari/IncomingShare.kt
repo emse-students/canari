@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.core.content.pm.ShortcutManagerCompat
 import fr.emse.canari.share.ShareRules
 import fr.emse.canari.share.SharedFileName
+import fr.emse.canari.share.SharedOutGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -59,6 +60,9 @@ object IncomingShare {
             return
         }
         val appContext = context.applicationContext
+        // Before the copy thread, on the caller's UI thread: the first resume's share-out sweep
+        // (`sweepSharedOutOnce`) must see that this process is taking a share in.
+        sharedOutGate.captureBegan()
         // READ WHEN THE CAPTURE STARTS, not when it ends: a copy still running when the member signs
         // out belongs to the session that ended, and its manifest must say so (`share_epoch`,
         // advanced by every sign-out - see `commands/handoff.rs`).
@@ -75,6 +79,9 @@ object IncomingShare {
 
     /** Set once the inbox has been swept in this process (`sweepOrphansOnce`). */
     private var sweptThisProcess = false
+
+    /** Whether the first resume empties `share_out/` (`sweepSharedOutOnce`), for this process. */
+    private val sharedOutGate = SharedOutGate()
 
     /**
      * One capture at a time: two shares arriving together would otherwise race on the pending file
@@ -293,6 +300,34 @@ object IncomingShare {
     }
 
     /**
+     * Empties what an earlier process shared out (`share_out/` and its token,
+     * `ShareRules.emptySharedOut`) - once per process, at the FIRST `onResume`, and not at all when
+     * a capture already began in this process.
+     *
+     * WHY THE FIRST RESUME, NOT `onCreate`: the share that may be Canari's own file coming back can
+     * arrive through either door. A process recreated from recents runs `onCreate` with a saved
+     * state and the OLD intent, and only then receives the share through `onNewIntent` - which
+     * Android always delivers BEFORE `onResume`. By the first resume every door has been passed, so
+     * the capture flag (`SharedOutGate`) answers for both. A capture deletes what it takes back (`deleteSharedOut`); a
+     * share from another app leaves the copy to the next share, sign-out or launch.
+     *
+     * Never from the gallery plugin's setup on Android: that runs on tao's `main` thread, unordered
+     * against all of this (`SWEEP_SHARE_OUT_AT_LAUNCH` in `commands.rs`).
+     */
+    fun sweepSharedOutOnce(context: Context) {
+        when (sharedOutGate.atResume()) {
+            SharedOutGate.Decision.DONE -> return
+            SharedOutGate.Decision.KEEP -> {
+                Log.i(TAG, "a share is being taken in: the last share out is left to its intake")
+                return
+            }
+            SharedOutGate.Decision.EMPTY -> {}
+        }
+        val kept = ShareRules.emptySharedOut(context.cacheDir)
+        if (kept > 0) Log.w(TAG, "the last share out: $kept entry(ies) were not removed")
+    }
+
+    /**
      * The conversation suggestion the member picked in the share sheet (sharing lot S5), as the
      * shortcut id the page published (`c:<conversation id>`), or null. Only a HINT: the page
      * preselects it only if the signed-in account holds that conversation.
@@ -337,8 +372,9 @@ object IncomingShare {
 
     /**
      * Copies one stream into `dir` under a sanitised name. Returns its JSON entry and its size, or
-     * null when it was refused: not a `content://` URI, one of our own providers or a grant we hold,
-     * unreadable, or larger than `ceiling` (the partial copy is deleted).
+     * null when it was refused: not a `content://` URI, one of our own providers (except the file
+     * Canari itself just shared out, under the token that share recorded - [claimSharedOut]) or a
+     * grant we hold, unreadable, or larger than `ceiling` (the partial copy is deleted).
      */
     private fun copyStream(
         context: Context,
@@ -355,10 +391,69 @@ object IncomingShare {
             Log.w(TAG, "stream $index refused: scheme '${uri.scheme}' is not content://")
             return null
         }
+        var sharedOut: String? = null
         if (ShareRules.isOwnAuthority(uri.authority, context.packageName)) {
-            Log.w(TAG, "stream $index refused: authority '${uri.authority}' is this app's own")
-            return null
+            val token = ShareRules.sharedOutToken(uri.authority, uri.encodedPath, context.packageName)
+            if (token == null) {
+                Log.w(TAG, "stream $index refused: authority '${uri.authority}' is this app's own")
+                return null
+            }
+            if (!claimSharedOut(context, token, index)) return null
+            sharedOut = token
         }
+        try {
+            return copyAllowedStream(context, uri, dir, index, intentType, ceiling, heldGrants)
+        } finally {
+            // The member's round trip ends here, kept or not: the plaintext copy Canari shared out is
+            // deleted now rather than at the next share, sign-out or launch (charter principle 1).
+            if (sharedOut != null) deleteSharedOut(context, sharedOut, index)
+        }
+    }
+
+    /**
+     * Consumes the share token `share_staged` recorded (`ShareRules.SHARE_OUT_TOKEN_FILE`, in the
+     * app cache root, outside every FileProvider path) when [token] is it, and answers whether it
+     * was. Only a match deletes the record: a forged URI neither takes the file nor revokes the
+     * member's own pending round trip, and a token is taken once.
+     */
+    private fun claimSharedOut(context: Context, token: String, index: Int): Boolean {
+        val record = File(context.cacheDir, ShareRules.SHARE_OUT_TOKEN_FILE)
+        val recorded = try {
+            if (record.isFile) record.readText(Charsets.UTF_8) else null
+        } catch (e: Exception) {
+            Log.w(TAG, "stream $index: the share-out token is unreadable: ${e.javaClass.simpleName}")
+            null
+        }
+        if (!ShareRules.takesBack(token, recorded)) {
+            Log.w(TAG, "stream $index refused: this app's own file, but not the share Canari is making (token ${if (recorded == null) "absent" else "different"})")
+            return false
+        }
+        if (!record.delete()) {
+            Log.w(TAG, "stream $index refused: the share-out token could not be consumed")
+            return false
+        }
+        Log.i(TAG, "stream $index: the file Canari shared out is taken back")
+        return true
+    }
+
+    /** Deletes `share_out/<token>/`, the copy the round trip just ended (its names are not logged). */
+    private fun deleteSharedOut(context: Context, token: String, index: Int) {
+        val dir = File(File(context.cacheDir, ShareRules.SHARE_OUT_ROOT), token)
+        if (dir.exists() && !dir.deleteRecursively()) {
+            Log.w(TAG, "stream $index: the shared-out copy was not entirely deleted")
+        }
+    }
+
+    /** [copyStream] once the URI is allowed: the copy itself. */
+    private fun copyAllowedStream(
+        context: Context,
+        uri: Uri,
+        dir: File,
+        index: Int,
+        intentType: String?,
+        ceiling: Long,
+        heldGrants: List<String>,
+    ): Pair<JSONObject, Long>? {
         if (ShareRules.coveredByHeldGrant(uri.toString(), heldGrants)) {
             Log.w(TAG, "stream $index refused: it falls under a grant the member gave Canari, not the sender")
             return null

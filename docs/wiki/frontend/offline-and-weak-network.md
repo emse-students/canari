@@ -905,6 +905,68 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 
 **Owed - the iPhone reading that closes the entry.** On the iPhone 12, on the first pre-release carrying this: queue a 13 MB file with the Wi-Fi off, kill the app, relaunch, then turn the Wi-Fi back on. Read three things. (1) The bubble's percentage never decreases. (2) The send ends. (3) The in-app log export carries `[UPLOAD-RESUME] session ... opened`, and its `round N: ... KB/s` lines give the phone's own rate. Then cut the Wi-Fi once mid-upload: the next round's `resumed: the server holds k/n part(s)` must show k > 0. A rate of 40 to 65 KB/s with the workstation reaching 3 MB/s on the same Wi-Fi names the phone's path, not our code.
 
+### 13.10 A connection the system closed is reopened (2026-11-30)
+
+**What a 1.8.3 iPhone log showed.** After about 8 h in the background, iOS had closed the WebView's
+IndexedDB connections. Every store cached its `IDBDatabase` for the page's lifetime and never asked
+again, so every transaction threw `InvalidStateError: ... The database connection is closing` until
+a cold start. On the send path that is total: `noteFrameEmitted` (the send ratchet's count, which
+must be on disk before a frame leaves) failed, `SendCountNotDurableError` withheld the frame, and
+every text stayed "En attente"; a media's `OutboxBlobStore.put` failed, `OutboxEnqueueError` handed
+the file back to the composer. The app log, form drafts and the publish queue failed the same way.
+
+**The mechanism.** One owner, `IdbConnection` (`frontend/src/lib/db/idbConnection.ts`), opens,
+upgrades and caches the connection to ONE database, for every store: the MLS database (`hex.ts`),
+the outbox blobs, the publish queue, form draft copies, the app log, the tab-commit requests and the
+web message store (`IndexedDbStorage`). A connection is dropped from the cache the moment it is known
+closed:
+
+| Signal | When it arrives | What happens |
+| --- | --- | --- |
+| `close` event | the system's forced close (suspension, site data cleared) | dropped; the next call opens a new one |
+| `versionchange` | another document upgrades or deletes the database | the store's hook answers `close` (default) or `keep` |
+| `db.transaction()` throws `InvalidStateError` | the close-pending flag is set, the event not yet delivered | classified AT THE THROW as `IdbConnectionClosedError`, dropped, reopened ONCE |
+
+**Why it terminates.** `IdbConnection.transaction()` reopens exactly once: a fresh connection closed
+again before its first transaction is a store the system refuses, and the typed
+`IdbConnectionClosedError` reaches the caller. No timer, no loop. The reopen is logged at warn
+(`[idbConnection.reopen]`, with the database name), the system close too
+(`[idbConnection.closedBySystem]`): both are signals that the primary path met a dead handle.
+
+**Two closes that are not the system's, and never reopen.** A close by the OWNER (`close()`: a
+wipe, a sign-out, `discardAppLog`, `closeMlsDb`) is told apart from the system's by a generation
+counter read when the transaction began: a transaction that raced it is refused
+(`IdbConnectionClosedError`, reason `closed-by-owner`) instead of re-creating the database the owner
+is about to delete. A DELETE by another document (`versionchange`, `newVersion === null`) ENDS the
+connection by default - every later open is refused (`deleted`) until the owner calls `readmit()`,
+because `indexedDB.open` creates a database it does not find:
+
+| Store | On another document's delete | What lets it open again |
+| --- | --- | --- |
+| MLS (`CanariDBMls_<user>`) | ends | `closeMlsDb()` (this document's own wipe: `accountLocalWipe`, `deviceReset`), or a reload |
+| outbox blobs | ends | the next storage layer of the account builds a new store |
+| publish queue | ends | the next `startPublishQueue` builds a new store |
+| form draft copies | ends, and the module forgets the store | the next lookup builds a fresh store, gated by the signed-in guard |
+| tab-commit requests | ends, and the account counts as wiped here | a SIGN-IN in this document (`saveUserLocally`, its account changing) - never the account merely still being named, which is what a stale tab does |
+| app log | ends, and this document stops writing (as `discardAppLog`) | a reload |
+| web message store | keeps its connection until it closes (unchanged; reopening would re-create it) | - |
+
+**A blocked open rejects.** Only the message store handled `onblocked` before; the small stores'
+opens never settled while another tab held an older version. They are all at their first schema
+version, so a block needs a future upgrade with a stale tab open, and a typed rejection is what
+their callers already handle. **The log lines name a database with its account id cut to eight
+characters** (`idbLogName`): the in-app log does not redact ids.
+
+**The web message store, one operation short.** `IndexedDbStorage` takes the handle through
+`ensureDb()` (64 methods, several spanning more than one transaction), and every `db.transaction()`
+of it goes through `IdbConnection.begin()`: a closing connection is classified at the throw and the
+cache dropped, so it costs ONE refused operation and the next call reopens - with or without the
+`close` event, which an iOS home-screen web app may never deliver. Retrying that one operation is
+[its own entry](../backlog.d/p2-the-web-message-store-retries-the-operation-a-closing-connection-refused.md).
+
+**The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
+the iPhone app left in the background overnight, a text and an image sent in the morning.
+
 ## 14. A transport failure is one type on every platform (2026-10-14)
 
 **Measured on the Mi 9T, `v1.2.7-alpha.1`** (device-verification, "The Mi 9T readings of v1.2.7-alpha.1"): after an OFFLINE START, the `online` event's community listing failed and `[WORKSPACE-LOAD]` gave up `non-retryable`. For 2.5 min, online with the socket connected, the community rail was empty and every salon send or Retry was refused `listing-failed`, until the next foreground.
@@ -918,6 +980,57 @@ Pinned by `outbox.test.ts` ("outbox uploads run OUTSIDE the lane", WP-OFF-9): a 
 - **The banner says what is true.** `offline_banner_desc` used to promise "les nouveaux messages partiront dès le retour du réseau". That holds for DMs (outbox) and for a salon whose community is not loaded yet (held). It did not hold for a salon that IS loaded: its POST failed at once and the row was `unconfirmed`. The banner said so until WP-OFF-3 (section 16); it now says every message leaves on the reconnect and that a salon's photos, videos and polls wait for the connection. Since 2026-11-09 that sentence is NOT drawn: the strip says "Hors connexion" / "Offline" and nothing else, one 32px line ([design-reference](design-reference.md#banners-are-one-line-and-one-height-owner-2026-11-09)); the sentence (`offline_banner_desc`) stays in the strip's `title` and in a screen-reader-only span, so the live region still reads it. `chat_send_error_salon_listing_failed` now names the server, since only an answered failure reaches it.
 
 Tests: `transportFailure.test.ts`, `fetchRouting.test.ts` (the bare string from the override), `salonSendGate.test.ts` (`unreachable` keeps waiting), `useChannelWorkspaces.svelte.test.ts` (the plugin's failure is retried; a listing that reached nobody holds sends and the reconnect releases them; a reconnect during a listing is owed; an answered failure still refuses; a persistently failing listing stops after one reconnect retry; a reconnect during the listing's own request is owed nothing), `TauriMlsService.conformedFetch.test.ts` (the delivery client's fetch is conformed), `reconnectListingWiring.test.ts` (source guard on the `onReconnect` wiring). **Owed:** the Mi 9T re-reading of the offline-start sequence.
+
+### A request the page cancelled by leaving is not a transport failure (2026-11-28)
+
+**Measured** (owner's web log, `1.8.3`, Firefox, 2026-11-28 21:03:12): 70 ms after "Leader promoted -
+reloading", the tab's own requests in flight came back as `TypeError: NetworkError when attempting to
+fetch resource.` - the contract's transport shape - and the tab said `[CONNECTIVITY] server
+unreachable`, plus W lines from `[DISPLAYNAME]`, `[followState]`, `[FORMS]` and an E from `[POSTS]`.
+The server had answered every request around them. Firefox cancels a document's requests as soon as a
+navigation starts, with the same rejection a dead link gives.
+
+**Fix, at the throw, from a fact** (`utils/pageUnload.ts`): the page hears `beforeunload` before the
+navigation cancels anything. From that event, `conformNativeFetch` - the one wrapper every web
+`fetch` goes through - does not type a `TypeError` rejection as a `TransportFailureError`: the
+rejection is HELD (`heldWhileLeaving`, one `[PAGE]` debug line per hold), because a leaving document
+has no reader for it, and the connectivity store never sees it.
+
+**A `beforeunload` is not a departure, and nothing it carries says which** (reviews of #4223).
+`navigation/unsavedChanges.ts` cancels one through SvelteKit's `nav.cancel`, the map and space editors
+prompt, a `mailto:` or `tel:` link fires it without leaving, and a navigation can be abandoned (the
+stop button, a `204`, a download, an external protocol). Two proofs a first version read were wrong
+and were dropped: a PREVENTED event (a prompt the member answers "Leave" still leaves with
+`defaultPrevented` set, and an engine with no sticky user activation skips the prompt and leaves), and
+an ANSWER to a request started after the event (the old document keeps running, and booting, until the
+new one commits, so its requests are answered during a real navigation). So the model is three
+states, each moved only by an event:
+
+| Event | State | What a cut request does |
+| --- | --- | --- |
+| `beforeunload` | maybe leaving | held, one `[PAGE]` debug line |
+| `pagehide`, not `persisted`, from maybe leaving only | left | stays held: settling it would run every caller's error branch in a dying document, the very noise this removes. A `pagehide` no `beforeunload` announced moves nothing (one `[PAGE]` debug line) |
+| a pointer or a key (capture phase), `visibilitychange` to visible | stayed | each held rejection settles as the caller's `TransportFailureError` - it really got no answer |
+| `pageshow` with `persisted` (the bfcache) | stayed | each settles as `PageUnloadAbortError`, which `isTransportFailure` does not read |
+| `pageshow` without `persisted` | stayed | each settles as the caller's `TransportFailureError`: any `pageshow` proves the document alive, so no state is one nothing can leave |
+
+Nothing about the rejection's text is read, and nothing here runs on a clock.
+
+**The bound** (review of #4223, P3-3): a navigation abandoned without a `pagehide` holds its cut
+requests until the member next acts on the page or shows it again. What can sit behind such a hold,
+and why it is accepted: a single-flight token refresh (every `getToken` caller waits on it) and a
+serialized MLS step (the per-group scheduler waits on its delivery fetch). An abandoned navigation is
+almost always the member's own gesture on a visible page (a link to a download, the stop button), so
+their next pointer or key - the first thing they do to the page - lifts it; in a hidden tab the
+browser throttles everything anyway and showing the tab lifts it. A visible page left untouched after
+the stop button can trip `[QUEUE] STUCK` on the on-screen clock: that alarm is then TRUE (the queue
+waits), and it names the cause in the `[PAGE]` hold line beside it. A timer that settled the hold
+would trade this for a clock whose wrong guess is a false `server unreachable`, which is what this
+section exists to remove. Tests: `pageUnload.test.ts` (prevented then left: held; answered during a
+real navigation: held; input, visibility and bfcache lift it). The leader election is told the same
+departure (`onPageDeparture`: `left` at the `pagehide` after a `beforeunload`, `cameBack` at a
+`pageshow` after it) and releases its lock only then:
+[chat](modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29).
 
 ## 15. An offline cold start sends nothing it knows will fail (2026-10-15)
 
@@ -958,13 +1071,13 @@ Tests: `apiFetch.test.ts` (nothing sent on a transport failure or a refusal; one
 - *(Retired 2026-11-22 design: since then it is owed at once, no proof.)* A POST that fails on the transport AND leaves the device offline is owed the same way - once a repeat is proven safe (above); before, it is `unconfirmed`. Any other answerless failure, or a 5xx, is `unconfirmed`, and Retry is now offered on it. A 4xx and a seal that cannot be made are `error`, as before.
 - *(Retired 2026-11-22 design: since then a resumed entry is sent at once in the ledger's order, no proof.)* A page life killed with a send owed: the next session-up resumes every entry whose writer is PROVEN dead (its Web Lock is free) under the same id, `sentAt` and quote - sent at once when a repeat is proven safe, else drawn `unconfirmed` until it is. Resumes are serialised and a resuming id counts as live, so two resumes never send twice. A resume whose session ends while it waits on its salon's gate leaves the entry in that account's ledger: the next account's session never seals it. An entry written before this change has no `sentAt` and goes back to the composer, as WP-OFF-1 did.
 
-**Edit, reaction, pin, vote** (`salonOwed.ts`) are optimistic. Offline, or when a failure took the link down, each is OWED to the reconnect, latest-wins per key (`edit:<id>`, `reaction:<id>:<emoji>`, `pin:<id>`, `vote:<id>`). It is rolled back only when nothing of it left the device (`nothingLeftTheDevice`: a seal unavailable or a 4xx). NEVER on a 5xx, which a proxy may return after the write was stored, and never on a transport failure with the link up (a deadline, a lost reply): that outcome is unknown exactly as it is for a send, and a reaction rolled back at a later instant would beat this device's own frame and disagree with every peer for good (review of #2005). An edit and a reaction now send their frame id as the server `messageId` too, so their repeat is one row. Owed control writes are kept in MEMORY only: a pin or vote replayed in a later life would override what the community did since. **The read mark** was already durable (`salonReadMarkQueue.ts`) and needed nothing.
+**Edit, reaction, pin, vote** (`salonOwed.ts`) are optimistic. Offline, or when a failure took the link down, each is OWED to the reconnect, latest-wins per key (`edit:<id>`, `reaction:<id>:<emoji>`, `pin:<id>`, `vote:<id>`). It is rolled back only when nothing of it left the device (`nothingLeftTheDevice`: a seal unavailable or a 4xx). NEVER on a 5xx, which a proxy may return after the write was stored, and never on a transport failure with the link up (a deadline, a lost reply): that outcome is unknown exactly as it is for a send, and a reaction rolled back at a later instant would beat this device's own frame and disagree with every peer for good (review of #2005). An edit and a reaction now send their frame id as the server `messageId` too, so their repeat is one row. Owed pin and vote writes are kept in MEMORY only: a pin or vote replayed in a later life would override what the community did since (an edit and a reaction have been durable since 2026-11-30, see [the durable owed writes](#the-durable-owed-writes-owner-2026-11-30)). **The read mark** was already durable (`salonReadMarkQueue.ts`) and needed nothing.
 
 **Residual: a Retry against a server without 090.** The author's Retry of an `unconfirmed` row is not gated, so in the stores-before-server window it can duplicate, as any retry did before; every repeat nobody asked for waits for the proof. An edit or reaction repeated there writes a second silent row that every reader merges to the same state.
 
 **Not queued:** a salon photo, video or poll. They still need the link, and the banner says so.
 
-Tests: `channel.service.spec.ts` and `channel-message-client-id.integration.spec.ts` (a repeat is the stored row, one broadcast and one push, its answer echoing the client id; a repeat of a deleted message is a 410 and writes nothing; two racing repeats leave one row; another author's same id is another row; history and pin work with the column dropped - the deploy window, proven failing without `select: false`), `useMessaging.salonQueue.svelte.test.ts` (including the repeat proof, the session ending during a resume, and the 410), `channelCrypto.test.ts` (the proof read from the answer), `useChannelWorkspaces.offlineWrites.svelte.test.ts`, `salonOwed.test.ts`, `MessageMetadata.retry.svelte.test.ts`. **Owed on the Mi 9T and the iPhone 12:** a salon send in airplane mode then the reconnect; a kill with a send owed, then the relaunch; an offline edit, reaction, pin and vote; and the harness row (an offline salon send delivered on reconnect), not run.
+Tests: `channel.service.spec.ts` and `channel-message-client-id.integration.spec.ts` (a repeat is the stored row, one broadcast and one push, its answer echoing the client id; a repeat of a deleted message is a 410 and writes nothing; two racing repeats leave one row; another author's same id is another row; history and pin work with the column dropped - the deploy window, proven failing without `select: false`), `useMessaging.salonQueue.svelte.test.ts` (including the repeat proof, the session ending during a resume, and the 410), `channelCrypto.test.ts` (the proof read from the answer), `useChannelWorkspaces.offlineWrites.svelte.test.ts`, `salonOwed.test.ts`, `MessageMetadata.retry.svelte.test.ts`. **Owed on the Mi 9T and the iPhone 12:** a salon send in airplane mode then the reconnect; a kill with a send owed, then the relaunch; an offline edit, reaction, pin and vote; and the harness row (an offline salon send delivered on reconnect), not run. **Read on the iPhone 12 on `1.8.4-alpha.9` (2026-12-01):** an offline reaction, edit, photo and post report, a kill and an offline relaunch, then the reconnect: all four were delivered once ([readings](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)). The Mi 9T half is still owed.
 
 ## 17. A text the server keeps failing becomes FAILED, with a Retry (user, 2026-10-18)
 
@@ -1364,3 +1477,280 @@ A `channel.member.joined` published while this device's socket was down is lost,
 **What it does not cover.** The per-community listing (`workspaces/user/me`, `boot-reads`) still runs. The resume's other costs - the key-package round's `register-device` on every socket open and the `mls.bin` reload - are [resume-cost-after-key-group-versions](../backlog.d/resume-cost-after-key-group-versions.md).
 
 Tests: `key-group-versions.spec.ts` (social-service: equal answers in any order give one version, every decided field moves it, per-item refusals, one line for a community with no key group, the bound), `ChannelService.bootReads.test.ts` (one request for nine communities sent when the load starts, a released handle asks nothing, a 404 leaves every version unknown and says so once per load), `distributionGroup.test.ts` (skipped on an unchanged version, run on a moved version, a tree behind, a group not held or evicted, a pass that did not converge, a pass only shared, a concurrent withdrawal, a join that did not converge, an older server, a sign-out, a load straddling a sign-out and a sign-in), `rosterReconcile.test.ts` (`converged` only on an agreeing pass with the revocation question answered and the admission recorded; the lane withdraws for a community and not for a salon), `useChannelWorkspaces.svelte.test.ts` (the server version reaches the pass, the pass waits for it, a live removal or a sign-out during the wait passes nothing). Read on the Mi 9T on 1.8.0-alpha.2, 27 communities and 3 private salons: about 10 requests per resume, none for a salon ([device-verification](../device-verification.md#the-readings-of-2026-11-23-180-alpha2-the-resume-with-salons-the-share-shortcuts-the-keyboard-on-a-photo-dm-the-inactive-iphone)).
+
+## Two stacks, one verdict (1.8.3)
+
+On a Tauri phone two HTTP stacks reach the same server: the WebView's own (Chromium or WebKit with their resolver, first-party READS, `shouldUseNativeFetch`) and the HTTP plugin's reqwest with the system resolver (writes with a JSON body). They can disagree. Read in the owner's Android log (1.8.0): the plugin's resolver failed for a few seconds while the WebView's kept answering, and the store went unreachable and reachable four times in four seconds - each send failed, the probe (a read, so the WebView's stack) answered, `server reachable again` flushed the outbox into the same failure.
+
+**The mechanism now.** The stack is recorded where the routing is known, never inferred afterwards: `conformNativeFetch` / `conformPluginFetch` (`transportFailure.ts`) tag every answer (`stackOfAnswer`, a `WeakMap` keyed by the `Response`) and every `TransportFailureError` they raise (`networkStack`, never `stack`, which is the trace). `trackRequestOutcome` hands the answer's stack to `answered(measured, stack)`; `notifyServerUnreachable(evidence, stack)` remembers the stack that EARNED the verdict (`unreachableStack`), and `notifyServerReachable(stack)` lifts it only for an answer from that stack or from one that names none (the web build, one stack: the old behaviour). An answer from the other stack is counted, not logged one by one, and the line that closes the spell says how many did not lift it: `server reachable again (2 answer(s) from the webview stack did not lift it)`. The probe is asked THROUGH the stack that earned the verdict (`probeReachability(stack)`, `pluginFetch()` from `fetchRouting.ts`), so the plugin's own answer is what ends a plugin verdict - and the reconnect listeners (the outbox flush) fire then, once. **An answer from the other stack also RE-ARMS the probe run** (review of #4171): the run is bounded (four GETs) and the requests that would otherwise lift a plugin verdict - the outbox's writes - wait on that very verdict, so a plugin outage longer than one run left the app offline while every read answered, until an `online` event. Single-flight, so it adds nothing while a run is in flight; a spent run is said at warn once per spell, at debug after. Two lifts still name no stack - `mlsDeliveryApi`'s pending pull and history batch call `notifyServerReachable()` from a raw `fetch` - and lift any verdict as before.
+
+**What it deliberately does not do.** `isOffline` is still ONE flag: a feed read the WebView could serve stays refused while a plugin verdict stands, exactly as it was refused before. Splitting the flag per consumer (the outbox depends on the plugin's stack, a feed read on the WebView's) is the larger model the 2026-11-25 entry weighed; this change takes the part that ends the flap (a verdict is lifted only by the stack that earned it) without touching every `isOffline` reader. A failure that carries no stack (an XHR upload, `trackedFetch` over a non-routed `fetch`) behaves as before.
+
+Tests: `connectivity.test.ts` ("two HTTP stacks, one verdict": a WebView answer never lifts a plugin verdict and no flush follows, ONE `server unreachable` line, the plugin's answer lifts it once, the probe runs through the plugin, a stack-less answer lifts as always), `transportFailure.test.ts` (the tags). Reading owed on the Mi 9T: [reading entry](../backlog.d/reading-owed-a-plugin-verdict-is-lifted-by-the-plugin-alone.md).
+
+## The pause follows the screen, not the visibility API (1.8.4-alpha.1, 2026-11-29)
+
+**What the reading wrote** (Mi 9T, a warm notification tap after a spell off screen):
+`[WS] 4 pings without server response - closing zombie connection` twice, 10 s and 17 s after the
+return, and `[CONNECTIVITY] server unreachable (transport failure: string, plugin stack)` once, 6 s
+into a spell off screen.
+
+**Which of the two causes it was, from the log ring.** Three spells of 17-36 s each began with
+`[FOREGROUND] app in the background` (the activity's `onPause`, the `canari:foreground` edge) and
+carried NO page-hidden edge: no `[CHAT_VIEW] page hidden`, no `[LIFECYCLE] App in background -
+connection paused`. The fourth spell's `hidden` came 36 s after its `onPause`. So the socket pause,
+keyed on `visibilitychange` in `ChatBackgroundService`, never ran: the socket stayed open and kept
+pinging while the OS starved the app's link, and it was really dead - the pings sent AFTER the return
+(one in the first spell, two in the second, at the 8 s heartbeat) went unanswered too, so the watchdog's count was honest. The presence poll
+(`createPausableInterval`, also keyed on `visibilitychange`) kept polling off screen, and its starved
+request was the `server unreachable`. Not a counter defect, not a resume probing too early: the
+upstream cause is that two pause paths read the one signal that does not move on that Android path.
+
+**Reproduced and not reproduced.** On the bench Mi 9T (1.8.4-alpha.1) HOME, the power button, Back at
+a root tab and a cold start from a deep link all hid the page at once, and the pause ran
+(`[WS] Paused`, then a clean `[LIFECYCLE] App in foreground ... resume prepared in ~400 ms`, no zombie,
+no unreachable line). The notification shade, the app switcher and a uiautomator dump did not pause the
+activity at all. The reading's own gesture was not identified. Dispatching the activity's own edge
+(`canari:foreground`, `foreground:false`) on the installed build with the page `visible` reproduces the
+state exactly: `[FOREGROUND] app in the background`, no pause, presence polled every 10 s.
+
+**The fix** - the plan `campaign-measured-defects.md` wrote in 2026-09 ("what must move together"), moved
+together: `ChatBackgroundService`'s pause/resume handler and `createPausableInterval` both subscribe to
+`onAppScreenChange` (`utils/appForeground.ts`: either signal's edge, reported once per change; on web
+and desktop exactly `visibilitychange`), and the FCM cache poll checks `isAppOnScreen()`. So an
+`onPause` with a `visible` page now pauses the socket, flushes the checkpoint and releases the native
+guard, stops the foreground heartbeat and the presence poll, and its return runs the resume sequence
+(the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenLifecycle.test.ts`, `screenPauseWiring.test.ts`, and the Android return order in `appForeground.test.ts`. The channel-listing retry on return and the 6-hourly GC read the same screen fact.
+
+**Accepted cost.** An Android permission dialog pauses the activity (as `CallService` already notes), so
+it now pauses the socket and the return reconnects through the resume sequence - the same path as a
+HOME press, about 0.4-0.7 s on the Mi 9T. **And Android 9's split screen:** there the activity that does
+not hold the focus is PAUSED while still drawn (Android 10 made every visible activity resumed), so on
+an Android 9 phone in split screen the half without the focus pauses its socket and is reached by push
+only, until it is touched.
+
+**A return interrupted by a leave stops, and nothing of it runs after the leave (review of #4249).** The
+return's preparation takes ~0.5 s, and a dialog makes "back, then away again inside that" routine. Run as
+a free-standing async block, the return would have finished after the leave: `resumeConnectionImpl`
+lifts the pause unconditionally, so the socket reopened off screen, and the reload
+(`recharger_mls_au_resume`) marked the native foreground active after the leave's
+`pause_mls_foreground`. The sequence now lives in ONE place, `components/layout/screenLifecycle.ts`:
+every edge takes a number; a return checks after each awaited step that its number is still the latest
+and the app still on screen, so the step in flight finishes and nothing after it starts -
+`resumeConnection` is never reached; and every edge's work joins one chain, so the leave runs after the
+interrupted return has stopped. The socket's pause is not chained: it is synchronous at the leave edge,
+and a second leave while still paused (L -> R superseded -> L) says
+`App in background again - the connection is still paused` instead of pausing twice.
+
+The release is NOT "the last word on the guard" in general, and nothing here claims it: any foreground
+`write_account_mls_state` calls `mark_foreground_active` and re-arms the 30 s grace, off screen too. That
+is why what the warm engine may still WRITE after the leave is closed at its source (the hand-off below)
+rather than trusted to the release.
+
+The chain has no clock, so a step that never settles blocks every later edge: an edge queued behind
+unfinished work says which, `[LIFECYCLE] the leave (edge 5) queued behind the return (edge 4) at its
+reload step.` A thrown step (or a throwing `resumeConnection`) cannot poison the chain - the tail
+catches and says `[LIFECYCLE] edge work failed`. **A return stopped on a FAILED step** leaves the app on
+screen with its socket paused; it is owed, and runs again at the next touch (`pointerdown`) or when the
+network comes back (`online`) - said as `[RESUME] Running the return again (a touch)` - or at the next
+return. `screenLifecycle.test.ts` drives each: off -> on -> off with a step held, L -> R while the leave
+still runs (the return's first step starts after it), L -> R -> L with R superseded before its turn
+(`Not started`), a throwing `resumeConnection`, and the retry.
+
+**The MLS hand-off during a pause - what is actually safe, and the fix (review of #4249).** Releasing the
+guard hands the MLS state to the background engines: on Android `MainActivity.onPause` also hands the
+outbox to `OutboxRetryWorker`, which drains it natively from the checkpoint's export (call it S0). The
+first draft of this section claimed three facts made that safe; two of them do not:
+
+- the checkpoint-before-release order protects the export, but a warm write AFTER the background engine
+  loaded is blind (`write_account_mls_state` writes whatever it holds), so it protects in one order only;
+- `background_write_mls_bin_if_unchanged` guards the FILE - it refuses a background write over bytes it
+  did not load - but by then both sides may already have SENT;
+- the resume's `live-ahead` answer is the loss being found, not a protection: it means the warm engine
+  advanced past the file.
+
+**The failure it left open:** a permission dialog fires `onPause` with the page `visible`; the leave
+checkpoints and releases, the worker starts draining from S0, and `MainChatPage`'s leave-edge DM read
+mark - an encrypted send through the warm outbox - encrypts after the export. Both send generation n;
+the peer refuses one as `SecretReuseError`. The first-login `POST_NOTIFICATIONS` dialog
+(`PushNotificationService`) drives that same full leave, checkpoint, release and reload in the middle of
+the first catch-up.
+
+**The fix is page-side (option b of the review), and it gates the MLS service, not only the outbox.**
+The leave runs, in order:
+
+1. the leaving deliveries (`registerLeavingFlush` in `utils/backgroundFlush.ts`; the read mark is one,
+   no longer its own screen listener), so they are IN the export;
+2. on mobile, `getOutbox().handOff()`: the warm outbox starts no lane, a running lane stops before its
+   next attempt (`[OUTBOX] Flush held ...`, once per hand-off), and once the attempts in flight have
+   ended it takes **the MLS service's hold**, `BaseMlsService.holdForHandOff`. The outbox is only one
+   path that advances the ratchet - a group action's send, the history answer of #4168, the graine
+   seed and repair sends, a frame relayed from another tab, a commit, an external join, and the
+   DECRYPTS of a catch-up still in flight at the edge all do too. The hold reuses the two serialisations
+   the client already has and adds none: it takes the **MLS mutex** (a frame being decrypted, a commit
+   or a join settles first; every later acquirer, the drain's frames included, is parked), then closes
+   the **catch-up gate** the way a catch-up does (`beginCatchUpAfterSends`: every send past it finishes
+   its encrypt, every later one waits at it, whoever raises it). An open catch-up session is waited for
+   before the mutex is taken, never while holding it, and a sequential session waits for the take-back
+   before it opens - the hold is published in the same turn as the gate closes, BEFORE the wait for the
+   sends past it, since a sequential session decides on the hold and does not wait at the gate. A client
+   destroyed while the hold was being acquired is left holding nothing. Nothing is refused - parked work runs after the reload, against the state it
+   reloaded;
+3. the checkpoint;
+4. the release - and only then, inside the leave and only if it is still the NEWEST edge, does the
+   **foreground heartbeat** stop. It used to stop at the leave edge, so while step 1 or 2 awaited a
+   POST (30 s or more) the guard lapsed on its own 30 s clock and the native drain could send from a
+   state the warm lane was still advancing. Keying the stop on the first leave's chain tail was wrong
+   too: in a quick L1 -> R2 -> L3, L1's end stopped it while L3 still flushed and checkpointed. Now the
+   ordered release of the newest leave is the only hand-over, and the heartbeat starts again at the
+   return edge.
+
+The four steps are `runLeave` (`screenLifecycle.ts`), and **the release is owed once the hand-off is
+held, and only then**. After the hold, the release and the heartbeat stop sit in a `finally`: a failed
+checkpoint is said and still releases, since nothing in the page advances the ratchet any more.
+Before the hold - a rejected `holdForHandOff`, the outbox, or a leaving delivery (`runLeavingFlushes`
+catches per delivery and does not reject today) - **nothing is released and the heartbeat is not
+stopped**, said at ERROR: releasing there would start the native engines at once from the last export
+while the warm lane may still spend generations from it (`SecretReuseError` at the peer, `live-ahead`
+at the return). **That POSTPONES the race by about 30 s, it does not close it**: off screen the
+heartbeat is a 10 s `setInterval` that Android and iOS throttle or suspend, so the guard lapses on its
+own clock (`FOREGROUND_GRACE_MS`, 30 s, `concurrency.rs`) and the background engines may then start
+from that export. The return's reload settles the state, and `live-ahead` is how it finds a loss
+(review of #4254). Closing it - the page stops advancing the ratchet when the hold fails - is
+[a backlog entry](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md). A
+native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
+is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
+hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off
+resolves - and the reload that replaces the manager runs only after it.
+
+The return's reload ends the hold (`reloadStateFromDisk` -> `releaseHandOff`) once it has answered;
+the outbox's `takeBack()` comes after the reconcile of what the background sent (the `outbox` step) and
+drains at once whatever was held. So `live-ahead` on a return after a hand-off is impossible by
+construction, and is logged as an ACCUSATION (`an UNGATED path advanced the ratchet after its
+export`) rather than a skip. A destroyed client ends the hold too. Not on web or desktop: no background
+engine exists there, and a hidden tab keeps sending. **On iOS the whole leave runs under one
+`holdWhileLeaving`, begun at the edge** rather than when the chain reaches the leave.
+
+**A reload that fails is classified at its throw, never swallowed.** It used to log and resolve, so the
+return carried on - and `takeBack` followed - over a warm state the background may have overtaken.
+Now `reloadStateFromDisk` rejects with `MlsReloadFailedError` when the failure may pass (a lock, a
+read, the bridge): the `reload` step fails, the hold stays, the socket stays paused, and the return is
+owed (touch, network back) - and while it is owed the connection ring is grey and announced as
+reconnecting (`resumeOwed`, `deriveConnectionState`), so the member sees why nothing moves. **A session that ends owes no return**: a sign-out or a lost MLS
+session (`handleSignedOut`, `handleMlsSessionLost`, and the component's teardown) clears it
+(`screenLifecycle.sessionEnded`, `resumeOwed`), or the next login said "reconnecting" over a working
+connection and a touch re-ran the old session's return. `sessionEnded` also bumps the sequence's
+session, so a return still in the chain whose step fails afterwards logs and owes nothing, and a
+return QUEUED before the session ended never starts (it carries the session it was queued in). A failure no retry changes - no native session, no device key once the
+native cache has been asked (`recuperer_cle_session_mls`), or a saved state the key does not open
+(`MLS_RELOAD_UNREADABLE`, a code `state.rs` puts on the key-decode and decrypt failures of the reload)
+- is reported to `reportMlsSessionLost` and rejects with `MlsSessionVacantError`: the return stops and
+the session reopens at the PIN gate. `reloadStateFromDisk` has one caller, the `reload` step, which runs
+it on mobile only: desktop Tauri has no background engine, takes no hand-off, and a key-cache miss there
+must not open the PIN gate. A re-seal under a new key (a PIN change, the hardware-held key) moves the
+key the reload opens the file with (`TauriMlsService.resumeReload.test.ts`).
+
+Guards: `BaseMlsService.handOff.test.ts` (an operation raised after the hand-off waits for the
+take-back; one in flight settles before it; a commit under a loan merges before it), `screenLifecycle.test.ts`
+(`runLeave`'s order and its release on a rejected step; an ended session owes no return), `TauriMlsService.resumeReload.test.ts` (the typed
+failures, the accusation, the release), `storage.rs`
+(`a_resume_reload_that_cannot_open_the_file_says_so_with_its_code`), `outbox.test.ts` (`outbox
+hand-off to the background engines`), and `screenPauseWiring.test.ts` (the leave order, the heartbeat
+stopped only after the release, the reload step's failure path).
+
+Option (a) - pause only the socket at `onPause`, and hand the outbox back and release the guard at
+`onStop` - was not taken: the page would need a second native fact (paused vs stopped) next to the
+screen edge, and the spells this reading found may themselves be paused-not-stopped ones in which the
+OS starved the link, where (a) would leave a queued message with neither drainer. The cost of (b) is
+that a message typed just before a dialog leaves through the worker rather than the page.
+
+**The other leave-edge and screen-keyed sites moved too:** the admin status poll (which no longer
+starts when mounted off screen), the publish queue's
+screen hold and wake, and the leave-edge flushes of `seenPosts`, `nameMirror`, `nicknameMirror` and the
+form `autosave` (whose `attach` no longer takes a window it could only half honour) subscribe to
+`onAppScreenChange` instead of `visibilitychange`. The return-only
+refreshes (`+layout.svelte`, `hooks.client.ts`, `retention.ts`, `userAvatarCache.ts`) still read
+`visibilitychange`: on Android they run ~85 ms later than the screen edge, which costs nothing.
+
+**A lost foreground edge.** `MainActivity.pushForeground` already says a failed `evaluateJavascript` at
+warn (`pushForeground(...) failed`), and a page created later is handed the flag when the WebView
+exists. A `foreground:true` that never reaches the page would leave it believing it is off screen - the
+socket paused, the intervals stopped - until the next edge; no page-side guess replaces it, since on
+Android the `true` edge measured ~85 ms BEFORE the page's `visible` one, so the page cannot tell a lost
+edge from a late one.
+
+**A request that STRADDLES the edge** (left before it, starved after it) is told apart since 1.8.4: [below](#a-request-the-suspension-cut-is-not-a-server-failure).
+The reading owed is [its backlog entry](../backlog.d/reading-off-screen-pause-follows-the-screen.md).
+
+## A request the suspension cut is not a server failure
+
+**The 1.6.8 logs.** About 5 s after `App in background - connection paused`, requests still in flight
+fail in transport, and each was reported as the server's fault in one log: `[CONNECTIVITY] server
+unreachable` (33), `[PENDING] ... UNDRAINED` (28), `[SYNC] user group list got no answer` (40),
+`[ROSTER] batch ... Failed to fetch` (12), `[KP] Publication failed` (6). Nothing had failed: the OS had
+stopped the app. Of the two shapes the entry weighed, the second is built (`utils/suspensionEpoch.ts`),
+because it needs no per-site abort wiring.
+
+**What a request notes, and when its failure is the suspension's.** At its start a request takes a
+`SuspensionStamp`: the epoch (foreground -> background edges so far) and whether the app was then off
+screen. It is EXPOSED when an edge passed since (it straddled one) or when it started off screen (a push
+wake, a background task). The failure of an exposed request - a `TransportFailureError` or a
+`RequestDeadlineError`, nothing else - is the suspension's **while no successful answer has arrived since
+the last screen edge**: durable state, no clock. The first answer after the return proves the link and
+ends the window; the next edge opens a new one. The listener is installed at the first read and takes the
+screen state as it stands, so the first request of a page born off screen is classified too.
+
+**The ERROR ITSELF is marked** (a `WeakSet`, `isSuspendedFailure`), not wrapped: `UploadNetworkError`,
+`DeliveryUnreachableError` and every other subclass keep their class, and every retry, hold and queue
+that asks `isTransportFailure` behaves as before. A wrapper that carries a cut error as its `cause` is
+seen as suspended (the `[DELIVERY]` send warn becomes an info). A suspended failure settles its request
+with NO verdict in the connectivity store (`tracked.suspended()`: no stall, no answer noted).
+
+**Where it is classified.** At the two throw points: `trackRequestOutcome` (every `trackedFetch`, the
+delivery POST, the upload transport) and `guardFetchAcrossSuspension`, wrapped ONCE around the delivery
+API's own `fetch` in its constructor - the raw routes that never pass `trackedFetch` (user group list,
+roster batch, history batch, pending pull, key packages) - which also notes an API answer as the proof
+that ends the window.
+
+**The sites read the mark** (`isSuspendedFailure`, never a message): the connectivity store; the history
+batch and the pending pull (no `notifyServerUnreachable`; `[PENDING] ... cut by the app's suspension ...
+stays queued until the return`, info); `[SYNC] the user group list was cut by the app's suspension`;
+`[ROSTER] batch ... cut by the app's suspension` (info); `[KP] Publication cut by the app's suspension` (the key package round's own typed deadline, `DeliveryDeadlineError`, keeps its class and is marked where it is thrown, `markDeadlineIfSuspended`); `[CATCHUP] getUserGroups was cut ...` and `[CATCHUP] batch history was cut ...` (info; the catch-up no longer reads a cut as a link known down);
+`[DELIVERY] send ... cut by the app's suspension` (info, kept for a retry). The consequence each line
+names is unchanged.
+
+**The limits, stated.** (1) An exposed request that fails after the return but before any answer is
+still read as the suspension's; a real outage is told by the first request that starts after the return
+(not exposed, so it keeps its verdict) and the first answer ends the window. (2) A body read cut
+mid-stream (`BodyInterruptedError`) is not classified. (3) How many of the 33 logged lines were requests
+started off screen could not be measured from the pulled log (no start stamp in it); they are covered
+anyway, since the exposure is cheap and the window ends at the first answer.
+
+**The suspension says itself once.** The first cut of a suspension is one `[SUSPENSION]` info line; the
+others are counted - including a cut that lands after the return - and the count is said ONCE at the
+first answer after the return, or at the next departure if none comes. A suspension that cut at most one
+request adds nothing.
+
+Tests: `suspensionEpoch.test.ts` (marked on the original and the subclass kept; the `cause` chain; no
+verdict however many are cut; no edge keeps the verdict; a request started on screen after the edge keeps
+it; a straggler is covered before the first answer and not after; started off screen; the first request
+of a page born off screen; deadlines marked and uncounted; the one line, the late cut, the sum),
+`mlsDeliveryApi.suspension.test.ts` (the user group list, the sweep line, the roster batch and the
+pending pull driven with a fetch that rejects across a background edge). Reading owed on the Mi 9T:
+[reading entry](../backlog.d/reading-owed-a-request-cut-by-the-suspension-is-not-a-server-failure.md).
+
+## The durable owed writes (owner, 2026-11-30)
+
+Owner's rule: *everything that can be done offline must be doable offline; whatever needs the internet is put on hold.* A write whose input would be LOST by a kill is owed to the device, not to the page.
+
+**One base, `utils/chat/owedWrites.ts`.** Generic and per account (`ACCOUNT_KEY.owedWrites`, localStorage like the salon unsent ledger, swept by the account deletion; a sign-out keeps it for that account's next session and never sends under another). One entry per `kind:target`, latest wins, each with a `clientId` minted when the write is first owed and a JSON payload; no timestamp, no timer. It is written BEFORE the first attempt and flushed at session start, at every `connectivity.onReconnect` and when the page returns to the foreground (`OwedWritesService.svelte`, mounted once in the root layout, so a report made on the feed goes whatever the page). Handlers per kind live in `owedWriteHandlers.ts`; a handler's answer is decided by TYPE: resolved = delivered; a TERMINAL refusal (`isTerminalRefusal`: an `ApiRefusalError` answered below 500 other than 401, 408 and 429, or a `SalonNotLoadableError`) = DROP at error level; EVERYTHING ELSE (not ready, transport failure, 5xx, maintenance, 408, 429, an expired session, a split identity, a local error) = KEEP for the next trigger, at warn. A write is never lost to an error that is not a verdict. A live listener is keyed by client id, so a replaced write's outcome never reaches the write that replaced it; a replacement that arrives while the older one is in flight is flushed as soon as that delivery settles; nothing is flushed while the device is offline (the reconnect is the trigger); a deleted salon message forgets its owed edit and reactions. **A later SET write (a like, a vote, a follow, a preference) joins by registering a kind and a handler there - never a second queue.** Entries are independent (one waiting for its salon never holds another) and an entry already in flight is skipped, so a flapping link cannot send one twice from a page; another tab sending the same entry sends the same client id.
+
+**Salon edit and reaction** go through it (`deliverSalonWrite`'s `durable` argument): the optimistic state and its rollback rules are unchanged, but an app kill no longer loses them - the next session sends them under the SAME row id once the salon is sealable (`whenSalonSendable`, and only under the session of the account that owes them). **Pin and vote stay memory-only** (a replayed pin or vote may overwrite what the community decided since) and now SAY so: a toast "held, lost if you close the app".
+
+**Salon attachment.** The file is written to the DM outbox's blob store (`salonAttachmentBlob.ts`, same `CanariDBOutbox_<user>` database, id = the message id, AES-GCM under a random key) and an entry naming it joins the salon unsent ledger (`UnsentSalonText.attachment`) BEFORE the first byte leaves. The FILE entries live under their OWN key (`ACCOUNT_KEY.salonUnsentFiles`), which a build older than this one never reads: under the text key a rollback or a stale web tab would take the entry (empty text) and post an EMPTY message. The write window is held open on the store's shared in-flight set until the entry is recorded, so the sweep sees it by state and not only by the 10-minute grace. On resume only a file proven missing or corrupt (`OutboxBlobMissingError`, `OutboxBlobCorruptError`) is dropped; any other read failure keeps the entry. The blob sweep treats every id the ledger names as owned. The next session draws the row again (`mediaPlaceholder`, shared with the tap) and uploads the kept file under the same message id (`resumeUnsentSalonSends`'s attachment branch); a message that did land is answered with its stored row (migration 090), at the price of one repeated upload. The entry and the file go when the server answers, the member cancels or discards, or the file is found gone (told). A device that cannot keep the file (quota) says so and goes on in memory. The ledger holds the blob key next to the plaintext of unsent texts: it is the one guarded thing. A resumed attachment takes its place in the salon lane when its upload ends, as a fresh one does, so its order against texts resumed beside it is the upload's end.
+
+**Moderation report** (post, comment): a report with no answer is owed under `post:<id>` or `comment:<id>` and the reporter is told "saved, sent as soon as the network is back". The server already deduplicates per reporter and content (`ALREADY_REPORTED`, no client id needed, no migration), and the handler reads that and `CONTENT_NOT_FOUND` as settled; a report re-owed with a CHANGED reason that meets `ALREADY_REPORTED` keeps the first one (logged at info). An owed report has NO live listener: the reporter was told "saved" and nothing more is said when it goes.
+
+**Agenda.** Deleting an event is a verdict write (permissions, co-organisers) and is not queued; its failure is now logged and toasted instead of replaced by a generic load-error banner, worded from the status (a 403 is a refusal, never "try again with a connection").
+
+Tests: `owedWrites.test.ts` (including the kill-then-reload), `owedWriteHandlers.test.ts`, `salonOwed.test.ts` (durable path), `salonAttachmentSend.durable.test.ts`, `salonAttachmentBlob.test.ts`, `messaging.attachmentResume.test.ts`, `reportComment.owed.test.ts`. **Owed on the Mi 9T and the iPhone 12:** a salon reaction and edit in airplane mode then a kill then the relaunch; a salon file picked in airplane mode then a kill then the relaunch; a report in airplane mode.

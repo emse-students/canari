@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/core', async () => ({
 vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
 
-import { TauriMlsService } from './TauriMlsService';
+import { PAGE_LEAVING_CLOSE_CODE, TauriMlsService } from './TauriMlsService';
 import { flushMacrotask } from '../../test/flush';
 
 /**
@@ -188,7 +188,76 @@ describe('TauriMlsService.pauseSocket', () => {
     await flush();
 
     expect(unlisten).toHaveBeenCalledTimes(1);
-    expect(ws.disconnect).toHaveBeenCalledTimes(1);
+    // The release is a close coded "going away": it is what mutes the plugin's reader, so the
+    // server's answer is not forwarded into this dead page (`Couldn't find callback id`).
+    expect(ws.send).toHaveBeenLastCalledWith({
+      type: 'Close',
+      data: { code: PAGE_LEAVING_CLOSE_CODE, reason: expect.any(String) },
+    });
+    expect(ws.disconnect).not.toHaveBeenCalled();
+    expect(svc.ws).toBeNull();
+  });
+
+  it('issues the native release in the pagehide task itself, never after an awaited frame', async () => {
+    // The page is destroyed once `pagehide` returns: a release chained behind the frame's promise
+    // never ran, and the plugin's reader answered a dead channel at every gateway frame.
+    const NativeWebSocket = (await import('@tauri-apps/plugin-websocket')).default as unknown as {
+      connect: ReturnType<typeof vi.fn>;
+    };
+    const ws = {
+      // Neither promise ever settles: only what was CALLED synchronously counts.
+      send: vi.fn(() => new Promise<void>(() => {})),
+      disconnect: vi.fn(() => new Promise<void>(() => {})),
+      addListener: vi.fn().mockReturnValue(vi.fn()),
+    };
+    NativeWebSocket.connect.mockResolvedValue(ws);
+    const svc = new TauriMlsService() as unknown as Internals & {
+      connect(token: string, fence: number): Promise<void>;
+      socketFence(): number;
+    };
+    await svc.connect('tok', svc.socketFence());
+    const listenersBefore = ws.addListener.mock.calls.length;
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    // The `disconnect` frame, then the going-away close - both called, neither awaited.
+    expect(ws.send).toHaveBeenCalledTimes(2);
+    expect(ws.disconnect).not.toHaveBeenCalled();
+    // No second listener: the release's watcher has nobody to report to.
+    expect(ws.addListener.mock.calls.length).toBe(listenersBefore);
+  });
+
+  it('a departure already said skips its frame at the pagehide, and still closes going-away', async () => {
+    // The unload says `disconnect` first (`sendDisconnect`), then fires `pagehide`: a second frame
+    // would reach a gateway that already retired the session.
+    const NativeWebSocket = (await import('@tauri-apps/plugin-websocket')).default as unknown as {
+      connect: ReturnType<typeof vi.fn>;
+    };
+    const ws = {
+      send: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+      addListener: vi.fn().mockReturnValue(vi.fn()),
+    };
+    NativeWebSocket.connect.mockResolvedValue(ws);
+    const svc = new TauriMlsService() as unknown as Internals & {
+      connect(token: string, fence: number): Promise<void>;
+      socketFence(): number;
+      sendDisconnect(): void;
+    };
+    await svc.connect('tok', svc.socketFence());
+
+    svc.sendDisconnect();
+    window.dispatchEvent(new Event('pagehide'));
+    await flush();
+
+    const disconnects = ws.send.mock.calls.filter(
+      ([f]: unknown[]) => f === JSON.stringify({ type: 'disconnect' })
+    );
+    expect(disconnects).toHaveLength(1);
+    expect(ws.send).toHaveBeenLastCalledWith({
+      type: 'Close',
+      data: { code: PAGE_LEAVING_CLOSE_CODE, reason: expect.any(String) },
+    });
     expect(svc.ws).toBeNull();
   });
 

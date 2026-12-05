@@ -143,10 +143,11 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/users/:userId/dismissed-groups` | Mark group dismissed |
 | DELETE | `/api/mls/users/:userId/dismissed-groups/:groupId` | Un-dismiss group |
 | POST | `/api/mls/groups/:groupId/members` | Write an ADMITTED person's device rows (`409 MEMBER_NOT_ADMITTED` otherwise); enrols only the group's recorded creator (`createdBy`), into an empty roster |
-| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
+| GET | `/api/mls/groups/:groupId/user-members` | Get user-level members, each with `deviceState` (`active` / `joining` = only `pending` unkicked device rows / `none`; the panel mutes `none` only) (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
 | GET | `/api/mls/groups/:groupId/exclusions` | Exclusion windows of every current member (current members only) |
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read |
-| POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) |
+| GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked, held }`: the group's own device keys and the revoked devices among them (and among those recorded as held when revoked); the client intersects it with its tree, no tree sent |
+| POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) - asked for the leaves the `GET` does not cover, for a group the `GET` refuses (`413`), and by clients of `1.8.3` or before with the whole tree ([legacy-compatibility](../legacy-compatibility.md)) |
 | GET | `/api/mls/groups/:groupId/members` | Get active device members |
 | DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove user from group |
 
@@ -291,8 +292,9 @@ Signal frames (JSON over WebSocket): `Join { room_id, room_token }`, `Joined`, `
 | GET | `/api/users/directory` | JWT | Paginated directory |
 | GET | `/api/users/:id/avatar` | JWT | Get user avatar |
 | POST | `/api/users` | global admin | Create user manually |
-| GET | `/api/users/me/notes` | JWT | Get private notepad |
-| PUT | `/api/users/me/notes` | JWT | Update private notepad |
+| GET | `/api/users/me/notes` | JWT | Get private notepad (retiring: `410 NOTEPAD_MOVED` once moved into "Mes notes") |
+| PUT | `/api/users/me/notes` | JWT | Update a private notepad still held (`410 NOTEPAD_MOVED` otherwise) |
+| POST | `/api/users/me/notes/moved` | JWT | Delete the notepad once moved into "Mes notes" |
 | GET | `/api/users/:id` | JWT | Get public profile |
 | PATCH | `/api/users/me` | JWT | Update profile |
 | DELETE | `/api/users/me` | JWT | Delete account and all data |

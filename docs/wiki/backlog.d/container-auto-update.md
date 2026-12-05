@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 **Owner, 2026-11-19:** the weekly scan of the deployed images TRIGGERS the server-only release by itself for a digest bump (a rebuilt image of the same version, with its health check and automatic rollback); anything larger opens an issue ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 
 Decided by the owner on 2026-11-16, after the image scan blocked a release on base-image findings

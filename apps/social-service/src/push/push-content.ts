@@ -49,6 +49,8 @@ export type PushContentKey =
   | 'social_live_reinstated'
   | 'social_admin_profile_correction'
   | 'social_admin_report'
+  | 'social_admin_alumni_duplicate'
+  | 'social_community_nickname_report'
   | 'social_booking_cancelled'
   | 'social_booking_withdrawn'
   | 'social_booking_added'
@@ -103,7 +105,13 @@ export type PushIcon =
   /** A person: fetched through the PushSecret-authenticated avatar proxy. */
   | { kind: 'user'; userId: string }
   /** A public media object - an association logo: fetched unauthenticated, as a browser would. */
-  | { kind: 'publicMedia'; mediaId: string };
+  | { kind: 'publicMedia'; mediaId: string }
+  /**
+   * The PLATFORM (the system actor): the devices draw the Canari mark. It carries no id and no
+   * location. It is a kind of its own because "no picture" is ambiguous on the wire: an association
+   * without a logo and an anonymous actor also send none, and those must NOT look written by Canari.
+   */
+  | { kind: 'system' };
 
 /**
  * An association's logo media id, or `null` when it is not an id this may concatenate.
@@ -154,7 +162,8 @@ export type PushContent = {
    * - the three live moderation keys (`social_live_cut`, `_suspended`, `_withdrawn`): nothing, always
    *   empty - the reason is a WORD, so it stays on the in-app row, which the client words
    * - the two form reminder keys: nothing, always empty
-   * - the two admin queue keys (`social_admin_profile_correction`, `social_admin_report`): nothing,
+   * - the three admin queue keys (`social_admin_profile_correction`, `social_admin_report`,
+   *   `social_admin_alumni_duplicate`) and `social_community_nickname_report`: nothing,
    *   always empty - the content-free rule
    * - `form_paid_over_capacity` and `form_paid_over_capacity_waitlisted`: the form's own title -
    *   never the payer's name, never the amount
@@ -243,7 +252,7 @@ const MENTION_WIDTH = 12;
  * `@[userId]` - the inline mention token of posts and comments: 64 hex characters (the OIDC sub).
  * Global, so every use goes through `matchAll`/`replace` and none keeps a stale `lastIndex`.
  */
-export const MENTION_TOKEN_RE = /@\[([0-9a-f]{64})\]/gi;
+export const MENTION_TOKEN_RE = /(?<![\\[])@\[([0-9a-f]{64})\]/gi;
 
 /**
  * The Markdown of a post or comment as ONE LINE OF PLAIN TEXT, for a notification.
@@ -632,6 +641,8 @@ export function pushContentData(content: PushContent): Record<string, string> {
     // remember to test for. Absent means absent.
     ...(content.icon?.kind === 'user' ? { iconUserId: content.icon.userId } : {}),
     ...(content.icon?.kind === 'publicMedia' ? { iconMediaId: content.icon.mediaId } : {}),
+    // The Canari mark, for the system actor only (`pushIconOf`). Absent for every other push.
+    ...(content.icon?.kind === 'system' ? { iconSystem: '1' } : {}),
   };
 }
 
@@ -1168,6 +1179,36 @@ export function adminReportContent(): PushContent {
     arg: '',
     legacyTitle: 'Nouveau signalement',
     legacyBody: 'Un contenu ou une personne a été signalé.',
+  };
+}
+
+/**
+ * An Alumni sign-in created an account that matches an existing one: it waits for an admin to attach
+ * it. See {@link adminProfileCorrectionContent} - the same content-free rule, so no name: who the two
+ * accounts are is on the duplicates page, never on a lock screen.
+ */
+export function adminAlumniDuplicateContent(): PushContent {
+  return {
+    key: 'social_admin_alumni_duplicate',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Doublon Alumni à rattacher',
+    legacyBody: 'Un compte créé par Alumni ressemble à un compte existant.',
+  };
+}
+
+/**
+ * A nickname was reported in a community the reader moderates (owner, 2026-12-01). See
+ * {@link adminProfileCorrectionContent} - the same content-free rule: neither the nickname, nor who
+ * wears it, nor the community is on a lock screen; the row in the app says where to judge it.
+ */
+export function communityNicknameReportContent(): PushContent {
+  return {
+    key: 'social_community_nickname_report',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Pseudo signalé',
+    legacyBody: 'Un pseudo a été signalé dans une de vos communautés.',
   };
 }
 

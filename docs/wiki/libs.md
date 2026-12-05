@@ -33,8 +33,8 @@ files are GENERATED and not in git; `bun run generate` builds them alongside the
 
 ## See also
 
-- [`protocols/websocket-protocol.md`](protocols/websocket-protocol.md) — Full binary protocol specification
-- [`protocols/mls-protocol.md`](protocols/mls-protocol.md) — How `AppMessage` fits into MLS encryption
+- [`protocols/websocket-protocol.md`](protocols/websocket-protocol.md) - Full binary protocol specification
+- [`protocols/mls-protocol.md`](protocols/mls-protocol.md) - How `AppMessage` fits into MLS encryption
 
 ---
 

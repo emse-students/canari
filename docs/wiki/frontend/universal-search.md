@@ -1,4 +1,4 @@
-# The universal search (owner, 2026-11-26; `1.8.4`)
+# The universal search (owner, 2026-11-26; `1.9.0`)
 
 > *"ce truc est vraiment nul et à reformer. Je veux UNE seule barre de recherche pour toute
 > l'application"* - the owner, 2026-11-26. The model is LinkedIn's search page: one field, the
@@ -268,4 +268,4 @@ own wrapper and the filters now live under the chips, not under the field.
   the bookings chantier's space list as a provider.
 - **Opening a message hit opens its conversation, not the message**: the jump to that message (the
   in-conversation search's `jumpToMessage`) is not wired from here.
-- **The phone reading**: on [the entry](../backlog.d/universal-search.md) (a reading may only target the earliest tier, so it lives in the `1.8.4` entry itself).
+- **The phone reading**: on [the entry](../backlog.d/universal-search.md) (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).

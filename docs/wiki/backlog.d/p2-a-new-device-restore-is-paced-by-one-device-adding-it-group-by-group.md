@@ -1,6 +1,12 @@
 ## P2 - a new device's restore is paced by one member device adding it group by group
 
-target: 1.8.3
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-11-29: lever (1) built - the answerer's Adds share holds ([below](#built-2026-11-29---lever-1-the-adds-share-holds-of-the-mls-mutex)); the entry stays open for the reading, in 1.8.5. 2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped. 2026-11-26: moved to 1.8.3 - the instruments below are built, the levers wait on the log they produce._
 
@@ -83,3 +89,53 @@ profile's locked security card. Purge the abandoned mints by hand on that profil
 `bun newdevice.mjs --device W3 --keep-open` with a watcher on W1 (`bun logs.mjs --device W1 --raw`;
 W1 has several tabs open, so close the extra ones first or the watcher refuses).
 
+
+### Built 2026-11-29 - lever (1): the Adds share holds of the MLS mutex
+
+**The cause, read from the code.** Groups do not compete: each has its own epoch, gate and add lock.
+What paced the 153 Adds was the answering device's global MLS mutex, held by each Add alone - stage,
+a checkpoint of the whole state, the round trip, the merge - so the restore's critical path was
+the sum of 153 holds.
+
+**Why it was built before the dev log, against the gate written on 2026-11-26** ("only once C, and
+not R, is shown to dominate H"). That gate was written for a batch whose K requests went one after
+another, where only C was saved. The batch built sends its K FIRST REQUESTS TOGETHER, so it removes
+K-1 checkpoints AND K-1 round trips from the critical path whichever of the two dominates - the log
+still decides how much, no longer whether. Reversible (no wire, schema or state change; the flag is
+`batchable` on two call sites), so taken as the recommended option.
+
+**What was decided, and where it is written** ([mls-protocol](../protocols/mls-protocol.md#adds-waiting-for-the-mutex-share-one-hold-2026-11-29)):
+
+- **Who adds** is unchanged: the server still elects one online member per `welcome_request`. The
+  answer is parallelism INSIDE that device, not across devices: spreading the asks across members
+  helps only where several are online, and a new device's restore usually has one (the account's
+  other device).
+- **What a batch is**: the batchable commits that waited for the mutex, read at the grant, at most
+  16 groups, never two of one group (`commitBatch.ts`). No window, no timer: a lone Add is a batch
+  of one granted at once.
+- **Conflict rules**: one commit per group per hold, so no two commits of a batch meet on an epoch;
+  each member's answer is read by the lone commit's own code; one checkpoint covers every stage
+  before any request; a seat-claim rebuild is the member's attempt 2 inside the same hold, as a lone commit's; each
+  member's send barrier falls as soon as that member is resolved.
+- **Only one-device Adds are batchable** (`addMember`, `replaceMember`): both answers to a
+  `welcome_request` and the pending-invitation sweep's one-device Add. Every other commit is
+  unchanged.
+
+**Expected, to be read:** 153 Adds become ~10 holds of (16 stages + 1 checkpoint + 1 parallel round
+trip + 16 merges); the 2026-11-24 log's ~75 s of Adds should fall under the 30 s the closing reading
+asks for. The `[COMMIT] ... accepted` lines now end `shared by a batch of K commits`, and a batch
+says `[COMMIT] a batch of K commits shares one hold of the MLS mutex: ...` when it starts.
+
+**Levers (2) and (3) are not touched** and still wait on the dev log's askers clause and
+`[USER] profile batch` lines.
+
+**What the two-device reading must show** (dev, a new browser W3 on an account of 150+
+conversations, `bun logs.mjs --device W1 --raw` on the answering device):
+
+- on W1, `[COMMIT] a batch of K commits shares one hold` with K > 1 during the restore, and the
+  `accepted ... shared by a batch of K commits` lines - the `waited` clause no longer growing to
+  tens of seconds down the restore;
+- on W3, every group's Welcome within 30 s of sign-in (`[READD] ... sendWelcomeRequest` to the last
+  Welcome processed), no `epoch_mismatch` or `SEAT_CLAIM_OVERTAKEN` caused by the batch, and every
+  conversation readable with its history;
+- no `[MLS_LOCK] refused to lend` and no `left a batch with no outcome` line anywhere.

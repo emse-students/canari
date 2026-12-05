@@ -46,9 +46,9 @@
  */
 import { client, openChannel } from './chat.mjs';
 import { deleteChannel, deleteCommunity, enterCommunities, openCommunity } from './comm.mjs';
-import { isCommunityDebris, isGroupDebris } from './debris.mjs';
+import { groupDebrisRows, isCommunityDebris } from './debris.mjs';
 import { deleteGroup } from './groupnav.mjs';
-import { planCampaignSweep } from './campaign.mjs';
+import { ledger, planCampaignSweep } from './campaign.mjs';
 import { sweepArgs } from './campaign-ledger.mjs';
 import { psql } from './estate.mjs';
 import { PORTS, VENUE } from './names.mjs';
@@ -175,12 +175,24 @@ if (shared) {
 
 // THE LIVE ONES ONLY. A tombstoned group is a check that worked; deleting the record of that would
 // be the sweep destroying evidence rather than debris.
-const liveGroupRows = idNameRows(psql(`SELECT id, name FROM dm_groups WHERE "deletedAt" IS NULL ORDER BY "createdAt"`));
-let groupDebris = liveGroupRows.map((r) => r.name).filter(isGroupDebris);
+// BY THE LEDGER'S IDS, NOT BY NAME: the server stores no group name any more, so the old name filter
+// matched nothing and said "clean" (`debris.mjs` `groupDebrisRows`). What is NOT matched is counted and
+// said, so zero candidates can never read as an estate that was checked and found empty.
+const liveGroupRows = idNameRows(psql(`SELECT id, COALESCE(name, '') FROM dm_groups WHERE "isGroup" AND "deletedAt" IS NULL ORDER BY "createdAt"`)).map(
+  (r) => ({ id: r.id, name: r.name || null })
+);
+const groupPlan = groupDebrisRows(liveGroupRows, ledger());
+const liveGroupCandidates = groupPlan.take;
+let groupDebris = liveGroupCandidates.map((r) => r.name);
+console.log(
+  `[cleanup] ${liveGroupRows.length} live group(s): ${groupPlan.take.length} ledger-owned throwaway, ` +
+    `${groupPlan.shapeless.length} ledger-owned of another shape, ${groupPlan.unowned.length} not recorded by the campaign (left alone)`
+);
 if (groupDebris.length > 0) {
   console.log(`[cleanup] ${groupDebris.length} live throwaway group(s) - a check died before its own delete:`);
-  for (const n of groupDebris) console.log(`  ${n}`);
+  for (const r of liveGroupCandidates) console.log(`  ${r.id.slice(0, 8)}  ${r.name}`);
 }
+for (const r of groupPlan.shapeless) console.log(`[cleanup] ledger-owned group ${r.id.slice(0, 8)} "${r.name}" is not a throwaway shape - LEFT`);
 
 /**
  * THE STORES THIS SWEEP DOES NOT LOOK AT, COUNTED RATHER THAN NAMED.
@@ -238,7 +250,7 @@ const candidates = [
   ...salonRows
     .filter((r) => salonDebris.includes(r.name))
     .map((r) => ({ kind: 'salon', id: r.id, name: r.name, parent: SHARED })),
-  ...liveGroupRows.filter((r) => groupDebris.includes(r.name)).map((r) => ({ kind: 'group', id: r.id, name: r.name })),
+  ...liveGroupCandidates.map((r) => ({ kind: 'group', id: r.id, name: r.name })),
 ];
 const plan = planCampaignSweep({ candidates, ...sweepArgs(process.argv) });
 if (!plan.ok) {
@@ -341,7 +353,10 @@ const salonsLeft = shared
   ? stillThere(namesIn(`SELECT name FROM channels WHERE "workspaceId" = '${shared.id}'`), salonDebris)
   : [];
 
-const groupsLeft = stillThere(namesIn(`SELECT name FROM dm_groups WHERE "deletedAt" IS NULL`), groupDebris);
+// BY ID: the name column is NULL on a sealed estate, so a name re-read could never see a group still there.
+const takenGroupIds = liveGroupCandidates.filter((r) => groupDebris.includes(r.name)).map((r) => r.id);
+const liveNow = namesIn(`SELECT id FROM dm_groups WHERE "deletedAt" IS NULL`);
+const groupsLeft = stillThere(liveNow, takenGroupIds);
 
 console.log(
   `[cleanup] communities ${debris.length - left.length}/${debris.length} swept, ${left.length} left`

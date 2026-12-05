@@ -54,6 +54,7 @@ describe('PlatformService', () => {
       pushMode: 'full' as const,
       checkpointSkipMode: 'off' as const,
       liveReplaysMode: 'off' as const,
+      mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
       retentionReelDays: 365,
@@ -76,6 +77,7 @@ describe('PlatformService', () => {
       pushMode: 'full' as const,
       checkpointSkipMode: 'off' as const,
       liveReplaysMode: 'off' as const,
+      mailMode: 'off' as const,
       groupCallsMode: 'off' as const,
       callRelay: 'none' as const,
       retentionReelDays: 365,
@@ -100,6 +102,7 @@ describe('PlatformService', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
@@ -184,6 +187,7 @@ describe('PlatformService', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
@@ -220,6 +224,20 @@ describe('PlatformService', () => {
     expect(result.minClientVersion).toBe('0.14.1');
   });
 
+  it('updateConfig accepts a pre-release floor at or below a pre-release deployed version', async () => {
+    rowWithMin('0.0.0');
+    // Dev serves 1.8.3-alpha.5: its own floor of 1.8.3-alpha.1 is satisfiable, while the bare
+    // 1.8.3 orders ABOVE it and is refused - the lockout the pre-release floor exists to avoid.
+    mockDeployed.mockReturnValue('1.8.3-alpha.5');
+
+    const result = await service.updateConfig({ minClientVersion: '1.8.3-alpha.1' }, ADMIN);
+    expect(result.minClientVersion).toBe('1.8.3-alpha.1');
+
+    await expect(service.updateConfig({ minClientVersion: '1.8.3' }, ADMIN)).rejects.toThrow(
+      /above this server's own version 1\.8\.3-alpha\.5/
+    );
+  });
+
   it('updateConfig allows the raise when the deployed version is UNKNOWN', async () => {
     rowWithMin('0.14.0');
     // Not `'0.0.0'` - null is the failed read, and refusing every raise because a file could not be
@@ -244,6 +262,7 @@ describe('PlatformService', () => {
         pushMode: 'full',
         checkpointSkipMode: 'off',
         liveReplaysMode: 'off',
+        mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
         lydiaContractAnniversary: null,
@@ -326,6 +345,7 @@ describe('PlatformService', () => {
         pushMode: 'full',
         checkpointSkipMode: 'off',
         liveReplaysMode: 'off',
+        mailMode: 'off',
         groupCallsMode: 'off',
         callRelay: 'none',
         lydiaContractAnniversary: null,
@@ -393,6 +413,7 @@ describe('PlatformService', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
@@ -424,6 +445,7 @@ describe('PlatformService', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       liveReplaysMode: 'off',
+      mailMode: 'off',
       groupCallsMode: 'off',
       callRelay: 'none',
       lydiaContractAnniversary: null,
@@ -507,6 +529,20 @@ describe('PlatformService', () => {
     expect(warn.mock.calls.map((c) => String(c[0]))).toContain(
       'checkpointSkipMode off -> on by=aaaaaaaa'
     );
+    warn.mockRestore();
+  });
+
+  it('updateConfig moves the mail switch, logs it at warn with the actor, and touches nothing else', async () => {
+    const existing = rowWithMin('0.13.0');
+    existing.livesMode = 'on';
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    const result = await service.updateConfig({ mailMode: 'on' }, ADMIN);
+
+    expect(result.mailMode).toBe('on');
+    expect(result.livesMode).toBe('on');
+    expect(repo.update).toHaveBeenCalledWith({ id: 1 }, { mailMode: 'on' });
+    expect(warn.mock.calls.map((c) => String(c[0]))).toContain('mailMode off -> on by=aaaaaaaa');
     warn.mockRestore();
   });
 

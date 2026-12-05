@@ -18,14 +18,6 @@ vi.mock('$lib/stores/user', async (importOriginal) => ({
   clearUserLocally: vi.fn(),
 }));
 
-const { stopPushService } = vi.hoisted(() => ({
-  stopPushService: vi.fn((_base: string, _token: string, _device: string) => Promise.resolve()),
-}));
-vi.mock('$lib/services/PushNotificationService', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/services/PushNotificationService')>()),
-  stopPushService,
-}));
-
 const { clearAuth, setSignOutHandler } = await import('$lib/stores/auth');
 const { createMlsHolder } = await import('./mlsHolder');
 const { registerMlsStatePersister, unregisterMlsStatePersister, activeMlsStatePersister } =
@@ -36,7 +28,7 @@ const { endSessionImpl, endLostSessionImpl } = await import('./sessionAuth');
 const { reopenAtPinGate } = await import('./reopenAtPinGate');
 const { resumeConnectionImpl } = await import('./sessionConnection');
 
-const fetchMock = vi.fn<() => Promise<Response>>();
+const fetchMock = vi.fn<(url?: unknown) => Promise<Response>>();
 
 /** The fields of the context the sign-out and the resume read, over a live session. */
 function liveSession() {
@@ -66,7 +58,6 @@ function liveSession() {
     },
     ensureMls,
     getUserId: () => 'user-1',
-    getAuthToken: () => 'h.e.s',
     setAuthToken: vi.fn(),
     getMyDeviceId: () => 'device-1',
     getHistoryBaseUrl: () => 'http://history',
@@ -113,44 +104,30 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 
-describe('the order of a sign-out: push deregistration, socket, revocation', () => {
-  it('endSessionImpl returns the deregistration, started before the socket is released', async () => {
+describe('the order of a sign-out: socket, teardown, revocation - and no push call of its own', () => {
+  it('endSessionImpl releases the socket and sends nothing: the server ends the push rows', () => {
     const s = liveSession();
     const order: string[] = [];
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => (release = resolve));
-    stopPushService.mockImplementationOnce(() => {
-      order.push('push');
-      return pending;
-    });
     s.mls.pauseSocket.mockImplementation(() => order.push('socket'));
-    const returned = endSessionImpl(s.ctx, s.cb);
-    expect(stopPushService).toHaveBeenCalledWith('http://history', 'h.e.s', 'device-1');
-    expect(order).toEqual(['push', 'socket']);
-    let settled = false;
-    void returned.then(() => (settled = true));
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    release();
-    await returned;
-    expect(settled).toBe(true);
+    endSessionImpl(s.ctx, s.cb);
+    expect(order).toEqual(['socket']);
+    // A deregistration sent here carried the token the session was opened with: stale past 15 minutes.
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('clearAuth sends no revocation until the deregistration has answered', async () => {
+  it('clearAuth sends exactly one request, the revocation, after the socket is released', async () => {
     const s = liveSession();
-    let release!: () => void;
-    stopPushService.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (release = resolve))
-    );
+    const order: string[] = [];
+    s.mls.pauseSocket.mockImplementation(() => order.push('socket'));
+    fetchMock.mockImplementation(async (url: unknown) => {
+      order.push(`fetch ${String(url)}`);
+      return new Response('', { status: 200 });
+    });
     setSignOutHandler(() => endSessionImpl(s.ctx, s.cb));
     try {
-      const signingOut = clearAuth('chosen');
-      await new Promise((r) => setTimeout(r, 0));
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(s.mls.pauseSocket).toHaveBeenCalledTimes(1);
-      release();
-      await signingOut;
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await clearAuth('chosen');
+      expect(order).toEqual(['socket', expect.stringContaining('/api/auth/logout')]);
+      expect(order.some((line) => line.includes('/push/'))).toBe(false);
     } finally {
       setSignOutHandler(null);
     }

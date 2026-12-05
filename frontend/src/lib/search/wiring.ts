@@ -22,10 +22,10 @@ import { getSavedUserId } from '$lib/stores/user';
 import { selfConversationLabels, selfConversationTitle } from '$lib/utils/chat/conversations';
 import {
   mergeHeldConversations,
+  openHeldConversation,
   readStoredConversations,
   type HeldConversation,
 } from '$lib/utils/chat/heldConversations';
-import { requestConversationOpening } from '$lib/utils/chat/pendingChatOpening';
 import { openChannelConversation } from '$lib/utils/chat/notificationRouting';
 import { appendLog } from '$lib/utils/sessionLog';
 import {
@@ -118,10 +118,7 @@ export function wireUniversalSearch(opts: {
       conversations,
       index: messageIndex,
       selfLabels,
-      open: (conversationId) => {
-        requestConversationOpening(conversationId, sessionStorage);
-        void goto(resolve('/chat'));
-      },
+      open: openHeldConversation,
     }),
     communitiesProvider({
       workspaces: () => globalChannels.channelWorkspaces,

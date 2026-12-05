@@ -1,6 +1,14 @@
 ## P2 - a released form payment resumes on the same answer, and a cash hold is announced before it expires (owner, 2026-11-21)
 
-target: 1.8.3
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-11-29: moved to 1.8.5; the issue-unknown follow-up is BUILT (below), only the readings on dev remain._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 _2026-11-25: moved to 1.8.2 when 1.8.1 shipped._
 
@@ -26,9 +34,21 @@ sandbox (an answer cancelled at Lydia, resumed, paid with a test card; the respo
 cash answer whose `cashReminderDueAt` has passed). The integration spec
 (`cash-reminder.integration.spec.ts`) runs in CI's `test-social-integration` only.
 
-**Owed in a follow-up pull request (review of #3949, item 5):** an issue whose outcome is unknown (a
-timeout or a 5xx after the call was sent) is released `issue-unknown` and NOT offered for a resume, so
-the resume cannot repeat it; but such a row - from a submit as well - may still have a payable request
-at Lydia that it does not name. Write the order_ref (and the Business) on the row BEFORE the issuing
-call, and settle such a row by it (`payments/request-state` by `orderRef` already exists for the
-boutique's `product` order_refs; it needs the forms grammar), then lift the `issue-unknown` exclusion.
+**The follow-up's prerequisite, read on production on 2026-11-29 (about 21:40 Paris time):** no
+submission had `paymentCancelOrigin = 'issue-unknown'` (0 rows, so none with an order ref): nothing
+legacy to distrust before the follow-up reads by order ref.
+
+**Built in the follow-up (feat/forms-issue-unknown-by-order-ref, 1.8.5):** the order_ref and the
+Business are written on the row BEFORE the issuing call (the existing `lydiaOrderRef` and
+`lydiaVendorToken` columns: no migration), cleared with the request ids everywhere they are
+cleared, and the call is not sent if that write matches no row. A row naming no request but holding an
+order_ref (a failed issue, or a crash after the call) is read at Lydia by it - by a resume, BEFORE
+its guards, and by the confirm callback - then resumed, recorded paid, or refused
+`PREVIOUS_PAYMENT_OPEN` with a counted `[ISSUE-UNKNOWN-STUCK]` WARN while it is open
+([forms](../frontend/modules/forms.md)). Rows written before it stay not resumable.
+
+**Owed on a dev pre-release of 1.8.5, then this file is deleted:** the two readings above (resume
+against the Lydia sandbox; the cash notice in the bell), plus: Lydia's `request/state` by a FORM
+order_ref (`form:<submission>:<8 hex>`) answers a created request's state and, for an unknown one,
+the same `not-found` error code the boutique reads (a request issued on dev, its answer read by
+order_ref through `payments/request-state`; and one never issued).

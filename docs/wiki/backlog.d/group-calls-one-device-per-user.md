@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 
 _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
@@ -21,8 +23,12 @@ replaced device gets `PeerLeft` naming nobody, every other participant ONE
 `tests/p2p_signalling.rs` (a sibling in a three-party mesh, and a participant away during the
 replacement).
 
-**What is owed: the client half**, after WP-GC6 (both touch `CallService.ts`): `onPeerReady` /
-`legForPeerReady` drop the leg held for a re-announced `peer` without `resumed` and build a new one,
-and `CallService.p2p.test.ts` drives it with THAT wire (the same `peer`, never `bob:seat-b2`) - the
-replaced device's leg closes, the call does not end. Reading: a participant switching from the phone
-to the desktop mid-call, the two others keep hearing them. Delete when the client test is in.
+_2026-12-02: the client half is in._ `onPeerReady` / `legForPeerReady` already rebuilt the leg held
+for a re-announced `peer` without `resumed`; what was missing was proof on the relay's real wire,
+and the earlier test used a seat id (`bob:seat-b2`) the relay never sends. `CallService.p2p.test.ts`
+now drives the same `peer` (a user id): the replaced device's leg closes and a new one is built, the
+other leg and the call stay, a stale answer is survived, and the replaced device's `PeerLeft`
+naming nobody ends its own call ([calls](../frontend/modules/calls.md#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)).
+
+**What is owed: the reading only** - a participant switching from the phone to the desktop mid-call
+on dev (`group_calls_mode = mesh`), the two others keep hearing them. Delete when it is read.

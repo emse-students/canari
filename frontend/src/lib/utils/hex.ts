@@ -3,6 +3,7 @@ import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { endNativeMlsSession } from '$lib/utils/nativeMlsSession';
 import { withDeviceKeyHeld } from '$lib/db/deviceKeyGate';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { IdbConnection } from '$lib/db/idbConnection';
 
 /** Converts a Uint8Array to a lowercase hex string (e.g. `Uint8Array([0xde,0xad])` → `"dead"`). */
 export function toHex(buffer: Uint8Array): string {
@@ -79,7 +80,7 @@ const IDB_STORE = 'state';
 export const MLS_STATE_ENCRYPTED_KEY = 'mls_autosave';
 /** IndexedDB key for the monotonic write version guarding against stale overwrites. */
 export const MLS_STATE_VERSION_KEY = 'mls_autosave_ver';
-/** @deprecated Legacy plain autosave key — purged on load; never written anymore. */
+/** @deprecated Legacy plain autosave key - purged on load; never written anymore. */
 const MLS_STATE_PLAIN_KEY_LEGACY = 'mls_autosave_plain';
 
 // Monotonic snapshot versioning (write-if-newer). The live MLS client is epoch-monotonic, so a
@@ -169,12 +170,17 @@ export function seedMlsSnapshotSeq(version: number | undefined): void {
   if (version !== undefined && version > _snapshotSeq) _snapshotSeq = version;
 }
 
-let _dbPromise: Promise<IDBDatabase> | null = null;
+/**
+ * The connections to `CanariDBMls_<userId>`, one per account this document touched. Owned by
+ * {@link IdbConnection}, which drops a connection the system closed (a WebView suspended for hours)
+ * and reopens it, so a send after a long background is not refused by a dead handle.
+ */
+const _mlsDbs = new Map<string, IdbConnection>();
 
 /**
- * Closes this module's cached handle on `CanariDBMls_<userId>`, so a later delete can complete.
+ * Closes this module's cached handles on `CanariDBMls_<userId>`, so a later delete can complete.
  *
- * IT IS THE ONE CONNECTION NO CALLER CAN REACH, AND THAT IS WHY IT SURVIVED EVERY WIPE. `_dbPromise`
+ * IT IS THE ONE CONNECTION NO CALLER CAN REACH, AND THAT IS WHY IT SURVIVED EVERY WIPE. The handle
  * is a module singleton opened on first use and never released; `removeMlsState` REOPENS it, and it
  * is the last thing a revoked device does before `wipeDeviceToFactory` tries to drop the database.
  * `indexedDB.deleteDatabase` does not fail on an open connection, it BLOCKS - so the wipe logged
@@ -182,34 +188,42 @@ let _dbPromise: Promise<IDBDatabase> | null = null;
  * device its owner had declared lost kept its MLS store. Measured on prod by HEAL-REVOKE-5,
  * 2026-08-29; every other surface said the wipe had worked.
  *
- * `close()` returns immediately and the connection ends once its open transactions finish, so this
- * is awaited on the handle rather than on the close: what the caller needs is that no NEW
- * transaction can be started, which nulling the cache guarantees.
+ * `close()` returns immediately and the connection ends once its open transactions finish: what the
+ * caller needs is that no NEW transaction can be started, which dropping the cache guarantees.
  */
 export async function closeMlsDb(): Promise<void> {
-  const pending = _dbPromise;
-  _dbPromise = null;
-  if (!pending) return;
-  // A handle that never opened has nothing to close, and its rejection is not this function's to
-  // report - the caller that asked for it already logged one.
-  await pending.then((db) => db.close()).catch(() => undefined);
+  const held = [..._mlsDbs.values()];
+  _mlsDbs.clear();
+  await Promise.all(held.map((c) => c.close()));
 }
 
-function openMlsDb(userId: string): Promise<IDBDatabase> {
-  if (!_dbPromise) {
-    _dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(IDB_NAME + userId, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(IDB_STORE);
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => {
-        _dbPromise = null;
-        reject(req.error);
-      };
+/**
+ * The connection to `userId`'s MLS database (exported for the closed-connection tests).
+ *
+ * A DELETE by another document (the revoked device's wipe in another tab) ENDS it - the default of
+ * {@link IdbConnection}: a ledger write or a checkpoint after it would re-create
+ * `CanariDBMls_<userId>` with the wiped device's state. Only {@link closeMlsDb} forgets it - run by
+ * THIS document's own wipes (`accountLocalWipe.ts`, `deviceReset.ts`) - or a reload; until then the
+ * document refuses the account's MLS writes, typed.
+ */
+export function mlsDbConnection(userId: string): IdbConnection {
+  let connection = _mlsDbs.get(userId);
+  if (!connection) {
+    connection = new IdbConnection({
+      name: IDB_NAME + userId,
+      version: 1,
+      upgrade: (db) => {
+        db.createObjectStore(IDB_STORE);
+      },
     });
+    _mlsDbs.set(userId, connection);
   }
-  return _dbPromise;
+  return connection;
+}
+
+/** A transaction on `userId`'s MLS database - reopened once if the system closed it. */
+function mlsDbTransaction(userId: string, mode: IDBTransactionMode): Promise<IDBTransaction> {
+  return mlsDbConnection(userId).transaction(IDB_STORE, mode);
 }
 
 /**
@@ -347,10 +361,9 @@ async function writeMlsState(
   }
 
   const version = mlsSnapshotVersion(bytes);
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readwrite');
   return new Promise<MlsStateWriteOutcome>((resolve, reject) => {
     let outcome: MlsStateWriteOutcome = 'written';
-    const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
     const verReq = store.get(MLS_STATE_VERSION_KEY);
     verReq.onsuccess = () => {
@@ -445,9 +458,8 @@ async function writeMlsState(
  * (`sendRatchetLedger.ts`), which must be durable before a frame leaves, earlier than any checkpoint.
  */
 export async function readMlsDbRecord<T>(userId: string, key: string): Promise<T | undefined> {
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readonly');
   return new Promise<T | undefined>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
     const req = tx.objectStore(IDB_STORE).get(key);
     tx.oncomplete = () => resolve(req.result as T | undefined);
     tx.onerror = () => reject(tx.error);
@@ -466,9 +478,8 @@ export async function updateMlsDbRecord<T>(
   key: string,
   update: (previous: T | undefined) => T | undefined
 ): Promise<void> {
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readwrite');
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
     const req = store.get(key);
     req.onsuccess = () => {
@@ -486,9 +497,8 @@ export async function updateMlsDbRecord<T>(
 export async function purgeLegacyPlainMlsState(userId: string): Promise<void> {
   if (isTauriRuntime()) return;
 
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readwrite');
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).delete(MLS_STATE_PLAIN_KEY_LEGACY);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
@@ -621,9 +631,10 @@ async function invokeResetStep<T>(command: string, args: Record<string, unknown>
  * A rejection means nothing was moved: the server must not be asked. The web keeps one store per
  * account and stages nothing - its removal is the commit.
  *
- * `serverBasis` is the fingerprint of the account's PIN salt NOW, before the server is asked (round 9):
- * journalled with the stage, it is what a later page compares the server's salt with when this page
- * is gone before it settled the reset ({@link adoptUnsettledMlsReset}).
+ * `serverBasis` is the reset's ATTEMPT, minted from the account's PIN salt NOW before the server is
+ * asked (round 9; `newPinResetAttempt`, 2026-12-02): journalled with the stage, it is what a later
+ * page fences on the server and compares the server's salt with when this page is gone before it
+ * settled the reset ({@link adoptUnsettledMlsReset}).
  */
 export async function stageMlsStateReset(userId: string, serverBasis: string): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -700,9 +711,8 @@ async function readMlsState(userId: string): Promise<Uint8Array | null> {
     }
   }
 
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readonly');
   const idbResult = await new Promise<Uint8Array | null>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readonly');
     const store = tx.objectStore(IDB_STORE);
     const req = store.get(MLS_STATE_ENCRYPTED_KEY);
     const verReq = store.get(MLS_STATE_VERSION_KEY);
@@ -760,9 +770,8 @@ export async function removeMlsState(userId: string): Promise<void> {
     return;
   }
 
-  const db = await openMlsDb(userId);
+  const tx = await mlsDbTransaction(userId, 'readwrite');
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).delete(MLS_STATE_ENCRYPTED_KEY);
     tx.objectStore(IDB_STORE).delete(MLS_STATE_PLAIN_KEY_LEGACY);
     tx.oncomplete = () => resolve();

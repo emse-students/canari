@@ -126,6 +126,6 @@ export async function openInvitedChannel(channelId: string): Promise<void> {
  * invitation).
  */
 export async function openChannelConversation(channelConversationId: string): Promise<void> {
-  notifNav.navigate(channelConversationId);
+  notifNav.navigate(channelConversationId, 'tap');
   await goto(resolve(chatDeepLinkRoute(channelConversationId)));
 }

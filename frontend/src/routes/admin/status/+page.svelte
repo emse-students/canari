@@ -8,6 +8,7 @@
   import { goto } from '$app/navigation';
   import { isGlobalAdmin } from '$lib/stores/user';
   import { apiFetch } from '$lib/utils/apiFetch';
+  import { isAppOnScreen, onAppScreenChange } from '$lib/utils/appForeground';
   import { gatewayUrl } from '$lib/utils/apiUrl';
   import { RefreshCw } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
@@ -85,7 +86,7 @@
     period = next;
     history = null;
     void fetchHistory();
-    if (!document.hidden) startPolling();
+    if (isAppOnScreen()) startPolling();
   }
 
   function refreshAll() {
@@ -99,18 +100,20 @@
       return;
     }
     refreshAll();
-    startPolling();
-    document.addEventListener('visibilitychange', onVisibility);
+    // Mounted off screen (a tab opened in the background): nothing polls until it is shown.
+    if (isAppOnScreen()) startPolling();
+    stopScreenChange = onAppScreenChange(onScreenChange);
   });
+
+  /** The screen edges' subscription, set at mount. */
+  let stopScreenChange = () => {};
 
   onDestroy(() => {
     stopPolling();
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', onVisibility);
-    }
+    stopScreenChange();
   });
 
-  /** Both pollers, started together. A hidden tab polls nothing: see {@link onVisibility}. */
+  /** Both pollers, started together. A tab off screen polls nothing: see {@link onScreenChange}. */
   function startPolling() {
     stopPolling();
     nowTimer = setInterval(() => void fetchNow(), NOW_REFRESH_MS);
@@ -125,10 +128,11 @@
   /**
    * A tab nobody is looking at stops asking the gateway (each request scans the presence keys); the
    * moment it is shown again it reads once at once and resumes - the page never shows a number a
-   * hidden tab left stale.
+   * hidden tab left stale. The SCREEN fact (`onAppScreenChange`), not the visibility API: an Android
+   * activity can be paused with its WebView still `visible`.
    */
-  function onVisibility() {
-    if (document.hidden) {
+  function onScreenChange(onScreen: boolean) {
+    if (!onScreen) {
       stopPolling();
       return;
     }

@@ -18,6 +18,15 @@ export const MODERATION_REFUSAL_CODES = {
   MODERATOR_REQUIRED: 'MODERATOR_REQUIRED',
 } as const;
 
+/**
+ * The typed codes core-service puts on a refused bio ERASURE (`apps/core-service/src/users/bio-erasure.errors.ts`),
+ * pinned to them by `moderationRefusal.test.ts`. The scope refusals it forwards from social-service are
+ * the four above. `BIO_ERASURE_TAKES_NO_TEXT` is never worded: the client sends a reason and no text.
+ */
+export const BIO_ERASURE_REFUSAL_CODES = {
+  BIO_ERASURE_SCOPE_UNAVAILABLE: 'BIO_ERASURE_SCOPE_UNAVAILABLE',
+} as const;
+
 const WORDING: Readonly<Record<string, () => string>> = {
   [MODERATION_REFUSAL_CODES.MODERATION_RESERVED_TO_PLATFORM_ADMIN]:
     m.moderation_refusal_reserved_to_platform_admin,
@@ -25,6 +34,8 @@ const WORDING: Readonly<Record<string, () => string>> = {
   [MODERATION_REFUSAL_CODES.MODERATION_OUTSIDE_OWN_INSTITUTION]:
     m.moderation_refusal_outside_own_institution,
   [MODERATION_REFUSAL_CODES.MODERATOR_REQUIRED]: m.moderation_refusal_moderator_required,
+  [BIO_ERASURE_REFUSAL_CODES.BIO_ERASURE_SCOPE_UNAVAILABLE]:
+    m.moderation_refusal_bio_scope_unavailable,
 };
 
 /**

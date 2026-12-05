@@ -532,7 +532,7 @@
               internalError = '';
             }}
             disabled={isLoading}
-            placeholder="••••••"
+            placeholder="······"
             class="border-cn-border/60 focus:border-accent-icon focus:ring-accent/30 placeholder:text-text-muted/50 w-full rounded-2xl border bg-black/5 px-4 py-3.5 text-center font-mono text-2xl tracking-[0.4em] transition-all placeholder:tracking-normal focus:ring-2 focus:outline-none disabled:opacity-50 dark:bg-white/5 {displayError
               ? 'border-red-err pin-shake'
               : ''}"

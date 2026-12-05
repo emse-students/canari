@@ -6,6 +6,7 @@
 import { clearConversationControlRefusals } from './controlRefusals.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
+import { startVisibleStopwatch } from '$lib/utils/visibleClock';
 import { confirmEnding, recordRekey } from './endedConversations';
 import { recordConversationMove } from './conversationMoves';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -20,12 +21,18 @@ import {
 import { withMlsBulkIngest } from '$lib/mls-client/mlsBulkIngest';
 import { HISTORY_BATCH_MAX_GROUPS } from '$lib/mls-client/mlsDeliveryApi';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
+import { holdsGroupState } from './groupUsability';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
-import { getUserDisplayNameSync, peekUserDisplayName } from '$lib/utils/users/displayName';
+import {
+  getUserDisplayNameSync,
+  peekUserDisplayName,
+  resolveUserDisplayName,
+} from '$lib/utils/users/displayName';
 import { foldForSearch } from '$lib/utils/textFold';
 import { unnamedGroupLabelOf } from './groupTreeMembers';
 import { nameRankFields, type NameRank } from './groupName';
@@ -111,6 +118,12 @@ export function toConversationMeta(
     ...(convo.serverLastMessageAt !== undefined
       ? { serverLastMessageAt: convo.serverLastMessageAt }
       : {}),
+    // DURABLE, so a cold-start stub keeps its tier (`conversationHasActivity`): loaded messages say
+    // it (a real one: true, notices alone: false), a stub that settled nothing keeps what it was
+    // read with.
+    ...((conversationActivityFromMessages(convo) ?? convo.hasRealMessage) === undefined
+      ? {}
+      : { hasRealMessage: conversationActivityFromMessages(convo) ?? convo.hasRealMessage }),
     ...(convo.nameAt !== undefined ? { nameAt: convo.nameAt } : {}),
     ...nameRankFields(convo),
     ...(convo.nameSync !== undefined ? { nameSync: convo.nameSync } : {}),
@@ -133,17 +146,50 @@ export function selfConversationTitle(ownName: string, userId: string): string {
   // The RAW name only: a caller's reactive read may still be empty on its first frame, and the
   // title must never be built from a title (a doubled suffix) or from nothing (" (Notes)").
   const name = ownName.trim() || getUserDisplayNameSync(userId);
-  if (name === m.user_unknown_label() && !selfTitleWithoutNameLogged) {
-    selfTitleWithoutNameLogged = true;
-    console.warn(
-      `[SELF] "Mes notes" titled without a real own name (${userId ? 'profile not resolved yet' : 'no user id'}): it reads "${name} (Notes)" until the name resolves`
-    );
+  if (name === m.user_unknown_label() && !selfTitleWithoutNameAsked) {
+    selfTitleWithoutNameAsked = true;
+    warnIfOwnNameIsMissing(userId);
   }
   return m.conversation_self_named({ name });
 }
 
-/** One warning per session is the signal; a line per row per frame would be the noise. */
-let selfTitleWithoutNameLogged = false;
+/** Asked once per session: the question has one answer, and a line per row per frame would be noise. */
+let selfTitleWithoutNameAsked = false;
+
+/** Test seam: the next title drawn without a name asks again. */
+export function resetSelfTitleNameAskForTests(): void {
+  selfTitleWithoutNameAsked = false;
+}
+
+/**
+ * Says so when "Mes notes" really HAS no own name to carry - waiting for the FACT, never for a draw.
+ *
+ * A title drawn before the own profile is in the name cache is the ordinary first frame of a load:
+ * the lookup is already out and the reactive caller repaints when it lands. Warning at that draw
+ * accused a normal loading moment (owner web log `1.8.3`, two W lines, each followed by the name
+ * resolving). What IS a defect is the answer: no user id at all, or a profile that resolved and
+ * still names nobody. So the lookup is awaited and only those are said; a lookup that got no answer
+ * is said by the name resolver itself, once, as the link it is.
+ */
+function warnIfOwnNameIsMissing(userId: string): void {
+  if (!userId) {
+    console.warn('[SELF] "Mes notes" titled without a real own name: no user id');
+    return;
+  }
+  void resolveUserDisplayName(userId).then(
+    (resolved) => {
+      // `null` is "could not find out", which the resolver has already said where it failed.
+      if (resolved === m.user_unknown_label()) {
+        console.warn(
+          '[SELF] "Mes notes" titled without a real own name: the own profile answered with none'
+        );
+      }
+    },
+    (e: unknown) => {
+      console.warn(`[SELF] the own name for "Mes notes" could not be resolved: ${String(e)}`);
+    }
+  );
+}
 
 /**
  * Whether a search `query` is one of the words "Mes notes" has always answered to ("notes", "mes
@@ -190,6 +236,34 @@ export function retaggedAsSelf(existing: Conversation): Conversation {
     identity: selfConversationIdentity(),
     existing,
   });
+}
+
+/**
+ * `existing` RE-TYPED as the GROUP the server says it is, everything it carries kept (messages, marks,
+ * dates) except the peer it never had: a row a build before 2026-09-21 typed `direct` from a push that
+ * could not say "group" (`placeholderIdentityForPushEntry`). Persisted as `self::sender`, such a row
+ * read back as a 1:1 with that sender at every boot, and no seam ever asked the server again - so a
+ * group sat in the list under one member's name, with no member list and no group panel (owner, iOS
+ * `1.8.5`, 2026-12-03).
+ *
+ * The name becomes the group's id, the placeholder the list draws by the members' first names
+ * (`unnamedGroupLabelOf`) and the label repair replaces with the server's name when there is one: the
+ * row's old name is a uuid pair, never a name anyone chose.
+ */
+export function retypedAsGroup(existing: Conversation): Conversation {
+  const { directPeerId: _peer, ...rest } = existing;
+  return { ...rest, conversationType: 'group', name: existing.id, contactName: existing.id };
+}
+
+/**
+ * Whether `row` is held as a 1:1 although the server lists its group as a GROUP - the one fact that
+ * decides it ({@link retypedAsGroup}). "Mes notes" is never one (`kind: 'self'` is `isGroup: false`).
+ */
+export function isGroupHeldAsDirect(
+  row: Pick<Conversation, 'conversationType'>,
+  server: { isGroup?: boolean; kind?: string }
+): boolean {
+  return server.isGroup === true && server.kind !== 'self' && row.conversationType === 'direct';
 }
 
 /**
@@ -618,6 +692,8 @@ export interface ConversationRowSpec {
   lastMessageAt?: number;
   /** See {@link Conversation.serverLastMessageAt}; absent keeps `existing`'s. */
   serverLastMessageAt?: Conversation['serverLastMessageAt'];
+  /** See {@link Conversation.hasRealMessage}; absent keeps `existing`'s. */
+  hasRealMessage?: Conversation['hasRealMessage'];
   readWatermarks?: Conversation['readWatermarks'];
   serverReadWatermarks?: Conversation['serverReadWatermarks'];
   historyFloor?: Conversation['historyFloor'];
@@ -668,6 +744,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
   const imageMediaId = spec.imageMediaId !== undefined ? spec.imageMediaId : existing?.imageMediaId;
   const lastMessageAt = spec.lastMessageAt ?? existing?.lastMessageAt;
   const serverLastMessageAt = spec.serverLastMessageAt ?? existing?.serverLastMessageAt;
+  const hasRealMessage = spec.hasRealMessage ?? existing?.hasRealMessage;
   const readWatermarks = spec.readWatermarks ?? existing?.readWatermarks;
   const serverReadWatermarks = spec.serverReadWatermarks ?? existing?.serverReadWatermarks;
   const historyFloor = spec.historyFloor ?? existing?.historyFloor;
@@ -707,6 +784,7 @@ export function buildConversationRow(spec: ConversationRowSpec): Conversation {
     ...(imageMediaId !== undefined ? { imageMediaId } : {}),
     ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
     ...(serverLastMessageAt !== undefined ? { serverLastMessageAt } : {}),
+    ...(hasRealMessage !== undefined ? { hasRealMessage } : {}),
     ...(readWatermarks !== undefined ? { readWatermarks } : {}),
     ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
     ...(historyFloor !== undefined ? { historyFloor } : {}),
@@ -760,7 +838,11 @@ export function resolveConversationListPresentation(
   if (input.conversationType === 'self') {
     return {
       conversationType: 'self',
-      contactId: input.id,
+      // THE ACCOUNT ITSELF, never the group id: a consumer draws this id as a USER (the row's
+      // avatar), and the group id asked the profile service for a user that does not exist - one
+      // `[DISPLAYNAME] no such user` per load (owner web log `1.8.3`, 55bf2f2e). The sidebar and
+      // the pickers already draw "Mes notes" with the reader's own avatar.
+      contactId: userId,
       displayName: selfConversationTitle('', userId),
       displayNameResolved: true,
     };
@@ -991,6 +1073,37 @@ export function decideCrossedPair(metas: readonly ConversationMeta[]): CrossedPa
  */
 const reportedHeldPairs = new Set<string>();
 
+/** The rows already reported as no fold candidate this session, said once each, as {@link reportedHeldPairs}. */
+const reportedNonCandidates = new Set<string>();
+
+/**
+ * What the server's list says each group of `userId` is: `'direct'` for a 1:1 (`isGroup: false`, not
+ * "Mes notes"), `'group'` for anything else it lists - or `null` when the list did not answer. A fold's
+ * server delete is gated on `'direct'` ONLY: an allowlist, so a row the list does not name (an empty
+ * answer, a membership read mid-change) is never deleted on a guess.
+ */
+async function serverKindsOf(
+  mlsService: Pick<IMlsService, 'getUserGroups'>,
+  userId: string,
+  pairCount: number,
+  log: (msg: string) => void
+): Promise<ReadonlyMap<string, 'direct' | 'group'> | null> {
+  try {
+    const rows = await mlsService.getUserGroups(userId);
+    return new Map(
+      rows.map((r) => [
+        r.groupId,
+        r.isGroup === false && r.kind !== 'self' ? ('direct' as const) : ('group' as const),
+      ])
+    );
+  } catch (e) {
+    log(
+      `[DM_MERGE] ${pairCount} candidate pair(s) held this boot - the server's list did not answer, and a fold deletes a group the server must confirm is a 1:1: ${String(e).slice(0, 120)}`
+    );
+    return null;
+  }
+}
+
 /**
  * Folds every crossed 1:1 pair this device may fold ({@link decideCrossedPair}) into one
  * conversation, and normalises direct-conversation names to `"userId::peer"` for consistent future
@@ -1013,7 +1126,7 @@ export async function mergeDirectConversationDuplicates(
   deviceKeyB64: string,
   storage: IStorage,
   log: (msg: string) => void,
-  mlsService: Pick<IMlsService, 'deleteGroupOnServer'>
+  mlsService: Pick<IMlsService, 'deleteGroupOnServer' | 'getUserGroups'>
 ): Promise<ConversationMeta[]> {
   const directByPeer = new Map<string, ConversationMeta[]>();
   for (const meta of convMetas) {
@@ -1029,9 +1142,30 @@ export async function mergeDirectConversationDuplicates(
     directByPeer.set(peer, list);
   }
 
+  // A FOLD DELETES A GROUP ON THE SERVER, SO IT IS GATED ON THE SERVER'S OWN WORD THAT IT IS A 1:1.
+  // The candidates above are read off a stored NAME, and a group an older build typed `direct` from a
+  // push is stored `self::sender` - the same name as the real 1:1 with that sender (owner, iOS
+  // `1.8.5`, 2026-12-03). Asked only when a pair exists; only a row the list names a 1:1 may fold,
+  // and no answer folds nothing this boot.
+  const pairs = [...directByPeer.values()].filter((metas) => metas.length > 1);
+  const serverKinds =
+    pairs.length > 0 ? await serverKindsOf(mlsService, userId, pairs.length, log) : null;
+
   const mergedAway = new Set<string>();
-  for (const metas of directByPeer.values()) {
-    if (metas.length === 1) continue;
+  for (const candidates of serverKinds ? pairs : []) {
+    const metas = candidates.filter((m) => serverKinds!.get(m.id) === 'direct');
+    for (const m of candidates) {
+      const kind = serverKinds!.get(m.id);
+      const reportKey = `${userId.toLowerCase()}|${m.id}`;
+      if (kind === 'direct' || reportedNonCandidates.has(reportKey)) continue;
+      reportedNonCandidates.add(reportKey);
+      log(
+        kind === 'group'
+          ? `[DM_MERGE] ${m.id.slice(0, 8)}... is stored as a 1:1 but the server lists it as a group - not a fold candidate (discovery re-types it)`
+          : `[DM_MERGE] ${m.id.slice(0, 8)}... is stored as a 1:1 but the server's list does not name it - not a fold candidate until it does`
+      );
+    }
+    if (metas.length < 2) continue;
     const decision = decideCrossedPair(metas);
     if (decision.action === 'hold') {
       const pairKey = `${userId.toLowerCase()}|${metas
@@ -1201,6 +1335,7 @@ export function restoredConversationRow(
       historyFloor: meta.historyFloor,
       startedAt: meta.startedAt,
       serverLastMessageAt: meta.serverLastMessageAt,
+      hasRealMessage: meta.hasRealMessage ?? true,
       localReadSeed: meta.localReadSeed,
     });
   }
@@ -1239,12 +1374,38 @@ export function restoredConversationRow(
     historyFloor: meta.historyFloor,
     startedAt: meta.startedAt,
     serverLastMessageAt: meta.serverLastMessageAt,
+    hasRealMessage: meta.hasRealMessage ?? true,
     nameAt: meta.nameAt,
     nameRank: nameRankFields(meta),
     nameSync: meta.nameSync,
     localReadSeed: meta.localReadSeed,
     awaitingAdmission: meta.awaitingAdmission,
   });
+}
+
+/**
+ * The list presentation of a STORED row (no live map yet), through the SAME derivation the live
+ * rows take: {@link restoredConversationRow} reads `kind` before any name parsing, then
+ * {@link resolveConversationListPresentation} draws it. A surface that parsed `meta.name` itself
+ * typed "Mes notes" as a group and drew it with a group id and group initials, never the account's
+ * own photo (owner, 2026-12-01, home "Discussions" widget).
+ */
+export function resolveStoredConversationPresentation(
+  meta: ConversationMeta,
+  userId: string
+): ConversationListPresentation {
+  const row = restoredConversationRow(meta, userId);
+  return resolveConversationListPresentation(
+    {
+      id: row.id,
+      name: row.name,
+      contactName: row.contactName,
+      conversationType: row.conversationType,
+      directPeerId: row.directPeerId,
+      metaName: meta.name,
+    },
+    userId
+  );
 }
 
 /**
@@ -1407,8 +1568,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           live.serverLastMessageAt ?? 0,
           meta.serverLastMessageAt ?? 0
         );
+        const hasRealMessage = live.hasRealMessage ?? meta.hasRealMessage;
         ctx.conversations.set(meta.id, {
           ...live,
+          ...(hasRealMessage !== undefined ? { hasRealMessage } : {}),
           ...(lastMessageAt !== undefined ? { lastMessageAt } : {}),
           ...(readWatermarks !== undefined ? { readWatermarks } : {}),
           ...(serverReadWatermarks !== undefined ? { serverReadWatermarks } : {}),
@@ -1433,6 +1596,10 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
   // replay waits for this pull at its barrier (see `notifyConversationRowsSeeded`).
   ctx.log(`[RESTORE] ${ctx.conversations.size} conversation row(s) seeded - history follows`);
   ctx.mlsService.notifyConversationRowsSeeded();
+  // HOW LONG THE HISTORY TAKES, said where it ends (the census): nothing said it, and the owner's web
+  // log `1.8.3` had it only as the gap between two lines - 17 to 112 s after a load
+  // (docs/wiki/backlog.d/the-leading-tab-s-history-replay-takes-17-112-s-after-a-load.md).
+  const historyWatch = startVisibleStopwatch();
 
   // Phase 2 - decrypt stored messages + replay remote history.
   // Serialised (not parallel) because replayConversationHistory calls the shared
@@ -1470,7 +1637,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
        */
       let unreachable: unknown = null;
       /** A transport failure while the link is KNOWN down: the pass stops asking the server. */
-      const linkDown = (e: unknown): boolean => isTransportFailure(e) && connectivity.isOffline;
+      // A request the app's suspension cut says nothing about the link (`suspensionEpoch.ts`).
+      const linkDown = (e: unknown): boolean =>
+        isTransportFailure(e) && !isSuspendedFailure(e) && connectivity.isOffline;
       let serverGroupIndex = null;
       try {
         const groups = await ctx.mlsService.getUserGroups(ctx.userId);
@@ -1478,35 +1647,66 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       } catch (e) {
         // A link known down is said once, by the `[CATCHUP]` line below, with what it stops.
         if (linkDown(e)) unreachable = e;
+        else if (isSuspendedFailure(e))
+          ctx.log(
+            "[CATCHUP] getUserGroups was cut by the app's suspension - DM/group classification from the local cache"
+          );
         else
           ctx.log(
-            `[WARN] getUserGroups unavailable — DM/group classification from the local cache: ${String(e)}`
+            `[WARN] getUserGroups unavailable - DM/group classification from the local cache: ${String(e)}`
           );
       }
 
       const replayMetas = mergedConvMetas.filter((m) => !isChannelConversationId(m.id));
       let batchFirstPages: Map<string, import('$lib/mls-client/historyTypes').HistoryPage> =
         new Map();
-      if (unreachable === null && replayMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
+      /**
+       * WHICH ROWS THIS PASS WALKS, decided once: the replay walks no other
+       * (`replayConversationHistory`), so a page primed for one is fetched to be dropped.
+       *
+       * - A row at `lifecycle: 'removed'` is not replayed - its group is gone and what is on disk is
+       *   all there will ever be (the same predicate `loadDiscussionHistory` applies on an open).
+       * - While the held set is unknown (`heldGroupsKnown`: the listing failed), absence proves
+       *   nothing and walking would consume every frame refused, so NO replay runs this pass - said
+       *   once, here, at a level that accuses.
+       * - Otherwise only the groups this device holds.
+       */
+      const heldKnown = ctx.mlsService.heldGroupsKnown();
+      if (!heldKnown && replayMetas.length > 0) {
+        console.error(
+          `[CATCHUP] held: unknown - the group listing failed; the archive replay of ${replayMetas.length} conversation(s) is not run this pass (nothing fetched, nothing consumed)`
+        );
+      }
+      const isRemovedRow = (meta: ConversationMeta): boolean =>
+        (ctx.conversations.get(meta.id)?.lifecycle ?? meta.lifecycle) === 'removed';
+      const walks = (meta: ConversationMeta): boolean =>
+        heldKnown && !isRemovedRow(meta) && holdsGroupState(ctx.mlsService, meta.id);
+      const primedMetas = replayMetas.filter(walks);
+      if (unreachable === null && primedMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
         try {
           batchFirstPages = await ctx.mlsService.fetchHistoryBatch(
-            replayMetas.map((meta) => ({
+            primedMetas.map((meta) => ({
               groupId: meta.id,
               afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
             }))
           );
           // Naming the request count, not "1 request": the list is chunked at
           // HISTORY_BATCH_MAX_GROUPS, and a gap between asked and primed is a refused chunk.
-          const requests = Math.ceil(replayMetas.length / HISTORY_BATCH_MAX_GROUPS);
+          const requests = Math.ceil(primedMetas.length / HISTORY_BATCH_MAX_GROUPS);
           ctx.log(
-            `[CATCHUP] batch history: ${batchFirstPages.size}/${replayMetas.length} group(s) ` +
-              `primed in ${requests} request(s)`
+            `[CATCHUP] batch history: ${batchFirstPages.size}/${primedMetas.length} group(s) ` +
+              `primed in ${requests} request(s), ${replayMetas.length - primedMetas.length} not ` +
+              `asked (not held or removed)`
           );
         } catch (e) {
           // Only a transport failure is thrown (`fetchHistoryBatch`). On a link known down the pass
           // stops; on a link not known down (one deadline on a slow link) each group reads its own
           // page, as it always could; anything else is a defect of the batch itself, accused.
           if (linkDown(e)) unreachable = e;
+          else if (isSuspendedFailure(e))
+            console.info(
+              "[CATCHUP] batch history was cut by the app's suspension - each group reads its own page"
+            );
           else if (isTransportFailure(e))
             console.warn(
               `[CATCHUP] batch history got no answer on a link not known down - each group reads its own page: ${String(e)}`
@@ -1659,25 +1859,32 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           publishBootCount(meta.id, 'stored page');
           // The archive is owed elsewhere (said once, above the loop).
           if (unreachable !== null) continue;
-          // Fetch from network → decrypt → save to DB (no direct UI update)
-          const commit = await replayConversationHistory({
-            mlsService: ctx.mlsService,
-            id: meta.id,
-            contactName: meta.id,
-            userId: ctx.userId,
-            deviceKey: () => ctx.deviceKeyB64,
-            storage: ctx.storage,
-            getConversation: (name) => ctx.conversations.get(name),
-            setConversation: (name, next) => ctx.conversations.set(name, next),
-            saveConversation: async (name) => {
-              const convo = ctx.conversations.get(name);
-              if (convo)
-                await ctx.storage.saveConversation(toConversationMeta(name, convo, ctx.userId));
-            },
-            messageReactions: ctx.messageReactions,
-            log: ctx.log,
-            primedFirstPage: batchFirstPages.get(meta.id),
-          });
+          // Fetch from network → decrypt → save to DB (no direct UI update). A row this pass does not
+          // walk (removed, or the held set unknown - said above) reaches the reload below unreplayed;
+          // an unheld group is answered by the replay itself, in its own line.
+          const commit =
+            !heldKnown || isRemovedRow(meta)
+              ? undefined
+              : await replayConversationHistory({
+                  mlsService: ctx.mlsService,
+                  id: meta.id,
+                  contactName: meta.id,
+                  userId: ctx.userId,
+                  deviceKey: () => ctx.deviceKeyB64,
+                  storage: ctx.storage,
+                  getConversation: (name) => ctx.conversations.get(name),
+                  setConversation: (name, next) => ctx.conversations.set(name, next),
+                  saveConversation: async (name) => {
+                    const convo = ctx.conversations.get(name);
+                    if (convo)
+                      await ctx.storage.saveConversation(
+                        toConversationMeta(name, convo, ctx.userId)
+                      );
+                  },
+                  messageReactions: ctx.messageReactions,
+                  log: ctx.log,
+                  primedFirstPage: batchFirstPages.get(meta.id),
+                });
           if (commit) pendingCommits.push(commit);
           // Reload from DB after network sync so display reflects new messages
           const refreshed = await ctx.storage.getMessagesPage(
@@ -1702,9 +1909,16 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
             // a message delivered live while the replay ran is not in it, so counting the page alone
             // both dropped that message from the display and then wrote a badge that did not include
             // it - the same stale read, once as a loss and once as an undercount.
+            const mergedMessages = mergeMessagePage(current.messages, refreshedMsgs);
+            // THE PAGE SETTLES THE TIER (`conversationHasActivity`): a legacy meta is restored as
+            // "has history" so nothing sinks at a cold start, and only a page that really comes back
+            // EMPTY, with no server fact of a frame either, says the room is empty.
+            const settledEmpty =
+              mergedMessages.length === 0 && (current.serverLastMessageAt ?? 0) === 0;
             ctx.conversations.set(meta.id, {
               ...current,
-              messages: mergeMessagePage(current.messages, refreshedMsgs),
+              messages: mergedMessages,
+              ...(settledEmpty ? { hasRealMessage: false } : {}),
             });
             publishBootCount(meta.id, 'replay');
             for (const m of refreshedMsgs) {
@@ -1732,7 +1946,9 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       ctx.log(
         `[RESTORE] unread census: ${census.seeded} conversation(s) counted from the upgrade's local read seed, ` +
           `${census.withBadge} with a badge, ${census.total} unread in all, ` +
-          `${census.inactive} removed or pending (they take no mark)`
+          `${census.inactive} removed or pending (they take no mark) - the history replay of ` +
+          `${published.size} conversation(s) took ${Math.round(historyWatch.visibleMs())} ms on screen` +
+          `, ${Math.round(historyWatch.hiddenMs())} ms hidden`
       );
       // Nothing to commit is said as `undefined`, so the helper owes no checkpoint for it.
       return pendingCommits.length > 0 ? pendingCommits : undefined;
@@ -1782,16 +1998,62 @@ export function conversationRecency(convo: RecencyFields): number {
 }
 
 /** What {@link conversationRecency} reads off a row. */
-type RecencyFields = Pick<Conversation, 'messages' | 'lastMessageAt' | 'serverLastMessageAt'> & {
+export type RecencyFields = Pick<
+  Conversation,
+  'messages' | 'lastMessageAt' | 'serverLastMessageAt' | 'hasRealMessage'
+> & {
   startedAt?: number;
 };
 
-/** Newest first; equal keys fall back to the id so every device breaks a tie the same way. */
+/**
+ * Does the conversation hold anything that COUNTS AS ACTIVITY, the tier the list orders by first?
+ *
+ * OWNER, 2026-12-01 (just after adding a new device): conversations that were empty, or held only
+ * community invitations, sat at the TOP of the list. Their key was a seed (the creation or the
+ * admission moment, recent by construction), which is right for "where does a row with no clock go"
+ * and wrong for "is this row worth the top": an empty room is not news. The rule, stated once:
+ *
+ * - a real message (not a notice, {@link isNoticeRow}) is activity. A channel invitation card is a
+ *   system row, hence a notice: an invitation alone never lifts a row (owner's decision);
+ * - messages loaded but ALL of them notices: no activity, whatever the server floor says - the
+ *   server counts the invitation frame as a visible frame, and cannot tell it from a message;
+ * - NOTHING loaded (a stub, or a new device that has not restored yet): the server's fact decides,
+ *   `serverLastMessageAt` > 0, the same for every device of every member. So a conversation with
+ *   real history that is not restored yet is NOT sent to the bottom once the sweep has run. Before
+ *   the first sweep of a new device it may sit low for the seconds it takes (the seed alone proves
+ *   nothing: it is also the creation moment of an empty room).
+ */
+export function conversationHasActivity(convo: RecencyFields): boolean {
+  const fromMessages = conversationActivityFromMessages(convo);
+  if (fromMessages !== undefined) return fromMessages;
+  // A STUB. The persisted fact first (written when a real message was stored): a cold start must
+  // not sink a conversation with history for the seconds its page takes to load, and the server
+  // floor cannot stand in for it - it has no backfill for a conversation quiet before 2026-11-24.
+  if (convo.hasRealMessage !== undefined) return convo.hasRealMessage;
+  // No persisted fact: a row that never had a meta (a new device) has only the server's. (A legacy
+  // meta is restored with the fact defaulted to true, see restoredConversationRow.)
+  return (convo.serverLastMessageAt ?? 0) > 0;
+}
+
+/** What the LOADED messages say: `undefined` when none is loaded (a stub), else whether one is real. */
+function conversationActivityFromMessages(
+  convo: Pick<RecencyFields, 'messages'>
+): boolean | undefined {
+  if (convo.messages.length === 0) return undefined;
+  return convo.messages.some((msg) => !isNoticeRow(msg));
+}
+
+/**
+ * Rows with activity first, newest first; then the rows without, newest seed first. Equal keys fall
+ * back to the id so every device breaks a tie the same way. THE ONE ORDER of every list surface
+ * (sidebar, home panel, share sheets): none may sort on `conversationRecency` alone.
+ */
 export function compareConversationRecency(
   a: RecencyFields & Pick<Conversation, 'id'>,
   b: RecencyFields & Pick<Conversation, 'id'>
 ): number {
-  return conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
+  const tier = Number(conversationHasActivity(b)) - Number(conversationHasActivity(a));
+  return tier || conversationRecency(b) - conversationRecency(a) || a.id.localeCompare(b.id);
 }
 
 /** One person offered by "Nouvelle discussion" before anything is typed. */
@@ -1827,25 +2089,28 @@ export function recentDirectPeers(
     >;
     /** Epoch millis of the last message, absent for a conversation that has none yet. */
     lastMessageAt?: number | null;
+    /** `conversationHasActivity`: a row with none ranks after every one that has some. Absent: has. */
+    hasActivity?: boolean;
   }[],
   limit = 8
 ): RecentDirectPeer[] {
-  const byPeer = new Map<string, { peer: RecentDirectPeer; at: number }>();
+  const byPeer = new Map<string, { peer: RecentDirectPeer; at: number; active: boolean }>();
 
   for (const row of rows) {
     const { conversationType, contactId, displayName, displayNameResolved } = row.resolved;
     if (conversationType !== 'direct' || !contactId || !displayNameResolved) continue;
 
     const at = row.lastMessageAt ?? 0;
+    const active = row.hasActivity !== false;
     const seen = byPeer.get(contactId);
     // One person can hold more than one conversation record after a reload; the newest one carries
     // both the ordering and the label.
-    if (!seen || at > seen.at)
-      byPeer.set(contactId, { peer: { peerId: contactId, displayName }, at });
+    if (!seen || Number(active) > Number(seen.active) || (active === seen.active && at > seen.at))
+      byPeer.set(contactId, { peer: { peerId: contactId, displayName }, at, active });
   }
 
   return [...byPeer.values()]
-    .sort((a, b) => b.at - a.at)
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at)
     .slice(0, limit)
     .map((entry) => entry.peer);
 }

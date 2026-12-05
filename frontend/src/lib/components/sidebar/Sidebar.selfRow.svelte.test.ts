@@ -64,8 +64,13 @@ function row(id: string, type: 'direct' | 'self', at: number): Conversation {
     const built = {
       ...buildConversationRow({ id, lifecycle: 'active', identity: selfConversationIdentity() }),
       lastMessageAt: at,
+      hasRealMessage: true,
     };
-    return restoredConversationRow(toConversationMeta(id, built, 'me'), 'me');
+    // A row with history: these tests are about the recency place, not the no-activity tier.
+    return {
+      ...restoredConversationRow(toConversationMeta(id, built, 'me'), 'me'),
+      hasRealMessage: true,
+    };
   }
   return {
     id,
@@ -78,6 +83,7 @@ function row(id: string, type: 'direct' | 'self', at: number): Conversation {
     mlsStateHex: null,
     unreadCount: 0,
     lastMessageAt: at,
+    hasRealMessage: true,
   } as Conversation;
 }
 

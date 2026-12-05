@@ -39,7 +39,7 @@ nobody**.
 1. `custom_statut` - "Je suis : Élève / Personnel de l'école" (the label/value pair keeps the value
    `Elève`, see [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
 2. If `Elève` (policy `is-student`): `attributes.promo`, the ENTRY year (AST 2A enter the year
-   before), validated `1816 <= promo <= this year`; `attributes.formation`, one of ICM / ISMIN / FSSS
+   before), validated `1816 <= promo <= this year`; `attributes.formation`, one of ICM / ISMIN / FISA
    / Master.
 3. `Merge attributes` copies the status into `attributes.school_status`, then write + login.
 
@@ -64,7 +64,7 @@ can sign in to all nine.
 | Eleve, ICM | 550 |
 | Eleve, ISMIN | 17 |
 | Eleve, Master | 13 |
-| Eleve, FSSS | 5 |
+| Eleve, FISA | 5 |
 | "Personnel de l'ecole" (no promo, no formation) | 14 |
 | no status at all | 1 |
 | no CAS connection | 6 |
@@ -98,7 +98,11 @@ criterion, hard-coded three times, and every admin flag is local:
   **Alumni association**.
 - **D3 - No graduated/current distinction.** A student and an alumnus are the same thing in the model:
   someone with a cursus. Any time filter goes through the promo.
-- **D4 - Formations: ICM, ISMIN, FSSS (formation sous statut salarie), PDIS, Autre** - one bucket for
+- **D4 - Formations: ICM, ISMIN, FISA (Formation d'Ingenieur Sous statut d'Apprenti - the
+  apprentices), PDIS, Autre** - **spelt `FSSS` until 1.8.3, and glossed here "formation sous statut
+  salarie", which was wrong**: the owner settled on 2026-11-26 that FSSS and FISA are the same
+  population and that the name is FISA; migration 187 (social-service) rewrote every stored value
+  ([backlog entry](backlog.d/p2-the-formation-fsss-is-fisa.md) for what the other estates owe) - one bucket for
   masters, doctorates and the rest, no sub-values. **PDIS added 2026-10-04 (user), same shape as the
   others and nobody in it yet**: the list lives in `SPACE_FORMATIONS` + migration 071 (social-service),
   `FORMATIONS` (frontend, ONE list: `profileEdit.ts` re-exports it), `FORMATIONS` in core-service
@@ -141,7 +145,7 @@ application computed from the same profile, so no application keeps a hard-coded
 | Sky | a cursus ICM (unchanged) |
 | MiGallery | any valid profile |
 | Le Cercle | any valid profile - so its promo/formation must become optional |
-| MinoWiki, Archives MINO | any valid profile |
+| MinoWiki | any valid profile; since 2026-11-27 the D43 gate, as MiGallery and Le Cercle (Archives MINO retired the same day, [mino-access](infrastructure/mino-access.md)) |
 
 **Inside Canari - spaces.**
 
@@ -155,7 +159,7 @@ application computed from the same profile, so no application keeps a hard-coded
 - **D19 - Feed, agenda and associations are per space, and an audience is FIXED BY THE AUTHOR, never
   chosen.** Most content is published by an association, so it inherits the association's space: an
   ICM post never lands in an ISMIN feed. An association therefore carries a campus and/or a
-  formation. Reaching beyond it (an ICM Saint-Etienne association addressing the FSSS) is set by an
+  formation. Reaching beyond it (an ICM Saint-Etienne association addressing the FISA) is set by an
   admin on the association, and a nominative permission may WIDEN one post (the rare inter-campus
   case).
   **AMENDED FOR INSTITUTIONS ONLY (owner, 2026-11-10): an institution CHOOSES the reach of each
@@ -166,11 +170,12 @@ application computed from the same profile, so no application keeps a hard-coded
 - **D20 - A new publishing entity type, "Institution"** (Ecole, ME, Alumni association), beside
   association and list, to publish in its own name and propose events. Its members are added
   NOMINATIVELY by an admin: declaring "personnel ME" proves nothing (D8) and only informs the
-  directory. Since 2026-11-02 the server holds "an admin" to the PLATFORM administrator: adding,
-  editing or removing an institution's member is a 403
-  `ADMIN_ASSOCIATION_INSTITUTION_MEMBERS_PLATFORM_ONLY` for anyone else, its own members and a BDE
-  super-admin included, and handing one of its members `MANAGE_MEMBERS` is a 400 of the same code
-  ([association-permissions](association-permissions.md#the-grant-ceiling-who-may-write-which-bits-2026-11-02)).
+  directory. From 2026-11-02 to 2026-12-02 the server held "an admin" to the PLATFORM
+  administrator alone; **since 2026-12-02 (owner) an institution manages its own members as an
+  association does**: its `MANAGE_MEMBERS` holders, under the grant ceiling and the last-manager
+  guard, the first of them named by the platform admin
+  ([association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)).
+  A BDE super-admin still never touches them (below).
   **No BDE manages an institution, ever** (owner, 2026-11-02: "une institution n'a personne au
   dessus"): its audience reaching a BDE's space confers no super-admin tier (archive, members,
   profile, audience, delete). `holdsBdeFlagOverSql` carries the condition once, so every management
@@ -400,9 +405,10 @@ reads the verified id_token once at its callback and discards the rest
      read on production: every client that is code here sends `grant_type=authorization_code`; the
      `/authorize` log holds 198 of 198 `response_type=code`; since 2026-03-05, no `login` event
      carries a token/app-password method, and no device token exists;
-   - the brand's unset `flow_invalidation` / `flow_user_settings` STAY unset. authentik looks a
-     missing brand flow up by designation, measured: `/flows/-/default/invalidation/` answers
-     `302` to `default-invalidation-flow`. The settings flow is WP4's to decide;
+   - the brand's `flow_user_settings` stays unset (WP4's to decide). Its `flow_invalidation` was
+     unset too, until #4438 NAMED it `default-invalidation-flow`: authentik looks a missing brand flow
+     up by designation and slug order, and the passing-leave flow added then would have sorted first
+     ([visitor-sign-in](visitor-sign-in.md), [authentik](infrastructure/authentik.md));
    - the brand CSS header no longer says "paste this into the admin UI";
    - the OOBE instance: re-applying it changes no object (measured, rolled back), so the `error` is
      a status only. **Reset on production 2026-09-30 with the user's go**, through authentik's own
@@ -561,7 +567,7 @@ filters.
   second apply report a change forever (the applier now ignores `expires` on a non-expiring token),
   and the token `key` must be digest-compared, never printed (`SECRETS`).
 - **`PUT /users/:id/profile`** (global admin, `ProfileEditService`): validates the whole profile
-  (campus, cursus entries of ICM / ISMIN / FSSS / Autre with a plausible year, posts, both names;
+  (campus, cursus entries of ICM / ISMIN / FISA / Autre with a plausible year, posts, both names;
   D11 enforced), reads the authentik user by the person's `miconnectUuid`, writes
   `attributes.profile` as a read-modify-write of the WHOLE `attributes` (authentik's PATCH replaces it;
   since 1.8.1 the profile key alone, merged by MiConnect's write flow under the account's row lock)
@@ -772,8 +778,12 @@ is deleted, and the client no longer decides from `formation === 'ICM'`.
   `rulesOutsideCeiling` and the read-time ceiling are deleted). A post's audience widens only
   through a republication.
 - **Cache**: `SpacesService.setAudiences`/`setBde` and `addMember`/`removeMember` drop the
-  feed cache (keyed per reader; no TTL was added). A change to a user's campus or cursus is
-  served stale for at most the existing 30 s TTL. **A follow that begins or ends drops ITS READER'S
+  feed cache (keyed per reader; no TTL was added). A change to a user's campus or cursus
+  by an administrator's profile correction drops THAT READER'S pages (`ReaderFeedPagesClient` in core-service,
+  `POST internal/users/:userId/feed-pages/invalidate` in social-service, `invalidatePostListCacheFor`;
+  best-effort and loud, `[FEED_PAGES]`, fired by `ProfileEditService` only when the row's campus or cursus
+  moved; 2026-11-30). The sign-in sync of a profile changed at MiConnect still serves stale for at most the
+  30 s TTL: a person's session opens a feed AFTER that sync. **A follow that begins or ends drops ITS READER'S
   pages and nobody else's** (`dropFeedPagesOfReader`, `follows/follow-feed-cache.ts`, 2026-11-15):
   an association followed (on every successful call, a repeat included, so the retry of a call whose drop failed still leaves the pages right) or unfollowed, a request accepted (the new follower's pages). What a
   reader follows decides their own pages only, so the per-reader generation moves
@@ -904,7 +914,7 @@ profiles) stay with global admins.
 
 **WP8 - The colle (D28), UNBLOCKED 2026-11-23.** The `alumni` SAML source has its real `sso_url`, its
 certificate and a name mapping, and a link onto an account signed in through the CAS was OBSERVED
-([authentik](infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)). Still owed: a claim `alumni_linked`; a Canari banner
+([authentik](infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)). Still owed: a claim `alumni_linked`; a Canari card (a feed card and a settings row, 2026-11-27)
 for promo N-1; a stage in `miconnect-auth`, skippable before the date the user sets and blocking
 after it. authentik links a source to the account that is ALREADY signed in, which is exactly the
 colle - proven in production on 2026-11-23 with a real alumni account.
@@ -919,7 +929,9 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
 - **D43 - The cotisant gate.** After the window, some applications are reserved to Alumni
   cotisants. MiConnect alone decides, application by application. The `cotisant` value is read
   from Alumnforce at EVERY Alumni sign-in and stored with its read date. It counts only within the
-  calendar year of that read. It is never handed to an application.
+  calendar year of that read. It is never handed to an application. **Extended to MinoWiki (owner,
+  2026-11-27)**: the same policy, a group `acces-mino-wiki`, engine mode `any`, the D43 shape copied
+  exactly, plus a binding that admits the wiki's own `mino-*` roles ([mino-access](infrastructure/mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle-owner-2026-11-27)).
 - **D50 - The gate stays declarative** (owner, 2026-11-24, on the adversarial review of #4001). The
   window and the link step read the promo of `attributes.profile.cursus`, which the person declared
   at enrolment and only an admin edits since (D10); D43's cotisant is the one fact read from
@@ -991,13 +1003,18 @@ claim and calls the editor account.
   (`users."alumniLinked"`, migration core `028`) and served on the reader's OWN profile only
   (`GET /users/me`), never to another reader of the profile. Until MiConnect emits it, every value
   is `null` and nothing shows.
-- **The reminder banner (D44).** `AlumniLinkBanner.svelte`, in the layout's banner column, decided
-  by `alumniLinkReminderDue` (`lib/profile/alumniLink.ts`, unit-tested on injected dates): an
+- **The reminder card (D44; owner, 2026-11-27: it replaced the top banner, the birthday card being the
+  better pattern).** `components/posts/AlumniLinkCard.svelte`, the quiet line at the top of the feed
+  (`FeedPromptCard`, shared with `BirthdayFeedCard`), decided by `alumniLinkReminderDue` (`lib/profile/alumniLink.ts`, unit-tested on injected dates): an
   explicit `alumniLinked === false`, and today on or after 1 September P+1 where P is the EARLIEST
   promo of the cursus (two cursus: the first one due reminds; no cursus: never). Its button opens
-  `<VITE_AUTHENTIK_URL>/if/user/#/settings;page-sources`. Dismissed for the run of the app (module
-  state, no storage): a restart reminds again. The blocking half from 1 February P+2 and the
-  2027-02-01 grace are MiConnect's stage, not Canari's.
+  `<VITE_AUTHENTIK_URL>/if/user/#/settings;page-sources` and records nothing; the cross records the help
+  `prompt-alumni-link` in `help_seen`, so it never returns on any device (session-only before). A
+  bench account dismisses the card once: the dismissal is per account, on the server, so no
+  "test" category and no MiConnect change is needed (owner, 2026-11-27). **The permanent way back:**
+  the feed card plus the settings row `SettingsAlumniLinkRow` (security section, same rule through
+  `followAlumniLinkReminder`, never dismissed, opens the same page) REPLACE the banner. The blocking half
+  from 1 February P+2 and the 2027-02-01 grace are MiConnect's stage, not Canari's, and remain the backstop.
 - **The duplicates list (D47)** is `/admin/alumni-duplicates` (global admin, beside the profile
   corrections), served by `GET /users/admin/alumni-duplicates` (`AlumniMergeService.listDuplicates`):
   every MiConnect account whose username starts with `alumni-` (a person account, not a service
@@ -1050,7 +1067,8 @@ claim and calls the editor account.
   re-reads the duplicate just before it writes the mark through MiConnect's write flow (the mark's
   three keys only, MERGED by MiConnect under the account's row lock, so no other key is written and no
   concurrent edit is lost); turns the row MARKED. Called again on an open row into the same target, it resumes: the mark
-  is idempotent. **Nothing is erased at the mark** (owner, 2026-11-24): the duplicate's Canari
+  is idempotent, and it keeps the ROW's mode and reason ("Reprendre" sends none, D55); an `auto` row
+  whose target is no longer the unique match is refused rather than marked `auto`. **Nothing is erased at the mark** (owner, 2026-11-24): the duplicate's Canari
   account is erased through `AccountErasureService.requestErasure`, the ONE erasure path
   ([account-erasure](account-erasure.md)), when the open-merges list sees the duplicate gone from
   MiConnect - after the merge, never before it (`complete`: the erasure requested, then the row
@@ -1122,9 +1140,10 @@ attribute keys, once nothing reads them - each removal measured, per
 ### The Alumni merge, extended (D52-D58, planned for `1.8.3`)
 
 Decided 2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md)); designed the
-same day, NOTHING BUILT. One entry per work package, each `target: 1.8.3`:
-[Canari](backlog.d/alumni-merge-canari-side-push-subjects-manual-and-sibling-jobs.md),
-[MiConnect](backlog.d/alumni-merge-miconnect-policy-event-push-and-manual-mark.md),
+same day. **The Canari and MiConnect halves (D54, D55, D57) and the pickers (D56) are BUILT** - see
+"As built" at the end of this section; what they still owe is in
+[Canari](backlog.d/alumni-merge-canari-side-push-subjects-manual-and-sibling-jobs.md). The other
+entries, each `target: 1.8.3`:
 [Sky](backlog.d/alumni-merge-sky-transfers-then-erases-the-duplicate.md),
 [MiGallery](backlog.d/alumni-merge-migallery-transfers-then-erases-the-duplicate.md),
 [Le Cercle](backlog.d/alumni-merge-le-cercle-transfers-then-erases-the-duplicate.md).
@@ -1166,6 +1185,35 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   account, and the site logs that it dropped one. Canari's own duplicate account stays as D48 says:
   erased (its holdings named at the confirmation), not transferred - confirmed by the owner on
   2026-11-26 ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md), item 8).
+  **One thing of Canari's DOES follow the target: a Le Cercle top-up still owed** (found
+  2026-11-29, built for `1.8.4`). A top-up the duplicate paid that is not yet `delivered`
+  (`pending`, `parked`, `failed`) is re-pointed from the duplicate's Canari id to the TARGET'S
+  SUBJECT - the `sub` Le Cercle knows it by, whether or not the target ever signed in to Canari (a
+  target with a Canari account whose id is not that subject is said at error; the subject is kept).
+  **Where:** inside social-service's erasure of the duplicate, in the SAME transaction and just before
+  the statement that anonymises `webhook_deliveries.userId`. `AlumniMergeService.complete` names the
+  target as the erasure's successor (`account_erasure_jobs.successorId`, migration 034,
+  [account-erasure](account-erasure.md#the-mechanism)), so every owed row created before the erasure
+  transaction follows the target, including a checkout settled after the merge closed. The subject is
+  the row's captured one, else the push's, else read from MiConnect at that moment; one unknown even
+  there throws, erasing nothing and leaving the row open. The successor is written only while the
+  target is live (a share lock on the merge row), and the target's own erasure clears it, matched on
+  its Canari id and on the subject its merges captured - so even a target whose id is not its subject
+  (the invariant `successorOf` accuses at error) is cleared. Social echoes the successor it applied,
+  and core fails the job, permanent and at error, when it reads none back. A replay
+  moves nothing. Only the recipient changes (status and schedule are the row's own, an exhausted
+  failure is not re-armed); a `delivered` row is anonymised as before. Without it the sweep sent the
+  top-up for `[deleted]`, an id no Le Cercle sign-in ever claims: the member paid and no balance showed it.
+  **The window that remains - an OPEN item, not proven safe.** A send attempt that read the row
+  BEFORE the move sends the duplicate's id once (its status write never touches `userId`), so the
+  row then names the target while that send named the duplicate. If Le Cercle CREDITED it, the
+  balance is the duplicate's Le Cercle account's, and whether it reaches the target depends on Le
+  Cercle's D53 transfer and its order against that credit, which this side does not prove. If Le
+  Cercle PARKED it under the duplicate's id, Canari's next re-send names the target, but Le Cercle
+  answers a known payment intent first, so whether the park moves to the target is again Le
+  Cercle's to show. Recorded in [the 1.8.5 entry](backlog.d/erasure-strands-owed-cercle-top-ups.md);
+  this pull request does not close it. Also not covered there: a duplicate's erasure call in flight
+  when the target's own erasure commits, and a restore replay, which re-erases without the successor.
 - **D53 - How each site transfers** (the allowlist is these tables and nothing else; every other
   table is untouched, a test per site enumerates the schema and fails on a table that names a user
   and is in neither list):
@@ -1194,8 +1242,10 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
     naming the other (the owner's decision of 2026-11-26,
     [decisions](decisions/owner-decisions-of-2026-11-26-alumni.md), item 7) - a new ledger type, so a
     Le Cercle schema migration; the duplicate is then closed by `deleteOwnAccount`, its balance
-    already zero: `merged`. **Until that migration ships**, and only until then, this case answers
-    `409 ALUMNI_MERGE_BOTH_ACCOUNTS_HOLD`, changes nothing, and is reported (D54).
+    already zero: `merged`. The migration ships WITH the endpoint, so there is no interim refusal.
+    A target who closed their own Le Cercle account -> `409 { code: 'ALUMNI_MERGE_TARGET_CLOSED' }`,
+    nothing changed: the job is BLOCKED, said at ERROR at once, and named with its code
+    (`lastError`) in every daily report until a human settles it (D54).
   - **Portail-etu**: no package - it keeps no account (read 2026-11-26).
 - **D54 - The completion follows the merge, and the sites follow the completion** (lead, item 5).
   - **The push.** MiConnect journals the merge as an Event `custom_alumni_merge` (D57 makes it
@@ -1219,25 +1269,68 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
     **The target's next Canari sign-in does NOT run it**: the push and the sign-in arrive within the
     same seconds, so a third path would only race the push; the reconciler already covers a lost one.
   - **The sites.** `complete` writes, in the transaction that closes the row, one job per site in
-    `alumni_merge_site_jobs` (`mergeId`, `site` in `sky`, `migallery`, `cercle`, the two subjects,
+    `alumni_merge_site_jobs` (`mergeId`, `site` in `sky`, `migallery`, `le-cercle` - the ids of the
+    `ECOSYSTEM_SITES` registry, from which the list is derived - the two subjects,
     attempts, next attempt, last failure, outcome; one row per merge and site, a unique index). The
     worker is the account-erasure queue's, factorized rather than copied (`FOR UPDATE SKIP LOCKED`,
     backoff, the daily report; [account-erasure](account-erasure.md)). Each call is
     `POST <site>/api/internal/alumni-merge` with a 60-second ES256 token Canari signs with its
-    handoff key, `typ: canari-merge+jwt`, audience the site, claims `dup`, `target`, `jti` = the job
-    id - verified by the site's VENDORED verifier against Canari's JWKS, the file `shape.mjs` already
-    compares. A `2xx` with its outcome completes the job; a `409` with a typed refusal marks it
-    `blocked` (no retry: the state, not the network, refused) and is an ERROR line; anything else is
-    retried. The daily report names every job pending over 24 h and every blocked one, and the admin
-    page shows each closed merge's three site states.
+    handoff key, `typ: canari-merge+jwt`, audience the site, claims `mode` (REQUIRED, no default:
+    `transfer`, or `erase` once the target was erased - see below), `dup`, `target` (a `transfer`
+    only; each subject at most 128 characters, `ALUMNI_MERGE_SUBJECT_MAX_LENGTH`, the ONE bound the
+    hook, the columns and the verifier share), `jti` =
+    the job id, lifetime 60 s - verified against Canari's JWKS by the ONE verifier Canari ships,
+    `libs/handoff/alumni-merge-verify.ts`, beside the handoff verifier whose leeway and lifetime it
+    imports, VENDORED by each site beside its `handoff-verify.ts` and compared by `shape.mjs`
+    (`ALUMNI_MERGE_VENDORED`); its test signs with core-service's own sender. A `2xx` with its outcome
+    completes the job - an `erase` may answer `absent` or `erased`, a `transfer` `absent`,
+    `transferred` or `merged`, and any other outcome is a broken contract, an ERROR line, retried with
+    backoff; a `409` with a typed refusal marks it `blocked` (no retry: the state, not the
+    network, refused) and is an ERROR line; a `401 { outcome: <class> }` is a refused token, an ERROR
+    line naming the site and the class on EVERY attempt, asked again hourly so that a key rotation
+    or a redeploy heals it; a `404` (`route_missing`: the site does not serve the path yet), or a
+    `503 { outcome: 'not_configured' }` (`trust_unset`: it serves the path but its trust in Canari's
+    keys is unset), is a site not ready - the job waits UNREADY, its `lastError` and the daily warning
+    saying which of the two the site answered, asked again daily, with
+    no line per try (a site that serves the path never answers 404: an account it does not hold is
+    `absent`); anything else, `503 { outcome: 'keys_unavailable' }` included, is retried with
+    backoff. Each is classified on the status and a typed body field, never on prose.
+  - **The target erased before its sites answered** (the review of 2026-11-27): NOTHING CASCADES to a
+    job. Each job carries the subjects it needs and never reads its merge row; the target's erasure
+    deletes the jobs a site already settled and turns every job still owed into an `erase` of the
+    duplicate's account on that site, the target's subject blanked, before it deletes the merge row,
+    whose foreign key then only nulls `mergeId` (`ON DELETE SET NULL`). A duplicate's account on a
+    sibling site never outlives the merge because the person it was merged into left. The erasure
+    first LOCKS the target's merge rows, and the close reads the target from its own `UPDATE ...
+    RETURNING`: a close in flight commits before the erasure's statements run (so they convert its
+    jobs), and a close that comes after reads the blanked target and writes `erase` jobs - neither
+    order leaves a transfer onto an erased person. A job already claimed keeps its lease
+    (`GREATEST("nextAttemptAt", now())`). **Canari's erasure does not reach the target's OWN accounts
+    on the sibling sites**: each site erases those under its own rules, as for any person who leaves
+    MiConnect; only the duplicate's account, which the merge made Canari's business, is erased by a
+    job. The daily report names every job pending over 24 h and every blocked one, and the admin
+    page shows each closed merge's three site states. A closed merge with NO job at all is shown on
+    the page as an anomaly "signalée dans les journaux du serveur", and the daily report is that line
+    (`NO JOBS merge=<id>`, at error, `jobless=N` in the summary; `isJobless` over `closedMerges`, the page's own
+    population) - until 2026-12-03 nothing logged it, and the page's promise was untrue.
   - **Idempotence from durable state**: the job row says what is owed, the site's own tables say what
     is done - a duplicate subject with no account is `absent`, whether it never signed in or the
     first call already moved it.
   - **The subjects.** `merge` reads both accounts' `uid` while they exist and stores them on the row
     (`duplicateSubject`, `targetSubject`); an open row from before `1.8.3` is backfilled at its next
-    reading while the duplicate exists. A merge that completed before `1.8.3` has no subject left in
-    MiConnect: its jobs are written once, by hand, from the subject the private operations notes
-    recovered (a production data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)).
+    reading while the duplicate exists. **TWO merges completed before `1.8.3`** (both on 2026-11-26,
+    under `1.8.2`, while the job table did not exist - migration 030 ran on 2026-11-28; their
+    `completedBy` is null for the same reason): neither has a subject left in MiConnect, so their jobs
+    are written once, by hand, from the subjects the private operations notes recovered (a production
+    data repair under [its four conditions](decisions/owner-decisions-of-2026-11-18.md)). The first
+    reading of 2026-11-26 saw only one of them: the second completed three hours after it. Each
+    duplicate subject is recovered by proof, not by name - `sha256("<pk>-<install id>")` over the
+    pks MiConnect no longer holds, matched against the digest the duplicate's Canari erasure journalled
+    (`account_erasure_jobs."subjectId"` = `sha256:` of the Canari id, which IS the subject). Read
+    2026-12-03: on the sibling sites each duplicate left only an EMPTY MiGallery `users` row (no
+    session, favourite, grant or face data) and nothing on Sky or Le Cercle, and both targets hold
+    their own MiGallery account - so each repair owes MiGallery a `transferred` and the other two an
+    `absent`.
 - **D55 - The manual merge: the admin decides identity, with a written reason** (owner, item 2,
   amends D51 for this path only). On `/admin/alumni-duplicates`, beside each duplicate, "Rattacher à
   un autre compte" opens a search of MiConnect accounts (the editor's user search, by name) that lists
@@ -1288,6 +1381,11 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   legacy pair, silent because it runs per hit); `distinguishHomonyms` is rendered by
   `UserAutocomplete.svelte` (so `MultiUserSelector` too) and `MentionDropdown.svelte`. A pair nothing
   tells apart keeps its promo beside it, and the warning names a count, never a name.
+  **Not yet every path (found after #4170):** when the mention list is fed from a conversation's
+  ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
+  the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
+  claim above holds for the search-fed pickers only until
+  [the entry](backlog.d/p3-the-mention-list-from-a-conversation-roster-tells-no-homonyms-apart.md) ships.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the
@@ -1301,6 +1399,75 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
 - **D58 - What would make it wrong is reported.** A push Canari refuses (error), a completion by the
   reconciler (warning), a site job pending over 24 h or blocked (daily report, error), a homonym pair
   with nothing to tell apart (warning): each names the merge id and the site, never a name.
+
+**As built (1.8.3, the Canari and MiConnect halves).** Where each part lives, and the choices the
+build made:
+
+- **The policy** (`30-sources.yaml`, `miconnect-alumni-merge-or-refuse`) reads the seven mark keys;
+  a mark with no mode is `auto` (a mark written before 1.8.3). The manual names are compared through
+  the SAME `miconnect-alumni-names-agree` policy as the automatic rule. The merge Event is
+  `Event.new("alumni_merge", ...)`, `set_user(target)`, the client address from
+  `ClientIPMiddleware.get_client_ip`, ONE `save()`, run by `transaction.on_commit`: saving the Event
+  is what dispatches the push, which must never announce a merge that rolls back. Step M proves it:
+  a fault raised INSIDE the policy's own atomic block, after the merge registered its Event's save
+  (`transaction.on_commit` wrapped to register that one callback, then raise), leaves the duplicate
+  and its link standing, no merge Event and no push. The first form tried - the whole sign-in inside
+  an OUTER `transaction.atomic`, rolled back after - does not run: the step never returned and was
+  killed after about six hours (2026-11-27). The Event and the
+  push carry both OIDC subjects (`uid`), the duplicate's read BEFORE its delete, since it derives from
+  the pk. Refusals keep `from_http` (nothing is deleted).
+- **The push** is `85-alumni-merge-push.yaml`: the policy `miconnect-alumni-merge-is-the-event`, the
+  two webhook mappings, the transport (`send_once`) and the rule. The header mapping reads the secret
+  from the WORKER's environment (`os.environ`, not `!Env`: the blueprint would otherwise store it in
+  the database) and raises when it is unset, so a missing secret is a failed notification task, never
+  an unsigned call. The URL is production's: dev and production share ONE MiConnect, and dev holds no
+  editor token, so dev never marks a merge and has no secret to receive one (`compose-wiring`'s
+  `DEV_ABSENT_KEYS`). Step M of `test-enrollment-flow.py` proves the rule passes the merge
+  Events and nothing else, then DELIVERS each push synchronously, as `notification_transport` does,
+  to a loopback stub: on a fresh instance the worker drains thousands of dispatch tasks and was
+  measured still queued two minutes after the sign-in, so awaiting it would have been a timer. The
+  stored transport points at the stub for the whole run and never gets its production URL back.
+- **The endpoint** (`alumni-merge-hook.controller.ts`) is routed by the edge as its own
+  `location =`, `client_max_body_size 4k`, rate-limited (`limit_req` zone `miconnect_hook`, 1 r/s
+  burst 20 per client address), every trust header stripped, no `auth_request`
+  (`Dockerfile.frontend`). The secret is checked before the body is read; an unset secret refuses
+  everything, at error.
+- **The busy target** is enforced by a transaction-scoped advisory lock on the target's uuid and a
+  check of the open rows, not a unique index: an index would have failed the migration on any data
+  that already broke the rule, and the lock serializes the only writer.
+- **The subjects** are read from the editor API's `uid`; `listOpenMerges` backfills an open row that
+  has none, and the push names both, used where the row captured none (a row's own subject wins, a
+  push that differs is said at error). With neither, an invariant broke: ERROR, no job written.
+- **"Merged" has ONE predicate**, read by the push and the reconciler alike (`provenMerged`): the
+  target holds the duplicate's Alumni link (`af_id`) at MiConnect now. Never `markedAt`, which only
+  says Canari recorded its mark: a request that died between the mark at MiConnect and that record
+  is merged all the same.
+- **The target search** (`eligibleTargets`) refuses a uuid that is not an Alumni-created duplicate
+  whose links are exactly `['alumni']` - the same check the mark makes - since it discloses e-mails
+  and last sign-ins (register M1).
+- **The reason** is counted in code points after trimming on both sides; the bounds and the cases
+  that tell code points from UTF-16 units are `libs/contracts/alumni-merge-reason.json`, asserted by
+  core-service's spec and the page's test.
+- **A resume by another admin** writes that admin onto the row (`actorId`), as the mark it writes
+  names them; the admin who opened it stays in the log line.
+- **The site jobs** (`alumni-merge-site-jobs.service.ts`) and the account erasure share ONE runner,
+  `src/common/durable-queue.ts` (timers, single-flight drain, logged failures); each keeps its own
+  claim, because the two tables differ. A `2xx` must name an outcome its job's KIND may answer
+  (`OUTCOMES_OF`), else it is a `SITE_ANSWER_MALFORMED` at ERROR, retried with backoff; a `404`
+  (`HTTP 404 route_missing`) makes the job UNREADY (`unreadySince`), and so does a
+  `503 { outcome: 'not_configured' }` (`HTTP 503 not_configured`): asked again every 24 h, no WARN per
+  try, never accused as overdue, and the daily report says ONE warning per such site and answer with
+  its count. Every write that settles an attempt names the job's kind as claimed and checks it wrote
+  one row; none is classified by re-reading the row: the expected race - the target's erasure turned
+  the transfer into an erase under the call - is said at info and records nothing (plus ONE WARN naming
+  the site and the job when that transfer had landed), and the job as it now stands runs next; a job
+  gone or completed under its lease is a broken invariant, at ERROR. A done `erase` whose merge row is
+  gone deletes its own row.
+
+- **The admin page** lists every Alumni-created account not in an open merge: the flagged ones with
+  their targets, then those that match nobody, which only "Rattacher à un autre compte"
+  (`AlumniManualMerge.svelte`) can attach. The open merges show their mode and reason, the closed
+  ones their three site states and whether the reconciler completed them.
 
 **The three questions this design raised were answered by the owner on 2026-11-26**, each with the
 recommended option ([decisions](decisions/owner-decisions-of-2026-11-26-alumni.md), items 7-9): Le
@@ -1331,7 +1498,7 @@ box no longer defines anything.
 | --- | --- | --- |
 | Association post | author; members; readers its association's audience reaches (or a republishing one's), passing the filters | built (filters not built) |
 | Personal post | author and people sharing a space; the readers of an association, a list or an institution its author let carry it (D38b, every kind since 2026-11-02: [amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)); the author's ACCEPTED followers whatever their space, never for an anonymous post, in Suivis and not in Tout ([WP-F5](#wp-f5---accepted-followers-read-across-spaces-as-built-2026-10-31)); an institution only with the author's consent; an admin only by id; a member's repost with the author's consent reaches the reposter's accepted followers the same way, never for the post of a members-only entity (WP-F6, built in #2859, released in `v1.6.0`; lists admitted 2026-11-02, [as built](#wp-f6---member-reposts-with-the-authors-consent-as-built-2026-11-01)) | built |
-| Republication (D38) | associations, lists (2026-10-31) and institutions, by proposal accepted by the other's admins; a personal post only with its AUTHOR's consent, asked by any of the three kinds (D38b, amended 2026-11-02); card shows "republished by X, Y"; notifies only those who newly see it | built ([as built](#d38-republication-as-built-2026-10-04), [D38b](#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)) |
+| Republication (D38) | associations, lists (2026-10-31) and institutions, by proposal accepted by the other's admins; a personal post only with its AUTHOR's consent, asked by any of the three kinds (D38b, amended 2026-11-02), or made at once by its author as an association they speak for ([2026-11-29](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)); card shows "republished by X, Y"; notifies only those who newly see it | built ([as built](#d38-republication-as-built-2026-10-04), [D38b](#d38b---a-personal-post-republished-with-its-authors-consent-decided-2026-10-19-as-built)) |
 | Event (D39) | union of the audiences of the organiser and of each ACCEPTED co-organiser | built ([as built](#d39-co-organisation-as-built-2026-10-05)) |
 | Agenda signed in | as events above | built |
 | Agenda subscription / `.ics` (D40) | **its HOLDER: the link names a row bound to their account and serves exactly their signed-in agenda for the selection, re-read at every poll; revocable; ends with the account** (owner, 2026-11-14). A legacy `sig` link serves a (campus, formation) pair as before and any other shape an EMPTY calendar, until its removal | built ([re-decided](#d40-re-decided-2026-11-14---the-link-is-its-holders); history: [as built](#d40---the-anonymous-agenda-per-selection-as-built-2026-10-05), [amended](#d40-amended---the-selection-is-signed-and-only-the-readers-own-spaces-are-signed-2026-10-06)) |
@@ -1516,16 +1683,18 @@ foreign key, since what it names depends on the kind.
   - Refusals: a personal post (400), the post's own association (400), a non-`association` type
     (400; institutions join with 6e), a hidden, scheduled or expired post (404), and a muted
     actor.
-- **Who is notified** (`association_repost`): only the readers who see the post FOR THE FIRST TIME,
-  minus its author. The republication transaction locks the post row (`FOR UPDATE`) and, BEFORE it
-  inserts the row, asks `NEWLY_REACHED_BY_REPUBLICATION_SQL` - the association's readers who cannot
-  see the post now. With visibility monotone, that is exactly "after minus before", read from state
-  and never from a clock. The announce sweeper stamps `feedNotifiedAt` and reads its recipients in
-  ONE transaction, under the same lock. So:
+- **Who is notified** (`association_repost`) - AMENDED 2026-12-03, see
+  [the repost audience](#the-repost-audience-owner-2026-12-03-amending-d38): an ENTITY post's repost
+  tells the carrier's readers whom NOTHING has told about the post (the ledger `post_told`) - the newly
+  reached AND the readers who already saw it and were not told - minus its author and the member who
+  reposts. (Until 2026-12-03 only "the readers who see the post FOR THE FIRST TIME": that remains
+  the rule for a PERSONAL post, D38b.) The republication transaction locks the post row
+  (`FOR UPDATE`) and reads the audience under it. The announce sweeper stamps `feedNotifiedAt` and
+  reads its recipients in ONE transaction, under the same lock. So:
   - a republication before the first announce adds nothing of its own, and the sweep tells
     everyone;
-  - a republication after it tells only the new readers;
-  - nobody is told twice.
+  - a republication after it tells the carrier's never-told readers;
+  - nobody is told twice by the announce family: the ledger `post_told` is what the next one reads.
 - **Removal**: hiding a post (moderation, manual or automatic) deletes its republications and its
   pending repost proposals in the same transaction. Deleting a post cascades through the foreign
   key and the trigger.
@@ -1563,6 +1732,84 @@ run against a real PostgreSQL with 073 applied:
 
 A control that drops the `NOT visible-before` term from the newly-reached SQL fails 3 cases.
 
+### The repost audience (owner, 2026-12-03, amending D38)
+
+The owner asked: when an association reposts a post, is its audience notified? It should be. It
+was, but only the readers the repost newly reached; a reader of the republisher who already saw the
+post (a member of both associations, a reader who joined a space after the announcement) was told by
+nothing. **Decision:** an ENTITY post's repost tells the republisher's readers whom nothing has told
+about that post - the same audience a new post by that association would tell - and tells each of
+them **at most once, across the announcement and every repost** (the "announce family": the
+`association_post` and `association_repost` notices; a trend, a mention, a comment or a member repost
+are other notices with their own rules).
+
+- **The ledger, `post_told` (migration 196).** One row per (post, recipient), modelled on
+  `member_repost_notices` (migration 123, primary key `(postId, recipientId)`, cascade on the post,
+  erased with the account) and NOT an extension of it: that table means "told through a MEMBER repost"
+  and deliberately leaves a first-hand reader unrecorded, a meaning the member repost's rule depends
+  on. `via` records the writer: `announce`, `repost` or `backfill`.
+- **Why not the bell rows.** `post_notifications` rows are purged after 90 days and deleted by other
+  paths (a comment's removal, a withdrawn republication, an erasure), so "no row" is not "never
+  told", and a repost of an older post would have told everyone again. A ledger never purged but
+  with the post removes the clock and every such path.
+- **Who is told** (`NOTIFY_ON_ASSOCIATION_REPOST_SQL`): the carrier's readers the "Entre étudiants"
+  and institution gates admit, minus the post's author and the member who reposts, minus the readers
+  the ledger or `member_repost_notices` holds. Two groups: those who cannot see the post (D38 as it
+  was) and those who see it and were not told.
+- **One statement, one claim.** The audience is `INSERT INTO post_told ... SELECT <audience> ON
+  CONFLICT DO NOTHING RETURNING "recipientId"`: the ledger row IS the claim, so a reader is handed to
+  exactly one caller whatever interleaves. It runs under the post's `FOR UPDATE` lock, held for that
+  statement only; the bell rows (`createNotificationRows`) and the push (`pushNotice`) are written
+  AFTER the commit from what RETURNING answered, so the push addresses exactly the rows written and
+  the lock no longer covers an association read, a category read or an N-row save.
+- **The announce window.** The sweep (`PostAnnounceScheduler`) stamps `feedNotifiedAt` and writes its
+  bell rows later. Its recipients statement (`ANNOUNCE_ENTITY_RECIPIENTS_RECORDING_REPOSTS_SQL`) now
+  also records every recipient in `post_told` (`via = 'announce'`), in the SAME transaction as the
+  stamp, so no instant exists at which a post reads "announced" with no ledger: a repost either
+  sees the stamp and so the complete ledger, or sees the post unannounced, tells and records
+  nobody, and the sweep (which runs after its republication row exists) tells those readers itself.
+- **The group "could see it, was not told" needs the announcement's own record.** It is asked only
+  for a post with a `via = 'announce'` row. A post announced before migration 196 has none: its
+  announcement may have told readers by bell rows since forgotten, so a repost of it tells only the
+  newly reached, as before (the migration backfills the bell rows of the last 90 days as `backfill`
+  pairs so those readers are not told twice either). A post whose announcement reached nobody has no
+  `announce` row either: its late joiners are not told, the conservative side.
+- **Loss over repetition.** The ledger says "do not ring again", never "was rung". If the process
+  dies between the commit and the bell rows, those readers are not told: at-most-once, deliberate
+  (principle 3), and logged at `error` with the count when the rows or the push fail.
+- **Blocks: none, as the announcement has none.** An entity post speaks as its association and the
+  member who published or reposted it is never shown (decision 11,
+  [moderation-authority](moderation-authority.md)), so a block between two people has nothing to
+  withhold, and withholding on it would tell the blocked person who the member is. Until this
+  revision the first draft excluded readers blocked either way with the author or the reposter; that
+  was stricter than the announcement and is removed. A MUTE and the `posts` category switch are the
+  push's (bell, `fanOutPush`, keyed on the republishing association): the row is written, the push is
+  withheld. Text unchanged: "X a relayé une publication".
+- **A personal post (D38b) is unchanged**: it is announced to its author's followers only, so "every
+  reader who sees it" would be a new audience for it, not the same one.
+- **Charter, principle 3 (your attention is not for sale).** A repost is a second reason to ring for
+  something the reader may already know. What makes it acceptable is the cap: one announce-family
+  notice per person per post, whoever reposts it and however many times. Without it, three
+  associations reposting one post would ring a member of all three three times; with it they ring
+  once. Principle 2 (the essential is never lost) holds: the post stays in the feed whatever is
+  rung.
+- **Storage.** One row per (entity post, reader told), kept as long as the post: about one row per
+  notification the sweep already writes, without the 90-day purge. The backfill is additive and
+  bounded (the bell's 90 days, about 24,000 rows measured on 2026-11-03) and destroys nothing.
+- **Locking.** An already announced entity post takes only `FOR KEY SHARE` (its stamp is committed
+  with its ledger and never reset), after an unlocked read of the stamp; a personal post or one not
+  announced yet takes `FOR UPDATE` and reads the stamp under it. A moderation hide is not held back
+  by `KEY SHARE` on its own, so BOTH hide writers (`ModerationService` auto-hide and
+  `PostsService.moderatePostFlag`) take the post `FOR UPDATE` before their flag UPDATE: the hide waits
+  for the repost to commit and its republication delete then sees the row (a `FOR SHARE` would have
+  blocked every comment, which updates the post row). The hidden flag is read under the repost's lock,
+  so a post hidden before it is a 404. A double click is a 409 before the audience statement runs.
+- **Measured** (EXPLAIN ANALYZE on PostgreSQL 18, 20,000 readers, 5,000 reached, 15,000 already in the
+  ledger): about 3.1 s, the "announced" marker tested before the visibility predicate or after it
+  (3.2 s / 3.1 s and 4.2 s / 3.1 s over two rounds: noise, the planner already tests the cheap term
+  early). The previous "newly reached" query took twice as long on the first fixture run. The time is
+  the existing visibility predicate per reader; the ledger is probed by its primary key.
+
 ### D38b - a personal post republished with its author's consent (decided 2026-10-19, as built)
 
 **The decision (user, 2026-10-19):** *"J'aimerais bien qu'on puisse republier en tant
@@ -1589,7 +1836,8 @@ Deleting the post removes everything, as for D38.
 
 **Routes:**
 
-- `POST /api/posts/:id/republication-requests {associationId}` - ask the author.
+- `POST /api/posts/:id/republication-requests {associationId}` - ask the author; asked BY the
+  author, it republishes at once (`{ status: 'applied' }`, [amended 2026-11-29](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
 - `GET /api/posts/me/republication-requests` - the author's inbox.
 - `POST /api/associations/proposals/:id/accept|refuse|withdraw` - the generic routes. The
   recipient alone decides: no administrator stands in.
@@ -1604,7 +1852,9 @@ integration case:**
    id: 404. The refusal confirms nothing about the post.
 3. An association post: 400. D38's routes apply to it.
 4. An anonymous post: 400. An association carrying it would tie it back to its author.
-5. The proposer's own post: 400.
+5. ~~The proposer's own post: 400.~~ Lifted on 2026-11-29: the author asking is the author
+   consenting, so the route republishes at once ([amended](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
+   `REPOST_PERSONAL_OWN_POST` no longer exists.
 6. An association of a kind nobody listed (`PERSONAL_REPUBLISHING_ASSOCIATION_TYPES`; a list and
    an institution were refused here until the owner's decision of 2026-11-02, [amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02))
    or an archived one: 400.
@@ -1744,6 +1994,8 @@ acceptance notifies with (`newlyReachedByPersonalRepublicationSql`, with the pos
 - The menu entry "Demander à republier" (`canRequestRepublication`) opens
   `RepublishDialog` in `request` mode. It lists the reader's HELD `POST_AS_ASSO` associations of
   a kind that may ask - every kind since 2026-11-02 ([amended](#d38b-amended---every-kind-may-ask-and-an-institutions-request-shows-its-audience-owner-2026-11-02)).
+- On the reader's OWN personal post the same entry reads "Republier en tant que..." and opens
+  the dialog in `own` mode: the republication is made at once ([amended](#d38b-amended---the-author-republishes-their-own-post-as-an-association-2026-11-29)).
 - The card shows "Demande envoyee au nom de X" for a pending request (`republicationRequests`),
   and the menu offers "Annuler la demande de X".
 - The inbox is `/notifications/requests`. `/notifications` links to it when something is waiting.
@@ -2259,6 +2511,68 @@ reaches the personnel side"), the latter **for this consented path only**.
   consent screen, its members line, and an acceptance refused for a changed audience re-reading
   the warning.
 
+### D38b amended - the author republishes their own post as an association (2026-11-29)
+
+**The request, from the owner:** *"Je veux reposter en tant qu'asso."* An author who is an officer
+of an association (`POST_AS_ASSO` HELD there) wants their own personal post carried by it. Until
+now that was refusal 5 of D38b: the flow is "an association asks, the author consents", and asking
+oneself means nothing, so it was refused instead of being made direct. **Decided by the lead**, a
+reversible choice under the absence delegation (CLAUDE.md, "During the owner's long absence").
+
+**The shape: one route, one path, no row.** `POST /api/posts/:id/republication-requests
+{associationId}` is unchanged for everyone but the author. `ProposalsService.proposeToUser` runs its
+usual transaction - the sender flag HELD, `lockInOrder` (associations `FOR KEY SHARE`, then the
+post), `resolveRecipient`, `voidSilenced` - and when the recipient it resolves IS the caller, the
+author's ask is the consent: it calls the handler's `apply` in the SAME transaction and answers
+`{ status: 'applied', subjectId, fromAssociationId, settledProposalId }`. No proposal row is stored,
+so nothing waits in an inbox, and there is no second implementation of apply or announce.
+
+The other shape - store the proposal and accept it in the same transaction - was refused: the
+`UQ_proposals_subject_from_user_target` row it leaves would make the author's own later withdrawal
+(recorded as a standing `refused`) forbid the author from republishing again, and a refusal of
+theirs from before would 409 their own act.
+
+**Every other D38b check still holds**, in `resolveRecipient` and `apply`: the post visible (404),
+personal (400 `REPOST_PERSONAL_NOT_PERSONAL`), not anonymous (400 `REPOST_PERSONAL_ANONYMOUS`), the
+association of a listed kind and not archived (400 `REPOST_PERSONAL_ASSOCIATION_TYPE`), not already
+carried (409 `REPOST_PERSONAL_ALREADY_REPUBLISHED`), the flag held (403), and the muted-author rule:
+a muted author cannot widen their audience (403 at the route, and `REPOST_PERSONAL_AUTHOR_MUTED` in
+`apply`). Two checks do not apply, because they are about asking somebody else: the block with
+oneself, and the two caps on WAITING requests (no request waits).
+
+**What it settles and who is told:**
+
+- The newly reached readers get the D38 announce exactly as on an accepted request
+  (`writeRepublication`, under the post lock, "newly reached, minus followers before the first
+  announce, minus a block with the author").
+- The author is told nothing about their own act: no `repost_personal_requested`, no answer.
+- A request of the SAME association still waiting on the author is settled `accepted` by this act
+  (`settleByRecipient`, decided by the author), and its asker gets `repost_personal_accepted` as on
+  any acceptance - otherwise it would wait for an answer the author already gave, and accepting it
+  later would 409 on the carry.
+- `republishedBy` is the author.
+
+**The withdrawal stays as built**: the author or the association removes it
+(`DELETE /api/posts/:id/republications/:associationId`). No request made it, so none moves, and the
+author may republish it again.
+
+**The card.** `canRequestRepublication` now includes the author's own personal post (the
+requestable predicate no longer excludes `authorId = viewer`); for the author, only a carrier is
+taken out of the choices (`viewerMayRequestRepublication`, `ownRepublishCandidates`), since their act
+settles a waiting request and overrides their own earlier refusal. `PostCard` labels the same entry
+"Republier en tant que..." (`ownPost`, a label and never a gate) and opens `RepublishDialog` in mode
+`own`, the request's picker; on success the card re-reads itself, so "Republié par X" shows at once.
+
+**The charter** ([principes](../principes.md)): *3. Votre attention n'est pas à vendre* - the author
+is not notified of their own act and no request lands in an inbox; the readers newly reached are
+told once, as for any republication. *6. Bienveillance d'abord* - a muted account still cannot widen
+its reach. *7. Simple, léger, agréable* - one gesture where there were two (ask, then accept
+oneself), on the route and the picker that already exist.
+
+Tests: `personal-republications.integration.spec.ts` ("the author republishes their own post as an
+association"), `proposals.service.spec.ts`, `posts.service.republication-capabilities.spec.ts`,
+`PostActionsMenu.svelte.test.ts`, `republication.test.ts`.
+
 ### D23 amended - MODERATE is scoped, and only the author edits a post (2026-11-02)
 
 **Decided by the owner (2026-11-02):** *"Limiter a son espace de gouvernance, mais on garde masque,
@@ -2453,7 +2767,7 @@ An institution is an `associations` row of that type, so it reuses every mechani
   keeps deleting the associations and lists it governs. The edit page's `editRights(..).delete` follows (`editSections.ts`).
 - **Created by a global admin only** (D20, D24): `POST /api/associations` with `type: 'institution'` is a 403 for a BDE
   member holding MANAGE_ASSO, before any write. Since 2026-10-07 the UI is `/institutions/new` (button "Créer une institution" on `/institutions`, global admin only; the checkbox of `/associations/new` is gone), see [associations](frontend/modules/associations.md#one-header-and-one-creation-flow-for-the-three-directories-2026-10-07).
-- **Members are added nominatively** by the platform administrator alone (since 2026-11-02, D20 above; it was the existing member admin until then); **publishing in its name needs membership of it**
+- **Members are added nominatively** by its own `MANAGE_MEMBERS` holders or the platform administrator (since 2026-12-02, owner; the platform administrator alone from 2026-11-02, D20 above, [association-permissions](association-permissions.md#an-institution-manages-its-own-members-owner-2026-12-02)); **publishing in its name needs membership of it**
   with `POST_AS_ASSO`, exactly as for an association (being personnel gives no right, D34-D36). Events are proposed with
   `PROPOSE_EVENT` the same way; the post composer and the event picker are type-agnostic.
 - **Republishing**: `REPUBLISHING_ASSOCIATION_TYPES` is now `association, institution` (a list still does not); the
@@ -2514,7 +2828,7 @@ The seven decisions of [the decisions](#the-nominative-read-grants---the-decisio
 - **Model** (migration `078_read_grants.sql`): `read_grants(user_id, campus, formation NULL = whole campus, granted_by, created_at)`, unique per cell (`COALESCE(formation, '')`, so NULL repeats are refused), no end date; `read_grant_journal` is append-only (`grant`/`revoke`, `actor`, `at`). A revocation deletes the grant row and writes the journal line in one transaction; setting a state already held writes nothing, so the journal records changes only. API: `GET`/`PUT /api/associations/read-grants` (`read-grants/read-grants.*`), GLOBAL ADMIN ONLY on both - the list is internal, a grantee cannot even read their own row. Granting to an unknown account is a 404.
 - **Visibility plugs into the one predicate**: `readGrantReachesAssociationSql` in `spaces/reader-spaces.ts` - a grant cell contains the OPEN spaces it matches, and an association is reached when one of ITS RULES reaches such a space (any type; an institution addressing Gardanne is reached by a Gardanne cell whatever campus the grantee has). It is spliced through `ReadOpts.readGrants`, which only the `*ToViewerSql` read paths turn on (feed, search, one post, comments, reactions, votes, signed-in agenda, calendar link) and the feed gate (`IN_FEED_AUDIENCE_SQL`, so a named reader with no space and no membership opens the feed). It goes into the ASSOCIATION branch of `postVisibleToUserSql` (and the republisher's), never the personal-post branch: personal posts stay invisible by construction.
 - **Not widened**: `announceRecipientsSql` and `NEWLY_REACHED_BY_REPUBLICATION_SQL` use the plain predicate, so a grantee is NEVER notified; **the association directory, the shop and the partnerships ARE widened since 2026-11-14** ([below](#a-grant-opens-everything-of-its-cell-owner-2026-11-14)), and so are an association's booking spaces; the agenda signing (D40, `signAgendaFeedSelection`, `READER_SPACES_SQL`) signs the reader's OWN spaces only, a grant adds none, and the anonymous selection has no reader. Publishing is untouched: a grantee publishes through an institution they belong to (D31).
-- **UI**: `/admin/read-access` replaces `/admin/document-reviewers`. Since 2026-10-16 it is two tabs drawn by one template - a card per named reader with their campuses and formations as chips, edited in a sheet (ISTP is FSSS, noted there), each change saved at once with an undo toast, the journal folded under the list - and the document reviewers in the other tab ([admin](frontend/modules/admin.md#read-access-adminread-access)). It was first built as a person x (campus x whole-campus/ICM/ISMIN/FSSS/PDIS/Autre) grid of checkboxes; the document-reviewer list stayed a separate capability (its `document_reviewer_grants` rows were NOT moved: it is a different capability - public documents - and still open to BDE super-admins, who do not see the grid).
+- **UI**: `/admin/read-access` replaces `/admin/document-reviewers`. Since 2026-10-16 it is two tabs drawn by one template - a card per named reader with their campuses and formations as chips, edited in a sheet, each change saved at once with an undo toast, the journal folded under the list - and the document reviewers in the other tab ([admin](frontend/modules/admin.md#read-access-adminread-access)). It was first built as a person x (campus x whole-campus/ICM/ISMIN/FISA/PDIS/Autre) grid of checkboxes; the document-reviewer list stayed a separate capability (its `document_reviewer_grants` rows were NOT moved: it is a different capability - public documents - and still open to BDE super-admins, who do not see the grid).
 - **Proof**: `spaces/read-grants.integration.spec.ts` (real PostgreSQL, `SOCIAL_IT_DATABASE_URL`): per-post matrix over four named readers, personal posts never visible, no-grant readers unchanged, gate, agenda, no notification, the directory per grantee and the plain predicate unwidened, revocation, unique key, idempotent migration; `read-grants.service.spec.ts` for the writes.
 - **THE WRITE BOUNDARY (review of 2026-10-08, user decision "read + react/comment")**: a grant lets its holder **read and react: YES; comment and like a comment: YES only with their switch "voit les commentaires" on (2026-11-04, next bullet); vote in a poll, republish, publish: NO.** `postVisibleToViewerSql` counts the grant by default (every read) and takes an explicit `readGrants: false` for the writes a grant never opened. `PostsService.assertVisible(postId, viewer, intent)` has a REQUIRED intent: `'READ_OR_REACT'` (post by id, calendar link, reaction), `'COMMENT'` (list, write, edit and like a comment, report a comment - the grant counts, then the comments predicate of the next bullet) or `'VOTE'` (the poll vote, grant-free). `RepublicationsService.assertVisibleTo` is grant-free: a grantee who also publishes as some association X cannot republish into X a post only the grant shows them (404, like any post they cannot see). Publishing a post is unchanged and stays through an institution (D31). Proof: `read-grants.integration.spec.ts` (read-or-react vs vote over every post and reader), `republications.integration.spec.ts` (a grantee who is POST_AS of an association is refused, no row written), `posts.service.visibility.spec.ts` (the SQL of `'VOTE'` has no `read_grants`), `posts.controller.visibility.spec.ts` (each route passes its intent). **Narrowed on 2026-11-04 for comments** - next bullet.
 - **COMMENTS AND PEOPLE OF A GRANT-ONLY POST (the 2026-11-04 amendment, [decisions](#the-nominative-read-grants---the-decisions-user-2026-10-07-moved-from-the-backlog-2026-10-08))**. ONE predicate, `commentsWithheldFromViewerSql(post, viewer)` in `spaces/reader-spaces.ts`, the posts' half of the ONE definition of "withheld" (`withheldFromGrantOnlyReaderSql`, shared with the live chat - next bullet): the viewer holds a grant, their switch is OFF (`readerSeesGrantCommentsSql`: no `read_grant_readers` row with `sees_comments`), the post is visible WITH grants and NOT visible WITHOUT them (neither arm widened for an admin since 2026-11-14: a platform admin is withheld from as any named reader, and reads the comments only by the moderation read, which skips this term; the live chat's half keeps its admin exemption, and a reader who also reaches the post natively - own space, membership, republication, accepted follow, member repost - keeps everything). It composes with the "Entre étudiants" gate ([as built](#the-students-only-switch-as-built-owner-2026-11-04)) with no term of its own: the gate sits INSIDE `postVisibleToUserSql` and closes the grant door on such a post, so there the two visibility arms agree (no grant door either way) and the predicate is never true: a named reader who reaches it only through a grant - a student holding a grant on another cell included - never opens it, and one who reaches it natively keeps everything; a live has no students-only column, so the live half below is unaffected. Its consumers, each asking it and nothing else:
@@ -2780,8 +3094,10 @@ ordinary review.
   follower" are live, and each user should be told once that followers now see their posts across
   spaces. Proof: WP-F5's matrix, and the Opus review.
 - **Notification volume.** A follow request is one push to one person; a repost notifies only the
-  newly reached, under the D38 lock, so a repost of a widely seen post notifies almost nobody.
-  Proof: the newly-reached spec counting zero for readers who already saw the post.
+  readers the ledger does not hold, under the D38 lock, so a repost of a widely seen post notifies
+  almost nobody (a member repost: the newly reached; an association's repost since 2026-12-03: also
+  the never-told, [at most one announce-family notice per person per post](#the-repost-audience-owner-2026-12-03-amending-d38)).
+  Proof: the specs counting zero for readers who already have a row.
 
 ### WP-F5 - accepted followers read across spaces, as built (2026-10-31)
 
@@ -3205,7 +3521,7 @@ Seven decisions on the audience of associations, lists and institutions (the las
 
 ### The nominative read grants - the decisions (user, 2026-10-07; moved from the backlog 2026-10-08)
 
-WP7 of this plan (D24: grants only ADD, a global admin grants across spaces). Cases named: the director of the ME, the ME communication and the School's student liaison reading the posts of associations but not the personal posts of students; a director of formations reading the associations of Saint-Etienne and Gardanne. Decisions: (1) a grid of checkboxes per person shaped like `/admin/spaces` (campus x formation, and whole campus); (2) it covers the posts of associations, lists AND institutions of the ticked spaces - an institution of ANOTHER campus too - with comments, reactions, events and agenda; (3) NEVER the personal posts of students; (4) readers may react and comment; (5) a global admin grants, the grant ADDS and never removes; (6) staff without a cursus see nothing more by default, the named ones do (closes the staff-feed question); (7) no end date, the list of named readers is internal (global admins only), and a journal keeps who granted what to whom and when. The user's "ISTP" is FSSS. Named readers only READ and react, and get NO notifications for their perimeter (answers of 2026-10-07). As built: WP-C above.
+WP7 of this plan (D24: grants only ADD, a global admin grants across spaces). Cases named: the director of the ME, the ME communication and the School's student liaison reading the posts of associations but not the personal posts of students; a director of formations reading the associations of Saint-Etienne and Gardanne. Decisions: (1) a grid of checkboxes per person shaped like `/admin/spaces` (campus x formation, and whole campus); (2) it covers the posts of associations, lists AND institutions of the ticked spaces - an institution of ANOTHER campus too - with comments, reactions, events and agenda; (3) NEVER the personal posts of students; (4) readers may react and comment; (5) a global admin grants, the grant ADDS and never removes; (6) staff without a cursus see nothing more by default, the named ones do (closes the staff-feed question); (7) no end date, the list of named readers is internal (global admins only), and a journal keeps who granted what to whom and when. Named readers only READ and react, and get NO notifications for their perimeter (answers of 2026-10-07). As built: WP-C above.
 
 **AMENDED BY THE OWNER ON 2026-11-14 - decision (2), what a grant covers.** Beside the posts and the agenda, a grant opens the association directory, the shop and the partnerships of the ticked cells, with no per-person switch. As built: [a grant opens everything of its cell](#a-grant-opens-everything-of-its-cell-owner-2026-11-14).
 

@@ -34,6 +34,7 @@ import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
+import { CANARI_NOTIFICATION_ICON_SRC } from '$lib/utils/systemActor';
 import { systemNotificationsBlockedAnnounceOnce } from '$lib/utils/systemNotificationsBlocked';
 import {
   isPermissionGranted,
@@ -132,6 +133,16 @@ export function useNotifications() {
    * notified about, overwritten in place because the id is a pure function of the conversation.
    */
   const notifTargetsById = new SvelteMap<number, string>();
+  /**
+   * Notification id -> what a tap opens, for a page notification that is not a conversation's (a new
+   * school mail, mail lot 4). Routed by the SAME listener as the table above, so neither answers
+   * "not ours" for the other's taps. One entry per mail notified, overwritten by a repost; emptied
+   * when the mail client ends (a Canari sign-out, an account switch - {@link forgetNotificationTaps}),
+   * so a tap never opens the previous account's Mail tab. A plain Map: only the tap listener reads
+   * it, never a template.
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read by the tap listener only, never rendered
+  const notifOpensById = new Map<number, () => void>();
   let notifTapListenerArmed = false;
   let notifIdentityMissingAnnounced = false;
 
@@ -172,10 +183,15 @@ export function useNotifications() {
         // routes and selects. A `goto` here, on a layout where the conversation is an overlay (a
         // phone, or a narrow window), drained the overlay the landing had just opened
         // (`shareLanding.ts`, 2026-10-27). A tap routed nowhere says so to the resume's hold.
-        const outcome = routePageNotificationTap(action, notifTargetsById, (target) => {
-          console.log(`[NOTIF] Tap on ${target}: landing published`);
-          notifNav.navigate(target);
-        });
+        const outcome = routePageNotificationTap(
+          action,
+          notifTargetsById,
+          (target) => {
+            console.log(`[NOTIF] Tap on ${target}: landing published`);
+            notifNav.navigate(target, 'notif-click');
+          },
+          notifOpensById
+        );
         if (outcome === 'no-identity') {
           // ANNOUNCED ONCE PER SESSION. The cause is a property of the platform, not of the tap,
           // so repeating it per tap says nothing new and buries what does.
@@ -409,7 +425,7 @@ export function useNotifications() {
 
     // Publishing the target is all a tap does - the landing effect routes (see the tap listener).
     const onTap = () => {
-      notifNav.navigate(groupId);
+      notifNav.navigate(groupId, 'notif-click');
       try {
         window.focus();
       } catch (e) {
@@ -450,6 +466,7 @@ export function useNotifications() {
         // answered or ends (requireInteraction keeps it on screen otherwise).
         incomingCallNotification = n;
         n.onclick = () => {
+          console.log(`[NOTIF] web call notification for ${groupId} clicked - landing published`);
           onTap();
           n.close();
           incomingCallNotification = null;
@@ -972,8 +989,12 @@ export function useNotifications() {
             /* ignore */
           }
           // Publishing the target is all a click does - the landing effect routes (see the tap
-          // listener).
-          if (conversationId) notifNav.navigate(conversationId);
+          // listener). Said, because a selection that changed under the reader's typing has to be
+          // told from one the reader clicked for (1.8.3 web log, 2026-11-28).
+          console.log(
+            `[NOTIF] web notification for ${convKey} clicked - ${conversationId ? 'landing published' : 'it names no conversation, nothing opens'}`
+          );
+          if (conversationId) notifNav.navigate(conversationId, 'notif-click');
           n.close();
         };
         const held = holdRaisedReaction(channelId, conversationId, {
@@ -999,7 +1020,75 @@ export function useNotifications() {
     }
   }
 
+  /**
+   * Routes a tap on the page notification `id` (posted by the plugin on iOS or a desktop) to `open`,
+   * through the one tap listener this session has - armed here if no chat notification armed it yet.
+   */
+  function routeNotificationTapTo(id: number, open: () => void): void {
+    notifOpensById.set(id, open);
+    armNotificationTapListener();
+  }
+
+  /**
+   * Forgets what a tap on a page notification that is not a conversation's would open: the mail
+   * client ended, and its notices must not open the next account's Mail tab.
+   */
+  function forgetNotificationTaps(): void {
+    if (notifOpensById.size)
+      Log.d('NOTIF', `${notifOpensById.size} page notification tap(s) forgotten`);
+    notifOpensById.clear();
+  }
+
+  /**
+   * Raises a NEW SCHOOL MAIL's banner on the web and a Tauri desktop or iPhone (mail lot 4) - here,
+   * because this composable is the ONE builder those engines have (`singleBuilder.test.ts`); Android
+   * posts it natively (`MailWatchBridge.kt`). A tap runs `open`: through the one tap listener on
+   * Tauri, through the banner's own click on the web.
+   *
+   * @returns whether a banner was raised (`false`: the permission is not granted).
+   */
+  async function sendMailNotification(notice: {
+    notifId: number;
+    tag: string;
+    title: string;
+    body: string;
+    open: () => void;
+  }): Promise<boolean> {
+    if (isTauriRuntime()) {
+      if (!(await isPermissionGranted())) return false;
+      routeNotificationTapTo(notice.notifId, notice.open);
+      await sendNotification({
+        id: notice.notifId,
+        title: notice.title,
+        body: notice.body,
+        // Never Android (its mail notices are native), but one shape for every Tauri post.
+        largeBody: notice.body,
+        icon: NOTIFICATION_ICON,
+      });
+      return true;
+    }
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    const shown = new Notification(notice.title, {
+      body: notice.body,
+      tag: notice.tag,
+      // The school-mail banner (not a system notice): the app's own icon, as the page's favicon.
+      icon: CANARI_NOTIFICATION_ICON_SRC,
+    });
+    shown.onclick = () => {
+      try {
+        window.focus();
+      } catch (err) {
+        Log.d('NOTIF', `the window could not take the focus (${String(err)})`);
+      }
+      notice.open();
+      shown.close();
+    };
+    return true;
+  }
+
   return {
+    sendMailNotification,
+    forgetNotificationTaps,
     playNotificationTone,
     playSendTone,
     playReceiveTone,

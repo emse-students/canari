@@ -9,17 +9,23 @@
  * deletion disappears at once instead of being resurrected from the stored snapshot. Salons are not
  * here: they are not stored on the device (`community-open-budget.md`).
  */
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
 import { getStorage, type ConversationMeta } from '$lib/db';
 import type { Conversation } from '$lib/types';
 import { isDeletedAccountHere } from '$lib/utils/deletedAccountMarker';
 import {
+  compareConversationRecency,
   conversationRecency,
-  deriveConversationIdentity,
+  type RecencyFields,
+  resolveStoredConversationPresentation,
   resolveConversationListPresentation,
 } from '$lib/utils/chat/conversations';
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
 import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder.svelte';
 import { previewContentOf } from '$lib/utils/chat/listPreview';
+import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
+import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
 
 /** One conversation as a list outside the chat page draws it. */
 export interface HeldConversation {
@@ -35,22 +41,13 @@ export interface HeldConversation {
   lastMessageContent?: string;
   /** Newest message time (ms), for the tile's relative time. */
   lastActivityAt?: number;
+  /** What the ONE list order reads (`compareConversationRecency`): the live row, or the stored one's facts. */
+  order: RecencyFields & { id: string };
 }
 
 /** A stored conversation row, named as the conversation list names it. */
 export function heldConversationFromMeta(meta: ConversationMeta, uid: string): HeldConversation {
-  const identity = deriveConversationIdentity(meta.name, uid, meta.id);
-  const pres = resolveConversationListPresentation(
-    {
-      id: meta.id,
-      name: meta.name,
-      contactName: identity.contactName,
-      conversationType: identity.conversationType,
-      directPeerId: identity.directPeerId,
-      metaName: meta.name,
-    },
-    uid
-  );
+  const pres = resolveStoredConversationPresentation(meta, uid);
   return {
     meta,
     contactId: pres.contactId,
@@ -60,6 +57,16 @@ export function heldConversationFromMeta(meta: ConversationMeta, uid: string): H
     isReady: meta.lifecycle === 'active',
     unreadCount: 0,
     imageMediaId: null,
+    // A stored row holds no messages: the server's fact decides its tier, as for a live stub.
+    order: {
+      id: meta.id,
+      messages: [],
+      lastMessageAt: meta.updatedAt,
+      startedAt: meta.startedAt,
+      serverLastMessageAt: meta.serverLastMessageAt,
+      // A legacy meta (no field) keeps its stored position, as `restoredConversationRow` does.
+      hasRealMessage: meta.hasRealMessage ?? true,
+    },
   };
 }
 
@@ -108,6 +115,7 @@ export function heldConversationFromLive(
       baseline?.lastMessageContent,
     lastActivityAt:
       conv.messages?.length > 0 ? conversationRecency(conv) : baseline?.lastActivityAt,
+    order: conv,
   };
 }
 
@@ -131,7 +139,7 @@ export function mergeHeldConversations(input: {
       byId.set(key, heldConversationFromLive(key, conv, input.uid, byId.get(key)));
     }
   }
-  return [...byId.values()].sort((a, b) => b.meta.updatedAt - a.meta.updatedAt);
+  return [...byId.values()].sort((a, b) => compareConversationRecency(a.order, b.order));
 }
 
 /**
@@ -163,4 +171,16 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
     .filter((meta) => !isChannelConversationId(meta.id))
     .filter((meta) => !isHiddenFromList(meta.id, meta.lifecycle))
     .map((meta) => heldConversationFromMeta(meta, uid));
+}
+
+/**
+ * Opens a held conversation on the chat page: the reader's gesture first (an older landing, a carried
+ * restore or a running creation gives way to it, `readerGesture.ts`), then the ask is written and
+ * `/chat` is reached. The posts mini panel's row and the universal search's Discussions hit are the
+ * same press.
+ */
+export function openHeldConversation(id: string): void {
+  noteReaderGesture({ label: `${id.slice(0, 8)}...`, from: 'pending-open', releaseLanding: true });
+  requestConversationOpening(id, sessionStorage);
+  void goto(resolve('/chat'));
 }

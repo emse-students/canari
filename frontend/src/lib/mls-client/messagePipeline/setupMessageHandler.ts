@@ -42,21 +42,28 @@ import { noteUnackedFrame, refusedBacklogIsQueued } from './unackedFrames';
 import type { IStorage, StoredMessage } from '$lib/db';
 import { saveMessagesIfAbsentIsolated } from '$lib/db/rowWriteFailure';
 import type { ChatMessage } from '$lib/types';
-import { frameFingerprint, hasFrameBeenProcessed, noteFrameProcessed } from '../inboundFrameLedger';
+import {
+  frameFingerprint,
+  hasFrameBeenProcessed,
+  noteFrameProcessed,
+  takeFrameDispatchFailed,
+} from '../inboundFrameLedger';
 import {
   answerAfterMailboxDrained,
   isReconcileRaised,
+  noteOwnDeviceLive,
   raiseReconcile,
 } from '$lib/utils/chat/historyReconcile';
 import { digestIdentity } from '$lib/utils/chat/historyDigestRendezvous';
 import { retryOverheardPull } from '$lib/utils/chat/historyDiffAnswer';
 import { takeOwedPulls } from '$lib/utils/chat/historyOverheardPull';
-import { forgetHistoryAsks, noteJoinSolicited } from '$lib/utils/chat/historyAddressing';
+import { noteJoinSolicited, startHistoryAskSession } from '$lib/utils/chat/historyAddressing';
 import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
 import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/backgroundJoins';
 import {
   hasHistoryFrameBeenConsumed,
   markHistoryFrameConsumed,
+  retractFrameConsumed,
   noteFrameConsumed,
 } from '$lib/utils/chat/history';
 import type { IncomingDeliveryMeta } from '../incomingDelivery';
@@ -68,6 +75,7 @@ import { receiveSkipBudgetFromServer } from '../receiveCheckpointSkip';
 import { installMlsStatePersisterLifecycle } from '../mlsStatePersisterLifecycle';
 import { registerMlsStatePersister } from '../mlsStatePersisterRegistry';
 import { applyReactionFrame } from './reactionFrame';
+import { createCatchupWrites } from './catchupWrites';
 import { isLiveDelivery } from '$lib/utils/chat/reactionNotification';
 import type { MessageHandlerDeps } from './deps';
 import {
@@ -83,7 +91,7 @@ import {
   externalCommitAwaitsVerdict,
 } from '$lib/utils/chat/externalCommitVerdict';
 import { isDistributionGroupMeta } from '$lib/utils/chat/groupLifecycle';
-import type { GroupMeta, IMlsService } from '../IMlsService';
+import type { GroupMeta, IMlsService, InvitationReportOutcome } from '../IMlsService';
 import type { RowOwed } from '../rowsOwed';
 import { channelScope, workspaceScope } from '../distributionScope';
 import { workspaceForChannel } from '$lib/utils/graine/runtime';
@@ -186,7 +194,21 @@ function forgetLegacyAdmissionFreeze(log: (msg: string) => void): void {
   }
 }
 
-export function setupMessageHandler(deps: MessageHandlerDeps): void {
+export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
+  // THE CATCH-UP'S BATCHED STORE WRITES (`catchupWrites.ts`): registered here, BEFORE the UI render
+  // buffer's observer (sessionAuth), so on a close and on a hold they land first. One handed in
+  // (a test) is registered all the same, never replaced.
+  const catchupWrites =
+    handlerDeps.catchupWrites ??
+    createCatchupWrites({
+      storage: handlerDeps.storage,
+      deviceKey: handlerDeps.deviceKey,
+      conversations: handlerDeps.conversations,
+      saveConversation: handlerDeps.saveConversation,
+      log: handlerDeps.log,
+    });
+  const deps: MessageHandlerDeps = { ...handlerDeps, catchupWrites };
+  deps.mlsService.addBulkIngestObserver(catchupWrites);
   // No `userId` here any more: its only consumer at this scope was the state persister's config, and
   // the platform now owns where a checkpoint lands (`IMlsService.persistCheckpoint`). The handlers
   // further down re-destructure their own from `deps`.
@@ -197,8 +219,10 @@ export function setupMessageHandler(deps: MessageHandlerDeps): void {
   resetEpochGapRegistry();
   // Same rationale for the recovery cooldowns: a re-login must not inherit a stale throttle.
   resetReAddCooldowns();
-  // And the open history asks: an addressed answer is accepted only by the session that asked.
-  forgetHistoryAsks();
+  // And the open history asks: an answer is OPENED only by the page that asked, but the account's
+  // durable records are bound, so an admission an earlier page recorded still solicits its push and
+  // an answer to an ask an earlier page made is told from a forgery (`historyAddressing.ts`).
+  startHistoryAskSession(deps.userId, () => mlsService.getDeviceId());
   // And what a dev build of #2815 left behind (review of #2817): nothing reads it any more.
   forgetLegacyAdmissionFreeze(log);
 
@@ -302,6 +326,7 @@ export function setupMessageHandler(deps: MessageHandlerDeps): void {
           pendingBuffer,
           startRecovery,
           admittedAt: deliveryMeta?.queuedCreatedAt,
+          queuedMessageId: deliveryMeta?.queuedMessageId,
         });
       }
 
@@ -399,6 +424,11 @@ interface WelcomeArgs {
    * break by id). The joined row's ordering seed - see {@link admissionSeed}.
    */
   admittedAt: number | undefined;
+  /**
+   * This Welcome's queue row id, when the delivery carried one: named by the ask a failed install
+   * leads to (`ReAddOptions.spentWelcomeId`), so the server acknowledges it before a member answers.
+   */
+  queuedMessageId: string | undefined;
 }
 
 /**
@@ -499,7 +529,8 @@ async function settleOwnExternalCommit(
  * owed" and its own next load joins by external commit - the door it had before section 20. Opening
  * that door from here would be a second path for one failure.
  *
- * Always ACKed, like every Welcome: its KeyPackage is consumed and it cannot be reprocessed.
+ * ACKed once its join report is answered ({@link reportOwnSeatActive}), or on a failed install: its
+ * KeyPackage is consumed and it cannot be reprocessed.
  */
 async function handleDistributionWelcome(args: {
   content: Uint8Array;
@@ -523,12 +554,8 @@ async function handleDistributionWelcome(args: {
   // No row: the session's own registration is what classified the group, and it stays untouched.
   if (groupMeta) registerFromServerRow(mlsService, groupId, groupMeta);
 
-  const promote = () =>
-    mlsService
-      .updateInvitationStatus(mlsService.getDeviceId(), userId, groupId, 'active')
-      .catch((e: unknown) =>
-        log(`[WELCOME] key group ${short}... membership not promoted: ${String(e).slice(0, 120)}`)
-      );
+  // Answered before the ACK, as a conversation's join ({@link reportOwnSeatActive}).
+  const promote = () => reportOwnSeatActive(mlsService, userId, groupId, log, 'key-group Welcome');
 
   // SETTLED BEFORE IT IS READ: a group this device's own external commit holds while the gate has
   // not answered is not joined yet, and a refusal drops it - so the Welcome waits for that answer
@@ -544,9 +571,8 @@ async function handleDistributionWelcome(args: {
       log,
     })) !== false;
   if (live) {
-    void promote();
     log(`[WELCOME] key group ${short}... already held - redelivered Welcome ignored (idempotent)`);
-    return true;
+    return promote();
   }
 
   const installed = await mlsService.runUnderMlsLock(async () => {
@@ -578,18 +604,70 @@ async function handleDistributionWelcome(args: {
   }
   if (!installed) return true;
 
-  void promote();
   log(
     `[WELCOME] key group ${short}... installed at epoch ${mlsService.getEpoch(groupId)} - seeds on it now open here`
   );
+  return promote();
+}
+
+/**
+ * Reports this device's seat in `groupId` as `active` - the join a Welcome just gave it - and says
+ * whether the Welcome may now be ACKNOWLEDGED.
+ *
+ * THE REPORT IS ANSWERED BEFORE THE WELCOME LEAVES THE QUEUE, and that order is what the commit gate
+ * relies on: it refuses a member's Add of a device whose seat is `active` or whose admission's
+ * Welcome is still queued (`admit_redundant`), and lets one through for an admitted `pending` seat
+ * with NO Welcome queued - the shape of a Welcome spent without a join. A device that ACKed after a
+ * report nobody answered would wear that shape while holding a fresh leaf, and a stale ask drained
+ * then would replace it. So:
+ *
+ * - `reported`, `refused` (an answer no retry changes - said by the report itself): ACK;
+ * - `unanswered` (transport, 5xx) or a throw (an unresolved identity, `assertResolvedIdentity`):
+ *   HOLD the ACK. The Welcome stays queued - the gate keeps refusing a re-Add as `welcome_queued` -
+ *   and is redelivered at the next drain, where the held group takes the idempotent path and reports
+ *   again.
+ */
+async function reportOwnSeatActive(
+  mlsService: MessageHandlerDeps['mlsService'],
+  userId: string,
+  groupId: string,
+  log: (message: string) => void,
+  context: string
+): Promise<boolean> {
+  let outcome: InvitationReportOutcome;
+  try {
+    outcome = await mlsService.updateInvitationStatus(
+      mlsService.getDeviceId(),
+      userId,
+      groupId,
+      'active'
+    );
+  } catch (e) {
+    log(
+      `[WARN] [WELCOME] ${groupId.slice(0, 8)}... ${context}: the join could not be reported (${e instanceof Error ? e.name : typeof e}) - Welcome NOT acknowledged, redelivered and reported again: ${String(e).slice(0, 120)}`
+    );
+    return false;
+  }
+  if (outcome.kind === 'unanswered') {
+    log(
+      `[WARN] [WELCOME] ${groupId.slice(0, 8)}... ${context}: the join report got no answer (status ${outcome.status ?? 'none'}) - Welcome NOT acknowledged, redelivered and reported again`
+    );
+    return false;
+  }
+  if (outcome.kind === 'refused') {
+    log(
+      `[WELCOME] ${groupId.slice(0, 8)}... ${context}: the join report was refused (${outcome.reason ?? outcome.code ?? outcome.status}) - an answer; Welcome acknowledged`
+    );
+  }
   return true;
 }
 
 /**
  * Processes a Welcome message - for a known or unknown group.
  *
- * Always ACKed: a failing Welcome cannot be reprocessed
- * (key package consumed). We request a re-invitation if needed.
+ * ACKed once the join's report is ANSWERED ({@link reportOwnSeatActive}) - held while it is not - and
+ * always on a failing Welcome, which cannot be reprocessed (key package consumed); a re-invitation is
+ * requested if needed.
  */
 async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   const {
@@ -602,6 +680,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     pendingBuffer,
     startRecovery,
     admittedAt,
+    queuedMessageId,
   } = args;
   const {
     mlsService,
@@ -710,10 +789,15 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // the foreground the Welcome is redelivered but the group is already local -> we land here.
     // Without this call its dm_device_group_memberships row stays 'pending', so recipient
     // resolution (status='active') EXCLUDES it: it never receives messages in realtime or by push
-    // (only through the history catch-up on reload). Fire-and-forget, idempotent.
-    void mlsService
-      .updateInvitationStatus(mlsService.getDeviceId(), userId, terminalId, 'active')
-      .catch(() => {});
+    // (only through the history catch-up on reload). Idempotent, and ANSWERED BEFORE THE ACK like the
+    // install's own report below ({@link reportOwnSeatActive}): unanswered, the Welcome is held.
+    const heldReported = await reportOwnSeatActive(
+      mlsService,
+      userId,
+      terminalId,
+      log,
+      'redelivered Welcome of a held group'
+    );
     // HELD BECAUSE THE PUSH SERVICE JOINED IT, which the app was told at its start
     // (`backgroundJoins.ts`): this redelivery is the first Welcome the page sees for the group, so it
     // is the admission the background join made - the inviter's push solicited (from the user this
@@ -730,7 +814,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     log(
       `[WELCOME] ${terminalId.slice(0, 8)}… already held - redelivered Welcome ignored (idempotent)`
     );
-    return true;
+    return heldReported;
   }
 
   // Critical WASM section under the MLS lock. The recovery checks above run outside the lock
@@ -744,6 +828,10 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
   // failure into `deferredRecovery`; it is executed once the lock is released. [[recovery-outside-lock]]
   // A 1:1 re-keyed by this Welcome: its stored rows move AFTER the lock (`runPendingRekey` below).
   let pendingRekey: PendingRekey | null = null;
+  // THE JOIN IS REPORTED AND ANSWERED BEFORE THE WELCOME IS ACKNOWLEDGED ({@link
+  // reportOwnSeatActive}). Started under the lock with the install, awaited after it (network is never
+  // awaited under the MLS mutex), and an unanswered report HOLDS the ACK.
+  let reportJoined: Promise<boolean> | null = null;
   const deferredRecovery = await mlsService.runUnderMlsLock<
     DeferredRecovery | null | typeof OWN_JOIN_TOOK_THE_LOCK
   >(async () => {
@@ -790,7 +878,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       );
       const seed = admissionSeed(admittedAt, joinedGroupId, log);
 
-      // FIX 1 — Add the conversation to the map early, to avoid the race between the Welcome
+      // FIX 1 - Add the conversation to the map early, to avoid the race between the Welcome
       // (which adds the group to WASM) and the arrival of system messages
       // (a channel invitation card, say) that need handleKnownGroup to find the conversation.
       if (!deps.conversations.has(joinedGroupId)) {
@@ -817,7 +905,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
         saveConversation(joinedGroupId).catch(() => {});
       }
 
-      // FIX 4 — Drain the orphan messages that arrived before the conversation was in the map
+      // FIX 4 - Drain the orphan messages that arrived before the conversation was in the map
       // (system message / Welcome race).
       deps.drainOrphanMessages?.(joinedGroupId);
 
@@ -854,9 +942,13 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // THE RESIDUAL RISK IS NAMED RATHER THAN PAPERED OVER: an inviter that dies between sending
       // the Welcome and registering the joiner leaves a member in the MLS tree with no server-side
       // membership. This line did not protect against that and could not; it is in the backlog.
-      void mlsService
-        .updateInvitationStatus(mlsService.getDeviceId(), userId, joinedGroupId, 'active')
-        .catch(() => {});
+      reportJoined = reportOwnSeatActive(
+        mlsService,
+        userId,
+        joinedGroupId,
+        log,
+        'installed Welcome'
+      );
 
       // groupMeta already fetched above - no second HTTP call.
       // H3: under the per-group lock so it does not interleave with a concurrent operation on the
@@ -926,7 +1018,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
                   settleRow();
                 } else if (appMsg.system) {
                   if (!keepsRowOwed(appMsg)) settleRow();
-                  // FIX 2 — Replay the system messages buffered before the Welcome
+                  // FIX 2 - Replay the system messages buffered before the Welcome
                   const event = appMsg.system.event ?? '';
                   let data: any = {};
                   try {
@@ -1082,14 +1174,20 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // it as queued, and the membership row would read `welcome-queued` - a wait for the very Welcome
     // this device has spent, a whole watchdog cadence instead of the repair at once (review of
     // #2466). The fact is known here, so it is carried to where the reading is made.
-    startRecovery(rec.target, { welcomeHandled: true });
+    startRecovery(rec.target, {
+      welcomeHandled: true,
+      ...(queuedMessageId ? { spentWelcomeId: queuedMessageId } : {}),
+    });
   }
 
   // A storage walk of the old 1:1's whole history, which needs no MLS state: every group would wait
   // behind it under the lock.
   await runPendingRekey(pendingRekey, deps);
 
-  return true; // Always ACKed
+  // The join's report is ANSWERED before the ACK, or the Welcome is held (`reportJoined`).
+  if (reportJoined) return await reportJoined;
+
+  return true; // ACKed: a Welcome that failed cannot be reprocessed (its KeyPackage is consumed)
 }
 
 interface UnknownGroupArgs {
@@ -1201,6 +1299,9 @@ interface KnownGroupArgs {
 export const SYSTEM_EVENTS_OWING_THEIR_ROW: ReadonlySet<string> = new Set([
   'edit_message',
   'delete_message',
+  // The legacy reaction removal: `applyReactionFrame` awaits the store (a point read, a merge, the
+  // pending-mutation park) and nothing else, so a checkpoint must not land inside it.
+  'remove_reaction',
 ]);
 
 /**
@@ -1314,6 +1415,15 @@ async function handleKnownGroup({
    * the durable set is capped at 5 000 and survives it.
    */
   const handleUnreadableFrame = (reason: string, diagnosis: string): void => {
+    // A COPY OF A FRAME WHOSE DISPATCH THREW is not a duplicate: its generation is spent, its effect
+    // never landed (`retractFrameConsumed`). Asked first, and read once - one failure, one repair.
+    if (takeFrameDispatchFailed(groupId, fingerprint)) {
+      log(
+        `[MLS] LOST frame for ${convoKey.slice(0, 8)}… from ${sender}: it decrypted earlier in this session and its dispatch threw - its effect never landed (${reason}, frame ${fingerprint})`
+      );
+      void raiseReconcile(mlsService, groupId, log);
+      return;
+    }
     const seenLive = hasFrameBeenProcessed(groupId, fingerprint);
     // Named separately from `seenLive` so the log says WHICH path had already read this frame. A
     // duplicate is normal in both cases and a defect in neither, but "the replay got here first" and
@@ -1387,6 +1497,13 @@ async function handleKnownGroup({
    * way.
    */
   let consumedNoted = false;
+  /**
+   * Whether a throw from this frame's dispatch leaves its effect KEPT for a later write: a message
+   * (text, reply, media) whose add threw is kept by `useMessaging.addMessageToChat` with its
+   * `frameId`, so its marks stay. Anything else - a reaction, a system event, a call signal - has
+   * nobody keeping it, so its consumption is taken back ({@link retractFrameConsumed}).
+   */
+  let dispatchKeepsItsEffect = false;
   const noteConsumed = (): void => {
     if (consumedNoted) return;
     consumedNoted = true;
@@ -1492,7 +1609,12 @@ async function handleKnownGroup({
     // now, and the author's own digest supersedes the entry rather than spending it (see
     // `historyOverheardPull`). Silent when nothing is owed - which is nearly every frame.
     const liveAuthor = liveProofOfAuthor(sender, deliveryMeta, msg.system?.event);
-    if (liveAuthor) retryPullsOwedTo(liveAuthor, deps);
+    if (liveAuthor) {
+      retryPullsOwedTo(liveAuthor, deps);
+      // The same proof wakes a history reconciliation waiting on this device when it is one of OUR
+      // OWN other devices, which presence cannot report (`noteOwnDeviceLive`).
+      noteOwnDeviceLive(liveAuthor);
+    }
 
     // THE AUTHOR'S SIGNATURE, KEPT WITH WHAT IT PROVES - and only on mls-core's `verified`, which
     // checked it against this frame's MLS sender. A history bundle this device writes later can then
@@ -1502,6 +1624,7 @@ async function handleKnownGroup({
     // THE DISPATCH HAS ITS OWN CATCH (review of #3851): a throw from here on is NOT a decrypt
     // failure - the frame decrypted and its generation is spent - so the arms below that read one
     // (a re-add, an ack) must never see it. Classified HERE, by position, as a type.
+    dispatchKeepsItsEffect = Boolean(msg.text || msg.reply || msg.media);
     try {
       // NO ROW, OR A DISPATCH THAT MAY AWAIT A CHECKPOINT: settled BEFORE it ({@link keepsRowOwed}).
       if (!keepsRowOwed(msg)) settleRow();
@@ -1539,15 +1662,19 @@ async function handleKnownGroup({
               conversations,
               messageReactions,
               log,
+              catchupWrites: deps.catchupWrites,
             },
             convoKey,
             sender,
             msg.reaction,
             authorship,
-            deliveryMeta?.queuedCreatedAt
+            deliveryMeta?.queuedCreatedAt,
+            deliveryMeta?.queuedMessageId
           );
         } finally {
-          // A reaction is what this frame leaves on disk: stored (or kept pending) by now.
+          // A reaction is what this frame owes the disk: stored, kept pending, or - inside a catch-up
+          // window - held by the catch-up ledger, which every checkpoint's hold writes first (and
+          // refuses the checkpoint when it cannot), so the row is covered either way.
           settleRow();
         }
         // The frame trigger of a reaction notification: the decision is the caller's
@@ -1560,6 +1687,7 @@ async function handleKnownGroup({
           at: Number(msg.reaction.at ?? 0),
           removed: msg.reaction.removed === true,
           changed: outcome.changed,
+          parked: outcome.parked,
           // The row this device holds, else the author the frame states (`target_author_id`).
           messageAuthorId: outcome.messageAuthorId ?? (msg.reaction.targetAuthorId || null),
           authorLookupFailed: outcome.storeFailed,
@@ -1640,6 +1768,19 @@ async function handleKnownGroup({
         e.cause
       );
       noteUnackedFrame(groupId, 'dispatch-failed');
+      // ITS REDELIVERY MUST READ AS A LOSS, NOT A DUPLICATE (review of #3851): nothing keeps the
+      // effect of a frame that carried no message, so the marks that would call its next copy
+      // "already read" are taken back - that copy raises the reconcile instead of a silent ack.
+      if (consumedNoted && !dispatchKeepsItsEffect) {
+        retractFrameConsumed(userId, groupId, fingerprint);
+        // AND A CHECKPOINT AFTER IT (review of #4382): one taken during the dispatch's awaits may have
+        // made the mark durable already, and the retraction is only in memory until the next one - a
+        // kill before it, and the reload reads the mark back and acks the copy as a duplicate.
+        statePersister.persistNow('retraction');
+        log(
+          `[MLS] Frame ${fingerprint} of ${convoKey.slice(0, 8)}… carried no message and its dispatch threw - its consumption is taken back, so its redelivery is judged a loss and reconciled`
+        );
+      }
       return false;
     }
     const err = String(e);

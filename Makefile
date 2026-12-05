@@ -1,4 +1,4 @@
-.PHONY: garage-reset lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts bench-mls clean run-ci lint-frontend
+.PHONY: garage-reset local-stack-up apply-local-migrations lint-ci-scripts check-services all install install-node install-bun install-rust install-oxvelte install-wasm-pack install-frontend install-services install-hooks setup-env setup-env-prod local-env production production-check build-frontend reload-services test test-gateway test-history test-frontend test-android test-harness test-ci-scripts bench-mls clean run-ci lint-frontend
 
 # Cible par défaut : installation complète et déploiement LOCAL
 .DEFAULT_GOAL := all
@@ -331,6 +331,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
+	@bun .github/scripts/tests/no-long-dashes.test.mjs
 	@bash .github/scripts/tests/compose-wiring.test.sh
 	@bash .github/scripts/tests/compose-logging.test.sh
 	@bun .github/scripts/tests/image-user.test.mjs
@@ -357,9 +358,13 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/deploy-env.test.sh
 	@bash .github/scripts/tests/env-from-prod.test.sh
 	@bash .github/scripts/tests/deploy-migrations.test.sh
+	@bash .github/scripts/tests/local-migrations.test.sh
+	@bun .github/scripts/tests/local-migrations.test.mjs
 	@bun .github/scripts/tests/migration-numbers.test.mjs
 	@bash .github/scripts/tests/deploy-registry-retry.test.sh
 	@bash .github/scripts/tests/deploy-replace.test.sh
+	@bash .github/scripts/tests/canari-housekeeping.test.sh
+	@bun .github/scripts/tests/canari-prune-scope.test.mjs
 	@if [ "$$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" = "Docker Desktop" ]; then \
 	echo "deploy-rolling.test.sh: NOT RUN under Docker Desktop - it measures a Linux engine's reload timing and fails here on it; CI runs it (docs/wiki/cicd.md#checks-at-commit-at-push-and-in-ci-only)"; \
 	else bash .github/scripts/tests/deploy-rolling.test.sh; fi
@@ -417,6 +422,9 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/api-error-cors.test.mjs
 	@bun .github/scripts/tests/nginx-body-buffer.test.mjs
 	@bun .github/scripts/tests/live-segments-route.test.mjs
+	@bun .github/scripts/tests/mail-relay-route.test.mjs
+	@bun .github/scripts/tests/school-mail-claim.test.mjs
+	@bun .github/scripts/tests/miconnect-flow-shell.test.mjs
 	@bun .github/scripts/tests/codeql-category.test.mjs
 	@bun .github/scripts/tests/declared-duplicates.test.mjs
 	@bun .github/scripts/tests/undeclared-duplicates.test.mjs
@@ -652,8 +660,22 @@ run-services:
 	@echo "${BLUE}🚀 Starting services…${RESET}"
 	@echo "${BLUE}ℹ️ call-service (SFU) démarré sur le port 3004${RESET}"
 	@$(LOCAL_COMPOSE) down --remove-orphans || true
-	@$(LOCAL_COMPOSE) up -d --build --remove-orphans
+	@$(MAKE) --no-print-directory local-stack-up
 	@$(MAKE) --no-print-directory check-services
+
+# THE ONE WAY THE LOCAL STACK COMES UP (run-services, reload-services, reset-services): containers
+# started, healthy, then the migration files replayed over the schema they just built.
+local-stack-up:
+	@$(LOCAL_COMPOSE) up -d --build --wait --remove-orphans || { $(MAKE) --no-print-directory check-services; exit 1; }
+	@$(MAKE) --no-print-directory apply-local-migrations
+
+# LES FICHIERS DE MIGRATION, REJOUÉS SUR LA BASE LOCALE (2026-11-30). Le schéma local vient de
+# `synchronize` ; sans ceci, une table que SEULE une migration crée (090, 071) n'existait jamais ici.
+# `up --wait` rend la main quand les services ont un healthcheck vert, donc quand leur schéma est
+# construit : c'est ce fait, pas une horloge, qui autorise le rejeu. Toute la logique et le pourquoi
+# sont dans le script (infrastructure/local/apply-local-migrations.sh).
+apply-local-migrations:
+	@LOCAL_COMPOSE="$(LOCAL_COMPOSE)" LOCAL_PROJECT="$(LOCAL_PROJECT)" bash infrastructure/local/apply-local-migrations.sh
 
 # `up -d` REND 0 DÈS QUE LES CONTENEURS SONT LANCÉS, PAS QUAND ILS TIENNENT (2026-09-02).
 # Mesuré ce jour-là : trois services NestJS sont sortis en (1) quelques secondes après le
@@ -676,13 +698,13 @@ check-services:
 reload-services:
 	@echo "${BLUE}🔄 Reloading services…${RESET}"
 	@$(LOCAL_COMPOSE) down --remove-orphans && \
-		$(LOCAL_COMPOSE) up -d --build --remove-orphans
+		$(MAKE) --no-print-directory local-stack-up
 	@echo "${GREEN}✅ Services rechargés${RESET}"
 
 reset-services:
 	@echo "${BLUE}🔄 Resetting services (stop + remove volumes)…${RESET}"
 	@$(LOCAL_COMPOSE) down -v --remove-orphans && \
-		$(LOCAL_COMPOSE) up -d --build --remove-orphans
+		$(MAKE) --no-print-directory local-stack-up
 	@echo "${GREEN}✅ Services reset${RESET}"
 
 # ── Garage (local object storage) ────────────────────────────────────────

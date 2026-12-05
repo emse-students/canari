@@ -2,7 +2,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { ClientIpThrottlerGuard } from '../guards/client-ip-throttler.guard';
@@ -25,12 +25,41 @@ describe('PushController - POST mls/push/register binds the registration to its 
   // The registration also sweeps the device's push envelopes (`sweepDeviceEnvelopes`): none here.
   const pushTokenRepo = {
     upsert: jest.fn().mockResolvedValue(undefined),
-    manager: { query: jest.fn().mockResolvedValue([{ n: 0 }]) },
+    update: jest.fn().mockResolvedValue(undefined),
+    createQueryBuilder: jest.fn(() => evictionQb),
+    manager: {
+      query: jest.fn().mockResolvedValue([{ n: 0 }]),
+      transaction: jest.fn((work: (m: unknown) => Promise<unknown>) =>
+        work({
+          getRepository: () => pushTokenRepo,
+          query: (...a: unknown[]) => (pushTokenRepo.manager.query as jest.Mock)(...a),
+        })
+      ),
+    },
+  };
+  /** The eviction's query builder: records its clauses, answers no evicted row unless a test says so. */
+  const evictionRaw: Array<{ userId: string; deviceId: string }> = [];
+  const evictionClauses: Array<[string, Record<string, unknown>]> = [];
+  const evictionQb = {
+    delete: jest.fn().mockReturnThis(),
+    from: jest.fn().mockReturnThis(),
+    where: jest.fn((sql: string, p: Record<string, unknown>) => {
+      evictionClauses.push([sql, p]);
+      return evictionQb;
+    }),
+    andWhere: jest.fn((sql: string, p: Record<string, unknown>) => {
+      evictionClauses.push([sql, p]);
+      return evictionQb;
+    }),
+    returning: jest.fn().mockReturnThis(),
+    execute: jest.fn(() => Promise.resolve({ raw: [...evictionRaw] })),
   };
   const emptyRepo = () => ({ findOne: jest.fn(), find: jest.fn(), save: jest.fn() });
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    evictionRaw.length = 0;
+    evictionClauses.length = 0;
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PushController],
@@ -92,5 +121,97 @@ describe('PushController - POST mls/push/register binds the registration to its 
       BadRequestException
     );
     expect(pushTokenRepo.upsert).not.toHaveBeenCalled();
+  });
+
+  /*
+   * ONE DESTINATION, ONE OWNER: a shared iPhone whose previous account signed out offline leaves a row
+   * naming the PushKit token; the next account registering it must not inherit that account's calls.
+   */
+  describe('a destination has one owner', () => {
+    it('deletes OTHER users rows naming the same token or VoIP token, in the registration transaction', async () => {
+      evictionRaw.push({ userId: 'user-A', deviceId: 'phone-A-long-device-id' });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await controller.registerPushToken(
+        { token: 'apns-token', deviceId: 'phone-1', platform: 'ios', voipToken: 'voip-V' },
+        'user-B',
+        SID
+      );
+      expect(pushTokenRepo.manager.transaction).toHaveBeenCalledTimes(1);
+      expect(evictionClauses).toEqual([
+        ['"userId" <> :userId', { userId: 'user-B' }],
+        [
+          '(token = :token OR "voipToken" = :voipToken)',
+          { token: 'apns-token', voipToken: 'voip-V' },
+        ],
+      ]);
+      // The eviction is named, never silent.
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('user=user-A'));
+      // The evicted device's envelopes are swept, or nothing would ever collect them.
+      expect(pushTokenRepo.manager.query).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.arrayContaining(['user-A', 'phone-A-long-device-id'])
+      );
+    });
+
+    it('applies the same rule to a token rotated through refresh-token', async () => {
+      // The refreshing device's own row is among the rows the lock statement returned.
+      pushTokenRepo.manager.query.mockResolvedValue([{ userId: 'user-B', deviceId: 'phone-1' }]);
+      jest
+        .spyOn(
+          controller as unknown as { verifyPushSecretAuth: () => Promise<void> },
+          'verifyPushSecretAuth'
+        )
+        .mockResolvedValue(undefined);
+      await controller.refreshPushTokenViaSecret('PushSecret x', {
+        userId: 'user-B',
+        deviceId: 'phone-1',
+        voipToken: 'voip-V',
+      });
+      expect(evictionClauses).toEqual([
+        ['"userId" <> :userId', { userId: 'user-B' }],
+        ['"voipToken" = :voipToken', { voipToken: 'voip-V' }],
+      ]);
+    });
+
+    it('locks every row it may touch, in id order, BEFORE it writes (no register/refresh deadlock)', async () => {
+      const order: string[] = [];
+      pushTokenRepo.manager.query.mockImplementation((sql: string) => {
+        if (/FOR UPDATE/.test(sql)) {
+          order.push(sql.includes('ORDER BY id FOR UPDATE') ? 'lock' : '?');
+        }
+        return Promise.resolve([{ n: 0 }]);
+      });
+      pushTokenRepo.upsert.mockImplementationOnce(() => {
+        order.push('write');
+        return Promise.resolve(undefined);
+      });
+      await controller.registerPushToken(body, 'user-B', SID);
+      expect(order).toEqual(['lock', 'write']);
+    });
+
+    it('matches on the token alone when the registration carries no VoIP token', async () => {
+      await controller.registerPushToken(body, 'user-B', SID);
+      expect(evictionClauses[1]).toEqual(['token = :token', { token: 'fcm-token' }]);
+    });
+
+    it('refuses a refresh whose own row is gone, writing and evicting nothing', async () => {
+      jest
+        .spyOn(
+          controller as unknown as { verifyPushSecretAuth: () => Promise<void> },
+          'verifyPushSecretAuth'
+        )
+        .mockResolvedValue(undefined);
+      pushTokenRepo.manager.query.mockResolvedValue([{ userId: 'user-X', deviceId: 'other' }]);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      await expect(
+        controller.refreshPushTokenViaSecret('PushSecret x', {
+          userId: 'user-B',
+          deviceId: 'phone-1',
+          voipToken: 'voip-V',
+        })
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pushTokenRepo.update).not.toHaveBeenCalled();
+      expect(evictionClauses).toEqual([]);
+    });
   });
 });

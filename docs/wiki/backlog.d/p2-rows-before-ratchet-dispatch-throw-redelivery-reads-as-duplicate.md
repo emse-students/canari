@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 Left by the fixes of #3851
 ([chat](../frontend/modules/chat.md#a-poison-row-is-dropped-not-kept-2026-11-19)). A frame that
 decrypted and whose dispatch then threw (`InboundDispatchError` in `handleKnownGroup`) is no longer read
@@ -19,3 +21,9 @@ fingerprints whose dispatch failed this session, which `handleUnreadableFrame` r
 id-addressed reconcile, `raiseReconcile`) instead of a duplicate - or refuse checkpoints while such a
 failure stands. A test that a redelivered frame whose first dispatch threw ends with a reconcile
 raised or its effect applied. **Size: 1 day.**
+
+**Built 2026-12-02 (#4382)** - a frame carrying no message whose dispatch threw has its consumption
+taken back (`retractFrameConsumed`), so its next copy, in the session or after a reload, raises the
+reconcile ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)). **Owed: the reading** - none by hand, because the path needs a dispatch that
+throws. The unit tests pin it, and an `its dispatch threw - its effect never landed` line in a phone's
+log is the field evidence when it happens.

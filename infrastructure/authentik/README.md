@@ -25,13 +25,19 @@ copies de retour arriere (dump, `.env`, journaux) restent 3 par type et 30 jours
 proprietaire, 2026-11-19), purgees par chaque release et par le job quotidien `drift`. Le compte du runner doit pouvoir lire et ecrire le `.env` de chaque stack
 ([MIGRATION](../MIGRATION.md)). Le detail et ses raisons : le
 [wiki](../../docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13).
+Depuis le 2026-11-30, une stable ecrit AUSSI dans le `.env` de production
+`AUTHENTIK_CACHE__TIMEOUT_FLOWS=0` et `AUTHENTIK_CACHE__TIMEOUT_POLICIES=0` (`deploy-stack.sh set-caches`,
+`server` et `worker` recrees une seule fois), et refuse ses blueprints tant que les deux conteneurs ne
+tournent pas avec (`deploy-stack.sh caches`) : le flux d autorisation decide au plan si les conditions ou
+l etape Alumni sont dues, et un plan en cache pourrait en omettre une
+([wiki](../../docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)).
 Ce qui suit decrit le RESTE de la stack, qui est toujours deploye a la main.
 
 **Cette stack a rejoint l hote mutualise le 2026-09-24** : elle tourne dans
 dans le dossier de la stack sur l hote de production, publiee sur `127.0.0.1:9000`, et le nginx
 de l hote termine TLS devant elle. Elle a eu sa propre VM du 2026-06-22 au
 2026-09-24, et **aucun pipeline n en deploie le fichier compose ni le `.env`** (seule la ligne de
-version, depuis le 2026-11-13).
+version, depuis le 2026-11-13, et les deux lignes de cache, depuis le 2026-11-30).
 
 > **L ancienne VM n est pas vide, et ce n est pas un oubli.** Son PostgreSQL y
 > tourne encore avec une copie FIGEE de la base, comme retour arriere ; seuls

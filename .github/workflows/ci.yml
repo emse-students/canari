@@ -146,7 +146,7 @@ jobs:
     # digest as production (`ci-passed-gate.test.mjs` compares them).
     services:
       redis:
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -309,7 +309,7 @@ jobs:
         # run - it mattered the day `ioredis` went to 6, whose breaking change is RESP3 by default.
         # Both halves are pinned since #306, and this line carries the digest rather than `8-alpine`
         # so the two cannot drift by a minor either. Bump it WITH the compose files, never alone.
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -465,6 +465,18 @@ jobs:
           CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
         run: node --run test -- session-push-end.integration
 
+      # THE PREVIOUS REFRESH TOKEN IS ANSWERED UNTIL THE CURRENT ONE IS PROVEN RECEIVED (core migration
+      # 038): the rotation clearing the receipt in its own statement, and a receipt racing a rotation
+      # never marking the token it issued - SQL a mock cannot judge (docs/wiki/sessions.md). Through
+      # bun, which runs the package's `test` script as written: that script names `node`, so jest still
+      # runs on node (checks.sh says why it must) - `bun --bun` would be what swaps the runtime.
+      - name: Refresh proof of receipt against PostgreSQL
+        if: ${{ matrix.service == 'apps/core-service' }}
+        working-directory: ${{ matrix.service }}
+        env:
+          CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
+        run: bun run test -- refresh-receipt.integration
+
       # A USER WRITE UPDATES ITS COLUMNS AND NEVER SAVES THE ROW IT READ: each user write with a
       # concurrent writer committed between its read and its write. Its own tables, in a throwaway
       # schema, so the boot's database is all it needs (docs/wiki/services/core-service.md).
@@ -504,6 +516,16 @@ jobs:
         env:
           CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
         run: node --run test -- help-seen.integration
+
+      # A DUPLICATE WAITING FOR ITS MERGE IS IN NO PICKER (D56, profiles-and-access.md): the
+      # `NOT EXISTS` names the query builder's alias, which only a real query can judge. Its own
+      # tables, in a throwaway schema (added by #4170, wired here: it ran in no step until then).
+      - name: Picker leaves out a duplicate awaiting its merge against PostgreSQL
+        if: ${{ matrix.service == 'apps/core-service' }}
+        working-directory: ${{ matrix.service }}
+        env:
+          CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
+        run: node --run test -- picker-merging-duplicate.integration
 
   # =================================================================================================
   # SOCIAL-SERVICE AGAINST A REAL POSTGRESQL
@@ -547,7 +569,7 @@ jobs:
       # and skipped everywhere until this service existed. The same digest as production, as the
       # Postgres above (`ci-passed-gate.test.mjs` compares them).
       redis:
-        image: redis:8.10-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+        image: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -1625,6 +1647,14 @@ jobs:
   # it tests the detector, which the upgrade does not change; the upgrade leg runs the cutoff's own
   # checks. The job id is unchanged, so `CI passed` still needs it, and a matrix job fails when
   # either leg fails.
+  #
+  # THE FRESH LEG RE-MEASURED (2026-11-29): it had grown to its 20-minute budget and was cancelled at
+  # it with no assertion failed (run 46210538723, attempt 1, at 20.2 min; run 46053139482 at 20.3).
+  # Its last ten runs on main and on pull requests, in minutes: 20.2 and 20.3 (both cancelled, so at
+  # least that), 18.1, 17.4, 14.8, 14.7, 14.6, 13.6, 13.2, 12.8 (runs 46210538723, 46053139482,
+  # 46210538723 rerun, 46193576506, 46044125836, 46047425850, 46049857718, 46058639299,
+  # 46049554055, 46172165795). Max above 20.3, so 40 is twice it. The upgraded leg on the same runs:
+  # max 21.3 of its 35 (61%), left as it is.
   test-miconnect-blueprints:
     name: MiConnect blueprints (${{ matrix.leg }})
     needs: [changes]
@@ -1636,7 +1666,7 @@ jobs:
         include:
           - leg: fresh
             previous: ''
-            budget: 20
+            budget: 40
           - leg: upgraded
             previous: 'HEAD^1'
             budget: 35

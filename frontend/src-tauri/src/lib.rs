@@ -7,9 +7,11 @@ mod backup_exclusion;
 mod commands;
 mod concurrency;
 mod happy_eyeballs;
+mod ipc_base64;
 mod keystore_bridge;
 mod native_cache;
 mod page_ring;
+mod process_logger;
 mod state;
 
 // `test` is in the gate so the shared background logic - the outbox batch drain in particular -
@@ -45,7 +47,11 @@ use crate::commands::conversation_nicknames::{
 };
 use crate::commands::cookies::flush_webview_cookies;
 use crate::commands::display_names::store_display_names;
+use crate::commands::group_names::{forget_group_names, store_group_names};
 use crate::commands::handoff::{advance_share_epoch, read_and_clear_pending_share};
+use crate::commands::mail_socket::{
+    mail_socket_close, mail_socket_close_all, mail_socket_open, mail_socket_write,
+};
 use crate::commands::mls::{
     actualiser_cle_keystore_avec_devicekey, ajouter_membres_bulk, annuler_commit, cle_feuille,
     cles_signature_epinglees, confirmer_commit, confirmer_commit_welcome_du,
@@ -73,7 +79,8 @@ use crate::commands::native_push_log::take_native_push_log;
 use crate::commands::notification_delivery_state::notification_delivery_state;
 use crate::commands::notifications::{
     cancel_conversation_notifications, claim_message_announcement, end_conversation_notifications,
-    notify_native_message, record_read_elsewhere, store_avatar_mirror,
+    list_delivered_notices, notify_native_message, record_read_elsewhere, remove_delivered_notices,
+    store_avatar_mirror,
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
@@ -143,6 +150,9 @@ pub unsafe extern "system" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> jni::sys::jint {
+    // BEFORE anything below can log: a push handled by a killed app never starts Tauri, so this is
+    // the only point at which its `[PushBG]` lines can be given a logger.
+    process_logger::install();
     match unsafe { jni::JavaVM::from_raw(vm) } {
         Ok(vm) => {
             let _ = ANDROID_JAVA_VM.set(vm);
@@ -537,6 +547,52 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     });
     env.new_string(&claimed)
         .unwrap_or_else(|_| env.new_string(r#"{"claimed":[],"held":0}"#).unwrap())
+}
+
+/// The title of a push for an UNNAMED group, from its members' first names as the app draws it
+/// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
+/// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,
+/// `locale` the tag in `push_context.json`, `cacheKeyB64` the install's native cache key, which
+/// opens the sealed `group_names.json`. Answers `{"label": ...}` or `{"label": null, "reason":
+/// ...}`. JNI mirror of the iOS `canari_native_unnamed_group_title`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeUnnamedGroupTitle<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    group_id: jni::objects::JString<'a>,
+    members_json: jni::objects::JString<'a>,
+    locale: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let unreadable = r#"{"label":null,"reason":"jni-arguments"}"#;
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let group: String = env.get_string(&group_id).ok()?.into();
+        let members: String = env.get_string(&members_json).ok()?.into();
+        let tag: String = env.get_string(&locale).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
+        Some(
+            mobile::unnamed_group_label::unnamed_group_title_from_json(
+                std::path::Path::new(&dir),
+                &user,
+                &group,
+                &members,
+                &tag,
+                key.as_ref(),
+            )
+            .to_string(),
+        )
+    })()
+    .unwrap_or_else(|| unreadable.to_string());
+    env.new_string(&answer)
+        .unwrap_or_else(|_| env.new_string(unreadable).unwrap())
 }
 
 /// Opens a salon push against the seed mirror under `dataDir` - every v1 and v2 rule, in the one
@@ -1056,6 +1112,63 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelco
         .unwrap_or_else(|_| env.new_string("").unwrap())
 }
 
+/// Why a Welcome for `target` in `group_id` is refused before the add lock - the ledger's token, or
+/// `newcomer` when the target's user holds no leaf in the tree these `mls.bin` bytes hold - or an
+/// empty string when the prepare must decide (`mobile::background::welcome_request_refused_before_the_lock`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeWelcomeRequestRefusedBeforeTheLock<
+    'a,
+>(
+    mut env: jni::JNIEnv<'a>,
+    _service: jni::objects::JObject<'a>,
+    files_dir: jni::objects::JString<'a>,
+    state_bytes: jni::objects::JByteArray<'a>,
+    key_b64: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    device_id: jni::objects::JString<'a>,
+    group_id: jni::objects::JString<'a>,
+    target: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let token = match (
+        env.get_string(&files_dir),
+        env.get_string(&key_b64),
+        env.get_string(&user_id),
+        env.get_string(&device_id),
+        env.get_string(&group_id),
+        env.get_string(&target),
+        env.convert_byte_array(&state_bytes),
+    ) {
+        (Ok(dir), Ok(key), Ok(uid), Ok(did), Ok(gid), Ok(target), Ok(state)) => {
+            let dir: String = dir.into();
+            let key: String = key.into();
+            let uid: String = uid.into();
+            let did: String = did.into();
+            let gid: String = gid.into();
+            let target: String = target.into();
+            mobile::background::welcome_request_refused_before_the_lock(
+                std::path::Path::new(&dir),
+                &state,
+                &key,
+                &uid,
+                &did,
+                &gid,
+                &target,
+            )
+            .unwrap_or("")
+        }
+        _ => {
+            log::error!(
+                "[BG_WELCOME] nativeWelcomeRequestRefusedBeforeTheLock: JNI argument unreadable"
+            );
+            ""
+        }
+    };
+    env.new_string(token)
+        .unwrap_or_else(|_| env.new_string("").unwrap())
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProcessWelcomeBackground(
@@ -1068,29 +1181,18 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProce
     device_id: jni::objects::JString,
     welcome_b64: jni::objects::JString,
     ratchet_tree_b64: jni::objects::JString,
-) -> jni::sys::jboolean {
-    let result = (|| -> Result<(), String> {
-        let files_dir_str: String = env
-            .get_string(&files_dir)
-            .map_err(|e| e.to_string())?
-            .into();
-        let state_vec = env
-            .convert_byte_array(&state_bytes)
-            .map_err(|e| e.to_string())?;
-        let key_b64_str: String = env.get_string(&key_b64).map_err(|e| e.to_string())?.into();
-        let user_id_str: String = env.get_string(&user_id).map_err(|e| e.to_string())?.into();
-        let device_id_str: String = env
-            .get_string(&device_id)
-            .map_err(|e| e.to_string())?
-            .into();
-        let welcome_b64_str: String = env
-            .get_string(&welcome_b64)
-            .map_err(|e| e.to_string())?
-            .into();
-        let rt_b64_str: String = env
-            .get_string(&ratchet_tree_b64)
-            .map_err(|e| e.to_string())?
-            .into();
+) -> jni::sys::jstring {
+    use mobile::background::BackgroundJoinError::Jni;
+    // A marshalling fault is thrown as `Jni`: nothing the Welcome says can be judged (NOT_YET).
+    let result = (|| -> Result<(), mobile::background::BackgroundJoinError> {
+        let jni = |e: jni::errors::Error| Jni(e.to_string());
+        let files_dir_str: String = env.get_string(&files_dir).map_err(jni)?.into();
+        let state_vec = env.convert_byte_array(&state_bytes).map_err(jni)?;
+        let key_b64_str: String = env.get_string(&key_b64).map_err(jni)?.into();
+        let user_id_str: String = env.get_string(&user_id).map_err(jni)?.into();
+        let device_id_str: String = env.get_string(&device_id).map_err(jni)?.into();
+        let welcome_b64_str: String = env.get_string(&welcome_b64).map_err(jni)?.into();
+        let rt_b64_str: String = env.get_string(&ratchet_tree_b64).map_err(jni)?.into();
 
         mobile::background::process_welcome_background_with_key(
             std::path::Path::new(&files_dir_str),
@@ -1103,11 +1205,22 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeProce
         )
     })();
 
-    match result {
-        Ok(()) => 1,
+    // The answer is the token `joined`, or `failed:<cause>:<prospect>`: the Kotlin log carries the
+    // typed cause, which this Rust line (lost in a killed app, no logger yet) could not.
+    let token = match result {
+        Ok(()) => mobile::background::JOINED_TOKEN.to_string(),
         Err(e) => {
-            log::error!("[BG_JOIN] nativeProcessWelcomeBackground failed: {e}");
-            0
+            e.log("nativeProcessWelcomeBackground");
+            e.token()
+        }
+    };
+    // A string that cannot be built is logged and answered null (read as unreadable by Kotlin): an
+    // `unwrap` here would panic across the FFI boundary.
+    match env.new_string(token) {
+        Ok(s) => s.into_raw(),
+        Err(e) => {
+            log::error!("[BG_JOIN] nativeProcessWelcomeBackground: answer string not built: {e}");
+            std::ptr::null_mut()
         }
     }
 }
@@ -1521,6 +1634,29 @@ pub extern "C" fn Java_fr_emse_canari_CanariFirebaseMessagingService_nativeSendM
 
 // ─── run() ────────────────────────────────────────────────────────────────
 
+/// The log plugin's configuration, shared by the two ways it is attached: as an ordinary plugin
+/// (desktop, iOS) and, on Android, with its sink split off so the process logger can own the global
+/// slot from `JNI_OnLoad` on ([`process_logger`]).
+fn log_plugin_builder() -> tauri_plugin_log::Builder {
+    tauri_plugin_log::Builder::new()
+        .level(process_logger::MAX_LEVEL)
+        // OPENMLS NARRATES ITS OWN FAILURES, AND NATIVE HAD NO ANSWER TO THAT UNTIL NOW.
+        // The library logs from inside its framing and validation code, where it knows
+        // nothing a reader could act on: `Sender data decryption error` names no group and
+        // no epoch, `Wrong Epoch: message.epoch() 1 > 10` names no group. Every path into
+        // it is wrapped by `mls_core`, which reports the same event with the group, both
+        // epochs and the marker every consumer keys on - or returns a typed `MlsError` the
+        // caller surfaces. So its narration is a duplicate of a better line, at every
+        // level, and at ERROR it is a duplicate that accuses.
+        //
+        // THE WEB HAS DECLINED TO REPEAT IT FOR A WHILE AND THIS END HAD NOT. That
+        // asymmetry is the exact shape of the `CannotDecryptOwnMessage` defect recorded in
+        // `mls-wasm/src/lib.rs`: a shim on one client, nothing on the other, and the
+        // untreated end quietly doing something worse. `level_for` keys on the emitting
+        // module, so unlike a text match it cannot drift with an upstream rewording.
+        .level_for(process_logger::SILENCED_TARGET, log::LevelFilter::Off)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "android")]
@@ -1535,27 +1671,14 @@ pub fn run() {
     #[cfg(all(desktop, not(dev)))]
     let port: u16 = 1421;
 
-    let builder = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(log::LevelFilter::Debug)
-                // OPENMLS NARRATES ITS OWN FAILURES, AND NATIVE HAD NO ANSWER TO THAT UNTIL NOW.
-                // The library logs from inside its framing and validation code, where it knows
-                // nothing a reader could act on: `Sender data decryption error` names no group and
-                // no epoch, `Wrong Epoch: message.epoch() 1 > 10` names no group. Every path into
-                // it is wrapped by `mls_core`, which reports the same event with the group, both
-                // epochs and the marker every consumer keys on - or returns a typed `MlsError` the
-                // caller surfaces. So its narration is a duplicate of a better line, at every
-                // level, and at ERROR it is a duplicate that accuses.
-                //
-                // THE WEB HAS DECLINED TO REPEAT IT FOR A WHILE AND THIS END HAD NOT. That
-                // asymmetry is the exact shape of the `CannotDecryptOwnMessage` defect recorded in
-                // `mls-wasm/src/lib.rs`: a shim on one client, nothing on the other, and the
-                // untreated end quietly doing something worse. `level_for` keys on the emitting
-                // module, so unlike a text match it cannot drift with an upstream rewording.
-                .level_for("openmls", log::LevelFilter::Off)
-                .build(),
-        )
+    let builder = tauri::Builder::default();
+
+    // The log plugin: an ordinary plugin everywhere but Android, where the process logger already
+    // holds the global slot and the plugin's sink is attached in `setup` (`process_logger`).
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(log_plugin_builder().build());
+
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
@@ -1607,7 +1730,16 @@ pub fn run() {
             mls_manager: Arc::new(Mutex::new(None)),
             device_key: Arc::new(Mutex::new(None)),
         })
+        .manage(Arc::new(commands::mail_socket::MailSockets::default()))
         .setup(move |app| {
+            // FIRST: from here on a line reaches the log file and the WebView as well as logcat
+            // (see `process_logger`); before it, logcat only.
+            #[cfg(target_os = "android")]
+            {
+                let (plugin, max_level, sink) = log_plugin_builder().split(app.handle())?;
+                process_logger::attach_plugin_sink(max_level, sink);
+                app.handle().plugin(plugin)?;
+            }
             let data_dir = app.path().app_data_dir().map_err(|e| format!("{e}"))?;
             log::info!("[Path] app_data_dir = {}", data_dir.display());
             std::fs::create_dir_all(&data_dir)?;
@@ -1961,15 +2093,28 @@ pub fn run() {
             flush_webview_cookies,
             take_picked_file,
             discard_picked_file,
+            mail_socket_open,
+            mail_socket_write,
+            mail_socket_close,
+            mail_socket_close_all,
+            commands::mail_watch::mail_watch_flag,
+            commands::mail_watch::mail_watch_cursor_read,
+            commands::mail_watch::mail_watch_cursor_write,
+            commands::mail_watch::mail_watch_forget,
+            commands::mail_watch::mail_watch_vault_erase,
             notify_native_message,
             record_read_elsewhere,
             cancel_conversation_notifications,
+            list_delivered_notices,
+            remove_delivered_notices,
             claim_message_announcement,
             end_conversation_notifications,
             store_avatar_mirror,
             store_display_names,
             store_conversation_nicknames,
             forget_conversation_nicknames,
+            store_group_names,
+            forget_group_names,
             store_seen_posts,
             forget_seen_posts,
             // A BENCH build only - see `commands::bench`. Absent, not refusing, everywhere else.

@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
+
 **Seen 2026-11-15 on the iPhone 12** (TestFlight `1.6.12-alpha.2`, dev, Canari open in front past its
 PIN, Canari Test Delta calling from a web seat). The in-app ring filled the screen. A CallKit banner
 "Canari Audio... / Canari Test Delta" with its Decline/Answer buttons was drawn over it for about three

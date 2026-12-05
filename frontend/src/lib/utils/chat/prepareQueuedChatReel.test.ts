@@ -5,6 +5,7 @@ import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { ChatReelCapMissingError } from '$lib/reels/chatReelWriter';
 import { UploadAbortedError } from '$lib/utils/uploadXhr';
 import type { ReelLimits } from '$lib/posts/api';
+import { m } from '$lib/paraglide/messages';
 
 const MEDIA = {
   fileBytes: new Uint8Array([1, 2, 3]),
@@ -86,5 +87,13 @@ describe('prepareQueuedChatReel', () => {
     const err = await prepareQueuedChatReel(MEDIA, opts(), d.deps).catch((e: unknown) => e);
     expect(err).toBe(failed);
     expect(err).not.toBeInstanceOf(OutboxPrepareInterruptedError);
+  });
+
+  it('a take whose output kept its metadata is RETIRED with its sentence, never parked with a Retry', async () => {
+    const kept = new VideoPrepareError('metadata', 'the output still carries metadata');
+    const d = deps({ prepare: () => Promise.reject(kept) });
+    const err = await prepareQueuedChatReel(MEDIA, opts(), d.deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OutboxPrepareRefusedError);
+    expect((err as OutboxPrepareRefusedError).notice).toBe(m.video_prepare_metadata());
   });
 });

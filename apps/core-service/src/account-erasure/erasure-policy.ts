@@ -56,6 +56,13 @@ export const ERASURE_ORDER: ReadonlyArray<readonly [string, string]> = ERASURE_T
 
 export type ErasureService = (typeof ERASURE_TARGETS)[number]['service'];
 
+/**
+ * The query parameter the social erasure call carries a successor in (`?successor=<id>`): the account
+ * the erased subject's owed Le Cercle top-ups are re-pointed to (D52). Read by social-service's
+ * `DELETE /internal/users/:userId`.
+ */
+export const ERASURE_SUCCESSOR_PARAM = 'successor';
+
 /** The account id written in place of an erased one, as the other services spell it. */
 export const DELETED_ACCOUNT = '[deleted]';
 
@@ -95,6 +102,73 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   // deleting it would leave that account behind. Where the erased account was the admin who merged,
   // the row keeps the merge without the admin's id. The table has an entity (`AlumniMerge`), so a
   // stack built by `synchronize` has it too.
+  //
+  // ITS SIBLING-SITE JOBS FIRST (D54, migration 030), and nothing cascades to them: the jobs a site
+  // already settled go with the merge's history; a job still OWED becomes an `erase` of the
+  // duplicate's account on that site, the target's subject blanked - a transfer onto an erased person
+  // is no longer owed, and the duplicate's account there must not outlive the merge. The merge row's
+  // deletion below then only nulls the job's `mergeId` (ON DELETE SET NULL).
+  //
+  // THE TARGET'S MERGE ROWS ARE LOCKED FIRST. `AlumniMergeService.complete` closes a merge and writes
+  // its jobs in one transaction; without this lock a close committing between two statements below
+  // would leave transfer jobs naming an erased person. With it, a close in flight commits before the
+  // statements below run (each reads its own snapshot, so they see its jobs), and a close that comes
+  // after waits for this transaction and reads the blanked target from its own UPDATE.
+  {
+    label: 'alumni_merges_lock',
+    sql: `SELECT id FROM alumni_merges
+           WHERE "targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1)
+           FOR UPDATE`,
+  },
+  // A successor naming THIS account on another subject's pending erasure (D52: the owed Le Cercle
+  // top-ups of a duplicate merged into it) is cleared, under the merge-row lock above: a duplicate's
+  // erasure reads its successor under a share lock on that row, so either it saw the target live and
+  // this clears it, or it ran after and wrote none. A move that already RAN left rows under this id,
+  // which the social part of this erasure anonymises. NOT covered: a duplicate's social call already
+  // IN FLIGHT with `?successor=` when this commits moves its rows onto this erased id after this
+  // erasure's social pass may have run (docs/wiki/backlog.d/erasure-strands-owed-cercle-top-ups.md).
+  // Matched on the Canari id AND on the subject the merge rows captured: the two are one value
+  // (profiles-and-access, D54), but a target whose id is not its subject (the invariant
+  // `AlumniMergeService.successorOf` accuses) still has its successor cleared.
+  {
+    label: 'account_erasure_successor',
+    sql: `UPDATE account_erasure_jobs SET "successorId" = NULL
+           WHERE "completedAt" IS NULL
+             AND ("successorId" = $1 OR "successorId" IN (SELECT "targetSubject" FROM alumni_merges
+               WHERE "targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1)))`,
+  },
+  {
+    label: 'alumni_merge_site_jobs_done',
+    sql: `DELETE FROM alumni_merge_site_jobs WHERE "completedAt" IS NOT NULL
+            AND "mergeId" IN (SELECT id FROM alumni_merges
+              WHERE "targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1))`,
+  },
+  {
+    label: 'alumni_merge_site_jobs_owed',
+    sql: `UPDATE alumni_merge_site_jobs
+            SET kind = 'erase', "targetSubject" = NULL, "blockedAt" = NULL, "unreadySince" = NULL,
+                attempts = 0, "lastError" = NULL,
+                "nextAttemptAt" = GREATEST("nextAttemptAt", now())
+          WHERE "completedAt" IS NULL AND "mergeId" IN (SELECT id FROM alumni_merges
+              WHERE "targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1))`,
+  },
+  // The Alumni duplicates' queue flags (migration 031), BEFORE the merge rows below are deleted or
+  // blanked: the flag of the erased account as a DUPLICATE (found by its MiConnect uuid, read from the
+  // `users` row), and the flag of any duplicate that a LIVE merge names this account the TARGET of (a
+  // cancelled merge ties nothing: that duplicate waits again, and is not this account's). A flag
+  // holds only a MiConnect uuid, and goes with either account (register M1) - EXCEPT a DISMISSED one
+  // ("Pas un doublon"): it holds the uuid and the dismissal time and nothing else, and deleting it
+  // would put the account back in the admins' queue and push it again (the lead's reading, 2026-11-27).
+  {
+    label: 'alumni_duplicate_flags',
+    sql: `DELETE FROM alumni_duplicate_flags
+            WHERE "dismissedAt" IS NULL
+              AND ("duplicateUuid"::text = (SELECT "miconnectUuid" FROM users WHERE id = $1)
+                OR "duplicateUuid"::text IN (SELECT "duplicateUuid" FROM alumni_merges
+                    WHERE ("targetUserId" = $1
+                       OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1))
+                      AND "cancelledAt" IS NULL))`,
+  },
   {
     label: 'alumni_merges',
     sql: `DELETE FROM alumni_merges WHERE "completedAt" IS NOT NULL
@@ -102,7 +176,8 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   },
   {
     label: 'alumni_merges_open',
-    sql: `UPDATE alumni_merges SET "targetUserId" = NULL, "targetUuid" = $2 WHERE "completedAt" IS NULL
+    // The admin's reason may name the target (a married name, an e-mail exchange): blanked with it.
+    sql: `UPDATE alumni_merges SET "targetUserId" = NULL, "targetUuid" = $2, "targetSubject" = NULL, reason = NULL WHERE "completedAt" IS NULL
             AND ("targetUserId" = $1 OR "targetUuid" = (SELECT "miconnectUuid" FROM users WHERE id = $1))`,
     replacement: DELETED_ACCOUNT,
   },
@@ -118,6 +193,15 @@ export const CORE_ERASURE_STATEMENTS: readonly {
   {
     label: 'profile_corrections_resolver',
     sql: `UPDATE profile_correction_requests SET "resolvedBy" = $2 WHERE "resolvedBy" = $1`,
+    replacement: DELETED_ACCOUNT,
+  },
+  // A moderator's erasure of a bio (migration 035): the row holds the ERASED TEXT, personal data the
+  // person wrote, so it goes with THEIR account; where the erased account was the moderator, the row is
+  // the target's history and keeps it, without the actor's id.
+  { label: 'bio_erasures_target', sql: `DELETE FROM bio_erasures WHERE "targetUserId" = $1` },
+  {
+    label: 'bio_erasures_actor',
+    sql: `UPDATE bio_erasures SET "actorUserId" = $2 WHERE "actorUserId" = $1`,
     replacement: DELETED_ACCOUNT,
   },
   // `user_id` is a UUID column; compared as text so an id that is not a UUID matches nothing
@@ -174,9 +258,17 @@ export type FailureKind = 'transient' | 'permanent';
 /** A job naming a service this build has no target for: no retry can complete it. */
 export const UNKNOWN_SERVICE = 'UNKNOWN_SERVICE';
 
+/**
+ * Social answered a call that carried a successor WITHOUT echoing it back as applied: the two
+ * services disagree on the parameter (or social predates it), so it erased the duplicate and
+ * anonymised its owed Le Cercle top-ups instead of moving them (D52). Permanent - no retry changes
+ * a contract - and accused at once, so the money it names is found the same day.
+ */
+export const SUCCESSOR_NOT_APPLIED = 'SUCCESSOR_NOT_APPLIED';
+
 export function classifyFailure(err: unknown): FailureKind {
   const e = err as { response?: { status?: number }; code?: string };
-  if (e?.code === UNKNOWN_SERVICE) return 'permanent';
+  if (e?.code === UNKNOWN_SERVICE || e?.code === SUCCESSOR_NOT_APPLIED) return 'permanent';
   const status = e?.response?.status;
   if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) {
     return 'permanent';

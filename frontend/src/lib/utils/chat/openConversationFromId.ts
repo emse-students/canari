@@ -2,11 +2,12 @@ import type { Conversation } from '$lib/types';
 import type { ConversationContext } from '$lib/composables/useConversations.svelte';
 import type { SvelteMap } from 'svelte/reactivity';
 import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
+import type { SelectionCause } from '$lib/utils/chat/selectionCause';
 
 /** Minimal conversation store surface for notification / call deep-link navigation. */
 export interface ConversationNavigator {
   conversations: SvelteMap<string, Conversation>;
-  selectConversation: (name: string) => void;
+  selectConversation: (name: string, from: SelectionCause) => void;
   loadHistoryForConversation: (
     contactName: string,
     groupId: string,
@@ -37,20 +38,21 @@ export function resolveConversationKey(
 }
 
 /**
- * Opens a conversation by map key or MLS group id.
+ * Opens a conversation by map key or MLS group id, for `from`.
  * Returns true when a matching conversation was found and selected.
  */
 export function openConversationFromId(
   nav: ConversationNavigator,
   convCtx: ConversationContext,
-  id: string
+  id: string,
+  from: SelectionCause
 ): boolean {
   const key = resolveConversationKey(nav.conversations, id);
   if (key === null) return false;
   // A direct hit means the key IS the id, which is what history was always requested with. Reached
   // through the name fallback, the key is a display name and the group id comes from the entry.
   const groupId = key === id ? id : (nav.conversations.get(key)?.id ?? id);
-  nav.selectConversation(key);
+  nav.selectConversation(key, from);
   void nav.loadHistoryForConversation(key, groupId, convCtx);
   return true;
 }
@@ -66,14 +68,15 @@ export function openNotificationTarget(
   nav: ConversationNavigator,
   convCtx: ConversationContext,
   id: string,
+  from: SelectionCause,
   setSelectedChannel?: (channelConversationId: string) => void
 ): boolean {
   if (isChannelConversationId(id)) {
     if (!nav.conversations.has(id)) return false;
     setSelectedChannel?.(id);
-    nav.selectConversation(id);
+    nav.selectConversation(id, from);
     void nav.loadHistoryForConversation(id, id, convCtx);
     return true;
   }
-  return openConversationFromId(nav, convCtx, id);
+  return openConversationFromId(nav, convCtx, id, from);
 }

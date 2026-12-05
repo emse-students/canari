@@ -1,6 +1,14 @@
-## P2 - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
+## Reading owed - the iOS share sheet still offers the previous account's sender as a person after a sign-out (2026-11-24)
 
-target: 1.8.3
+target: 1.9.0
+
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
+_2026-11-28: moved to 1.8.4 when 1.8.3 shipped._
 
 _2026-11-26: moved to 1.8.3 when 1.8.2 shipped, after the reading below._
 
@@ -37,3 +45,63 @@ still registered (or sign in as another account and receive one), then read a fr
 the two senders go, (2a) holds and the extension must be the one to erase; if they stay, (2b) holds
 and the entry needs another answer (for example donating the sender with no suggestion at all). No
 fix is guessed before that reading.
+
+**Built (2026-11-27, `fix/share-sheet-sign-out`, Swift verified by compiling only): the extension
+erases its own.** Hypothesis (2a) is taken as the working one, since nothing the app runs could tell
+it from (2b) anyway. The notification extension keeps a ledger (`message_donations_owner`, the
+account whose senders its group holds, written before every donation). At the start of EVERY run,
+it deletes its own group when that owner is no longer the account `push_context.json` names. An
+install from `1.8.2` or older has no ledger, so it erases once and writes the era marker
+([mobile](../frontend/mobile.md#communication-notifications-owner-2026-11-21)). The share extension
+uses a picked suggestion only while an account is signed in, and a leftover sender preselects
+nothing in the page (`suggestionIfHeld`, [sharing](../frontend/sharing.md#share-suggestions-ios---lot-s5)).
+The build IS the discriminator named above.
+
+**Reading owed (iPhone 12, the first alpha that carries it).**
+1. Install over `1.8.2`. On the first push, the syslog carries
+   `[CanariNSE] the donations made before the ledger are erased, once`, and a fresh share sheet no
+   longer offers `delta` or `beta`.
+2. After a day of DMs to `gamma`, sign `gamma` out. Then let one push reach the device: a DM to
+   `gamma` sent while the server still holds the registration, or sign in as another account and
+   receive one. The syslog carries `[CanariNSE] the donations of an account no longer signed in
+   are erased`, and a fresh share sheet then offers no sender of `gamma`'s.
+3. Before that push, picking a leftover sender preselects nothing in the page. With nobody signed
+   in, the extension logs `[CanariShare] a suggestion was not used: no account is signed in`.
+
+**If the erase line is there and the senders stay**, (2b) holds - the system's suggestion cache
+outlives the delete - and the entry stays open with that evidence. If no push can reach a
+signed-out device, the senders stay until the next account's first push: record how long that
+window is in practice.
+
+**2026-11-30: nothing is built before this reading, and the steps are restated for the phone as it
+is.** The build above (#4185) shipped in `1.8.3`; it IS the discriminator between (2a) and (2b), so a
+further change now would be the guess this entry refuses. Two facts change the gesture: the bench
+iPhone is already past `1.8.2`, so step 1's once-only erase has run or not at its first push since the
+update; and a sign-out ends this device's push registration (the 2026-11-24 sitting: no banner, no
+`CanariNSE` line after it), so step 2's "a DM while the server still holds the registration" cannot
+be made - only the next account's first push runs the extension.
+
+**The reading, on `1.8.4-alpha.6` or later (iPhone 12).**
+1. Signed in as `gamma`, have `delta` and `beta` each send `gamma` one DM from the web, so the
+   extension donates both as senders. Photos > a picture > Share: the person row may offer them.
+2. Sign `gamma` out from the dashboard. A fresh share sheet (Photos > Share), at once and 2 min later:
+   note whether `delta`/`beta` are still offered (expected yes: no extension has run since).
+3. Pick a leftover `delta` suggestion with Canari's badge: the extension logs `[CanariShare] a
+   suggestion was not used: no account is signed in`, and the page that opens preselects nothing.
+4. Sign `alpha` in on the iPhone (local MiConnect login) and have `delta` send `alpha` one DM. The
+   syslog (`python -m pymobiledevice3 syslog live`, filter `CanariNSE`) carries
+   `[CanariNSE] the donations of an account no longer signed in are erased`.
+5. A fresh share sheet within a minute: no person from `gamma`'s senders that `alpha` has not
+   received from - `beta` gone; `delta` may come back, donated anew for `alpha`.
+
+PASS closes the entry, with the window of step 2 recorded as "until the next account's first push".
+If the erase line is in step 4 and `beta` stays, (2b) holds: the entry stays open with that evidence.
+
+
+**2026-11-30 night, `1.8.4-alpha.8` (iPhone 12): BLOCKED by the same bench state ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** Step 1 needs a push to the device and step 2 a sign-out after a day of DMs; the bench account holds 15 devices and receives no push, and a sign-out could not be re-admitted. Unblock the account first (see the quick-reply entry).
+
+**2026-12-01, `1.8.4-alpha.8` (iPhone 12): PARTIAL ([sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).** After the re-admission a first push logged `[CanariNSE] the donations of an account no longer signed in are erased` (not the once-only `before the ledger` line) and the extension was then killed by jetsam at 65 MB (see the quick-reply entry). The sign-out and the share extension's `no account is signed in` line were not taken: the push path dies before the extension finishes and a sign-out would re-open the re-admission cycle.
+
+**2026-12-01, `1.8.4-alpha.9` (iPhone 12): PARTIAL, the extension now finishes ([sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).** With #4337, a push to the killed app decrypts at a 40 MB peak, and the extension logs `donation ledger: owner recorded` and `communication style applied`. A Photos share sheet offered Canari-badged suggestions (test conversations and the notes conversation), but not yet the sender donated about 6 minutes earlier. Steps 2 to 5 (the sign-out, then another account) were not taken: they would discard the bench account's 31 MB MLS state and its device slot. They are best taken on a fresh test install, or at a sitting that re-admits the device afterwards.
+
+**Deferred past the `1.8.4` stable (2026-12-01):** steps 2 to 5 need a sign-out of the bench iPhone, which would discard its 31 MB MLS state and device slot. This is not a regression, so it does not block the stable. A reading always sits in the earliest planned version (`plan.mjs` refuses any other), so its `target:` stays `1.8.4` until that version ships. It then moves to `1.8.5` with the tier list.

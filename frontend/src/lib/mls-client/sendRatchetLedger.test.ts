@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { IDBFactory } from 'fake-indexeddb';
-import { closeMlsDb } from '$lib/utils/hex';
+import { IDBFactory, forceCloseDatabase as forceClose } from 'fake-indexeddb';
+import { closeMlsDb, mlsDbConnection } from '$lib/utils/hex';
 import {
   MAX_BURN_GENERATIONS,
   forgetSendRatchetEntries,
@@ -21,6 +21,9 @@ import {
   STATE_LEDGER,
   takeStagedStateLedgers,
 } from './stateLedgers';
+
+/** The spec's forced close (the system closing a connection), typed for a DOM `IDBDatabase`. */
+const forceCloseDatabase = (db: IDBDatabase): void => forceClose(db as never);
 
 /**
  * THE COUNTER THAT SURVIVES A LOST CHECKPOINT.
@@ -94,6 +97,66 @@ describe('sendRatchetLedger', () => {
     await noteFrameEmitted(U, G, 1);
     await closeMlsDb(); // the next reader opens the database afresh, as a relaunch would
     expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 1 });
+  });
+
+  /**
+   * THE NIGHT IN THE BACKGROUND (a 1.8.3 iPhone log): iOS closed the WebView's connection to
+   * `CanariDBMls_<userId>`, and the count - so every send - was refused until a cold start. Both ways
+   * the close reaches the page: before its event (the close-pending flag alone), and with it.
+   */
+  it('commits the count after the system closed the connection, before its close event', async () => {
+    await noteFrameEmitted(U, G, 1);
+    (await mlsDbConnection(U).open()).close();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await noteFrameEmitted(U, G, 1);
+
+    await closeMlsDb();
+    expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 2 });
+  });
+
+  it('commits the count after the system closed the connection and said so', async () => {
+    await noteFrameEmitted(U, G, 1);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    forceCloseDatabase(await mlsDbConnection(U).open());
+
+    await noteFrameEmitted(U, G, 1);
+
+    await closeMlsDb();
+    expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 2 });
+  });
+
+  it('keeps each account in its own database', async () => {
+    await noteFrameEmitted(U, G, 1);
+    await noteFrameEmitted('user-2', G, 1);
+
+    const names = (await indexedDB.databases()).map((d) => d.name);
+    expect(names).toEqual(expect.arrayContaining([`CanariDBMls_${U}`, 'CanariDBMls_user-2']));
+    await closeMlsDb();
+    expect(await readEmitted(U)).toEqual({ [`${G}@1`]: 1 });
+  });
+
+  /**
+   * A WIPE IN ANOTHER TAB IS NEVER UNDONE BY THIS ONE: a ledger write after the delete would
+   * re-create `CanariDBMls_<user>` with the revoked device's counts. The send is refused, typed.
+   */
+  it('refuses the count after another document deleted the database, and does not re-create it', async () => {
+    await noteFrameEmitted(U, G, 1);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.deleteDatabase(`CanariDBMls_${U}`);
+      req.onblocked = () => reject(new Error('blocked by the cached connection'));
+      req.onsuccess = () => resolve();
+    });
+
+    const failure = await noteFrameEmitted(U, G, 1).catch((e: unknown) => e);
+
+    expect(failure).toMatchObject({ name: 'SendCountNotDurableError' });
+    expect((failure as { cause: unknown }).cause).toMatchObject({
+      name: 'IdbConnectionClosedError',
+      reason: 'deleted',
+    });
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain(`CanariDBMls_${U}`);
   });
 
   it('refuses the post, typed, when the count cannot commit', async () => {

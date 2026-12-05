@@ -27,8 +27,10 @@
      * 'change' (default): a logged-in user rotates their PIN.
      * 'recover': the PIN was changed on another device - the user types their OLD PIN
      * (to decrypt this device) plus the NEW account PIN to recover their messages.
+     * 'reseal': the PIN was RESET on another device while this one is unlocked - the user types
+     * only the NEW account PIN; the old key is still in memory (owner, 2026-12-02).
      */
-    variant?: 'change' | 'recover';
+    variant?: 'change' | 'recover' | 'reseal';
   }
 
   let {
@@ -43,13 +45,26 @@
   }: Props = $props();
 
   const isRecover = $derived(variant === 'recover');
-  const title = $derived(isRecover ? m.auth_changepin_title_recover() : m.auth_changepin_title());
+  const isReseal = $derived(variant === 'reseal');
+  const title = $derived(
+    isReseal
+      ? m.auth_pin_reseal_title()
+      : isRecover
+        ? m.auth_changepin_title_recover()
+        : m.auth_changepin_title()
+  );
   const currentLabel = $derived(
     isRecover ? m.auth_changepin_current_recover() : m.auth_changepin_current()
   );
-  const newLabel = $derived(isRecover ? m.auth_changepin_new_recover() : m.auth_changepin_new());
+  const newLabel = $derived(
+    isRecover || isReseal ? m.auth_changepin_new_recover() : m.auth_changepin_new()
+  );
   const submitLabel = $derived(
-    isRecover ? m.auth_changepin_title_recover() : m.auth_changepin_title()
+    isReseal
+      ? m.auth_pin_reseal_submit()
+      : isRecover
+        ? m.auth_changepin_title_recover()
+        : m.auth_changepin_title()
   );
 
   let currentPin = $state('');
@@ -102,7 +117,7 @@
     const cur = currentPin.trim();
     const next = newPin.trim();
     const confirm = confirmPin.trim();
-    if (!cur || !next || !confirm) {
+    if ((!isReseal && !cur) || !next || !confirm) {
       internalError = m.auth_changepin_fill_all();
       return;
     }
@@ -116,7 +131,7 @@
       internalError = m.auth_changepin_mismatch();
       return;
     }
-    if (next === cur) {
+    if (!isReseal && next === cur) {
       internalError = isRecover ? m.auth_changepin_diff_old() : m.auth_changepin_diff_current();
       return;
     }
@@ -138,7 +153,9 @@
 <Modal {open} {title} {onClose} footerEdge {gate}>
   <form id={FORM_ID} onsubmit={handleSubmit} class="space-y-5 p-1">
     <div class="border-accent/30 bg-accent/10 rounded-xl border px-4 py-3">
-      {#if isRecover}
+      {#if isReseal}
+        <p class="text-text-muted text-sm leading-relaxed">{m.auth_pin_reseal_explain()}</p>
+      {:else if isRecover}
         <p class="text-text-muted text-sm leading-relaxed">
           {m.auth_changepin_recover_p1()}<strong class="text-text-main"
             >{m.auth_changepin_recover_old()}</strong
@@ -157,21 +174,23 @@
       {/if}
     </div>
 
-    <div class="space-y-2">
-      <label for="current-pin" class="text-text-muted block px-1 text-xs font-bold"
-        >{currentLabel}</label
-      >
-      <input
-        id="current-pin"
-        type="password"
-        autocomplete="one-time-code"
-        bind:value={currentPin}
-        oninput={() => (internalError = '')}
-        disabled={isLoading}
-        placeholder="••••••"
-        class={inputClass}
-      />
-    </div>
+    {#if !isReseal}
+      <div class="space-y-2">
+        <label for="current-pin" class="text-text-muted block px-1 text-xs font-bold"
+          >{currentLabel}</label
+        >
+        <input
+          id="current-pin"
+          type="password"
+          autocomplete="one-time-code"
+          bind:value={currentPin}
+          oninput={() => (internalError = '')}
+          disabled={isLoading}
+          placeholder="······"
+          class={inputClass}
+        />
+      </div>
+    {/if}
 
     <div class="space-y-2">
       <label for="new-pin" class="text-text-muted block px-1 text-xs font-bold">{newLabel}</label>
@@ -182,7 +201,7 @@
         bind:value={newPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
-        placeholder="••••••"
+        placeholder="······"
         class={inputClass}
       />
     </div>
@@ -198,7 +217,7 @@
         bind:value={confirmPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
-        placeholder="••••••"
+        placeholder="······"
         class={inputClass}
       />
     </div>
@@ -244,7 +263,7 @@
     <Button class="min-h-12 w-full" type="submit" form={FORM_ID} disabled={isLoading}>
       {#if isLoading}
         <LoaderCircle size={16} class="animate-spin" />
-        {isRecover ? m.auth_changepin_recovering() : m.auth_changepin_changing()}
+        {isRecover || isReseal ? m.auth_changepin_recovering() : m.auth_changepin_changing()}
       {:else}
         <KeyRound size={16} strokeWidth={2.5} />
         {submitLabel}

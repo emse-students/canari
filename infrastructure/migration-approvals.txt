@@ -106,3 +106,21 @@ apps/social-service/src/migrations/181_anonymous_answers_keep_the_week.sql cc1cf
 # adversarial Opus reviews of #3949 passed on it. It runs on dev through the next pre-release before
 # any stable, in the order documented in #3979. Any edit holds it again.
 apps/social-service/src/migrations/179_cash_hold_reminder.sql 23735d98f022721e6153fb665707431c8f747c9d2662a56ce58e4f77a4c5478c
+# 2026-11-27, lead under the 2026-11-03 delegation: 187 respells the formation FSSS as FISA (owner
+# decision of 2026-11-26, the same apprentice population). Its adversarial Opus review of #4174 passed
+# (one defect fixed: form_drafts re-based). It runs on dev through the next pre-release before any
+# stable. Any edit holds it again.
+apps/social-service/src/migrations/187_formation_fsss_is_fisa.sql d96b5606a6635d07a6ea653eb20ff5886680a6426cb8208369549a79bd2445a0
+# 2026-12-02, lead under the 2026-11-03 delegation: 193 holds the triggers that forget an admin-queue
+# "seen" marker when its item leaves the queue (#4361, the dashboard dot means new, not pending). The
+# DELETE only touches admin_queue_seen, the table 192 created. Its adversarial Opus review and re-review
+# passed (no must-fix). It runs on dev through the next pre-release, with its backup, before any stable.
+# Any edit holds it again.
+apps/social-service/src/migrations/193_admin_queue_seen_triggers.sql dbb749c2b9a155d6f9ed64ce2ea940c0c7963c6024958e9bfad1c293803ebb78
+# 2026-12-04, lead under the 2026-11-03 delegation: 039 backfills auth_sessions."tokenReceivedAt" (#4394,
+# the refresh grace ends on proof of receipt) for every row naming a previous token whose rotation is
+# older than 60 s or has no rotatedAt, so the deploy keeps the 60 s clock's verdict for them. One
+# idempotent UPDATE of NULL receipts, under lock_timeout. Its adversarial Opus review of #4394 passed
+# (no must-fix). It runs on dev through the next pre-release, with its backup, before any stable.
+# Any edit holds it again.
+apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql 5dc7f060ea9b0651484d38400f3acf241002a78f56037098046ec1d3da858835

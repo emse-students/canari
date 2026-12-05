@@ -28,7 +28,11 @@ message, a picture or a post opens the system sheet.
    `android-tests`):
    - a non-`content://` URI: a `file://` would let the sender name our own data;
    - one of THIS app's authorities (`fr.emse.canari.fileprovider` exposes parts of our cache): the
-     sender would make us copy our own private file back to ourselves (a confused deputy);
+     sender would make us copy our own private file back to ourselves (a confused deputy) -
+     **with ONE exception: exactly `fr.emse.canari.fileprovider/share_out/<token>/<name>`, and only
+     under the token of the share Canari is making, consumed on use** (`ShareRules.sharedOutToken`,
+     `IncomingShare.claimSharedOut`). See
+     [the round trip](#a-message-shared-out-and-back-into-canari-2026-12-03);
    - a URI under a grant Canari HOLDS (`persistedUriPermissions`): a document the member gave to
      Canari, not to the sender;
    - an unreadable stream, more than 10 files, a file over 200 MB, or a share past 300 MB in all -
@@ -349,6 +353,14 @@ and the picker still opens**. What differs is only what the platform holds.
   `target`. The app's import carries every manifest key through unchanged (a Rust test pins
   `target`), and from there the page is Android's: `conversationIdFromShareTarget`, then
   `suggestionIfHeld` against the signed-in account.
+- **A pick is a hint only while an account is signed in (2026-11-27).** `ShareRules.suggestionUsable`
+  drops it, said at `notice`, when `push_context.json` (whole, as the notification extension reads
+  it) names nobody. WHICH conversation it may preselect stays the page's question: the sheet can
+  still show a previous account's senders (the notification extension erases its donations on its
+  next run, [mobile](mobile.md#communication-notifications-owner-2026-11-21)), and such a pick
+  preselects nothing because `suggestionIfHeld` takes only a conversation the signed-in account
+  holds (`shareTargets.test.ts`). Refusing in the extension on the donations' owner would also have
+  dropped the new account's own suggestions until that run.
 - **Intents is linked by hand** in `project.pbxproj` into the app (where the plugin's static library
   donates) and `CanariShare` (which reads the picked intent). No capability, no entitlement and no
   portal step: Apple documents none for donating an interaction or declaring `IntentsSupported` in
@@ -754,6 +766,103 @@ kept across a kill, S3 and S6, and the S5 suggestions appearing in the sheet. Le
   - the logs - `[ShareSuggestions]` and `[GalleryPlugin]` lines (`GalleryLog`, Console category
     `gallery`, each donate or delete error by its code), Console category `share` for the
     extension's `suggestion=true`, and the page's `[SHARE]` lines.
+
+## A message shared out and back into Canari (2026-12-03)
+
+**The path, and it is the intended one** (owner, 2026-12-03): the long-press "Partager" on an
+attachment opens the SYSTEM sheet on its decrypted copy ([share-out](share-out.md)), and the member
+picks Canari, or one of its conversation suggestions, in it. The file then comes back through the
+share intake like any other app's share. "Transférer" stays the in-app forward (same blob, same key,
+no plaintext on disk); "Partager" through Canari is NOT redirected to it.
+
+**The defect, Android only** (production `1.8.5`, reproduced on the Mi 9T on `1.8.6-alpha.2`): every
+such share ended in the red toast `share_items_lost`, "1 élément partagé n'a pas pu être repris".
+The stream is `content://fr.emse.canari.fileprovider/share_out/<name>`, Canari's OWN FileProvider,
+and the capture refused every own authority as a confused deputy:
+
+```
+I/IncomingShare: share received: action=android.intent.action.SEND type=audio/mp4 text=0 chars, 1 stream(s), suggestion=true
+W/IncomingShare: stream 0 refused: authority 'fr.emse.canari.fileprovider' is this app's own
+W/IncomingShare: a share kept nothing: 1 refusal(s) reported
+```
+
+Not a type refusal, not a timing race, not an expired copy: the refusal is the first check and
+deterministic, for every kind of attachment. **iOS is not affected**: the extension reads the file
+through `loadFileRepresentation`, which hands it a copy outside the App Group, and both an image and
+a voice note (`audio/x-m4a`) were captured, imported and offered on the iPhone 12 the same day
+(`share ready: 1 file(s) ... 0 refused`).
+
+**The fix, at the refusal - bound to the ONE share Canari made.** A SHAPE is not a permission:
+`MainActivity` is exported with SEND, so any app can hand Canari a `share_out` URI, and Canari, owning
+the provider, needs no grant to read it - a first version that allowed the shape alone let an app
+that never received the file stage a decrypted copy into a composer of its choosing
+(`EXTRA_SHORTCUT_ID` picks the conversation), blocked in review on 2026-12-03. So:
+
+1. **`share_staged` (gallery plugin) puts each share under a fresh token**:
+   `share_out/<32 lowercase hex>/<name>`, 16 random bytes (`getrandom`), and records that token in
+   `cache/share_out.token` (written to a `.tmp`, renamed into place) - the app cache ROOT, which no
+   `file_paths.xml` entry exposes (pinned by `androidShareManifest.test.ts`).
+2. **The capture takes back an own-authority URI only when** its authority is exactly
+   `<package>.fileprovider`, its decoded path is exactly `share_out/<token>/<name>` with a
+   well-formed token and one plain name (no `.`, `..`, separator, NUL or other control character -
+   `ShareRules.sharedOutToken`, on `uri.encodedPath` through `ShareRules.pathSegmentsOf`, so the JVM
+   suite tests what the device parses), AND that token equals the recorded one
+   (`ShareRules.takesBack`). A match DELETES the record (`claimSharedOut`): a replay finds none. A
+   mismatch leaves it, so a forged URI cannot revoke the member's own round trip either.
+3. **The round trip deletes the shared-out copy at once**, kept or refused (`deleteSharedOut`),
+   instead of at the next share, sign-out or launch.
+
+`isOwnAuthority` now also case-folds, so an authority spelled in capitals is still refused as ours.
+Every other own URI (the gallery staging under `tauri_cache`, the picker's `picked_inbox`) stays
+refused.
+
+**A cold start BY the share intent keeps the token** (review of #4413). When the OS killed Canari
+while the receiving app held the URI, that app's share back recreates the process, and the gallery
+plugin's setup (`sweep_staged`) runs on tao's `main` thread - spawned from `super.onCreate`
+(`ndk_glue::onFirstActivityCreate`), unordered against the capture thread `onCreate` starts next -
+so a launch sweep there could delete the token or the file before `claimSharedOut` reads them, and
+the member would see "n'a pas pu être repris" again. On Android the plugin's launch sweep therefore
+leaves `share_out/` alone (`SWEEP_SHARE_OUT_AT_LAUNCH`), and the activity empties it instead
+(`IncomingShare.sweepSharedOutOnce` -> `ShareRules.emptySharedOut`) at the process's FIRST
+`onResume`, and not at all when a capture began in that process (`SharedOutGate`). **Why the first
+resume and not `onCreate`**: `MainActivity` is `singleTask`, so when the OS killed Canari while the
+receiving app held the URI the task usually stays in recents, and the relaunch runs `onCreate` with a
+saved state and the OLD intent - the share then arrives through `onNewIntent`. Android delivers
+`onNewIntent` before `onResume`, so by the first resume both doors have told the gate
+(`IncomingShare.capture` calls `captureBegan()` on the UI thread, before its copy thread). A process
+that took in a share from another app leaves the copy to the next share, sign-out or launch.
+
+**A sign-out cuts a take-back in flight, by design**: a cold start whose refresh answers 401 runs
+`clearAuth` -> `discard_shared_out`, which revokes the token and deletes the copy; a capture that has
+not claimed it yet is then refused. The session the copy was decrypted in has ended, and the copy
+goes with it (charter principle 1). The copy is taken at once into `shared_inbox/`, so the next share out emptying
+`share_out/` cannot race it.
+
+**What the token does not cover, knowingly**: an app the member picked in the sheet INSTEAD of
+Canari received the URI, so it holds the token, and could send it back to Canari while the token
+lives (until the next share, sign-out or launch). It gains nothing it does not already have: the
+member handed it the file, which it could share into Canari from its own provider like any app.
+
+**Charter, principle 1**: no new plaintext is written, and the existing copy lives less. Android
+deletes it when Canari takes it back; iOS deletes it when the sheet is CANCELLED
+(`completionWithItemsHandler` with `completed == false` AND `activityType == nil`: since iOS 13 a cancelled share extension reports `completed == false` with its `activityType` while the sheet stays open, and the member may still pick another target). A completed share to another app keeps it -
+that app reads it on its own schedule - until the next share, sign-out or launch; Android's
+chooser reports no cancellation at all, so there the same three bound it. The intake's own copy is
+deleted as the composer reads it, like every share.
+
+Guards: `ShareRulesTest` (JVM: taken back under its token; a well-formed URI with a wrong or a
+consumed token refused; other roots, `..`, encoded separators, NUL and control characters,
+`share_out` spelled with a Cyrillic o, an uppercase or lookalike authority refused; one case through
+`java.net.URI`'s raw path), the gallery plugin's `cargo test` (a token is 32 lowercase hex and
+fresh, recorded beside the share, revoked with it) and `androidShareManifest.test.ts` (one root name
+in the rule, `SHARE_OUT_DIR` and `file_paths.xml`; one token file name on both sides; no
+FileProvider path exposes the cache root; the capture claims the token before reading; on Android
+the launch sweep of `share_out/` is `onResume`'s, never `onCreate`'s, `onNewIntent`'s or the plugin
+setup's, and the capture tells the gate before its thread starts), the plugin's
+`the_android_launch_sweep_leaves_a_pending_share_out_to_the_intake`,
+`ShareRulesTest.emptyingTheLastShareOutRemovesTheTokenItsTmpAndEveryShare` and `SharedOutGateTest`
+(a fresh task and a task recreated from recents whose share arrives by `onNewIntent` both keep it). Owed: the reading on the Mi 9T
+([backlog](../backlog.d/share-out-and-back-into-canari-reading.md)).
 
 ## One copy helper, one share-failure path (2026-10-30)
 

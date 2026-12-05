@@ -85,6 +85,16 @@ int32_t canari_native_graine_seed_held(
 /// writes nothing. Free with canari_free_string.
 char *canari_native_seal_cache_line(const char *cache_key_b64, const char *line);
 
+/// The title of a push for an UNNAMED group: its other members' first names, the app's rule
+/// (mobile/unnamed_group_label.rs). data_dir holds display_names.json and
+/// conversation_nicknames.json, members_json is the decrypt answer's `treeMembers` array, locale
+/// push_context.json's `locale`. Returns `{"label": ...}` or `{"label": null, "reason": ...}`;
+/// The group's own name is read first from the sealed group_names.json, opened with cache_key_b64
+/// (the install's native cache key; "" reads nothing). Caller frees with canari_free_string.
+char *canari_native_unnamed_group_title(const char *data_dir, const char *user_id,
+                                        const char *group_id, const char *members_json,
+                                        const char *locale, const char *cache_key_b64);
+
 unsigned char *canari_native_decrypt_media(
     const char *key_b64,
     const char *iv_b64,
@@ -159,9 +169,13 @@ void canari_ios_on_pause(void);
    arrives on (Rust `page_ring`). An app in front at the PIN gate holds none, and is rung natively. */
 bool canari_ios_page_rings_in_app(void);
 
-/* Whether the page holds a loaded MLS manager in this process (Rust `live_manager_in_process`):
-   then the page owns the state and sends, and a quick reply is handed to it rather than encrypted
-   natively, where the foreground guard would refuse it. */
+/* Whether the foreground guard holds (Rust `foreground_is_active`): the fact a quick reply is routed
+   on, as on Android. Held, the native encrypt would be refused and the running page sends the reply;
+   released, the page has handed the state over at its leave and the native drain sends it. */
+bool canari_ios_foreground_guard_holds(void);
+/* Whether the page holds a loaded MLS manager in this process (Rust `live_manager_in_process`).
+   Asked by a quick reply only when the guard is released and no push context names the reply's
+   account: the page, which needs none, sends it once it runs again. */
 bool canari_ios_page_holds_mls(void);
 char *canari_native_seal_quick_reply_line(const char *cache_key_b64, const char *line);
 /* outcome: 0 sent, 1 failed, 2 pending, 3 returned, 4 lost (`QuickReplyOutcome` in push.rs). */

@@ -809,7 +809,7 @@ not stored), not from the server, so it is the "client knows" branch of NEVER LE
 **What a static-row serve costs, and why it stays a WARN.** The row carries `last_resort`, so a
 device can join every group built on it (see the section above). The cost is in MLS: one HPKE init
 key opens every Welcome built on that row until the device mints a new last-resort package, which
-happens only when the package reaches the end of its lifetime. With the two reads fixed, an empty
+happens once the package is past half its lifetime (until 2026-12-03, only at its end - below). With the two reads fixed, an empty
 pool means one remaining thing: the device was added faster than it refills. The line still accuses
 that. What is still open is in
 [backlog](../backlog.d/p2-what-the-key-package-claim-fix-left.md).
@@ -885,3 +885,102 @@ start's purge (`freshStart`, `republishKeyMaterial`) the fallback must be republ
 served a stale one and the `NoMatchingKeyPackage` loop is back. If the publication then fails too,
 that is its own `[KP] Publication failed` line, never a second line for the same count. Tests:
 `mlsDeliveryApi.roundDeadline.test.ts`, `WebMlsService.keyPackageRound.test.ts`.
+
+## A POOL NEVER SENT IS FORGOTTEN (2026-12-01)
+
+**A third source of orphans, and the only one with a proof the device holds itself.** A round
+persists its private bundles BEFORE it publishes, and publishes the fallback before the pool. When the
+fallback's publication throws, the pool's request is never made - yet its fifty bundles stayed on
+disk, and the next round counted an empty server pool and minted fifty more. Measured on the bench
+iPhone 12 (`1.8.4-alpha.8`), an account at its device limit whose every round was refused
+`DeviceLimitReachedError`: **11 601 bundles (11 600 one-time) from 232 mint instants, a 32 351 336-byte
+`mls.bin`**, and an iOS notification extension killed at its 65 MB limit on every push
+([mobile](../frontend/mobile.md#the-extensions-memory-budget-2026-12-01)).
+
+`BaseMlsService.publishMintedRound` is now the one publish step of the web and the native round: a
+fallback publication that throws, for any cause, forgets the pool through `forgetKeyPackages` (the
+same native reclaim the purge uses) and rethrows. A pool whose OWN request failed is kept - that
+request may have landed with only its answer lost. Bundles already orphaned this way are not
+reclaimed: nothing durable says they were never sent, so the 84-day prune remains their bound.
+Tests: `WebMlsService.keyPackageRound.test.ts`.
+
+## AN EXPIRED LAST-RESORT ROW IS A ROTATION THAT WAITED FOR THE EXPIRY (2026-12-03)
+
+**Measured on production, read-only, 2026-12-03, after `1.8.5`.** 1 108 `key_package` rows: 1 054
+dated and valid, 51 undated, and **32 elapsed** - 3 dated past their own `notAfter`, 29 undated and
+proven dead by `createdAt + 84 days` (`lastResortDeadline`).
+
+| the 32 | what they are | what a claim answers |
+| --- | --- | --- |
+| 29 undated | builds below `0.18.10` (26 never reported a version), no round for 84 to 90 days, no usable one-time package | `404 expired` |
+| 3 dated | current builds (`0.18.16`, `0.18.25`, `1.7.0`), last round 13 to 73 days ago, dead for 19 h to 2.5 days | a one-time package (all three still hold some); `404 expired` once the pool is empty |
+
+22 of the 32 belong to an account with another device that ran a round in the last 14 days.
+
+**Why a row elapses unseen.** `registerDevice` resets `createdAt` on every round, so `createdAt` is
+the last round and `notAfter - createdAt` is the life the package had left when it was published.
+`existing_last_resort_key_package` offered a held package for as long as it was VALID, so a round
+republished a package with days or hours to live, and the next replacement waited for the first
+round after it elapsed. The server serves the row until then. **Every row was therefore certain to
+die before its device replaced it**, and stayed dead for as long as the device was away - any phone
+whose user did not open the app on the day. Of the 541 devices that ran a round in the last 7 days,
+**109 republished a package with under 14 days left**; one of the three dead rows was published with
+12 days to live, and its device was not seen for 13.
+
+**What it costs: a failed add, not a refused Welcome.** The server refuses an elapsed row
+(`[KP] last-resort EXPIRED ... refusing`, `404` with `reason: expired`) rather than serve it, so the
+adder leaves the device out: group creation skips it, and the pending-invitation sweep retires the
+invitation (`refusalRetiresInvitation`). The device is re-seated by `registerDevice` on its next
+connection and asks for its Welcome then. A Welcome is refused only on a narrower path: a row
+served valid near its end, its Welcome processed after the native load-time prune deleted the
+elapsed bundle (`NoMatchingKeyPackage`). With the rotation below, a served row has at least 42 days
+left at publication, so that path needs a device away for six weeks.
+
+**The fix is the threshold, in the one place both platforms ask.** A held package is republished
+only while at least half its lifetime remains (`LAST_RESORT_REPUBLISH_MIN_REMAINING`,
+`frontend/mls-core/src/state.rs`); otherwise the round mints a new one. The web round, its worker and
+the native `generer_key_packages_et_persister` all ask `existing_last_resort_key_package`, so one
+rule covers them. The device keeps the replaced package until it elapses (a peer may hold it), so it
+holds at most two. No migration, no server change, no timer: the trigger is the round a device
+already runs.
+
+**What it does not reach.** The 29 undated rows are devices that have run no round for 84 days, on
+builds that will not run this code; the server's refusal is the honest answer for them, and they
+leave the table when their owners delete them or re-enrol. A dated row can still elapse, for a
+device absent more than 42 days: that is an absence, and `expired` says so.
+
+## A CLAIM TELLS THE DEVICE ITS POOL IS LOW (2026-12-03)
+
+The pool was refilled only when the socket opened (`syncConnectionAfterWsOpen`), so a device that
+stayed connected through more than fifty joins was served its static row from then on (measured on
+dev during the `1.4.1-alpha.4` replay: a phone connected 2 h 30 after its last top-up held 0).
+
+Now a claim that leaves fewer than `KEY_PACKAGES_LOW_WATERMARK` (25, half the pool) usable packages
+sends the claimed device a `key_packages_low` control frame (`signalIfPoolLow`,
+`devices.controller.ts`; `notifyKeyPackagesLow`, `messaging.service.ts`), the empty-pool serve
+included. The device runs the connection's round (`topUpKeyPackagesOnLowSignal`): it JOINS a round in
+flight, so a burst of claims costs one round, and that round also renews the last-resort package once
+it is past half its life. Only a copy that may commit mints (`refusesCommitsHere`, the predicate
+`generateKeyPackage` refuses on).
+
+- **Only builds from `1.8.7` are told** (`KEY_PACKAGES_LOW_CLIENT_FLOOR`, read from
+  `key_package.deviceAppVersion`, checked before the count): an older build answers an unknown frame
+  with a WARN. An unknown build is not told.
+- **Best-effort**: a device that is not connected receives nothing and refills when it next connects;
+  a failed publish is logged at error and never fails the claim.
+- **Not awaited by the claim**: the count and the publish run after the answer is decided, so a slow
+  Redis never delays an adder; `signalIfPoolLow` catches and logs its own failure.
+- **What a mid-session round costs.** It is the connection's round: on the web it holds the MLS lock
+  for the mint (a worker under `runUnderMlsLock`, so a drain or a catch-up waits behind it), then a
+  checkpoint and the publish; natively it is one `generer_key_packages_et_persister` checkpoint turn.
+  A round that finds the pool full and the last-resort young mints nothing and writes nothing.
+- **A joined round can refill nothing.** The frame JOINS a round in flight, and that round may have
+  counted the pool BEFORE the claim that sent the frame: it then tops up to 50 minus that older
+  count, and the claim's package is replaced only by the next round - the next claim below the
+  watermark (which sends the frame again) or the next connection. Joining is still right: a fresh
+  round per frame would chain one round per claim in a burst.
+- **The `[KP] one-time pool EMPTY` WARN stays** the accusing line: with the signal, it means a device
+  was claimed faster than a round completes, or was not connected.
+
+Tests: `devices.controller.key-packages-low.spec.ts`, `keyPackageTopUp.test.ts`,
+`keyPackagesLowFrame.test.ts` (both dispatchers), `mls-core/tests/last_resort_rotation.rs`.

@@ -29,7 +29,9 @@ export interface CommentsWrite<T> {
  *
  * @param manager The entity manager to open the transaction on (any service's).
  * @param write Decides from the locked comments; may await (the rights of the writer are asked of
- *   the rows it sees under the lock). Throwing rolls the transaction back.
+ *   the rows it sees under the lock). Throwing rolls the transaction back. It is handed the
+ *   transaction's manager, so a write that is a moderation act journals it in the same transaction
+ *   (`journalModerationAct`).
  * @param opts.requirePublished Refuse (typed 409) a post not published yet, decided in the SAME locked
  *   read on the database clock, so a reschedule committed while the writer waited is seen.
  * @throws NotFoundException when the post is gone.
@@ -37,7 +39,10 @@ export interface CommentsWrite<T> {
 export async function writeComments<T>(
   manager: EntityManager,
   postId: string,
-  write: (comments: StoredComment[]) => Promise<CommentsWrite<T>> | CommentsWrite<T>,
+  write: (
+    comments: StoredComment[],
+    manager: EntityManager
+  ) => Promise<CommentsWrite<T>> | CommentsWrite<T>,
   opts: { requirePublished?: boolean } = {}
 ): Promise<T> {
   return manager.transaction(async (m) => {
@@ -50,7 +55,7 @@ export async function writeComments<T>(
       throw new NotFoundException('Post not found');
     }
     if (opts.requirePublished && rows[0].published === false) refuseUnpublishedPost(postId);
-    const { next, result } = await write(rows[0].comments ?? []);
+    const { next, result } = await write(rows[0].comments ?? [], m);
     if (next) {
       await m.query(`UPDATE posts SET comments = $2::jsonb WHERE id = $1`, [
         postId,

@@ -39,7 +39,7 @@
 >    store or from an alert push - **never by restoring the fields**, which would put every
 >    student's name back in front of Google on every read receipt.
 >    ([push-payload](../../../../apps/chat-delivery-service/src/services/push-payload.ts),
->    [chat-delivery](../../services/chat-delivery.md#transport--single-gateway-fcm))
+>    [chat-delivery](../../services/chat-delivery.md#transport---single-gateway-fcm))
 > 2. **A conversation at `none` sends every frame silent, a call invite included (2026-10-14).**
 >    At `none` it arrives silent and will NOT ring; at `mentions` it still rings, because both
 >    native handlers branch on `call_invite` BEFORE the level gate. **DECIDED 2026-10-18: a ring
@@ -746,13 +746,13 @@ when the native handover says an answer waits, `canari:call-accept` -
 - **A link navigates and never answers**: `hooks.client.ts` reads no answer from a URL, whoever
   opened it (a parameter that looks like one is logged and ignored).
 
-`pendingCallAccept.ts` then HOLDS the intent until the session has caught up and acts on it once.
-"Caught up" is a named signal, `ConnectionDeps.onCaughtUp`, fired by `openGatewayConnection` after
-the post-connect catch-up (`settleUnresolvedCommits` then `fetchPendingMessages`), never on the
-socket merely opening - so the join derives its keys from a group that has absorbed what was queued.
-A closed socket clears it, and the next catch-up acts on what is held. The file carries the native
-instant of the tap (`acceptedAt`); an entry without one is no answer, so a replayed intent is never
-stamped fresh on drain.
+`pendingCallAccept.ts` then hands the intent to the session AT ONCE - as soon as it is held and
+`CallService` has registered, whichever comes second - and the call screen shows, connecting. Until
+1.8.4 it held the intent until the session's WHOLE catch-up (`ConnectionDeps.onCaughtUp`); the join
+now waits only for the call's own group to be proven current
+([below](#the-answer-joins-on-its-own-group-184-2026-11-28)). The file carries the native instant
+of the tap (`acceptedAt`); an entry without one is no answer, so a replayed intent is never stamped
+fresh on drain.
 
 `CallService.answerFromSystemSurface` takes the intent and joins: the same call already past
 `incoming` (a duplicate answer) - nothing, logged at debug; already ringing the same call (the invite
@@ -762,8 +762,8 @@ and `acceptCall` runs. An invite that does arrive afterwards meets the call it a
 (`yieldToOrAnswerBusy`: same callId, ignored).
 
 **One clock exists, and it decides nothing the server decides.** `MAX_PENDING_AGE_MS` (2 min from
-the native tap) bounds how long a held tap may wait for a session that never catches up; whether the
-call can still be joined is the room token's answer alone. A sibling device answering after this one
+the native tap) bounds how long a drained tap may wait for a session to register; whether the call
+can still be joined is the room token's answer alone. A sibling device answering after this one
 gets the `410`: the answering device asks for its token BEFORE it ends the ring as `answered`.
 
 **Two shapes rejected.**
@@ -776,12 +776,276 @@ gets the `410`: the answering device asks for its token BEFORE it ends the ring 
   already said.
 
 **Covered by** `CallService.p2p.test.ts` ("an answer on the native ring, no invite ever delivered":
-the real gate and the real `acceptCall` - room token first, then the answered frame and the socket;
-a `410` toasts and starts nothing; a duplicate starts nothing), `CallService.answerFromRing.test.ts`,
-`pendingCallAccept.test.ts` (held until the catch-up; no instant, no answer; a link never answers -
-only the native drain records one), `initializeConnection.test.ts` (the catch-up signal fires after
-the settle and the fetch), `calls.service.spec.ts` (the `410` once the ring ended, the sibling case)
-and the text pins in `incomingCallScreen.test.ts` (the nonce, the private file, no answer in a link).
+the real gate and the real `acceptCall` - the screen at once, then the room token once the group is
+current, then the answered frame and the socket; a `410` toasts and starts nothing; a duplicate
+starts nothing; a hang-up during the wait asks nothing), `CallService.answerFromRing.test.ts`,
+`pendingCallAccept.test.ts` (handed over at once; no instant, no answer; a link never answers - only
+the native drain records one), `initializeConnection.test.ts` (the catch-up signal fires after the
+settle and the fetch), `calls.service.spec.ts` (the `410` once the ring ended, the sibling case) and
+the text pins in `incomingCallScreen.test.ts` (the nonce, the private file, no answer in a link).
+
+### The answer joins on its own group (1.8.4, 2026-11-28)
+
+**The reading (owner's Android, 1.8.2, 2026-11-27).** Answer tapped on the ring of a phone resumed
+from the background: the answer reached the page about 0.8 s after the tap, then waited **10.7 s**
+for `onCaughtUp` - a pull of 180 frames of other conversations and a 7.8 s drain, then a second,
+empty pull owed behind it (the first had been listed on a link the reconnect replaced) - before the
+setup's own 2.3 s. The call screen appeared only then, after the conversation the link opened.
+
+**What the join needs.** The media keys are the call conversation's `exportSecret` at its current
+epoch, and the "answered" notice is sent in that group. No frame of another conversation changes
+either. So:
+
+- **The screen at once (A1).** `pendingCallAccept.ts` hands the intent over as soon as the session
+  registered its handler; `answerFromSystemSurface` sets the ring's facts (caller from the push,
+  name and avatar from the local cache, `resolveCallPeers`) and `acceptCall(..., { awaitCallGroup:
+  true })` goes to `incall` - the full screen, `connecting` - before anything is awaited. A hang-up
+  from that screen ends the wait.
+- **The join on its own group (B1).** `services/callGroupCurrent.ts` waits for ONE proof: once MLS
+  is up (`whenMlsReady`), the delivery service's `activeEpoch` for the group is read
+  (`getGroupServerStatus`), and the proof is `epoch-reached` - this device HOLDS the group
+  (`getLocalGroups()`) at exactly that epoch. Nothing else proves it:
+  - **A caught-up session is no proof.** In a steady state the session is already caught up while
+    the call group can still be behind (a commit the push woke the app for, not yet pulled).
+  - **Drained is not current.** "Applied everything listed on this link" says nothing of a commit
+    the listing did not carry. The one exception is a server that answers WITHOUT an epoch (a build
+    predating the field): a held group drained on this link is accepted as `drained-no-server-epoch`.
+  - **A commit of OURS is "something coming"** (`IMlsService.ownCommitState`). One `in-flight` (the
+    scheduler's `isCommittingIn(group)`: staged, sent, being merged - alone, or as one member of a
+    batch of Adds, in which case it reads in-flight until the WHOLE batch's hold ends, not only its
+    own merge) settles by itself and wakes the wait. One `unresolved` (kept, its outcome unknown) is settled by nothing before the next send or
+    reconnect, so the wait ASKS its settlement (`settleUnresolvedCommits([group])`) once per state of
+    the facts; still unresolved after it, the wait ends (`CallGroupCommitUnresolvedError`). While one
+    stands, no pull and no verdict. Our own staged commit leaves the local epoch BELOW the server's
+    once the server accepted it, until `mergeAccepted`; a local epoch ABOVE the server's is an
+    external join of ours in flight (openmls merges it as it builds it, so the group is held at
+    `base + 1` before the gate answers: `ownCommitState` reads it `in-flight` since 1.8.7), or a
+    server epoch read before the frames moved the group, read again at once
+    ([1.8.7](#the-status-read-carries-the-servers-epoch-187-2026-12-04)).
+  - **The epoch line is logged only when the pair `local/server` changes**, not at every frame.
+- **Arm, then check.** Each round REGISTERS its waiters first - a frame of the group applied, or a
+  commit of it settled (merged or cleared: `runCommitUnderMlsLock` wakes the same waiters, since our
+  own accepted commit is merged outside the queue, `whenGroupFrameApplied`); a pull's end
+  (`whenGroupDrained`, armed only on a group not drained now, read silently through
+  `groupDrainedNow`); a connection's catch-up (`whenNextCatchUp`) - THEN reads the facts, every one
+  after the round's last await. A frame applied while the commit state is read is the round's first
+  event, never lost, and no verdict stands on a fact read before an await. None is a clock.
+- **Offline is a wait, never a failure.** While the gateway socket is down (`isWsOpen`) the wait
+  asks nothing - no pull, no settlement - says `network` to the screen, and waits for the reconnect's
+  catch-up, which reads the server's epoch again. A step the link dropped under - a pull, a
+  settlement, a commit-log read - is no answer either: it is asked again once the reconnect's event
+  comes, whatever that listing changed.
+- **When the facts disagree and nothing is coming, the wait ASKS.** The server's epoch unreadable
+  (`error`, `absent`), or the group at another epoch than the server's (or not held) with nothing
+  more coming from the mailbox: drained on this link, or never listed on it with no pull running or
+  owed (`IMlsService.mailboxListing() === 'unlisted'`: the boot pull refused a page, a 502). That is
+  carried as a fact, never inferred from "not drained", which a failed pull also leaves. The wait
+  asks a pull for the group (`IMlsService.pullForGroup`, which says whether it LISTED the mailbox on
+  this link or was `incomplete`) and reads everything again at its end. One ask per state of the
+  facts (`local/server`). A pull that ended before the listing while another is running or owed
+  was SUPERSEDED, not failed: nothing is counted, and the ask waits for that pull's end. One that
+  could not list the mailbox with the link up and nothing pending FAILED: said at WARN, asked again
+  at once, and a second such one in a row ends the wait (`CallGroupUnlistedError`). One that came
+  back incomplete because the link went down counts for nothing.
+- **A known limit: the pull is the session's.** `pullForGroup` goes through the single-flight pull,
+  which lists only once a pull in flight or a drain has ended (`owePull`) - the pull and the drain
+  overlapping is the defect that rule deletes, so it is not relaxed here. What the wait no longer
+  does is wait for the drain AFTER the listing ([below](#the-pull-the-wait-asks-ends-at-its-listing-186-2026-12-03)).
+- **A group drained BELOW the server after a complete pull is caught up from the commit log
+  first** (`IMlsService.catchUpFromCommitLog`): rung 1, under the MLS lock, the same first step a
+  refused commit takes (`replayAndRecord`, held behind a refused backlog), its own books marking the
+  epoch gap and un-marking it on a heal. The post-commit fan-out to this device is best effort, and
+  `GET /groups/:id` can read N+1 before the fan-out row exists: the log has the commit the mailbox
+  lacks. Healed, the facts are read again; held, the wait asks a pull of its own and replays once
+  more; only a replay the log ANSWERED and could not heal (holed, pruned below its floor, a commit
+  that will not apply) is `behind`, and only that one keeps the mark. The failure is classified AT THE THROW, by type: a
+  request that got no answer (`isTransportFailure`), or an answer that is no verdict - a 5xx, 408,
+  429 or a page the edge wrote (`isTransientAnswer`, the session's one rule, shared with the token
+  refresh's `TransientAnswerError`) - is `unreachable`, which takes the mark back - a mark left on a failed fetch would
+  have the sync watchdog forget the group 45 s later - and is a wait offline,
+  `CallGroupLogUnreachableError` online. The gateway's refusal of the log (a 403, 404, 410) or a local fault (a
+  commit that would not settle, merge or persist, a log that would not parse) is an answer:
+  `still-behind`, said at ERROR, the mark kept for rung 2
+  (`BaseMlsService.commitLogCatchUp.test.ts`).
+  more; only a replay that cannot heal is `behind`.
+- **A state that held across a complete pull, with nothing of ours coming, is an ANSWER**, typed
+  (`CallGroupUnprovenError`, carrying both epochs), and the call fails visibly - the toast, the
+  server's ring-end, the call ended with no MLS frame:
+  - **behind** (`CallGroupStuckError`: numeric epochs, local < server, held, and the commit log
+    could not close the gap) - ERROR, toast `call_group_not_current`. The gap stays where rung 1's
+    books put it, for the sync watchdog's ladder. **The call path never marks a gap by hand and never
+    repairs destructively**: nothing is forgotten, re-added or rejoined from here, so no rekey can
+    happen in the middle of a call because of it.
+  - **ahead** (`CallGroupAheadError`) and **not held** (`CallGroupNotHeldError`, a numeric epoch or
+    none) - ERROR, toast `call_group_not_current`.
+  - **the server's epoch unknown** (`CallGroupEpochUnknownError`), **unlisted**, **a commit of
+    ours still unresolved** (`CallGroupCommitUnresolvedError`) and **the commit log unreadable with
+    the link up** (`CallGroupLogUnreachableError`) - WARN, toast `call_group_unreachable`.
+    ours still unresolved** (`CallGroupCommitUnresolvedError`) - WARN, toast `call_group_unreachable`.
+    An unreadable epoch is never "stuck" and never reaches any repair.
+- **The ways out, and only these:** the proof; an answer above; the user's hang-up; the caller's
+  hangup frame ending the call (`handleCallSignal`); the session ending (sign-out, account switch,
+  client destroyed, or not the one MLS came up on). No timer, and no room-token `410`: the token is
+  asked once, at MLS ready, and its refusal ends the call through the setup's ordinary failure.
+- **What the screen says while it waits.** The connecting line names the wait
+  (`CallService.connectingWaitsFor`, `callStatusText`), from the LINK's state:
+  `call_connecting_waiting_network` while the socket is down, `call_connecting_waiting_conversation`
+  while the group catches up - never a bare "connecting" over a silent wait.
+- **The invite carries no epoch**, nor does the ring's push. So the callee cannot know which epoch
+  the caller derived its keys at; the server's `activeEpoch` is the only statement of "current" there
+  is, and a commit landing between the caller's derivation and the callee's read is the race every
+  join had before, unchanged (the keys are re-derived at the next epoch by both sides).
+- **A group behind is served first.** Once MLS is up the group LEADS the drain
+  (`MlsPerGroupScheduler.leadGroup`): its frames, in their own order and tier order, are picked
+  before any other bucket's. A frame a commit holds back stays held back. The round-robin index
+  FOLLOWS ITS BUCKET: `pruneEmptyKeys` shifts it down for each emptied bucket below it. The lead ends
+  with the wait, or earlier (below).
+- **The answer joins on the session's CURRENT client, and only its own account's.** `CallService`
+  reads its client at each use from the session's holder (`new CallService(() => ensureMls(), () =>
+  userId || null)`), and the wait reads it only once MLS is up, checked against the one
+  `setMlsReady` recorded (`mlsReadyClient`). An answer given at the PIN gate whose login is retried
+  on a new client joins on the live one. The client is returned ONLY while the session holds the
+  account the service was built for, and until the service is retired: otherwise the read throws
+  `CallServiceRetiredError`, so a hangup or a key derivation of account A's call never leaves as
+  account B. `initServices` RETIRES the replaced service (`CallService.retire`): its call ends
+  locally - no notice, no record, no presence - and its held hangup notices are dropped.
+- **The native ring is the leader's.** Only the leader tab drains the native answer file
+  (`drainNativePendingCallAccept`; an undecided election is waited for): a follower leaves it for the
+  leader, which reads it on its next drain, on the native event, or when it takes the lead
+  (`onLeaderTabChanged`). A follower that holds an answer anyway drops it at ERROR, toasts
+  `call_answer_not_joinable_here` and ends the call's ring. The pending gate holds ONE answer: one of
+  another call is refused while the first is fresh, and a sign-out drops it
+  (`clearPendingCallAccept` in `forgetAccount`).
+- **Only the keys and the "answered" notice wait for the proof.** The room token, the ICE servers
+  and the microphone start once MLS is up (`wait.mlsReady`), in parallel with the group wait. The
+  notice leaves once the token is in hand AND the group is current.
+- **A hang-up during the wait.** The screen and the record are immediate. The MLS hangup notice is
+  HELD behind the same proof (`held until its group is proven current`), and the group gives up its
+  LEAD on the drain at once (`CallGroupWait.releaseLead`). The notice leaves at the proof, or is
+  DROPPED (`dropHeldHangupOnEnd`) when a hangup frame that ENDED the call for everyone reaches this
+  page - the 1:1 caller's, or in a group call the caller's that ends the ring for all
+  (`groupHangupEndsRecord`); another member leaving ends nothing and our notice stays. A notice whose
+  proof failed is said `not sent` at ERROR (WARN for a session end). The server's `call_ring_end` is
+  a native push that never reaches a page, so it is not a drop signal.
+- **No ghost ring.** Every call this service ended is remembered for the session (`endedCallIds`):
+  the invite of such a call, still queued behind the answer, is refused.
+- **Nothing outlives the wait.** Every waiter it registers is removable through an `AbortSignal`, one
+  controller per round (never `AbortSignal.any`, absent from the WKWebView of iOS before 17.4). Its
+  `proof` and `mlsReady` carry a handler from birth: a wait stopped before MLS is up leaves no
+  unhandled rejection. A sign-out rejects the parked catch-up and MLS-ready waiters.
+- **A session that ends under the wait is no call failure**: `CallGroupSessionEndedError`, the call
+  set aside with no toast and nothing sent through a client that is gone.
+
+**Why the epoch is a proof.** Every accepted commit advances the server's `activeEpoch` under its
+lock (`baseEpoch == activeEpoch`), so a local epoch equal to it has no commit left to apply, and
+`exportSecret` there is what every member at that epoch derives.
+
+**Measured where.** The `[CallAccept] timing:` lines, each in ms after the native tap: the intent
+recorded, handed to the session, the call screen asked for, the call screen shown - once per shape,
+`full screen` or `banner` (the PIN lock) - the setup started (MLS ready), the keys allowed, the room
+joined; `[Call] timing: group ... current (<proof>) after N ms`; and the `E2E proven` line carries
+the same suffix. `connect_ms` now includes the wait.
+
+**Covered by** `callGroupCurrent.test.ts` (the proof; a caught-up session no proof; a pull asked when
+drained below, ahead, unread or not held; the commit log replayed before any `behind` - healed it
+proves, held it pulls and replays once more, unhealed it is the answer; each answer typed - ahead,
+not held with or without a server epoch, epoch unknown, two incomplete pulls with the link up; a
+commit of ours in flight waits, one unresolved is settled once and ends the wait if it stays; arm
+then check - a frame applied during the commit-state read; offline waits and says `network`, the
+socket back proves, a pull cut by the link counts for nothing and is asked again after the reconnect
+even when it changed nothing, a settlement or a commit-log read cut by the link waits and is asked
+again, a log unreadable online is never `behind`; a failed listing with nothing pending asks a pull; stops, unhandled rejections, the
+current client read once MLS is up), `mlsPerGroupScheduler.leadGroup.test.ts` (the lead; the frame
+and commit-settle events; removal; the round-robin index), `BaseMlsService.groupDrained.test.ts`,
+`mlsReadiness.test.ts`, `pendingCallAccept*.test.ts` (one pending answer, never overwritten by
+another call, dropped at sign-out; a follower leaves the native file, the tab taking the lead reads
+it) and `CallService.p2p.test.ts` (the setup before the proof and the keys after; held, dropped and
+kept hangup notices; no ghost ring; the stuck failure after the commit log, no frame sent; the
+PIN-gate answer joining on the retried login's client; a follower dropping its answer and ending the
+ring; a service retired mid-call, or under another account, sending nothing as it; a session end
+with no toast; the screen timed per shape). **Owed:** the reading in
+[backlog](../../backlog.d/p2-an-answer-on-the-call-ring-waits-for-every-conversation-before-the-screen-and-the-join.md).
+
+### The pull the wait asks ends at its listing (1.8.6, 2026-12-03)
+
+**The chain.** The 1.8.4 answer shows the screen at once and joins on the call group's proof, but
+when that proof needs a pull, `IMlsService.pullForGroup` awaited `fetchPendingMessages`, which
+settles on `runPull`'s LAST line: `settleMailbox()`, the drain of EVERY conversation's frames (and,
+when the ask was owed, the owed pull's `done` as well). So a group behind the server still joined
+after the whole catch-up (`BaseMlsService.ts`, `pullForGroup` / `runPull`), though `runPull` already
+wakes `whenGroupDrained` waiters at the listing ('mailbox listed') and the call's own group leads
+the drain.
+
+**The cut.** `fetchPendingMessages` is now `askPull(...).done`; `askPull` returns the pull's two
+ends, `listed` (the listing landed or failed: `runPull`'s `onFetched`, or the owed record's
+`fetched`) and `done`; at a cold start the boot pull the seeding hold owes has its own `listed`, settled from the pull the release issues (an ask during the hold used to wait for the whole drain). `pullForGroup` awaits `listed` only, then answers `listed` / `incomplete`
+from `mailboxListedOnThisLink()` as before; the group's own idleness is the wait's next event
+(`whenGroupDrained`). No clock, no new state: the two promises already existed for the group
+barrier (`waitForGroupQueueIdle`).
+
+**Measured** (vitest, `BaseMlsService.groupDrained.test.ts`, both cases FAIL on the old code and pass now): with another conversation's frame queued and never applied, `pullForGroup` answers `listed` at once (before: it never answered); asked behind a running pull it answers at the owed pull's listing. **Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
+
+### The status read carries the server's epoch (1.8.7, 2026-12-04)
+
+**The reading** (Mi 9T, `1.8.7-alpha.1`, [device verification](../../device-verification.md#the-mi-9t-readings-of-2026-12-04-187-alpha1-the-share-round-trip-the-back-link-the-notifications-filter-an-unnamed-group-and-a-call-answered-from-the-ring)):
+every answer on the ring logged `the server sends no epoch - a drain on this link decides` and
+resolved `current (drained-no-server-epoch)`, on a server that sends `activeEpoch`. The 1.8.4
+design's own proof (`epoch-reached`), the wait's own pull and the AHEAD check had never run on a
+real server: `MlsDeliveryApi.getGroupServerStatus` built its `GroupMeta` without the epochs while
+`getGroupMeta`, reading the SAME answer (`readGroupRow`), carried them - two mappings of one row,
+drifted. `callGroupCurrent.test.ts` mocks the status WITH an epoch, so nothing met the mapper.
+
+**The cut.** ONE mapping, `groupMetaOfRow` (`mlsDeliveryApi.ts`), for both readers. Its return type
+is `GroupMeta` with every field REQUIRED (each said, a value or `undefined`), so a field added to
+`GroupMeta` does not compile until it is mapped. The epochs are numbers or `undefined`, never 0 for
+"not sent"; `baseEpoch: null` is the server's "no base published". Pinned on the delivery API itself
+(`mlsDeliveryApi.groupStatus.test.ts`), with a row shaped as `groups.controller.ts` `getGroup` sends
+it, for both readers.
+
+**What going live changed, consumer by consumer** (`getGroupServerStatus` now also carries
+`activeEpoch`, `baseEpoch`, `kind`):
+
+- **The discovery sweep** (`actions.ts`), **the absent-group reconcile** (`groupLifecycle.ts`), **the
+  re-add seam** (`recovery.ts`) and **the rename sweep's server clock** (`serverGroupConversation.ts`)
+  read `deletedAt`, the distribution ids and `serverNow` only: unchanged.
+- **The call wait** (`callGroupCurrent.ts`) now proves by `epoch-reached`; `drained-no-server-epoch`
+  is left to a server predating the field, as designed. Local and server epochs are the same count of
+  the same group (the commit gate's `baseEpoch == activeEpoch`, +1 per accepted commit; `get_epoch`
+  is an `f64`, never a `BigInt`). Two states would have been judged wrong once live, fixed at the
+  cause:
+  - **An external join of ours in flight** is held at `base + 1` before the gate answers (openmls
+    merges it while building it), ABOVE the server, and it ran outside the commit lock, so
+    `ownCommitState` read `none` and a complete pull would have ended the wait `CallGroupAheadError`.
+    It is now `in-flight` while its verdict window is open (`externalCommitVerdict.ts`, the fact the
+    Welcome handler already reads) and, for a group NOT held, while its flight runs (between two
+    attempts the refused state is dropped and the next build is coming; a held group's flight builds
+    nothing). The window's close and the flight's end wake the group's `whenGroupFrameApplied`
+    waiters (`MlsPerGroupScheduler.noteGroupCommitSettled`). The wait reads it whether or not the
+    group is held, so a join between attempts is not judged `not-held`.
+  - **No proof while a commit of ours stands** (review of #4436). `epoch-reached` was returned before
+    the commit state was consulted: a commit staged at the server's epoch moves the group a moment
+    later, and a join built on base N, held at N+1 unanswered, matches a server another member's
+    commit moved to N+1 - the gate then refuses the join and the keys came from a fork. The proof
+    (and `drained-no-server-epoch`) now needs `ownCommitState === 'none'`. An `unresolved` commit blocks it
+    too, at equal epochs: its outcome is unknown and it may still land. The cost, named: a
+    settlement that throws (not a session end) with the link up, or leaves the commit unresolved,
+    now ends the call `CallGroupCommitUnresolvedError` where the wait used to prove - deliberately,
+    since keys taken at an epoch an unresolved commit of ours may move are not proven.
+  - **A server epoch read before the frames moved the group** (two commits applied in one wake carry
+    it past the epoch read) read as AHEAD: a WARN and a needless pull before the next read healed
+    it. A state above the server with nothing of ours coming is now read again at once, once per
+    state; only one that holds across that fresh read is said and judged.
+  - **No group the strict gate cannot replay** (production, read only, 2026-12-04): of the 500 live
+    `dm_groups` rows, every one with an epoch above 0 has its commit log's top row at
+    `activeEpoch - 1` (424 conversations, 28 key groups, 26 "Mes notes"; the other 22 are at epoch 0
+    with no log). No live group carries a counter the pre-strict-gate bypass fast-forwarded
+    (`messaging.service.ts`, `validateCommit`), so a device one commit behind always finds the row
+    rung 1 replays. The 34 tombstones are at epoch 0 or have no log rows; no call reaches them.
+  - The wait's own pull and the commit-log rung 1 run as designed: a pull only when the mailbox is
+    quiet (no race with the drain), rung 1 only for a group drained BELOW the server after a listed
+    pull, and only a log that answered and could not heal keeps the gap's mark for the watchdog.
+
+**Read on a device (Mi 9T, `1.8.7-alpha.2`, 2026-12-04): PASS** ([device verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)): with the call group behind the server the wait logs `the server's is N`, `a pull is asked for it`, then `current (epoch-reached)`; with other conversations' frames in the mailbox it ends BEFORE `[QUEUE] Drain complete`, and with the call group's frames alone about 0.45 s AFTER it, at `no longer leads the drain` (the wait's next event is the group's own release, not the mailbox's end).
 
 ### A decline on the ring reaches the caller (2026-10-30)
 
@@ -1019,8 +1283,8 @@ written in; a change is reported, a repeat is not. The handover ends an unanswer
 `canari_ios_page_rings_call(callId)` says the page rings THAT call; the socket fact still decides
 whether the native ring stands back when a push arrives, before any invite exists. Each
 `CallService` instance states under its own holder, like each `TauriMlsService`, and one replaced at
-an account switch withdraws its call and stops reporting (`retireFromPageRing`, called by
-`useChatSession.initServices`).
+an account switch withdraws its call and stops reporting (`retireFromPageRing`, run by
+`CallService.retire`, which `useChatSession.initServices` calls).
 
 **A ring the active page takes over ends its CallKit twin.** The handover runs on an activation, and
 an app already active sees none: a call rung by CallKit while the page had no socket, then by the
@@ -1963,6 +2227,33 @@ fault: Cloudflare refusing relay pairs to private or IPv6 peers that could never
 when both ends relay; and the relayed path itself carries clean E2E audio over UDP, TCP and TLS 443
 ([readings, 2026-10-20 afternoon](../../device-readings-2026-10.md#2026-10-20-afternoon---v131-alpha4-across-networks-forced-relay-tcp-and-tls-turn-a-nated-hotspot)).
 
+#### The native lines of a call on the Mi 9T, re-read (2026-12-05)
+
+The counts of the
+`1.8.7-alpha.2` sitting ([device-verification](../../device-verification.md#the-mi-9t-and-web-readings-of-2026-12-04-187-alpha2-the-call-wait-reads-the-server-epoch-the-back-link-after-a-share)), each line explained:
+
+- **`TURN CreatePermission error response`, `code=600` x80 and `code=403` x12** over three calls and
+  their rings: about 30 a call, the rate CALL-TURN measured in October (30 in one natural call), so
+  the same cause and no regression. `403` is Cloudflare refusing to relay to a private IPv4 peer;
+  `600` is the value libwebrtc reports for an error response that carries no `ERROR-CODE` attribute,
+  seen on the WebView's wildcard relay ports. Both are permissions libwebrtc asks for every pair of a
+  local relay candidate with a remote candidate the relay cannot reach, the pair is dropped on the
+  refusal, no selected pair was ever among them, and none appear when both ends relay. A refused
+  permission relays nothing, so it costs nothing on the budget the meter reads (relayed egress, B7).
+  **Nothing to change on the server**: production relays through Cloudflare TURN (the `coturn` of
+  `infrastructure/local/` is the local stack's only), and no setting of `calls.service.ts`'s
+  `ice-servers` or of `CALL_ICE_TRANSPORT_POLICY` removes the pairs without removing a path - `relay`
+  would bill every call, and dropping the private host candidates would lose the LAN direct path
+  these calls actually ran on.
+- **The web seat printed only `ICE candidate error ... code=701`**, and that is not a contradiction:
+  `CreatePermission` refusals are libwebrtc's own log, which a page never sees (only an allocation
+  failure fires `icecandidateerror`), while `701` is the event this page logs (above).
+- **`stun_port.cc Binding request timed out` x4**: a STUN binding to the STUN server that got no
+  answer, on a call already connected; the WebView log names no socket, so which network it was sent
+  on is not read here.
+- **`AppOps: attributionTag  not declared in manifest` x208** is the system's audio service, not the
+  call code ([mobile](../mobile.md#appops-attributiontag--not-declared-in-manifest-is-the-systems-audio-service-not-this-app-2026-12-05)).
+
 ## Group calls - a peer-to-peer mesh up to 4 in audio, 3 in video (owner decision D-A, 2026-10-31)
 
 **Decided, not built** - the input of WP-C11
@@ -2114,9 +2405,10 @@ occupied room reaches no other member; or (2) an in-app control to join an ongoi
 test that a member whose ring was ended can still reach a live room from the conversation.
 
 - **Pinned by** `calls.service.spec.ts` (`an emptied room ends every ring (WP-GC7)`).
-- **Owed:** the client line - `CallService.endCall` sending `room-empty` exactly when its hangup
-  says `roomEmpty` - after WP-GC6; until then no client sends it, and an older server reads an
-  unknown reason as `cancelled`. Reading: a three-way call with C's app killed, C's lock-screen ring
+- **The client line is in (2026-12-02):** `CallService.endCall` sends the ring-end reason
+  `room-empty` exactly when its hangup says `roomEmpty` (the relay's `others` count says nobody else
+  holds a seat) and the call had been answered; an unanswered cancel stays `cancelled`. Pinned by
+  `CallService.p2p.test.ts` (the last member to leave sends `room-empty`). **Owed:** the reading: a three-way call with C's app killed, C's lock-screen ring
   stops when the caller, last in the room, hangs up, on the Mi 9T and the iPhone 12; and when a
   participant hangs up last, C's ring runs to the end of its window.
 
@@ -2378,7 +2670,7 @@ Pinned by `tests/p2p_signalling.rs`
 `a_second_device_replaces_the_first_and_both_ends_are_told`) and the `p2p.rs` unit tests (the
 pairings, the away resume, `a_relayed_frame_is_delivered_under_the_rooms_lock`). The client half -
 `onPeerReady` / `legForPeerReady` rebuilding on a re-announced `peer` without `resumed`, and its test
-driven by THIS wire - follows WP-GC6 ([backlog](../../backlog.d/group-calls-one-device-per-user.md)).
+driven by THIS wire - is in (2026-12-02, [the client half](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)).
 
 ## Group calls - the mesh, client half (WP-GC2, 2026-11-13)
 
@@ -2432,16 +2724,18 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   declined or outcome-less group hangup (`groupHangupEndsRecord`, `proto/codec.ts`). The caller
   sends no ring-end while connected legs remain, so a member still rung may join them. When the
   last other participant leaves, the call ends (`closeLeg` -> `endCall(true)`: its hangup carries
-  no unanswered outcome, so it stops nobody's call, and its ring-end stops the system rings of
-  members still rung for an empty room). A member whose ring window closes while others talk
+  no unanswered outcome, so it stops nobody's call, and says `roomEmpty` when the relay names no
+  other seat - [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16); a non-caller's ring-end stops
+  only its own devices on the server, so other members' SYSTEM rings are WP-GC7's). A member whose ring window closes while others talk
   writes its own missed record (`ringOutIncoming`). **A ringing member's decline is a `group_call`
   frame** (review of #3501, 2026-11-14): the member has no room token yet, so `sendCallSignal` takes
   the kind from the invite (`incomingKind`) until the token says it - sent as `call`, the decline
   reached the caller as a 1:1 hangup and ended the whole call. The decline tests send their decline
   through a real ringing device and route the sent frame as the message pipeline does. Owed before
-  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md).
-- **A replaced device's stream is unpublished at once**: a second `PeerReady` naming a new seat of a
-  participant rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
+  `groupMode` flips: [an empty-room answer and a ring after an outcome-less end](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md),
+  built as [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16).
+- **A replaced device's stream is unpublished at once**: a second `PeerReady` naming the same
+  participant (the relay's `peer` is a user id, see [one device per user](#a-participants-second-device-replaces-the-first-the-client-half-wp-gc8-2026-12-02)) rebuilds the leg and takes the old stream off `remoteStreams` there, not when the new
   device's first track arrives.
 - **Sound and picture.** Every leg's audio is mixed into ONE stream (`remoteAudioMix`) played by
   the call's one sink; the microphone switch (`CallMicSwitch`) holds one sender per leg, so the
@@ -2454,9 +2748,78 @@ conversation is unchanged. Nothing here is proven on hardware yet: the readings 
   the token mismatch), `codec.call.test.ts` (the old-build proof), `callRoomToken.test.ts`,
   `callsAvailability.test.ts`, `CallOverlay.svelte.test.ts` (`a group call (WP-GC2)`) and
   `PushNotificationService.test.ts`.
-- **Left, named:** a callee who answers after everyone else has left joins an empty room and has
-  no proof of the end until its own hang-up (the relay says nothing of a seat that never came) - the
-  ring window bounds it; the SFU path (WP-GC3/GC4, #3497); and the bench readings ([readings owed](../../plan.md#readings-owed)).
+- **Left, named:** ~~a callee who answers after everyone else has left joins an empty room~~ -
+  [WP-GC6](#an-empty-room-is-a-fact-wp-gc6-2026-11-16); the SFU path (WP-GC3/GC4, #3497); and the bench readings ([readings owed](../../plan.md#readings-owed)).
+
+### An empty room is a fact (WP-GC6, 2026-11-16)
+
+**Built, behind `group_calls_mode`.** Two holes of the mesh, both invisible while the switch is
+`off`, closed by facts the relay states - no timer
+([backlog](../../backlog.d/group-call-empty-room-answer-and-outcome-less-ring.md)).
+
+- **The room as the relay says it** (`services/callRoomOccupancy.ts`, `CallRoomOccupancy`).
+  call-service's p2p `Joined` now carries `others`: the seats OTHER users hold at that join, an
+  away seat counted, since it may resume
+  ([call-service](../../services/call-service.md#the-mesh-wp-gc2-2026-11-13)). The client keeps the
+  room from the relay's frames, applied in the socket's own order BEFORE any queued step
+  (`trackRoomSeat`): `Joined` seats this device with that count, `PeerReady` / `PeerAway` name a
+  seat, `PeerLeft` frees one. The stated seats count before their frames name them, so the count
+  never dips below the truth between two frames. **Never from the legs**: a leg that failed
+  (`failLeg`) while its participant is still seated is not a participant gone - before, the
+  "connected legs" count read it as one, and the caller leaving such a room sent the ring-end that
+  stops every member's ring while a participant sat in the room.
+- **An answer into an empty room ends** (`endIfAnsweredIntoEmptyRoom`). A member who answers after
+  everyone left is told `others: 0`; no `PeerReady` can follow, so the call ends there (toast
+  `call_group_already_over`, log `answered into an EMPTY room (others=0)`), as an ANSWERED call - no
+  missed record, this device did answer - and its hangup says the room is empty. The caller never
+  reads it: its room is empty by design until someone answers. **A relay older than the field**
+  states nothing, and the answer waits for a pairing as before, logged `the relay states no seat
+  count`.
+- **The last hangup says `roomEmpty`** (`CallMsg.room_empty = 12`, `mkCallHangup`): set on a group
+  call's hangup when this device holds a seat and the relay names no other. A device that never sat
+  in the room (a decline, a setup that failed before its join) claims nothing. The same count
+  decides the ring-end: none is sent while another user holds a seat.
+- **A ringing member stops on two facts only** (`groupHangupStopsRing`, `onGroupHangup`): the
+  CALLER's unanswered end, as before, or a `roomEmpty` hangup - then it writes its own missed
+  record (`missIncomingGroupCall`, shared with the ring window closing), since the call was answered
+  by others and their hangups carry no outcome. One member's decline or departure still stops
+  nothing. A build older than the field ignores it and rings out its window, as before.
+- **Left, named:** WP-GC6 stops the IN-APP ring; the system ring (CallKit, the Android full-screen
+  ring) of a member whose app is not running is stopped by a server ring-end that only the caller's
+  reaches everyone with (in the app; a native ring of a killed app is not stopped by a participant's) - [WP-GC7](#an-emptied-room-ends-every-ring-wp-gc7-server-half-2026-11-16),
+  whose client line (`room-empty` on the last participant's ring-end) is now sent. **It stops only
+  that participant's own devices** unless the sender is the caller: the other members' native rings
+  (a killed app) run to `answer_by`. **An AWAY seat keeps the room non-empty**: no `roomEmpty` is
+  claimed and the ring runs to its timer. **Two last participants hanging up at the same moment
+  both still read the other as seated** (count 1) and neither says `roomEmpty`; the rung members
+  ring out their window. No client fact can resolve that, only the relay's - named in
+  [the backlog](../../backlog.d/group-call-last-departure-stated-by-the-relay.md).
+- **`others` on every p2p `Joined`, a 1:1 call's included** (a client older than the field ignores
+  it; the raw 1:1 wire test lists it). A resume's `Joined` restates it and overwrites
+  `statedAtJoin`, which the answer's empty-room check reads once, after the first join. When the last PRESENT participant leaves while an AWAY seat
+  remains, no `roomEmpty` is claimed (the away one may resume, and a member who answers may join
+  it); if that seat then expires, the rung members ring out their window.
+- **Pinned by** `CallService.p2p.test.ts` (`a group call, client side (WP-GC2)`: the empty-room
+  answer, a room still held, the older relay, the caller's own empty room, the failed leg that
+  holds the room, the ring stopping on the last hangup and not the first), `callRoomOccupancy.test.ts`,
+  `codec.call.test.ts` (`a group hangup that empties the room`) and, on the relay,
+  `a_mesh_joined_counts_the_other_seats_away_included_and_an_emptied_room_says_zero` and
+  `the_raw_one_to_one_wire_carries_exactly_the_known_fields`.
+
+### A participant's second device replaces the first: the client half (WP-GC8, 2026-12-02)
+
+The relay's wire is [above](#one-device-per-user-the-relays-wire-wp-gc8-2026-11-16): the SAME `peer`
+(a user id), no `resumed`, no `PeerLeft`. The client needed no new branch: `legForPeerReady` finds
+the leg held for that user, and `onPeerReady` - reached with a live peer connection and no `resumed` -
+closes it, resets the leg's negotiation, takes the old stream off `remoteStreams`, and builds a new
+connection with the role this `PeerReady` states. The others' legs and the call are untouched. The
+replaced device's own `PeerLeft` naming nobody ends its call here (`onPeerLeft`), and a stale answer
+from the old device reaching the new leg is dropped by the signalling-state check, logged, never a
+failed leg. What was missing was PROOF on that wire: the earlier test re-announced a new SEAT id
+(`bob:seat-b2`), which the relay never sends. **Pinned by** `CallService.p2p.test.ts` (`a
+participant's second device replaces the first on the relay's wire`, `the replaced device itself is
+told with a PeerLeft naming nobody`). **Owed:** the reading - a participant switches from the phone
+to the desktop mid-call, the two others keep hearing them.
 
 ## Noise suppression (RNNoise) - decided 2026-10-31, built, its clean-speech row fails
 
@@ -4111,7 +4474,7 @@ VoIP push tokens are persisted to `voip_token.txt` and registered via `/api/mls/
 
 `POST /api/calls/ring-end` with reason (`answered` / `cancelled` / `ended`) is sent to **all** members including the caller's own devices. Both platforms also arm a local 60 s timeout for the NATIVE ring; **the iOS generic FCM alert has none** - a delivered banner stays until it is removed, which `call_ring_end` does best effort (by `canariCallId`) and app activation does (`CanariPushCancelMessageNotifications` clears every chat-deep-linked banner).
 
-Ordering: `call_ring_end` must be processed **before** the foreground guard — a stale ring must clear even if the user opened the app.
+Ordering: `call_ring_end` must be processed **before** the foreground guard - a stale ring must clear even if the user opened the app.
 
 ## Sibling device awareness
 
@@ -4156,10 +4519,10 @@ Ordering: `call_ring_end` must be processed **before** the foreground guard — 
 
 ## See also
 
-- [`services/call-service.md`](../../services/call-service.md) — SFU WebRTC relay
-- [`services/chat-delivery.md#calls`](../../services/chat-delivery.md#calls) — Backend call endpoints
-- [`protocols/mls-protocol.md`](../../protocols/mls-protocol.md) — E2E encryption for call signaling
-- [`live.md`](live.md) — the livestream plan, built on this SFU once calls are revived
+- [`services/call-service.md`](../../services/call-service.md) - SFU WebRTC relay
+- [`services/chat-delivery.md#calls`](../../services/chat-delivery.md#calls) - Backend call endpoints
+- [`protocols/mls-protocol.md`](../../protocols/mls-protocol.md) - E2E encryption for call signaling
+- [`live.md`](live.md) - the livestream plan, built on this SFU once calls are revived
 
 ## The SFU runs six webrtc majors it has never placed a call on (2026-08-27)
 

@@ -103,6 +103,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// process from the app, so it does not need to share the app's lock, but its own
   /// concurrent invocations must serialize writes to avoid torn NDJSON.
   private static let fcmCacheLock = NSLock()
+  /// The groups whose push was titled by the name the push carried, said once per process each
+  /// (`groupTitle`), under `legacyTitledLock`.
+  private static var legacyTitledGroups = Set<String>()
+  private static let legacyTitledLock = NSLock()
 
   private var contentHandler: ((UNNotificationContent) -> Void)?
   private var bestAttemptContent: UNMutableNotificationContent?
@@ -142,8 +146,16 @@ class NotificationService: UNNotificationServiceExtension {
 
     let userInfo = request.content.userInfo
     let type = Self.string(userInfo["type"]) ?? "message"
-    NseLog.log.notice("[CanariNSE] didReceive type=\(type, privacy: .public)")
-    dispatch(type: type, userInfo: userInfo, content: content)
+    // The footprint the run STARTS from (the process may be reused across pushes), so every
+    // `stage=` line below reads against it.
+    let entry = NseOutcomeLog.footprintMB()
+    NseLog.log.notice(
+      "[CanariNSE] didReceive type=\(type, privacy: .public) footprintMB=\(entry.now, privacy: .public) processPeakMB=\(entry.processPeak, privacy: .public)")  // log-safe: a push type label and two MiB counts
+    // Every run first erases what this extension donated for an account no longer signed in -
+    // the one process that can (`settleMessageDonations`).
+    Self.settleMessageDonations {
+      self.dispatch(type: type, userInfo: userInfo, content: content)
+    }
   }
 
   /// Everything a push's payload can ask of this extension, whether it arrived in the push itself or
@@ -396,7 +408,8 @@ class NotificationService: UNNotificationServiceExtension {
     // The two notices of a new item in a global admin's queue (owner, 2026-11-18) take the same
     // shape: fixed sentences, nothing variable (the content-free rule).
     case "social_live_cut", "social_live_suspended", "social_live_withdrawn",
-      "social_live_reinstated", "social_admin_profile_correction", "social_admin_report":
+      "social_live_reinstated", "social_admin_profile_correction", "social_admin_report",
+      "social_admin_alumni_duplicate", "social_community_nickname_report":
       let stem = String(key.dropFirst("social_".count))
       composed = (
         Self.localized("notif.social.\(stem).title", locale: locale),
@@ -600,8 +613,10 @@ class NotificationService: UNNotificationServiceExtension {
   /// origin and nowhere else. The server enforces the same at the other end (`publicMediaIconId`);
   /// both halves are needed, and this is the one that holds wherever a payload is composed.
   ///
-  /// Does nothing when the push names no picture, which is the FORM REMINDER's case: it has no
-  /// actor, and an initials disc would put a letter where nobody's name is.
+  /// Does nothing when the push names no picture - an association with no logo, an anonymous actor -
+  /// and nothing either for `iconSystem` = "1" (the SYSTEM actor, owner 2026-12-01): an iOS
+  /// notification with no attachment shows the APP ICON, which IS the Canari mark, so the platform's
+  /// notice already wears it. An initials disc would put "CA" where the mark belongs.
   private func attachSocialIcon(
     userInfo: [AnyHashable: Any],
     content: UNMutableNotificationContent
@@ -816,8 +831,13 @@ class NotificationService: UNNotificationServiceExtension {
     private static let sequenceLock = NSLock()
     private static var sequence = 0
 
-    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit.
-    static func footprintMB() -> Int {
+    /// The process's physical footprint in MiB - what jetsam compares with the extension's limit -
+    /// now, and the PROCESS's peak since it started (the kernel's own ledger, so an allocation that
+    /// came and went between two samples is still counted). The process peak is NOT a run's: the
+    /// system reuses an extension process across pushes, so it can carry an earlier run's peak - it
+    /// is logged as its own field (`processPeakMB`) and never written into a run's record.
+    /// `(-1, -1)` when the task refuses the read.
+    static func footprintMB() -> (now: Int, processPeak: Int) {
       var info = task_vm_info_data_t()
       var count = mach_msg_type_number_t(
         MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -826,7 +846,9 @@ class NotificationService: UNNotificationServiceExtension {
           task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
         }
       }
-      return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
+      guard kr == KERN_SUCCESS else { return (-1, -1) }
+      let now = Int(info.phys_footprint / 1_048_576)
+      return (now, max(now, Int(info.ledger_phys_footprint_peak / 1_048_576)))
     }
 
     /// The device's continuous uptime (`mach_continuous_time`, ticks, sleep included), stamped into
@@ -885,7 +907,7 @@ class NotificationService: UNNotificationServiceExtension {
       init(kind: String) {
         kindValue = kind
         startedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        peakValue = NseOutcomeLog.footprintMB()
+        peakValue = NseOutcomeLog.footprintMB().now
         NseOutcomeLog.sequenceLock.lock()
         NseOutcomeLog.sequence += 1
         let n = NseOutcomeLog.sequence
@@ -921,13 +943,19 @@ class NotificationService: UNNotificationServiceExtension {
         }
       }
 
-      /// Enters a stage: samples the footprint and rewrites the in-flight marker, so a kill in this
-      /// stage is reported with it. A no-op once the run has ended.
+      /// Enters a stage: samples the footprint, SAYS it, and rewrites the in-flight marker, so a kill
+      /// in this stage is reported with it. The line is what a syslog reading compares across builds
+      /// - the footprint entering each stage and the peak so far - so a stage that starts costing
+      /// memory is seen before jetsam is the one to say it. A no-op once the run has ended.
       func mark(_ stage: String) {
         locked {
           guard !written else { return }
           stageValue = stage
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          let footprint = NseOutcomeLog.footprintMB()
+          peakValue = max(peakValue, footprint.now)
+          let (now, peak, processPeak) = (footprint.now, peakValue, footprint.processPeak)
+          NseLog.log.notice(
+            "[CanariNSE] stage=\(stage, privacy: .public) footprintMB=\(now, privacy: .public) peakMB=\(peak, privacy: .public) processPeakMB=\(processPeak, privacy: .public)")  // log-safe: a fixed stage label and three MiB counts
           writeMarkerLocked()
         }
       }
@@ -941,7 +969,7 @@ class NotificationService: UNNotificationServiceExtension {
         locked {
           guard !written else { return }
           written = true
-          peakValue = max(peakValue, NseOutcomeLog.footprintMB())
+          peakValue = max(peakValue, NseOutcomeLog.footprintMB().now)
           let why: String?
           switch result {
           case "expired": why = stageValue
@@ -1328,13 +1356,16 @@ class NotificationService: UNNotificationServiceExtension {
       ?? Self.fallbackText(
         senderName: shownName, groupName: groupName, declared: isGroup, locale: ctx.locale)
 
+    // THE INSTALL'S CACHE KEY, READ ONCE FOR THIS PUSH: it seals the cache row and opens the
+    // group's sealed name, so a missing key is said once, not once per reader.
+    let cacheKey = Self.retrieveNativeCacheKey()
     // Cache decrypted messages so the app can pre-inject them at boot. Do not cache
     // call signaling or empty fallback bodies. Android twin: writeFcmCache after the
     // call branches.
     if let msg = decrypted, msg.type != "call_invite", msg.type != "call_control" {
       writeFcmCache(
         groupId: groupId, senderId: senderId, senderName: senderName, groupName: groupName,
-        isGroup: isGroup, result: msg)
+        isGroup: isGroup, result: msg, cacheKey: cacheKey)
     }
 
     // ONE NOTIFICATION PER MESSAGE: this banner is claimed in the ledger the app shares, keyed by
@@ -1343,13 +1374,93 @@ class NotificationService: UNNotificationServiceExtension {
     if let msg = decrypted {
       noteAnnouncement(conversation: groupId, senderId: senderId, at: msg.sentAt)
     }
+    // A GROUP IS TITLED BY THE NAME THE DEVICE HOLDS (sealed names, slice B), for EVERY group push:
+    // the one Rust rule reads the App Group's copy, else a name the push still carries, else the
+    // members' first names (owner, 2026-11-17). Android twin: `titleName` in `presentFrame`.
+    let titleName =
+      isGroup == true
+      ? (Self.groupTitle(
+        groupId: groupId, decrypted: decrypted, ctx: ctx, serverName: groupName,
+        cacheKey: cacheKey) ?? groupName)
+      : groupName
     applyMessageContent(
-      content: content, senderName: shownName, groupName: groupName, declaredGroup: isGroup,
+      content: content, senderName: shownName, groupName: titleName, declaredGroup: isGroup,
       body: body,
       groupId: groupId, senderId: senderId, ctx: ctx, media: decrypted,
       level: Self.levelDecision(
         level: notifLevel, mentioned: decrypted?.mentionedUserIds, myUserId: ctx.userId,
         groupId: groupId))
+  }
+
+  /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the
+  /// name the device holds for it, else `serverName` when the push still carries one (a server
+  /// before sealed names slice C), else its other members' first names.
+  ///
+  /// Composed by Rust (`canari_native_unnamed_group_title`, the one native copy of the app's rule)
+  /// from the App Group's copies - `group_names.json`, and for the members the current tree the
+  /// decrypt of `decrypted` caught up to; nothing about it rode the push. A message this extension
+  /// could not open has no tree, but its group's name is still read. Every reason there is none is
+  /// said here: Rust's own log reaches no logger in the extension. Android twin:
+  /// `CanariFirebaseMessagingService.groupTitle`.
+  private static func groupTitle(
+    groupId: String, decrypted: DecryptResult?, ctx: PushContext, serverName: String,
+    cacheKey: String
+  ) -> String? {
+    var members = ""
+    if let decrypted = decrypted {
+      if let tree = decrypted.treeMembersJson {
+        members = tree
+      } else {
+        NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the decrypt answer named no tree members (\(decrypted.treeMembersError ?? "absent", privacy: .public)) - only a name the device holds")  // log-safe: Rust's MlsError text for an unreadable tree, no message content or name
+      }
+    } else {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) unreadable message - no tree to name, only a name the device holds")
+    }
+    guard let dir = appGroupDir() else {
+      NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the generic title")
+      return nil
+    }
+    guard
+      let raw = canari_native_unnamed_group_title(
+        dir.path, ctx.userId, groupId, members, ctx.locale, cacheKey)
+    else {
+      NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR the title call returned nothing - the generic title")
+      return nil
+    }
+    let json = String(cString: raw)
+    canari_free_string(raw)
+    let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    let label = (answer["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let nameReason = answer["nameReason"] as? String ?? ""
+    if let label = label, answer["source"] as? String == "sealed" {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by the name the device holds (chars=\(label.count, privacy: .public))")
+      return label
+    }
+    if !serverName.isEmpty {
+      // Said ONCE per process per group: the line measures the drain until slice C.
+      Self.legacyTitledLock.lock()
+      let firstTime = Self.legacyTitledGroups.insert(groupId).inserted
+      Self.legacyTitledLock.unlock()
+      if firstTime {
+        NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) [LEGACY] titled by the name the push carried - the device holds none (\(nameReason, privacy: .public))") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+      }
+      return serverName
+    }
+    if let label = label {
+      NseLog.log.debug("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) titled by its members' first names (chars=\(label.count, privacy: .public))")
+      return label
+    }
+    let reason = answer["reason"] as? String ?? "unreadable-answer"
+    let unknown = answer["unknown"] as? Int ?? 0
+    switch reason {
+    // A group of one, a member the phone has never named (added while the app was away), a phone
+    // that never resolved a name, or a message with no tree to read: ordinary states.
+    case "alone", "name-unknown", "no-name-file", "other-account", "no-tree":
+      NseLog.log.notice("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) no label (\(reason, privacy: .public) unknown=\(unknown, privacy: .public)) - the generic title")
+    default:
+      NseLog.log.error("[CanariNSE] [GROUP_LABEL] group=\(groupId.prefix(8), privacy: .public) ERROR no label (\(reason, privacy: .public)) - the generic title")
+    }
+    return nil
   }
 
   /// Notes the message this run draws - `conversation`, its sender, its instant - for the claim
@@ -1483,7 +1594,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     trace?.mark("locality")
-    let locality = groupLocality(groupId: groupId, ctx: ctx)
+    let locality = groupLocality(groupId: groupId, ctx: ctx, state: state)
     // AHEAD OF THE STORED STATE IS NOT A FAILURE: Rust read the frame's epoch from its cleartext
     // header (`kind: EpochAhead`, `background.rs` `decrypt_loaded`, #3042) - this extension never
     // writes mls.bin, so after any commit every push of the group is ahead of it until the app
@@ -1505,7 +1616,8 @@ class NotificationService: UNNotificationServiceExtension {
 
     if locality == .local {
       trace?.mark("catchup")
-      decrypted = decryptWithCommitCatchup(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64)
+      decrypted = decryptWithCommitCatchup(
+        ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state)
       if decrypted == nil { noteCause("catchup-failed;direct=\(direct)") }
       return decrypted
     }
@@ -1585,33 +1697,74 @@ class NotificationService: UNNotificationServiceExtension {
     return SeenPostsBook(owner: ((root["userId"] as? String) ?? "").lowercased(), posts: posts)
   }
 
-  /// WHETHER A PUSH IS WITHHELD ON THIS DEVICE - the rule of
+  /// EVERY END OF THE SEEN-TREND DECISION, NAMED (1.8.3-alpha.1: a trend reached the Mi 9T with no
+  /// `postId`, the rule answered a bare `false`, and nothing said why). `rawValue` is the word the log
+  /// carries and the contract's `reason`. Twins: Android `SeenTrends.Verdict`, ObjC `CanariSeenTrendVerdict`.
+  enum SeenTrendVerdict: String {
+    case withheld
+    case notDisplayed = "not-displayed"
+    /// A trend that names no post: the SERVER's defect (its push lost `postId`), so it accuses.
+    case noPostId = "no-post-id"
+    case otherAccount = "other-account"
+    case signedOut = "signed-out"
+    /// No `seen_posts.json`, or an unreadable one (said where it is read).
+    case noRecord = "no-record"
+    case notATrend = "not-a-trend"
+  }
+
+  /// WHICH END OF THE RULE A PUSH REACHES - the rule of
   /// `libs/contracts/notification-seen-trend.cases.json` (`SeenTrendContractTests`). Another account's
-  /// record never withholds. Twins: Android `SeenTrends.withholds`, ObjC `CanariSeenTrendWithheld`.
+  /// record never withholds. Twins: Android `SeenTrends.decide`, ObjC `CanariSeenTrendVerdict`.
+  static func seenTrendVerdict(
+    book: SeenPostsBook?, me: String?, contentKey: String?, postId: String?
+  ) -> SeenTrendVerdict {
+    guard let key = contentKey, trendContentKeys.contains(key) else { return .notATrend }
+    guard let id = postId?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty else {
+      return .noPostId
+    }
+    guard let book = book else { return .noRecord }
+    guard let me = me?.trimmingCharacters(in: .whitespaces).lowercased(), !me.isEmpty else {
+      return .signedOut
+    }
+    guard book.owner == me else { return .otherAccount }
+    return book.posts.contains(id) ? .withheld : .notDisplayed
+  }
+
+  /// Whether a push is withheld on this device (`seenTrendVerdict` reached `.withheld`).
   static func seenTrendWithheld(
     book: SeenPostsBook?, me: String?, contentKey: String?, postId: String?
   ) -> Bool {
-    guard let book = book, let me = me?.trimmingCharacters(in: .whitespaces).lowercased(),
-      !me.isEmpty, book.owner == me, let key = contentKey, trendContentKeys.contains(key),
-      let id = postId?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty
-    else { return false }
-    return book.posts.contains(id)
+    seenTrendVerdict(book: book, me: me, contentKey: contentKey, postId: postId) == .withheld
   }
 
   /// Whether this push is a campus trend for a post the app already displayed. The file is read only
-  /// for a trend, so every other push pays nothing; a withheld trend is logged WITHOUT the post id.
+  /// for a trend that names a post, so every other push pays nothing and says nothing. EVERY END OF A
+  /// TREND'S DECISION IS LOGGED ONCE, with no post id: the withheld one, each shown one by its reason
+  /// (`no-record` by `readSeenPosts`, which says why), and a trend naming no post at `.error` - the
+  /// NSE's level for a line that accuses the server (`[PUSH_WAKE] ERROR ... (server defect)`).
   static func withholdsSeenTrend(userInfo: [AnyHashable: Any]) -> Bool {
     guard let key = nonEmpty(string(userInfo["contentKey"])), trendContentKeys.contains(key) else {
       return false
     }
-    let withheld = seenTrendWithheld(
-      book: readSeenPosts(label: "[SEEN_TREND]"), me: signedInUserId(), contentKey: key,
-      postId: string(userInfo["postId"]))
-    if withheld {
+    let postId = string(userInfo["postId"])
+    let named = !(postId ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+    let verdict = seenTrendVerdict(
+      book: named ? readSeenPosts(label: "[SEEN_TREND]") : nil, me: signedInUserId(),
+      contentKey: key, postId: postId)
+    switch verdict {
+    case .withheld:
       NseLog.log.notice(
         "[CanariNSE] [SEEN_TREND] a campus trend withheld - its post was already displayed on this device")
+    case .noPostId:
+      NseLog.log.error(
+        "[CanariNSE] [SEEN_TREND] ERROR a campus trend names no postId - shown, the device cannot tell a displayed post (server defect)")
+    case .noRecord:
+      break  // `readSeenPosts` already said why (absent, unreadable, no App Group): one line, not two.
+    default:
+      NseLog.log.notice(
+        "[CanariNSE] [SEEN_TREND] a campus trend shown: \(verdict.rawValue, privacy: .public)")  // log-safe: an enum's fixed reason word, never a post id or text
     }
-    return withheld
+    return verdict == .withheld
   }
 
   /// The blank, passive content a withheld trend is delivered as: no text, no face, no sound. An
@@ -1657,6 +1810,12 @@ class NotificationService: UNNotificationServiceExtension {
     /// Every user id the WHOLE plaintext mentions (`@[<64 hex>]`), lower-cased, read before `text`
     /// is clamped - a mention past the preview is still a mention.
     let mentionedUserIds: Set<String>
+    /// The people in the group's current tree after the push catch-up, as Rust read them after its
+    /// commit catch-up (`treeMembers`, re-serialised as a JSON array of user ids): what an UNNAMED
+    /// group's banner is titled by (`groupTitle`). nil when the answer carried none, with
+    /// Rust's reason in `treeMembersError` when it could not read the tree.
+    let treeMembersJson: String?
+    let treeMembersError: String?
     /// True for an image/GIF message that carries everything needed to fetch + decrypt a thumbnail.
     var isImageMedia: Bool {
       mediaKind == "image" && !(mediaId ?? "").isEmpty && !(mediaKey ?? "").isEmpty
@@ -1759,18 +1918,18 @@ class NotificationService: UNNotificationServiceExtension {
   /// Reads the current epoch, fetches the missing ordered commits, and applies them in
   /// memory to decrypt a push that is ahead of the persisted state. Never persists mls.bin.
   private func decryptWithCommitCatchup(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> DecryptResult? {
     Self.parseDecrypted(
-      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64))
+      catchupJson(ctx: ctx, groupId: groupId, senderId: senderId, protoB64: protoB64, state: state))
   }
 
   /// The raw JSON of a commit catch-up, as `decryptProtoJson` is to a direct decrypt.
+  /// `state` is the run's one mapping of `mls.bin` (`loadMlsState`), never read again here.
   private func catchupJson(
-    ctx: PushContext, groupId: String, senderId: String, protoB64: String
+    ctx: PushContext, groupId: String, senderId: String, protoB64: String, state: Data
   ) -> String? {
     guard !ctx.deviceKeyB64.isEmpty else { return nil }
-    guard let state = loadMlsState() else { return nil }
 
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
       canari_native_group_epoch(
@@ -1821,16 +1980,12 @@ class NotificationService: UNNotificationServiceExtension {
   /// turning a push backlog into a process the OS killed for CPU.
   private enum GroupLocality { case local, absent, unknown }
 
-  /// Loads `mls.bin` read-only, never persists state, and asks for the group's epoch;
-  /// epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
-  private func groupLocality(groupId: String, ctx: PushContext) -> GroupLocality {
+  /// Asks the run's mapping of `mls.bin` (`state`, read-only, never persisted) for the group's
+  /// epoch; epoch >= 0 means joined. Anything that stops short of an epoch answers `.unknown`.
+  private func groupLocality(groupId: String, ctx: PushContext, state: Data) -> GroupLocality {
     guard !groupId.isEmpty else { return .absent }
     guard !ctx.deviceKeyB64.isEmpty else {
       NseLog.log.notice("[CanariNSE] groupLocality: device key absent group=\(groupId.prefix(8), privacy: .public) -> unknown")
-      return .unknown
-    }
-    guard let state = loadMlsState() else {
-      NseLog.log.notice("[CanariNSE] groupLocality: mls.bin unreadable group=\(groupId.prefix(8), privacy: .public) -> unknown")
       return .unknown
     }
     let epoch: Int64 = state.withUnsafeBytes { statePtr in
@@ -1848,7 +2003,7 @@ class NotificationService: UNNotificationServiceExtension {
   /// it at boot. Android twin: `CanariFirebaseMessagingService.writeFcmCache`.
   private func writeFcmCache(
     groupId: String, senderId: String, senderName: String, groupName: String, isGroup: Bool?,
-    result: DecryptResult
+    result: DecryptResult, cacheKey: String
   ) {
     guard !result.messageId.isEmpty else {
       NseLog.log.notice("[CanariNSE] writeFcmCache: messageId empty -> entry ignored")
@@ -1892,7 +2047,7 @@ class NotificationService: UNNotificationServiceExtension {
     // SEALED BEFORE IT TOUCHES THE DISK, under the install's native cache key (Rust
     // `native_cache`). With no key the entry is NOT written - never in the clear: the message is
     // still on the server, and the app's sync fetches it.
-    guard let sealedRaw = canari_native_seal_cache_line(Self.retrieveNativeCacheKey(), plainLine)
+    guard let sealedRaw = canari_native_seal_cache_line(cacheKey, plainLine)
     else {
       NseLog.log.error("[CanariNSE] writeFcmCache: ERROR no cache key - entry NOT written messageId=\(result.messageId.prefix(8), privacy: .public)")
       return
@@ -2036,8 +2191,9 @@ class NotificationService: UNNotificationServiceExtension {
   // MARK: - Communication notification (owner, 2026-11-21) ---------------------
 
   /// The donation group of every interaction this extension donates. Written by nothing else; the
-  /// app deletes the group at sign-out (`ShareSuggestions.clearMessageNotifications`, behind
-  /// `clear_conversation_shortcuts`). `iosCommunicationNotifications.test.ts` holds the spellings.
+  /// app asks its delete at sign-out (`ShareSuggestions.clearMessageNotifications`, behind
+  /// `clear_conversation_shortcuts`), and this extension erases it itself once its account left
+  /// (`settleMessageDonations`). `iosCommunicationNotifications.test.ts` holds the spellings.
   static let messageNotificationsGroup = "fr.emse.canari.message-notifications"
 
   /// The id a conversation is donated under: the share suggestions' `c:<conversation id>`
@@ -2187,6 +2343,17 @@ class NotificationService: UNNotificationServiceExtension {
     let donationId = UUID().uuidString
     interaction.identifier = donationId
     let donor = signedInUserId ?? ""
+    // The ledger names the donor BEFORE the donation exists, so no donation is ever one the next
+    // account's first run would not know to erase (`settleMessageDonations`).
+    let record = Self.recordDonationsOwner(donor)
+    guard record == .recorded else {
+      // Not a failure of this step: an erase in flight or owed, or an unwritable ledger, each said
+      // once where it is known. The plain notification is delivered.
+      NseLog.log.debug(
+        "[CanariNSE] communication style not applied - the donation ledger answered \(String(describing: record), privacy: .public)")  // log-safe: a fixed case name of DonationRecord, no id
+      finish()
+      return
+    }
     trace?.mark("donate")
     NseLog.log.debug(
       "[CanariNSE] communication style: donating isGroup=\(isGroup, privacy: .public) source=\(source, privacy: .public) group=\(groupId.prefix(8), privacy: .public)")
@@ -2197,11 +2364,10 @@ class NotificationService: UNNotificationServiceExtension {
           "[CanariNSE] WARN communication style not applied - the donation was refused (\(kind, privacy: .public) \(errorReason(error), privacy: .public)); the plain notification is delivered, the degraded path")
         self.finish()
       } else if Self.signedInUserId() != donor {
-        // THE SIGN-OUT OVERTOOK THE DONATION. The app writes the erase it owes and strips the
-        // context BEFORE it deletes the donation group (`push_registration.rs`,
-        // `eraseAccountShortcuts`), so a donation that completed before the strip is taken by that
-        // delete, and one completing after it is seen here - every order is covered, none by a
-        // clock. It withdraws itself, and the banner of the account that left is blanked: the iOS
+        // THE SIGN-OUT OVERTOOK THE DONATION. A donation that completed before the strip is named
+        // by the ledger and erased by the next run (`settleMessageDonations`; the app's own delete
+        // cannot reach another bundle's donations), and one completing after it is seen here -
+        // every order is covered, none by a clock. It withdraws itself, and the banner of the account that left is blanked: the iOS
         // form of a push dropped after a sign-out (no filtering entitlement - see `LevelDecision`).
         // The run is answered only once the withdrawal answered: answered before, the extension
         // may be reaped with the delete still in flight (review of #3938).
@@ -2211,8 +2377,11 @@ class NotificationService: UNNotificationServiceExtension {
         INInteraction.delete(with: [donationId]) { error in
           if let error = error {
             let kind = String(describing: type(of: error))
+            // The ledger names its account again, so the next run - which finds that account no
+            // longer signed in - erases the group for it. The app's erase cannot: another bundle.
+            let named = Self.reassertDonationsOwner(donor)
             NseLog.log.error(
-              "[CanariNSE] ERROR a donation the sign-out overtook was not withdrawn (\(kind, privacy: .public) \(errorReason(error), privacy: .public)); the app's erase owed on disk takes it")
+              "[CanariNSE] ERROR a donation the sign-out overtook was not withdrawn (\(kind, privacy: .public) \(errorReason(error), privacy: .public)); the ledger names its account again: \(named, privacy: .public), so the next run erases it")
           } else {
             NseLog.log.debug("[CanariNSE] the overtaken donation is withdrawn")
           }
@@ -2292,6 +2461,194 @@ class NotificationService: UNNotificationServiceExtension {
       let kind = String(describing: type(of: error))
       NseLog.log.warning(
         "[CanariNSE] WARN communication style not applied - updating(from:) refused (\(kind, privacy: .public) \(errorReason(error), privacy: .public)); the plain notification is delivered, the degraded path")
+    }
+  }
+
+  // MARK: - Whose senders the donation group holds (2026-11-27) ------------------
+
+  /// The App Group file naming the account whose senders this extension's donation group holds -
+  /// one user id, written before every donation (`recordDonationsOwner`), removed once that group is
+  /// erased for it.
+  ///
+  /// WHY THE EXTENSION ERASES ITS OWN. On `1.8.2` (iPhone 12) the app's sign-out deleted this group
+  /// and called `deleteAll` from the APP process, both answered success, and two senders the
+  /// extension had donated stayed in the share sheet: `INInteraction.delete` reaches what the CALLING
+  /// bundle donated, and this extension is another bundle. Nothing the app runs can take them, so
+  /// the one process that can does, on its next run once `push_context.json` no longer names this
+  /// owner - a sign-out strips it, the next sign-in replaces it. Durable state, no clock.
+  static let messageDonationsOwnerFile = "message_donations_owner"
+
+  /// The marker that this install's donations are named by the ledger: written once the group is
+  /// erased by the ledger era's first run. A build before the ledger donated without naming anyone,
+  /// so an install that has neither this marker nor a ledger may hold another account's senders the
+  /// ledger can never name - that first run erases the group once (`DonationLedgerStep.eraseUnnamed`).
+  /// Its EXISTENCE is the fact, read without its content, so it answers before the first unlock too.
+  static let donationLedgerEraMarkerFile = "message_donations_ledger_era"
+
+  /// Orders the ledger among this process's concurrent runs. Under it, `donationErasing` says an
+  /// erase is in flight: a run that finds it set proceeds WITHOUT donating (`recordDonationsOwner`),
+  /// so no donation lands between a decision to erase and that erase, and no run ever waits on
+  /// another run's completion.
+  private static let donationLedgerLock = NSLock()
+  /// True while an erase is in flight in this process. Under `donationLedgerLock`; reset by the
+  /// erase's completion on its success and its failure alike, before either is looked at.
+  private static var donationErasing = false
+
+  /// What a run does with the donation group, given the ledger and the account signed in.
+  enum DonationLedgerStep: Equatable {
+    /// The owner is the account signed in, or nothing is recorded in the ledger era.
+    case keep
+    /// The owner is no longer signed in (signed out, or another account since).
+    case eraseOwner(String)
+    /// No ledger and no era marker: an install from before the ledger, whose donations name nobody.
+    case eraseUnnamed
+  }
+
+  /// The decision, on ids and one file's existence alone: never on a message, never on a clock.
+  static func donationLedgerStep(owner: String?, signedInUserId: String?, eraMarked: Bool)
+    -> DonationLedgerStep
+  {
+    guard let owner = owner, !owner.isEmpty else { return eraMarked ? .keep : .eraseUnnamed }
+    return owner == signedInUserId ? .keep : .eraseOwner(owner)
+  }
+
+  /// The account the ledger names, or nil when none is recorded (the file absent or empty).
+  static func readDonationsOwner(_ dir: URL) -> String? {
+    let file = dir.appendingPathComponent(messageDonationsOwnerFile)
+    guard let data = try? Data(contentsOf: file),
+      let owner = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !owner.isEmpty
+    else { return nil }
+    return owner
+  }
+
+  /// Writes `owner` into the ledger; false when it could not, said at ERROR - the one line for it.
+  private static func writeDonationsOwner(_ dir: URL, _ owner: String) -> Bool {
+    do {
+      try Data(owner.utf8).write(
+        to: dir.appendingPathComponent(messageDonationsOwnerFile),
+        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      NseLog.log.debug("[CanariNSE] donation ledger: owner recorded")
+      return true
+    } catch {
+      NseLog.log.error(
+        "[CanariNSE] ERROR donation ledger: the owner could not be written (\(errorReason(error), privacy: .public)) - no communication style until it can")
+      return false
+    }
+  }
+
+  /// What the ledger answered a run about to donate.
+  enum DonationRecord: Equatable {
+    case recorded
+    /// An erase is in flight in this process: this run donates nothing.
+    case eraseInFlight
+    /// The ledger still names another account (its erase failed, said once by the settle):
+    /// overwriting it would forget donations nothing erased yet.
+    case anotherAccountNotErased
+    /// No era marker yet: the donations made before the ledger are not erased (said once by the
+    /// settle), and a donation recorded now would make the next run keep them.
+    case unnamedNotErased
+    /// The ledger could not be written (said at ERROR by `writeDonationsOwner`).
+    case unwritable
+  }
+
+  /// Names `donor` as the group's owner, before a donation. Anything but `.recorded` means the
+  /// caller donates nothing: a donation the ledger does not name could outlive the account.
+  static func recordDonationsOwner(_ donor: String) -> DonationRecord {
+    guard !donor.isEmpty, let dir = appGroupDir() else { return .unwritable }
+    donationLedgerLock.lock()
+    defer { donationLedgerLock.unlock() }
+    if donationErasing { return .eraseInFlight }
+    if !FileManager.default.fileExists(atPath: dir.appendingPathComponent(donationLedgerEraMarkerFile).path) {
+      return .unnamedNotErased
+    }
+    let owner = readDonationsOwner(dir)
+    if owner == donor { return .recorded }
+    if owner != nil { return .anotherAccountNotErased }
+    return writeDonationsOwner(dir, donor) ? .recorded : .unwritable
+  }
+
+  /// Names `donor` again after its overtaken donation could not be withdrawn, so the next settle
+  /// (the account is no longer signed in) erases the group for it. Overwrites whatever the ledger
+  /// names: erasing another account's suggestions too costs a suggestion, keeping this one a name.
+  static func reassertDonationsOwner(_ donor: String) -> Bool {
+    guard !donor.isEmpty, let dir = appGroupDir() else { return false }
+    donationLedgerLock.lock()
+    defer { donationLedgerLock.unlock() }
+    if readDonationsOwner(dir) == donor { return true }
+    return writeDonationsOwner(dir, donor)
+  }
+
+  /// Erases this extension's donation group when the ledger names an account that is no longer
+  /// signed in, or once for an install from before the ledger, then runs `then` - on every run,
+  /// before anything is drawn or donated. The common case (nothing to erase) runs `then` at once on
+  /// the caller's thread; so does a run that finds another run's erase in flight (it will not
+  /// donate: `recordDonationsOwner`). An erase deletes exactly this extension's group (the
+  /// allowlist: the only group it donates into); on success it clears the ledger if it still names
+  /// the account erased, or writes the era marker; on failure it keeps both as they were, so the
+  /// next run erases again, and says so ONCE. The erasing run's own continuation runs from the
+  /// completion, on a global queue. No clock, and no run waits on another's: a completion that never
+  /// comes costs its own run only, which the system's expiry delivers.
+  static func settleMessageDonations(then: @escaping () -> Void) {
+    guard let dir = appGroupDir() else {
+      then()
+      return
+    }
+    let marker = dir.appendingPathComponent(donationLedgerEraMarkerFile)
+    donationLedgerLock.lock()
+    if donationErasing {
+      donationLedgerLock.unlock()
+      NseLog.log.debug("[CanariNSE] donation ledger: an erase is in flight - this run donates nothing")
+      then()
+      return
+    }
+    let step = donationLedgerStep(
+      owner: readDonationsOwner(dir), signedInUserId: signedInUserId(),
+      eraMarked: FileManager.default.fileExists(atPath: marker.path))
+    if step == .keep {
+      donationLedgerLock.unlock()
+      then()
+      return
+    }
+    donationErasing = true
+    donationLedgerLock.unlock()
+    INInteraction.delete(with: messageNotificationsGroup) { error in
+      Self.donationLedgerLock.lock()
+      Self.donationErasing = false
+      if let error = error {
+        let kind = String(describing: type(of: error))
+        NseLog.log.error(
+          "[CanariNSE] ERROR the donations of an account no longer signed in were not erased (\(kind, privacy: .public) \(errorReason(error), privacy: .public)); kept owed, the next run erases again and none donates meanwhile")
+      } else {
+        switch step {
+        case .eraseOwner(let erased):
+          if Self.readDonationsOwner(dir) == erased {
+            do {
+              try FileManager.default.removeItem(
+                at: dir.appendingPathComponent(Self.messageDonationsOwnerFile))
+            } catch {
+              NseLog.log.error(
+                "[CanariNSE] ERROR donation ledger: erased, but the owner could not be removed (\(errorReason(error), privacy: .public)); the next run erases again")
+            }
+          }
+          NseLog.log.notice("[CanariNSE] the donations of an account no longer signed in are erased")
+        case .eraseUnnamed:
+          // A marker with no content and no protection class: its existence is the fact.
+          if FileManager.default.createFile(
+            atPath: marker.path, contents: Data(),
+            attributes: [.protectionKey: FileProtectionType.none])
+          {
+            NseLog.log.notice("[CanariNSE] the donations made before the ledger are erased, once")
+          } else {
+            NseLog.log.error(
+              "[CanariNSE] ERROR the donations made before the ledger are erased, but the era marker could not be written; the next run erases again")
+          }
+        case .keep:
+          break
+        }
+      }
+      Self.donationLedgerLock.unlock()
+      DispatchQueue.global(qos: .userInitiated).async(execute: then)
     }
   }
 
@@ -2563,10 +2920,12 @@ class NotificationService: UNNotificationServiceExtension {
     var json = decryptProtoJson(
       ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
     if Self.refusalReason(json) == "mls-refused" {
-      switch groupLocality(groupId: groupId, ctx: ctx) {
+      switch groupLocality(groupId: groupId, ctx: ctx, state: state) {
       case .local:
         NseLog.log.notice("[CanariNSE] openSeedFrame: refused group=\(groupId.prefix(8), privacy: .public) locality=local -> commit catch-up")
-        json = catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame) ?? json
+        json =
+          catchupJson(ctx: ctx, groupId: groupId, senderId: frameSender, protoB64: frame, state: state)
+          ?? json
       case .absent:
         // Channel-encryption section 26: Android joins the key group from this push; the extension
         // reads a MIRROR of the app's MLS state and never writes it, so it cannot. The banner stays
@@ -3112,9 +3471,25 @@ class NotificationService: UNNotificationServiceExtension {
     }
   }()
 
+  /// The app's mirror of `mls.bin`, MEMORY-MAPPED rather than read: a mapped file's pages are clean
+  /// and file-backed, so they are not in the physical footprint jetsam holds this extension to
+  /// (65 MB on an iPhone 12), where a read put the whole state there before Rust even opened it -
+  /// `[NSE_OUTCOME] killed stage=decrypt stateKB=31593 peakMB=33` on every push (2026-12-01). The
+  /// app replaces the file by tmp + rename (`sync_extension_copy`), so a mapping never sees it
+  /// change underneath. Read ONCE per run and handed to every step that needs it.
   private func loadMlsState() -> Data? {
     guard let dir = Self.appGroupDir() else { return nil }
-    return try? Data(contentsOf: dir.appendingPathComponent(Self.mlsBinFile))
+    let url = dir.appendingPathComponent(Self.mlsBinFile)
+    do {
+      return try Data(contentsOf: url, options: .alwaysMapped)
+    } catch {
+      // Absent is the ordinary state of a device with no MLS state yet; anything else is said.
+      let ns = error as NSError
+      if !(ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoSuchFileError) {
+        NseLog.log.error("[CanariNSE] mls.bin could not be mapped: \(errorReason(error), privacy: .public)")
+      }
+      return nil
+    }
   }
 
   private func loadPushContext() -> PushContext? {
@@ -3129,7 +3504,7 @@ class NotificationService: UNNotificationServiceExtension {
     // WP-SEC-1: the device key is no longer in the JSON; source it from the Keychain.
     // Ordering constraint: the account name needs userId + deviceId from the JSON, so
     // parse the JSON first, then hit the Keychain. An empty key means the Keychain is
-    // unavailable — the push falls back to the generic text (acceptable one-push cost).
+    // unavailable - the push falls back to the generic text (acceptable one-push cost).
     let deviceKeyB64 = Self.retrieveDeviceKey(userId: userId, deviceId: deviceId) ?? ""
     let locale = json["locale"] as? String ?? ""
     return PushContext(
@@ -3466,7 +3841,11 @@ class NotificationService: UNNotificationServiceExtension {
       sentAt: sentAt, replyTo: nonEmpty("replyTo"), mediaKind: nonEmpty("mediaKind"), mediaId: nonEmpty("mediaId"),
       mediaKey: nonEmpty("mediaKey"), mediaIv: nonEmpty("mediaIv"), mimeType: nonEmpty("mimeType"),
       type: type, callId: nonEmpty("callId"), callEnded: (dict["callEnded"] as? Bool) ?? false,
-      hasVideo: (dict["hasVideo"] as? Bool) ?? false, mentionedUserIds: mentioned)
+      hasVideo: (dict["hasVideo"] as? Bool) ?? false, mentionedUserIds: mentioned,
+      treeMembersJson: (dict["treeMembers"] as? [String]).flatMap {
+        (try? JSONSerialization.data(withJSONObject: $0)).flatMap { String(data: $0, encoding: .utf8) }
+      },
+      treeMembersError: nonEmpty("treeMembersError"))
   }
 
   /// What `mentionedUserIds(in:)` holds for a call to every member - never a user id (64 hex).

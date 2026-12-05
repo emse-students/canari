@@ -3,6 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 import { PostNotification } from './entities/post-notification.entity';
 import { Post } from './entities/post.entity';
+import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from './system-actor';
+
+// Re-exported so existing importers keep one door; the definition is `system-actor.ts`.
+export { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME };
 import { PushService } from '../push/push.service';
 import { AccountBellsService, bellTargetOf } from '../follows/account-bells.service';
 import {
@@ -28,6 +32,8 @@ import {
   eventPendingContent,
   eventPendingCoorganiserContent,
   eventCoorganiserAcceptedContent,
+  adminAlumniDuplicateContent,
+  communityNicknameReportContent,
   adminProfileCorrectionContent,
   adminReportContent,
   associationPostContent,
@@ -272,8 +278,8 @@ export function bellRowActorAccountSql(n: string): string {
  * THE PICTURE OF A PUSH: an association's logo when the notice speaks for one, the actor's face
  * otherwise - and NO FACE AT ALL for an association whose logo is absent or refused, because the
  * actor of such a notice is the member who acted in its name, whom the notice must never show
- * (decision 11 of moderation-authority). Nor for a notice with no person as its actor (the anonymous
- * or system actor). Callers log the association case: it is a data gap, not a path.
+ * (decision 11 of moderation-authority). Nor for an anonymous actor. The SYSTEM actor has no face but
+ * has the Canari mark: `{ kind: 'system' }`, which the devices draw as the mark. Callers log the association case: it is a data gap, not a path.
  */
 export function pushIconOf(data: {
   actorId: string;
@@ -283,7 +289,10 @@ export function pushIconOf(data: {
   const logoId = publicMediaIconId(data.associationLogoMediaId);
   if (logoId) return { kind: 'publicMedia', mediaId: logoId };
   if (data.associationId) return undefined;
-  if (!data.actorId || data.actorId === SYSTEM_ACTOR_ID) return undefined;
+  // The platform's own notice wears the Canari mark: the ONE case where "no person" is a picture
+  // (an anonymous actor and an association with no logo stay pictureless, never Canari's face).
+  if (data.actorId === SYSTEM_ACTOR_ID) return { kind: 'system' };
+  if (!data.actorId) return undefined;
   return { kind: 'user', userId: data.actorId };
 }
 
@@ -400,6 +409,19 @@ export function repostProposalTextWithheldSql(n: string): string {
 }
 
 /**
+ * A bell row whose COMMENT is hidden (`hidden` marker, `comment-identity.ts`) keeps no preview of it:
+ * the row carries the comment's words, and a reader shown only a trace in the thread must not read
+ * them in the bell (lead's review of #4300). Decided at the READ, so a restore brings the words
+ * back; every recipient is treated alike (one who may restore reads the comment whole in its
+ * thread). Only a row that names its comment (`commentId`) is asked.
+ */
+export function hiddenCommentTextWithheldSql(n: string): string {
+  return `(${n}."commentId" IS NOT NULL AND EXISTS (SELECT 1 FROM posts hc_post, jsonb_array_elements(hc_post.comments) hc_c
+    WHERE hc_post.id = ${asUuidSql(`${n}."postId"`)} AND hc_c->>'id' = ${n}."commentId"
+      AND hc_c->'hidden' IS NOT NULL))`;
+}
+
+/**
  * What a notification ABOUT an anonymous post carries instead of the real author - the identity
  * `PostsService.viewerSeesWriter` already withholds from a post's own reader, withheld here too. A
  * notification has no per-viewer read-time shaping the way a post does (`actorName` is
@@ -412,16 +434,6 @@ export function repostProposalTextWithheldSql(n: string): string {
  */
 export const ANONYMOUS_NOTIFICATION_ACTOR_ID = '';
 export const ANONYMOUS_NOTIFICATION_ACTOR_NAME = 'Anonyme';
-
-/**
- * The name a notification gives as its actor when no PERSON acted on the reader - the platform
- * itself: an admin answering a profile correction for it, a form reminder, a payment provider's
- * answer. One constant, so every such row names the platform the same way.
- */
-export const SYSTEM_ACTOR_NAME = 'Canari';
-
-/** The `actorId` of a notice no person acted on - the platform, which has no face to show. */
-export const SYSTEM_ACTOR_ID = 'system';
 
 /**
  * `content` with `icon`, when there is one: the bookings' builders take no picture of their own.
@@ -460,7 +472,41 @@ export type NotificationRowsInput = {
   associationId?: string;
   associationLogoUrl?: string | null;
   rows: { recipientId: string; meta: Record<string, unknown> | null }[];
+  /**
+   * The caller's transaction: the category gate is read and the rows written ON it, so they commit or
+   * roll back with the caller's own writes (the Alumni duplicates' claim, `AdminQueuesService`).
+   */
+  manager?: EntityManager;
 };
+
+/**
+ * What {@link PostNotificationsService.pushNotice} reads - and ONLY that: it writes no row, so a field
+ * a row takes (`postId`, `associationLogoUrl`) has no meaning here. Data the DEVICE reads, the post a
+ * push names included, goes in `pushData`.
+ */
+export type PushNoticeInput = {
+  recipientIds: string[];
+  type: NotificationType | PushOnlyNotificationType;
+  actorId: string;
+  actorName: string;
+  text: string;
+  associationId?: string;
+  associationLogoMediaId?: string | null;
+  pushData?: Record<string, string>;
+  /** What the push's sentence reads, as `pushContent` reads a row's `meta` (a trend's media and name). */
+  meta?: Record<string, unknown>;
+};
+
+/**
+ * THE FIELDS A NOTICE'S ROW CALL AND ITS PUSH CALL MAY SHARE - those both inputs read. A caller that
+ * builds one object for both declares it `satisfies SharedNoticeFields<RowInput>`, so a field only
+ * the row reads is a COMPILE error there rather than a field the push drops without a word: the
+ * campus trend's `postId` was dropped that way until 1.8.3-alpha.1, and no phone could recognise the
+ * post it named (docs/wiki/engagement.md, "A campus trend for a post this device already displayed").
+ */
+export type SharedNoticeFields<RowInput> = Partial<
+  Pick<PushNoticeInput, keyof PushNoticeInput & keyof RowInput>
+>;
 
 /** Manages in-app notifications triggered by post interactions (comments, reactions, mentions). */
 @Injectable()
@@ -603,6 +649,10 @@ export class PostNotificationsService {
         return adminProfileCorrectionContent();
       case 'admin_report':
         return adminReportContent();
+      case 'admin_alumni_duplicate':
+        return adminAlumniDuplicateContent();
+      case 'community_nickname_report':
+        return communityNicknameReportContent();
       default:
         return null;
     }
@@ -1061,7 +1111,7 @@ export class PostNotificationsService {
     const addressed = data.rows.filter((r) => r.recipientId !== data.actorId);
     const on = new Set(
       await recipientsWithCategoryOn(
-        this.notifRepo.manager,
+        data.manager ?? this.notifRepo.manager,
         data.type,
         addressed.map((r) => r.recipientId)
       )
@@ -1076,9 +1126,10 @@ export class PostNotificationsService {
   private async saveNotificationRows(data: NotificationRowsInput): Promise<number> {
     const rows = data.rows.filter((r) => r.recipientId !== data.actorId);
     if (rows.length === 0) return 0;
-    await this.notifRepo.save(
+    const repo = data.manager ? data.manager.getRepository(PostNotification) : this.notifRepo;
+    await repo.save(
       rows.map(({ recipientId, meta }) =>
-        this.notifRepo.create({
+        repo.create({
           recipientId,
           type: data.type,
           postId: data.postId,
@@ -1106,18 +1157,7 @@ export class PostNotificationsService {
    * (`BirthdayNotifier`), and pushes once that has committed. Returns how many recipients were
    * addressed, before the bell (which only the push consults, exactly as for a post).
    */
-  async pushNotice(data: {
-    recipientIds: string[];
-    type: NotificationType | PushOnlyNotificationType;
-    actorId: string;
-    actorName: string;
-    text: string;
-    associationId?: string;
-    associationLogoMediaId?: string | null;
-    pushData?: Record<string, string>;
-    /** What the push's sentence reads, as `pushContent` reads a row's `meta` (a trend's media and name). */
-    meta?: Record<string, unknown>;
-  }): Promise<number> {
+  async pushNotice(data: PushNoticeInput): Promise<number> {
     const recipients = [...new Set(data.recipientIds)].filter((id) => id !== data.actorId);
     if (recipients.length === 0) return 0;
     await this.fanOutPush(data, recipients);
@@ -1295,6 +1335,7 @@ export class PostNotificationsService {
     );
     await this.resolveTrendLikedBy(rows);
     await this.serveReplacedPartyNotices(rows);
+    await this.withholdHiddenCommentText(rows);
     const proposed = rows.filter((r) => r.type === 'repost_proposed' && r.text);
     if (proposed.length === 0) return rows;
     // A repost proposal's preview is re-asked here, at the read (`repostProposalTextWithheldSql`).
@@ -1310,6 +1351,24 @@ export class PostNotificationsService {
     );
     for (const row of rows) if (ids.has(row.id)) row.text = '';
     return rows;
+  }
+
+  /**
+   * Blanks the preview of every served row whose comment is hidden ({@link hiddenCommentTextWithheldSql}).
+   * The row stays: only its words are withheld, and a restore brings them back, as nothing is rewritten.
+   */
+  private async withholdHiddenCommentText(rows: PostNotification[]): Promise<void> {
+    const candidates = rows.filter((r) => r.commentId && r.text);
+    if (candidates.length === 0) return;
+    const hidden: { id: string }[] = await this.notifRepo.manager.query(
+      `SELECT n.id FROM post_notifications n
+        WHERE n.id = ANY($1::uuid[]) AND ${hiddenCommentTextWithheldSql('n')}`,
+      [candidates.map((r) => r.id)]
+    );
+    if (hidden.length === 0) return;
+    const ids = new Set(hidden.map((r) => r.id));
+    this.logger.debug(`[MODERATION] bell: ${ids.size} hidden comment preview(s) withheld`);
+    for (const row of rows) if (ids.has(row.id)) row.text = '';
   }
 
   /**
@@ -1491,6 +1550,15 @@ export class PostNotificationsService {
   async markAllRead(userId: string) {
     // Under the reader's lock: the per-post claim (`notifyPostActivity`) reads this state.
     await markReadUnderLock(this.notifRepo.manager, userId, null);
+    return { ok: true };
+  }
+
+  /**
+   * Marks the named notification rows read for a user, under the same lock: a page that is their
+   * target was seen (`postNotifStore.seeRoute`). Another account's id matches nothing.
+   */
+  async markRowsRead(userId: string, ids: string[]) {
+    if (ids.length > 0) await markReadUnderLock(this.notifRepo.manager, userId, { ids });
     return { ok: true };
   }
 

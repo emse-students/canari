@@ -13,6 +13,8 @@
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { page } from '$app/state';
   import { POST_COMMENT_PARAM, isRepeatNavigationToSamePage } from '$lib/posts/notificationTarget';
+  import { backOriginSection, currentEntryOrigin } from '$lib/navigation/backToOrigin';
+  import { postBackLabel } from '$lib/posts/postBackLabel';
 
   let { data }: { data: { post: Promise<PostEntity | null> } } = $props();
 
@@ -28,6 +30,26 @@
     navigations += 1;
     Log.d('postPage', `repeat navigation #${navigations} to ${nav.to?.url.pathname}`);
   });
+
+  /**
+   * WHERE THE ARROW RETURNS TO decides its label (owner report, 2026-12-03: a post opened from a
+   * conversation said "Retour aux publications"). The entry's origin is recorded by the layout's
+   * `afterNavigate`, which runs BEFORE this one (registered first), so it is read here and not at
+   * mount; the arrow's own decision (`backLinkTaken`) uses the same `backDecision`, so the label and
+   * the destination cannot disagree.
+   */
+  function readOriginSection(): string | null {
+    const { from, fromRouteId } = currentEntryOrigin();
+    return backOriginSection(page.url.pathname + page.url.search, from, '/posts', fromRouteId);
+  }
+  // Read at once so the first paint carries the right label, and again after every arrival: the
+  // layout records the entry's origin in its own `afterNavigate`, which can land after this read.
+  let originSection = $state<string | null>(readOriginSection());
+  afterNavigate(() => {
+    originSection = readOriginSection();
+    Log.d('postPage', `back label from origin ${originSection ?? 'none (feed)'}`);
+  });
+  const backLabel = $derived(postBackLabel(originSection));
 
   /**
    * The post once it has arrived: `undefined` while it is on its way, `null` when it is absent or
@@ -81,7 +103,7 @@
 </script>
 
 <PageContainer>
-  <PageHeader title={m.posts_page_title()} backHref="/posts" backLabel={m.post_back_to_feed()}>
+  <PageHeader title={m.posts_page_title()} backHref="/posts" {backLabel}>
     {#snippet actions()}
       {#if post}
         <button

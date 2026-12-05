@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 The follow-up the adversarial review of #3851 left once the decrypt half and the ack were built
 ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19)).
 Its other half - telling a poison row from a transient write failure - shipped in the same pull
@@ -15,3 +17,8 @@ be read (how many devices, how often, which `errorName`). Route both counts to t
 the client already reports (count per episode, platform, error name), so a poison class nobody
 predicted - or a transient one that never clears - is found by a query and not by a support ticket.
 **Size: half a day.**
+
+**Built 2026-12-02 (#4382)** - `POST mls/row-health` logs `[ROW_HEALTH]` lines for the withheld-ack
+episodes (opened, then closed with the count) and for every poison row dropped ([chat](../frontend/modules/chat.md#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
+**Owed: the reading** - once the alpha serves dev, the dev chat-delivery-service log shows
+`[ROW_HEALTH]` lines with a reporter and a platform; a query over a week of production gives the rate.

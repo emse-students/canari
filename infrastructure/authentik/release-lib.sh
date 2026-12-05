@@ -192,6 +192,54 @@ ak_env_set_tag() {
   '
 }
 
+# THE TWO CACHE TIMEOUTS MICONNECT RUNS AT 0 (2026-11-30). The authorization flow decides at PLAN time
+# whether the terms or the Alumni step is owed (45-consent.yaml); authentik caches a plan per flow and
+# account, and a policy result per session and account, for 300 s by default, and saving the account
+# invalidates neither - so a cached plan could OMIT a stage that is owed (an impersonation's plan
+# replayed for the person, another session's plan skipping its reminder, a date boundary crossed).
+# 0 = stored already expired, never served. The release writes them into the stack's `.env`
+# (deploy-stack.sh set-caches) and refuses its blueprints unless both containers run with them.
+ak_cache_vars="AUTHENTIK_CACHE__TIMEOUT_FLOWS AUTHENTIK_CACHE__TIMEOUT_POLICIES"
+
+# ak_env_set_caches  - the `.env` on stdin with exactly ONE `<var>=0` line for each of ak_cache_vars:
+# the first rewritten in place (an `export ` prefix kept), any later one dropped, appended when absent.
+# Every other line is copied untouched, as ak_env_set_tag does.
+ak_env_set_caches() {
+  awk -v names="$ak_cache_vars" '
+    BEGIN { n = split(names, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1 }
+    {
+      line = $0; prefix = ""
+      if (line ~ /^[[:space:]]*export[[:space:]]/) { prefix = "export "; sub(/^[[:space:]]*export[[:space:]]+/, "", line) }
+      key = line; sub(/[[:space:]]*=.*$/, "", key); sub(/^[[:space:]]+/, "", key)
+      if (index(line, "=") && (key in want)) {
+        if (!(key in done)) { print prefix key "=0"; done[key] = 1 }
+        next
+      }
+      print
+    }
+    END { for (i = 1; i <= n; i++) if (!(list[i] in done)) print list[i] "=0" }
+  '
+}
+
+# ak_cache_verdict  - a container's environment on stdin (`VAR=value` per line) -> `ok` when every one
+# of ak_cache_vars is exactly `0`, else `missing:<each one unset or its value>`. The caller filters the
+# environment to these names BEFORE it reaches here or any log: the rest holds the stack's secrets.
+ak_cache_verdict() {
+  awk -v names="$ak_cache_vars" '
+    BEGIN { n = split(names, list, " ") }
+    { i = index($0, "="); if (i) val[substr($0, 1, i - 1)] = substr($0, i + 1) }
+    END {
+      bad = ""
+      for (k = 1; k <= n; k++) {
+        v = list[k]
+        if (!(v in val)) bad = bad ", " v " unset"
+        else if (val[v] != "0") bad = bad ", " v "=" val[v]
+      }
+      if (bad == "") print "ok"; else print "missing:" substr(bad, 3)
+    }
+  '
+}
+
 # ak_rollback_plan <state-before> <state-after>  - each state is `<django migrations>:<version row>`
 # (deploy-stack.sh, db_state), read with server and worker STOPPED, so nothing can still be migrating:
 #   retag    the database is where it was: putting the old tag back is the whole rollback
@@ -307,8 +355,10 @@ ak_rehearsal_verdict() {
 # AN ALLOWLIST, NOT A DENYLIST: only the names deploy-stack.sh writes are candidates -
 # `<stamp>-*.dump`, `<stamp>-*.env`, `<stamp>-pg.log`, `<stamp>-compose.log`, the stamp being
 # `YYYYMMDDTHHMMSSZ` (UTC). Anything else in the directory is never touched.
-# `<stamp>-env-next.XXXXXX` is write_env's temporary copy of the `.env` (every secret in it): a run
-# killed mid-write leaves one, it is never needed again, so it is ALWAYS selected - at most one run
+# `<stamp>-env-next.XXXXXX` is write_env's temporary copy of the `.env`, and
+# `<stamp>-env-override.XXXXXX` refuse_unseen_changes' compose override (every value of a container's
+# environment): a run killed mid-write or mid-dry-run leaves one, never needed again, so it is ALWAYS
+# selected - at most one run
 # executes at a time (one runner), and the prune never runs during a write.
 # THE AGE IS THE STAMP IN THE NAME - the moment the copy was taken - never the file's mtime, which a
 # copy or a restore of the directory resets. <now-stamp> is an argument: nothing here reads the clock.
@@ -336,7 +386,7 @@ ak_prune_select() {
     /\.env$/ { kind = "env" }
     /-pg\.log$/ { kind = "pg-log" }
     /-compose\.log$/ { kind = "compose-log" }
-    /-env-next\.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]$/ { print; next }
+    /-env-(next|override)\.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]$/ { print; next }
     kind == "" { next }
     { if (++seen[kind] > keep || epoch($0) < limit) print }
   '
@@ -378,4 +428,56 @@ ak_blueprint_drift_verdict() {
   local count
   count="$(grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$' | tail -n 1 | grep -oE '[0-9]+' || true)"
   if [ -z "$count" ]; then echo unknown; elif [ "$count" = 0 ]; then echo clean; else echo "drift:$count"; fi
+}
+
+# ak_declared_names <env-template>  - the names the repository DECLARES as MiConnect stack variables,
+# one per line: every `NAME=` line of the template, commented or not (infrastructure/authentik/
+# .env.example, the ONE list; authentik-release.test.sh holds that every `${NAME}` compose.yml
+# interpolates and every `!Env NAME` a blueprint reads is in it). A `.env` change that touches any
+# other name is refused; one that touches only these is carried under the sibling rule
+# (deploy-stack.sh, refuse_unseen_changes).
+ak_declared_names() {
+  sed -n 's/^#\{0,1\} \{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' "$1" | LC_ALL=C sort -u
+}
+
+# ak_never_carried_names <env-template>  - the declared names a release NEVER carries, one per line:
+# every `# never-carried: NAME` line of the template. Security settings, whose change is a decision
+# taken by hand on the host even when the other container already runs it.
+ak_never_carried_names() {
+  sed -n 's/^# never-carried: \([A-Z][A-Z0-9_]*\)$/\1/p' "$1" | LC_ALL=C sort -u
+}
+
+# THE ENVIRONMENT A CONTAINER RUNS AGAINST THE ONE ITS FILES WOULD GIVE IT. Both programs read FOUR
+# JSON documents on stdin - the container's `.Config.Env`, its image's `.Config.Env`,
+# `docker compose config --format json`, and its SIBLING's `.Config.Env` (server for worker, worker for
+# server) - and take the service with `--arg s`. The container's own
+# variables are its environment minus the entries its image sets (`PATH`, ...); `config` writes each
+# `$` of a value as `$$` (so its output reads back), undone here. VALUES ARE READ HERE
+# AND NEVER PRINTED by the first; the second writes them to a private file compose reads, only.
+# shellcheck disable=SC2016 # jq's own $variables, never the shell's
+ak_env_jq_common='
+  .[0] as $c | (.[1] // []) as $img | ((.[2].services[$s].environment // {}) | with_entries(select(.value != null) | .value |= gsub("[$][$]"; "$"))) as $r
+  | ([$c[] | select(. as $e | ($img | index([$e])) | not) | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}] | from_entries) as $run
+  | ([(.[3] // [])[] | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}] | from_entries) as $sib
+'
+
+# ak_env_diff_names  - (stdin: the four documents; --arg s) one line per NAME whose value differs
+# between what the container runs and what its files give it (present on one side only included):
+# `NAME sibling` when the value it would get is EXACTLY the one its sibling runs (absent from both
+# included), `NAME other` otherwise. Names and that verdict only - no value, and no carriage return,
+# which a Windows jq writes and which no name holds.
+ak_env_diff_names() {
+  jq -r -s --arg s "$1" "$ak_env_jq_common"'
+    | [$run, $r] | map(keys) | add | unique | map(select($run[.] != $r[.]))
+    | .[] | "\(.) \(if $r[.] == $sib[.] then "sibling" else "other" end)"' | tr -d '\r'
+}
+
+# ak_env_override  - (stdin: the four documents; --arg s) a compose override that gives the service
+# EXACTLY the environment it runs (its env_file dropped, its environment replaced): with it, compose's
+# own dry run says `Running` unless something OTHER than the environment differs - the compose file,
+# an interpolated field, the image. `$` is doubled, so compose reads every value literally.
+ak_env_override() {
+  jq -r -s --arg s "$1" "$ak_env_jq_common"'
+    | "services:\n  \($s):\n    env_file: !reset []\n    environment: !override"
+      + (if ($run | length) == 0 then " {}" else "\n" + ([$run | to_entries[] | "      \(.key): \(.value | gsub("[$]"; "$$") | @json)"] | join("\n")) end)'
 }

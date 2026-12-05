@@ -30,8 +30,16 @@
     type CashSwitchReply,
     type EditableAnswer,
     type Form,
+    type FormItem,
     type ResumableAnswer,
   } from '$lib/forms/api';
+  import {
+    clearAnswersDraft,
+    keepAnswersDraft,
+    loadAnswersDraft,
+    selectionsTouched,
+  } from '$lib/forms/answersDraft';
+  import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { failedPaymentOffer } from '$lib/forms/paymentResume';
   import { overCapacityDescription } from '$lib/forms/paymentReturn';
   import { intlLocale } from '$lib/utils/intlLocale';
@@ -167,6 +175,12 @@
   const isClosed = $derived(win.closed);
   const reminder = useFormReminder(() => formId ?? '');
   let selections = $state<Record<string, any>>({});
+  /**
+   * The empty answers of the form being filled, once its typed ones are KEPT on the device (owner,
+   * 2026-11-30, offline rule - `$lib/forms/answersDraft`); `null` while nothing may be kept (a preview,
+   * an answer already given, a form not read). Set where the load decides the member is answering.
+   */
+  let answersDraftBase = $state<Record<string, any> | null>(null);
   let submitted = $state(false);
   let paymentPending = $state(false);
   /**
@@ -449,6 +463,8 @@
     form = null;
     win.clear();
     selections = {};
+    answersDraftBase = null;
+    answersRestore = null;
     submitted = false;
     ownAnswers = null;
     shownAnswer = null;
@@ -614,6 +630,8 @@
       if (offersAnswerEdit(f, !!userId, serverFormAnswerEdit())) void loadEditableAnswers(f.id);
       const own = ownAnswersOf(submission.myAnswers);
       ownAnswers = own;
+      // An account that already answered keeps no draft of a new answer.
+      if (hasSubmitted) clearAnswersDraft(f.id);
       if (hasSubmitted && own) {
         // Their own answer, read-only, whether or not the form lets them change it.
         shownAnswer = f.allowMultipleSubmissions
@@ -636,6 +654,12 @@
             err
           );
         }
+      } else {
+        // Answering: what was typed before and never sent comes back (a failed send, a kill). Nothing
+        // is kept until a restore has been attempted WITH the device key: a cold start can load the
+        // form before the key arrives, and a save then would overwrite the kept answers.
+        answersRestore = { formId: f.id, items: f.items, empty: initialSelections(f.items) };
+        await restoreAnswersDraft(stale);
       }
     } catch (e: any) {
       if (stale()) return;
@@ -708,6 +732,9 @@
   /** What a question's card says after a refused send: why, while it is still unanswered. */
   function questionError(item: { id: string }): string | null {
     if (!missingAnswer || missingAnswer.itemId !== item.id) return null;
+    // A FORMAT fault is raised on an answer that IS typed: it stays said while that answer stands
+    // (the edit clears it), where a missing-answer sentence goes once the question is answered.
+    if (missingAnswer.kind === 'format') return missingAnswerMessage(missingAnswer);
     const answered = visibleItems.find((i) => i.id === item.id);
     return answered && isItemAnswered(answered, selections[item.id])
       ? null
@@ -1002,6 +1029,50 @@
     Log.d('FormView', `test send accepted: total ${testSendReport.total}`);
   }
 
+  /** The form being answered whose kept answers are not restored yet (see {@link restoreAnswersDraft}). */
+  let answersRestore: { formId: string; items: FormItem[]; empty: Record<string, any> } | null =
+    null;
+
+  /**
+   * Puts the kept answers back, once, and only with the device key in hand; until then nothing is
+   * saved (`answersDraftBase` stays `null`). Re-run by the effect below when the key arrives.
+   */
+  async function restoreAnswersDraft(stale: () => boolean = () => false): Promise<void> {
+    const pending = answersRestore;
+    if (!pending) return;
+    const key = globalSession.deviceKeyB64;
+    if (!key) {
+      Log.d('FormView', `answers of ${pending.formId}: device key not here yet - restore waits`);
+      return;
+    }
+    answersRestore = null;
+    const kept = await loadAnswersDraft(pending.formId, pending.items, pending.empty, key);
+    if (stale() || form?.id !== pending.formId) return;
+    if (kept && !selectionsTouched(pending.empty, $state.snapshot(selections))) {
+      selections = kept;
+      Log.d('FormView', `answers of ${pending.formId} restored from the device`);
+      showToast(m.local_draft_restored(), 'info');
+    } else if (kept) {
+      Log.w(
+        'FormView',
+        `answers of ${pending.formId}: typed before the restore - the typed ones win`
+      );
+    }
+    answersDraftBase = pending.empty;
+  }
+
+  $effect(() => {
+    if (globalSession.deviceKeyB64 && answersRestore) void restoreAnswersDraft();
+  });
+
+  /** Every typed change is kept on the device while the member is answering (see `answersDraftBase`). */
+  $effect(() => {
+    const base = answersDraftBase;
+    const current = $state.snapshot(selections);
+    if (!base || !form || editing || submitted || preview) return;
+    void keepAnswersDraft(form.id, base, current, globalSession.deviceKeyB64);
+  });
+
   async function handleSubmit(payerEmail?: string) {
     if (!form || submitting) return;
     if (preview) {
@@ -1056,6 +1127,9 @@
         // The form is full and its list open: the answer waits in line if no place freed meanwhile.
         ...(joinOffered ? { joinWaitlist: true } : {}),
       });
+      // The server holds the answer now (sent, waiting or at the checkout): the device copy is done.
+      answersDraftBase = null;
+      clearAnswersDraft(form.id);
       if (res.waiting) {
         // In line, nothing charged: the page stays, with the rank and the way out of the list.
         Log.d('FormView', `answer put on the waiting list at rank ${res.waitlistRank}`);

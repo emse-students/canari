@@ -22,6 +22,14 @@ import { serverTimeSeen } from './serverClock';
 import { readerHistorySelection } from './historyEntitlement';
 import { mintHistoryRequestId, noteHistoryAsk } from './historyAddressing';
 import {
+  HISTORY_GRANT_ASK_EVENT,
+  HISTORY_GRANT_EVENT,
+  historyGrantPayload,
+  mintGrantId,
+  noteIssuedGrant,
+  type HistoryGrant,
+} from './historyGrant';
+import {
   endSpentRegisterAsks,
   isRegisterOwed,
   noteRegisterAsked,
@@ -33,7 +41,8 @@ import {
   sealHistoryContent,
   type HistoryAnswerKey,
 } from '$lib/crypto/historySeal';
-import { treeHoldsUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { canonicalUserId, treeHoldsUser, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
+import { digestIdentity } from './historyDigestRendezvous';
 import {
   buildHistoryDigest,
   chunkIds,
@@ -207,8 +216,32 @@ export async function fetchGroupRoster(
   groupId: string,
   opts?: { fresh?: boolean }
 ): Promise<string[]> {
-  const rows = await mlsService.getGroupUserMembers(groupId, opts);
-  return [...new Set(rows.filter((r) => r.awaitingAdmission !== true).map((r) => r.userId))];
+  return (await fetchGroupRosterView(mlsService, groupId, opts)).members;
+}
+
+/**
+ * {@link fetchGroupRoster}'s people, and what the server said of their devices (`deviceState`):
+ * `withoutDevice` holds the members with NO device in the group (the panel mutes them, never hides
+ * them - owner, 2026-11-19, principle 2), `joining` those whose Add landed and whose Welcome is not
+ * opened yet (labelled, not muted). Both are subsets of `members`. A server that predates the field
+ * says neither, so nobody is muted by its silence.
+ */
+export async function fetchGroupRosterView(
+  mlsService: Pick<IMlsService, 'getGroupUserMembers'>,
+  groupId: string,
+  opts?: { fresh?: boolean }
+): Promise<{ members: string[]; withoutDevice: string[]; joining: string[] }> {
+  const rows = (await mlsService.getGroupUserMembers(groupId, opts)).filter(
+    (r) => r.awaitingAdmission !== true
+  );
+  const named = (state: 'none' | 'joining') => [
+    ...new Set(rows.filter((r) => r.deviceState === state).map((r) => r.userId)),
+  ];
+  return {
+    members: [...new Set(rows.map((r) => r.userId))],
+    withoutDevice: named('none'),
+    joining: named('joining'),
+  };
 }
 
 /**
@@ -238,8 +271,13 @@ export async function deleteGroupAndBroadcast(params: {
   userId: string;
   deviceKeyB64: string;
   log?: (msg: string) => void;
+  /**
+   * `self` for "Mes notes": the server deletes a self group only for a request that says it knows
+   * the kind (`?kind=self`, `SELF_CONVERSATION_KIND_UNSTATED` otherwise).
+   */
+  kind?: 'self';
 }): Promise<void> {
-  const { mlsService, groupId, userId, log } = params;
+  const { mlsService, groupId, userId, log, kind } = params;
 
   // 1. Notify peers via MLS BEFORE server deletion, and AWAIT ITS ACCEPTANCE (`sendMessage` resolves
   // on the delivery service's answer, not on a queue write). Encryption requires WASM state (group
@@ -262,7 +300,8 @@ export async function deleteGroupAndBroadcast(params: {
   // than a sentinel value, because "no failure" and "a falsy error" must not be the same state.
   let serverExitFailure: { error: unknown } | null = null;
   try {
-    await mlsService.deleteGroupOnServer(groupId);
+    if (kind === 'self') await mlsService.deleteGroupOnServer(groupId, 'self');
+    else await mlsService.deleteGroupOnServer(groupId);
   } catch (e) {
     serverExitFailure = { error: e };
   }
@@ -286,13 +325,13 @@ export async function deleteGroupAndBroadcast(params: {
 /**
  * What a rename's `groupRenamed` frame came to:
  * - `delivered`: the server answered it - `nameAt` is its acceptance time (`null` when the answer
- *   named none), `serverCopyOwed` whether the server's copy of the name is still to be written;
+ *   named none);
  * - `unanswered`: the send got NO ANSWER, so the server may hold the frame or not. Its fate is
  *   UNKNOWN - never a failure, never a rename - and the frame is kept, under the id and `sentAt` it
  *   was minted with, to be re-sent as the SAME frame at the next connection (`PendingRename`).
  */
 export type RenameResult =
-  | { delivered: { nameAt: number | null; serverCopyOwed: boolean } }
+  | { delivered: { nameAt: number | null } }
   | { unanswered: { messageId: string; sentAt: number; serverSeenAt?: number } };
 
 /**
@@ -309,7 +348,7 @@ export type RenameResult =
  *
  * THE SENDER RUNS THE RECEIVERS' CHECK ON ITS OWN FRAME (`readRenameFrame`): a server time further
  * from the `sentAt` this device signed than every receiver believes - a clock off by more than a day -
- * means no member takes the name, so neither does this device nor the server's copy: thrown as a
+ * means no member takes the name, so neither does this device: thrown as a
  * {@link GroupRenameRefusedError}. The NOTICE has gone out by then and is drawn everywhere, this
  * device included ("X renamed the group to Y") while the name stays the same everywhere: the frame
  * cannot be checked before the server has dated it, and every device agrees on what it shows.
@@ -342,7 +381,7 @@ async function sendRenameFrame(params: {
       return 'unanswered';
     }
     console.error(
-      `[GROUP_NAME] groupRenamed frame for ${groupId.slice(0, 8)}… refused - nothing was renamed, neither for the members nor on the server: ${String(e).slice(0, 120)}`
+      `[GROUP_NAME] groupRenamed frame for ${groupId.slice(0, 8)}… refused - nothing was renamed for the members: ${String(e).slice(0, 120)}`
     );
     throw e;
   } finally {
@@ -355,7 +394,7 @@ async function sendRenameFrame(params: {
     const own = readRenameFrame(newName, sent.receivedAt, sent.sentAt);
     if ('refused' in own) {
       console.error(
-        `[GROUP_NAME] own rename of ${groupId.slice(0, 8)}… refused by the receivers' own check - ${GROUP_NAME_REFUSAL_TEXT[own.refused]} (sentAt ${sent.sentAt}, server ${sent.receivedAt}): no member takes it, so neither this device nor the server's copy does (the notice is drawn everywhere all the same)`
+        `[GROUP_NAME] own rename of ${groupId.slice(0, 8)}… refused by the receivers' own check - ${GROUP_NAME_REFUSAL_TEXT[own.refused]} (sentAt ${sent.sentAt}, server ${sent.receivedAt}): no member takes it, so neither does this device (the notice is drawn everywhere all the same)`
       );
       throw new GroupRenameRefusedError(own.refused);
     }
@@ -364,40 +403,18 @@ async function sendRenameFrame(params: {
 }
 
 /**
- * Writes the server's copy of a name the members hold. `false` when the write failed: the copy is
- * then OWED, recorded on the row by the caller and written by the next connection's sweep.
- */
-async function writeServerCopy(
-  mlsService: IMlsService,
-  groupId: string,
-  newName: string
-): Promise<boolean> {
-  try {
-    await mlsService.renameGroup(groupId, newName);
-    return true;
-  } catch (e) {
-    console.error(
-      `[GROUP_NAME] ${groupId.slice(0, 8)}… renamed for the members, but the server's copy was not written - owed, written at the next connection: ${String(e).slice(0, 120)}`
-    );
-    return false;
-  }
-}
-
-/**
- * Renames the group: states the new name to every member in a `groupRenamed` frame FIRST, writes this
- * device's own notice under the frame's id (`sendVisibleNotice`), and only then writes the server's
- * copy.
+ * Renames the group: states the new name to every member in a `groupRenamed` frame, and writes this
+ * device's own notice under the frame's id (`sendVisibleNotice`).
  *
- * THE FRAME IS THE RENAME, AND IT GOES FIRST. A member's device dates a group's name by the frame that
- * stated it and no longer lets the server's undated list override that (`groupName.ts`). Writing the
- * server first meant a frame that then failed left the two disagreeing for good. Now a frame the
+ * THE FRAME IS THE RENAME. A member's device dates a group's name by the frame that stated it and
+ * never lets the server's undated list override that (`groupName.ts`). A frame the
  * server REFUSED is a failed rename that changed nothing anywhere, thrown to the caller; a frame that
  * got NO ANSWER is `unanswered`, its fate unknown, and kept pending ({@link sendRenameFrame}).
  *
- * The server's copy serves only the builds that read nothing else. A failed write there, once the
- * frame is out, is not a failed rename - the members have the name - so it is not thrown: it is
- * returned as `serverCopyOwed`, which the caller records on the row (`NameSync.serverCopy`) and the
- * next connection's sweep writes, compare-and-set (`settleNameSync`).
+ * THE SERVER NEVER LEARNS THE NAME (sealed names, step 3; principle 1 of docs/principes.md): it used
+ * to keep a plaintext copy for builds that read nothing else. Every build above the floor (`1.8.3`)
+ * dates its name by the members' frames, so the copy is no longer written - an older build's undated
+ * row keeps the name the server last held until a frame reaches it.
  */
 export async function renameGroupAndBroadcast(params: {
   mlsService: IMlsService;
@@ -408,7 +425,7 @@ export async function renameGroupAndBroadcast(params: {
   /** Where this device writes its own copy of the notice. */
   ownNotice: Omit<OwnNotice, 'actor'>;
 }): Promise<RenameResult> {
-  const { mlsService, groupId, newName, userId, ownNotice } = params;
+  const { userId, ownNotice } = params;
   // Read BEFORE the frame is minted: a server time no later than its acceptance (`PendingRename`).
   const seen = serverTimeSeen(userId);
   const minted = { messageId: crypto.randomUUID(), sentAt: Date.now() };
@@ -420,8 +437,7 @@ export async function renameGroupAndBroadcast(params: {
   if (sent === 'unanswered') {
     return { unanswered: { ...minted, ...(seen > 0 ? { serverSeenAt: seen } : {}) } };
   }
-  const written = await writeServerCopy(mlsService, groupId, newName);
-  return { delivered: { nameAt: sent.receivedAt, serverCopyOwed: !written } };
+  return { delivered: { nameAt: sent.receivedAt } };
 }
 
 /**
@@ -1563,12 +1579,15 @@ async function sendBundleChunks(
     to,
     state,
     answer,
+    grantSince,
   }: {
     chunkSize: number;
     to: string;
     state?: ConversationHistoryState;
     /** The ask this answers, and the seal its key asks for - see {@link KeyedAnswer}. */
     answer: KeyedAnswer;
+    /** The grant this answer is made under, when it is one (`historyGrant.ts`). */
+    grantSince?: number;
   }
 ): Promise<BundleOutcome> {
   // HISTORY IS WITHHELD FROM AN UNVERIFIED DEVICE (`historyWithheld.ts`): whatever the answer path,
@@ -1594,7 +1613,8 @@ async function sendBundleChunks(
       groupId,
       selection.slice(i, i + chunkSize),
       { mlsService, log },
-      reader
+      reader,
+      grantSince
     );
     if (chosen === null) {
       if (!read) return { kind: 'unreadable' };
@@ -2107,6 +2127,119 @@ export async function sendHistoryDigest(
 }
 
 /**
+ * THE NEWCOMER'S ASK UNDER A HISTORY GRANT (`historyGrant.ts`, owner 2026-11-25): this device's
+ * digest, sent to the GRANTING device alone, naming the grant. It is an ordinary keyed digest ask -
+ * the same digest, request id and answer key `sendHistoryDigest` sends - so its answer is the
+ * ordinary diff, sealed to this ask and addressed to this device; it differs in two things only:
+ *
+ * - it names `to` (the granter) and the `grantId`, and only that device answers it - no election,
+ *   since the history given is the granter's own;
+ * - the ask is kept WITH the grant (`grant` in {@link noteHistoryAsk}), so its answer is taken from
+ *   the granter alone and checked against our windows lifted from the grant's date.
+ *
+ * `since` is the later of the grant's date and this device's own history window: "everything" is
+ * bounded by the window every answer is bounded by, never more.
+ */
+export async function sendHistoryGrantAsk(
+  groupId: string,
+  grant: { grantId: string; granter: string; since: number },
+  from: string,
+  deps: HistoryStoreDeps
+): Promise<boolean> {
+  const { mlsService, log, storage } = deps;
+  if (followerTabSendsNoHistoryFrame('grant ask', groupId, log)) return false;
+  const entries = await readHistoryEntries(groupId, deps);
+  if (entries === null) {
+    log(`[HISTORY_GRANT] Cannot describe ${groupId.slice(0, 8)}… - no readable store, no ask`);
+    return false;
+  }
+  const digest = await buildHistoryDigest(entries);
+  const since = Math.max(grant.since, await historyRangeStartFor(groupId, storage));
+  const key = await askKeyOrNothing(groupId, 'HISTORY_GRANT', deps);
+  if (key === null) return false;
+  const requestId = mintHistoryRequestId();
+  noteHistoryAsk(
+    groupId,
+    requestId,
+    {
+      kind: 'digest',
+      since,
+      askedAt: Date.now(),
+      grant: { grantId: grant.grantId, granter: grant.granter, since: grant.since },
+    },
+    key.secret
+  );
+  const bytes = encodeAppMessage(
+    mkSystem(
+      HISTORY_GRANT_ASK_EVENT,
+      JSON.stringify({
+        from,
+        to: grant.granter,
+        grantId: grant.grantId,
+        digest,
+        since,
+        requestId,
+        answerKey: key.answerKey,
+      })
+    )
+  );
+  try {
+    await mlsService.sendMessage(groupId, bytes, undefined, DELIVERY.transport);
+    log(
+      `[HISTORY_GRANT] Asked ${grant.granter} for the history it granted in ${groupId.slice(0, 8)}… from ${since > 0 ? new Date(since).toISOString() : 'the beginning'}`
+    );
+    return true;
+  } catch (e) {
+    log(`[HISTORY_GRANT] Ask failed for ${groupId.slice(0, 8)}…: ${String(e).slice(0, 120)}`);
+    return false;
+  }
+}
+
+/**
+ * THE PRESS OF "ENVOYER L'HISTORIQUE DES MESSAGES" (owner, 2026-11-25): grants `newcomer` the
+ * messages THIS device holds in `groupId` from `since` (`0` = everything).
+ *
+ * The grant is recorded durably BEFORE it leaves (the newcomer's ask can come back before the send
+ * resolves, and a reload must still answer it), then sent as a VISIBLE notice every member draws -
+ * the acting device included, under the same id (`sendVisibleNotice`). Nothing else is sent here: the
+ * messages leave when the newcomer's devices ask (`sendHistoryGrantAsk`), sealed to each ask.
+ *
+ * Throws when the grant could not be recorded or sent, so the caller can say so; a recorded grant
+ * whose send failed is harmless - no newcomer device can name it.
+ */
+export async function grantHistoryToNewcomer(params: {
+  mlsService: IMlsService;
+  groupId: string;
+  /** This account (the granter's user). */
+  userId: string;
+  newcomer: string;
+  since: number;
+  own: OwnNotice;
+}): Promise<HistoryGrant> {
+  const { mlsService, groupId, userId, newcomer, since, own } = params;
+  const grant: HistoryGrant = {
+    grantId: mintGrantId(),
+    newcomer: canonicalUserId(newcomer),
+    granter: digestIdentity(userId, mlsService.getDeviceId()),
+    since: Math.max(0, Math.floor(since)),
+  };
+  if (!noteIssuedGrant(userId, groupId, grant)) {
+    throw new Error('the grant could not be recorded on this device');
+  }
+  await sendVisibleNotice(
+    mlsService,
+    groupId,
+    HISTORY_GRANT_EVENT,
+    historyGrantPayload(grant),
+    own
+  );
+  console.log(
+    `[HISTORY_GRANT] ${groupId.slice(0, 8)}… - granted ${grant.newcomer.slice(0, 8)} our history from ${grant.since > 0 ? new Date(grant.since).toISOString() : 'the beginning'} (grant ${grant.grantId.slice(0, 8)})`
+  );
+  return grant;
+}
+
+/**
  * Asks one specific device for the messages this one is missing, by id or - when the digest could
  * only resolve to a slice of the id space - by slice.
  *
@@ -2224,10 +2357,15 @@ export async function sendHistoryBundleForIds(
      * proof (`vetBundle`, `tombstoneHeld`).
      */
     withTombstones?: boolean;
+    /**
+     * The start date of the HISTORY GRANT this answers (`historyGrant.ts`): the reader's arrival span
+     * is lifted from it, and nothing else ({@link readerHistorySelection}).
+     */
+    grantSince?: number;
   }
 ): Promise<void> {
   const { storage, mlsService, log } = deps;
-  const { to, chunkSize = 200, since, requestId, seal, withTombstones = false } = opts;
+  const { to, chunkSize = 200, since, requestId, seal, withTombstones = false, grantSince } = opts;
   if (followerTabSendsNoHistoryFrame('bundle for ids', groupId, log)) return;
   if (!storage) {
     log(`[HISTORY_BUNDLE] No storage - cannot serve ${groupId.slice(0, 8)}…`);
@@ -2265,7 +2403,7 @@ export async function sendHistoryBundleForIds(
     groupId,
     selected,
     { mlsService, log },
-    { chunkSize, to, state, answer: { requestId, seal } }
+    { chunkSize, to, state, answer: { requestId, seal }, grantSince }
   );
   if (outcome.kind !== 'sent') return;
   log(

@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md#the-journal-and-the-notice),
 decision 13): asked whether every act - hide, delete, unmask, a moderation read, a mute - should
 leave a trace visible to *"les autres moderateurs du meme lieu (BDE, bureau, institution)"* and to
@@ -39,3 +41,7 @@ another BDE's; a holder sees its bureau's; the platform admin sees all); an asse
 guarded by a moderation predicate calls the journal helper (a list of routes, so a new act cannot
 forget it). The `[JOURNAL]` rows of the
 [grid spec](the-moderation-authority-grid-is-asserted-by-table-driven-specs.md).
+
+_2026-11-30: a bio erasure already writes its own record, `bio_erasures` (core-service migration 035: actor, role, reason, the erased text, time), in the transaction of the act ([moderation-and-blocking](../moderation-and-blocking.md#a-moderator-erases-a-bio-decision-16-2026-11-30)). This entry ADOPTS that row for the bio act - it is shown to the peers, not written a second time._
+
+_2026-12-02: BUILT (migration 195, [mechanism](../moderation-and-blocking.md#the-moderation-journal-decision-13)): the table, the helper in every act's transaction, the route-list spec, the scope per place against PostgreSQL, the erasure and the 90-day cron, the moderation page's Journal tab. Readings taken by the lead (reversible): a global admin's act is `platform` and read by admins only; a moderation read is one row per actor and target; the queues' own lists are exempt; a community's own moderators are parked ([open question](../open-questions.md#is-a-communitys-own-moderation-journaled-parked-2026-12-02)). Built on the live co-holders entry: a holder ending a live (`live_ended`), removing a viewer and hiding a line (after the end too) journal as the bureau; staff closing a line's reports journal each review._

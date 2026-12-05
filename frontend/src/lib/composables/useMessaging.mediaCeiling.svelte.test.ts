@@ -64,7 +64,12 @@ const OVERHEAD = segmentedCiphertextLength(SERVER_MAX_BYTES) - SERVER_MAX_BYTES;
  * `size`, `type` and `name` and nothing else for a non-image, so fifty megabytes of zeroes would only slow the suite down.
  */
 const fileOf = (size: number): File =>
-  ({ size, name: 'clip.bin', type: 'application/octet-stream' }) as unknown as File;
+  ({
+    size,
+    name: 'clip.bin',
+    type: 'application/octet-stream',
+    slice: () => new Blob([]),
+  }) as unknown as File;
 
 function makeContext() {
   const conversations = new SvelteMap<string, Conversation>([

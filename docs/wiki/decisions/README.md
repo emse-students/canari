@@ -6,13 +6,13 @@ found in one of them is its own entry in [backlog.d](../backlog.d/README.md) (mo
 2026-11-23, when the records left the backlog).
 
 - `owner-decisions-of-<date>.md` - the owner's answers of one day, numbered, each line naming its
-  detail. The latest is [2026-11-26, the Alumni merge](owner-decisions-of-2026-11-26-alumni.md). A decision already asked is
+  detail. The latest are [2026-11-26, the Alumni merge](owner-decisions-of-2026-11-26-alumni.md) and, the lead's under the absence rule, [2026-11-27, what an Alumni duplicate is for the queue](owner-decisions-of-2026-11-27.md), then [2026-11-30, full autonomy, the release-carried MiConnect settings and Apple's filtering entitlement](owner-decisions-of-2026-11-30.md), then [2026-12-01, who is told about a payment queue, and who a report is told to](owner-decisions-of-2026-12-01.md), then [2026-12-03, the minimum version after 1.8.6 and where backups live](owner-decisions-of-2026-12-03.md). A decision already asked is
   never asked again.
 - `decided-by-the-user-on-<date>-*.md` - the earlier records of 2026-10-18 and 2026-10-23, trimmed to
   what was not written elsewhere.
 - [group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md](group-calls-p2p-mesh-up-to-4-audio-3-video-decided-2026-10-31.md)
   - the design and decisions of the group calls chantier.
 - [audience-audit-2026-11-14.md](audience-audit-2026-11-14.md) - the audit of the audience model and
-  the owner's answers; its open findings are [an entry](../backlog.d/p2-the-audience-audit-of-2026-11-14-left-these-open.md).
+  the owner's answers; its one open finding is [the campus and formation admin](../backlog.d/p3-the-campus-and-formation-admin.md).
 
 A new record is a file here, linked from the page that applies it, with no `target:` line.

@@ -200,6 +200,13 @@ compute_lydia_reconcile_enabled() {
   if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
 }
 
+# The mail relay's switch (chat-gateway, docs/wiki/mail-client.md D12): ON on dev, OFF on production
+# until RENATER's per-IP limits are measured and the egress address exempted (precondition entry in
+# docs/wiki/backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md).
+compute_mail_relay_enabled() {
+  if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
+}
+
 # ── Minimum lengths ───────────────────────────────────────────────────────────
 # A value can be PRESENT and still unusable: social-service refuses to sign anything with an
 # AGENDA_SIGNING_KEY shorter than 32 characters and answers 503 at runtime, which the deploy's
@@ -291,6 +298,7 @@ while IFS=$'\t' read -r key prod dev source note; do
     GARAGE_API_HOST_PORT) value="$(compute_garage_api_host_port)" ;;
     GARAGE_ADMIN_HOST_PORT) value="$(compute_garage_admin_host_port)" ;;
     LYDIA_RECONCILE_ENABLED) value="$(compute_lydia_reconcile_enabled)" ;;
+    MAIL_RELAY_ENABLED) value="$(compute_mail_relay_enabled)" ;;
     *)
       printf 'render-env: %s is marked computed and nothing computes it\n' "$key" >&2
       exit 2

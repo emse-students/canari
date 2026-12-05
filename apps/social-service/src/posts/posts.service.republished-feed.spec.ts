@@ -40,6 +40,7 @@ describe('PostsService feeds of what associations republish', () => {
       {
         getFollowedAssociationIdsForUser: jest.fn(() => Promise.resolve(['bde'])),
         getFollowedUserIdsForUser: jest.fn(() => Promise.resolve(['member-1'])),
+        userFollowStatuses: jest.fn(() => Promise.resolve({})),
       } as unknown as FollowsService,
       {
         mayActOnAny: jest.fn(() => Promise.resolve(new Set<string>())),

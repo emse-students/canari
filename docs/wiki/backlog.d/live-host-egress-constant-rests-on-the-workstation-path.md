@@ -2,6 +2,10 @@
 
 target: 1.9.0
 
+_2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
+
+_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
+
 **Owner, 2026-11-19:** the app's own ceiling is **300 Mb/s** (half the ~600 measured from a near client),
 set in the app, nothing on the host, nothing asked of the IT department; and the broadcaster moves from
 `MediaRecorder` to **WebCodecs** (about 1 Mb/s at 720p instead of 2.6-3 on Android, so about 280 viewers

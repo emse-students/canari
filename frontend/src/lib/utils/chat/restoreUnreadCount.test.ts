@@ -92,6 +92,7 @@ function durableStore(initial: Partial<ConversationMeta> = {}) {
 function mls(overrides: Record<string, unknown> = {}) {
   return {
     getLocalGroups: vi.fn(() => []),
+    heldGroupsKnown: vi.fn(() => true),
     getUserGroups: vi.fn(async () => []),
     fetchHistoryBatch: vi.fn(async () => new Map()),
     notifyConversationsRestored: vi.fn(),
@@ -170,6 +171,8 @@ describe('the unread count a load derives', () => {
     const store = durableStore();
     store.messages.push(row('m1', 'bob', 1_000));
     const service = mls({
+      // Held: the batch primes only the groups the replay would walk.
+      getLocalGroups: vi.fn(() => ['g-1']),
       fetchHistoryBatch: vi.fn(async () => {
         connectivity.notifyServerUnreachable('test');
         throw new TransportFailureError(new TypeError('Failed to fetch'));
@@ -310,7 +313,9 @@ describe('the unread count a load derives', () => {
     expect(seen.filter((count, i) => i === 0 || count !== seen[i - 1])).toEqual([0, 1, 0]);
     expect(conversations.get('g-1')?.unreadCount).toBe(0);
     expect(log).toHaveBeenCalledWith(
-      "[RESTORE] unread census: 0 conversation(s) counted from the upgrade's local read seed, 0 with a badge, 0 unread in all, 0 removed or pending (they take no mark)"
+      expect.stringMatching(
+        /^\[RESTORE\] unread census: 0 conversation\(s\) counted from the upgrade's local read seed, 0 with a badge, 0 unread in all, 0 removed or pending \(they take no mark\) - the history replay of 1 conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/
+      )
     );
   });
 });
@@ -338,7 +343,9 @@ describe("the upgrade's local read seed, read by the restore", () => {
 
     expect(await coldStart(store, { log })).toBe(0);
     expect(log).toHaveBeenCalledWith(
-      "[RESTORE] unread census: 1 conversation(s) counted from the upgrade's local read seed, 0 with a badge, 0 unread in all, 0 removed or pending (they take no mark)"
+      expect.stringMatching(
+        /^\[RESTORE\] unread census: 1 conversation\(s\) counted from the upgrade's local read seed, 0 with a badge, 0 unread in all, 0 removed or pending \(they take no mark\) - the history replay of 1 conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/
+      )
     );
   });
 

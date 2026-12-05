@@ -13,6 +13,7 @@
     Cake,
     UserX,
     UserPen,
+    UsersRound,
     ShieldAlert,
     CalendarCog,
     Newspaper,
@@ -26,6 +27,7 @@
     Hourglass,
     CircleCheck,
     Undo2,
+    HandCoins,
     CirclePause,
     Store,
     TrendingUp,
@@ -36,7 +38,7 @@
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
   import { formatRelative } from '$lib/utils/time';
   import { formatMentionsForPreview } from '$lib/utils/mentions.parse';
-  import { MENTION_USER_ID_PATTERN, normalizeMentionUserId } from '$lib/utils/mentions';
+  import { mentionTokenInTextRegex, normalizeMentionUserId } from '$lib/utils/mentions';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { PostNotification } from '$lib/posts/api';
   import {
@@ -112,7 +114,8 @@
 
   /**
    * A NEW ITEM IN A GLOBAL ADMIN'S QUEUE (owner, 2026-11-18): a profile correction asked for, a
-   * subject reported. The platform is the actor and the row carries no text - who asked and what
+   * subject reported, an Alumni duplicate to attach - or a nickname reported in a community the reader
+   * moderates (owner, 2026-12-01), which names where to judge it by the button's own label. The platform is the actor and the row carries no text - who asked and what
    * was reported are the queue's to show - so the whole sentence is built here, and the row opens the
    * queue (`notificationHref`). The server serves it only while the item waits, so it leaves this
    * list for every admin once one of them handles it.
@@ -120,6 +123,9 @@
   const ADMIN_QUEUE_TEXT: Readonly<Record<string, () => string>> = {
     admin_profile_correction: m.notif_admin_profile_correction_text,
     admin_report: m.notif_admin_report_text,
+    admin_alumni_duplicate: m.notif_admin_alumni_duplicate_text,
+    community_nickname_report: () =>
+      m.notif_community_nickname_report_text({ button: m.chat_nicknames_open_button() }),
   };
   const adminQueueText = $derived(
     Object.hasOwn(ADMIN_QUEUE_TEXT, notif.type) ? ADMIN_QUEUE_TEXT[notif.type]() : null
@@ -144,7 +150,7 @@
   // Warm the display-name cache for anyone mentioned in this row, then re-render.
   $effect(() => {
     if (!notif.text) return;
-    const re = new RegExp(`@\\[(${MENTION_USER_ID_PATTERN})\\]`, 'gi');
+    const re = mentionTokenInTextRegex();
     // A plain record rather than a Set: this is a local dedupe inside one effect run, and a Set
     // here trips `svelte/prefer-svelte-reactivity`, which cannot tell that nothing reads it.
     const seen: Record<string, true> = {};
@@ -342,11 +348,15 @@
     booking_changed: m.notif_booking_changed_text,
     booking_removed: m.notif_booking_removed_text,
   };
-  /** A delegate (a list) paused or resumed by its receiver: the same whole-sentence row. */
+  /**
+   * A delegate (a list) paused or resumed by its receiver, or a delegation request told to the
+   * receiver (owner, 2026-12-01): the same whole-sentence row, naming the entity.
+   */
   const isDelegationNotif = $derived(
     notif.type === 'delegation_revoked' ||
       notif.type === 'delegation_receiver_not_ready' ||
-      notif.type === 'delegation_resumed'
+      notif.type === 'delegation_resumed' ||
+      notif.type === 'delegation_requested'
   );
   /**
    * An association's Lydia payments became active or were paused (system actor): a whole sentence
@@ -375,9 +385,11 @@
             ? m.notif_delegation_receiver_not_ready_text({ name: notif.text })
             : notif.type === 'delegation_resumed'
               ? m.notif_delegation_resumed_text({ name: notif.text })
-              : notif.type === 'lydia_responsable_handed_over'
-                ? m.notif_lydia_responsable_handed_over_text({ name: notif.text })
-                : m.notif_lydia_cashier_added_text({ name: notif.text })
+              : notif.type === 'delegation_requested'
+                ? m.notif_delegation_requested_text({ name: notif.text })
+                : notif.type === 'lydia_responsable_handed_over'
+                  ? m.notif_lydia_responsable_handed_over_text({ name: notif.text })
+                  : m.notif_lydia_cashier_added_text({ name: notif.text })
   );
   /** An association refunded the reader (system actor): a whole sentence naming the association. */
   const isLydiaRefundNotif = $derived(notif.type === 'lydia_refund_issued');
@@ -440,6 +452,9 @@
               notif.type === 'form_waitlist_promoted_payment_due'
             ? 'bg-purple-500 text-white'
             : notif.type === 'form_paid_over_capacity' ||
+                notif.type === 'form_paid_over_capacity_refund' ||
+                notif.type === 'form_cash_pending' ||
+                notif.type === 'delegation_requested' ||
                 notif.type === 'form_cash_expiring' ||
                 notif.type === 'form_stale_open' ||
                 notif.type === 'lydia_payments_paused' ||
@@ -536,7 +551,9 @@
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_paid_over_capacity'}
         <TriangleAlert size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'form_cash_expiring'}
+      {:else if notif.type === 'form_paid_over_capacity_refund'}
+        <Undo2 size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'form_cash_expiring' || notif.type === 'form_cash_pending'}
         <Banknote size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'form_stale_open'}
         <Hourglass size={glyph} strokeWidth={2.75} />
@@ -544,6 +561,8 @@
         <CircleCheck size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_payments_paused' || notif.type === 'delegation_revoked' || notif.type === 'delegation_receiver_not_ready'}
         <CirclePause size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'delegation_requested'}
+        <HandCoins size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_cashier_added' || notif.type === 'lydia_responsable_handed_over'}
         <Store size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'lydia_refund_issued'}
@@ -564,8 +583,10 @@
         <UserX size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'admin_profile_correction'}
         <UserPen size={glyph} strokeWidth={2.75} />
-      {:else if notif.type === 'admin_report'}
+      {:else if notif.type === 'admin_report' || notif.type === 'community_nickname_report'}
         <ShieldAlert size={glyph} strokeWidth={2.75} />
+      {:else if notif.type === 'admin_alumni_duplicate'}
+        <UsersRound size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'follow_request'}
         <UserPlus size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'follow_accepted'}
@@ -665,6 +686,19 @@
           ? m.notif_form_paid_over_capacity_waitlisted_text()
           : m.notif_form_paid_over_capacity_text()}
         <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'form_paid_over_capacity_refund'}
+        <!-- The same payment over capacity, told to who can REFUND it (owner, 2026-12-01): the
+             row opens the purchases of the association that took it. -->
+        {notif.meta?.payerInLine === true
+          ? m.notif_form_paid_over_capacity_refund_waitlisted_text()
+          : m.notif_form_paid_over_capacity_refund_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
+      {:else if notif.type === 'form_cash_pending'}
+        <!-- The cash answers waiting for the managers' validation, with no number: a count
+             written in the row would be frozen while the queue moves. The form's title is the
+             row's text. -->
+        {m.notif_form_cash_pending_text()}
+        <span class="italic"><EmojiText text={bodyText} /></span>
       {:else if notif.type === 'form_cash_expiring'}
         <!-- The member's cash answer is about to expire: the sentence is this build's, the form's
              title the only data the row carries. -->
@@ -678,7 +712,7 @@
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
-        {#if liveModerationReason}&#8212; {liveModerationReason}{/if}
+        {#if liveModerationReason}- {liveModerationReason}{/if}
       {:else if isEventNotif}
         <!-- Built HERE, in the reader's own locale, from a type and a title - never printed back
              from a sentence the server composed. That is the whole repair. -->
@@ -699,7 +733,7 @@
                     : notif.type === 'event_coorganiser_accepted'
                       ? m.notif_event_coorganiser_accepted_text()
                       : m.notif_event_deleted_text()}
-        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;&#8212; <EmojiText
+        <span class="italic"><EmojiText text={eventTitle} /></span>{#if eventReason}&#32;- <EmojiText
             text={eventReason}
           />{/if}
       {:else if isProfileNotif}
@@ -776,7 +810,11 @@
     </p>
   </div>
 
-  {#if unread}
-    <span class="bg-accent mt-2 h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden="true"></span>
-  {/if}
+  <!-- The dot's slot is ALWAYS laid out (invisible when read), so the text column is the same width
+       whichever rows a filter keeps: no row's text reflows when "Tout" becomes "Non lu". -->
+  <span
+    class="bg-accent mt-2 h-2.5 w-2.5 shrink-0 rounded-full {unread ? '' : 'invisible'}"
+    aria-hidden="true"
+    data-unread-dot-slot
+  ></span>
 </button>

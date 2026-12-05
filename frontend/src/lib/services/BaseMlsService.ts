@@ -8,7 +8,10 @@ import {
   markCommitGranted,
   startCommitHoldTiming,
   timeCommitStep,
+  timeSharedCommitStep,
+  type CommitHoldTiming,
 } from '$lib/mls-client/commitHoldTiming';
+import { CommitBatchQueue, type QueuedCommit } from '$lib/mls-client/commitBatch';
 import type {
   IMlsService,
   DismissedGroupsRead,
@@ -72,6 +75,8 @@ import {
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
 import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
+import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
   MAX_BURN_GENERATIONS,
   OwedSendBurnFailedError,
@@ -114,7 +119,12 @@ import type {
   DeliveredWelcome,
   IncomingDeliveryMeta,
   OneDeviceAddResult,
+  OwnCommitState,
+  CommitLogCatchUp,
+  MailboxListing,
+  PublishedBase,
 } from '$lib/mls-client/IMlsService';
+import type { BaseStoreAnswer } from '$lib/mls-client/baseStoreAnswer';
 import type { ExternalJoinStanding } from '$lib/mls-client/externalJoinStanding';
 import type { SkippedDevice, SkippedKeyPackage } from '$lib/mls-client/skippedKeyPackage';
 import {
@@ -156,6 +166,7 @@ import { attemptCommitReplay, replayAndRecord } from '$lib/utils/chat/commitRepl
 import { markEpochGap, clearEpochGap, isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import {
   runAsEpochAdvance,
+  raiseEpochAdvance,
   runAsEpochSend,
   type SendPassage,
 } from '$lib/utils/chat/epochSendBarrier';
@@ -218,14 +229,17 @@ import {
 } from '$lib/mls-client/refusedRotationReloads';
 import {
   isTransportFailure,
+  isTransientAnswer,
   TransportFailureError,
   transportFailureEvidence,
 } from '$lib/utils/transportFailure';
+import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import type {
   DistributionFrame,
   DistributionFrameHandler,
   DistributionGroupInfoTransport,
   WelcomeRequestAnswer,
+  InvitationReportOutcome,
   DistributionSeat,
   DistributionGapListener,
   DistributionGapVerdict,
@@ -235,7 +249,10 @@ import type {
 } from '$lib/mls-client/IMlsService';
 import { dropGroupState } from '$lib/utils/chat/dropGroupState';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
-import { openExternalCommitWindow } from '$lib/utils/chat/externalCommitVerdict';
+import {
+  externalCommitAwaitsVerdict,
+  openExternalCommitWindow,
+} from '$lib/utils/chat/externalCommitVerdict';
 import {
   forgetSeenCipherCaches,
   hasHistoryFrameBeenConsumed,
@@ -326,6 +343,11 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** How a catch-up that holds the MLS mutex names itself to the scheduler - see `catchUpMutexHolder`. */
 const CATCH_UP_MUTEX_HOLDER = 'catch-up of';
+/**
+ * The session name the hand-off to the background engines holds the catch-up gate and the MLS mutex
+ * under ({@link BaseMlsService.holdForHandOff}) - eight characters, as a group id is cut to.
+ */
+const HAND_OFF_SESSION = 'hand-off';
 
 /**
  * How many times {@link BaseMlsService.externalJoin} may re-read the base and resubmit.
@@ -347,6 +369,72 @@ function settleOwedPull(owed: {
   owed.fetched.resolve();
   owed.done.resolve();
 }
+
+/** What a commit's stage hands the transaction (`BaseMlsService.runCommitTransaction`). */
+type CommitStageOutput = {
+  commit: Uint8Array;
+  welcome?: Uint8Array;
+  groupInfo: Uint8Array;
+  addedDeviceIds?: string[];
+  skipped?: SkippedDevice[];
+};
+
+/** Stages ONE commit, recording it with `intent` in the same platform call. */
+type CommitStageFn = (intent: Uint8Array) => Promise<CommitStageOutput>;
+
+/** How `runCommitTransaction` runs one commit. */
+interface CommitTransactionOptions {
+  excludeDeviceIds?: string[];
+  exportTree?: boolean;
+  removes?: CommitRemoval[];
+  /** For an Add of several devices: the device of each key package, by position. */
+  keyPackageDevices?: string[];
+  /** A member's invitation, carried by the intent (`CommitIntent.invitation`). */
+  invitation?: CommitInvitation;
+  /**
+   * Shares the MLS mutex hold with the other batchable commits waiting for it (`commitBatch.ts`).
+   * The commit itself is the same; only the checkpoint and its first request are shared.
+   */
+  batchable?: boolean;
+}
+
+/** What an accepted commit hands its caller. */
+interface CommitTransactionResult {
+  welcome?: Uint8Array;
+  ratchetTree?: Uint8Array;
+  addedDeviceIds: string[];
+  skipped: SkippedDevice[];
+  /** Admitted to the tree, NOT recorded by the gate, and owed no Welcome (`undeliverableAdmits`). */
+  notAdmitted: RefusedAdmit[];
+}
+
+/** The commit gate's answer. */
+type CommitAnswer = Awaited<ReturnType<MlsDeliveryApi['submitCommit']>>;
+
+/** What a commit's FIRST request came back with: the gate's answer, or the failure in its place. */
+type FirstCommitRequest = { answer: CommitAnswer } | { error: unknown };
+
+/** One attempt's stage and the submission composed from its record. */
+interface StagedCommitAttempt {
+  staged: CommitStageOutput;
+  submission: CommitSubmission;
+}
+
+/** A batchable commit waiting for, or inside, a batch (`commitBatch.ts`). */
+interface BatchedCommit extends QueuedCommit {
+  readonly stageFn: CommitStageFn;
+  readonly opts: CommitTransactionOptions;
+  readonly timing: CommitHoldTiming;
+  /** Its place in the order commits asked for the mutex (`MlsPerGroupScheduler.stampArrival`). */
+  readonly arrival: number;
+  readonly resolve: (result: CommitTransactionResult) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+/** How one member of a batch ended its hold. */
+type BatchedCommitOutcome =
+  | { ok: true; result: CommitTransactionResult }
+  | { ok: false; error: unknown };
 
 /**
  * Whether a failed commit submission is the server's 409 `SEAT_CLAIM_OVERTAKEN`: a whole-commit
@@ -628,6 +716,11 @@ export abstract class BaseMlsService implements IMlsService {
    * install.
    */
   protected deviceRevokedCallback: (() => void) | null = null;
+
+  /** Called on a `pin_reset_elsewhere` frame - see `IMlsService.onPinResetElsewhere`. */
+  protected pinResetElsewhereCallback: (() => void) | null = null;
+  /** Called on a `key_packages_low` frame - see `IMlsService.onKeyPackagesLow`. */
+  protected keyPackagesLowCallback: ((usable: number | null) => void) | null = null;
 
   // ── URLs & identity ───────────────────────────────────────────────────────
   protected baseUrl: string;
@@ -978,6 +1071,12 @@ export abstract class BaseMlsService implements IMlsService {
    */
   private readonly rowsOwed = new RowsOwedLedger();
 
+  /**
+   * Checkpoints overlap, a re-seal under a new key overlaps nothing ({@link CheckpointTurns}): a
+   * checkpoint that read the old key must never land after the re-seal ({@link changeDeviceKey}).
+   */
+  private readonly checkpointTurns = new CheckpointTurns();
+
   /** See {@link IMlsService.oweRow}. */
   oweRow(): Promise<RowOwed> {
     return this.rowsOwed.owe();
@@ -1015,6 +1114,11 @@ export abstract class BaseMlsService implements IMlsService {
     // The same for a fork or forged history (`[INTEGRITY]`): seen on a device, read on the server.
     setIntegrityFindingReporter((finding) =>
       this.delivery.deliveryPost('integrity-finding', { ...finding })
+    );
+    // The same for the rows-before-ratchet events (`[ROW_HEALTH]`): withheld-ack episodes and poison
+    // rows, counted against the population by the server's log, with this client's platform.
+    setRowHealthReporter((report) =>
+      this.delivery.deliveryPost('row-health', { ...report, platform: this.platform })
     );
   }
 
@@ -1278,6 +1382,8 @@ export abstract class BaseMlsService implements IMlsService {
     // sign-out) is owed the app's own log. The pause sends `disconnect`: the presence goes at once.
     this.socketRetired = true;
     console.log('[WS] MLS client destroyed - its socket is released and no open may follow');
+    // Nothing parked behind a hand-off waits on a client that will never reload.
+    this.releaseHandOff('the client is destroyed');
     this.pauseSocket();
     // NOTHING PARKED OUTLIVES THE CLIENT: a join waiting on a round that will never settle here
     // would hold its group's flight for ever and hand every later caller the same hung promise.
@@ -1299,6 +1405,7 @@ export abstract class BaseMlsService implements IMlsService {
     // Nor the boot pull a seeding was going to issue: its asker is released with nothing listed.
     this.awaitingRowSeeding = false;
     this.bootPullOwed?.resolve();
+    this.bootPullOwed?.resolveListed();
     this.bootPullOwed = null;
     // Nor a wake at the end of a lock the server refused: it would re-plan through a dead client.
     this.cancelAddLockExpiryWakes();
@@ -1649,6 +1756,33 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract openGatewaySocket(open: GatewaySocketOpen): Promise<void>;
   abstract isWsOpen(): boolean;
   abstract sendDisconnect(): void;
+
+  /** The sockets this client has already said `disconnect` on - see {@link departureAlreadySaid}. */
+  private readonly departureSaidOn = new WeakSet<object>();
+
+  /**
+   * Whether `disconnect` was already said on `socket`. Every sender of the frame asks here first,
+   * because ONE DEPARTURE HAS SEVERAL SENDERS that fire in the same tick: the page's departure
+   * (`onPageDeparture`'s `left`, at the `pagehide`) and the pause of the screen leaving
+   * (`pauseSocket`, at the `visibilitychange` an unload fires next, or at the page-leaving release on
+   * the phone). The gateway retires the session on the first frame and reads any later frame as a
+   * client that did NOT leave: it ends the socket and logs `sent a 21-byte frame after its disconnect
+   * - its client stayed (a cancelled unload?)` - 21 bytes being exactly `{"type":"disconnect"}`.
+   * Production `1.8.4`, 48 h: 17 such lines, each 2 to 4 ms after the first frame and followed by a
+   * reconnect seconds later (a reload), never a client that stayed.
+   *
+   * The answer is per SOCKET: a socket opened after a pause or a reconnect is a new object, so its own
+   * departure is said again. A skipped frame leaves no line - it is the expected path of every reload,
+   * and the frame that WAS sent is already the evidence of the departure.
+   */
+  protected departureAlreadySaid(socket: object): boolean {
+    return this.departureSaidOn.has(socket);
+  }
+
+  /** Records that `disconnect` was said on `socket` - see {@link departureAlreadySaid}. */
+  protected noteDepartureSaid(socket: object): void {
+    this.departureSaidOn.add(socket);
+  }
   /** The platform half of {@link pauseSocket}: send `disconnect` and release the socket silently. */
   protected abstract pausePlatformSocket(): void;
 
@@ -1718,8 +1852,12 @@ export abstract class BaseMlsService implements IMlsService {
    * flush's barrier, a reconnect's, any other - for the whole mailbox: issued by the seeding.
    */
   private bootPullOwed: {
+    /** Settles when the boot pull has ended whole, drain included. */
     promise: Promise<void>;
+    /** Settles when the boot pull's listing landed (or failed): what a group's ask waits for. */
+    listed: Promise<void>;
     resolve: () => void;
+    resolveListed: () => void;
     reject: (e: unknown) => void;
   } | null = null;
 
@@ -1815,17 +1953,19 @@ export abstract class BaseMlsService implements IMlsService {
    * Joins the ask to {@link bootPullOwed}, the whole-mailbox pull the seeding issues - a superset
    * of whatever groups the ask named. See {@link fetchPendingMessages}.
    */
-  private joinBootPull(): Promise<void> {
+  private joinBootPull(): { promise: Promise<void>; listed: Promise<void> } {
     if (!this.bootPullOwed) {
       let resolve!: () => void;
       let reject!: (e: unknown) => void;
+      let resolveListed!: () => void;
       const promise = new Promise<void>((res, rej) => {
         resolve = res;
         reject = rej;
       });
-      this.bootPullOwed = { promise, resolve, reject };
+      const listed = new Promise<void>((res) => (resolveListed = res));
+      this.bootPullOwed = { promise, listed, resolve, resolveListed, reject };
     }
-    return this.bootPullOwed.promise;
+    return this.bootPullOwed;
   }
 
   /**
@@ -1846,7 +1986,9 @@ export abstract class BaseMlsService implements IMlsService {
     this.bootPullOwed = null;
     if (bootPull) {
       console.log(`[PENDING] boot pull issued - ${trigger}`);
-      this.fetchPendingMessages().then(bootPull.resolve, bootPull.reject);
+      const ask = this.askPull([]);
+      void ask.listed.then(bootPull.resolveListed);
+      ask.done.then(bootPull.resolve, bootPull.reject);
     }
     if (this.inboundReady) void this.replayHeldFrames(trigger);
   }
@@ -1927,6 +2069,31 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see deviceRevokedCallback */
   onDeviceRevoked(callback: () => void): void {
     this.deviceRevokedCallback = callback;
+  }
+
+  /** @see keyPackagesLowCallback */
+  onKeyPackagesLow(callback: (usable: number | null) => void): void {
+    this.keyPackagesLowCallback = callback;
+  }
+
+  /**
+   * Routes a `key_packages_low` control frame - the ONE copy for the web and the native dispatcher.
+   * The server sends it when a claim leaves this device's one-time pool below half; the session
+   * answers by running the key package round while connected (`topUpKeyPackagesOnLowSignal`).
+   */
+  protected routeKeyPackagesLow(frame: { usable?: unknown }): void {
+    const usable =
+      typeof frame.usable === 'number' && Number.isFinite(frame.usable) ? frame.usable : null;
+    if (!this.keyPackagesLowCallback) {
+      console.warn('[WS RCV] key_packages_low arrived before the session registered its handler');
+      return;
+    }
+    this.keyPackagesLowCallback(usable);
+  }
+
+  /** @see pinResetElsewhereCallback */
+  onPinResetElsewhere(callback: () => void): void {
+    this.pinResetElsewhereCallback = callback;
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */
@@ -2474,6 +2641,105 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
+   * The hand-off of the MLS state to the background engines, while it holds: the release of the
+   * mutex and of the catch-up gate it closed, and the promise every parked caller waits on.
+   */
+  private handOff: { release: () => void; takenBack: Promise<void> } | null = null;
+
+  /** The acquisition in progress, so two leaves share one ({@link holdForHandOff} is idempotent). */
+  private handOffAcquiring: Promise<void> | null = null;
+
+  /** Whether the state is handed to the background engines now (read by the resume reload). */
+  protected get isHandedOff(): boolean {
+    return this.handOff !== null;
+  }
+
+  /**
+   * THE MLS STATE IS HANDED TO THE BACKGROUND ENGINES: this client advances no ratchet until
+   * {@link releaseHandOff}, and this resolves once every operation in flight has settled.
+   *
+   * IT REUSES THE TWO SERIALISATIONS THIS CLIENT ALREADY HAS, AND ADDS NONE (review of #4249). The
+   * MLS MUTEX is taken - so a frame being decrypted, a commit, an external join or anything else
+   * under {@link runUnderMlsLock} settles first, and every later acquirer (the drain's frames, a
+   * commit, a join) is PARKED behind it. Then the CATCH-UP GATE is closed, exactly as a catch-up
+   * closes it ({@link beginCatchUpAfterSends}: lock, gate, sends) - every send already past it
+   * finishes its encrypt, and every later one, whoever raises it (the outbox, a group action, a
+   * history answer, a seed distribution, a frame relayed from another tab), waits at the gate.
+   * Nothing is refused: parked work resumes after the reload, against the state it reloaded.
+   *
+   * A catch-up session already open is waited for BEFORE the mutex is taken, never while holding it
+   * (a sequential one takes no mutex, and may need it to settle); one opened meanwhile releases it
+   * again and the wait starts over - each round ends when a session ends, never on a clock.
+   *
+   * WHY THE LEAVE NEEDS IT. Its checkpoint exports the state the native drain (`OutboxRetryWorker`,
+   * the push engine) starts from. Any ratchet advance this client makes after that export - a send,
+   * a decrypt, a commit - spends a generation the native side may spend too (`SecretReuseError` at
+   * the peer), and turns the return's reload into `live-ahead`, whose persist erases the native
+   * side's advance. With every operation parked from the export to the reload, there is none.
+   */
+  async holdForHandOff(): Promise<void> {
+    // The acquisition first: `handOff` is set before it has finished, and a second leave must wait
+    // for the sends past the gate as the first one does.
+    if (this.handOffAcquiring) return this.handOffAcquiring;
+    if (this.handOff) return;
+    this.handOffAcquiring = (async () => {
+      for (;;) {
+        await this.waitForCatchUpIdle();
+        const releaseMutex = await this.messageScheduler.acquireMlsLock(
+          this.catchUpMutexHolder(HAND_OFF_SESSION)
+        );
+        if (this.catchUpGate !== null) {
+          releaseMutex();
+          continue;
+        }
+        // A CLIENT DESTROYED WHILE THIS WAITED holds nothing: its `destroy` found no hold to end,
+        // and one taken now would land on a dead client for good.
+        if (this.isDestroyed()) {
+          releaseMutex();
+          return;
+        }
+        // THE HOLD EXISTS BEFORE THE GATE'S WAIT, IN THE SAME TURN AS THE CHECK ABOVE (review of
+        // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
+        // not wait at the gate itself - set only after the sends past the gate had finished, it let
+        // one open in between and advance a receive ratchet after the checkpoint.
+        let resolveTakenBack!: () => void;
+        const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
+        this.handOff = {
+          takenBack,
+          release: () => {
+            this.endCatchUp(HAND_OFF_SESSION);
+            releaseMutex();
+            resolveTakenBack();
+          },
+        };
+        await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
+        // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
+        if (this.handOff?.takenBack !== takenBack) return;
+        console.log(
+          '[MLS] state handed off to the background engines - every MLS operation waits for the return reload'
+        );
+        return;
+      }
+    })().finally(() => {
+      this.handOffAcquiring = null;
+    });
+    return this.handOffAcquiring;
+  }
+
+  /**
+   * Ends {@link holdForHandOff}: the parked operations run, against the state the caller has just
+   * made current (the resume reload), or because this client is going away. A no-op when nothing is
+   * held, so every path that may end it calls it.
+   */
+  releaseHandOff(why: string): void {
+    const held = this.handOff;
+    if (!held) return;
+    this.handOff = null;
+    held.release();
+    console.log(`[MLS] state taken back from the background engines (${why})`);
+  }
+
+  /**
    * Resolves when this device's mailbox is EMPTY - nothing left to fetch, and nothing left to apply.
    *
    * BOTH HALVES, because either one alone answers a different question. `waitUntilIdle` says "I have
@@ -2739,7 +3005,7 @@ export abstract class BaseMlsService implements IMlsService {
     // DURING THE COLD START'S HOLD, THE SAME RULE AS THE WHOLE-MAILBOX BARRIER: no group is listed
     // before the restore has seeded the rows, so this group's frames come with the boot pull the
     // seeding issues (`fetchPendingMessages`), and its barrier waits for that pull.
-    if (this.awaitingRowSeeding) await this.joinBootPull().catch(() => {});
+    if (this.awaitingRowSeeding) await this.joinBootPull().promise.catch(() => {});
     // THE PULL FIRST, exactly as the whole-mailbox barrier does it: a bucket that is empty because
     // nothing has been FETCHED yet is not a bucket that has nothing left. What this skips is the
     // other twenty-eight conversations' frames, not the round trip that lists our own.
@@ -2769,8 +3035,14 @@ export abstract class BaseMlsService implements IMlsService {
     return drained;
   }
 
-  /** {@link isGroupDrained}'s evidence, read silently - the waiters re-read it on every event. */
-  private groupDrainedNow(groupId: string): boolean {
+  /** @inheritdoc */
+  mailboxListing(): MailboxListing {
+    if (this.pendingPullInFlight || this.owedPull) return 'pending';
+    return this.mailboxEmptiedByAPull && this.isWsOpen() ? 'listed' : 'unlisted';
+  }
+
+  /** @inheritdoc */
+  groupDrainedNow(groupId: string): boolean {
     return this.mailboxListedOnThisLink() && this.messageScheduler.isGroupIdle(groupId);
   }
 
@@ -2838,17 +3110,133 @@ export abstract class BaseMlsService implements IMlsService {
   private readonly groupDrainedArmed = new Set<string>();
 
   /** @inheritdoc */
-  whenGroupDrained(groupId: string): Promise<void> {
+  whenGroupDrained(groupId: string, signal?: AbortSignal): Promise<void> {
     // A DESTROYED CLIENT DRAINS NOTHING MORE, so a waiter registered after `destroy` would wait for
     // ever: `abandonGroupDrainedWaiters` ran once, at the destroy, and never again.
     if (this.isDestroyed()) return Promise.reject(new GroupDrainAbandonedError(groupId));
     if (this.groupDrainedNow(groupId)) return Promise.resolve();
+    if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject };
       const waiters = this.groupDrainedWaiters.get(groupId) ?? [];
-      waiters.push({ resolve, reject });
+      waiters.push(waiter);
       this.groupDrainedWaiters.set(groupId, waiters);
       this.armGroupDrained(groupId);
+      // A WAITER WHOSE CALLER STOPPED IS REMOVED, never left for the next pull to wake.
+      signal?.addEventListener(
+        'abort',
+        () => {
+          const left = (this.groupDrainedWaiters.get(groupId) ?? []).filter((w) => w !== waiter);
+          if (left.length > 0) this.groupDrainedWaiters.set(groupId, left);
+          else this.groupDrainedWaiters.delete(groupId);
+          reject(signal.reason);
+        },
+        { once: true }
+      );
     });
+  }
+
+  /** @inheritdoc */
+  leadGroup(groupId: string): () => void {
+    return this.messageScheduler.leadGroup(groupId);
+  }
+
+  /** @inheritdoc */
+  async pullForGroup(groupId: string): Promise<'listed' | 'incomplete'> {
+    // ENDS AT THE LISTING, NOT AT THE DRAIN: the asker needs its own group's frames queued, and
+    // `whenGroupDrained` wakes it once that group is idle. `done` is the whole mailbox's drain -
+    // every OTHER conversation's catch-up - which a call answered on the ring must never wait for.
+    await this.askPull([groupId]).listed;
+    return this.mailboxListedOnThisLink() ? 'listed' : 'incomplete';
+  }
+
+  /** @inheritdoc */
+  async ownCommitState(groupId: string): Promise<OwnCommitState> {
+    if (this.messageScheduler.isCommittingIn(groupId)) return 'in-flight';
+    // AN EXTERNAL JOIN IS A COMMIT OF OURS TOO, run outside the commit lock, and two facts of it are
+    // "something coming":
+    //  - ITS VERDICT WINDOW (`externalCommitVerdict.ts`): built and applied - openmls merges it as it
+    //    builds it, so the group is held at `base + 1` - and not yet answered by the gate. The one
+    //    named fact for that span, shared with the Welcome handler.
+    //  - ITS FLIGHT, FOR A GROUP NOT HELD: between two attempts (the first refused, its state
+    //    dropped) nothing is held and the next build is coming. A HELD group's flight outside the
+    //    window builds nothing (it answers `already-held`), so it holds no verdict back.
+    // Each end wakes `whenGroupFrameApplied` (`noteGroupCommitSettled`): the window's close and the
+    // flight's.
+    if (externalCommitAwaitsVerdict(this, groupId)) return 'in-flight';
+    if (externalJoinFlights.get(this)?.has(groupId) && !holdsGroupState(this, groupId)) {
+      return 'in-flight';
+    }
+    return (await this.knownUnresolvedGroups()).has(groupId) ? 'unresolved' : 'none';
+  }
+
+  /** @inheritdoc */
+  catchUpFromCommitLog(groupId: string): Promise<CommitLogCatchUp> {
+    const short = groupId.slice(0, 8);
+    const log = (msg: string) => console.log(msg);
+    return this.runUnderMlsLock(async () => {
+      // THE SAME FIRST STEP AS A REFUSED COMMIT (`catchUpOnRefusedCommit`): the gap is marked, then
+      // rung 1 runs with its books - persisted on any applied commit, un-marked on a heal, held
+      // behind a refused backlog.
+      const markedBefore = isInEpochGap(groupId);
+      log(`[GAP] ${short} behind the server with its mailbox listed - rung 1 (commit-log replay)`);
+      markEpochGap(groupId);
+      try {
+        const replay = await replayAndRecord(this, groupId, this.userId, log, {
+          persist: scheduleOutboundMlsPersist,
+          refusedBacklog: 'hold',
+        });
+        if (replay.healed) return 'healed';
+        if (replay.heldBehindRefusedBacklog) {
+          log(
+            `[GAP] ${short} not replayed: frames refused for lack of a row are still queued and bring the missing epochs - their pull is asked`
+          );
+          return 'held';
+        }
+        // Read under the lock: a frame applied before it took the lock left nothing to replay.
+        // The mark this call set answered a gap that is not there - taken back, never left to
+        // freeze the outbox; one another path set stays its own.
+        if (replay.activeEpoch !== undefined && this.getEpoch(groupId) >= replay.activeEpoch) {
+          if (!markedBefore) clearEpochGap(groupId);
+          return 'healed';
+        }
+        log(
+          `[GAP] ${short} still behind after rung 1${replay.belowFloor ? ' - the commits are pruned below the log floor' : replay.gapAt !== undefined ? ` - the commit log is HOLED at epoch ${replay.gapAt}` : ''} - left to the sync watchdog for rung 2`
+        );
+        return 'still-behind';
+      } catch (e) {
+        // CLASSIFIED AT THE THROW, BY TYPE. A request that got NO ANSWER, or an answer that is not
+        // a verdict (a 5xx, 408, 429, or a page the edge wrote: `isTransientAnswer`, the session's
+        // one rule), says nothing about the gap: the mark this call set is taken back - left on a
+        // deploy hiccup, it would have the sync watchdog FORGET the group - and one another path
+        // set stays its own.
+        if (
+          isTransportFailure(e) ||
+          (e instanceof ApiRefusalError && isTransientAnswer(e.status, e.origin))
+        ) {
+          if (!markedBefore) clearEpochGap(groupId);
+          console.warn(
+            `[GAP] ${short} the commit log got no answer or no verdict - nothing known about the gap${markedBefore ? '' : ', its mark taken back'}:`,
+            e
+          );
+          return 'unreachable';
+        }
+        // Anything else is a VERDICT or a LOCAL fault - the gateway refused the log (a 403, 404,
+        // 410), a commit could not be settled, merged or persisted, the log could not be parsed:
+        // the group is really not caught up, and the mark stays for rung 2.
+        console.error(
+          `[GAP] ${short} rung 1 failed (${e instanceof Error ? e.name : typeof e}) - the mark stays, left to the sync watchdog for rung 2:`,
+          e
+        );
+        return 'still-behind';
+      }
+    });
+  }
+
+  /** @inheritdoc */
+  whenGroupFrameApplied(groupId: string, signal?: AbortSignal): Promise<void> {
+    if (this.isDestroyed()) return Promise.reject(new GroupDrainAbandonedError(groupId));
+    return this.messageScheduler.whenGroupFrameApplied(groupId, signal);
   }
 
   /**
@@ -2983,6 +3371,16 @@ export abstract class BaseMlsService implements IMlsService {
     return this.messageScheduler.runUnderMlsLock(fn);
   }
 
+  /** @inheritdoc */
+  runUnderGroupHold<T>(
+    groupId: string,
+    fn: (lend: <R>(request: () => Promise<R>) => Promise<R>) => Promise<T>
+  ): Promise<T> {
+    return this.runCommitUnderMlsLock(groupId, () =>
+      fn((request) => this.lendMlsLockDuring(groupId, request))
+    );
+  }
+
   /**
    * Runs ONE commit of `groupId` under the MLS mutex (`MlsPerGroupScheduler.runCommitUnderMlsLock`):
    * exclusive of every other holder, and able to lend the mutex across its network round trip
@@ -3001,9 +3399,35 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  /** Lends the MLS mutex to the drain while `work` - a commit request of `groupId` - is pending. */
-  protected lendMlsLockDuring<T>(groupId: string, work: () => Promise<T>): Promise<T> {
-    return this.messageScheduler.lendMlsLockWhile(groupId, work);
+  /**
+   * Runs a BATCH of commits under one hold (`MlsPerGroupScheduler.runCommitsUnderMlsLock`, read at
+   * the grant), exactly as {@link runCommitUnderMlsLock} runs one, and resumes the frames it held
+   * back in every one of its groups when it ends.
+   */
+  protected async runCommitsUnderMlsLock<T>(
+    groupsAtGrant: () => readonly string[],
+    fn: (groups: readonly string[]) => Promise<T>
+  ): Promise<T> {
+    let granted: readonly string[] = [];
+    try {
+      return await this.messageScheduler.runCommitsUnderMlsLock(groupsAtGrant, (groups) => {
+        granted = groups;
+        return fn(groups);
+      });
+    } finally {
+      for (const groupId of granted) this.resumeFramesHeldByCommit(groupId);
+    }
+  }
+
+  /**
+   * Lends the MLS mutex to the drain while `work` - a commit request of `groupId`, or the first
+   * requests of a batch of them - is pending.
+   */
+  protected lendMlsLockDuring<T>(
+    groupIds: string | readonly string[],
+    work: () => Promise<T>
+  ): Promise<T> {
+    return this.messageScheduler.lendMlsLockWhile(groupIds, work);
   }
 
   /**
@@ -3684,7 +4108,18 @@ export abstract class BaseMlsService implements IMlsService {
    *   means the whole mailbox, and then every group's barrier waits.
    */
   async fetchPendingMessages(forGroups: readonly string[] = []): Promise<void> {
-    if (!this.mayPull('asked')) return;
+    await this.askPull(forGroups).done;
+  }
+
+  /**
+   * {@link fetchPendingMessages} with its two ends told apart: `listed` settles when the listing of
+   * the pull this ask joined has landed (or failed, or the client was let go of), `done` when that
+   * pull has ended whole, drain included. `listed` never rejects, on the boot path too (the hold's
+   * release settles it from the issued pull's own `listed`); `done` carries the pull's outcome.
+   */
+  private askPull(forGroups: readonly string[]): { listed: Promise<void>; done: Promise<void> } {
+    const nothing = Promise.resolve();
+    if (!this.mayPull('asked')) return { listed: nothing, done: nothing };
     // AT A COLD START, NO PULL BEFORE THE ROWS: whoever asks while the restore still owes the
     // conversation rows - the login's own catch-up, an outbox flush's barrier (an owed DM read mark
     // queued at `registerOutbox`), a reconnect, a visibility change - joins the ONE boot pull the
@@ -3692,11 +4127,19 @@ export abstract class BaseMlsService implements IMlsService {
     // absent-conversation and fetched again: the race this hold exists to delete. None of those
     // askers is awaited on the login's path before its restore, and the hold always ends - the
     // seeding, the login's `endRowSeedingHold`, or `destroy` - so the join cannot deadlock.
-    if (this.awaitingRowSeeding) return this.joinBootPull();
-    if (this.pendingPullInFlight || this.messageScheduler.draining || this.pullRowsStillQueued()) {
-      return this.owePull(forGroups);
+    if (this.awaitingRowSeeding) {
+      const boot = this.joinBootPull();
+      return { listed: boot.listed, done: boot.promise };
     }
-    return this.runPull();
+    if (this.pendingPullInFlight || this.messageScheduler.draining || this.pullRowsStillQueued()) {
+      const done = this.owePull(forGroups);
+      // `owePull` made the record, so it is there: its `fetched` is the listing of the pull it owes.
+      return { listed: this.owedPull ? this.owedPull.fetched.promise : done, done };
+    }
+    let resolveListed!: () => void;
+    const listed = new Promise<void>((r) => (resolveListed = r));
+    const done = this.runPull(resolveListed).finally(resolveListed);
+    return { listed, done };
   }
 
   /**
@@ -3921,6 +4364,13 @@ export abstract class BaseMlsService implements IMlsService {
               `[PENDING] Pending fetch gave up after ${fetched} message(s): a page of ONE row never arrived (${String(e.reason)}) - ${where}`
             );
           }
+        } else if (isSuspendedFailure(e)) {
+          // CUT BY THE APP'S SUSPENSION (`suspensionEpoch.ts`): the OS stopped the pull, the server did
+          // not fail it. The backlog is still queued all the same, so the line says so - at info, and
+          // the connectivity store is NOT told (nothing was learnt about the link).
+          console.info(
+            `[PENDING] Pending fetch cut by the app's suspension after ${fetched} message(s) - the backlog for ${this.userId}:${this.deviceId} stays queued until the return`
+          );
         } else if (isTransportFailure(e)) {
           console.warn(
             `[PENDING] Pending fetch got no answer after ${fetched} message(s) - ${where}: ${String(e)}`
@@ -3976,6 +4426,10 @@ export abstract class BaseMlsService implements IMlsService {
       // there, so that row is never listed again before it is acknowledged.
       if (!this.messageScheduler.draining) this.issueOwedPull('pull ended');
     }
+    // THE LISTING LANDING IS AN EVENT FOR `whenGroupDrained` TOO: a group with nothing queued reads
+    // drained from here, not from the end of the whole drain below - which is every OTHER group's
+    // work (a call answered on the ring waits for its own group only, calls.md).
+    this.wakeGroupDrainedWaiters('mailbox listed');
     await this.settleMailbox();
     // THE PULL'S END IS AN EVENT FOR `whenGroupDrained`: a group that went idle before the mailbox
     // was listed whole reads drained only now (the start-up sync runs before the first full pull).
@@ -4105,15 +4559,30 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async sendWelcomeRequest(
     groupId: string,
-    opts?: { selfJoinIfNobody?: boolean }
+    opts?: { selfJoinIfNobody?: boolean; asANewPerson?: boolean; spentWelcomeId?: string }
   ): Promise<WelcomeRequestAnswer> {
     const answer = await this.delivery.deliveryPost('welcome-request', {
       groupId,
       requesterUserId: this.userId,
       requesterDeviceId: this.deviceId,
       ...(opts?.selfJoinIfNobody === true ? { selfJoinIfNobody: true } : {}),
+      ...(opts?.asANewPerson === true ? { asANewPerson: true } : {}),
+      ...(opts?.spentWelcomeId ? { spentWelcomeId: opts.spentWelcomeId } : {}),
+      // This build reads an answer from its own seat (`answered`): without it the server relays
+      // the ask to a member, as it does for a build from before.
+      seatAnswers: true,
     });
     if (answer instanceof DeliveryRefusal) return { status: 'refused', reason: answer.reason };
+    if (
+      answer?.status === 'answered' &&
+      (answer.cause === 'active' || answer.cause === 'welcome_queued')
+    ) {
+      return {
+        status: 'answered',
+        cause: answer.cause,
+        ...(typeof answer.seatStamp === 'string' ? { seatStamp: answer.seatStamp } : {}),
+      };
+    }
     if (answer?.status === 'forwarded' && typeof answer.target === 'string') {
       return { status: 'forwarded', target: answer.target };
     }
@@ -4651,6 +5120,12 @@ export abstract class BaseMlsService implements IMlsService {
     // minting, empty the slot, and let the next plain caller start a third round beside it - the
     // overlap this method exists to remove. The wait itself needs no clock: the predecessor is a
     // bounded round too, so it settles within its own deadline, and so on down the chain.
+    //
+    // THE ROUND'S OWN WORK NOW INCLUDES ONE WAIT (second review of #4375): on native the mint takes a
+    // shared checkpoint turn (`inSharedCheckpointTurn`), so it waits for a re-seal standing or queued.
+    // A re-seal is one write and bounded, but its time counts against this deadline. A round abandoned
+    // there still mints once the turn opens, under the NEW key read inside it: the bundles are sealed
+    // under the key the disk now holds, and publishing them is what the next round would do - harmless.
     const runBounded = (): Promise<DatedKeyPackage> =>
       raceDeadline('key-package-round', round(), KEY_PACKAGE_ROUND_DEADLINE_MS, (late) =>
         console.warn(
@@ -5238,9 +5713,11 @@ export abstract class BaseMlsService implements IMlsService {
   protected abstract keyPackageHasPrivate(keyPackageBytes: Uint8Array): Promise<boolean>;
 
   /**
-   * Drops the local private bundles for key packages the SERVER HAS CONFIRMED IT DELETED.
+   * Drops the local private bundles for key packages NO PEER CAN HOLD: those the SERVER HAS
+   * CONFIRMED IT DELETED ({@link forgetPurgedPrekeys}), and a pool whose publication request was
+   * never made ({@link publishMintedRound}).
    *
-   * Never called with a set this client worked out for itself - see
+   * Never called with a set this client worked out for itself from what the server lacks - see
    * {@link forgetPurgedPrekeys} for why that distinction is the whole safety argument.
    */
   protected abstract forgetKeyPackages(publicKeyPackages: Uint8Array[]): Promise<number>;
@@ -5288,6 +5765,59 @@ export abstract class BaseMlsService implements IMlsService {
 
   async registerMember(groupId: string, userId: string): Promise<void> {
     return this.delivery.registerMember(groupId, userId);
+  }
+
+  /**
+   * Publishes what a key package round minted - the fallback, then the pool - the ONE copy of that
+   * order for the web and the native round.
+   *
+   * A POOL THAT WAS NEVER SENT IS FORGOTTEN. The round persists the private bundles BEFORE it
+   * publishes (a published package whose private half is not on disk is a `NoMatchingKeyPackage`),
+   * and the pool's request is only issued once the fallback's succeeded. So when the fallback's
+   * publication throws - whatever the cause, a refusal or a lost connection - the pool's request
+   * was never made, no peer can hold one of those packages, and keeping their private halves is
+   * pure weight: the next round counts the server, finds the pool still empty and mints fifty
+   * more. Measured on the bench iPhone 12 on 2026-12-01, an account at its device limit
+   * (`DeviceLimitReachedError` at every round): 11 600 one-time bundles from 232 rounds, a
+   * 31 593 KiB `mls.bin`, and a notification extension killed at its memory limit on every push.
+   *
+   * The proof is the order of two requests, not a guess about the server: a pool whose own request
+   * failed is NOT forgotten here, because that request may have landed (only its answer lost).
+   */
+  protected async publishMintedRound(
+    fallback: DatedKeyPackage,
+    pool: DatedKeyPackage[]
+  ): Promise<void> {
+    try {
+      await this.publishKeyPackage(fallback);
+    } catch (e) {
+      await this.forgetUnsentPool(pool, e);
+      throw e;
+    }
+    if (pool.length > 0) {
+      await this.publishKeyPackages(pool);
+    }
+  }
+
+  /**
+   * Drops the private bundles of a pool whose publication was never requested - see
+   * {@link publishMintedRound}. Best-effort: the round already failed and says so to its caller; a
+   * forget that fails leaves the bundles to the 84-day prune, and is said at error because that is
+   * the leak coming back.
+   */
+  private async forgetUnsentPool(pool: DatedKeyPackage[], cause: unknown): Promise<void> {
+    if (pool.length === 0) return;
+    const why = cause instanceof Error ? cause.name : typeof cause;
+    try {
+      const forgotten = await this.forgetKeyPackages(pool.map((kp) => kp.bytes));
+      console.warn(
+        `[MLS] key package round: the fallback was not published (${why}), so its pool of ${pool.length} was never sent - ${forgotten} private bundle(s) forgotten`
+      );
+    } catch (e) {
+      console.error(
+        `[MLS] key package round: the unsent pool of ${pool.length} could NOT be forgotten - its private bundles stay on disk until they expire: ${String(e).slice(0, 200)}`
+      );
+    }
   }
 
   async publishKeyPackages(packages: DatedKeyPackage[]): Promise<void> {
@@ -5522,10 +6052,6 @@ export abstract class BaseMlsService implements IMlsService {
     }
   }
 
-  async renameGroup(groupId: string, name: string): Promise<void> {
-    return this.delivery.renameGroup(groupId, name);
-  }
-
   async setGroupImage(groupId: string, mediaId: string | null): Promise<void> {
     return this.delivery.setGroupImage(groupId, mediaId);
   }
@@ -5626,10 +6152,11 @@ export abstract class BaseMlsService implements IMlsService {
     deviceId: string,
     userId: string,
     groupId: string,
-    status: 'pending' | 'active'
-  ): Promise<void> {
+    status: 'pending' | 'active',
+    opts?: { seatStamp?: string }
+  ): Promise<InvitationReportOutcome> {
     assertResolvedIdentity('updateInvitationStatus', userId, deviceId);
-    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status);
+    return this.delivery.updateInvitationStatus(deviceId, userId, groupId, status, opts);
   }
 
   async kickStaleDevice(deviceId: string, userId: string, groupId: string): Promise<void> {
@@ -5671,6 +6198,10 @@ export abstract class BaseMlsService implements IMlsService {
     // The sequential path decrypts in place, so it cannot be UNDONE by a swap the way the worker
     // path can - but a send during it is still a send racing a catch-up, and the ordering rule is
     // about the sequence, not about which platform happens to survive breaking it.
+    // NOR WHILE THE STATE IS HANDED OFF: a page decrypted in place after the leave's export would
+    // advance a ratchet the native side starts from (`holdForHandOff`). Checked and opened with no
+    // await between them.
+    while (this.handOff) await this.handOff.takenBack;
     await this.beginCatchUpAfterSends(groupId);
     let session: MlsDecryptSession;
     try {
@@ -5683,7 +6214,7 @@ export abstract class BaseMlsService implements IMlsService {
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
-          await session.finish();
+          return await session.finish();
         } finally {
           this.endCatchUp(groupId);
         }
@@ -5696,7 +6227,10 @@ export abstract class BaseMlsService implements IMlsService {
    * while the app is backgrounded, so only TauriMlsService overrides this to reload (C2). On
    * web/desktop the in-memory engine is the sole writer; there is nothing to reload.
    */
-  async reloadStateFromDisk(): Promise<void> {}
+  async reloadStateFromDisk(): Promise<void> {
+    // No background engine here, so nothing to reload - and nothing handed off to keep parked.
+    this.releaseHandOff('no reload on this platform');
+  }
 
   /**
    * Default null: every path but the Tauri biometric one derives the device key in the frontend
@@ -5795,6 +6329,54 @@ export abstract class BaseMlsService implements IMlsService {
    * sets the latch in the very transaction that refuses it.
    */
   async persistCheckpoint(options?: { endsDocumentOnRefusal?: boolean }): Promise<void> {
+    // A TURN BEFORE ANYTHING IS READ: a re-seal asked earlier runs first, and the key read below is
+    // the one it left ({@link CheckpointTurns}).
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      await this.checkpointBody(
+        'checkpoint',
+        // Read INSIDE the turn, at the write: a re-seal cannot move it until this checkpoint settled.
+        (latch, ledgers) => this.writeCheckpoint(this.currentDeviceKeyB64, latch, ledgers),
+        options
+      );
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * Runs a NATIVE WRITER OF `mls.bin` THAT IS NOT A CHECKPOINT (the key-package mint and forget,
+   * which export the state themselves) in a shared checkpoint turn ({@link CheckpointTurns}, review
+   * of #4375). Such a writer seals under a key it reads: read outside a turn, it could be the key a
+   * re-seal is moving away from, and its write land after the re-seal's - the state sealed under a
+   * key the vault no longer holds. So the writer reads its key INSIDE `write`, where no re-seal can
+   * move it until the write settled. What these writers still skip (the rows-before-ratchet holds and
+   * the ledgers) is an open entry of its own.
+   *
+   * NEVER NESTED: a writer calling this from inside a turn would wait for a re-seal queued behind
+   * that very turn.
+   */
+  protected async inSharedCheckpointTurn<T>(write: () => Promise<T>): Promise<T> {
+    const endTurn = await this.checkpointTurns.shared();
+    try {
+      return await write();
+    } finally {
+      endTurn();
+    }
+  }
+
+  /**
+   * THE ONE CHECKPOINT BODY, shared by {@link persistCheckpoint} and the re-seal of
+   * {@link changeDeviceKey}: the follower and latch refusals, both holds of rows before ratchet in
+   * their order, the ledgers staged in the same write (restaged on a failure), the decrypt gate
+   * reopened at the capture where the platform has one. Only the WRITER differs - the current key's
+   * checkpoint, or the re-seal under the new key - so neither path can drift from the other.
+   */
+  private async checkpointBody(
+    what: 'checkpoint' | 're-seal',
+    write: (latch: MlsStateWriteLatch, ledgers?: StateLedgerChanges) => Promise<void>,
+    options?: { endsDocumentOnRefusal?: boolean }
+  ): Promise<void> {
     // A CHECKPOINT HOLDS THE LEAD FROM ITS EXPORT UNTIL ITS PUT SETTLED (`leadHolds.ts`): the
     // session it belongs to may end while it seals, and given up then, the latch refuses the put as a
     // follower's. NOT across the row waits before the export (second review of #4053): those end when
@@ -5813,10 +6395,10 @@ export abstract class BaseMlsService implements IMlsService {
       // every frame and commit the leader had applied. Refused here, before anything is captured, so
       // nothing marks the send ledger or the replay marks durable either: the leader's checkpoints do.
       //
-      // A LEADER UNLOADING IS REFUSED TOO, and rightly: on `beforeunload` it releases the leader lock
-      // (`holdLeaderLockUntilUnload`), so its `pagehide` flush runs in a document another tab may
-      // already have replaced as leader - one that loaded the state on disk, which this late write
-      // would overwrite or collide with. What the unload loses is what any kill loses (the advance
+      // A LEADER UNLOADING IS REFUSED TOO, and rightly: at its departure (the `pagehide` after a
+      // `beforeunload`, `leaveTheElection`) it releases the leader lock, so a `pagehide` flush that
+      // settles after it runs in a document another tab may already have replaced as leader - one
+      // that loaded the state on disk, which this late write would overwrite or collide with. What the unload loses is what any kill loses (the advance
       // since the last checkpoint), recovered by the send ledger's burn and by inbound replay.
       if (refusesCommitsHere()) {
         if (!this.followerStateWriteRefusalSaid) {
@@ -5824,8 +6406,8 @@ export abstract class BaseMlsService implements IMlsService {
           Log.i(
             'MLS',
             leaderLockReleasedForUnload()
-              ? 'checkpoint not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it'
-              : `checkpoint not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
+              ? `${what} not written: this tab released the leader lock to unload - a tab elected after it reads the state on disk, so nothing is written over it`
+              : `${what} not written: this tab does not own the MLS state (${getTabLeadership()}) - its copy is read-only and the leader tab writes it. Said once per page.`
           );
         }
         throw new MlsStateWriteRefusedError('follower-tab');
@@ -5845,7 +6427,7 @@ export abstract class BaseMlsService implements IMlsService {
       let releaseRows: () => void = () => {};
       try {
         releaseRows = await this.holdRowsForExport();
-        releaseLead = takeLeadHold('checkpoint');
+        releaseLead = takeLeadHold(what);
         const ledgers = emitted ? this.stageCheckpointLedgers(emitted) : undefined;
         // What this write holds of the inbound frames, read BEFORE it exports: a frame applied while it
         // seals is not in it ({@link durableApplied}).
@@ -5854,8 +6436,7 @@ export abstract class BaseMlsService implements IMlsService {
         // applies the ledgers and exports in this same turn, so every mark staged describes an advance
         // the export holds.
         try {
-          const writing = this.writeCheckpoint(
-            this.currentDeviceKeyB64,
+          const writing = write(
             {
               isEnded: () => this.stateWritesEnded === true,
               holdsNoLead: refusesCommitsHere,
@@ -5962,6 +6543,7 @@ export abstract class BaseMlsService implements IMlsService {
   ): void {
     if (this.acksWithheldForRows === null) {
       this.acksWithheldForRows = withheld;
+      reportRowHealth({ kind: 'acks-withheld', phase: 'opened', count: withheld });
       const what =
         framesLeft === 'unknown'
           ? 'a row observer could not say which frames left rows unstored'
@@ -5980,6 +6562,7 @@ export abstract class BaseMlsService implements IMlsService {
     console.info(
       `[ACK] every row of an applied frame is stored again - ${this.acksWithheldForRows} ack(s) had been withheld meanwhile; their frames are acknowledged as the pulls list them again`
     );
+    reportRowHealth({ kind: 'acks-withheld', phase: 'closed', count: this.acksWithheldForRows });
     this.acksWithheldForRows = null;
   }
 
@@ -6054,13 +6637,29 @@ export abstract class BaseMlsService implements IMlsService {
    * how they re-encrypt, and the bookkeeping either happens for both or is forgotten by one. The
    * field moves only AFTER the impl resolves - a re-seal that threw leaves the durable blob under
    * the old key, so the old key is what still describes it.
+   *
+   * THE RE-SEAL IS A CHECKPOINT UNDER ANOTHER KEY, AND RUNS THE SAME BODY ({@link checkpointBody},
+   * rows before ratchet, reviews of #3851 and #4375): the frames between their decrypt and their row,
+   * then the rows the observers hold in memory, are stored before the export; the ledgers are staged
+   * into the same write (restaged if it fails). A row that cannot be stored REFUSES the change
+   * ({@link MlsCheckpointNotWrittenError} at `rows`): nothing was re-sealed, the key does not move,
+   * and the caller's interrupted change is finished by the recovery. It runs in an EXCLUSIVE turn
+   * ({@link CheckpointTurns}), so no checkpoint holding the old key lands after it.
    */
   async changeDeviceKey(newDeviceKeyB64: string): Promise<void> {
     if (this.stateWritesEnded === true) throw new MlsStateWriteRefusedError('ended');
-    await this.changeDeviceKeyImpl(newDeviceKeyB64, {
-      isEnded: () => this.stateWritesEnded === true,
-    });
-    this.currentDeviceKeyB64 = newDeviceKeyB64;
+    // AN EXCLUSIVE TURN: every checkpoint in flight settles under the old key first, and none starts
+    // until the key below has moved - a checkpoint landing after the re-seal under the old key left
+    // the state sealed under a key the vault no longer holds (review of #4375).
+    const endTurn = await this.checkpointTurns.exclusiveTurn();
+    try {
+      await this.checkpointBody('re-seal', (latch, ledgers) =>
+        this.changeDeviceKeyImpl(newDeviceKeyB64, latch, ledgers)
+      );
+      this.currentDeviceKeyB64 = newDeviceKeyB64;
+    } finally {
+      endTurn();
+    }
   }
 
   /**
@@ -6369,7 +6968,8 @@ export abstract class BaseMlsService implements IMlsService {
   /** `latch`: as on {@link writeCheckpoint}, read at the put. */
   protected abstract changeDeviceKeyImpl(
     newDeviceKeyB64: string,
-    latch: MlsStateWriteLatch
+    latch: MlsStateWriteLatch,
+    ledgers?: StateLedgerChanges
   ): Promise<void>;
   protected abstract generateKeyPackageImpl(deviceKeyB64: string): Promise<DatedKeyPackage>;
   abstract publishKeyPackage(keyPackage: DatedKeyPackage): Promise<void>;
@@ -6507,33 +7107,17 @@ export abstract class BaseMlsService implements IMlsService {
    * crash at any point after the send reloads them. Until a resubmission
    * answers - at the next connection, the next send, the next commit in the group, or a replay that
    * finds the log decided at that epoch - the group takes no commit and no send.
+   *
+   * **`batchable` SHARES THE HOLD WITH THE OTHER COMMITS WAITING FOR IT** ({@link runCommitBatch},
+   * `commitBatch.ts`): every step above is the same, per group, and only the checkpoint and the
+   * first requests are shared. A one-device Add passes it - the Adds a new device's restore asks for,
+   * one per group, which held the mutex one after another.
    */
   protected async runCommitTransaction(
     groupId: string,
-    stageFn: (intent: Uint8Array) => Promise<{
-      commit: Uint8Array;
-      welcome?: Uint8Array;
-      groupInfo: Uint8Array;
-      addedDeviceIds?: string[];
-      skipped?: SkippedDevice[];
-    }>,
-    opts: {
-      excludeDeviceIds?: string[];
-      exportTree?: boolean;
-      removes?: CommitRemoval[];
-      /** For an Add of several devices: the device of each key package, by position. */
-      keyPackageDevices?: string[];
-      /** A member's invitation, carried by the intent (`CommitIntent.invitation`). */
-      invitation?: CommitInvitation;
-    } = {}
-  ): Promise<{
-    welcome?: Uint8Array;
-    ratchetTree?: Uint8Array;
-    addedDeviceIds: string[];
-    skipped: SkippedDevice[];
-    /** Admitted to the tree, NOT recorded by the gate, and owed no Welcome ({@link undeliverableAdmits}). */
-    notAdmitted: RefusedAdmit[];
-  }> {
+    stageFn: CommitStageFn,
+    opts: CommitTransactionOptions = {}
+  ): Promise<CommitTransactionResult> {
     // A FOLLOWER TAB DOES NOT COMMIT (`FollowerTabCommitError`): its state is a copy no disk and no
     // other tab will follow, so a commit it sent stranded the leader behind the group.
     if (refusesCommitsHere()) {
@@ -6544,310 +7128,27 @@ export abstract class BaseMlsService implements IMlsService {
     }
     // Where this commit's time goes, for the acceptance line (`commitHoldTiming.ts`).
     const timing = startCommitHoldTiming();
+    if (opts.batchable) {
+      const arrival = this.messageScheduler.stampArrival();
+      return new Promise<CommitTransactionResult>((resolve, reject) => {
+        if (
+          this.commitBatches.enqueue({ groupId, stageFn, opts, timing, arrival, resolve, reject })
+        ) {
+          this.startCommitBatch();
+        }
+      });
+    }
     const out = await this.runCommitUnderMlsLock(groupId, async () =>
       // RAISED UNDER THE MLS MUTEX, WHICH IS WHAT MAKES IT DEADLOCK-FREE: a send that sees this
       // barrier provably does not hold the mutex, so it blocks nothing the drain inside waits for.
       // The section covers stage through merge - the whole window in which this device's notion
       // of the epoch and the server's can disagree. See `epochSendBarrier`.
       runAsEpochAdvance(groupId, async () => {
-        // ONE COMMIT, REBUILT WHILE THE SERVER ANSWERS `SEAT_CLAIM_OVERTAKEN`. That refusal moved
-        // nothing - the epoch, the tree and the log stand where they were - and it reaches EVERY
-        // commit that writes a seat, an ordinary conversation's included: a pending member's own
-        // add or remove carries its committer's claim. Rebuilt here, under the same lock, no caller
-        // has to know about it; only the last refusal of the bound is handed up.
-        //
-        // ONLY A FIRST REQUEST THE GATE ANSWERED IS REBUILT. The 409 refuses the request that got
-        // it, and nothing more: the gate reads seat claims per request, so a first request that got
-        // no answer - stalled on the way, or inside its transaction past the server's 5 s commit
-        // lock while this client waits up to 30 s - may still land with claims of its own. After
-        // one, a 409 keeps the stage (`resubmitUnresolved`), never clears or rebuilds it.
-        //
-        // A STAGE LEFT ON A FAILED CLEAR IS STILL UNRESOLVED, so every clear here notes the group
-        // when it fails: the next settlement reads it again.
-        const clear = async () => {
-          try {
-            await this.clearPendingCommit(groupId);
-          } catch (clearErr) {
-            this.unresolvedGroups?.add(groupId);
-            throw clearErr;
-          }
-        };
+        markCommitGranted(timing);
         // ONE BUDGET FOR THE WHOLE HOLD, settlement and rebuilds included (`COMMIT_LOCK_HOLD_BUDGET_MS`):
         // the lock this runs under guards every exclusive MLS section (the drain borrows it only
         // while a request is on the network - `submitRecorded`), and this group's own frames.
-        markCommitGranted(timing);
-        const holdEndsAt = commitLockHoldEndsAt();
-        for (let attempt = 1; ; attempt++) {
-          timing.attempts = attempt;
-          // NOT STAGED AT ALL while the server still refuses this account's commits: the answer is
-          // already known (`commitRateLimit.ts`), and nothing is left to roll back.
-          const waitMs = commitRateLimitRemainingMs();
-          if (waitMs > 0) {
-            const epoch = await this.freshEpoch(groupId);
-            console.warn(
-              `[COMMIT] ${groupId.slice(0, 8)}... not submitted - the commit rate limit holds for ${Math.round(waitMs / 1000)} s more`
-            );
-            throw new CommitRefusedError('rate_limited', epoch, undefined, waitMs);
-          }
-          // A PREVIOUS COMMIT WHOSE OUTCOME IS UNKNOWN IS SETTLED FIRST, and nothing is staged on
-          // top of it while it stays unknown: openmls holds it pending, and the epoch this commit
-          // would be built on is exactly what that outcome decides.
-          // Its own type: THIS commit was never staged, so nothing of the caller's is kept.
-          if ((await this.settleUnresolvedLocked(groupId, holdEndsAt)) === 'unknown') {
-            throw new PreviousCommitUnresolvedError(groupId, this.getEpoch(groupId));
-          }
-          // NOTHING IS STAGED THAT THE BUDGET CANNOT SEE ANSWERED: a stage whose first request
-          // cannot start would only be rolled back.
-          if (!mayStartCommitRequest(holdEndsAt)) {
-            const epoch = this.getEpoch(groupId);
-            console.warn(
-              `[COMMIT] ${groupId.slice(0, 8)}... not staged on ${epoch} (attempt ${attempt}) - the MLS lock budget of ${COMMIT_LOCK_HOLD_BUDGET_MS} ms is spent`
-            );
-            throw new CommitRefusedError(
-              attempt > 1 ? SEAT_CLAIM_OVERTAKEN_REASON : COMMIT_LOCK_BUDGET_SPENT_REASON,
-              epoch,
-              attempt > 1 ? epoch : undefined
-            );
-          }
-          // WHAT THIS CLIENT KNOWS OF THE COMMIT GOES INTO THE STAGE ITSELF, and the platform records
-          // it with the staged commit in the SAME call (`commitSubmission.ts`): a checkpoint does not
-          // take this lock, so a record written by a second call could miss one that ran between.
-          const intent: CommitIntent = {
-            groupId,
-            self: `${this.userId}:${this.deviceId}`,
-            ...(opts.excludeDeviceIds ? { excludeDeviceIds: opts.excludeDeviceIds } : {}),
-            // Whom this commit removes, so the server queues it to the devices its half of the
-            // removal already parted (`commitRemovals`).
-            ...(opts.removes ? { removes: opts.removes } : {}),
-            ...(opts.keyPackageDevices ? { keyPackageDevices: opts.keyPackageDevices } : {}),
-            // What a lost commit owes a re-plan of (`owedInvitations.ts`), on disk with the stage.
-            ...(opts.invitation ? { invitation: opts.invitation } : {}),
-          };
-          const staged = await stageFn(encodeIntent(intent));
-          // THE REQUEST IS COMPOSED FROM THE RECORD, never from the values in hand, so the first
-          // submission and any resubmission are one spelling of the same bytes.
-          const read = await this.pendingSubmission(groupId);
-          const submission = read.status === 'recorded' ? composeSubmission(read.record) : null;
-          if (!submission) {
-            // The platform staged without the record its contract promises: nothing has been sent,
-            // so clearing is safe - and this is a defect of the stage, said as one.
-            await this.clearPendingCommit(groupId).catch(() => {});
-            console.error(
-              `[COMMIT] ${groupId.slice(0, 8)}... the stage left ${read.status === 'recorded' ? 'an unreadable' : read.status} ` +
-                'record beside its commit - cleared before sending anything'
-            );
-            throw new Error(`staged commit of ${groupId.slice(0, 8)}... has no usable record`);
-          }
-          const { baseEpoch } = submission;
-          // ON DISK BEFORE THE FIRST REQUEST LEAVES. Once it has left, the gate may accept it at any
-          // moment, so a crash from here on must reload a state that holds this stage and its
-          // record - the resubmission at the next connection then decides. Without this, a crash
-          // before the next checkpoint reloaded the state from BEFORE the stage: a commit the
-          // server may hold, that this device can neither merge nor resubmit.
-          //
-          // A CHECKPOINT THAT THREW SENDS NOTHING. What it does with the stage depends on WHERE it
-          // threw, read from the type (`checkpointWroteNothing`):
-          //  - it stored nothing (refused, or failed before anything was stored): the commit never
-          //    left and this write did not save it, so it is CLEARED and the failure is definitive
-          //    (`CommitStageNotSavedError`) - a checkpoint that keeps failing costs each commit, not
-          //    every send of the session. An earlier checkpoint exporting after the stage may still
-          //    have saved it; a reload then holds a stage that never left, which its settle submits
-          //    as a first request and the gate decides - a commit the member asked for, never a fork;
-          //  - anything else may have thrown after its write landed, so the stage may be on disk and
-          //    a clear reported as "failed" would be contradicted by the next reload. It is KEPT,
-          //    exactly like an unanswered one, and the settle decides - after its own checkpoint.
-          const unsaved = await timeCommitStep(timing, 'checkpointMs', () =>
-            this.checkpointStageBeforeSend(groupId, baseEpoch)
-          );
-          if (unsaved !== null && checkpointWroteNothing(unsaved)) {
-            try {
-              await this.clearPendingCommit(groupId);
-            } catch (clearErr) {
-              // Not cleared: the stage stays, so its outcome is the settle's to decide.
-              console.error(
-                `[COMMIT] ${groupId.slice(0, 8)}... could not clear the unsaved stage on ${baseEpoch}: ${String(clearErr).slice(0, 120)}`
-              );
-              this.unresolvedGroups?.add(groupId);
-              throw new CommitOutcomeUnknownError(groupId, baseEpoch, clearErr, 'its clear failed');
-            }
-            console.warn(
-              `[COMMIT] ${groupId.slice(0, 8)}... the stage on epoch ${baseEpoch} was not saved (the checkpoint stored nothing) - cleared, nothing sent`
-            );
-            throw new CommitStageNotSavedError(groupId, baseEpoch, unsaved);
-          }
-          if (unsaved !== null) {
-            this.unresolvedGroups?.add(groupId);
-            throw new CommitOutcomeUnknownError(
-              groupId,
-              baseEpoch,
-              unsaved,
-              'its checkpoint failed before the first request, so it was never sent'
-            );
-          }
-          // THE BUDGET IS READ AGAIN AFTER THE CHECKPOINT, which may have taken long: a first request
-          // that cannot start is never sent, so its stage is cleared exactly as an unsaved one is.
-          // The checkpoint may have saved it; a reload then settles a stage that never left, which
-          // the gate decides as a first request - never a fork.
-          if (!mayStartCommitRequest(holdEndsAt)) {
-            try {
-              await clear();
-            } catch (clearErr) {
-              console.error(
-                `[COMMIT] ${groupId.slice(0, 8)}... could not clear the unsent stage on ${baseEpoch}: ${String(clearErr).slice(0, 120)}`
-              );
-              throw new CommitOutcomeUnknownError(groupId, baseEpoch, clearErr, 'its clear failed');
-            }
-            console.warn(
-              `[COMMIT] ${groupId.slice(0, 8)}... the stage on ${baseEpoch} was not sent - the MLS lock budget of ${COMMIT_LOCK_HOLD_BUDGET_MS} ms is spent; cleared`
-            );
-            throw new CommitRefusedError(
-              attempt > 1 ? SEAT_CLAIM_OVERTAKEN_REASON : COMMIT_LOCK_BUDGET_SPENT_REASON,
-              baseEpoch,
-              attempt > 1 ? baseEpoch : undefined
-            );
-          }
-          if (submission.admits) {
-            console.log(
-              `[COMMIT] ${groupId.slice(0, 8)}... admits ${submission.admits.length} device(s) at epoch ${baseEpoch + 1}: ${submission.admits.map((a) => `${a.userId.slice(0, 8)}:${a.deviceId}`).join(', ')}`
-            );
-          }
-          // One atomic server round-trip: validate the epoch, and on accept the server records the
-          // commit in the epoch-indexed log (rung-1 replay) AND fans it out to members. If we crash
-          // between this accept and the local merge below, the reload holds the stage and its record
-          // (checkpointed above), and the resubmission at the next connection merges it. [[C7]]
-          let validation: Awaited<ReturnType<typeof this.delivery.submitCommit>>;
-          try {
-            validation = await timeCommitStep(timing, 'requestMs', () =>
-              this.submitRecorded(submission)
-            );
-          } catch (e) {
-            // A 429 ON THE FIRST REQUEST IS A REFUSAL, NOT A SILENCE: the per-user limit on
-            // `POST /mls/commit` answers before the epoch gate, and no earlier request of these
-            // bytes exists, so the server provably did not advance. Rolled back exactly as on a
-            // business refusal, with the limit remembered (`commitRateLimit.ts`). On a RESUBMISSION
-            // the same 429 says nothing of the first request, which `resubmitUnresolved` keeps.
-            if (e instanceof ApiRefusalError && e.status === 429) {
-              console.warn(
-                `[COMMIT] ${groupId.slice(0, 8)}... refused by the commit rate limit at epoch ${baseEpoch} - staged commit rolled back`
-              );
-              noteCommitRateLimited(e.retryAfterMs);
-              await clear().catch((clearErr: unknown) =>
-                console.error(
-                  `[COMMIT] ${groupId.slice(0, 8)}... could not roll back the rate-limited commit:`,
-                  String(clearErr).slice(0, 120)
-                )
-              );
-              throw new CommitRefusedError(
-                'rate_limited',
-                baseEpoch,
-                undefined,
-                commitRateLimitRemainingMs()
-              );
-            }
-            if (isDefinitiveCommitRefusal(e)) {
-              // The gate ANSWERED, and refused before reaching the epoch: nothing landed.
-              if (await rebuildOnOvertakenClaim(clear, groupId, baseEpoch, attempt, e)) continue;
-              await clear().catch((clearErr: unknown) =>
-                console.error(
-                  `[COMMIT] ${groupId.slice(0, 8)}... could not clear the refused commit at ` +
-                    `${baseEpoch}: ${String(clearErr)}`
-                )
-              );
-              throw e;
-            }
-            // NO ANSWER IS NOT A REFUSAL, AND IT IS NOT A GUESS EITHER. The request may still be on
-            // its way, or it was taken and only the answer lost - the same bytes, sent again, make
-            // the gate say which (an accepted commit is answered as a duplicate).
-            console.warn(
-              `[COMMIT] ${groupId.slice(0, 8)}... no answer to the commit from epoch ${baseEpoch} ` +
-                `(${String(e).slice(0, 120)}) - resubmitting the same commit`
-            );
-            const answer = await timeCommitStep(timing, 'requestMs', () =>
-              this.resubmitUnresolved(submission, holdEndsAt)
-            );
-            if (answer.verdict === 'unknown') {
-              // KEPT: the staged commit and its record stay in the state - already on disk, by the
-              // checkpoint before the first request - and a later resubmission decides. Never
-              // rebuilt: the first request's outcome is what is unknown.
-              this.unresolvedGroups?.add(groupId);
-              throw new CommitOutcomeUnknownError(
-                groupId,
-                baseEpoch,
-                answer.error ?? answer.answer?.reason ?? e
-              );
-            }
-            if (answer.answer === undefined) {
-              // Refused by a 4xx that is neither a 429 nor a 409 (`resubmitUnresolved` reads both as unknown): the gate
-              // answered these bytes before reaching the epoch, and nothing landed.
-              await clear().catch((clearErr: unknown) =>
-                console.error(
-                  `[COMMIT] ${groupId.slice(0, 8)}... could not clear the commit refused on resubmission at ` +
-                    `${baseEpoch}: ${String(clearErr).slice(0, 120)}`
-                )
-              );
-              throw answer.error;
-            }
-            validation = answer.answer;
-          }
-          if (!validation.accepted) {
-            // Rejected: roll back the staged commit. The local epoch never moved, so there is NO
-            // fork. Throw without the `server epoch:.., sent:..` marker so the caller treats it as a
-            // retryable failure rather than a fork to heal. [[C7]]
-            await clear().catch((clearErr: unknown) =>
-              console.error(
-                `[COMMIT] ${groupId.slice(0, 8)}... could not clear the refused commit at ` +
-                  `${baseEpoch}: ${String(clearErr).slice(0, 120)}`
-              )
-            );
-            // ...and MAKE that retry true, because until now nothing did. See `catchUpOnRefusedCommit`.
-            await this.catchUpOnRefusedCommit(
-              groupId,
-              baseEpoch,
-              validation.currentEpoch,
-              validation.reason
-            );
-            throw new CommitRefusedError(
-              validation.reason || 'epoch_mismatch',
-              baseEpoch,
-              validation.currentEpoch,
-              null,
-              Array.isArray(validation.userIds) ? validation.userIds : null
-            );
-          }
-          if (validation.duplicate) {
-            console.log(
-              `[COMMIT] ${groupId.slice(0, 8)}... the commit from epoch ${baseEpoch} had been ` +
-                'accepted - its first answer was lost; merging'
-            );
-          }
-          // AN ADD IS MERGED OWING ITS WELCOME, IN THE SAME PLATFORM CALL (`owed_welcome.rs`). The
-          // caller sends it after this returns, and that send consumes the obligation
-          // ({@link sendWelcome}); held only in the caller's hands, a reload before the send lost it
-          // with the merge already on disk, and only the invitee's own repair let it in (DUP-7).
-          // ...TO THE DEVICES THE GATE ADMITTED. One it did not record, for a reason no Welcome can
-          // get past, is owed none (`undeliverableAdmits`): the answer already said so.
-          const notAdmitted = undeliverableAdmits(groupId, validation.refusedAdmits);
-          // ACCEPTED, SO IT LANDED: a merge failure from here on is typed as such, so no caller
-          // reads it as a refusal of a commit every member already has.
-          try {
-            await this.mergeAccepted(submission, notAdmitted);
-          } catch (mergeError) {
-            throw new AcceptedCommitNotMergedError(groupId, baseEpoch, mergeError);
-          }
-          const ratchetTree = opts.exportTree ? await this.exportRatchetTree(groupId) : undefined;
-          // ONE LINE PER ACCEPTED COMMIT, and it is the line that says where its time went: a
-          // restore's Adds are paced by this hold, group after group (`commitHoldTiming.ts`).
-          console.log(
-            `[COMMIT] ${groupId.slice(0, 8)}... accepted at epoch ${baseEpoch + 1} - ${describeCommitHold(timing)}`
-          );
-          return {
-            welcome: staged.welcome,
-            ratchetTree,
-            addedDeviceIds: staged.addedDeviceIds ?? [],
-            skipped: staged.skipped ?? [],
-            notAdmitted,
-          };
-        }
+        return this.commitAttemptsLocked(groupId, stageFn, opts, timing, commitLockHoldEndsAt(), 1);
       })
     );
     // NO FOLLOW-UP REFRESH HERE, AND ITS ABSENCE IS THE FIX (COMM-22). It used to be a
@@ -6860,6 +7161,654 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
+   * The attempts of ONE commit of `groupId`, from `firstAttempt`, under the hold its caller took
+   * (mutex and epoch barrier). Stage, checkpoint, first request, its answer, merge - and a stage
+   * refused for an overtaken seat claim is rebuilt here, under the same hold.
+   */
+  private async commitAttemptsLocked(
+    groupId: string,
+    stageFn: CommitStageFn,
+    opts: CommitTransactionOptions,
+    timing: CommitHoldTiming,
+    holdEndsAt: number,
+    firstAttempt: number
+  ): Promise<CommitTransactionResult> {
+    // ONE COMMIT, REBUILT WHILE THE SERVER ANSWERS `SEAT_CLAIM_OVERTAKEN`. That refusal moved
+    // nothing - the epoch, the tree and the log stand where they were - and it reaches EVERY
+    // commit that writes a seat, an ordinary conversation's included: a pending member's own
+    // add or remove carries its committer's claim. Rebuilt here, under the same lock, no caller
+    // has to know about it; only the last refusal of the bound is handed up.
+    //
+    // ONLY A FIRST REQUEST THE GATE ANSWERED IS REBUILT. The 409 refuses the request that got
+    // it, and nothing more: the gate reads seat claims per request, so a first request that got
+    // no answer - stalled on the way, or inside its transaction past the server's 5 s commit
+    // lock while this client waits up to 30 s - may still land with claims of its own. After
+    // one, a 409 keeps the stage (`resubmitUnresolved`), never clears or rebuilds it.
+    const clear = this.clearStageOf(groupId);
+    for (let attempt = firstAttempt; ; attempt++) {
+      timing.attempts = attempt;
+      const attemptStaged = await this.stageCommitAttemptLocked(
+        groupId,
+        stageFn,
+        opts,
+        attempt,
+        holdEndsAt
+      );
+      const { submission } = attemptStaged;
+      const unsaved = await timeCommitStep(timing, 'checkpointMs', () =>
+        this.checkpointStageBeforeSend(groupId, submission.baseEpoch)
+      );
+      await this.refuseUnsentStage(submission, unsaved, attempt, holdEndsAt, clear);
+      this.sayAdmits(submission);
+      const first = await timeCommitStep(timing, 'requestMs', () =>
+        this.submitRecorded(submission).then(
+          (answer): FirstCommitRequest => ({ answer }),
+          (error: unknown): FirstCommitRequest => ({ error })
+        )
+      );
+      const validation = await this.resolveFirstRequest(
+        submission,
+        first,
+        attempt,
+        timing,
+        holdEndsAt,
+        clear
+      );
+      if (validation === 'rebuild') continue;
+      return this.finishAcceptedCommit(attemptStaged, validation, opts, timing);
+    }
+  }
+
+  /**
+   * Clears `groupId`'s staged commit. A STAGE LEFT ON A FAILED CLEAR IS STILL UNRESOLVED, so the
+   * group is noted when the clear fails: the next settlement reads it again.
+   */
+  private clearStageOf(groupId: string): () => Promise<void> {
+    return async () => {
+      try {
+        await this.clearPendingCommit(groupId);
+      } catch (clearErr) {
+        this.unresolvedGroups?.add(groupId);
+        throw clearErr;
+      }
+    };
+  }
+
+  /**
+   * Everything one attempt does BEFORE its checkpoint, under the hold: the rate limit, the settle
+   * of a previous unresolved commit, the budget, the stage and the record it wrote. Throws the
+   * typed refusal of each; nothing of this commit is staged when it throws, except the record-less
+   * stage it clears itself.
+   */
+  private async stageCommitAttemptLocked(
+    groupId: string,
+    stageFn: CommitStageFn,
+    opts: CommitTransactionOptions,
+    attempt: number,
+    holdEndsAt: number
+  ): Promise<StagedCommitAttempt> {
+    // NOT STAGED AT ALL while the server still refuses this account's commits: the answer is
+    // already known (`commitRateLimit.ts`), and nothing is left to roll back.
+    const waitMs = commitRateLimitRemainingMs();
+    if (waitMs > 0) {
+      const epoch = await this.freshEpoch(groupId);
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... not submitted - the commit rate limit holds for ${Math.round(waitMs / 1000)} s more`
+      );
+      throw new CommitRefusedError('rate_limited', epoch, undefined, waitMs);
+    }
+    // A PREVIOUS COMMIT WHOSE OUTCOME IS UNKNOWN IS SETTLED FIRST, and nothing is staged on
+    // top of it while it stays unknown: openmls holds it pending, and the epoch this commit
+    // would be built on is exactly what that outcome decides.
+    // Its own type: THIS commit was never staged, so nothing of the caller's is kept.
+    if ((await this.settleUnresolvedLocked(groupId, holdEndsAt)) === 'unknown') {
+      throw new PreviousCommitUnresolvedError(groupId, this.getEpoch(groupId));
+    }
+    // NOTHING IS STAGED THAT THE BUDGET CANNOT SEE ANSWERED: a stage whose first request
+    // cannot start would only be rolled back.
+    if (!mayStartCommitRequest(holdEndsAt)) {
+      const epoch = this.getEpoch(groupId);
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... not staged on ${epoch} (attempt ${attempt}) - the MLS lock budget of ${COMMIT_LOCK_HOLD_BUDGET_MS} ms is spent`
+      );
+      throw new CommitRefusedError(
+        attempt > 1 ? SEAT_CLAIM_OVERTAKEN_REASON : COMMIT_LOCK_BUDGET_SPENT_REASON,
+        epoch,
+        attempt > 1 ? epoch : undefined
+      );
+    }
+    // WHAT THIS CLIENT KNOWS OF THE COMMIT GOES INTO THE STAGE ITSELF, and the platform records
+    // it with the staged commit in the SAME call (`commitSubmission.ts`): a checkpoint does not
+    // take this lock, so a record written by a second call could miss one that ran between.
+    const intent: CommitIntent = {
+      groupId,
+      self: `${this.userId}:${this.deviceId}`,
+      ...(opts.excludeDeviceIds ? { excludeDeviceIds: opts.excludeDeviceIds } : {}),
+      // Whom this commit removes, so the server queues it to the devices its half of the
+      // removal already parted (`commitRemovals`).
+      ...(opts.removes ? { removes: opts.removes } : {}),
+      ...(opts.keyPackageDevices ? { keyPackageDevices: opts.keyPackageDevices } : {}),
+      // What a lost commit owes a re-plan of (`owedInvitations.ts`), on disk with the stage.
+      ...(opts.invitation ? { invitation: opts.invitation } : {}),
+    };
+    const staged = await stageFn(encodeIntent(intent));
+    // THE REQUEST IS COMPOSED FROM THE RECORD, never from the values in hand, so the first
+    // submission and any resubmission are one spelling of the same bytes.
+    const read = await this.pendingSubmission(groupId);
+    const submission = read.status === 'recorded' ? composeSubmission(read.record) : null;
+    if (!submission) {
+      // The platform staged without the record its contract promises: nothing has been sent,
+      // so clearing is safe - and this is a defect of the stage, said as one.
+      let cleared = 'cleared before sending anything';
+      try {
+        // A CLEAR THAT FAILED LEAVES THE STAGE, and a checkpoint - a batch's shared one above all -
+        // may then write it: `clearStageOf` indexes the group, so the next settlement reads it.
+        await this.clearStageOf(groupId)();
+      } catch (clearErr) {
+        cleared = `its clear failed (${String(clearErr).slice(0, 120)}) - nothing sent; the stage is kept and indexed for the next settlement`;
+      }
+      console.error(
+        `[COMMIT] ${groupId.slice(0, 8)}... the stage left ${read.status === 'recorded' ? 'an unreadable' : read.status} ` +
+          `record beside its commit - ${cleared}`
+      );
+      throw new Error(`staged commit of ${groupId.slice(0, 8)}... has no usable record`);
+    }
+    return { staged, submission };
+  }
+
+  /**
+   * Refuses to send a stage its checkpoint did not save, or whose first request the budget can no
+   * longer start - throws, having cleared or kept the stage as each case demands; returns when the
+   * first request may leave.
+   *
+   * ON DISK BEFORE THE FIRST REQUEST LEAVES. Once it has left, the gate may accept it at any moment,
+   * so a crash from here on must reload a state that holds this stage and its record - the
+   * resubmission at the next connection then decides. Without this, a crash before the next
+   * checkpoint reloaded the state from BEFORE the stage: a commit the server may hold, that this
+   * device can neither merge nor resubmit.
+   *
+   * A CHECKPOINT THAT THREW SENDS NOTHING. What it does with the stage depends on WHERE it threw,
+   * read from the type (`checkpointWroteNothing`):
+   *  - it stored nothing (refused, or failed before anything was stored): the commit never left and
+   *    this write did not save it, so it is CLEARED and the failure is definitive
+   *    (`CommitStageNotSavedError`) - a checkpoint that keeps failing costs each commit, not every
+   *    send of the session. An earlier checkpoint exporting after the stage may still have saved it;
+   *    a reload then holds a stage that never left, which its settle submits as a first request and
+   *    the gate decides - a commit the member asked for, never a fork;
+   *  - anything else may have thrown after its write landed, so the stage may be on disk and a clear
+   *    reported as "failed" would be contradicted by the next reload. It is KEPT, exactly like an
+   *    unanswered one, and the settle decides - after its own checkpoint.
+   */
+  private async refuseUnsentStage(
+    submission: CommitSubmission,
+    unsaved: unknown,
+    attempt: number,
+    holdEndsAt: number,
+    clear: () => Promise<void>
+  ): Promise<void> {
+    const { groupId, baseEpoch } = submission;
+    if (unsaved !== null && checkpointWroteNothing(unsaved)) {
+      try {
+        await this.clearPendingCommit(groupId);
+      } catch (clearErr) {
+        // Not cleared: the stage stays, so its outcome is the settle's to decide.
+        console.error(
+          `[COMMIT] ${groupId.slice(0, 8)}... could not clear the unsaved stage on ${baseEpoch}: ${String(clearErr).slice(0, 120)}`
+        );
+        this.unresolvedGroups?.add(groupId);
+        throw new CommitOutcomeUnknownError(groupId, baseEpoch, clearErr, 'its clear failed');
+      }
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... the stage on epoch ${baseEpoch} was not saved (the checkpoint stored nothing) - cleared, nothing sent`
+      );
+      throw new CommitStageNotSavedError(groupId, baseEpoch, unsaved);
+    }
+    if (unsaved !== null) {
+      this.unresolvedGroups?.add(groupId);
+      throw new CommitOutcomeUnknownError(
+        groupId,
+        baseEpoch,
+        unsaved,
+        'its checkpoint failed before the first request, so it was never sent'
+      );
+    }
+    // THE BUDGET IS READ AGAIN AFTER THE CHECKPOINT, which may have taken long: a first request
+    // that cannot start is never sent, so its stage is cleared exactly as an unsaved one is.
+    // The checkpoint may have saved it; a reload then settles a stage that never left, which
+    // the gate decides as a first request - never a fork.
+    if (!mayStartCommitRequest(holdEndsAt)) {
+      try {
+        await clear();
+      } catch (clearErr) {
+        console.error(
+          `[COMMIT] ${groupId.slice(0, 8)}... could not clear the unsent stage on ${baseEpoch}: ${String(clearErr).slice(0, 120)}`
+        );
+        throw new CommitOutcomeUnknownError(groupId, baseEpoch, clearErr, 'its clear failed');
+      }
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... the stage on ${baseEpoch} was not sent - the MLS lock budget of ${COMMIT_LOCK_HOLD_BUDGET_MS} ms is spent; cleared`
+      );
+      throw new CommitRefusedError(
+        attempt > 1 ? SEAT_CLAIM_OVERTAKEN_REASON : COMMIT_LOCK_BUDGET_SPENT_REASON,
+        baseEpoch,
+        attempt > 1 ? baseEpoch : undefined
+      );
+    }
+  }
+
+  /** Names the devices a commit admits, before its first request leaves. */
+  private sayAdmits(submission: CommitSubmission): void {
+    if (!submission.admits) return;
+    console.log(
+      `[COMMIT] ${submission.groupId.slice(0, 8)}... admits ${submission.admits.length} device(s) at epoch ${submission.baseEpoch + 1}: ${submission.admits.map((a) => `${a.userId.slice(0, 8)}:${a.deviceId}`).join(', ')}`
+    );
+  }
+
+  /**
+   * Reads the answer to a commit's FIRST request - or the failure that stood for one - and returns
+   * the gate's acceptance, `'rebuild'` when the stage was cleared to be rebuilt (an overtaken seat
+   * claim below the bound), or throws the typed refusal or unknown outcome, having cleared or kept
+   * the stage as each demands. A request that got no answer is resubmitted here, the same bytes.
+   */
+  private async resolveFirstRequest(
+    submission: CommitSubmission,
+    first: FirstCommitRequest,
+    attempt: number,
+    timing: CommitHoldTiming,
+    holdEndsAt: number,
+    clear: () => Promise<void>
+  ): Promise<CommitAnswer | 'rebuild'> {
+    const { groupId, baseEpoch } = submission;
+    // One atomic server round-trip: validate the epoch, and on accept the server records the
+    // commit in the epoch-indexed log (rung-1 replay) AND fans it out to members. If we crash
+    // between this accept and the local merge below, the reload holds the stage and its record
+    // (checkpointed above), and the resubmission at the next connection merges it. [[C7]]
+    let validation: CommitAnswer;
+    if ('error' in first) {
+      const e = first.error;
+      // A 429 ON THE FIRST REQUEST IS A REFUSAL, NOT A SILENCE: the per-user limit on
+      // `POST /mls/commit` answers before the epoch gate, and no earlier request of these
+      // bytes exists, so the server provably did not advance. Rolled back exactly as on a
+      // business refusal, with the limit remembered (`commitRateLimit.ts`). On a RESUBMISSION
+      // the same 429 says nothing of the first request, which `resubmitUnresolved` keeps.
+      if (e instanceof ApiRefusalError && e.status === 429) {
+        console.warn(
+          `[COMMIT] ${groupId.slice(0, 8)}... refused by the commit rate limit at epoch ${baseEpoch} - staged commit rolled back`
+        );
+        noteCommitRateLimited(e.retryAfterMs);
+        await clear().catch((clearErr: unknown) =>
+          console.error(
+            `[COMMIT] ${groupId.slice(0, 8)}... could not roll back the rate-limited commit:`,
+            String(clearErr).slice(0, 120)
+          )
+        );
+        throw new CommitRefusedError(
+          'rate_limited',
+          baseEpoch,
+          undefined,
+          commitRateLimitRemainingMs()
+        );
+      }
+      if (isDefinitiveCommitRefusal(e)) {
+        // The gate ANSWERED, and refused before reaching the epoch: nothing landed.
+        if (await rebuildOnOvertakenClaim(clear, groupId, baseEpoch, attempt, e)) return 'rebuild';
+        await clear().catch((clearErr: unknown) =>
+          console.error(
+            `[COMMIT] ${groupId.slice(0, 8)}... could not clear the refused commit at ` +
+              `${baseEpoch}: ${String(clearErr)}`
+          )
+        );
+        throw e;
+      }
+      // NO ANSWER IS NOT A REFUSAL, AND IT IS NOT A GUESS EITHER. The request may still be on
+      // its way, or it was taken and only the answer lost - the same bytes, sent again, make
+      // the gate say which (an accepted commit is answered as a duplicate).
+      console.warn(
+        `[COMMIT] ${groupId.slice(0, 8)}... no answer to the commit from epoch ${baseEpoch} ` +
+          `(${String(e).slice(0, 120)}) - resubmitting the same commit`
+      );
+      const answer = await timeCommitStep(timing, 'requestMs', () =>
+        this.resubmitUnresolved(submission, holdEndsAt)
+      );
+      if (answer.verdict === 'unknown') {
+        // KEPT: the staged commit and its record stay in the state - already on disk, by the
+        // checkpoint before the first request - and a later resubmission decides. Never
+        // rebuilt: the first request's outcome is what is unknown.
+        this.unresolvedGroups?.add(groupId);
+        throw new CommitOutcomeUnknownError(
+          groupId,
+          baseEpoch,
+          answer.error ?? answer.answer?.reason ?? e
+        );
+      }
+      if (answer.answer === undefined) {
+        // Refused by a 4xx that is neither a 429 nor a 409 (`resubmitUnresolved` reads both as unknown): the gate
+        // answered these bytes before reaching the epoch, and nothing landed.
+        await clear().catch((clearErr: unknown) =>
+          console.error(
+            `[COMMIT] ${groupId.slice(0, 8)}... could not clear the commit refused on resubmission at ` +
+              `${baseEpoch}: ${String(clearErr).slice(0, 120)}`
+          )
+        );
+        throw answer.error;
+      }
+      validation = answer.answer;
+    } else {
+      validation = first.answer;
+    }
+    if (!validation.accepted) {
+      // Rejected: roll back the staged commit. The local epoch never moved, so there is NO
+      // fork. Throw without the `server epoch:.., sent:..` marker so the caller treats it as a
+      // retryable failure rather than a fork to heal. [[C7]]
+      await clear().catch((clearErr: unknown) =>
+        console.error(
+          `[COMMIT] ${groupId.slice(0, 8)}... could not clear the refused commit at ` +
+            `${baseEpoch}: ${String(clearErr).slice(0, 120)}`
+        )
+      );
+      // ...and MAKE that retry true, because until now nothing did. See `catchUpOnRefusedCommit`.
+      await this.catchUpOnRefusedCommit(
+        groupId,
+        baseEpoch,
+        validation.currentEpoch,
+        validation.reason
+      );
+      throw new CommitRefusedError(
+        validation.reason || 'epoch_mismatch',
+        baseEpoch,
+        validation.currentEpoch,
+        null,
+        Array.isArray(validation.userIds) ? validation.userIds : null,
+        Array.isArray(validation.devices)
+          ? validation.devices.filter(
+              (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null
+      );
+    }
+    return validation;
+  }
+
+  /** Merges an ACCEPTED commit, owing its Welcome to the devices the gate admitted, and says so. */
+  private async finishAcceptedCommit(
+    { staged, submission }: StagedCommitAttempt,
+    validation: CommitAnswer,
+    opts: CommitTransactionOptions,
+    timing: CommitHoldTiming
+  ): Promise<CommitTransactionResult> {
+    const { groupId, baseEpoch } = submission;
+    if (validation.duplicate) {
+      console.log(
+        `[COMMIT] ${groupId.slice(0, 8)}... the commit from epoch ${baseEpoch} had been ` +
+          'accepted - its first answer was lost; merging'
+      );
+    }
+    // AN ADD IS MERGED OWING ITS WELCOME, IN THE SAME PLATFORM CALL (`owed_welcome.rs`). The
+    // caller sends it after this returns, and that send consumes the obligation
+    // ({@link sendWelcome}); held only in the caller's hands, a reload before the send lost it
+    // with the merge already on disk, and only the invitee's own repair let it in (DUP-7).
+    // ...TO THE DEVICES THE GATE ADMITTED. One it did not record, for a reason no Welcome can
+    // get past, is owed none (`undeliverableAdmits`): the answer already said so.
+    const notAdmitted = undeliverableAdmits(groupId, validation.refusedAdmits);
+    // ACCEPTED, SO IT LANDED: a merge failure from here on is typed as such, so no caller
+    // reads it as a refusal of a commit every member already has.
+    try {
+      await this.mergeAccepted(submission, notAdmitted);
+    } catch (mergeError) {
+      throw new AcceptedCommitNotMergedError(groupId, baseEpoch, mergeError);
+    }
+    const ratchetTree = opts.exportTree ? await this.exportRatchetTree(groupId) : undefined;
+    // ONE LINE PER ACCEPTED COMMIT, and it is the line that says where its time went: a
+    // restore's Adds are paced by these holds (`commitHoldTiming.ts`).
+    console.log(
+      `[COMMIT] ${groupId.slice(0, 8)}... accepted at epoch ${baseEpoch + 1} - ${describeCommitHold(timing)}`
+    );
+    return {
+      welcome: staged.welcome,
+      ratchetTree,
+      addedDeviceIds: staged.addedDeviceIds ?? [],
+      skipped: staged.skipped ?? [],
+      notAdmitted,
+    };
+  }
+
+  /** The `batchable` commits waiting for the MLS mutex (`commitBatch.ts`). */
+  private readonly commitBatches = new CommitBatchQueue<BatchedCommit>();
+
+  /**
+   * Asks for the mutex for the next batch. Its members are read AT THE GRANT - every batchable commit
+   * that waited, up to the bound, one per group - and what it leaves starts the batch after it.
+   * The callers' promises settle only once the hold has ended, as a commit run alone settles.
+   */
+  private startCommitBatch(): void {
+    let batch: BatchedCommit[] = [];
+    const outcomes = new Map<BatchedCommit, BatchedCommitOutcome>();
+    void this.runCommitsUnderMlsLock(
+      () => {
+        // A GROUP'S COMMITS ARE GRANTED IN THE ORDER THEY ASKED: one whose group has a commit run
+        // alone waiting since before it is left for the next batch, queued behind that commit.
+        const taken = this.commitBatches.takeAtGrant((item) =>
+          this.messageScheduler.loneCommitWaitsBefore(item.groupId, item.arrival)
+        );
+        batch = taken.batch;
+        for (const item of taken.heldBack) {
+          console.log(
+            `[COMMIT] ${item.groupId.slice(0, 8)}... waits for the next batch - a commit of its group run alone asked for the MLS mutex first`
+          );
+        }
+        // WHAT THIS BATCH LEFT STARTS THE NEXT ONE NOW, so it queues for the mutex behind whoever
+        // already does - never ahead of them. After this synchronous grant step, not inside it.
+        if (taken.more) queueMicrotask(() => this.startCommitBatch());
+        return batch.map((item) => item.groupId);
+      },
+      () => this.runCommitBatch(batch, outcomes)
+    )
+      .catch((e: unknown) => {
+        // The hold itself failed (an epoch barrier, the scheduler): every commit it left without an
+        // outcome gets this failure - none is left waiting on a promise nothing will settle.
+        console.error(
+          `[COMMIT] a batch of ${batch.length} commit(s) failed outside any one commit: ${String(e).slice(0, 160)}`
+        );
+        for (const item of batch) {
+          if (!outcomes.has(item)) outcomes.set(item, { ok: false, error: e });
+        }
+      })
+      .then(() => {
+        for (const item of batch) {
+          const outcome = outcomes.get(item);
+          if (outcome?.ok === true) item.resolve(outcome.result);
+          else if (outcome?.ok === false) item.reject(outcome.error);
+          else {
+            // Unreachable by construction - every member is given an outcome above - and said as a
+            // defect if it ever is, with the caller released rather than left waiting.
+            console.error(
+              `[COMMIT] ${item.groupId.slice(0, 8)}... left a batch with no outcome - a defect`
+            );
+            item.reject(
+              new Error(`commit of ${item.groupId.slice(0, 8)}... left its batch unsettled`)
+            );
+          }
+        }
+      });
+  }
+
+  /**
+   * ONE HOLD FOR A BATCH OF COMMITS INTO DIFFERENT GROUPS (`commitBatch.ts`). Every member goes
+   * through exactly the steps a commit alone goes through, under the same mutex and its own group's
+   * epoch-send barrier; two steps are SHARED:
+   *
+   *  1. every stage, in turn (rate limit, settle, budget, stage, record) - a member refused here is
+   *     refused alone, as it would have been in a hold of its own;
+   *  2. ONE checkpoint covering every stage, before any request leaves - the invariant a single
+   *     commit keeps (on disk before the first request) holds for each, and its failure is read for
+   *     each exactly as a single commit reads its own;
+   *  3. the FIRST requests together, under ONE loan of the mutex to other groups' frames - each to
+   *     its own group's gate, whose epoch only that request can move. A loan that could not be
+   *     opened, or anything else that throws there, is each member's "no answer": the lone path's
+   *     resubmission and unknown-outcome handling follow, so no staged member is left untracked;
+   *  4. each answer alone, in turn: merge, or clear and catch up, or resubmit, or keep it unknown -
+   *     the same code ({@link resolveFirstRequest}, {@link finishAcceptedCommit}). A seat-claim
+   *     rebuild is the member's attempt 2 INSIDE THIS HOLD ({@link commitAttemptsLocked}), exactly
+   *     as a lone commit rebuilds: its group's frames are still held back, so nothing can move the
+   *     tree between the clear and the new stage. The rebuilds run AFTER every other member is
+   *     resolved, so none spends the shared budget an answer already in hand needed.
+   *
+   * WHAT THE BUDGET DOES NOT BOUND: it refuses to start a request that could not end inside it, and
+   * nothing more. Each merge and each refused member's catch-up (a log read, then a replay) runs
+   * after, under the hold, ungated - kept inside it because a released hold would let a commit of a
+   * refused group stage on the epoch the refusal just proved stale.
+   *
+   * WHY NO TWO OF THEM CAN RACE ON AN EPOCH: a batch never holds two commits of one group
+   * (`CommitBatchQueue.takeAtGrant`), and groups do not share epochs, gates or stages - what a
+   * request of group A changes, no member of group B reads. The frames of every member's group are
+   * held back for the whole hold, as one commit's are.
+   *
+   * EACH MEMBER'S SEND BARRIER FALLS AS SOON AS THAT MEMBER IS RESOLVED (merged, refused, or kept
+   * unknown), never at the end of the hold: from then on its group is exactly where a lone commit
+   * would leave it, and a send there encrypts without the mutex (`epochSendBarrier.ts`), so a slow
+   * member does not hold the user's sends in the other groups.
+   */
+  private async runCommitBatch(
+    batch: readonly BatchedCommit[],
+    outcomes: Map<BatchedCommit, BatchedCommitOutcome>
+  ): Promise<void> {
+    const groups = batch.map((item) => item.groupId);
+    if (batch.length > 1) {
+      console.log(
+        `[COMMIT] a batch of ${batch.length} commits shares one hold of the MLS mutex: ${groups.map((g) => g.slice(0, 8)).join(', ')}`
+      );
+    }
+    // Raised one after the other, each with its single pass over its group's in-flight sends.
+    const lowers = new Map<string, () => void>();
+    try {
+      for (const groupId of groups) lowers.set(groupId, await raiseEpochAdvance(groupId));
+      /** Records `item`'s outcome and lowers its group's send barrier at once. */
+      const settle = (item: BatchedCommit, outcome: BatchedCommitOutcome) => {
+        outcomes.set(item, outcome);
+        lowers.get(item.groupId)?.();
+      };
+      const holdEndsAt = commitLockHoldEndsAt();
+      const staged: Array<{
+        item: BatchedCommit;
+        attempt: StagedCommitAttempt;
+        clear: () => Promise<void>;
+      }> = [];
+      for (const item of batch) {
+        markCommitGranted(item.timing);
+        item.timing.attempts = 1;
+        item.timing.batch = batch.length;
+        try {
+          const attempt = await this.stageCommitAttemptLocked(
+            item.groupId,
+            item.stageFn,
+            item.opts,
+            1,
+            holdEndsAt
+          );
+          staged.push({ item, attempt, clear: this.clearStageOf(item.groupId) });
+        } catch (error) {
+          settle(item, { ok: false, error });
+        }
+      }
+      if (staged.length === 0) return;
+
+      const unsaved = await timeSharedCommitStep(
+        staged.map((s) => s.item.timing),
+        'checkpointMs',
+        () => this.checkpointStagesBeforeSend(staged.map((s) => s.attempt.submission))
+      );
+      const sendable: typeof staged = [];
+      for (const s of staged) {
+        try {
+          await this.refuseUnsentStage(s.attempt.submission, unsaved, 1, holdEndsAt, s.clear);
+          this.sayAdmits(s.attempt.submission);
+          sendable.push(s);
+        } catch (error) {
+          settle(s.item, { ok: false, error });
+        }
+      }
+      if (sendable.length === 0) return;
+
+      const firsts = await timeSharedCommitStep(
+        sendable.map((s) => s.item.timing),
+        'requestMs',
+        () =>
+          this.lendMlsLockDuring(
+            sendable.map((s) => s.item.groupId),
+            () =>
+              Promise.all(
+                sendable.map((s) =>
+                  this.requestRecorded(s.attempt.submission).then(
+                    (answer): FirstCommitRequest => ({ answer }),
+                    (error: unknown): FirstCommitRequest => ({ error })
+                  )
+                )
+              )
+          ).catch((error: unknown) => {
+            // NOTHING STAGED IS LEFT UNTRACKED: whatever threw here (a loan refused), each member may
+            // or may not have left, so each reads it as "no answer" - and is resubmitted, or kept
+            // unknown and indexed, exactly as a lone commit whose request failed.
+            console.error(
+              `[COMMIT] the first requests of a batch of ${sendable.length} failed together - each member is resubmitted alone: ${String(error).slice(0, 160)}`
+            );
+            return sendable.map((): FirstCommitRequest => ({ error }));
+          })
+      );
+      // EVERY ANSWER ALREADY IN HAND IS RESOLVED BEFORE ANY REBUILD. A rebuild is a new stage and a
+      // new request, and the budget is shared: run in the batch's order, member 1's attempt 2 could
+      // spend the room member 2's resubmission needed, and member 2 - whose answer was waiting - would
+      // be kept unknown for a request it never got to send.
+      const rebuilds: BatchedCommit[] = [];
+      for (let i = 0; i < sendable.length; i++) {
+        const s = sendable[i];
+        try {
+          const validation = await this.resolveFirstRequest(
+            s.attempt.submission,
+            firsts[i],
+            1,
+            s.item.timing,
+            holdEndsAt,
+            s.clear
+          );
+          if (validation === 'rebuild') {
+            // Cleared, and its group still held back: rebuilt below, in this hold.
+            rebuilds.push(s.item);
+            continue;
+          }
+          const result = await this.finishAcceptedCommit(
+            s.attempt,
+            validation,
+            s.item.opts,
+            s.item.timing
+          );
+          settle(s.item, { ok: true, result });
+        } catch (error) {
+          settle(s.item, { ok: false, error });
+        }
+      }
+      for (const item of rebuilds) {
+        try {
+          // ATTEMPT 2 IN THIS HOLD, as a lone commit rebuilds: the stage was cleared and the group is
+          // still held, so nothing moved its tree since the premise was read.
+          const result = await this.commitAttemptsLocked(
+            item.groupId,
+            item.stageFn,
+            item.opts,
+            item.timing,
+            holdEndsAt,
+            2
+          );
+          settle(item, { ok: true, result });
+        } catch (error) {
+          settle(item, { ok: false, error });
+        }
+      }
+    } finally {
+      for (const lower of lowers.values()) lower();
+    }
+  }
+
+  /**
    * Submits `submission` to the commit gate, exactly as recorded - the one spelling of the request.
    *
    * THE MLS MUTEX IS LENT WHILE THE REQUEST IS ON THE NETWORK (`lendMlsLockWhile`): frames of OTHER
@@ -6867,20 +7816,21 @@ export abstract class BaseMlsService implements IMlsService {
    * the merge or clear that follows runs exactly as before. Called only by the holder of
    * {@link runCommitUnderMlsLock} for this group - the transaction and the settlement.
    */
-  private submitRecorded(
-    submission: CommitSubmission
-  ): ReturnType<typeof this.delivery.submitCommit> {
-    return this.lendMlsLockDuring(submission.groupId, () =>
-      this.delivery.submitCommit(
-        submission.groupId,
-        submission.baseEpoch,
-        submission.commit,
-        submission.excludeDeviceIds,
-        submission.groupInfo,
-        submission.admits,
-        submission.removes,
-        submission.invitationSeatGeneration
-      )
+  private submitRecorded(submission: CommitSubmission): Promise<CommitAnswer> {
+    return this.lendMlsLockDuring(submission.groupId, () => this.requestRecorded(submission));
+  }
+
+  /** The request itself, with no loan: {@link submitRecorded}, or a batch's loan around many. */
+  private requestRecorded(submission: CommitSubmission): Promise<CommitAnswer> {
+    return this.delivery.submitCommit(
+      submission.groupId,
+      submission.baseEpoch,
+      submission.commit,
+      submission.excludeDeviceIds,
+      submission.groupInfo,
+      submission.admits,
+      submission.removes,
+      submission.invitationSeatGeneration
     );
   }
 
@@ -6952,12 +7902,27 @@ export abstract class BaseMlsService implements IMlsService {
    * `mls-protocol.md`.
    */
   private async checkpointStageBeforeSend(groupId: string, baseEpoch: number): Promise<unknown> {
+    return this.checkpointStagesBeforeSend([{ groupId, baseEpoch }]);
+  }
+
+  /**
+   * {@link checkpointStageBeforeSend} for a BATCH of stages (`runCommitBatch`): ONE checkpoint, which
+   * exports the whole state and so holds every stage staged before it - the invariant each commit
+   * needs (its stage on disk before its first request) is met for all of them by the same write.
+   */
+  private async checkpointStagesBeforeSend(
+    stages: ReadonlyArray<{ groupId: string; baseEpoch: number }>
+  ): Promise<unknown> {
     try {
       await persistMlsStructuralCheckpoint({ mlsService: this });
       return null;
     } catch (e) {
+      const what =
+        stages.length === 1
+          ? `${stages[0].groupId.slice(0, 8)}... the commit staged on epoch ${stages[0].baseEpoch}`
+          : `the ${stages.length} commits staged in one batch (${stages.map((st) => `${st.groupId.slice(0, 8)} on ${st.baseEpoch}`).join(', ')})`;
       console.error(
-        `[COMMIT] ${groupId.slice(0, 8)}... the commit staged on epoch ${baseEpoch} could NOT be ` +
+        `[COMMIT] ${what} could NOT be ` +
           `checkpointed - nothing is sent (${checkpointWroteNothing(e) ? 'nothing was stored' : 'the write may have landed'}): ${String(e).slice(0, 120)}`
       );
       return e;
@@ -8941,7 +9906,7 @@ export abstract class BaseMlsService implements IMlsService {
       activeEpoch: number;
       seat?: DistributionSeat;
     } | null>;
-    publish(groupInfoBase64: string, baseEpoch: number): Promise<{ stored: boolean }>;
+    publish(groupInfoBase64: string, baseEpoch: number): Promise<BaseStoreAnswer>;
   } {
     const scope = this.distributionScopeByGroup.get(groupId);
     if (scope === undefined) {
@@ -9018,14 +9983,12 @@ export abstract class BaseMlsService implements IMlsService {
    * @returns whether the server took it, and the epoch it was published under - which is the only
    *   epoch a caller may report, a later {@link getEpoch} being a different question.
    */
-  protected async publishCurrentBase(
-    groupId: string
-  ): Promise<{ stored: boolean; baseEpoch: number }> {
+  protected async publishCurrentBase(groupId: string): Promise<PublishedBase> {
     const { base, baseEpoch } = await this.runUnderMlsLock(() =>
       this.exportBaseForPublication(groupId)
     );
-    const { stored } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
-    return { stored, baseEpoch };
+    const { stored, refused } = await this.groupInfoChannel(groupId).publish(base, baseEpoch);
+    return refused ? { stored, baseEpoch, refused } : { stored, baseEpoch };
   }
 
   /**
@@ -9041,7 +10004,7 @@ export abstract class BaseMlsService implements IMlsService {
    * peer-Welcome fallback. The repair is `republishStaleBase` in
    * [distributionGroup](../utils/graine/distributionGroup.ts), driven by any HOLDER's ordinary read.
    */
-  async refreshGroupInfo(groupId: string): Promise<{ stored: boolean; baseEpoch: number } | null> {
+  async refreshGroupInfo(groupId: string): Promise<PublishedBase | null> {
     try {
       return await this.publishCurrentBase(groupId);
     } catch (e) {
@@ -9084,7 +10047,7 @@ export abstract class BaseMlsService implements IMlsService {
    */
   async externalJoin(
     groupId: string,
-    opts: { asAFurtherDevice?: 'ask'; welcomeOwed?: 'ask' } = {}
+    opts: { asAFurtherDevice?: 'ask'; asANewPerson?: 'ask'; welcomeOwed?: 'ask' } = {}
   ): Promise<ExternalJoinOutcome> {
     // AN EXTERNAL JOIN IS A COMMIT, so a follower tab refuses it as {@link runCommitTransaction}
     // does: the tree it would join into is a copy no disk and no other tab will follow.
@@ -9194,8 +10157,19 @@ export abstract class BaseMlsService implements IMlsService {
         // member enters one. Nothing changes about the join - the standing travels to the caller with
         // the accepted outcome, which reports it with what only the caller knows (the conversation's
         // kind, the seat it read) as the entrant's own word.
+        //
+        // AND IN A GROUP CONVERSATION THAT ENTRY IS NOT MADE (slice 3, `asANewPerson: 'ask'`): a
+        // person holding no leaf has nothing in the tree to vouch for them, so their door is a
+        // member's Add, which the caller asks for. Decided here, on the base the commit would be
+        // built on, BEFORE anything is built - no verdict window opened, no state to drop. Only the
+        // caller knows the conversation's kind, so only it asks: a 1:1's own peer IS the
+        // conversation, and its entry stays legitimate.
         let enteringWithNoLeaf = false;
-        if (opts.asAFurtherDevice === 'ask' || !this.isDistributionGroup(groupId)) {
+        if (
+          opts.asAFurtherDevice === 'ask' ||
+          opts.asANewPerson === 'ask' ||
+          !this.isDistributionGroup(groupId)
+        ) {
           let standing: ExternalJoinStanding;
           try {
             standing = await this.externalJoinStandingIn(fromBase64(gi.groupInfo));
@@ -9211,9 +10185,15 @@ export abstract class BaseMlsService implements IMlsService {
             );
             return { joined: false, reason: 'further_device' };
           }
+          if (standing === 'no-leaf-of-user' && opts.asANewPerson === 'ask') {
+            console.log(
+              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - not built: a new person enters a group conversation by a member's Add (admission fix-forward, slice 3)`
+            );
+            return { joined: false, reason: 'no_leaf_of_user' };
+          }
           if (standing === 'no-leaf-of-user') {
             console.log(
-              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - an entry no member made; will join as before, reported by the caller if accepted (admission fix-forward, slice 1)`
+              `[MLS] externalJoin ${short}... the served tree holds no leaf of this account - an entry no member made, joined since the caller did not ask (a 1:1's own peer); reported by the caller if accepted (admission fix-forward, slice 1)`
             );
             enteringWithNoLeaf = true;
           }
@@ -9270,7 +10250,13 @@ export abstract class BaseMlsService implements IMlsService {
               // into the live group's storage rows, then read as a failed build that asked a member to
               // re-add a healthy leaf (review of #2466). Held now means joined: nothing to build.
               if (holdsGroupState(this, groupId)) return 'already-held' as const;
-              closeVerdictWindow = openExternalCommitWindow(this, groupId);
+              const closeWindow = openExternalCommitWindow(this, groupId);
+              // The window's close is the end of a commit of ours: a waiter re-reading the group's
+              // epoch hears it (`ownCommitState` read it in flight until then).
+              closeVerdictWindow = () => {
+                closeWindow();
+                this.messageScheduler.noteGroupCommitSettled(groupId);
+              };
               const built = await this.joinByExternalCommit(fromBase64(gi.groupInfo));
               // The same atomic read as every other publisher, under the lock this section already holds.
               const { base, baseEpoch } = await this.exportBaseForPublication(built.groupId);
@@ -9472,6 +10458,9 @@ export abstract class BaseMlsService implements IMlsService {
     })().finally(() => {
       // Identity-checked: a teardown cleared the map and a later join may own the entry by now.
       if (flights.get(groupId) === attempt) flights.delete(groupId);
+      // The join's commit SETTLED, whichever way: a waiter re-reading the group's epoch hears it
+      // (`ownCommitState` read it in flight until the line above).
+      this.messageScheduler.noteGroupCommitSettled(groupId);
     });
     flights.set(groupId, attempt);
     return attempt;
@@ -9538,7 +10527,7 @@ export abstract class BaseMlsService implements IMlsService {
     try {
       await this.runUnderMlsLock(() => this.createGroup(groupId));
 
-      let published: { stored: boolean };
+      let published: PublishedBase;
       try {
         published = await this.publishCurrentBase(groupId);
       } catch (e) {
@@ -9579,7 +10568,10 @@ export abstract class BaseMlsService implements IMlsService {
       }
 
       // Lost the race: another device published first and its base is what everyone else will join
-      // from. Ours would fork the community in two.
+      // from. Ours would fork the community in two. A `stored: false` WITH a `refused` cause is NOT
+      // a lost race and must never be read as one - and cannot reach here: a creation publishes
+      // epoch 0, and the only refusal the server names is a base AHEAD of the group, whose epoch is
+      // never below 0.
       await dropGroupState(this, groupId, {
         reason: 'lost the first-publish race',
         // Built in memory during this very call and never checkpointed: there is nothing
@@ -9800,7 +10792,8 @@ export abstract class BaseMlsService implements IMlsService {
           groupInfo: staged.groupInfo,
         };
       },
-      { excludeDeviceIds, exportTree: true }
+      // BATCHABLE: a restore asks for one such Add per group, and they share holds (`commitBatch.ts`).
+      { excludeDeviceIds, exportTree: true, batchable: true }
     );
     // This device's own Add may have given its account - or a contact - a new device.
     void this.handOverDeviceEvents('own add');
@@ -9837,7 +10830,7 @@ export abstract class BaseMlsService implements IMlsService {
           device.keyPackage,
           intent
         ),
-      { excludeDeviceIds, exportTree: true }
+      { excludeDeviceIds, exportTree: true, batchable: true }
     );
     // As `addMember`: a replaced device under a new key is a device event this commit recorded.
     void this.handOverDeviceEvents('own add');

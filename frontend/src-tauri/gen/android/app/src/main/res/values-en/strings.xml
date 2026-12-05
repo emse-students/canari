@@ -10,6 +10,20 @@
     <string name="notif_channel_calls_name">Canari calls</string>
     <string name="notif_channel_calls_desc">Incoming calls (ringtone)</string>
     <string name="notif_channel_call_ongoing_name">Ongoing call</string>
+    <string name="notif_channel_mail_name">New mail</string>
+    <string name="notif_channel_mail_desc">A new mail in the school mailbox</string>
+    <string name="notif_channel_mail_watch_name">Receiving mail</string>
+    <string name="notif_channel_mail_watch_desc">The notification shown while Canari waits for new mail</string>
+    <string name="mail_watch_ongoing_title">Receiving mail</string>
+    <string name="mail_notif_subtext">Mail</string>
+    <string name="mail_sender_unknown">Unknown sender</string>
+    <string name="mail_no_subject">(no subject)</string>
+    <string name="mail_notif_public_title">New mail</string>
+    <string name="mail_notif_summary_body">In your inbox</string>
+    <plurals name="mail_notif_summary_title">
+        <item quantity="one">%d new mail</item>
+        <item quantity="other">%d new mails</item>
+    </plurals>
     <string name="notif_channel_call_ongoing_desc">The notification shown during a call, with the button to hang up</string>
     <string name="notif_action_call_mute">Mute</string>
     <string name="notif_action_call_unmute">Unmute</string>
@@ -123,6 +137,10 @@
     <string name="notif_social_admin_profile_correction_body">Someone asks for a correction of their profile.</string>
     <string name="notif_social_admin_report_title">New report</string>
     <string name="notif_social_admin_report_body">Some content or a person was reported.</string>
+    <string name="notif_social_admin_alumni_duplicate_title">Alumni duplicate to merge</string>
+    <string name="notif_social_admin_alumni_duplicate_body">An account created through Alumni looks like an existing one.</string>
+    <string name="notif_social_community_nickname_report_title">Nickname reported</string>
+    <string name="notif_social_community_nickname_report_body">A nickname was reported in one of your communities.</string>
     <string name="notif_social_booking_cancelled_title">%1$s cancelled a booking</string>
     <string name="notif_social_booking_cancelled_body">It will not take place</string>
     <string name="notif_social_booking_withdrawn_title">%1$s left your booking</string>

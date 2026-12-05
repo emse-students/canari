@@ -9,7 +9,9 @@
  *   (`tracked.unproven`). Not marked unreachable either: a route that answers non-JSON on purpose
  *   (media, files) looks the same from the header, and the reader that knows which it asked for
  *   throws `NotFromApiError` itself.
- * - A transport failure marks the server unreachable.
+ * - A transport failure marks the server unreachable - unless the request STRADDLED a suspension
+ *   (the app left the screen while it was in flight): that one is the OS's doing, thrown as a
+ *   marked (`isSuspendedFailure`) and never fed to the store (`suspensionEpoch.ts`).
  * - A deadline expiry ({@link RequestDeadlineError}) is a transport failure too, but one expiry is
  *   only a stall: the store flips to unreachable after two in a row with nothing answered.
  *
@@ -18,7 +20,8 @@
  */
 
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { TransportFailureError } from '$lib/utils/transportFailure';
+import { TransportFailureError, stackOfAnswer } from '$lib/utils/transportFailure';
+import { markIfSuspended, noteAnswerAfterEdge, suspensionStamp } from '$lib/utils/suspensionEpoch';
 import { responseOrigin } from '$lib/utils/apiJson';
 import {
   bodyByteLength,
@@ -69,10 +72,13 @@ export async function trackRequestOutcome(
   send: () => Promise<Response>
 ): Promise<Response> {
   const tracked = connectivity.trackRequest({ transfer: bytes >= LATENCY_BODY_CEILING_BYTES });
+  const stamp = suspensionStamp();
   try {
     const res = await send();
-    if (responseOrigin(res) === 'gateway') tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES);
-    else {
+    if (responseOrigin(res) === 'gateway') {
+      noteAnswerAfterEdge();
+      tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES, stackOfAnswer(res));
+    } else {
       tracked.unproven(
         `${method} ${url} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
       );
@@ -83,6 +89,10 @@ export async function trackRequestOutcome(
       e instanceof TypeError && !(e instanceof TransportFailureError)
         ? new TransportFailureError(e)
         : e;
+    if (markIfSuspended(stamp, failure)) {
+      tracked.suspended();
+      throw failure;
+    }
     tracked.failed(failure);
     throw failure;
   }

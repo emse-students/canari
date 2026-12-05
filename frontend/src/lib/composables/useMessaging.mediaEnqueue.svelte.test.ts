@@ -76,6 +76,7 @@ function makeContext() {
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
+    getSendError: vi.fn(() => ''),
     setSendError: vi.fn(),
     log: vi.fn(),
     // NOT ASKED ON THE SEND PATH ANY MORE: a send that reaches it throws, and the case fails.
@@ -429,6 +430,39 @@ describe('a picked file is read at the pick, and one with no byte is never queue
     );
     expect(enqueueMock).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+
+  it('a pick the Android copy refused for its SIZE is said as too large, not as unreadable', async () => {
+    const messaging = await freshMessaging();
+    const ctx = makeContext();
+    // Imported AFTER freshMessaging: the registry was reset, so this is the module the code reads.
+    const { pickCopy } = await import('$lib/utils/chat/pickCopyState.svelte');
+    pickCopy.apply({ phase: 'refused', reason: 'too-large', name: 'BIG.pdf', limitMb: 200 });
+    await messaging.handleFilesSelected([view(0, async () => new ArrayBuffer(0), 'BIG.pdf')], ctx);
+    expect(messaging.pendingMediaFilesFor(CONVO)).toEqual([]);
+    expect(ctx.setSendError).toHaveBeenCalledWith(m.chat_media_pick_too_large({ limit: 200 }));
+    expect(ctx.setSendError).not.toHaveBeenCalledWith(m.chat_media_unreadable());
+    expect(enqueueMock).not.toHaveBeenCalled();
+  });
+
+  it('a successful pick clears the previous refusal notice, but a refusal of the same pick stays', async () => {
+    const messaging = await freshMessaging();
+    const ctx = makeContext();
+    vi.mocked(ctx.getSendError).mockReturnValue(m.image_not_cleanable());
+    await messaging.handleFilesSelected([view(3, async () => new ArrayBuffer(3), 'a.png')], ctx);
+    expect(ctx.setSendError).toHaveBeenCalledWith('');
+
+    const ctx2 = makeContext();
+    vi.mocked(ctx2.getSendError).mockReturnValue(m.image_not_cleanable());
+    await messaging.handleFilesSelected(
+      [
+        view(3, async () => new ArrayBuffer(3), 'b.png'),
+        view(0, async () => new ArrayBuffer(0), 'c.png'),
+      ],
+      ctx2
+    );
+    expect(ctx2.setSendError).toHaveBeenCalledWith(m.chat_media_unreadable());
+    expect(ctx2.setSendError).not.toHaveBeenCalledWith('');
   });
 
   it('a pick whose read THROWS is refused the same way, and the others of the pick are staged', async () => {

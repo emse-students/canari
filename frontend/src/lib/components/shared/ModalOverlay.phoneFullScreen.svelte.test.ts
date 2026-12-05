@@ -1,0 +1,75 @@
+// @vitest-environment happy-dom
+/**
+ * `phoneFullScreen`: below `sm` the panel IS the screen (no plate margin, no tint, the safe areas and
+ * the keyboard padded inside the panel); from `sm` up the ordinary centred panel. The default keeps
+ * the bottom sheet with its margin. Every exit still goes through `onClose` (owner, 2026-11-29: the
+ * mail composer on a phone).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
+import { initHistoryOverlayStack } from '$lib/utils/historyOverlayStack';
+import ModalOverlay from './ModalOverlay.svelte';
+
+let stop: () => void;
+beforeEach(() => {
+  stop = initHistoryOverlayStack();
+  vi.spyOn(history, 'back').mockImplementation(() => {});
+  history.replaceState(null, '');
+});
+afterEach(() => {
+  stop();
+  vi.restoreAllMocks();
+  document.body.innerHTML = '';
+});
+
+const body = createRawSnippet(() => ({ render: () => '<div><button>Go</button></div>' }));
+
+async function open(phoneFullScreen: boolean, onClose = vi.fn()) {
+  const app = mount(ModalOverlay, {
+    target: document.body,
+    props: { open: true, label: 'T', onClose, phoneFullScreen, children: body },
+  });
+  flushSync();
+  await tick();
+  const panel = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const plate = panel.parentElement!;
+  return { app, panel, plate, onClose };
+}
+
+/** The classes that apply below `sm` (no responsive prefix). */
+function phoneClasses(el: HTMLElement): string[] {
+  return [...el.classList].filter((c) => !c.includes(':'));
+}
+
+describe('ModalOverlay phoneFullScreen', () => {
+  it('the default is a bottom sheet with a margin and a tint on a phone', async () => {
+    const { app, plate, panel } = await open(false);
+    expect(phoneClasses(plate)).toEqual(
+      expect.arrayContaining(['items-end', 'p-4', 'bg-black/40'])
+    );
+    expect(phoneClasses(panel).some((c) => c.startsWith('pt-'))).toBe(false);
+    unmount(app);
+  });
+
+  it('full screen on a phone: no margin, no tint, the safe areas and the keyboard inside the panel', async () => {
+    const { app, plate, panel } = await open(true);
+    const plateOnPhone = phoneClasses(plate);
+    expect(plateOnPhone).toContain('items-stretch');
+    expect(plateOnPhone.some((c) => /^p[bxy]?-/.test(c) || c.startsWith('bg-'))).toBe(false);
+    expect([...plate.classList]).toEqual(expect.arrayContaining(['sm:items-center', 'sm:p-4']));
+    expect(phoneClasses(panel)).toEqual(
+      expect.arrayContaining([
+        'pt-[var(--safe-area-inset-top,0px)]',
+        'pb-[calc(var(--safe-area-inset-bottom,0px)+var(--keyboard-occlusion-bottom,0px))]',
+      ])
+    );
+    unmount(app);
+  });
+
+  it('Escape still closes through onClose', async () => {
+    const { app, panel, onClose } = await open(true);
+    panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onClose).toHaveBeenCalled();
+    unmount(app);
+  });
+});

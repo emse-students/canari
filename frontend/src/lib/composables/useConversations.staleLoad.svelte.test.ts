@@ -98,7 +98,7 @@ describe('salon history - a superseded load does not merge', () => {
       name: SALON,
       messages: [],
     } as unknown as Conversation);
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     const ctx = makeCtx();
 
     const loadA = convs.loadHistoryForConversation(SALON, SALON, ctx, { force: true });
@@ -128,7 +128,7 @@ describe('salon history - a superseded load does not merge', () => {
       name: SALON,
       messages: [],
     } as unknown as Conversation);
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     const ctx = makeCtx();
 
     const loadA = convs.loadHistoryForConversation(SALON, SALON, ctx, { force: true });
@@ -159,13 +159,13 @@ describe('salon history - a superseded load does not merge', () => {
       name: SALON,
       messages: [],
     } as unknown as Conversation);
-    convs.selectConversation(SALON);
+    convs.selectConversation(SALON, 'tap');
     const ctx = makeCtx();
 
     const loadA = convs.loadHistoryForConversation(SALON, SALON, ctx, { force: true });
     await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(1));
     expect(convs.isLoadingHistory).toBe(true);
-    convs.selectConversation('');
+    convs.selectConversation('', 'tap');
     const loadB = convs.loadHistoryForConversation(SALON, SALON, ctx, { force: true });
     await vi.waitFor(() => expect(listMessages).toHaveBeenCalledTimes(2));
 

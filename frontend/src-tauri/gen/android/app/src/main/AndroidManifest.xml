@@ -13,6 +13,8 @@
     - push permissions: POST_NOTIFICATIONS, WAKE_LOCK, c2dm RECEIVE, RECEIVE_BOOT_COMPLETED
     - <receiver .CanariBootReceiver> (BOOT_COMPLETED/MY_PACKAGE_REPLACED, WP-XP-4)
     - <receiver .CanariNotificationActionReceiver> (quick actions, WP-XP-1)
+    - <receiver .MailNoticeDismissReceiver> (a mail notice dismissed leaves the shown list)
+    - <receiver .MailNoticeBlockReceiver> (notifications or the mail channel blocked: the shown lists go)
     - the AD_ID removal, networkSecurityConfig, allowBackup=false AND
       dataExtractionRules=@xml/data_extraction_rules, both in tools:replace. BOTH are
       needed: allowBackup is deprecated from Android 12 and, on several manufacturers,
@@ -34,6 +36,8 @@
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The native mail watcher ends its retry pause when a network comes back (lot 4b). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- READ_EXTERNAL_STORAGE has had no effect since API 33: capped at API 28-32. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
@@ -70,6 +74,11 @@
          agrees with CALLS_COMPILED. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- THE NEW-MAIL WATCH (mail lot 4, D11): MailWatchService holds the foreground while the
+         account's "Notifications de nouveaux mails" switch is on and its mailbox open, so the page's
+         watcher keeps its connection off screen. specialUse: see MailWatchService.kt; Play reviews the
+         declaration (owner action). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
@@ -350,6 +359,32 @@
                 
                 
             </intent-filter>
+            <intent-filter >
+                <action android:name="android.intent.action.VIEW" />
+                <!-- ChromeOS ARC++ uses a different action for deep links -->
+                <action android:name="org.chromium.arc.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fr.emse.canari" />
+                <data android:host="admin-alumni-duplicates" />
+                
+                
+                
+                
+            </intent-filter>
+            <intent-filter >
+                <action android:name="android.intent.action.VIEW" />
+                <!-- ChromeOS ARC++ uses a different action for deep links -->
+                <action android:name="org.chromium.arc.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fr.emse.canari" />
+                <data android:host="mail" />
+                
+                
+                
+                
+            </intent-filter>
             <intent-filter android:autoVerify="true" >
                 <action android:name="android.intent.action.VIEW" />
                 <!-- ChromeOS ARC++ uses a different action for deep links -->
@@ -423,6 +458,15 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <service
+            android:name="fr.emse.canari.MailWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps one connection open to the user's school mailbox (Zimbra wait set) to notify new mail, while the user's in-app switch is on" />
+        </service>
+
         <!-- Default icon and channel for FCM notifications -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
@@ -430,6 +474,24 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="canari_messages_v2" />
+
+        <!-- A school-mail notice dismissed by the reader: it leaves the watch's shown list
+             (MailShownNotices.kt). Reached only by the notice's own explicit delete intent. -->
+        <receiver
+            android:name=".MailNoticeDismissReceiver"
+            android:exported="false" />
+
+        <!-- The app's notifications or the mail channel BLOCKED by the reader: Android removed the mail
+             notices, so the watch's shown lists go (MailShownNotices.kt). Both broadcasts are sent by
+             the system to this package only. -->
+        <receiver
+            android:name=".MailNoticeBlockReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED" />
+                <action android:name="android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Notification quick actions (WP-XP-1): inline reply / mark as read from the shade. -->
         <receiver

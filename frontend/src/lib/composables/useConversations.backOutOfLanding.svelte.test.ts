@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /**
  * Backing out of a conversation ENDS the landing that opened it - whichever way you back out.
  *
@@ -71,8 +72,8 @@ function withConversation() {
 describe('backing out of a notification landing', () => {
   it('ends the landing when the HARDWARE Back press closes the conversation', () => {
     const convs = withConversation();
-    notifNav.navigate(GROUP_ID);
-    convs.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    convs.selectConversation(KEY, 'tap');
 
     // The landing is still pending while the conversation is displayed: the target is held until it
     // has been SEEN, not until it has been selected once.
@@ -92,15 +93,15 @@ describe('backing out of a notification landing', () => {
     // rather than pinning each one's behaviour separately, so a change to one that forgets the
     // other fails here.
     const viaOverlay = withConversation();
-    notifNav.navigate(GROUP_ID);
-    viaOverlay.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    viaOverlay.selectConversation(KEY, 'tap');
     pushed[0]();
     const afterOverlay = { selected: viaOverlay.selectedContact, pending: notifNav.pending };
 
     pushed.length = 0;
     const viaControl = withConversation();
-    notifNav.navigate(GROUP_ID);
-    viaControl.selectConversation(KEY);
+    notifNav.navigate(GROUP_ID, 'tap');
+    viaControl.selectConversation(KEY, 'tap');
     viaControl.goBackToMenu();
 
     expect(afterOverlay).toEqual({
@@ -114,14 +115,14 @@ describe('backing out of a notification landing', () => {
     const viaOverlay = withConversation();
     const leftByOverlay = vi.fn();
     viaOverlay.onThreadLeft(leftByOverlay);
-    viaOverlay.selectConversation(KEY);
+    viaOverlay.selectConversation(KEY, 'tap');
     pushed[0]();
     expect(leftByOverlay).toHaveBeenCalledTimes(1);
 
     const viaControl = withConversation();
     const leftByControl = vi.fn();
     viaControl.onThreadLeft(leftByControl);
-    viaControl.selectConversation(KEY);
+    viaControl.selectConversation(KEY, 'tap');
     viaControl.goBackToMenu();
     expect(leftByControl).toHaveBeenCalledTimes(1);
   });
@@ -132,11 +133,87 @@ describe('backing out of a notification landing', () => {
     // one on screen, or a tap arriving mid-gesture would be swallowed.
     const convs = withConversation();
     const other = 'b1b1b1b1-0000-4000-8000-000000000002';
-    convs.selectConversation(KEY);
-    notifNav.navigate(other);
+    convs.selectConversation(KEY, 'tap');
+    notifNav.navigate(other, 'tap');
 
     pushed[0]();
 
     expect(notifNav.pending).toBe(other);
+  });
+});
+
+describe('a navigation out of the thread carries the conversation on the entry it leaves', () => {
+  /** What `beforeNavigate` does to the overlay a thread owns: closes it with the reason `navigation`. */
+  const drain = (close: unknown) =>
+    (close as (reason: 'navigation' | 'back') => void)('navigation');
+
+  it('records the open conversation on the current entry when a navigation drains the overlay', async () => {
+    const { arriveAtEntry, memoryOf, resetEntryMemory } =
+      await import('$lib/navigation/historyEntry');
+    resetEntryMemory();
+    const state = { 'sveltekit:metadata': { navigationIndex: 4 } };
+    const { key } = arriveAtEntry(state);
+    const convs = withConversation();
+    convs.selectConversation(KEY, 'tap');
+
+    drain(pushed[0]);
+
+    expect(convs.selectedContact).toBeNull();
+    expect(memoryOf(key)?.conversation).toBe(KEY);
+  });
+
+  it("records nothing for the reader's own Back, which is meant to land on the list", async () => {
+    const { arriveAtEntry, memoryOf, resetEntryMemory } =
+      await import('$lib/navigation/historyEntry');
+    resetEntryMemory();
+    const { key } = arriveAtEntry({ 'sveltekit:metadata': { navigationIndex: 5 } });
+    const convs = withConversation();
+    convs.selectConversation(KEY, 'tap');
+
+    pushed[0]();
+
+    expect(memoryOf(key)?.conversation).toBeUndefined();
+  });
+});
+
+describe('a landing that selects BEFORE the arrival is read (owner report, 2026-12-04)', () => {
+  it('still carries the conversation through the navigation out and the Back that returns', async () => {
+    const { arriveAtEntry, memoryOf, resetEntryMemory } =
+      await import('$lib/navigation/historyEntry');
+    const { takeConversationToReopen } = await import('$lib/navigation/reopenConversation');
+    const real = await vi.importActual<typeof import('$lib/utils/historyOverlayStack')>(
+      '$lib/utils/historyOverlayStack'
+    );
+    real.clearHistoryOverlayStack();
+    resetEntryMemory();
+    // The router's own entry is under the pointer, and NO arrival has been read yet.
+    history.replaceState({ 'sveltekit:metadata': { navigationIndex: 7 } }, '', '/chat');
+    pushHistoryOverlay.mockImplementation(real.pushHistoryOverlay);
+
+    const convs = withConversation();
+    // The landing's selection: opens the thread overlay (no metadata on its entry)...
+    convs.selectConversation(KEY, 'share');
+    expect(real.historyOverlayStackDepth()).toBe(1);
+    // ...and only then does `afterNavigate` read the state.
+    const { key } = arriveAtEntry();
+    expect(key).toBe(7);
+
+    // A post opened from the thread: the layout's `beforeNavigate` drains the stack.
+    real.drainHistoryOverlayStack();
+    const memory = memoryOf(key);
+    expect(memory?.conversation).toBe(KEY);
+
+    // The Back that returns to the entry reopens it, once.
+    expect(
+      takeConversationToReopen(
+        memory,
+        'popstate',
+        'chat',
+        (n) => n === KEY,
+        () => false
+      )
+    ).toBe(KEY);
+    expect(memoryOf(key)?.conversation).toBeUndefined();
+    real.clearHistoryOverlayStack();
   });
 });

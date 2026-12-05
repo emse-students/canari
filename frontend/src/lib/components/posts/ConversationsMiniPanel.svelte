@@ -1,7 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
   import { getSavedUserId } from '$lib/stores/user';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
@@ -9,10 +8,10 @@
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
   import {
     mergeHeldConversations,
+    openHeldConversation,
     readStoredConversations,
     type HeldConversation,
   } from '$lib/utils/chat/heldConversations';
-  import { requestConversationOpening } from '$lib/utils/chat/pendingChatOpening';
   import { m } from '$lib/paraglide/messages';
 
   /** The panel's ceiling: the twenty most recent conversations. */
@@ -57,8 +56,7 @@
   });
 
   function navigateToConversation(metaId: string) {
-    requestConversationOpening(metaId, sessionStorage);
-    void goto(resolve('/chat'));
+    openHeldConversation(metaId);
   }
 </script>
 

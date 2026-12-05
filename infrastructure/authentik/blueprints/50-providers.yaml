@@ -9,38 +9,13 @@ metadata:
   labels:
     blueprints.goauthentik.io/instantiate: "false"
 entries:
+  # RETIRED (owner, 2026-11-27): Archives MINO's provider, with its application (60-applications.yaml).
+  # Deleted rather than dropped from the file, which would leave it in authentik with a live client.
+  # Delete this entry once production has taken it.
   - model: authentik_providers_oauth2.oauth2provider
+    state: absent
     identifiers:
       name: "miconnect-archives"
-    attrs:
-      authentication_flow: !Find [authentik_flows.flow, [slug, "miconnect-auth"]]
-      authorization_flow: !Find [authentik_flows.flow, [slug, "miconnect-authorization"]]
-      invalidation_flow: !Find [authentik_flows.flow, [slug, "miconnect-invalidation-mino"]]
-      property_mappings:
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-promo"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-formation"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-email"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-avatar"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-name"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-profile"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
-        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-status"]]
-      grant_types:
-        - "authorization_code"
-        - "refresh_token"
-      client_id: "SJ8aeGmNC3tKgBzeTDufsuJYGH_Ayxxk"
-      access_token_validity: "minutes=5"
-      refresh_token_threshold: "hours=1"
-      signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
-      redirect_uris:
-        - matching_mode: "strict"
-          url: "https://archives.canari-emse.fr/oidc/redirect"
-          redirect_uri_type: "authorization"
-        - matching_mode: "strict"
-          url: "https://archives.canari-emse.fr/s/memoires-des-mines/"
-          redirect_uri_type: "logout"
-      logout_uri: "https://archives.canari-emse.fr/s/memoires-des-mines/"
   - model: authentik_providers_oauth2.oauth2provider
     identifiers:
       name: "miconnect-canari"
@@ -56,12 +31,17 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-profile"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-uuid"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-alumni-linked"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-mail"]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-status"]]
       grant_types:
         - "authorization_code"
         - "refresh_token"
       client_id: "KyTy6F1C3LkvhHmskO9TP5iqEjge2H6FzsaHiClv"
+      # The id_token carries the protocol claims only (iss, sub, aud, times), never a scope's: the
+      # client keeps it for the sign-out's hint and reads `iss` alone, and `school_mail` must not ride
+      # in it (10-mappings.yaml). Asserted by test-school-mail-claim.py.
+      include_claims_in_id_token: false
       access_token_validity: "minutes=5"
       refresh_token_threshold: "hours=1"
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
@@ -107,12 +87,17 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-profile"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-uuid"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-alumni-linked"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-mail"]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-status"]]
       grant_types:
         - "authorization_code"
         - "refresh_token"
       client_id: "6cNHJotTO9THNMewP4vCO3O6aRLsNTSqKRuQjv4o"
+      # The id_token carries the protocol claims only (iss, sub, aud, times), never a scope's: the
+      # client keeps it for the sign-out's hint and reads `iss` alone, and `school_mail` must not ride
+      # in it (10-mappings.yaml). Asserted by test-school-mail-claim.py.
+      include_claims_in_id_token: false
       access_token_validity: "minutes=5"
       refresh_token_threshold: "hours=1"
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
@@ -154,9 +139,16 @@ entries:
         - "authorization_code"
         - "refresh_token"
       client_id: "qqzuUBQpD9oqLw8LrpPiMKWwdbTXoBscrC0yGjWl"
+      # The id_token carries the protocol claims only (iss, sub, aud, times), never a scope's: the
+      # client keeps it for the sign-out's hint and reads `iss` alone, and `school_mail` must not ride
+      # in it (10-mappings.yaml). Asserted by test-school-mail-claim.py.
+      include_claims_in_id_token: false
       access_token_validity: "minutes=5"
       refresh_token_threshold: "hours=1"
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      # No `school_mail` here (2026-11-27): the cross-client harness, this provider's user, drives no
+      # mail, and its test accounts hold no school address; a client asking for the scope is granted
+      # the rest (authentik grants the overlap, test-school-mail-claim.py).
       # THE LOCAL ESTATE on a workstation (2026-11-18): its nginx entry (8081, the harness's), the
       # Vite dev server (1420, and 127.0.0.1:1420, Tauri's devUrl) and the harness APK's scheme. Port
       # 1421 never carried a sign-in on this client (`strictPort` pins the dev server to 1420). Asks for the terms,
@@ -274,9 +266,12 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-school-status"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-mino-groups"]]
+      # NO REFRESH (2026-11-27): MinoWiki is gated by D43 since then, and authentik's refresh grant
+      # evaluates no application binding, so a refresh token would outlive the gate (authentik.md,
+      # "The refresh grant is closed on gated providers"). None could be minted before either: the
+      # provider carries no `offline_access` mapping.
       grant_types:
         - "authorization_code"
-        - "refresh_token"
       client_id: "nep2XHicSXTMBdeLgZ4EBMzHRs8oMuVephzMTmD2"
       access_token_validity: "minutes=5"
       refresh_token_threshold: "hours=1"
@@ -302,12 +297,13 @@ entries:
       invalidation_flow: !Find [authentik_flows.flow, [slug, "default-provider-invalidation-flow"]]
       # The Rootz association's supervision console of the MDE network (owner, 2026-11-25): a name and
       # an identity, nothing of the profile, the school status or the promo. NOT authentik's managed
-      # `profile` mapping, which names every group of the person: its own, which names `acces-reseau` only.
+      # `profile` mapping, which names every group of the person: its own, which names `acces-reseau` and
+      # `acces-reseau-lecture` only.
       property_mappings:
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-name"]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
         - !Find [authentik_providers_oauth2.scopemapping, [name, "miconnect-claim-reseau-profile"]]
-      # NO REFRESH GRANT: the application admits the group `acces-reseau` only (60-applications.yaml),
+      # NO REFRESH GRANT: the application admits its two groups only (60-applications.yaml),
       # and authentik 2026.8.6's refresh_token grant evaluates no application binding, so a refresh token
       # would outlive a removal from the group. The console never refreshes: its session ends, and the
       # next sign-in passes the binding again. test-blueprints.sh asserts this closed.
@@ -358,4 +354,39 @@ entries:
           redirect_uri_type: "authorization"
         - matching_mode: "strict"
           url: "https://sky.emse.fr/auth/callback"
+          redirect_uri_type: "authorization"
+  # JEU BDE (owner, 2026-11-30): created by hand in the admin on 2026-11-29 and KEPT; written here AS IT
+  # RUNS on production, so the repo describes it and the daily dry run sees a hand change to it. Of the
+  # student office (BDE); its only redirect is a loopback dev server. NOT one of our sites,
+  # and unlike them: authentik's DEFAULT openid/email/profile mappings (the account's real e-mail, not
+  # the synthetic one 10-mappings.yaml gives our sites), claims in the id_token, no access policy on
+  # its application (60-applications.yaml), and no authentication_flow (the brand's default, as on
+  # production). Its CLIENT SECRET is not named, like every provider here: authentik generated it, and
+  # no apply rotates or blanks it (test-secrets-kept.py, around the rig's second apply).
+  - model: authentik_providers_oauth2.oauth2provider
+    identifiers:
+      name: "miconnect-jeu-bde"
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, "miconnect-authorization"]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, "default-provider-invalidation-flow"]]
+      client_type: "confidential"
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-openid"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-email"]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-profile"]]
+      grant_types:
+        - "authorization_code"
+        - "refresh_token"
+      client_id: "zbPoB4sU6GCY9qmepgdEAoBU1F4JtPcWVd38tcS8"
+      include_claims_in_id_token: true
+      sub_mode: "hashed_user_id"
+      issuer_mode: "per_provider"
+      access_code_validity: "minutes=1"
+      access_token_validity: "minutes=5"
+      refresh_token_validity: "days=30"
+      refresh_token_threshold: "hours=1"
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+      redirect_uris:
+        - matching_mode: "strict"
+          url: "http://localhost:5173/auth/callback"
           redirect_uri_type: "authorization"

@@ -26,7 +26,13 @@ import { serverPublishQueue } from '$lib/stores/appVersionCheck.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import { isAppInView, onAppForegroundChange, onAppViewChange } from '$lib/utils/appForeground';
+import {
+  isAppInView,
+  isAppOnScreen,
+  onAppForegroundChange,
+  onAppScreenChange,
+  onAppViewChange,
+} from '$lib/utils/appForeground';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { appendLog } from '$lib/utils/sessionLog';
 import {
@@ -127,11 +133,7 @@ export function startPublishQueue(userId: string): void {
   // THE SCREEN STAYS ON WHILE A PUBLISH IS WORKED ON (2026-11-24): a phone whose screen goes to
   // sleep during a slow send stops the app, and with battery saver the stopped app loses the
   // network within seconds - the member who watched their publish never left the app.
-  const screen = new PublishScreenHold(
-    screenAwakeHolder('publish'),
-    () => document.visibilityState === 'visible',
-    appendLog
-  );
+  const screen = new PublishScreenHold(screenAwakeHolder('publish'), isAppOnScreen, appendLog);
   const queue = new PublishQueue({
     store,
     prepare: (file, onProgress, signal, take) =>
@@ -199,13 +201,14 @@ export function startPublishQueue(userId: string): void {
     log: appendLog,
   });
   const onOnline = () => queue.wake('online');
-  const onVisible = () => {
-    if (document.visibilityState !== 'visible') return;
+  // THE SCREEN FACT, NOT THE VISIBILITY API: an Android activity can be paused with its WebView still
+  // `visible` (1.8.4-alpha.1 reading), and `onAppScreenChange` reports that edge too.
+  const stopScreenChange = onAppScreenChange((onScreen) => {
+    if (!onScreen) return;
     screen.becameVisible();
-    queue.wake('page visible');
-  };
+    queue.wake('app on screen');
+  });
   window.addEventListener('online', onOnline);
-  document.addEventListener('visibilitychange', onVisible);
   if (channel) {
     channel.onmessage = (event: MessageEvent<ChannelMessage>) => {
       const message = event.data;
@@ -234,7 +237,7 @@ export function startPublishQueue(userId: string): void {
         if (inView) queue.backInView();
       }),
       () => window.removeEventListener('online', onOnline),
-      () => document.removeEventListener('visibilitychange', onVisible),
+      stopScreenChange,
     ],
   };
   // The estate's capability is read from `/api/version`, which may answer after the first pass:

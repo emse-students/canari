@@ -85,6 +85,10 @@ describe('the per-account key list is the one list', () => {
   const USER_NAMES_NOT_STORAGE_KEYS: Record<string, string> = {
     'lib/db/deviceKeyGate.ts:`canari-device-key:${userId}':
       'a Web Lock name, which holds nothing once released',
+    'lib/utils/resealOwedLock.ts:`${LOCK_PREFIX}${userId}':
+      'a Web Lock name (a re-seal owed in another tab), which holds nothing once released',
+    'lib/mail/mailWatch.svelte.ts:`canari-mail-watch-${userId}':
+      'a Web Lock name (one tab watches the mailbox), which holds nothing once released',
     'lib/db/indexeddb.ts:`CanariDB_${userId}': 'a database name - deleted by accountIndexedDbNames',
     'lib/db/sqlite.ts:`sqlite:canari_${userId}':
       'a native database path - deleted by delete_user_database',
@@ -100,6 +104,8 @@ describe('the per-account key list is the one list', () => {
       'the vault slot - removed by clearDeviceKey, which the account wipe calls',
     'lib/posts/publishQueue/publishQueue.svelte.ts:`canari-publish-queue-${userId}':
       'a Web Lock name, which holds nothing once released',
+    'lib/utils/chat/notepadMigration.ts:`canari-notepad-move:${userId}':
+      "the hash input of the moved notepad's message id, never stored",
   };
 
   it('rule 4 - no key-shaped literal interpolates a user id outside the list', () => {

@@ -2,10 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getLocale, setLocale } from '$lib/paraglide/runtime';
 import {
   matchesSelfConversationAlias,
+  resetSelfTitleNameAskForTests,
   selfConversationLabels,
   selfConversationTitle,
 } from './conversations';
 import { rankByLabels } from '$lib/search/rank';
+import { resolveUserDisplayName } from '$lib/utils/users/displayName';
+import { m } from '$lib/paraglide/messages';
+import { flushMacrotask } from '../../../test/flush';
+
+vi.mock('$lib/utils/users/displayName', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/users/displayName')>()),
+  resolveUserDisplayName: vi.fn(async () => null),
+}));
 import { missingPeerNameIds, shareCandidates } from '$lib/sharing/shareDestinations';
 import { notificationGroupName } from '$lib/utils/nativeNotification';
 
@@ -79,13 +88,30 @@ describe('"Mes notes" without a real own name', () => {
     expect(title.match(/\(Notes\)/g)).toHaveLength(1);
   });
 
-  it('warns once, however many titles are built', () => {
+  /**
+   * A DRAW BEFORE THE PROFILE IS A LOADING MOMENT, NOT A DEFECT (owner web log `1.8.3`: two W lines,
+   * each followed by the name resolving). Only the profile's ANSWER can say the name is missing.
+   */
+  it('says nothing while the own profile is still on its way, or once it brings a name', async () => {
+    resetSelfTitleNameAskForTests();
+    vi.mocked(resolveUserDisplayName).mockResolvedValueOnce('Camille DUPONT');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     selfConversationTitle('', ME);
     selfConversationTitle('', ME);
-    expect(
-      warn.mock.calls.filter((c) => String(c[0]).includes('[SELF]')).length
-    ).toBeLessThanOrEqual(1);
+    await flushMacrotask();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('[SELF]'))).toHaveLength(0);
+    expect(resolveUserDisplayName).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('warns once when the own profile answers with no name, however many titles are built', async () => {
+    resetSelfTitleNameAskForTests();
+    vi.mocked(resolveUserDisplayName).mockResolvedValueOnce(m.user_unknown_label());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    selfConversationTitle('', ME);
+    selfConversationTitle('', ME);
+    await flushMacrotask();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('[SELF]'))).toHaveLength(1);
     warn.mockRestore();
   });
 
