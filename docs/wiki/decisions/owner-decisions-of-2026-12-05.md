@@ -21,3 +21,12 @@ durability, is what the media decision answers to.
 3. **The lead takes over the five stale draft pull requests** #4125, #4179, #4265, #4289 and #4323
    and finishes them.
 4. **After the P1s, the agents focus on message reliability**: the MLS and sync P2 entries first.
+5. **The RENATER per-IP limits precondition is DROPPED.** The owner: *"on testera et on verra bien"*.
+   `MAIL_RELAY_ENABLED` in production no longer waits on a request to RENATER or the school's IT. What
+   stays is watching the relay once it is on, through its per-account caps and its typed closes
+   ([mail-client](../mail-client.md)). The precondition entry is deleted; what now gates the
+   production flip is the mail readings and the mail P2 fixes.
+6. **No estate move is ahead.** The consolidation onto the school host happened on 2026-09-24
+   ([estate-migration](../infrastructure/estate-migration.md)), so "D2 re-measured on the migration
+   target" and "the egress address of the migration target" are obsolete: D2 was measured on
+   2026-11-27 on the host production runs on today.

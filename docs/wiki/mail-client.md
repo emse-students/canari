@@ -47,7 +47,7 @@ D1 says how it is known.
 | #   | Decision | Why |
 | --- | --- | --- |
 | D1  | **Eligibility is the account's mail CLASS (`student`, `staff`), learnt from MiConnect's `school_mail` claim and stored on `users."mailClass"`**. The claim carries the account's address only if the CAS created the account and the address is on `etu.emse.fr` or `emse.fr`; the domain-to-class list is ONE contract, `libs/contracts/mail-domains.json`, held equal by a test on each side. The server keeps the class, never the address; the device keeps the address for the sign-in's prefill. **Deviation from the first design ("the account's address domain"), decided 2026-11-27**: MiConnect's `email` claim is synthetic (`<username>@canari.emse.fr`) and cannot answer, and an Alumni-created account carries the Alumni address ([eligibility](mail-client-transport.md#eligibility)) | owner (the two populations); a fact both sides read, never a status inferred |
-| D2  | **One protocol everywhere: Zimbra JSON SOAP over HTTPS to `partage.emse.fr:443`** | the production host's egress allows 443 only (measured on the CURRENT host; re-measured on the migration target before the relay goes on there, [precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)); one protocol for web and apps |
+| D2  | **One protocol everywhere: Zimbra JSON SOAP over HTTPS to `partage.emse.fr:443`** | the production host's egress allows 443 only (measured on 2026-11-27 on the host production runs on today; no estate move is ahead, [decisions](decisions/owner-decisions-of-2026-12-05.md)); one protocol for web and apps |
 | D3  | **TLS in the client: rustls, ONE crate (`frontend/mail-tls`), compiled to WASM and run by the page on EVERY platform**, the Tauri apps included: their native side carries ciphertext bytes only. **Deviation from the first design ("natively in Tauri"), decided 2026-11-27**: one TLS code path means the same bytes, the same certificate judgement and the same typed errors everywhere; the crate still builds natively, as a library, for its tests. TLS 1.3 only, the ring provider, Mozilla's roots compiled in | production-grade TLS; the prototype's `subtls` is "not ready for production" in its own words |
 | D4  | **Two transports, one client**: web = a WebSocket to a blind relay in `chat-gateway`; apps and desktop = a native TCP socket opened by Tauri. The TLS bytes are the same | the relay never terminates TLS, and the apps put no load on our server |
 | D5  | **The relay, as built**: exactly ONE destination (`MAIL_RELAY_UPSTREAM`, one `host:port`; anything else stops the gateway at boot); signed-in ELIGIBLE accounts only (D1, asked of core-service per connection); the `/api/ws` origin and token checks; **per account** at most 8 connections held (since lot 4: the screens' connection and the watcher's, two clients, a reconnect each), 20 NEW connections per rolling minute and 512 MiB over a rolling hour, both ways and all its connections together; 400 connections in all, of which new-mail watchers (declared `?use=watch`) may hold 300, the rest kept for screens; 256 MiB per connection; nginx's 10 opens per second per address in front; an idle close at 90 s, below every hop. An ACCOUNT is refused after the upgrade with a typed close code (4005 not eligible, 4006 a cap, 4007 eligibility unknown, 4008 a watcher past the watchers' share), because a browser cannot read the status of a refused upgrade. One line per connection end, naming the account by the first 8 characters of its id, with byte and TLS record counts, never content. **Deviations, decided**: the per-user byte cap became a per-CONNECTION cap plus a per-account budget over a window (lead, 2026-11-28: a per-connection cap alone let an account reopen and pull without end through the one egress address), the rate per account was added for the same address, and the refusals became close codes (lead, 2026-11-28) ([the relay](mail-client-transport.md#the-relay)) | a destructive or open proxy needs an allowlist, never a denylist; ONE egress address carries every student towards RENATER |
@@ -96,12 +96,10 @@ reversible, written here). The review's finding is in brackets.
   through ONE egress address, which RENATER sees for every student at once: one account's loop could
   spend that address's standing for all. D5 now caps each account's new connections per minute and
   its bytes over a rolling hour, server-side (`mail_relay.rs`), each refusal a typed close and each
-  line naming the account. **Before `MAIL_RELAY_ENABLED` goes on in production, RENATER's per-IP
-  limits are measured and the egress address exempted** - an owner action, in the
-  [precondition entry](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md).
+  line naming the account. RENATER's per-IP limits are NOT a precondition of the production flip (owner, 2026-12-05: "on testera et on verra bien", [decisions](decisions/owner-decisions-of-2026-12-05.md)): the relay is watched once it is on, through its per-account caps and its typed closes.
 - **D1, D3, D5 and D12 rewritten as built [F0-3]**, each deviation marked decided, with its reason
   (the table above).
-- **D2 is re-measured on the migration target host [F0-4]**: an open item of the precondition entry.
+- **D2 was measured on the host production runs on [F0-4]** (2026-11-27); the consolidation onto the school host happened on 2026-09-24, so no re-measure is owed.
 - **The MiConnect terms version moves [F1-2]**: the school address to Canari is a NEW PURPOSE, a
   material change, so `acceptedVersion` and the version literal of `45-consent.yaml` move together
   (2026-11-29, the merge day) and every account is asked once more. It moved again to `2026-11-30`
@@ -138,7 +136,7 @@ token was used; the password never entered a transcript.
 - The SOAP endpoint sends no `Access-Control-Allow-Origin`, so a web page cannot call it directly.
   The webmail sends `X-Frame-Options: sameorigin`, so it cannot be embedded.
 - **From the production host, egress to Partage on 993, 465 and 587 is blocked; 443 is open.** That
-  is the CURRENT host; the migration target is measured again (D2).
+  is the host production runs on, measured 2026-11-27 (D2).
 - The account's features: filters are enabled but **forwarding in filters is disabled**; the new-mail
   alert to an address is enabled (`zimbraFeatureNewMailNotificationEnabled`); app-specific passwords
   are enabled but two-factor is unavailable, so they are probably unusable; ActiveSync and the Zextras
@@ -178,5 +176,5 @@ there is nothing to host. Framing the school's webmail is blocked by its own hea
 ## Open
 
 - The date a student's or staff member's mailbox closes after they leave, to warn before D8 fires.
-- Before production: RENATER's per-IP limits and the egress exemption, D2 on the migration target, and
-  the register line ([precondition](backlog.d/the-mail-relay-before-production-renater-limits-and-the-register.md)).
+- Before production: the mail readings and the mail P2 fixes (no RENATER request, no re-measure of D2;
+  the register line is already in).
