@@ -115,6 +115,8 @@ describe('loadExistingConversations when the suspension cut the catch-up', () =>
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failure = cutBySuspension();
     await restore({
+      // Held: the batch primes only the groups the replay would walk.
+      getLocalGroups: vi.fn(() => ['g1']),
       fetchHistoryBatch: vi.fn(async () => {
         throw failure;
       }),

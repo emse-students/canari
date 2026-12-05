@@ -822,7 +822,29 @@ export async function replayConversationHistory(params: {
   // (missing commit) is forked behind the server. We capture the epoch on entry to tell a real
   // gap from a transient one that a catch-up commit resolves during this same replay.
   const groupWasLocal = holdsGroupState(mlsService, id);
-  const epochBefore = groupWasLocal ? mlsService.getEpoch(id) : -1;
+  /**
+   * A GROUP THIS DEVICE DOES NOT HOLD IS NOT WALKED: nothing fetched, nothing consumed, the cursor
+   * unmoved (2026-12-05).
+   *
+   * Every frame would be refused (`Group not found`) and the walk's `finally` consumed each refusal:
+   * row marked seen, stream cursor past it. For a device ADMITTED whose Welcome has not landed yet,
+   * the frames from its Welcome's epoch on become readable the moment it lands - and the replay the
+   * landing fires (`onWelcomeProcessed`, forced) started after them, so they existed here only if a
+   * peer re-sent them (principle 2, the essential is never lost). The live path already answers the
+   * same fact the opposite way (`dispositionOfUnreadableFrame`: no ACK, "the join has not landed").
+   * It also cost a decrypt session per walk for nothing - on the web the global MLS mutex and a
+   * whole-client snapshot shipped to a worker - and one refusal line per frame.
+   *
+   * WHY it is not held, this line cannot know (a join in flight, a state dropped on a removal, a
+   * group never joined), so it states the fact and nothing else.
+   */
+  if (!groupWasLocal) {
+    log(
+      `[HISTORY] ${id.slice(0, 8)}... archive replay not run (held: false) - nothing fetched, nothing consumed, stream cursor unmoved`
+    );
+    return undefined;
+  }
+  const epochBefore = mlsService.getEpoch(id);
   let sawEpochGap = false;
   /**
    * A frame in this replay will never be readable here, so a peer has to re-encrypt it. Carried to

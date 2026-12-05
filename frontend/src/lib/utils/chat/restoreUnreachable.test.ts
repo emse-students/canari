@@ -107,6 +107,8 @@ describe('the restore against a server that got no answer', () => {
   it('skips every archive replay when the batch got no answer, says so once, and hands them on', async () => {
     const conversations = new SvelteMap<string, Conversation>();
     const service = mls({
+      // Held: the batch primes only the groups the replay would walk.
+      getLocalGroups: vi.fn(() => ['g-1', 'g-2']),
       fetchHistoryBatch: vi.fn(async () =>
         noAnswer(new TransportFailureError(new TypeError('Failed to fetch')))
       ),
@@ -138,6 +140,17 @@ describe('the restore against a server that got no answer', () => {
 
     expect(service.fetchHistoryBatch).not.toHaveBeenCalled();
     expect(replay).not.toHaveBeenCalled();
+  });
+
+  it('primes the batch only for the groups this device holds - the replay walks no other', async () => {
+    const conversations = new SvelteMap<string, Conversation>();
+    const service = mls({ getLocalGroups: vi.fn(() => ['g-1']) });
+
+    await restore(conversations, service);
+
+    expect(service.fetchHistoryBatch).toHaveBeenCalledExactlyOnceWith([
+      { groupId: 'g-1', afterStreamId: undefined },
+    ]);
   });
 
   it('keeps the per-group replay for groups a chunk left out on an ANSWER', async () => {

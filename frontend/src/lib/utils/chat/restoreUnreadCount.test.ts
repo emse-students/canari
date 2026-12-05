@@ -170,6 +170,8 @@ describe('the unread count a load derives', () => {
     const store = durableStore();
     store.messages.push(row('m1', 'bob', 1_000));
     const service = mls({
+      // Held: the batch primes only the groups the replay would walk.
+      getLocalGroups: vi.fn(() => ['g-1']),
       fetchHistoryBatch: vi.fn(async () => {
         connectivity.notifyServerUnreachable('test');
         throw new TransportFailureError(new TypeError('Failed to fetch'));

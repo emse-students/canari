@@ -24,6 +24,7 @@ import { isTransportFailure } from '$lib/utils/transportFailure';
 import { isSuspendedFailure } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { buildUserGroupSyncIndex } from './groupSyncEligibility';
+import { holdsGroupState } from './groupUsability';
 import { migrateFromLocalStorage } from '../migration';
 import type { IMlsService } from '$lib/mlsService';
 import type { Conversation, ConversationLifecycle, ConversationType } from '$lib/types';
@@ -1650,19 +1651,22 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
       const replayMetas = mergedConvMetas.filter((m) => !isChannelConversationId(m.id));
       let batchFirstPages: Map<string, import('$lib/mls-client/historyTypes').HistoryPage> =
         new Map();
-      if (unreachable === null && replayMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
+      // Only the groups this device holds: the replay walks no other (`replayConversationHistory`),
+      // so a page primed for one is fetched to be dropped.
+      const primedMetas = replayMetas.filter((meta) => holdsGroupState(ctx.mlsService, meta.id));
+      if (unreachable === null && primedMetas.length > 0 && ctx.mlsService.fetchHistoryBatch) {
         try {
           batchFirstPages = await ctx.mlsService.fetchHistoryBatch(
-            replayMetas.map((meta) => ({
+            primedMetas.map((meta) => ({
               groupId: meta.id,
               afterStreamId: readHistoryStreamCursor(ctx.userId, meta.id),
             }))
           );
           // Naming the request count, not "1 request": the list is chunked at
           // HISTORY_BATCH_MAX_GROUPS, and a gap between asked and primed is a refused chunk.
-          const requests = Math.ceil(replayMetas.length / HISTORY_BATCH_MAX_GROUPS);
+          const requests = Math.ceil(primedMetas.length / HISTORY_BATCH_MAX_GROUPS);
           ctx.log(
-            `[CATCHUP] batch history: ${batchFirstPages.size}/${replayMetas.length} group(s) ` +
+            `[CATCHUP] batch history: ${batchFirstPages.size}/${primedMetas.length} group(s) ` +
               `primed in ${requests} request(s)`
           );
         } catch (e) {
