@@ -451,13 +451,38 @@ export class MailStore {
    * list at once, and resolves `queued`; the outbox replays it (a SET, so twice is once). AND WHILE ANY
    * ACTION IS OWED, every new one goes through the outbox too, behind it: sent directly, a newer action
    * would be overwritten by the older owed one replayed after it.
+   *
+   * ONE ACTION IS DECIDED AT A TIME (review of #4463, SF2): each press waits, in order, until the one
+   * before it is either answered by the server or written to the outbox - so an action whose direct
+   * call fails and is being sealed is never overtaken by a newer direct one. Only that decision is
+   * ordered; the drain of an owed action runs after it ({@link settleOwed}).
    */
   async act(
     op: MailActionOp,
     ids: readonly string[] = this.selected,
     folderId?: string
   ): Promise<'applied' | 'queued'> {
-    const targets = [...ids];
+    const decided = this.actTurn.then(() => this.decide(op, [...ids], folderId));
+    this.actTurn = decided.then(
+      () => undefined,
+      () => undefined
+    );
+    const outcome = await decided;
+    return typeof outcome === 'string' ? outcome : this.settleOwed(outcome.slot);
+  }
+
+  /** The press before this one, decided (answered, or written to the outbox): see {@link act}. */
+  private actTurn: Promise<void> = Promise.resolve();
+
+  /**
+   * Makes `op` on `targets`, directly or by owing it: `applied`, or the slot of the owed entry. Runs
+   * alone ({@link act}).
+   */
+  private async decide(
+    op: MailActionOp,
+    targets: string[],
+    folderId: string | undefined
+  ): Promise<'applied' | { slot: string }> {
     Log.d('MAIL-STORE', `act ${op} on ${targets.length}`);
     if (targets.length === 0) return 'applied';
     const generation = this.generation;
@@ -470,9 +495,14 @@ export class MailStore {
         return this.owe(op, targets, folderId, listedRole);
       }
       // Nothing may be queued now (the password no longer remembered): what is owed is replayed
-      // FIRST, then this one is made directly - the order holds either way.
+      // FIRST, then this one is made directly - unless something is STILL owed, which it would
+      // overtake: then it is refused as never sent, and the reader may press again.
       Log.d('MAIL-STORE', `act ${op}: actions are owed - they are replayed first`);
       await outbox.drain();
+      if (outbox.owesActions()) {
+        Log.w('MAIL-STORE', `act ${op}: actions are still owed and none may be queued - not sent`);
+        throw new MailError('not_sent', 'behind-owed-actions');
+      }
     }
     try {
       await this.api.act('conversation', op, targets, { folderId, listedRole });
@@ -499,17 +529,16 @@ export class MailStore {
   }
 
   /**
-   * Writes `op` to the outbox, applies it to the list now - the read state too, which the server
-   * would otherwise count - then drains it: `applied` once the server answered it, `queued` while it
-   * is owed. Throws the typed failure when it could not be written (`device_storage`, or nothing may
-   * be queued): nothing was applied then.
+   * Writes `op` to the outbox and applies it to the list now - the read state too, which the server
+   * would otherwise count. Resolves the slot, which {@link settleOwed} drains. Throws the typed failure
+   * when it could not be written (`device_storage`, or nothing may be queued): nothing was applied.
    */
   private async owe(
     op: MailActionOp,
     targets: string[],
     folderId: string | undefined,
     listedRole: string | null
-  ): Promise<'applied' | 'queued'> {
+  ): Promise<{ slot: string }> {
     const outbox = this.local?.outbox;
     if (!outbox) throw new MailError('not_signed_in', 'no-outbox');
     const slot = await outbox.queueAction(op, targets, folderId ?? null, listedRole);
@@ -518,7 +547,16 @@ export class MailStore {
     this.keepActedThreads(op, targets);
     this.applyLocally(op, targets, folderId);
     this.keepListCopy();
-    // Answered: the drain's `acts_settled` reads the list again (`afterReplay`).
+    return { slot };
+  }
+
+  /**
+   * Drains an owed action: `applied` once the server answered it (the drain's `acts_settled` reads
+   * the list again, `afterReplay`), `queued` while it is owed.
+   */
+  private async settleOwed(slot: string): Promise<'applied' | 'queued'> {
+    const outbox = this.local?.outbox;
+    if (!outbox) return 'queued';
     return (await outbox.settle(slot)) ? 'applied' : 'queued';
   }
 

@@ -7647,7 +7647,7 @@
   "mail_error_not_signed_in": "Your mailbox is not open.",
   "mail_error_transport": "The mail server does not answer. Check your connection.",
   "mail_error_server": "The mail server returned an error.",
-  "mail_error_not_sent": "The request did not go out: the connection dropped first. You can try again safely, nothing will be done twice.",
+  "mail_error_not_sent": "The request did not go out: no connection to the mail server. You can try again safely, nothing will be done twice.",
   "mail_error_incompatible": "This version of Canari cannot talk to the school mail server. Update the app.",
   "mail_error_wait_lost": "Watching for new mail stopped. It resumes by itself.",
   "mail_notif_public_title": "New mail",
@@ -7840,5 +7840,8 @@
       }
     }
   ],
-  "mail_signout_owed_confirm_label": "Sign out anyway"
+  "mail_signout_owed_confirm_label": "Sign out anyway",
+  "mail_outbox_act_refused": "An action was not applied: {reason}",
+  "mail_outbox_act_uncertain": "The mail server did not confirm an action",
+  "mail_outbox_act_retry": "Try again"
 }

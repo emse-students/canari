@@ -119,7 +119,8 @@
   const account = $derived(session.kind === 'ready' ? session.account : store.deviceAccount);
   const outbox = $derived(client.outbox);
   const owedSends = $derived(outbox.items.filter((i) => i.kind === 'send' && !i.held).length);
-  const heldSends = $derived(outbox.items.filter((i) => i.kind === 'send' && i.held));
+  /** The sends and actions held for the reader (refused, or uncertain), each with its way out. */
+  const heldItems = $derived(outbox.items.filter((i) => i.held));
 
   /** What a drain did to an item nobody waits on: said once. */
   function onOutboxEvent(event: OutboxEvent) {
@@ -134,8 +135,12 @@
             : m.mail_outbox_refused_toast({ reason: mailErrorText(event.hold.failure) })
         );
         break;
-      case 'act_refused':
-        showToast(mailErrorText(event.failure));
+      case 'act_held':
+        showToast(
+          event.hold.verdict === 'uncertain'
+            ? m.mail_outbox_act_uncertain()
+            : m.mail_outbox_act_refused({ reason: mailErrorText(event.hold.failure) })
+        );
         break;
       case 'acts_settled':
         break;
@@ -168,7 +173,10 @@
     };
   }
 
-  /** "Renvoyer" on an uncertain send: owed again under the same suid, the reader having checked. */
+  /**
+   * "Renvoyer" on an uncertain send (owed again under the same suid, the reader having checked), or
+   * "Réessayer" on an uncertain action.
+   */
   async function resend(slot: string) {
     Log.d('MAIL-UI', 'an uncertain send is sent again by the reader');
     try {
@@ -496,15 +504,26 @@
       </Button>
     </div>
   {/if}
-  {#each heldSends as item (item.slot)}
+  {#each heldItems as item (item.slot)}
     {@const hold = item.held!}
     {@const subject = item.subject || m.mail_no_subject()}
     <div
       class="flex flex-wrap items-center gap-2 px-4 pb-2"
       role="alert"
-      data-mail-outbox-held={hold.verdict}
+      data-mail-outbox-held={`${item.kind}-${hold.verdict}`}
     >
-      {#if hold.verdict === 'uncertain'}
+      {#if item.kind === 'act'}
+        <p class="text-red-err min-w-0 flex-1 text-sm break-words">
+          {hold.verdict === 'uncertain'
+            ? m.mail_outbox_act_uncertain()
+            : m.mail_outbox_act_refused({ reason: mailErrorText(hold.failure) })}
+        </p>
+        {#if hold.verdict === 'uncertain'}
+          <Button variant="soft" onclick={() => void resend(item.slot)}>
+            {m.mail_outbox_act_retry()}
+          </Button>
+        {/if}
+      {:else if hold.verdict === 'uncertain'}
         <div class="min-w-0 flex-1 text-sm break-words">
           <p class="text-text-main">{m.mail_outbox_uncertain({ subject })}</p>
           <p class="text-text-muted">{m.mail_outbox_uncertain_hint()}</p>

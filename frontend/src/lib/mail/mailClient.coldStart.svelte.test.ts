@@ -137,6 +137,7 @@ describe('a cold start that opens the mailbox before the device key is unlocked'
       to: [{ address: 'bde@etu.emse.fr', name: null }],
       subject: 'Hors ligne',
     });
-    expect(sent).toEqual({ kind: 'queued', cause: 'transport' });
+    // The connection never opened: typed not_sent at the throw, nothing could have left (SF4).
+    expect(sent).toEqual({ kind: 'queued', cause: 'not_sent' });
   });
 });

@@ -406,6 +406,43 @@ describe('MailStore - the copy kept on the device (decision 14)', () => {
     expect(outbox.owesActions()).toBe(false);
   });
 
+  it('an action being sealed after a failed call is never overtaken by a newer press (SF2)', async () => {
+    const base = setup();
+    const { store } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    const real = base.api.act.bind(base.api);
+    const landed: string[] = [];
+    let cut!: (e: unknown) => void;
+    const act = vi.spyOn(base.api, 'act');
+    // The first call hangs, then the connection drops under it; every later one lands.
+    act.mockImplementationOnce(() => new Promise((_, reject) => (cut = reject)));
+    act.mockImplementation(async (...args: Parameters<MailApi['act']>) => {
+      landed.push(args[1]);
+      return real(...args);
+    });
+    const older = store.act('flag', ['c1']);
+    await vi.waitFor(() => expect(act).toHaveBeenCalledOnce());
+    const newer = store.act('unflag', ['c1']);
+    cut(new MailError('transport', 'socket-closed'));
+    await Promise.all([older, newer]);
+    expect(landed).toEqual(['flag', 'unflag']);
+    expect(mailOutboxKeys('u')).toEqual([]);
+  });
+
+  it('owed actions that cannot be replayed now, with nothing queueable, refuse a new one as never sent (SF2)', async () => {
+    const base = setup();
+    const { store, outbox } = withLocal(base);
+    await base.session.signIn(ADDRESS, 'pw', true);
+    await store.openFolder('2');
+    await outbox.queueAction('flag', ['c1'], null, 'inbox');
+    vi.spyOn(outbox, 'canQueue').mockReturnValue(false);
+    const act = vi.spyOn(base.api, 'act').mockRejectedValue(new MailError('transport', 'x'));
+    await expect(store.act('unflag', ['c2'])).rejects.toMatchObject({ kind: 'not_sent' });
+    // Only the owed one was tried: the new one never went direct ahead of it.
+    expect(act.mock.calls.map((c) => c[1])).toEqual(['flag']);
+  });
+
   it('a thread read offline is KEPT read: reopening it owes nothing more', async () => {
     const first = setup();
     const online = withLocal(first);

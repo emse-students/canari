@@ -389,10 +389,11 @@ describe('from sign-in to sign-out', () => {
     const { signOutByChoice } = await import('$lib/stores/auth');
     const { confirmStore, resolveConfirm } = await import('$lib/stores/confirm.svelte');
     const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
-    // Two sends and one action owed by the mail outbox (sealed entries; only their keys are read).
+    // Two sends and one action owed by the mail outbox (sealed entries; only their keys are read) -
+    // one send another account's: the sign-out erases every account's, so it counts every one.
     localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000001:send:a'), 'x');
     localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000002:act:b'), 'x');
-    localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000003:send:c'), 'x');
+    localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-2', '000000000003:send:c'), 'x');
     const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -410,6 +411,9 @@ describe('from sign-in to sign-out', () => {
     resolveConfirm(true);
     await confirmed;
     expect(gotoMock).toHaveBeenCalledWith('/login', { replace: true });
+    // Chosen: the user store's sweep (mocked here) erases the owed mail, every account's.
+    const { clearUserLocally } = await import('$lib/stores/user');
+    expect(vi.mocked(clearUserLocally).mock.calls.at(-1)?.[0]?.keepOwedMail).toBeFalsy();
     vi.unstubAllGlobals();
   });
 

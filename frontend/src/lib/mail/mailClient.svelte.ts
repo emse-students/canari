@@ -201,7 +201,10 @@ export class MailClient {
    * Signs the mailbox out and stops the store following it. `keepRemembered` keeps the sealed
    * password (the server's switch turned off only - `MailSession.signOut`).
    */
-  async end(reason: string, options: { keepRemembered?: boolean } = {}): Promise<void> {
+  async end(
+    reason: string,
+    options: { keepRemembered?: boolean; keepOwedMail?: boolean } = {}
+  ): Promise<void> {
     Log.d('MAIL', `mail client ended (${reason})`);
     this.stopFollowingScreen?.();
     this.stopFollowingScreen = null;
@@ -234,7 +237,7 @@ let unregister: (() => void) | null = null;
 /** Ends the current client, if any (a Canari sign-out, an account switch, the switch off). */
 async function endCurrent(
   reason: string,
-  options: { keepRemembered?: boolean } = {}
+  options: { keepRemembered?: boolean; keepOwedMail?: boolean } = {}
 ): Promise<void> {
   const client = current;
   if (!client) return;
@@ -260,7 +263,7 @@ function mailClientFor(
   }
   const client = build(userId);
   current = client;
-  unregister = registerMailSignOut((reason) => endCurrent(reason));
+  unregister = registerMailSignOut((reason, options) => endCurrent(reason, options));
   return client;
 }
 

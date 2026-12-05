@@ -40,8 +40,12 @@ import type { MailActionOp, OutgoingMessage } from './mailTypes';
  * the reader, who takes it back into the composer or deletes it. A send whose answer came back
  * UNREADABLE (a proxy 502/504, a 200 with no id) or failed in a way no layer typed may have left: it
  * is HELD `uncertain`, shown as such, and sent again only by the reader's "Renvoyer", under the same
- * suid. Only what says the network or the session is not there NOW ({@link mailFailureWaits}) leaves
- * an entry owed. No timer: a drain runs when the session turns ready, when the app comes back on
+ * suid. An action refused, or whose answer is unreadable, is held the same way and shown with
+ * "Supprimer" (and "Réessayer" when uncertain). Only what says the network or the session is not there
+ * NOW ({@link mailFailureWaits}) leaves an entry owed and stops the drain; the server asking for one
+ * request again (`try_again`) holds that item alone. THE ORDER IS PER CONVERSATION: an item held or
+ * waiting keeps behind it only the later entries on the same conversation, so one item the server
+ * keeps refusing can never stand in front of the others. No timer: a drain runs when the session turns ready, when the app comes back on
  * screen or back online, and after every enqueue - each an event, and the attempt is what proves the
  * network.
  *
@@ -68,7 +72,10 @@ const store = sealedDraftStore({
   unopenable: 'park',
 });
 
-/** Why a send is held out of the drain: `refused` by Partage, or `uncertain` (it may have left). */
+/**
+ * Why an item is held out of the drain, for the reader to decide: `refused` by Partage, or
+ * `uncertain` (the answer could not be read: a send may have left, an action may have applied).
+ */
 export interface OutboxHold {
   verdict: 'refused' | 'uncertain';
   failure: MailErrorKind;
@@ -95,6 +102,8 @@ export type OutboxEntry =
       ids: string[];
       folderId: string | null;
       listedRole: string | null;
+      /** Why the drain leaves it to the reader; `null` while it is owed. */
+      held: OutboxHold | null;
     };
 
 /** What the screens show of the outbox: no body, no recipient. */
@@ -109,8 +118,8 @@ export interface OutboxItem {
 export type OutboxEvent =
   | { kind: 'sent' }
   | { kind: 'send_held'; hold: OutboxHold }
-  | { kind: 'act_refused'; failure: MailErrorKind }
-  /** Owed actions the server answered (applied, refused or gone): the lists are read again. */
+  | { kind: 'act_held'; hold: OutboxHold }
+  /** Owed actions settled (applied, gone, held or discarded): the lists are read again. */
   | { kind: 'acts_settled'; count: number };
 
 /**
@@ -139,12 +148,12 @@ export function mailFailureWaits(kind: MailErrorKind): boolean {
 type Verdict = 'wait' | 'gone' | 'refused' | 'uncertain';
 
 /**
- * What a drain does with a failure: `wait` (owed, the drain stops - the next items would meet the
- * same), `gone` (an action on an item the mailbox no longer holds: nothing is owed), `refused` (an
- * answer about THIS item), `uncertain` (a send that may have left). A failure that is about the
- * account rather than the item (a closed or ineligible account, a password to type, a TLS this build
- * cannot speak) also waits: the item is not at fault, and the session's own state says what is
- * missing. An action is a SET, so one whose answer is unreadable simply waits for the next drain.
+ * What a drain does with a failure: `wait` (owed), `gone` (an action on an item the mailbox no longer
+ * holds: nothing is owed), `refused` (an answer about THIS item), `uncertain` (it may have been
+ * carried out). A failure that is about the account rather than the item (a closed or ineligible
+ * account, a password to type, a TLS this build cannot speak) also waits: the item is not at fault,
+ * and the session's own state says what is missing. Refused and uncertain items are HELD for the
+ * reader, sends and actions alike - so no item the server keeps refusing can stay in the way.
  */
 function verdictOf(kind: MailErrorKind, entry: OutboxEntry['kind']): Verdict {
   if (mailFailureWaits(kind)) return 'wait';
@@ -159,7 +168,7 @@ function verdictOf(kind: MailErrorKind, entry: OutboxEntry['kind']): Verdict {
     case 'wait_lost':
       return 'wait';
     case 'answer_unreadable':
-      return entry === 'send' ? 'uncertain' : 'wait';
+      return 'uncertain';
     case 'internal':
       return entry === 'send' ? 'uncertain' : 'refused';
     case 'not_found':
@@ -179,11 +188,36 @@ function provesNotRun(kind: MailErrorKind): boolean {
 }
 
 /**
- * A refused send as "Reprendre" opens it in the composer: the SAME suid (Zimbra forgets a suid it
- * refused, so it sends it then, while a fresh one could deliver twice a message whose refusal followed
- * a send that left), and, when Zimbra no longer holds its uploads (`upload_expired`: it keeps one 15
- * minutes after its last use, D14), without the uploaded attachments - `dropped` says how many, for
- * the reader. The parts forwarded from a message already in the mailbox are not uploads: they stay.
+ * Whether a wait is about THIS item only (the server asked for this request again), not about the
+ * network or the session: the drain then goes on with the items that do not touch it.
+ */
+function waitIsTheItems(kind: MailErrorKind): boolean {
+  return kind === 'try_again';
+}
+
+/**
+ * What an entry touches, for the per-item order: a send only itself, an action its conversations.
+ * Two entries that share nothing do not wait for each other.
+ */
+function touched(entry: OutboxEntry): string[] {
+  return entry.kind === 'send'
+    ? [`send:${entry.message.suid}`]
+    : entry.ids.map((id) => `conv:${id}`);
+}
+
+/**
+ * A refused send as "Reprendre" opens it in the composer.
+ *
+ * THE SAME SUID: a refusal is an answer that the send did not happen, and Zimbra forgets a suid it
+ * refused (`clearPendingSend`), so the same suid sends it. One message then keeps ONE identity across
+ * every attempt: were a failure ever classified "refused" when it was not, Zimbra's suid memory would
+ * still answer "already sent" instead of delivering a second copy - which a fresh suid would.
+ *
+ * WITHOUT ITS UPLOADS when Zimbra no longer holds them (`upload_expired`: it keeps one 15 minutes
+ * after its last use, D14). The fault names ONE upload (the first it missed), and the uploads of one
+ * message were made and last used together, so they age together: all of them are dropped, never a
+ * guess at which one survived - `dropped` says how many, for the reader. The parts forwarded from a
+ * message already in the mailbox are not uploads: they stay.
  */
 export function retakenMessage(
   kept: OutgoingMessage,
@@ -215,7 +249,12 @@ function isEntry(raw: unknown): raw is OutboxEntry {
       (e.held === null || isHold(e.held))
     );
   }
-  return e.kind === 'act' && typeof e.op === 'string' && Array.isArray(e.ids);
+  return (
+    e.kind === 'act' &&
+    typeof e.op === 'string' &&
+    Array.isArray(e.ids) &&
+    (e.held === null || isHold(e.held))
+  );
 }
 
 /** What the outbox needs from its mail client. */
@@ -271,9 +310,17 @@ export class MailOutbox {
   private readonly awaited = new Set<string>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
   private readonly outcomes = new Map<string, Outcome>();
-  /** Holds whose sealed mark could not be written: kept out of the drain for this document's life. */
+  /**
+   * Holds whose sealed mark could not be written (the storage refuses every write): kept out of the
+   * drain for this document's life. The last resort, and said at ERROR: another tab or a reload does
+   * not see it and replays the item - a refused one is refused again (a refusal is the server's
+   * verdict on the request, not a moment), an uncertain send goes under its suid.
+   */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
   private readonly heldInMemory = new Map<string, OutboxHold>();
+  /** The sealed text of each entry the last refresh found unopenable: discarded only if unchanged. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a template
+  private readonly unopenableSeen = new Map<string, string>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- subscribers, never read by a template
   private readonly listeners = new Set<(event: OutboxEvent) => void>();
 
@@ -375,7 +422,15 @@ export class MailOutbox {
     if (!mailbox || !this.deps.deviceKey()) {
       throw new MailError('not_signed_in', 'outbox-not-queueable');
     }
-    const entry: OutboxEntry = { kind: 'act', mailbox, op, ids: [...ids], folderId, listedRole };
+    const entry: OutboxEntry = {
+      kind: 'act',
+      mailbox,
+      op,
+      ids: [...ids],
+      folderId,
+      listedRole,
+      held: null,
+    };
     const slot = this.slotFor('act', crypto.randomUUID());
     const put = await this.put(slot, entry, false);
     void this.refresh();
@@ -402,34 +457,48 @@ export class MailOutbox {
   }
 
   /**
-   * "Renvoyer" on an uncertain send: owed again under the SAME suid (Zimbra answers one it already
-   * sent with that send's id), then drained.
+   * "Renvoyer" / "Réessayer" on a held item: owed again, then drained - a send under the SAME suid
+   * (Zimbra answers one it already sent with that send's id), an action as the SET it is.
    */
   async resend(slot: string): Promise<void> {
     const entry = await this.read(slot);
-    if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'send') return;
-    Log.i('MAIL-OUTBOX', 'an uncertain send is owed again by the reader, same suid');
+    if (entry === 'absent' || entry === 'unopenable') return;
+    Log.i('MAIL-OUTBOX', `a held ${entry.kind} is owed again by the reader`);
     this.heldInMemory.delete(slot);
     const put = await this.put(slot, { ...entry, held: null }, true);
     if (put === 'failed') throw new MailError('device_storage', 'outbox-resend');
     await this.drain();
   }
 
-  /** Forgets one item (a held send deleted by the reader, or taken back and settled). */
+  /**
+   * Forgets one item (a held send or action deleted by the reader, or a send taken back and settled).
+   * An action dropped this way was applied to the list ahead of the server: the list is read again.
+   */
   discard(slot: string): void {
     Log.d('MAIL-OUTBOX', 'an item is discarded');
     this.heldInMemory.delete(slot);
     store.clear(this.deps.userId, slot, this.storage);
+    if (outboxSlotKind(slot) === 'act') this.tell({ kind: 'acts_settled', count: 1 });
     void this.refresh();
   }
 
-  /** Forgets the parked entries (the reader's choice: they no longer open on this device). */
+  /**
+   * Forgets the parked entries (the reader's choice: they no longer open on this device). Each is
+   * read AGAIN under the key held now, and dropped only if it still does not open AND its sealed text
+   * is the one the screen counted: an entry another tab re-sealed under a new key since is not one
+   * this tab may call unreadable.
+   */
   async discardUnreadable(): Promise<void> {
     for (const slot of this.slots()) {
-      if ((await this.read(slot)) === 'unopenable') {
-        Log.w('MAIL-OUTBOX', 'a parked entry is discarded by the reader');
-        store.clear(this.deps.userId, slot, this.storage);
+      const seen = this.unopenableSeen.get(slot);
+      if (seen === undefined) continue;
+      const now = this.storage.getItem(ACCOUNT_KEY.mailOutbox(this.deps.userId, slot));
+      if (now !== seen || (await this.read(slot)) !== 'unopenable') {
+        Log.d('MAIL-OUTBOX', 'a parked entry changed or opens now - kept');
+        continue;
       }
+      Log.w('MAIL-OUTBOX', 'a parked entry is discarded by the reader');
+      store.clear(this.deps.userId, slot, this.storage);
     }
     await this.refresh();
   }
@@ -460,28 +529,28 @@ export class MailOutbox {
   async refresh(): Promise<void> {
     const generation = ++this.refreshGeneration;
     const items: OutboxItem[] = [];
-    let unreadable = 0;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, never read by a template
+    const unopenable = new Map<string, string>();
     for (const slot of this.slots()) {
+      const raw = this.storage.getItem(ACCOUNT_KEY.mailOutbox(this.deps.userId, slot));
       const entry = await this.read(slot);
       if (entry === 'absent') continue;
       if (entry === 'unopenable') {
-        unreadable++;
+        if (raw !== null) unopenable.set(slot, raw);
         continue;
       }
-      items.push(
-        entry.kind === 'send'
-          ? {
-              slot,
-              kind: 'send',
-              subject: entry.message.subject,
-              held: this.heldInMemory.get(slot) ?? entry.held,
-            }
-          : { slot, kind: 'act', subject: '', held: null }
-      );
+      items.push({
+        slot,
+        kind: entry.kind,
+        subject: entry.kind === 'send' ? entry.message.subject : '',
+        held: this.heldInMemory.get(slot) ?? entry.held,
+      });
     }
     if (generation !== this.refreshGeneration) return;
     this.items = items;
-    this.unreadable = unreadable;
+    this.unopenableSeen.clear();
+    for (const [slot, raw] of unopenable) this.unopenableSeen.set(slot, raw);
+    this.unreadable = unopenable.size;
   }
 
   /** `kind:id` behind a sequence, so the keys sort in the order the items were owed. */
@@ -557,11 +626,14 @@ export class MailOutbox {
     }
   }
 
-  /** Holds a send out of the drain, durably when it can be, in memory when it cannot. */
-  private async hold(slot: string, entry: OutboxEntry & { kind: 'send' }, hold: OutboxHold) {
+  /** Holds an item out of the drain, durably when it can be, in memory when it cannot. */
+  private async hold(slot: string, entry: OutboxEntry, hold: OutboxHold) {
     const put = await this.put(slot, { ...entry, held: hold }, true);
     if (put === 'failed') {
-      Log.w('MAIL-OUTBOX', `ERROR: a ${hold.verdict} send is held in memory only - not replayed`);
+      Log.w(
+        'MAIL-OUTBOX',
+        `ERROR: a ${hold.verdict} ${entry.kind} is held in memory only - another tab or a reload replays it`
+      );
       this.heldInMemory.set(slot, hold);
     }
   }
@@ -577,6 +649,12 @@ export class MailOutbox {
     if (slots.length === 0) return;
     Log.d('MAIL-OUTBOX', `drain: ${slots.length} item(s) owed`);
     let settled = 0;
+    // THE ORDER IS PER ITEM: what an earlier entry still holds (held, or told to wait by the server)
+    // keeps every later entry on the same conversation behind it, and nothing else.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, never read by a template
+    const blocked = new Set<string>();
+    const isBlocked = (entry: OutboxEntry) => touched(entry).some((key) => blocked.has(key));
+    const block = (entry: OutboxEntry) => touched(entry).forEach((key) => blocked.add(key));
     for (const slot of slots) {
       const entry = await this.read(slot);
       if (entry === 'absent' || entry === 'unopenable') continue;
@@ -584,7 +662,18 @@ export class MailOutbox {
         Log.d('MAIL-OUTBOX', 'drain: an item of another mailbox is left for it');
         continue;
       }
-      if (entry.kind === 'send' && (entry.held || this.heldInMemory.has(slot))) continue;
+      if (entry.held || this.heldInMemory.has(slot)) {
+        block(entry);
+        continue;
+      }
+      if (isBlocked(entry)) {
+        Log.d(
+          'MAIL-OUTBOX',
+          `drain: an owed ${entry.kind} waits behind an earlier one on its item`
+        );
+        block(entry);
+        continue;
+      }
       if (entry.kind === 'send') {
         if (entry.attempts > 0) {
           Log.w(
@@ -620,18 +709,30 @@ export class MailOutbox {
           if (entry.kind === 'send' && provesNotRun(failure.kind)) {
             await this.put(slot, entry, true);
           }
+          // The server asked for THIS request again: the items that do not touch it go on. The
+          // network or the session gone: every later item would meet the same, the drain stops.
+          if (waitIsTheItems(failure.kind)) {
+            block(entry);
+            continue;
+          }
           break;
         }
-        if (entry.kind === 'act') {
+        if (verdict === 'gone') {
           settled++;
           store.clear(this.deps.userId, slot, this.storage);
-          if (verdict !== 'gone') this.tell({ kind: 'act_refused', failure: failure.kind });
           continue;
         }
         const hold: OutboxHold = {
           verdict: verdict === 'uncertain' ? 'uncertain' : 'refused',
           failure: failure.kind,
         };
+        block(entry);
+        if (entry.kind === 'act') {
+          settled++;
+          await this.hold(slot, entry, hold);
+          this.tell({ kind: 'act_held', hold });
+          continue;
+        }
         await this.hold(slot, { ...entry, attempts: entry.attempts + 1 }, hold);
         if (this.awaited.has(slot)) {
           this.outcomes.set(

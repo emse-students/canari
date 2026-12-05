@@ -44,10 +44,7 @@ export interface SealedDraftKind {
 export type SealedWrite = 'written' | 'superseded' | 'quota' | 'failed';
 
 /** What a read found: the value, nothing, or an entry that is there and will not open (parked). */
-export type SealedRead =
-  | { state: 'kept'; value: unknown }
-  | { state: 'absent' }
-  | { state: 'unopenable' };
+type SealedRead = { state: 'kept'; value: unknown } | { state: 'absent' } | { state: 'unopenable' };
 
 /** The entry points of one kind of sealed draft. */
 export interface SealedDraftStore {

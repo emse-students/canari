@@ -38,10 +38,19 @@ export function outboxSlots(userId: string, storage: Storage = localStorage): st
   return found.sort();
 }
 
+/** Every account's outbox key starts with this (the builder's `<id>:<slot>` both empty, one colon less). */
+const EVERY_OUTBOX = ACCOUNT_KEY.mailOutbox('', '').slice(0, -1);
+
 /**
- * How many sends of `userId` are on this device and not answered (owed or held): what a Canari
- * sign-out would erase, said in its confirmation before it does.
+ * How many sends are on this device and not answered (owed or held), EVERY ACCOUNT's: exactly what
+ * a chosen Canari sign-out erases (`clearLocalDrafts` sweeps the outbox prefix of every account), said
+ * in its confirmation before it does. Read from the keys alone: the PIN gate's sign-out has no key.
  */
-export function owedMailSendCount(userId: string, storage: Storage = localStorage): number {
-  return outboxSlots(userId, storage).filter((slot) => outboxSlotKind(slot) === 'send').length;
+export function owedMailSendCountOnDevice(storage: Storage = localStorage): number {
+  let count = 0;
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key?.startsWith(EVERY_OUTBOX) && /:\d{12}:send:/.test(key)) count++;
+  }
+  return count;
 }

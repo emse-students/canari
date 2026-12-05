@@ -119,7 +119,7 @@ export function saveUserLocally(user: { id: string; displayName?: string; admin?
 }
 
 /** Removes all persisted user data from localStorage and resets reactive state to logged-out. */
-export function clearUserLocally(): void {
+export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void {
   localStorage.removeItem(USER_STORAGE_KEY);
   localStorage.removeItem(LEGACY_USER_EMAIL_KEY);
   localStorage.removeItem(USER_DISPLAY_NAME_KEY);
@@ -134,7 +134,8 @@ export function clearUserLocally(): void {
   clearWorkspaceSnapshots();
   // What the account was typing and no server holds (`localDraft.ts`, `mailLocalDraft.ts`) is the
   // leaving account's: it never waits on a shared install for the next one.
-  clearLocalDrafts();
+  // The school mail's outbox is kept by an end nobody chose (`ClearAuthOptions.keepOwedMail`).
+  clearLocalDrafts({ keepOwedMail: options.keepOwedMail });
   // And the device copies of the notification settings, every account's - by prefix, so a sign-out
   // the store never saw bound (during a sign-in, behind the PIN gate) still erases them.
   eraseNotificationPreferenceCopies();

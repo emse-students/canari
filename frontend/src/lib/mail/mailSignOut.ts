@@ -21,7 +21,12 @@ import { forgetMailPassword } from './sealedMailPassword';
  * mail client, and a sign-out that only reached a registered client would leave it behind.
  */
 
-type MailSignOut = (reason: string) => Promise<void>;
+/** What the mail sign-out keeps: the outbox, at an end nobody chose (`ClearAuthOptions`). */
+export interface MailSignOutOptions {
+  keepOwedMail?: boolean;
+}
+
+type MailSignOut = (reason: string, options: MailSignOutOptions) => Promise<void>;
 
 let registered: MailSignOut | null = null;
 
@@ -42,7 +47,8 @@ export function registerMailSignOut(signOut: MailSignOut): () => void {
 export async function endMailOnSignOut(
   reason: string,
   leavingUserId: string | null,
-  store?: Storage
+  store?: Storage,
+  options: MailSignOutOptions = {}
 ): Promise<void> {
   if (leavingUserId === null) {
     // The account is not known: whatever native copy is on the device goes (review of #4213, P3-3).
@@ -64,7 +70,7 @@ export async function endMailOnSignOut(
     return;
   }
   try {
-    await signOut(reason);
+    await signOut(reason, options);
   } catch (err) {
     Log.w('MAIL', `ERROR: the mail session did not end with the canari sign-out (${reason})`, err);
   }

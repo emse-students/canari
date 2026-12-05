@@ -652,6 +652,21 @@ describe('MailSession.signOut', () => {
     expect(localStorage.getItem(kept)).toBeNull();
   });
 
+  it('keeps the owed mail at an end nobody chose, erases it otherwise, and the device copy both times (D14)', async () => {
+    const server = mailbox();
+    const { s } = session(server);
+    await s.signIn(ADDRESS, GOOD, true);
+    const owed = ACCOUNT_KEY.mailOutbox(USER, `${'1'.padStart(12, '0')}:send:x`);
+    const copy = ACCOUNT_KEY.mailLocalCopy(USER, 'folders');
+    localStorage.setItem(owed, 'sealed');
+    localStorage.setItem(copy, 'sealed');
+    await s.signOut({ keepOwedMail: true });
+    expect(localStorage.getItem(owed)).not.toBeNull();
+    expect(localStorage.getItem(copy)).toBeNull();
+    await s.signOut();
+    expect(localStorage.getItem(owed)).toBeNull();
+  });
+
   it('keeps the remembered password when asked - the server switch turned off (review M-5)', async () => {
     const server = mailbox();
     const { s } = session(server);

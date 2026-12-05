@@ -11,36 +11,41 @@ export function currentSignOutEpoch(): number {
   return signOutEpoch;
 }
 
+/** The builders end `<id>:<slot>`: with both empty, the key is EVERY account's prefix plus one colon. */
+const everyAccount = (key: string) => key.slice(0, -1);
+
 /**
  * The plain drafts (`localDraft.ts`), the sealed ones (`sealedDraftStore.ts`), the mails being written,
- * and the school mailbox's device copy and owed sends (`mailLocalCopy.ts`, `mailOutbox.svelte.ts`).
+ * and the school mailbox's device copy (`mailLocalCopy.ts`).
  */
 const PREFIXES = [
   ACCOUNT_KEY.localDraft('', ''),
   ACCOUNT_KEY.sealedLocalDraft('', ''),
   ACCOUNT_KEY.mailLocalDraft('', ''),
   ACCOUNT_KEY.mailLocalCopy('', ''),
-  ACCOUNT_KEY.mailOutbox('', ''),
-].map(
-  // The builders end `<id>:<slot>`: with both empty, the key is the prefix of EVERY account's plus
-  // one colon - dropped, so the prefix names every account's.
-  (key) => key.slice(0, -1)
-);
+].map(everyAccount);
+
+/** The school mailbox's owed sends and actions (`mailOutbox.svelte.ts`): kept by an end nobody chose. */
+const OUTBOX_PREFIX = everyAccount(ACCOUNT_KEY.mailOutbox('', ''));
 
 /**
  * Ends EVERY account's drafts at sign-out, by the key prefix alone (nothing else in storage is
  * touched): after a sign-out no account is signed in here, and no text may wait for the next one.
  *
+ * `keepOwedMail` keeps the school mail's outbox, at an end nobody chose (an expired session): its
+ * sends were confirmed by nobody's sign-out, and are replayed once the same account signs in again.
+ *
  * @returns how many drafts were erased, for the caller's log.
  */
-export function clearLocalDrafts(): number {
+export function clearLocalDrafts(options: { keepOwedMail?: boolean } = {}): number {
   signOutEpoch++;
   if (typeof localStorage === 'undefined') return 0;
+  const prefixes = options.keepOwedMail ? PREFIXES : [...PREFIXES, OUTBOX_PREFIX];
   const keys: string[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key && PREFIXES.some((prefix) => key.startsWith(prefix))) keys.push(key);
+      if (key && prefixes.some((prefix) => key.startsWith(prefix))) keys.push(key);
     }
     for (const key of keys) localStorage.removeItem(key);
   } catch (e) {

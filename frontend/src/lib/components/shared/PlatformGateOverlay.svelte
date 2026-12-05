@@ -8,7 +8,7 @@
     isMaintenanceBlockingCurrentUser,
   } from '$lib/stores/appVersionCheck.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
-  import { endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
+  import { confirmChosenSignOut, endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
   import {
     openLatestAppUpdate,
     resolveUpdateTarget,
@@ -51,6 +51,8 @@
   }
 
   async function handleMaintenanceLogout() {
+    // Mails owed on the device are said first (D14).
+    if (!(await confirmChosenSignOut())) return;
     loggingOut = true;
     try {
       // A passing computer erases its copy on the way out (`endSessionByChoice`, visitor-sign-in.md).

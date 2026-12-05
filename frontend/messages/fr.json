@@ -7656,7 +7656,7 @@
   "mail_error_not_signed_in": "Ta boîte mail n'est pas ouverte.",
   "mail_error_transport": "Le serveur mail ne répond pas. Vérifie ta connexion.",
   "mail_error_server": "Le serveur mail a renvoyé une erreur.",
-  "mail_error_not_sent": "La demande n'est pas partie : la connexion a été coupée avant. Tu peux réessayer sans risque, rien ne sera fait deux fois.",
+  "mail_error_not_sent": "La demande n'est pas partie : pas de connexion au serveur mail. Tu peux réessayer sans risque, rien ne sera fait deux fois.",
   "mail_error_incompatible": "Cette version de Canari ne peut pas parler au serveur mail de l'école. Mets l'application à jour.",
   "mail_error_wait_lost": "La surveillance des nouveaux mails s'est interrompue. Elle reprend d'elle-même.",
   "mail_notif_public_title": "Nouveau mail",
@@ -7849,5 +7849,8 @@
       }
     }
   ],
-  "mail_signout_owed_confirm_label": "Se déconnecter quand même"
+  "mail_signout_owed_confirm_label": "Se déconnecter quand même",
+  "mail_outbox_act_refused": "Une action n'a pas été appliquée : {reason}",
+  "mail_outbox_act_uncertain": "Le serveur mail n'a pas confirmé une action",
+  "mail_outbox_act_retry": "Réessayer"
 }

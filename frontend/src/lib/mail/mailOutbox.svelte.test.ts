@@ -13,7 +13,7 @@ import {
   retakenMessage,
   type OutboxEvent,
 } from './mailOutbox.svelte';
-import { owedMailSendCount } from './mailOutboxSlots';
+import { owedMailSendCountOnDevice } from './mailOutboxSlots';
 import type { MailActionOp, OutgoingMessage } from './mailTypes';
 
 vi.mock('./mailWatchCursor', () => ({
@@ -529,6 +529,82 @@ describe('a folder action owed', () => {
     expect(mailOutboxKeys(USER)).toHaveLength(2);
   });
 
+  it('refused, it is HELD and shown, never replayed alone, and the reader may delete it', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    state.ready = false;
+    const slot = await box.queueAction('move', ['c1'], '7', 'inbox');
+    state.ready = true;
+    server.act.mockRejectedValueOnce(new MailError('server', 'mail.PERM_DENIED'));
+    const events: OutboxEvent[] = [];
+    box.onEvent((e) => events.push(e));
+    await box.drain();
+    const hold = { verdict: 'refused', failure: 'server' };
+    expect(events).toEqual([
+      { kind: 'act_held', hold },
+      { kind: 'acts_settled', count: 1 },
+    ]);
+    expect(box.items).toEqual([expect.objectContaining({ slot, kind: 'act', held: hold })]);
+    await box.drain();
+    expect(server.act).toHaveBeenCalledOnce();
+    events.length = 0;
+    box.discard(slot);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+    // Applied to the list ahead of the server: dropped, the list is read again.
+    expect(events).toEqual([{ kind: 'acts_settled', count: 1 }]);
+  });
+
+  it('unconfirmed (an unreadable answer), it is held as UNCERTAIN and "Réessayer" replays it', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    state.ready = false;
+    const slot = await box.queueAction('read', ['c1'], null, null);
+    state.ready = true;
+    server.act.mockRejectedValueOnce(new MailError('answer_unreadable', 'http-502'));
+    await box.drain();
+    expect(box.items).toEqual([
+      expect.objectContaining({
+        slot,
+        held: { verdict: 'uncertain', failure: 'answer_unreadable' },
+      }),
+    ]);
+    await box.resend(slot);
+    expect(server.act).toHaveBeenCalledTimes(2);
+    expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('ONE STUCK ITEM BLOCKS ONLY WHAT TOUCHES IT: another conversation and a send go on', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    state.ready = false;
+    await box.queueAction('read', ['c1'], null, null);
+    await box.queueAction('flag', ['c1'], null, null);
+    await box.queueAction('read', ['c2'], null, null);
+    await box.send(message());
+    expect(server.send).not.toHaveBeenCalled();
+    state.ready = true;
+    // The server asks for c1's read again (a 429, a request still pending): c1 waits, nothing else.
+    server.act.mockImplementation(async (_t, op, ids) => {
+      if (ids.includes('c1')) throw new MailError('try_again', 'http-429');
+      return undefined;
+    });
+    await box.drain();
+    // c1's flag was never sent ahead of its read; c2's read and the send went.
+    expect(server.act.mock.calls.map((c) => [c[1], [...c[2]]])).toEqual([
+      ['read', ['c1']],
+      ['read', ['c2']],
+    ]);
+    expect(server.delivered).toHaveLength(1);
+    expect(mailOutboxKeys(USER)).toHaveLength(2);
+
+    // A HELD c1 blocks c1's later action only, too.
+    server.act.mockReset();
+    server.act.mockRejectedValueOnce(new MailError('server', 'mail.PERM_DENIED'));
+    await box.drain();
+    expect(server.act).toHaveBeenCalledOnce();
+    expect(box.items.map((i) => i.held?.verdict ?? 'owed')).toEqual(['refused', 'owed']);
+  });
+
   it('cannot be owed with nothing to replay it: a typed failure, nothing written', async () => {
     const { box } = outbox(fakeServer(), { remembered: false });
     await expect(box.queueAction('read', ['c1'], null, null)).rejects.toMatchObject({
@@ -552,12 +628,12 @@ describe('the erasure and the key change', () => {
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
-  it('goes with a closed mailbox (D8), at every Canari sign-out, and with the account deletion', async () => {
+  it('goes with a closed mailbox (D8), at a chosen Canari sign-out, and with the account deletion', async () => {
     const server = fakeServer();
     server.send.mockRejectedValue(transport());
     const { box } = outbox(server);
     await box.send(message());
-    expect(owedMailSendCount(USER)).toBe(1);
+    expect(owedMailSendCountOnDevice()).toBe(1);
     expect(accountLocalStorageKeysIn(localStorage, USER)).toEqual(mailOutboxKeys(USER));
     eraseMailLocalData(USER);
     expect(mailOutboxKeys(USER)).toEqual([]);
@@ -565,9 +641,45 @@ describe('the erasure and the key change', () => {
     await box.send(message());
     await box.queueAction('read', ['c1'], null, null);
     // What the sign-out's confirmation counts: the sends, not the actions.
-    expect(owedMailSendCount(USER)).toBe(1);
+    expect(owedMailSendCountOnDevice()).toBe(1);
     expect(clearLocalDrafts()).toBe(2);
     expect(mailOutboxKeys(USER)).toEqual([]);
+  });
+
+  it('is kept by an end nobody chose, and counted for every account on the device', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValue(transport());
+    const { box } = outbox(server);
+    await box.send(message());
+    await box.queueAction('read', ['c1'], null, null);
+    // Another account's owed send on the same device: the chosen sign-out erases it too, so it counts.
+    localStorage.setItem(`canari_mail_outbox:v1:user-2:${'7'.padStart(12, '0')}:send:x`, 'sealed');
+    expect(owedMailSendCountOnDevice()).toBe(2);
+
+    // An expiry: the copy goes, the outbox stays for the same account's next sign-in.
+    expect(clearLocalDrafts({ keepOwedMail: true })).toBe(0);
+    expect(mailOutboxKeys(USER)).toHaveLength(2);
+    expect(owedMailSendCountOnDevice()).toBe(2);
+
+    // A chosen sign-out: every account's goes.
+    expect(clearLocalDrafts()).toBe(3);
+    expect(owedMailSendCountOnDevice()).toBe(0);
+  });
+
+  it('a stale tab never deletes a parked entry another tab re-sealed since it counted it', async () => {
+    const server = fakeServer();
+    server.send.mockRejectedValueOnce(transport());
+    await outbox(server).box.send(message());
+    const stale = outbox(server, { key: KEY_B }).box;
+    await stale.refresh();
+    expect(stale.unreadable).toBe(1);
+    // Another tab, holding the key the entry was sealed under, re-seals it under a newer one.
+    const KEY_C = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
+    await resealMailOutbox(USER, KEY_A, KEY_C, () => {});
+    await stale.discardUnreadable();
+    expect(mailOutboxKeys(USER)).toHaveLength(1);
+    await outbox(server, { key: KEY_C }).box.drain();
+    expect(server.delivered).toHaveLength(1);
   });
 
   it('is re-sealed under a new device key, and opens under it only', async () => {

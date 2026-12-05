@@ -76,8 +76,30 @@ describe('every sign-out exit names itself', () => {
     );
     expect(
       fnBody(read('lib/components/layout/ChatBackgroundService.svelte'), 'handleSessionExpired')
-    ).toContain('signOut: clearAuth,');
+    ).toContain('signOut: (cause) => clearAuth(cause, { keepOwedMail: true }),');
   });
+});
+
+describe('every sign-out a person presses says the owed mails first (D14)', () => {
+  const CHOSEN = EXITS.filter(([, , labels]) =>
+    labels.some((l) => ['chosen', 'pin-gate', 'platform-gate', 'identity-split'].includes(l))
+  );
+
+  it('covers the five buttons', () => {
+    expect(CHOSEN.map(([, fn]) => fn).sort()).toEqual(
+      ['handleMaintenanceLogout', 'handlePinSignOut', 'handleSignOut', 'signOutByChoice'].sort()
+    );
+  });
+
+  for (const [file, fn] of CHOSEN) {
+    it(`${fn} asks confirmChosenSignOut BEFORE it signs out, and stops on a no`, () => {
+      const body = fnBody(read(file), fn);
+      const asked = body.indexOf('if (!(await confirmChosenSignOut())) return;');
+      expect(asked, fn).toBeGreaterThan(-1);
+      const signs = body.search(/(clearAuth|endSessionByChoice)\(/);
+      expect(asked, fn).toBeLessThan(signs);
+    });
+  }
 });
 
 describe('the native log knows the same causes', () => {
