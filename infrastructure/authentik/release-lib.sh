@@ -416,8 +416,8 @@ ak_base_url_verdict() {
   esac
   case "$outpost" in
     valid) echo ok ;;
-    invalid) echo "refuse:authentik $pin would fill its base URL from the embedded outpost's authentik_host, which is not an http(s) URL, discard it and not start. The release writes AUTHENTIK_WEB__BASE_URL from the estate's GitHub secret (MICONNECT_BASE_URL, MICONNECT_TEST_BASE_URL): set it, then run the preflight again" ;;
-    *) echo "refuse:authentik $pin does not start without a base URL, and this instance has none to fill it from: no Base URL system setting, no authentik_host on its embedded outpost, and no AUTHENTIK_WEB__BASE_URL to write. The release writes it from the estate's GitHub secret (MICONNECT_BASE_URL, MICONNECT_TEST_BASE_URL): set it, then run the preflight again" ;;
+    invalid) echo "refuse:authentik $pin would fill its base URL from the embedded outpost's authentik_host, which is not an http(s) URL, discard it and not start. The release writes AUTHENTIK_WEB__BASE_URL from the estate's GitHub secret (MICONNECT_BASE_URL, DEV_MICONNECT_BASE_URL): set it, then run the preflight again" ;;
+    *) echo "refuse:authentik $pin does not start without a base URL, and this instance has none to fill it from: no Base URL system setting, no authentik_host on its embedded outpost, and no AUTHENTIK_WEB__BASE_URL to write. The release writes it from the estate's GitHub secret (MICONNECT_BASE_URL, DEV_MICONNECT_BASE_URL): set it, then run the preflight again" ;;
   esac
 }
 

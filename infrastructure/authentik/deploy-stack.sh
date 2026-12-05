@@ -259,7 +259,7 @@ pin_tag="$(ak_tag_of "$pin")"
 
 # THE BASE URL THIS RELEASE WRITES (release-lib.sh, "THE BASE URL AUTHENTIK 2026.11 NEEDS"): handed by
 # the workflow as AK_BASE_URL from the estate's GitHub secret, MICONNECT_BASE_URL for production and
-# MICONNECT_TEST_BASE_URL for the test stack. Owed by every deploy and preflight, refused before
+# DEV_MICONNECT_BASE_URL for the test stack. Owed by every deploy and preflight, refused before
 # anything is read from the stack when missing or not a URL .env can carry. The value is never printed:
 # the log is public, and the public names of MiConnect stay out of this repository.
 base_url=""
@@ -267,11 +267,11 @@ base_url_md5=""
 if [ "$mode" = deploy ] || [ "$mode" = preflight ]; then
   base_url="$(ak_base_url_normal "${AK_BASE_URL:-}")"
   if [ -z "$base_url" ]; then
-    err "AK_BASE_URL is empty: the workflow hands it from the estate's GitHub secret (MICONNECT_BASE_URL for production, MICONNECT_TEST_BASE_URL for the test stack), and the release writes it into the stack's .env as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its base URL from. Set the secret, then re-run. Nothing was changed."
+    err "AK_BASE_URL is empty: the workflow hands it from the estate's GitHub secret (MICONNECT_BASE_URL for production, DEV_MICONNECT_BASE_URL for the test stack), and the release writes it into the stack's .env as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its base URL from. Set the secret, then re-run. Nothing was changed."
     exit 1
   fi
   if ! ak_base_url_renderable "$base_url"; then
-    err "AK_BASE_URL is not an http(s) URL the stack's .env can carry (http:// or https://, a host, and no whitespace, quote, backslash, backtick, \$ or #): correct the estate's GitHub secret (MICONNECT_BASE_URL for production, MICONNECT_TEST_BASE_URL for the test stack), then re-run. Nothing was changed."
+    err "AK_BASE_URL is not an http(s) URL the stack's .env can carry (http:// or https://, a host, and no whitespace, quote, backslash, backtick, \$ or #): correct the estate's GitHub secret (MICONNECT_BASE_URL for production, DEV_MICONNECT_BASE_URL for the test stack), then re-run. Nothing was changed."
     exit 1
   fi
   base_url_md5="$(printf '%s' "$base_url" | md5sum | cut -c1-32)"
