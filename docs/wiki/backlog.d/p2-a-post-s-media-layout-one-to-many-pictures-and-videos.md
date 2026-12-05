@@ -1,6 +1,8 @@
 ## P2 - A post's pictures and videos: the layout from one to many, designed (owner, 2026-11-15)
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 **Owner, 2026-11-26 - THE UNIFICATION, the reason being "Globalement, je veux une app homogene"** ([decisions](../decisions/owner-decisions-of-2026-11-26.md), items 1, 2, 3 and 5): the same thing looks and behaves the same everywhere. To build, in `1.9.0`:
 
