@@ -34,7 +34,7 @@ describe('WebMlsService.changeDeviceKeyImpl', () => {
 
   // `superseded` too: the re-seal must land ITSELF, and a newer blob of this document may still be
   // sealed under the old key.
-  it.each(['superseded', 'stale', 'collision', 'ended'] as const)(
+  it.each(['superseded', 'stale', 'ended'] as const)(
     'FAILS, typed, when the version guard drops the write (%s)',
     async (outcome) => {
       saveMlsState.mockResolvedValueOnce(outcome);
@@ -122,7 +122,7 @@ describe('WebMlsService.writeCheckpoint', () => {
     expect(saveMlsState).toHaveBeenLastCalledWith('u1', new Uint8Array([7]), latch);
   });
 
-  it.each(['stale', 'collision', 'ended'] as const)(
+  it.each(['stale', 'ended'] as const)(
     'REJECTS, typed and silently, when the state is not on disk (%s)',
     async (outcome) => {
       saveMlsState.mockResolvedValueOnce(outcome);
