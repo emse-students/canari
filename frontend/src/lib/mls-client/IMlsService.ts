@@ -651,16 +651,16 @@ export function isKeystorePromptDismissed(error: unknown): boolean {
  * nowhere else, and each caller turns it into a type AT ITS THROW ({@link MlsSessionVacantError}).
  */
 export function isMlsManagerAbsent(error: unknown): boolean {
-  return nativeRefusalText(error).startsWith('MLS_MANAGER_ABSENT:');
+  return isNativeRefusalWithCode(error, 'MLS_MANAGER_ABSENT');
 }
 
 /**
- * The text a native refusal STARTS with, where its code sits: Tauri rejects with the bare string, and a
- * layer that wrapped it in an `Error` keeps it as the message (`String()` would prefix `Error: `). The
- * codes are matched at the START of this text, so a code quoted later in a sentence is never read.
+ * Whether `error` is a native refusal carrying `code` as its leading token. Tauri rejects an `invoke`
+ * with the command's error STRING, the only shape these codes cross in, so anything else is not one:
+ * an `Error`'s message is prose and is never read for a code (`serverProse.test.ts`).
  */
-function nativeRefusalText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function isNativeRefusalWithCode(error: unknown, code: string): boolean {
+  return typeof error === 'string' && error.startsWith(`${code}:`);
 }
 
 /**
@@ -670,7 +670,7 @@ function nativeRefusalText(error: unknown): string {
  * commands (no manager, no key, a mint that failed) does not carry it and keeps its own meaning.
  */
 export function isMlsStateNotWritten(error: unknown): boolean {
-  return nativeRefusalText(error).startsWith('MLS_STATE_NOT_WRITTEN:');
+  return isNativeRefusalWithCode(error, 'MLS_STATE_NOT_WRITTEN');
 }
 
 /**
