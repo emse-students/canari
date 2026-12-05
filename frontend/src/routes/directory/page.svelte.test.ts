@@ -12,6 +12,7 @@ const search = vi.hoisted(() => vi.fn());
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/directory') } }));
 vi.mock('$lib/stores/user', () => ({
   currentUserId: () => 'me',
   fetchMyProfile: async () => ({
