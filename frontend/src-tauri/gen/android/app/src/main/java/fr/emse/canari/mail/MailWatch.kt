@@ -171,10 +171,11 @@ const val NATIVE_END_CRASHED = "crashed"
 /**
  * Whether a native run's [end] SUSPENDS the copy it ran on ([resumeOnScreen]): an end the copy keeps
  * (nothing erased) and that a retry with the same copy would only repeat - the account inactive at the
- * school, or a crash. The ends that erase the copy (refused, closed) need no mark; a stop is no end.
+ * school, no estate to ask the mail switch of (the page's next sign-in writes one, then arms again),
+ * or a crash. The ends that erase the copy (refused, closed) need no mark; a stop is no end.
  */
 fun nativeEndSuspendsCopy(end: String): Boolean =
-    end == NativeRunEnd.UNAVAILABLE.name.lowercase() || end == NATIVE_END_CRASHED
+    end == NativeRunEnd.UNAVAILABLE.name.lowercase() || end == NativeRunEnd.NO_ESTATE.name.lowercase() || end == NATIVE_END_CRASHED
 
 /**
  * Whether the held notification is drawn again at a return on screen: only when the app's language

@@ -1084,6 +1084,54 @@ describe('AuthController sessions', () => {
       }
     });
 
+    it('says the account can never have a school address once that is STORED (D10 third state)', async () => {
+      // Granted, no claim (an Alumni-created account): the column holds `none`, and the answer says so.
+      authentikAnswers('h.idtoken.s', 'user-1', {}, 'openid profile school_mail');
+      const users = usersStoring('none');
+      const body = await callbackController(undefined, users).oidcCallback(
+        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        makeReq({ origin: 'https://canari.example' }),
+        makeRes().res
+      );
+      expect(users.findOrCreateFromOidc.mock.calls[0][4]).toEqual(
+        expect.objectContaining({ mailClass: 'none' })
+      );
+      expect(body.no_school_mail).toBe(true);
+      expect(body).not.toHaveProperty('school_mail');
+    });
+
+    it('never says "no school address" unstored, nor on a sign-in not granted the scope', async () => {
+      // The write was refused: the column still says "not known", and so does the answer.
+      authentikAnswers('h.idtoken.s', 'user-1', {}, 'openid profile school_mail');
+      const refused = await callbackController(undefined, usersStoring(null)).oidcCallback(
+        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        makeReq({ origin: 'https://canari.example' }),
+        makeRes().res
+      );
+      expect(refused).not.toHaveProperty('no_school_mail');
+      // An old client's sign-in says nothing about the class, whatever is stored.
+      authentikAnswers('h.idtoken.s', 'user-1', {});
+      const old = await callbackController(undefined, usersStoring('none')).oidcCallback(
+        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        makeReq({ origin: 'https://canari.example' }),
+        makeRes().res
+      );
+      expect(old).not.toHaveProperty('no_school_mail');
+      // A school address stored is never "none".
+      authentikAnswers(
+        'h.idtoken.s',
+        'user-1',
+        { school_mail: 'jane.doe@etu.emse.fr' },
+        'openid profile school_mail'
+      );
+      const school = await callbackController(undefined, usersStoring('student')).oidcCallback(
+        { code: 'c', redirect_uri: 'https://canari.example/auth/callback' } as never,
+        makeReq({ origin: 'https://canari.example' }),
+        makeRes().res
+      );
+      expect(school).not.toHaveProperty('no_school_mail');
+    });
+
     it('mints an access token naming the session the sign-in opened', async () => {
       authentikAnswers();
       const out = makeRes();

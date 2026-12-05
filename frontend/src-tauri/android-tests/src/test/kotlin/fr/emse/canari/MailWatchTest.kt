@@ -108,8 +108,10 @@ class MailWatchTest {
         // would flash the notification, sign in to Partage and leave again, every time.
         assertTrue(nativeEndSuspendsCopy(NativeRunEnd.UNAVAILABLE.name.lowercase()))
         assertTrue(nativeEndSuspendsCopy(NATIVE_END_CRASHED))
+        // No estate to ask the mail switch of: the copy stays, and only the page's next sign-in and arm help.
+        assertTrue(nativeEndSuspendsCopy(NativeRunEnd.NO_ESTATE.name.lowercase()))
         // The ends that erase the copy need no mark, and a stop is no end.
-        for (end in listOf(NativeRunEnd.STOPPED, NativeRunEnd.REFUSED, NativeRunEnd.ACCOUNT_CLOSED, NativeRunEnd.DISARMED, NativeRunEnd.NOTHING_SEALED)) {
+        for (end in listOf(NativeRunEnd.STOPPED, NativeRunEnd.REFUSED, NativeRunEnd.ACCOUNT_CLOSED, NativeRunEnd.DISARMED, NativeRunEnd.NOTHING_SEALED, NativeRunEnd.MAIL_OFF)) {
             assertFalse(end.name, nativeEndSuspendsCopy(end.name.lowercase()))
         }
         assertFalse(resumeOnScreen(off, armed = true, pageHolds = false, suspended = true))
