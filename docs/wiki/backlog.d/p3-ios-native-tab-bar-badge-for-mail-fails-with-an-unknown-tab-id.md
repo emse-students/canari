@@ -2,7 +2,7 @@
 
 target: 1.9.0
 
-Built 2026-12-05 (branch `fix/ios-tabbar-mail-badge`). Cause: the badge effect of `NativeTabBar.svelte`
+Built 2026-12-05 in #4453 (merged; in `1.9.0-alpha.1`, so the reading can be taken on that pre-release). Cause: the badge effect of `NativeTabBar.svelte`
 iterated `places`, which leads the bar - when the Mail gate opens a few hundred ms after the page loads,
 `places` gains `mail` while `configure()` is still drawing glyphs and has not yet handed the 5th tab to
 `configureTabBar`, so `setBadge('mail')` reached a bar holding 4 tabs. The effect now sends a badge only

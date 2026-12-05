@@ -1,6 +1,6 @@
 import { forgetAndroidMailWatch } from '$lib/mobile/androidMailWatch';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
-import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { normalizeMailAddress } from './eligibility';
@@ -102,8 +102,9 @@ export function platformCursorStore(): MailCursorStore {
 }
 
 /**
- * Erases what the native side keeps for `userId`'s mail watch (the cursor file and, on Android, the
- * native watcher's sealed password copy) - D8, the switch turned off and the account's local wipe all
+ * Erases what the native side keeps for `userId`'s mail watch (the cursor file, on iOS the list of
+ * the notices the page shows - their notices taken down first - and, on Android, the native
+ * watcher's sealed password copy) - D8, the switch turned off and the account's local wipe all
  * go through here. A no-op on the web. Never throws.
  */
 export async function forgetNativeMailWatch(userId: string): Promise<void> {
@@ -118,6 +119,12 @@ export async function forgetNativeMailWatch(userId: string): Promise<void> {
       );
     }
     return;
+  }
+  if (isIosTauriRuntime()) {
+    // The list of the notices the page shows goes with the cursor: its notices first, since no
+    // watcher will take them down after this (`mailShownNotices.ts`).
+    const { takeDownShownMailNotices } = await import('./mailShownNotices');
+    await takeDownShownMailNotices(userId);
   }
   try {
     const { invoke } = await import('@tauri-apps/api/core');

@@ -47,7 +47,7 @@ vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => true }));
 vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
 vi.mock('./mailClient.svelte', () => ({ currentMailClient: () => null }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
-vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
+vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn(), takeDownMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
 

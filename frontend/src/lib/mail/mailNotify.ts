@@ -1,6 +1,10 @@
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
-import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
+import {
+  isPermissionGranted,
+  removeActive,
+  requestPermission,
+} from '@tauri-apps/plugin-notification';
 import { postAndroidMailNotice, postAndroidMailSummary } from '$lib/mobile/androidMailWatch';
 import { mailAppLink } from '$lib/mobile/deepLinkRoutes';
 import { m } from '$lib/paraglide/messages';
@@ -115,10 +119,41 @@ export async function forgetMailNoticeTaps(): Promise<void> {
   }
 }
 
-/** Posts the notifications of one read. Never throws: each failure is logged on its own. */
-export async function postMailNotices(fresh: readonly NewMail[]): Promise<void> {
+/**
+ * What one read posts: one notice per mail, or - beyond {@link MAX_SINGLE_NOTICES} - ONE flood notice
+ * standing for all of them. The ONE place that decides it, read by the post and by the list of the
+ * notices shown (`mailShownNotices.ts`), so the two can never disagree on which notice a mail has.
+ */
+export interface MailNoticePlan {
+  kind: 'single' | 'flood';
+  /** The item ids the notices stand for, in the read's order (newest first). */
+  ids: number[];
+}
+
+/** The plan of `notices` ({@link MailNoticePlan}). */
+function planOf(notices: readonly MailNotice[]): MailNoticePlan {
+  return {
+    kind: notices.length > MAX_SINGLE_NOTICES ? 'flood' : 'single',
+    ids: notices.map((n) => n.itemId),
+  };
+}
+
+/**
+ * Posts the notifications of one read. Never throws: each failure is logged on its own.
+ *
+ * @param list awaited BEFORE any notice is posted, with what is about to be posted - the iOS list of
+ * the notices shown writes their ids first, so a page killed between the two leaves an id whose
+ * take-down is a no-op, never a notice nothing will take down (`mailShownNotices.ts`).
+ */
+export async function postMailNotices(
+  fresh: readonly NewMail[],
+  list?: (plan: MailNoticePlan) => Promise<void>
+): Promise<void> {
   const notices = fresh.map(mailNotice).filter((n): n is MailNotice => n !== null);
-  if (notices.length > MAX_SINGLE_NOTICES) {
+  if (notices.length === 0) return;
+  const plan = planOf(notices);
+  await list?.(plan);
+  if (plan.kind === 'flood') {
     Log.i('MAIL-WATCH', `${notices.length} new mails - one summary notice`);
     try {
       await postSummary(mailSummaryNotice(notices.length), notices.length);
@@ -140,6 +175,42 @@ export async function postMailNotices(fresh: readonly NewMail[]): Promise<void> 
   }
 }
 
+/** The plugin id of the notice of the mail `itemId` (iOS, desktop): its request identifier on iOS. */
+export function mailNoticeNotifId(itemId: number): number {
+  return stableNotifId(`mail:${itemId}`);
+}
+
+/** The plugin id of the ONE flood notice: a second flood replaces the first, never stacks. */
+export const MAIL_FLOOD_NOTIF_ID = stableNotifId('mail:summary');
+
+/**
+ * Takes down, on iOS, the notices of the mails `itemIds` and - with `flood` - the flood notice: the
+ * plugin's `removeActive`, by the very ids {@link postMailNotices} posted them under (the plugin's
+ * request identifier on iOS is the id in decimal). NEVER CALLED EMPTY: an empty list would name
+ * nothing, and the plugin's iOS side reads an argument it cannot parse as "remove everything"
+ * (docs/wiki/notice-seen.md). Returns whether the removal was asked; a failure is said and leaves the
+ * notices (the reader can still swipe them).
+ */
+export async function takeDownMailNotices(
+  itemIds: readonly number[],
+  flood: boolean
+): Promise<boolean> {
+  const ids = itemIds.map((id) => ({ id: mailNoticeNotifId(id) }));
+  if (flood) ids.push({ id: MAIL_FLOOD_NOTIF_ID });
+  if (ids.length === 0) return false;
+  try {
+    await removeActive(ids);
+    Log.d(
+      'MAIL-WATCH',
+      `${itemIds.length} mail notice(s)${flood ? ' and the flood notice' : ''} taken down`
+    );
+    return true;
+  } catch (err) {
+    Log.w('MAIL-WATCH', `ERROR: ${ids.length} mail notice(s) were not taken down (${String(err)})`);
+    return false;
+  }
+}
+
 async function postOne(notice: MailNotice): Promise<void> {
   if (isAndroidTauriRuntime()) {
     postAndroidMailNotice({
@@ -157,7 +228,7 @@ async function postOne(notice: MailNotice): Promise<void> {
   await raise(
     notice,
     m.mail_notif_title({ sender: notice.title }),
-    `mail:${notice.itemId}`,
+    mailNoticeNotifId(notice.itemId),
     `canari-mail-${notice.itemId}`
   );
 }
@@ -174,20 +245,25 @@ async function postSummary(notice: MailNotice, count: number): Promise<void> {
     return;
   }
   // One id for every summary: a second flood REPLACES the first summary, never stacks a second.
-  await raise(notice, notice.title, 'mail:summary', 'canari-mail-summary');
+  await raise(notice, notice.title, MAIL_FLOOD_NOTIF_ID, 'canari-mail-summary');
 }
 
 /** The web, a desktop and an iPhone: the app's ONE banner builder raises it (`useNotifications`). */
-async function raise(notice: MailNotice, title: string, idKey: string, tag: string): Promise<void> {
+async function raise(
+  notice: MailNotice,
+  title: string,
+  notifId: number,
+  tag: string
+): Promise<void> {
   const { globalNotifs } = await import('$lib/stores/globalChatSingleton.svelte');
   const raised = await globalNotifs.sendMailNotification({
-    notifId: stableNotifId(idKey),
+    notifId,
     tag,
     title,
     body: notice.body,
     open: () => openMailRoute(notice),
   });
-  if (!raised) Log.i('MAIL-WATCH', `${idKey} not notified - notifications are not allowed`);
+  if (!raised) Log.i('MAIL-WATCH', `${tag} not notified - notifications are not allowed`);
 }
 
 /** Opens the thread (or the inbox) a tapped new-mail notification names, in the Mail tab. */

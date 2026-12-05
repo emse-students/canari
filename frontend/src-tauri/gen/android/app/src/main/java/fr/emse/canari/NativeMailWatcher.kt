@@ -11,6 +11,7 @@ import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailWatchCommand
 import fr.emse.canari.mail.NATIVE_MAIL_SOAP_URL
 import fr.emse.canari.mail.NATIVE_MAX_SINGLE_NOTICES
+import fr.emse.canari.mail.nativeItemNumber
 import fr.emse.canari.mail.NATIVE_WAIT_TIMEOUT_SECONDS
 import fr.emse.canari.mail.NativeEraseReason
 import fr.emse.canari.mail.NativeInboxItem
@@ -430,7 +431,18 @@ object NativeMailWatcher {
                 res.getString(R.string.mail_notif_summary_body),
                 texts.publicTitle,
                 "fr.emse.canari://mail",
-            ).fold(onSuccess = { MailWatchBridge.postSummary(context, it) }, onFailure = { refused(it) })
+            ).fold(
+                onSuccess = { summary ->
+                    // Followed as ONE group on the shown list, so it goes once none of its mails is unread.
+                    if (userId == null) {
+                        Log.e(TAG, "ERROR: a flood notice with no account - posted untracked")
+                        MailWatchBridge.postSummary(context, summary)
+                    } else {
+                        MailShownNotices.postFlood(context, userId, fresh.mapNotNull { nativeItemNumber(it.id) }, summary)
+                    }
+                },
+                onFailure = { refused(it) },
+            )
             return
         }
         Log.i(TAG, "${fresh.size} new mail notification(s) to post")

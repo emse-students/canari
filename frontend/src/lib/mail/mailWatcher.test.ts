@@ -16,6 +16,12 @@ import { eraseMailLocalData } from './mailLocalData';
 import { MailSession } from './mailSession';
 import { readMailWatchCursor, webCursorStore, type MailCursorStore } from './mailWatchCursor';
 import {
+  mailShownRead,
+  pageShownNotices,
+  type MailShownStore,
+  type ShownMailNotices,
+} from './mailShownNotices';
+import {
   DELTA_PAGE_SIZE,
   EMPTY_WAIT_CAP_MS,
   MailWatcher,
@@ -66,6 +72,8 @@ class Box {
   neverBlock = false;
   /** With {@link neverBlock}: the next wait answers a change instead (once). */
   changeOnNextWait = false;
+  /** When set, the recheck's `item:` query is refused (`mail.QUERY_PARSE_ERROR`). */
+  refuseItemQuery = false;
   private firstWaitOf = new Set<string>();
   private held: ((answer: FakeZimbraAnswer) => void) | null = null;
 
@@ -139,6 +147,24 @@ class Box {
         this.waitSets.delete(String(el.waitSet));
         return zimbraBody({ DestroyWaitSetResponse: {} });
       case 'SearchRequest': {
+        const shownQuery = /^inid:"2" item:\{([\d,]+)\}$/.exec(String(el.query));
+        if (shownQuery) {
+          // The recheck of the notices shown (the query Android's native watch sends).
+          if (this.refuseItemQuery) return zimbraFault('mail.QUERY_PARSE_ERROR');
+          const asked = new Set(shownQuery[1].split(',').map(Number));
+          const found = this.items.filter((i) => (i.folder ?? '2') === '2' && asked.has(num(i)));
+          return zimbraBody({
+            SearchResponse: {
+              more: false,
+              m: found.map((i) => ({
+                id: String(i.id),
+                cid: `-${num(i)}`,
+                l: '2',
+                f: i.unread ? 'u' : '',
+              })),
+            },
+          });
+        }
         expect(el).toMatchObject({
           query: 'inid:"2"',
           types: 'message',
@@ -174,7 +200,10 @@ class Box {
   };
 }
 
-async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
+async function setup(
+  store: MailCursorStore = webCursorStore(localStorage),
+  shown?: ShownMailNotices
+) {
   const box = new Box();
   const zimbra = new FakeZimbra(box.answer);
   const session = new MailSession(new ZimbraSoapClient(zimbra.openStream), {
@@ -197,6 +226,8 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
       session,
       openWaitChannel: () => new ZimbraSoapClient(zimbra.openStream),
       notify: async (fresh) => {
+        // As `postMailNotices` does on iOS: listed BEFORE it is posted.
+        await shown?.list({ kind: 'single', ids: fresh.map((m) => Number(m.id)) });
         notified.push(fresh);
       },
       wanted: () => switchOn.on,
@@ -206,6 +237,7 @@ async function setup(store: MailCursorStore = webCursorStore(localStorage)) {
       },
       onRunEnded: (reason) => ended.push(reason),
       store,
+      shown,
     });
   const call: MailCall = (body) => session.call(body);
   return { box, zimbra, session, watcher, notified, pauses, ended, call, store, hooks, switchOn };
@@ -524,6 +556,89 @@ describe('the new-mail watcher', () => {
     expect(await w.checkOnce()).toBe('done');
     expect(await w.checkOnce()).toBe('done');
     expect(ids(notified)).toEqual([['11']]);
+  });
+});
+
+describe('the notices shown are taken down when their mail is read elsewhere (iOS)', () => {
+  function shownList() {
+    const state = { raw: null as string | null };
+    const store: MailShownStore = {
+      read: async () => state.raw,
+      write: async (_u, raw) => {
+        state.raw = raw;
+        return true;
+      },
+    };
+    const takenDown: number[][] = [];
+    const shown = pageShownNotices(USER, store, async (ids) => {
+      takenDown.push([...ids]);
+      return true;
+    });
+    return { state, shown, takenDown };
+  }
+
+  it('a mail read in the webmail has its notice taken down at the next wake, one search for the listed ids', async () => {
+    const list = shownList();
+    const { box, zimbra, watcher, notified } = await setup(undefined, list.shown);
+    box.items = [{ id: 10, unread: false }];
+    const w = watcher();
+    w.start();
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    box.items.push({ id: 11, unread: true }, { id: 12, unread: true });
+    box.change();
+    await vi.waitFor(() => expect(ids(notified)).toEqual([['12', '11']]));
+    expect(mailShownRead(list.state.raw)).toEqual({ ids: [12, 11], flood: [] });
+    await vi.waitFor(() => expect(box.waiting).toBe(true));
+    // Read elsewhere: the flag change wakes the wait, the recheck runs before the delta.
+    box.items.find((i) => i.id === 11)!.unread = false;
+    box.change();
+    await vi.waitFor(() => expect(list.takenDown).toEqual([[11]]));
+    expect(mailShownRead(list.state.raw)).toEqual({ ids: [12], flood: [] });
+    const checks = zimbra.requests.filter((r) =>
+      String(r.soap?.element?.query ?? '').includes('item:')
+    );
+    expect(checks.at(-1)!.soap!.element).toMatchObject({
+      query: 'inid:"2" item:{12,11}',
+      limit: 2,
+    });
+    expect(ids(notified)).toEqual([['12', '11']]);
+    await w.stop('test');
+  });
+
+  it('a background refresh rechecks too: a mail deleted or moved has its notice taken down', async () => {
+    const list = shownList();
+    const { box, watcher } = await setup(undefined, list.shown);
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    expect(await w.checkOnce()).toBe('done');
+    box.items.push({ id: 11, unread: true }, { id: 12, unread: true });
+    expect(await w.checkOnce()).toBe('done');
+    box.items = box.items.filter((i) => i.id !== 11);
+    box.items.find((i) => i.id === 12)!.folder = '5';
+    expect(await w.checkOnce()).toBe('done');
+    expect(list.takenDown).toEqual([[12, 11]]);
+    expect(mailShownRead(list.state.raw)).toEqual({ ids: [], flood: [] });
+  });
+
+  it('nothing listed asks nothing, and a refused recheck takes nothing down while the delta goes on', async () => {
+    const list = shownList();
+    const { box, zimbra, watcher, notified } = await setup(undefined, list.shown);
+    box.items = [{ id: 10, unread: true }];
+    const w = watcher();
+    expect(await w.checkOnce()).toBe('done');
+    expect(
+      zimbra.requests.some((r) => String(r.soap?.element?.query ?? '').includes('item:'))
+    ).toBe(false);
+    box.items.push({ id: 11, unread: true });
+    expect(await w.checkOnce()).toBe('done');
+    box.refuseItemQuery = true;
+    box.items[1].unread = false;
+    box.items.push({ id: 12, unread: true });
+    const warn = vi.spyOn(Log, 'w');
+    expect(await w.checkOnce()).toBe('done');
+    expect(list.takenDown).toEqual([]);
+    expect(ids(notified)).toEqual([['11'], ['12']]);
+    expect(warn.mock.calls.some((c) => String(c[1]).startsWith('ERROR: recheck'))).toBe(true);
   });
 });
 

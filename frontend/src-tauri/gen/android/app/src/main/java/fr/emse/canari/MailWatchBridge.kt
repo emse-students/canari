@@ -22,6 +22,7 @@ import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_ITEM
 import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_TOKEN
 import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_USER
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
+import fr.emse.canari.mail.MAIL_SHOWN_FLOOD
 import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
@@ -130,6 +131,13 @@ object MailWatchBridge {
     private const val GROUP_SUMMARY_TAP_REQUEST = -1
 
     /**
+     * The tap request code of a FOLLOWED flood notice (the native watch's, on its list). Not the
+     * untracked one's 0: two activity intents differing only in their extras are one PendingIntent, so
+     * a page-posted flood (no extras) would otherwise strip the list's extras from the followed one.
+     */
+    private const val FLOOD_TAP_REQUEST = -2
+
+    /**
      * Posts [notice]: its id is the message's under [MAIL_NOTIFICATION_TAG], so a repost replaces.
      * [shownBy] is the shown list that holds it (the native watch, through [MailShownNotices.post]):
      * its tap and its dismissal then take it off that list, and it is BUNDLED under the group summary.
@@ -176,12 +184,17 @@ object MailWatchBridge {
         }
     }
 
-    /** Posts the ONE notice standing for [summary]'s flood: replaced by the next one, never stacked. */
-    fun postSummary(context: Context, summary: MailSummary) {
+    /**
+     * Posts the ONE notice standing for [summary]'s flood: replaced by the next one, never stacked.
+     * [shownBy] is the shown list that follows it as its flood group ([MailShownNotices.postFlood]):
+     * its tap and its dismissal then take the group off that list. `null` for a flood no list follows
+     * (the page's). Returns whether it was handed to `notify`.
+     */
+    fun postSummary(context: Context, summary: MailSummary, shownBy: MailShownNotices.Shown? = null): Boolean {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
             Log.i(TAG, "summary of ${summary.count} not posted: notifications are off for the app")
-            return
+            return false
         }
         ensureChannel(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -194,14 +207,23 @@ object MailWatchBridge {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion(context, summary.publicTitle))
             .setAutoCancel(true)
-            .setContentIntent(tapIntent(context, summary.link, 0))
             .setSilent(CanariFirebaseMessagingService.callHoldsSound())
+            .apply {
+                if (shownBy == null) {
+                    setContentIntent(tapIntent(context, summary.link, 0))
+                } else {
+                    setContentIntent(tapIntent(context, summary.link, FLOOD_TAP_REQUEST, shownBy, MAIL_SHOWN_FLOOD))
+                    setDeleteIntent(dismissIntent(context, shownBy, MAIL_SHOWN_FLOOD))
+                }
+            }
             .build()
-        try {
+        return try {
             manager.notify(MAIL_SUMMARY_TAG, 0, notification)
-            Log.i(TAG, "summary of ${summary.count} new mails posted")
+            Log.i(TAG, "summary of ${summary.count} new mails posted (listed=${shownBy != null})")
+            true
         } catch (e: SecurityException) {
             Log.e(TAG, "summary not posted: ${e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -274,7 +296,8 @@ object MailWatchBridge {
     }
 
     /**
-     * The delete intent of a followed notice ([item], or [MAIL_SHOWN_ALL] for the summary): the
+     * The delete intent of a followed notice ([item], [MAIL_SHOWN_ALL] for the summary, [MAIL_SHOWN_FLOOD]
+     * for the flood notice): the
      * system sends it when the READER dismisses it (a swipe, "clear all"), never when the app
      * cancels it, so it says exactly "the reader took this one away" ([MailNoticeDismissReceiver]).
      * The request code is the item id, so each notice keeps its own extras.
@@ -386,7 +409,7 @@ object MailWatchBridge {
                 o.optString("body", ""),
                 o.optString("publicTitle", ""),
                 o.optString("link", ""),
-            ).fold(onSuccess = { postSummary(context, it) }, onFailure = ::refused)
+            ).fold(onSuccess = { postSummary(context, it); Unit }, onFailure = ::refused)
             // A new document does NOT reset the Mail tab flag (`mailTabShownAfter`): its Mail route may
             // already have said `true`. The WebView attached or detached resets it.
             MailBridgeOp.PAGE -> MailWatchService.stopForPageGone(context)

@@ -1655,33 +1655,69 @@ file and the shade in `MailShownNotices.kt`.
   Android the bridge's `forget` is the only deleter of the cursor, so the Rust `forget` (never called
   there) does not name the list.
 
+**The flood notice is one group on the list (2026-12-05).** Beyond five new mails at once the watch
+posts ONE notice, "N nouveaux mails" (`canari_mail_summary`). Its mails' ids are kept on the list as
+`flood` beside the single notices (`mailShownText`, the key optional: a list written before reads as
+no flood), capped at `MAIL_SHOWN_CAP` of the newest (`mailShownFlooded`), written BEFORE the notice is
+posted (`MailShownNotices.postFlood`). A new flood REPLACES the group, as its notice replaces the
+last one. The recheck asks for the singles and the flood in the same one request
+(`mailShownChecked`), and the flood notice is cancelled once NONE of its mails is still unread in the
+inbox (`mailShownCleared`, `MailShownTest`): it stood for all of them, so it stays while one is
+left. It is not in the bundle, so the group summary's rule is untouched. Its tap and delete intents
+carry `MAIL_SHOWN_FLOOD` (-2; -1 is `getLongExtra`'s "none") and take the group off the list; its tap
+uses request code -2, apart from an untracked flood's 0 (the page's), so neither strips the other's
+extras. The sign-out, a block and the forget cancel it with the rest.
+
+**iOS: the same list and recheck, in the page (2026-12-05).** The page's watcher posts the iOS
+notices through the notification plugin, so the page keeps the list (`mailShownNotices.ts`, the
+rules pure and tested in `mailShownNotices.test.ts`, the watcher's use in `mailWatcher.test.ts`):
+
+- **The list** is `mail_watch/page_shown_<id>.json` beside the cursor (`{"v":1,"ids":[...],"flood":[...]}`,
+  `mail_watch_shown_read` / `_write`, atomic as the cursor, `mail_watch.rs`) - not `shown_<id>.json`,
+  Android's own form. What a read posts is decided in ONE place (`MailNoticePlan`, `mailNotify.ts`),
+  and `postMailNotices` hands it to the list BEFORE posting, so the post and the list can never
+  disagree on which notice a mail has. The cap and the flood group are Android's.
+- **The recheck** runs inside `MailWatcher.readAndNotify`, before the delta, on the watcher's one
+  delta chain: at a run's start (the app back on screen), at every wake that reports a change, and at
+  every background refresh (`checkOnce`). Its request is Android's (`shownCheckRequest`, the same
+  `inid:"2" item:{...}` text). A transport failure or a lapsed session throws as any call of the read
+  does; a fault of no other meaning (`server`, `invalid_query`, `not_found`) or a partial page takes
+  nothing down and is said at ERROR.
+- **The take-down** is the plugin's `removeActive`, by the very ids the post used
+  (`mailNoticeNotifId`, `MAIL_FLOOD_NOTIF_ID`: the plugin's iOS request identifier is the id in
+  decimal), never with an empty list ([notice-seen](notice-seen.md)). Not `remove_delivered_notices`:
+  that command exists because a REMOTE push's request identifier is not one the plugin can name, and
+  it matches by a server-written deep link a page notice does not carry - a mail notice is the
+  plugin's own, named by its id.
+- **No reconciliation with the Notification Center.** iOS tells the plugin nothing when the reader
+  swipes a notice away or taps it, and the list is never compared with `getDelivered`: an id whose
+  notice is gone stays until its mail is read, deleted or moved, and its take-down is then a no-op -
+  one id more in one request. Nothing reads the center, so nothing races a post (the race the Android
+  page refused). An iPhone's delivered notices survive a reboot, so no boot fact is needed.
+- **The forget** (the switch off, D8, the account's wipe) takes every listed notice down before
+  `mail_watch_forget` deletes the file with the cursor (`forgetNativeMailWatch`).
+- **The web and a desktop keep no list**: a desktop's plugin cannot remove a shown notice on macOS or
+  Windows, and the web's `Notification` closes with its page.
+
 **What this does not cover.**
 
-- **The flood notice** (`canari_mail_summary`, more than five new mails at once) is not on the list:
-  it opens the inbox and stands for a count, and it stays until tapped or dismissed. Tracked in
-  [backlog](backlog.d/p3-the-mail-flood-notice-is-not-taken-down-when-its-mails-are-read.md).
-- **A notice no list follows** - one the PAGE posted (Android with "remember" unticked: the page
-  watches on screen only), or one the native watch posted when its list could not be written - is not
-  taken down when read. It is posted OUTSIDE the bundle (no group, no group summary): cancelling the
-  group summary takes every child of the group with it, so an untracked child would go with a summary
-  cancel that was never about it. The page's notices no longer post the group summary either, which
-  also stops them rewriting its tap intent (request code -1, `FLAG_UPDATE_CURRENT`) without the
-  list's extras.
+- **A notice no list follows** - one the PAGE posted on Android (with "remember" unticked: the page
+  watches on screen only), one the native watch posted when its list could not be written, or a
+  page notice on the web or a desktop - is not taken down when read. On Android it is posted OUTSIDE
+  the bundle (no group, no group summary): cancelling the group summary takes every child of the group
+  with it, so an untracked child would go with a summary cancel that was never about it. The page's
+  notices no longer post the group summary either, which also stops them rewriting its tap intent
+  (request code -1, `FLAG_UPDATE_CURRENT`) without the list's extras.
 - **Another account's leftovers.** The group is one per app, so a summary cancel for one account's
   emptied list also takes down notices of an account whose list survived (only one copy is armed at a
   time, and a switch of account goes through a forget, so this needs a leftover the sign-out sweep
   missed).
-- **iOS.** Mail notices exist there: the page's watcher posts them through the notification plugin
-  (`stableNotifId('mail:' + id)`), in the foreground and in a `BGAppRefreshTask` run. Nothing removes
-  them when the mail is read elsewhere either: the delta also looks only above the cursor, and the
-  page keeps no list of what it posted. The same recheck would run at each foreground wake and each
-  background refresh (best effort, no wait set there). Tracked in
-  [backlog](backlog.d/p2-ios-mail-notices-are-not-taken-down-when-the-mail-is-read.md).
-- **Unverified on Partage**: the `item:{...}` query form, and its answer for the id of a DELETED
-  mail (expected: simply absent; a fault there would wedge nothing - it is said at ERROR and cancels
-  nothing - but the deleted mail's notice would then stay). A refusal is said at ERROR level and changes
-  nothing else; the Mi 9T reading is what proves it
-  ([backlog](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)).
+- **Seen on Partage**: the `item:{...}` query form, and its answer for the id of a DELETED mail
+  (simply absent), on the Mi 9T on 2026-12-01 (items 1, 2 and 6 of the
+  [reading](backlog.d/reading-owed-mail-notice-goes-when-read-elsewhere.md)). The flood group and the
+  iOS list are owed their own readings
+  ([flood](backlog.d/reading-owed-mail-flood-notice-goes-when-its-mails-are-read.md),
+  [iOS](backlog.d/reading-owed-ios-mail-notice-goes-when-read-elsewhere.md)).
 
 ### Battery measurement (owed)
 

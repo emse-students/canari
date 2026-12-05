@@ -22,6 +22,7 @@ import { gatewayUrl } from '$lib/utils/apiUrl';
 import { mailStreamOpener, platformTransport } from './connect';
 import { currentMailClient, type MailClient } from './mailClient.svelte';
 import { postMailNotices } from './mailNotify';
+import { pageShownNotices, type ShownMailNotices } from './mailShownNotices';
 import type { MailSessionState, PasswordAskReason } from './mailSession';
 import { MailWatcher, type CheckOutcome, type NewMail } from './mailWatcher';
 import {
@@ -237,13 +238,19 @@ export function mailTabOnScreen(): boolean {
   return path === '/mail' || path.startsWith('/mail/');
 }
 
-/** Posts `fresh`, unless the Mail tab is on screen (the list shows the mail as it lands). */
-async function notifyUnlessOnScreen(fresh: NewMail[]): Promise<void> {
+/**
+ * Posts `fresh`, unless the Mail tab is on screen (the list shows the mail as it lands). With `shown`
+ * (iOS), what is posted is listed first, so it is taken down once its mail is read elsewhere.
+ */
+async function notifyUnlessOnScreen(
+  fresh: NewMail[],
+  shown: ShownMailNotices | undefined
+): Promise<void> {
   if (mailTabOnScreen()) {
     Log.i('MAIL-WATCH', `${fresh.length} new mail(s) - the Mail tab is on screen, nothing posted`);
     return;
   }
-  await postMailNotices(fresh);
+  await postMailNotices(fresh, shown ? (plan) => shown.list(plan) : undefined);
 }
 
 /** One watcher per mail client, built on first use. */
@@ -267,11 +274,15 @@ export function openWatchChannel(): ZimbraSoapClient {
 function watcherOf(client: MailClient): MailWatcher {
   const known = watchers.get(client);
   if (known) return known;
+  // iOS only: the page's notices there are the plugin's, which it can take down by id. Android's
+  // native watch keeps its own list; the web and a desktop cannot take a shown notice down.
+  const shown = isIosTauriRuntime() ? pageShownNotices(client.userId) : undefined;
   const watcher = new MailWatcher({
     userId: client.userId,
     session: client.session,
     openWaitChannel: openWatchChannel,
-    notify: notifyUnlessOnScreen,
+    notify: (fresh) => notifyUnlessOnScreen(fresh, shown),
+    shown,
     wanted: () => mailNotificationsWanted(client.userId),
     pause: pauseUntilRetry,
     onRunEnded: (reason) => runEndedListener?.(client, reason),

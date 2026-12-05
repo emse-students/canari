@@ -1,6 +1,12 @@
 package fr.emse.canari
 
 import fr.emse.canari.mail.MAIL_SHOWN_ALL
+import fr.emse.canari.mail.MAIL_SHOWN_CAP
+import fr.emse.canari.mail.MAIL_SHOWN_FLOOD
+import fr.emse.canari.mail.MailShownCleared
+import fr.emse.canari.mail.mailShownChecked
+import fr.emse.canari.mail.mailShownCleared
+import fr.emse.canari.mail.mailShownFlooded
 import fr.emse.canari.mail.MailGroupSummary
 import fr.emse.canari.mail.MailShownCheck
 import fr.emse.canari.mail.NativeInboxItem
@@ -108,6 +114,40 @@ class MailShownTest {
         assertEquals(MailGroupSummary.CANCEL, mailGroupSummaryAfter(mailShownRemoved(afterZ, setOf(3L))))
         // The boot count unreadable: the list is read as current (the caller says so at ERROR).
         assertEquals(listOf(1L, 2L), mailShownRead(before, null).ids)
+    }
+
+    @Test
+    fun `the flood notice is one group - rechecked with the rest, gone once none of its mails is left`() {
+        // 2026-12-05: six mails at once, ONE flood notice; it goes when the last of them is read.
+        val flood = mailShownFlooded(listOf(16L, 15L, 14L, 13L, 12L, 11L))
+        assertEquals(listOf(1L, 16L, 15L, 14L, 13L, 12L, 11L), mailShownChecked(listOf(1L), flood))
+        assertEquals(
+            MailShownCleared(ids = listOf(1L), flood = listOf(13L, 12L, 11L), floodGone = false),
+            mailShownCleared(listOf(1L), flood, setOf(16L, 15L, 14L)),
+        )
+        assertEquals(
+            MailShownCleared(ids = emptyList(), flood = emptyList(), floodGone = true),
+            mailShownCleared(listOf(1L), listOf(13L, 12L, 11L), setOf(1L, 13L, 12L, 11L)),
+        )
+        // No flood followed: nothing to cancel.
+        assertFalse(mailShownCleared(listOf(1L), emptyList(), setOf(1L)).floodGone)
+        // A flood beyond the cap follows its newest mails.
+        val many = (1000L downTo 900L).toList()
+        assertEquals(many.take(MAIL_SHOWN_CAP), mailShownFlooded(many))
+    }
+
+    @Test
+    fun `the flood group round-trips in the file, and a list written before it reads as no flood`() {
+        val text = mailShownText(7, "tok", listOf(5L), listOf(9L, 8L))
+        assertEquals(MailShownRead(MailShownState.CURRENT, "tok", listOf(5L), listOf(9L, 8L)), mailShownRead(text, 7))
+        assertEquals(emptyList<Long>(), mailShownRead(mailShownText(7, "tok", listOf(5L)), 7).flood)
+        // A reboot removed the flood notice too.
+        assertEquals(emptyList<Long>(), mailShownRead(text, 8).flood)
+    }
+
+    @Test
+    fun `a dismissed or tapped flood notice never takes a single notice with it`() {
+        assertEquals(emptyList<Long>(), mailShownGoneBy(listOf(1L, 2L), MAIL_SHOWN_FLOOD))
     }
 
     @Test

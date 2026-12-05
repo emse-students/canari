@@ -141,6 +141,25 @@ export function searchRequest(types: 'conversation' | 'message', options: Search
   };
 }
 
+/**
+ * The ONE search that rechecks the mail notices shown: which of exactly `ids` are still in the inbox
+ * (`inid:"2"`), each with its flags, so the caller reads which are still unread. The same query as
+ * Android's native watch (`mailShownCheckRequest`, `MailShown.kt`); the limit is the list's size, so
+ * one page holds every answer.
+ */
+export function shownCheckRequest(ids: readonly number[]): Body {
+  if (ids.length === 0) throw new MailError('internal', 'empty-shown-check');
+  return {
+    SearchRequest: {
+      _jsns: MAIL,
+      query: `inid:"2" item:{${ids.join(',')}}`,
+      types: 'message',
+      offset: 0,
+      limit: ids.length,
+    },
+  };
+}
+
 /** `GetConvRequest`: every message of a conversation, with its HTML body (defanged). */
 export function getConvRequest(id: string): Body {
   return { GetConvRequest: { _jsns: MAIL, c: { id, fetch: 'all', html: 1 } } };

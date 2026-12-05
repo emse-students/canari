@@ -63,7 +63,7 @@ vi.mock('./mailWatcher', () => ({
   },
 }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
-vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn() }));
+vi.mock('./mailNotify', () => ({ postMailNotices: vi.fn(), takeDownMailNotices: vi.fn() }));
 vi.mock('./soapClient', () => ({ ZimbraSoapClient: vi.fn() }));
 vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://example.invalid' }));
 
