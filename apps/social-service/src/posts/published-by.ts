@@ -21,29 +21,56 @@
  * a KEYSET on (placement instant, id), never an offset over a set that moves while it is read.
  */
 import { personalPostsOfSql } from './post-search-filters';
-import { republishedFeedAtSql, republishedForViewerSql } from './republished-feed-sql';
+import { republishedForViewerSql } from './republished-feed-sql';
 
 /** Whose profile the list is for. */
 export type PublishedBy = { kind: 'association'; id: string } | { kind: 'person'; id: string };
 
+/** The alias of an association's candidate set ({@link publishedBySql}). */
+const OWN = 'pb_own';
+
 /**
- * The rows of `publisher` (`admitted`, for a `WHERE`) and the instant each one is placed at (`at`).
- * `bind` pushes a value and returns its `$n`; `viewerUserId` is the reader, bound only where the
- * clause reads it (a placeholder no clause reads has no type, and PostgreSQL refuses the statement).
+ * The rows of `publisher`: `join` (after `FROM posts`, empty for a person), `admitted` (for a
+ * `WHERE`) and the instant each row is placed at (`at`). `bind` pushes a value and returns its
+ * `$n`; `viewerUserId` is the reader, bound only where the clause reads it (a placeholder no clause
+ * reads has no type, and PostgreSQL refuses the statement).
+ *
+ * AN ASSOCIATION'S ROWS COME FROM AN INDEXED SET, never from a predicate over every post (review of
+ * #4468): its own posts (`posts."associationId"`, indexed) and the posts it republished
+ * (`post_republications`, indexed on the association), one row each - the second branch leaves out a
+ * post of its own it would also carry, so a post is never listed twice. The set is JOINED, so the
+ * planner reads two index ranges and never scans `posts`; a carried row still counts only through
+ * `republishedForViewerSql` (the reader sees the association, it is not archived), the Associations
+ * feed's own rule. A carried row is placed at THIS association's republication, read from the set
+ * rather than by a subquery per row.
  */
 export function publishedBySql(
   publisher: PublishedBy,
   bind: (value: unknown) => string,
   viewerUserId: string
-): { admitted: string; at: string } {
+): { join: string; admitted: string; at: string } {
   if (publisher.kind === 'person') {
-    return { admitted: personalPostsOfSql(bind(publisher.id)), at: 'posts."publishedAt"' };
+    return {
+      join: '',
+      admitted: personalPostsOfSql(bind(publisher.id)),
+      at: 'posts."publishedAt"',
+    };
   }
   const id = bind(publisher.id);
   const viewer = bind(viewerUserId);
   const among = bind([publisher.id]);
   return {
-    admitted: `(posts."associationId" = ${id}::uuid OR ${republishedForViewerSql(viewer, among)})`,
-    at: republishedFeedAtSql(viewer, among),
+    join: `JOIN (
+         SELECT p.id AS "postId", p."publishedAt" AS at, false AS carried
+           FROM posts p WHERE p."associationId" = ${id}::uuid
+         UNION ALL
+         SELECT pr."postId", pr."republishedAt", true
+           FROM post_republications pr
+          WHERE pr."associationId" = ${id}::uuid
+            AND NOT EXISTS (SELECT 1 FROM posts po
+                             WHERE po.id = pr."postId" AND po."associationId" = ${id}::uuid)
+       ) ${OWN} ON ${OWN}."postId" = posts.id`,
+    admitted: `(NOT ${OWN}.carried OR ${republishedForViewerSql(viewer, among)})`,
+    at: `GREATEST(posts."publishedAt", ${OWN}.at)`,
   };
 }

@@ -54,6 +54,7 @@
     Newspaper,
   } from '@lucide/svelte';
   import ProfilePostsSection from '$lib/components/profile/ProfilePostsSection.svelte';
+  import { feedPostsOfferedTo } from '$lib/posts/feedAudience';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { leaveRefusalMessage } from '$lib/associations/leaveRefusal';
@@ -182,7 +183,8 @@
   const content = $derived({
     productCount: products.length,
     partnershipCount: partnerships.length,
-    signedIn: userId !== null,
+    // Behind the feed's door: hidden from a reader the remembered verdict places outside it.
+    postsOffered: feedPostsOfferedTo(userId),
   });
   const base = $derived<PublicBase>(kind === 'list' ? '/lists' : '/associations');
   const words = $derived(wordingFor(kind));

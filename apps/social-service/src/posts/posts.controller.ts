@@ -247,6 +247,10 @@ export class PostsController {
     const associationId = query.associationId?.trim();
     const authorId = query.authorId?.trim();
     if (!associationId === !authorId) {
+      // No shipped client sends this: a line, so a client that does is found by its log.
+      this.logger.warn(
+        `[PUBLISHED_BY] refused: ${associationId ? 'both publishers' : 'no publisher'} named - 400`
+      );
       throw new BadRequestException({
         code: 'PUBLISHED_BY_ONE_PUBLISHER',
         message: 'Name exactly one of associationId and authorId',

@@ -6,8 +6,14 @@
   and no pin (principle 3, docs/principes.md), one page at a time behind "Voir plus".
 
   NOT KEPT ON THE DEVICE, AND IT SAYS SO: the feed is drawn from a sealed local copy first, this list
-  is not. A read that fails (offline included) says the publications need a connection and offers to
-  retry; it never draws an empty list, which would claim the publisher published nothing.
+  is not. A failed read never draws an empty list, which would claim the publisher published nothing,
+  and it says WHAT failed, classified by type and status, never by a sentence (`readFailureOf`):
+  - a transport failure (offline included): the publications need a connection, retry;
+  - a 403 is the feed's own ANSWER that this reader is outside its audience (`FeedAudienceGuard`):
+    the remembered verdict is corrected (`isOutsideFeedAudience`) and the section says the
+    publications are not open to this account - no retry, which could never succeed;
+  - any other answer (an expired session, a server fault): could not be loaded, retry.
+  The parents do not mount it for a reader the remembered verdict already places outside.
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
@@ -19,7 +25,10 @@
   import { getToken } from '$lib/stores/auth';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
-  import { LoaderCircle, Newspaper, WifiOff } from '@lucide/svelte';
+  import { LoaderCircle, Lock, Newspaper, TriangleAlert, WifiOff } from '@lucide/svelte';
+  import { isOutsideFeedAudience } from '$lib/posts/feedAudience';
+  import { isTransportFailure } from '$lib/utils/transportFailure';
+  import { refusalStatus } from '$lib/utils/apiRefusal';
 
   interface Props {
     /** Whose posts: an association (institution, list) by id, or a person by id. */
@@ -34,8 +43,8 @@
   let loading = $state(true);
   /** A later page is on its way. */
   let loadingMore = $state(false);
-  /** The last read failed: nothing is claimed about the publisher, the reader may retry. */
-  let readFailed = $state(false);
+  /** Why the last read failed, or null: nothing is claimed about the publisher. */
+  let readFailed = $state<'transport' | 'outside' | 'answer' | null>(null);
   let authToken = $state('');
   const userId = $derived(currentUserId() ?? '');
 
@@ -47,7 +56,7 @@
     const token = cursor === null ? ++readToken : readToken;
     const who = `${publisher.kind} ${publisher.id.slice(0, 8)}`;
     Log.d('ProfilePostsSection', `${who}: reading ${cursor ? 'a later page' : 'the first page'}`);
-    readFailed = false;
+    readFailed = null;
     if (cursor === null) loading = true;
     else loadingMore = true;
     try {
@@ -61,14 +70,33 @@
       );
     } catch (e) {
       if (token !== readToken) return;
-      console.warn(`[PROFILE_POSTS] ${who}: the page was not read, the section says so:`, e);
-      readFailed = true;
+      readFailed = readFailureOf(e, who);
     } finally {
       if (token === readToken) {
         loading = false;
         loadingMore = false;
       }
     }
+  }
+
+  /**
+   * What a failed read IS, by type and status. Expected outcomes (offline, outside the audience, an
+   * expired session the auth layer handles) are debug lines; only a server fault or an unclassified
+   * failure is a warning, the visible end of something upstream.
+   */
+  function readFailureOf(e: unknown, who: string): 'transport' | 'outside' | 'answer' {
+    if (isTransportFailure(e)) {
+      Log.d('ProfilePostsSection', `${who}: not read, no connection`);
+      return 'transport';
+    }
+    if (isOutsideFeedAudience(e)) {
+      Log.d('ProfilePostsSection', `${who}: 403, the reader is outside the feed audience`);
+      return 'outside';
+    }
+    const status = refusalStatus(e);
+    if (status === 401) Log.d('ProfilePostsSection', `${who}: 401, the session ended`);
+    else console.warn(`[PROFILE_POSTS] ${who}: the page was not read (status ${status}):`, e);
+    return 'answer';
   }
 
   /**
@@ -145,13 +173,28 @@
       </svelte:boundary>
     {/each}
 
-    {#if readFailed}
+    {#if readFailed === 'outside'}
       <div
         class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"
         role="status"
+        data-profile-posts-failure="outside"
       >
-        <WifiOff size={18} class="shrink-0" />
-        <span>{m.profile_posts_unavailable()}</span>
+        <Lock size={18} class="shrink-0" />
+        <span>{m.profile_posts_outside_audience()}</span>
+      </div>
+    {:else if readFailed}
+      <div
+        class="border-cn-border bg-cn-surface text-text-muted flex items-center gap-3 rounded-2xl border border-dashed p-5 text-sm"
+        role="status"
+        data-profile-posts-failure={readFailed}
+      >
+        {#if readFailed === 'transport'}
+          <WifiOff size={18} class="shrink-0" />
+          <span>{m.profile_posts_unavailable()}</span>
+        {:else}
+          <TriangleAlert size={18} class="shrink-0" />
+          <span>{m.profile_posts_load_error()}</span>
+        {/if}
         <Button
           variant="link"
           class="ml-auto"

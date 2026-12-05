@@ -1043,8 +1043,8 @@ kind chips are a reader's choice and are hidden while a query is typed, so they 
 
 *"Sur le profil d'une asso / de quelqu'un : voir tous les posts de cette entite qu'on peut voir."* An
 association's page (an institution and a campaign list share it) has a **Publications** section,
-first in its hub (`/associations/<slug>/posts`, `/lists/<slug>/posts`, offered to a signed-in reader
-only), and a person's profile (`/profile/<id>`) ends with the same list (`ProfilePostsSection.svelte`):
+first in its hub (`/associations/<slug>/posts`, `/lists/<slug>/posts`, offered behind the feed door,
+`feedPostsOfferedTo`), and a person's profile (`/profile/<id>`) ends with the same list (`ProfilePostsSection.svelte`):
 the existing `PostCard`, newest first, ten at a time behind "Voir plus", an empty state that says
 "Aucune publication que vous pouvez voir".
 
@@ -1077,16 +1077,37 @@ reaches only as an accepted follower is in Suivis, and on the profile.
   **The page is a keyset** on (placement instant, id), the ranked tail's cursor spelling
   (`forYouCursorOf`, microseconds), read one row past the page to know whether `nextCursor` is null -
   never an offset over a set that moves while it is read. Not cached (a profile is opened, not
-  refreshed every few seconds like a feed).
+  refreshed every few seconds like a feed). **One known skip:** a post the association withdraws and
+  republishes while a reader scrolls jumps to its new date, ABOVE that reader's cursor, so that scroll
+  does not meet it again (it is at the top of the next opening).
+- **An association's rows come from an indexed set, never a scan of every post** (review of #4468).
+  `published-by.ts` JOINs `posts` to a `UNION ALL` of its own posts (`posts."associationId"`,
+  indexed) and the posts it republished (`post_republications`, indexed on the association; an
+  anti-join leaves out a post of its own it would also carry, so no post is listed twice); a carried
+  row still counts only through `republishedForViewerSql`, and is placed at this association's
+  `republishedAt`, read from the set rather than by a subquery per row. A first version admitted
+  `associationId = $id OR EXISTS(...)`, which no index serves. The plan, `EXPLAIN` on the integration
+  database with sequential scans priced out: `Limit -> Sort (GREATEST(publishedAt, at), id) -> Nested
+  Loop -> Append [Index Scan on posts("associationId"); Nested Loop Anti Join (Index Scan on
+  IDX_post_republications_association, Index Scan on posts)]`, then the visibility subplans per
+  candidate - no `Seq Scan on posts` (asserted by the spec, for a person too, whose rows come from
+  the `authorId` index).
 - **Offline: not kept, and it says so.** The feed is drawn from a sealed device copy first; this list
-  is not. A failed read draws "Les publications n'ont pas pu etre chargees. Elles ne sont pas gardees
-  sur l'appareil : il faut une connexion." with a retry, never an empty list that would claim the
-  publisher published nothing.
+  is not. A failed read never draws an empty list (which would claim the publisher published
+  nothing), and says WHAT failed, by type and status: a transport failure says the publications need
+  a connection, with a retry (a debug line); **a 403 is the feed's ANSWER that the reader is outside
+  its audience** (`FeedAudienceGuard`): `isOutsideFeedAudience` corrects the remembered verdict and
+  the section says the publications are not open to this account, with no retry (a debug line);
+  any other answer (an expired session, a server fault) says they could not be loaded, with a retry,
+  and only a server fault warns. **Neither profile offers the section to a reader the remembered
+  verdict places outside** (`feedPostsOfferedTo`: signed in and `feedAudienceState() !== false`; an
+  unknown verdict offers it, and the read's own 403 corrects it). Review of #4468: the first version
+  told every outside reader to find a connection, and warned on every visit.
 
 **Proven against PostgreSQL** in `published-by.integration.spec.ts`, on the shipped query: for every
 reader of the cast and every publisher, the profile is a SUBSET of the feeds' own arms (`listPostRows`:
 Associations, Suivis, Mon espace) for that reader - the security property - and the exact list per
-reader, one rule at a time (audience, follow accepted and pending, anonymity, an association's post
+reader, one rule at a time, the review account and a platform admin included as readers (audience, follow accepted and pending, anonymity, an association's post
 never under its officer, hidden, scheduled, expired reel, a block both ways and through a
 republication, the review cohort, the promo cutoff, a republication's placement and its reader), and
 a keyset that neither repeats nor skips, a post published between two pages included. Reading owed:

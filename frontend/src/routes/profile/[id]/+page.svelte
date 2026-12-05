@@ -61,6 +61,7 @@
   import ProfileParrainageSection from '$lib/components/profile/ProfileParrainageSection.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
   import ProfilePostsSection from '$lib/components/profile/ProfilePostsSection.svelte';
+  import { feedPostsOfferedTo } from '$lib/posts/feedAudience';
   import type { UserMembershipRow, UserRoleHistoryRow, SkyEntourage } from '$lib/profile/api';
   import { readProfileWithExtras } from '$lib/profile/profileExtras';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
@@ -584,9 +585,12 @@
 
       <!--
         THEIR POSTS (owner, 2026-12-05): their personal, non-anonymous posts this reader may see,
-        newest first - never one written as an association, never an anonymous one.
+        newest first - never one written as an association, never an anonymous one. Not offered
+        to a reader the remembered verdict places outside the feed audience (the read's 403).
       -->
-      <ProfilePostsSection publisher={{ kind: 'person', id: p.id }} />
+      {#if feedPostsOfferedTo(getSavedUserId())}
+        <ProfilePostsSection publisher={{ kind: 'person', id: p.id }} />
+      {/if}
     {/if}
   </div>
 </PageContainer>

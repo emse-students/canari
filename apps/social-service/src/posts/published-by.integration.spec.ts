@@ -53,7 +53,10 @@ const migration = (file: string) => readFileSync(join(__dirname, '..', 'migratio
 const SE = 'saint-etienne';
 const GA = 'gardanne';
 /** The cast. Readable ids: a failure names a person. */
-const USERS: Record<string, { campus: string; formation: string | null; promo?: number }> = {
+const USERS: Record<
+  string,
+  { campus: string; formation: string | null; promo?: number; admin?: boolean }
+> = {
   au: { campus: SE, formation: 'ICM' }, // the PERSON whose profile is read; A1's officer too
   sc: { campus: SE, formation: 'ICM' }, // shares au's space and A1's
   of: { campus: GA, formation: 'ISMIN' }, // another campus, ACCEPTED follower of au; in A5's
@@ -64,8 +67,13 @@ const USERS: Record<string, { campus: string; formation: string | null; promo?: 
   gb: { campus: GA, formation: 'ISMIN' }, // in A5's space, BLOCKED au
   nw: { campus: SE, formation: 'ICM', promo: 2026 }, // shares au's space, promo 2026: a cutoff
   [REVIEW_A]: { campus: SE, formation: null }, // a review account
+  ad: { campus: SE, formation: 'ICM', admin: true }, // a platform admin, as a READER
 };
 const READERS = ['au', 'sc', 'of', 'pf', 'gx', 'bl', 'bb', 'gb', 'nw'] as const;
+/** The subset property holds for every reader, the review cohort and a platform admin included. */
+const ALL_READERS: string[] = [...READERS, REVIEW_A, 'ad'];
+/** Who reads as a platform admin (`x-global-admin`). */
+const isAdminReader = (who: string) => who === 'ad';
 type Reader = (typeof READERS)[number];
 
 const A1 = '00000000-0000-4000-8000-0000000d0001'; // reaches Saint-Etienne (071's rule)
@@ -161,7 +169,7 @@ maybe("a publisher's profile against PostgreSQL (GET /posts/published-by)", () =
     ).listPublishedByRows({
       publisher,
       viewerUserId,
-      isAdmin: false,
+      isAdmin: isAdminReader(viewerUserId),
       withReplays: false,
       ...page,
     });
@@ -171,7 +179,13 @@ maybe("a publisher's profile against PostgreSQL (GET /posts/published-by)", () =
 
   /** The REAL arm query of a feed. */
   async function feed(feedName: ListPostsFeed, viewerUserId: string): Promise<string[]> {
-    const params: ListPostsParams = { feed: feedName, viewerUserId, limit: 100, offset: 0 };
+    const params: ListPostsParams = {
+      feed: feedName,
+      viewerUserId,
+      isAdmin: isAdminReader(viewerUserId),
+      limit: 100,
+      offset: 0,
+    };
     const got: { id: string }[] = await (
       service as unknown as { listPostRows(p: ListPostsParams): Promise<{ id: string }[]> }
     ).listPostRows(params);
@@ -237,13 +251,14 @@ maybe("a publisher's profile against PostgreSQL (GET /posts/published-by)", () =
     );
     for (const [id, u] of Object.entries(USERS)) {
       await q(
-        `INSERT INTO users (id, campus, cursus, promo, "firstName", "lastName")
-           VALUES ($1, $2, $3, $4, $1, 'X')`,
+        `INSERT INTO users (id, campus, cursus, promo, admin, "firstName", "lastName")
+           VALUES ($1, $2, $3, $4, $5, $1, 'X')`,
         [
           id,
           u.campus,
           JSON.stringify(u.formation ? [{ formation: u.formation, promo: 2024 }] : []),
           u.promo ?? null,
+          u.admin ?? false,
         ]
       );
     }
@@ -348,7 +363,7 @@ maybe("a publisher's profile against PostgreSQL (GET /posts/published-by)", () =
     ['the review account', REVIEWER],
   ];
 
-  it.each(READERS)(
+  it.each(ALL_READERS)(
     '%s: every profile is a subset of what the feeds show this reader',
     async (who) => {
       const feeds = new Set([
@@ -437,6 +452,76 @@ maybe("a publisher's profile against PostgreSQL (GET /posts/published-by)", () =
       expect(names(seen)).toEqual(AU_SEES.sc);
     } finally {
       await q(`DELETE FROM posts WHERE id = $1`, [NEW]);
+    }
+  });
+
+  it('a platform admin reads hidden posts as the feed shows them to it, never a scheduled one', async () => {
+    expect(names(await profile(AU, 'ad'))).toEqual([
+      'tieB',
+      'tieA',
+      'republished',
+      'hidden',
+      'personal',
+      'old',
+    ]);
+    expect(names(await profile(ASSO1, 'ad'))).toEqual(['a1Hidden', 'a1Post']);
+  });
+
+  it('the review account reads its own post; nobody outside the cohort does', async () => {
+    expect(names(await profile(REVIEWER, REVIEW_A))).toEqual(['review']);
+    expect(await profile(REVIEWER, 'ad')).toEqual([]);
+  });
+
+  it("an association's rows come from an index, never from a scan of every post", async () => {
+    // The production indexes of the entity (`@Index()` on both columns).
+    await q(`CREATE INDEX IF NOT EXISTS it_posts_association ON posts ("associationId")`);
+    await q(`CREATE INDEX IF NOT EXISTS it_posts_author ON posts ("authorId")`);
+    const runner = ds.createQueryRunner();
+    await runner.connect();
+    try {
+      // With sequential scans priced out, a predicate no index serves still scans: the plan's
+      // shape is the proof, whatever the size of the table.
+      await runner.query('SET enable_seqscan = off');
+      const explained: string[] = [];
+      const probe = new PostsService(
+        {
+          manager: {
+            query: async (sql: string, params?: unknown[]) => {
+              if (!sql.includes('"profileAt"')) return runner.query(sql, params);
+              const plan: { 'QUERY PLAN': string }[] = await runner.query(`EXPLAIN ${sql}`, params);
+              explained.push(plan.map((r) => r['QUERY PLAN']).join(' | '));
+              return [];
+            },
+          },
+        } as unknown as Repository<Post>,
+        {} as RedisService,
+        {} as FollowsService,
+        {} as AssociationsService,
+        {} as PostNotificationsService,
+        {} as PostMediaRetentionService
+      );
+      for (const publisher of [ASSO5, AU]) {
+        await (
+          probe as unknown as { listPublishedByRows(p: unknown): Promise<unknown> }
+        ).listPublishedByRows({
+          publisher,
+          viewerUserId: 'gx',
+          isAdmin: false,
+          withReplays: false,
+          limit: 10,
+        });
+      }
+      expect(explained).toHaveLength(2);
+      for (const plan of explained) {
+        expect(plan).not.toMatch(/Seq Scan on posts /);
+      }
+      expect(explained[0]).toMatch(/it_posts_association|IDX_post_republications_association/);
+      // A person's rows: an index on posts either way (on a handful of rows the planner may prefer
+      // the association index's NULL range to the author's; production's selectivity picks the author).
+      expect(explained[1]).toMatch(/Index Scan using it_posts_(author|association) on posts/);
+    } finally {
+      await runner.query('RESET enable_seqscan');
+      await runner.release();
     }
   });
 });

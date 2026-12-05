@@ -4801,6 +4801,8 @@
   "profile_posts_empty": "Aucune publication que vous pouvez voir.",
   "profile_posts_more": "Voir plus",
   "profile_posts_unavailable": "Les publications n'ont pas pu être chargées. Elles ne sont pas gardées sur l'appareil : il faut une connexion.",
+  "profile_posts_outside_audience": "Les publications ne sont pas ouvertes à ce compte.",
+  "profile_posts_load_error": "Les publications n'ont pas pu être chargées.",
   "admin_maintenance_banner_text": "Maintenance : admins uniquement",
   "env_banner_test_label": "Environnement de test",
   "md_toolbar_aria_label": "Mise en forme",

@@ -30,8 +30,11 @@ export type PublicBase = '/associations' | '/lists';
 export interface PublicContent {
   productCount: number;
   partnershipCount: number;
-  /** A reader is signed in: the posts are read behind the feed's own door, never anonymously. */
-  signedIn: boolean;
+  /**
+   * The posts are offered to this reader (`feedPostsOfferedTo`): signed in, and not outside the
+   * feed audience - they are read behind the feed's own door, never anonymously.
+   */
+  postsOffered: boolean;
 }
 
 /** Narrows an untrusted string (a URL segment, a query value) to a section key. */
@@ -45,7 +48,7 @@ export function parsePublicSection(value: string | null | undefined): PublicSect
 export function mayOpenPublicSection(section: PublicSection, content: PublicContent): boolean {
   switch (section) {
     case 'posts':
-      return content.signedIn;
+      return content.postsOffered;
     case 'calendar':
     case 'members':
       return true;

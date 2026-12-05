@@ -1953,7 +1953,8 @@ export class PostsService {
    * republications, accepted follows, member reposts, read grants, an institution's reach). The
    * schedule is the caller's, written beside it: a ranked list reads it as of its ranking.
    *
-   * Binds, in this order, the viewer, the blocked accounts (when any) and the cutoff (when any).
+   * Binds, in this order, the viewer, the blocked accounts (when any and not already bound) and the
+   * cutoff (when any).
    */
   private readableByReaderSql(
     bind: Bind,
@@ -1965,10 +1966,20 @@ export class PostsService {
       withReplays: boolean;
       kind?: PostKind;
       singleMedia?: SingleMediaMode;
+      /**
+       * The placeholder the statement already bound `blockedIds` at (its select reads them too),
+       * so they are bound once; absent, they are bound here.
+       */
+      blockedParam?: number | null;
     }
   ): string {
     const viewer = bind(reader.viewerUserId ?? null);
-    const blocked = reader.blockedIds.length > 0 ? placeholderIndex(bind(reader.blockedIds)) : null;
+    const blocked =
+      reader.blockedParam !== undefined
+        ? reader.blockedParam
+        : reader.blockedIds.length > 0
+          ? placeholderIndex(bind(reader.blockedIds))
+          : null;
     const cutoff = reader.promoCutoff
       ? `AND posts."publishedAt" >= ${bind(reader.promoCutoff)}::timestamptz`
       : '';
@@ -2044,6 +2055,7 @@ export class PostsService {
       `SELECT ${this.postSelectBody(bp)}, ${forYouInstantTextSql(own.at)} AS "profileAt"
        FROM posts
        LEFT JOIN associations assoc ON assoc.id = posts."associationId"
+       ${own.join}
        WHERE ${own.admitted}
          AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= NOW())
          ${keyset}
@@ -2052,6 +2064,7 @@ export class PostsService {
            isAdmin: params.isAdmin,
            promoCutoff,
            blockedIds,
+           blockedParam: bp,
            withReplays: params.withReplays,
          })}
        ORDER BY ${own.at} DESC, posts.id DESC

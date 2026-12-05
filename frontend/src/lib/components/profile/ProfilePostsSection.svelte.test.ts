@@ -7,6 +7,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
+import { ApiRefusalError } from '$lib/utils/apiRefusal';
+import { TransportFailureError } from '$lib/utils/transportFailure';
+import { feedAudienceState, setFeedAudience } from '$lib/stores/userState.svelte';
 
 const reads = vi.hoisted(() => ({ page: vi.fn() }));
 
@@ -87,9 +90,9 @@ describe('ProfilePostsSection', () => {
     expect(t.textContent).toContain(m.profile_posts_empty());
   });
 
-  it('a failed read says a connection is needed, never the empty state, and retries', async () => {
+  it('a transport failure says a connection is needed, never the empty state, and retries', async () => {
     reads.page
-      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new TransportFailureError(new TypeError('Failed to fetch')))
       .mockResolvedValueOnce({ posts: [{ id: 'p1' }], nextCursor: null });
     const t = await render();
     expect(t.textContent).toContain(m.profile_posts_unavailable());
@@ -102,5 +105,40 @@ describe('ProfilePostsSection', () => {
     await settle();
     expect(reads.page).toHaveBeenLastCalledWith(ASSO, null);
     expect(cards(t)).toEqual(['p1']);
+  });
+
+  it("a 403 is the feed's answer: outside the audience, the verdict corrected, no retry, no warning", async () => {
+    setFeedAudience(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reads.page.mockRejectedValueOnce(new ApiRefusalError(403, null, 'refused'));
+    const t = await render();
+    expect(t.textContent).toContain(m.profile_posts_outside_audience());
+    expect(t.textContent).not.toContain(m.profile_posts_unavailable());
+    expect(t.textContent).not.toContain(m.profile_posts_empty());
+    expect(
+      [...t.querySelectorAll('button')].some((b) =>
+        b.textContent?.includes(m.common_retry_button())
+      )
+    ).toBe(false);
+    expect(feedAudienceState()).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    setFeedAudience(null);
+  });
+
+  it('an expired session (401) is not called a missing connection, and logs no warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reads.page.mockRejectedValueOnce(new ApiRefusalError(401, null, 'expired'));
+    const t = await render();
+    expect(t.textContent).toContain(m.profile_posts_load_error());
+    expect(t.textContent).not.toContain(m.profile_posts_unavailable());
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('a server fault says it could not be loaded, and warns', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reads.page.mockRejectedValueOnce(new ApiRefusalError(500, null, 'boom'));
+    const t = await render();
+    expect(t.textContent).toContain(m.profile_posts_load_error());
+    expect(warn).toHaveBeenCalled();
   });
 });

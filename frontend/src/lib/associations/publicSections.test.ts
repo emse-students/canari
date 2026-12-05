@@ -21,8 +21,8 @@ import { join } from 'node:path';
 import { m } from '$lib/paraglide/messages';
 import { load as associationLoad } from '../../routes/associations/[slug]/[[section]]/+page';
 
-const nothing = { productCount: 0, partnershipCount: 0, signedIn: false };
-const reader = { ...nothing, signedIn: true };
+const nothing = { productCount: 0, partnershipCount: 0, postsOffered: false };
+const reader = { ...nothing, postsOffered: true };
 
 describe('which sections exist', () => {
   it('always offers the calendar and the members', () => {
@@ -31,14 +31,14 @@ describe('which sections exist', () => {
 
   it('adds the shop on a product and the partnerships on a card, in hub order', () => {
     expect(
-      visiblePublicSections({ productCount: 2, partnershipCount: 0, signedIn: false })
+      visiblePublicSections({ productCount: 2, partnershipCount: 0, postsOffered: false })
     ).toEqual(['calendar', 'members', 'shop']);
-    expect(visiblePublicSections({ productCount: 1, partnershipCount: 3, signedIn: true })).toEqual(
-      [...PUBLIC_SECTIONS]
-    );
+    expect(
+      visiblePublicSections({ productCount: 1, partnershipCount: 3, postsOffered: true })
+    ).toEqual([...PUBLIC_SECTIONS]);
   });
 
-  it('offers the posts first, and only to a signed-in reader (the feed door)', () => {
+  it('offers the posts first, and only when the posts are offered to the reader (the feed door)', () => {
     expect(visiblePublicSections(reader)).toEqual(['posts', 'calendar', 'members']);
     expect(mayOpenPublicSection('posts', nothing)).toBe(false);
     expect(parsePublicSection('posts')).toBe('posts');
