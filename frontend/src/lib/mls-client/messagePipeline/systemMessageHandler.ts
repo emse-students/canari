@@ -1829,11 +1829,23 @@ export async function handleSystemEvent(
         refusal ??
         result?.refused ??
         (taken !== null && (taken.ask.kind === 'join') !== claimsJoin ? 'kind-mismatch' : null);
+      if (reason === 'ask-no-longer-held') {
+        // OUR OWN ASK, ANSWERED AFTER THIS PAGE LOST IT: the server routes an answer to the device,
+        // so a page started between the ask and its answer receives it (`historyAddressing.ts`).
+        // The durable record proves this device made it; the key that opens it went with the page
+        // that asked, so nothing can be taken from it - the designed outcome of a restart, not a
+        // forgery, and the next reconciliation of this group asks again.
+        log(
+          `[HISTORY_ADDRESSED] an addressed history_bundle in ${convoKey.slice(0, 8)}… from ${senderNorm.slice(0, 8)} answers an ask an earlier page of this device made, before the page restarted - its key went with that page, not ingested; the next reconciliation asks again`
+        );
+        return true;
+      }
       if (reason !== null || taken === null) {
         // At error: an honest peer answers only an ask that carried an id, and closes it once, so
-        // each of these is a forged frame, a defect, or an ask this page no longer holds (a reload
-        // between ask and answer, or more than MAX_OPEN_ASKS_PER_GROUP open at once) - each worth a
-        // reader's attention, and the comparison runs again on the next connection either way. A
+        // each of these is a forged frame or a defect - an ask this device made and this page no
+        // longer holds is `ask-no-longer-held`, said above, and a join push after a restart is
+        // taken under the durable admission - each worth a reader's attention, and the comparison
+        // runs again on the next connection either way. A
         // SECOND responder to the same ask is not here (the rendezvous can re-elect once); a THIRD
         // is `answerers-full`, because nothing honest produces one (MAX_ANSWERERS_PER_ASK).
         // `answered-already` is the same answerer closing the same ask twice. Names in

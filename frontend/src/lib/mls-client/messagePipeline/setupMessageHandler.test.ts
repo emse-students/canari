@@ -64,6 +64,7 @@ import { setupMessageHandler } from './setupMessageHandler';
 import { isRegisterOwed } from '$lib/utils/chat/registerOwed';
 import { adoptBackgroundJoins, forgetBackgroundJoin } from '$lib/utils/chat/backgroundJoins';
 import { takeAddressedAsk } from '$lib/utils/chat/historyAddressing';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { messageRowStore, placement, storedRow } from '../test/fixtures/messageRowStore';
 import { resetUnackedFrames } from './unackedFrames';
 import { activeMlsStatePersister } from '../mlsStatePersisterRegistry';
@@ -1230,6 +1231,39 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     // A second redelivery is a redelivery like any other.
     expect(await onMsg('peer', new Uint8Array([1]), groupId, true, undefined)).toBe(true);
     expect(mls.noteWelcomeInstalled).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds the session's account and device: an admission survives a restarted handler, its push taken there", async () => {
+    // Review of #4454: `setupMessageHandler` starts the asks with `startHistoryAskSession(userId,
+    // device)`, so the admission a page recorded is honoured by the next page of the same device.
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.getLocalGroups = vi.fn().mockReturnValue([groupId]);
+    mls.isDistributionGroup = vi.fn().mockReturnValue(false);
+    mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+    adoptBackgroundJoins(
+      mls,
+      'me',
+      [groupId],
+      () => true,
+      () => {}
+    );
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (
+      a: string,
+      b: Uint8Array,
+      c?: string,
+      d?: boolean,
+      e?: Uint8Array
+    ) => Promise<boolean>;
+    expect(await onMsg('peer', new Uint8Array([1]), groupId, true, undefined)).toBe(true);
+    expect(localStorage.getItem(ACCOUNT_KEY.historyJoinAsks('user-a'))).toContain('dev-x');
+
+    // The page restarts: a new handler, nothing in memory - and the push is still the inviter's.
+    setupMessageHandler(baseDeps({ mlsService: mls }) as any);
+    expect(takeAddressedAsk(groupId, undefined, 'peer:peer-dev', true).taken?.ask.kind).toBe(
+      'join'
+    );
   });
 
   it("a conversation Welcome arriving while this device's own external commit awaits the gate installs once it is refused", async () => {
