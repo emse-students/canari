@@ -23,5 +23,5 @@ The whole is built behind a server switch, off by default. It ships with the des
 ([entry](a-desktop-app-for-windows-macos-and-linux.md)).
 
 **Lot 0 (the design) ships inside lot 1's pull request** (#4198, lead, 2026-11-28: no standalone docs
-pull request). What gates the production flip of the relay now: the mail readings and the mail P2 fixes in flight.
+pull request). What gates the production flip of the relay now: the mail readings and the mail P2 fixes in flight. The lead then switches `MAIL_RELAY_ENABLED` and `mail_mode` on for everyone by itself, watches Partage refusals for 48 h and switches off if needed (owner, 2026-12-05).
 The RENATER per-IP limits and the D2 re-measure were dropped (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md)). Owed after the stable that applies the claim: [the eligibility readings](the-mail-eligibility-readings-once-lot-1-ships.md).

@@ -30,3 +30,13 @@ durability, is what the media decision answers to.
    ([estate-migration](../infrastructure/estate-migration.md)), so "D2 re-measured on the migration
    target" and "the egress address of the migration target" are obsolete: D2 was measured on
    2026-11-27 on the host production runs on today.
+7. **The lead switches the school mail on in production by itself, for everyone**:
+   `MAIL_RELAY_ENABLED` and `mail_mode`, once the mail readings pass and the mail P2 fixes are merged.
+   It then watches Partage refusals for 48 h and switches off if needed
+   ([mail-client](../mail-client.md), D12).
+8. **No warning before a departing member's mailbox closes.** The clear error already shown when the
+   mailbox is closed is enough; the "date a mailbox closes" item left the Open section of
+   [mail-client](../mail-client.md).
+9. **The lead takes the authentik `2026.8.6` -> `2026.11.0` bump** (Dependabot #4228): dev first, with
+   sign-ins checked on Canari, Sky, MiGallery and Le Cercle, then production with the next stable,
+   after the morning preflight. Another agent does the work.
