@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="01/12/2026"
+  updated="05/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -160,10 +160,15 @@
           n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une boîte
           partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé que si
           vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé de cet
-          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Les
-          images distantes d'un mail ne sont chargées que si vous le demandez pour ce mail, pour
-          qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre attention n'est
-          pas à vendre).
+          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Sur
+          iPhone, si vous activez « Notifications de nouveaux mails » avec le mot de passe retenu,
+          Canari retient seulement que cet appareil le demande, et lui envoie toutes les dix minutes
+          une notification silencieuse qui ne contient rien d'autre que son type : c'est votre
+          iPhone qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend
+          ni votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez
+          la fonction, à la déconnexion et à la suppression du compte. Les images distantes d'un
+          mail ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne
+          sache quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>

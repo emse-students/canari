@@ -400,6 +400,26 @@ case "$*" in
     if [ -f "$S/unreadable-after-stop" ] && [ -f "$S/events" ]; then exit 1; fi
     cat "$S/migrations"
     ;;
+  # A SQL FILE RUN BY deploy-stack.sh (run_sql_file), told apart by what it reads, not by an argument:
+  # base-url-probe.sql (2026.8's tenant row) answers `base-url` (`<setting>:<md5>:<outpost>:<md5>`, or
+  # `unreadable` to fail the read; by default neither holds one, the test stack's state read on
+  # 2026-12-05); base-url-setting.sql (2026.11's system settings) answers `base-url-setting`
+  # (`<state>:<md5>`, by default the default secret's), or fails with `setting-unreadable`.
+  *"exec -i pg-id sh -c psql"*"ON_ERROR_STOP=1"*)
+    sql="$(cat)"
+    case "$sql" in
+      *authentik_tenants_tenant*)
+        echo probed >>"$S/base-url-probes"
+        case "$(cat "$S/base-url" 2>/dev/null)" in unreadable) echo "ERROR: relation does not exist" >&2; exit 2 ;; "") echo "empty::empty:" ;; *) cat "$S/base-url" ;; esac
+        ;;
+      *authentik_admin_systemsettings*)
+        echo setting >>"$S/base-url-setting-reads"
+        if [ -f "$S/setting-unreadable" ]; then echo "ERROR: relation does not exist" >&2; exit 2; fi
+        if [ -f "$S/base-url-setting" ]; then cat "$S/base-url-setting"; else echo "valid:$(printf '%s' https://id.example.test | md5sum | cut -c1-32)"; fi
+        ;;
+      *) echo "unexpected SQL on stdin" >&2; exit 1 ;;
+    esac
+    ;;
   *"exec pg-id"*pg_database_size*) if [ -f "$S/hugedb" ]; then echo 1000000000000000; else echo 1000; fi ;;
   *"exec pg-id"*pg_dump*) echo DUMPDATA ;;
   *"exec -i pg-id pg_restore --list"*) cat >/dev/null; printf ';\n1; TABLE a\n2; TABLE b\n' ;;
@@ -486,6 +506,7 @@ run_deploy() {
   if [ -n "${production:-}" ]; then extra+=(--production "$production"); fi
   PATH="$tmp/bin:$PATH" PG_PASS=ambient POSTGRES_PASSWORD=ambient GITHUB_OUTPUT="$tmp/gh-output" TMPDIR="$tmp/tmpdir" \
     AK_POLL_SECONDS=0 AK_HEALTH_DEADLINE_SECONDS="${deadline:-0}" AK_DUMP_DIR="$tmp/dumps" AK_NOW="${now:-}" \
+    AK_BASE_URL="${base_url_secret-https://id.example.test/}" \
     "${run[@]}" timeout 120 bash infrastructure/authentik/deploy-stack.sh "${1:-deploy}" --project miconnect \
     --compose "${compose_file:-infrastructure/authentik/compose.yml}" "${extra[@]}" >"$tmp/out" 2>&1
 }
@@ -538,6 +559,66 @@ fi
 chmod 0600 "$S/dir/.env"
 run_deploy access; st=$?
 eq "a .env the runner reads and writes: the probe passes" "$st" 0
+
+# THE BASE URL (review of #4228, 2026-12-05): the release writes AUTHENTIK_WEB__BASE_URL from the
+# estate's secret, refuses without one, and refuses an upgrade to 2026.11 that would start with none.
+# shellcheck disable=SC2016 # a literal $ is the shape refused
+for secret in "" "   " "id.example.test" "ftp://id.example.test" "https://" 'https://id.example.test/$x'; do
+  for m in preflight deploy; do
+    fake_reset "$O" 2026.8.0; touch "$S/migrate"
+    base_url_secret="$secret" run_deploy "$m"; st=$?
+    eq "the secret '$secret' in $m: refused, exit 1" "$st" 1
+    eq "  saying AK_BASE_URL is the problem" "$(grep -c 'AK_BASE_URL is' "$tmp/out")" 1
+    eq "  before anything is pulled, dumped or recreated" "$(changed)" 0
+  done
+done
+for answer in unreadable garbage "invalid:0123:empty:" "invalid:0123:valid:4567"; do
+  for m in preflight deploy; do
+    fake_reset "$O" 2026.8.0; touch "$S/migrate"; echo "$answer" >"$S/base-url"
+    run_deploy "$m"; st=$?
+    eq "an upgrade to $pin_tag with the probe answering '$answer', in $m: refused, exit 1" "$st" 1
+    eq "  naming the base URL" "$(grep -ci 'base URL' "$tmp/out")" 1
+    eq "  before anything is pulled, dumped or recreated" "$(changed)" 0
+  done
+done
+fake_reset "$O" 2026.8.0; echo "empty::invalid:4567" >"$S/base-url"
+run_deploy preflight; st=$?
+eq "an invalid outpost host with the secret rendered: passes, exit 0 (2026.11 takes the variable and never reads the outpost)" "$st" 0
+rendered_md5="$(printf '%s' https://id.example.test | md5sum | cut -c1-32)"
+fake_reset "$O" 2026.8.0; touch "$S/migrate"
+base_url_secret="https://planted-7f3a.example.test/" run_deploy; st=$?
+eq "neither a setting nor an outpost, the secret rendered (the env source): the upgrade passes, exit 0" "$st" 0
+eq "  the .env carries it, normalized, once" "$(grep -cx 'AUTHENTIK_WEB__BASE_URL=https://planted-7f3a.example.test' "$S/dir/.env")" 1
+eq "  and the containers were recreated with it" "$(grep -cx 'AUTHENTIK_WEB__BASE_URL=https://planted-7f3a.example.test' "$S/cenv-server")" 1
+eq "  the value is never printed" "$(grep -c 'planted-7f3a' "$tmp/out")" 0
+eq "  the database was probed once" "$(grep -c . "$S/base-url-probes")" 1
+eq "  and no note: nothing differs from it" "$(grep -c 'not the base URL rendered' "$tmp/out")" 0
+fake_reset "$O" 2026.8.0; echo "empty::valid:0123456789abcdef0123456789abcdef" >"$S/base-url"
+run_deploy preflight; st=$?
+eq "the outpost names another URL (production on 2026-12-05): the preflight passes, exit 0" "$st" 0
+eq "  with a warning naming the outpost" "$(grep -c "::warning.*embedded outpost's authentik_host is not the base URL rendered" "$tmp/out")" 1
+fake_reset "$O" 2026.8.0; echo "empty::valid:$rendered_md5" >"$S/base-url"
+run_deploy preflight; st=$?
+eq "the outpost names the rendered URL: passes, exit 0, and no warning" "$st/$(grep -c 'not the base URL rendered' "$tmp/out")" 0/0
+fake_reset "$O" 2026.8.0; echo "valid:0123456789abcdef0123456789abcdef:empty:" >"$S/base-url"
+run_deploy preflight; st=$?
+eq "a Base URL setting already set, another one: passes, exit 0, with a warning that it is kept" "$st/$(grep -c 'system setting is not the base URL rendered' "$tmp/out")" 0/1
+fake_reset "$pin" "$pin_tag"
+run_deploy; st=$?
+eq "a stack already on the pin: the database is not probed (the tenant table is gone after 2026.11)" "$st/$(sed -n p "$S/base-url-probes" 2>/dev/null | grep -c .)" 0/0
+fake_reset "$pin" "$pin_tag"
+run_deploy preflight; st=$?
+eq "its preflight reads the Base URL setting, which matches the secret: exit 0, no warning" "$st/$(sed -n p "$S/base-url-setting-reads" 2>/dev/null | grep -c .)/$(grep -c 'system setting' "$tmp/out")" 0/1/0
+fake_reset "$pin" "$pin_tag"; echo "valid:0123456789abcdef0123456789abcdef" >"$S/base-url-setting"
+run_deploy preflight; st=$?
+eq "a 2026.11 stack whose Base URL setting is not the secret: the preflight passes, never refused" "$st" 0
+eq "  with a warning naming the blueprint or the admin, never the secret alone" "$(grep -c '::warning.*system setting is not the base URL rendered.*blueprint or the admin interface' "$tmp/out")" 1
+fake_reset "$pin" "$pin_tag"; touch "$S/setting-unreadable"
+run_deploy preflight; st=$?
+eq "a 2026.11 stack whose setting cannot be read: the preflight passes with a warning" "$st/$(grep -c '::warning.*could not be read' "$tmp/out")" 0/1
+fake_reset "$O" 2026.8.0; touch "$S/migrate"; echo unreadable >"$S/base-url"
+run_deploy; st=$?
+eq "an unreadable probe names the private log of psql's messages, never their text" "$st/$(grep -c "psql's messages: <dumps>/" "$tmp/out")/$(grep -c 'relation does not exist' "$tmp/out")" 1/1/0
 
 fake_reset "$O" 2026.8.0; touch "$S/migrate"
 run_deploy; st=$?
@@ -1110,6 +1191,37 @@ echo "the rehearsal verdict:"
 eq "production already on the pin: ok" "$(ak_rehearsal_verdict 2026.8.5 2026.7.0 2026.8.5)" ok
 eq "the test stack on production's version: ok" "$(ak_rehearsal_verdict 2026.8.0 2026.8.0 2026.8.5)" ok
 case "$(ak_rehearsal_verdict 2026.8.0 2026.7.0 2026.8.5)" in fail:*2026.7.0*2026.8.0*) pass "another version than production's: fail, naming both" ;; *) fail "a rehearsal from another version passes" ;; esac
+
+echo "the base URL verdict (authentik 2026.11 does not start without one):"
+eq "an upgrade that does not cross 2026.11: ok, whatever the probe" "$(ak_base_url_verdict 2026.8.5 2026.8.6 empty '')" ok
+eq "an upgrade within 2026.11: ok" "$(ak_base_url_verdict 2026.11.0 2026.11.1 empty '')" ok
+case "$(ak_base_url_verdict latest 2026.11.0 valid 'empty::empty:')" in refuse:*"not a version"*) pass "a running tag that is not a version: refused (fail closed)" ;; *) fail "a non-version running tag passes" ;; esac
+case "$(ak_base_url_verdict 2026.8.6 main valid 'empty::empty:')" in refuse:*) pass "a pin that is not a version: refused (fail closed)" ;; *) fail "a non-version pin passes" ;; esac
+eq "crossing, a valid Base URL setting: ok (2026.11 keeps it)" "$(ak_base_url_verdict 2026.8.6 2026.11.0 empty 'valid:ab:empty:')" ok
+case "$(ak_base_url_verdict 2026.8.6 2026.11.0 valid 'invalid:ab:valid:cd')" in refuse:*"system setting is set but is not"*) pass "crossing, an invalid setting: refused, whatever is rendered (2026.11 keeps a set one)" ;; *) fail "an invalid set Base URL passes" ;; esac
+eq "crossing, no setting, the rendered value valid: ok (the env source)" "$(ak_base_url_verdict 2026.8.6 2026.11.0 valid 'empty::empty:')" ok
+case "$(ak_base_url_verdict 2026.8.6 2026.11.0 invalid 'empty::valid:cd')" in refuse:*"would write"*) pass "crossing, the rendered value invalid: refused, the outpost NOT read (2026.11 discards the variable without reading it)" ;; *) fail "an invalid rendered value falls back to the outpost" ;; esac
+eq "crossing, nothing rendered, a valid outpost host: ok" "$(ak_base_url_verdict 2026.8.6 2026.11.0 empty 'empty::valid:cd')" ok
+case "$(ak_base_url_verdict 2026.8.6 2026.11.0 empty 'empty::invalid:cd')" in refuse:*"discard it"*) pass "crossing, nothing rendered, an invalid outpost host: refused" ;; *) fail "an invalid outpost host passes" ;; esac
+case "$(ak_base_url_verdict 2026.8.6 2026.11.0 empty 'empty::empty:')" in refuse:*MICONNECT_BASE_URL*) pass "crossing with none: refused, naming the secret that lifts it" ;; *) fail "crossing 2026.11 without a base URL passes" ;; esac
+for probe in '' garbage 'maybe::empty:' 'empty::'; do
+  case "$(ak_base_url_verdict 2026.8.6 2026.12.0 valid "$probe")" in refuse:*"could not be read"*) pass "the probe '$probe': refused, never taken as present" ;; *) fail "the probe '$probe' passes" ;; esac
+done
+echo "the base URL's shapes (authentik's normalize_base_url, then its validator):"
+for v in "https://id.example.test" "http://id.example.test:9000" "  https://id.example.test//  " "HTTPS://id.example.test/path"; do
+  if ak_base_url_renderable "$(ak_base_url_normal "$v")"; then pass "'$v' is rendered"; else fail "'$v' is refused"; fi
+done
+# shellcheck disable=SC2016 # a literal $ is the shape refused
+for v in "id.example.test" "   " "" "ftp://id.example.test" "https://" "https:///path" 'https://id.example.test/$x' 'https://id.example.test/#a' "https://id.example.test/a b"; do
+  if ak_base_url_renderable "$(ak_base_url_normal "$v")"; then fail "'$v' is rendered"; else pass "'$v' is refused"; fi
+done
+eq "normalized: whitespace around, then trailing slashes, dropped" "$(ak_base_url_normal '  https://a.test/b//  ')" https://a.test/b
+eq "the .env line appended when absent, the rest untouched" "$(printf 'A=1\nB=2\n' | ak_env_set_base_url https://a.test | tr '\n' ' ')" "A=1 B=2 AUTHENTIK_WEB__BASE_URL=https://a.test "
+eq "rewritten in place, export kept, a later copy dropped, a comment untouched" \
+  "$(printf '# AUTHENTIK_WEB__BASE_URL=\nexport AUTHENTIK_WEB__BASE_URL=old\nA=1\nAUTHENTIK_WEB__BASE_URL=x\n' | ak_env_set_base_url https://a.test | tr '\n' '|')" \
+  "# AUTHENTIK_WEB__BASE_URL=|export AUTHENTIK_WEB__BASE_URL=https://a.test|A=1|"
+eq "no note when the setting is empty and the outpost names the rendered value" "$(ak_base_url_notes cd 'empty::valid:cd' | grep -c .)" 0
+eq "one note per differing value" "$(ak_base_url_notes zz 'valid:ab:valid:cd' | grep -c .)" 2
 case "$(ak_rehearsal_verdict 2026.8.0 2026.8.5 2026.8.5)" in expected:*) pass "already on the pin while production runs an older one: expected (the window between an alpha and its stable), not a warning" ;; *) fail "the normal alpha-to-stable window is not 'expected'" ;; esac
 case "$(ak_rehearsal_verdict 2026.9.0 2026.8.5 2026.8.5)" in warn:*) pass "already on the pin while production runs a NEWER one: a warning" ;; *) fail "production newer than the pin is not a warning" ;; esac
 case "$(ak_rehearsal_verdict latest 2026.8.5 2026.8.5)" in warn:*) pass "already on the pin while production's tag is not a version: a warning, never 'expected'" ;; *) fail "an unparsable production tag is called expected" ;; esac

@@ -27,6 +27,14 @@ const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const MIGRATION = readFileSync(join(__dirname, '059_push_token_destination_indexes.sql'), 'utf8');
+/**
+ * The migrations after 059 that shape `push_token`, applied after it: the two doors write through
+ * the CURRENT `PushToken` entity, so the table must hold every column the entity names (061's
+ * `mailCheck`). A later migration adding a `push_token` column is appended here.
+ */
+const LATER_PUSH_TOKEN_MIGRATIONS = ['061_mail_check_subscription.sql'].map((file) =>
+  readFileSync(join(__dirname, file), 'utf8')
+);
 const SID = '0f0f0f0f-0000-4000-8000-00000000a1b2';
 
 /** `push_token` as the estate holds it before 059 (037's session column included). */
@@ -93,6 +101,7 @@ maybe('migration 059 and the one-owner rule against PostgreSQL', () => {
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
     await ds.query(MIGRATION);
     await ds.query(MIGRATION);
+    for (const later of LATER_PUSH_TOKEN_MIGRATIONS) await ds.query(later);
     // Only the repositories the two doors touch; the envelope sweep reads `push_envelope`, absent
     // here, and a failure there is logged and never blocks the registration.
     controller = new PushController(

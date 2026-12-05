@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { MAIL_MODES } from './appVersion';
 
 /**
- * THE MAIL SWITCH IS SPELLED IN FOUR PLACES, AND THEY MUST SPELL IT THE SAME - the reasoning of
+ * THE MAIL SWITCH IS SPELLED IN FIVE PLACES, AND THEY MUST SPELL IT THE SAME - the reasoning of
  * `liveReplaysModesAgree.test.ts`: the SQL CHECK decides what the column may hold, core's entity
- * what the admin route accepts, this client's list what the admin page offers, and the page labels
- * every one. Read as TEXT, since two copies live in another package.
+ * what the admin route accepts, chat-delivery's what its mail-check round reads (an
+ * unknown value there fails every round), this client's list what the admin page offers, and the page labels
+ * every one. Read as TEXT, since three copies live in other packages.
  */
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const read = (path: string) => readFileSync(join(repo, path), 'utf8');
@@ -20,7 +21,7 @@ function quotedValues(text: string, pattern: RegExp): string[] {
   return [...match![1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 }
 
-describe('the four copies of the mail modes', () => {
+describe('the five copies of the mail modes', () => {
   const expected = [...MAIL_MODES];
 
   it('the SQL CHECK of core migration 033, whose default hides the tab', () => {
@@ -32,6 +33,7 @@ describe('the four copies of the mail modes', () => {
   it.each([
     ['core-service', 'apps/core-service/src/platform/entities/platform-config.entity.ts'],
     ['the frontend', 'frontend/src/lib/utils/appVersion.ts'],
+    ['chat-delivery-service', 'apps/chat-delivery-service/src/utils/mail-check.ts'],
   ])('the MailMode type and MAIL_MODES list of %s', (_service, path) => {
     const source = read(path);
     expect(quotedValues(source, /export type MailMode = ([^;]*);/)).toEqual(expected);

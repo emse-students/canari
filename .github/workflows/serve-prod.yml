@@ -119,6 +119,10 @@ jobs:
       # and nothing else, refused here with the exact hand command when the host's files differ.
       - name: Refuse early what would stop MiConnect's upgrade
         working-directory: ${{ env.DEPLOY_PATH }}
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.MICONNECT_BASE_URL }}
         run: |
           set -euo pipefail
           bash infrastructure/authentik/deploy-stack.sh preflight --project miconnect --newer keep
@@ -221,6 +225,10 @@ jobs:
       - name: Put MiConnect on the pinned authentik version
         id: miconnect-version
         working-directory: ${{ env.DEPLOY_PATH }}
+        # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
+        # own from; refused when missing (deploy-stack.sh; docs/wiki/infrastructure/authentik.md).
+        env:
+          AK_BASE_URL: ${{ secrets.MICONNECT_BASE_URL }}
         run: |
           set -euo pipefail
           # EXEC, so a cancelled job signals the deploy itself: its INT/TERM traps say what state the

@@ -1,18 +1,7 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
-  import { getStorage, type ConversationMeta } from '$lib/db';
-  import type { Conversation } from '$lib/types';
   import { getSavedUserId } from '$lib/stores/user';
-  import { isDeletedAccountHere } from '$lib/utils/deletedAccountMarker';
-  import {
-    compareConversationRecency,
-    conversationRecency,
-    type RecencyFields,
-    resolveStoredConversationPresentation,
-    resolveConversationListPresentation,
-  } from '$lib/utils/chat/conversations';
   import ConversationTile from '$lib/components/chat/ConversationTile.svelte';
   import { MessageCircle, ChevronRight, LoaderCircle } from '@lucide/svelte';
   import {
@@ -20,118 +9,38 @@
     globalConvs,
     globalSession,
   } from '$lib/stores/globalChatSingleton.svelte';
-  import { SvelteMap } from 'svelte/reactivity';
-  import { isChannelConversationId } from '$lib/utils/chat/channelCrypto';
-  import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder.svelte';
   import { isNeverAdmitted } from '$lib/utils/chat/admissionState';
+  import {
+    mergeHeldConversations,
+    openHeldConversation,
+    readStoredConversations,
+    type HeldConversation,
+  } from '$lib/utils/chat/heldConversations';
+  import { compareConversationRecency, conversationRecency } from '$lib/utils/chat/conversations';
   import { previewContentOf } from '$lib/utils/chat/listPreview';
-  import { m } from '$lib/paraglide/messages';
-  import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
-  import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
-  import { chatDeepLinkRoute } from '$lib/utils/chat/notificationRouting';
   import { recentSalonRows, type RecentSalonRow } from '$lib/utils/chat/recentSalonRows';
   import { isSalonMuted } from '$lib/utils/chat/salonUnread';
+  import { m } from '$lib/paraglide/messages';
 
-  interface ConvItem {
-    meta: ConversationMeta;
-    contactId: string;
-    displayName: string;
-    /** See `ConversationListPresentation.displayNameResolved` - false means it is a placeholder. */
-    displayNameResolved: boolean;
-    conversationType: 'direct' | 'group' | 'self' | 'channel';
-    isReady: boolean;
-    unreadCount: number;
-    imageMediaId: string | null;
-    lastMessageContent?: string;
-    /** Newest message time (ms), for the tile's relative time. */
-    lastActivityAt?: number;
-    /** What the ONE list order reads (`compareConversationRecency`): the live row, or the stored one's facts. */
-    order: RecencyFields & { id: string };
+  /** The panel's ceiling: the twenty most recent conversations. */
+  const PANEL_ROWS = 20;
+
+  /** A row of the panel: a held conversation, or a SALON beside its community (`salon` is set). */
+  type PanelItem = Omit<HeldConversation, 'conversationType'> & {
+    conversationType: HeldConversation['conversationType'] | 'channel';
     /** Set on a SALON row: the community it belongs to, drawn as its avatar and named in its title. */
     salon?: RecentSalonRow;
-  }
+  };
 
-  let idbItems = $state<ConvItem[]>([]);
+  let idbItems = $state<HeldConversation[]>([]);
   let idbLoading = $state(true);
-
-  function buildItemFromMeta(meta: ConversationMeta, uid: string): ConvItem {
-    const pres = resolveStoredConversationPresentation(meta, uid);
-    return {
-      meta,
-      contactId: pres.contactId,
-      displayName: pres.displayName,
-      displayNameResolved: pres.displayNameResolved,
-      conversationType: pres.conversationType,
-      isReady: meta.lifecycle === 'active',
-      unreadCount: 0,
-      imageMediaId: null,
-      // A stored row holds no messages: the server's fact decides its tier, as for a live stub.
-      order: {
-        id: meta.id,
-        messages: [],
-        lastMessageAt: meta.updatedAt,
-        startedAt: meta.startedAt,
-        serverLastMessageAt: meta.serverLastMessageAt,
-        // A legacy meta (no field) keeps its stored position, as `restoredConversationRow` does.
-        hasRealMessage: meta.hasRealMessage ?? true,
-      },
-    };
-  }
-
-  function buildItemFromLive(
-    key: string,
-    conv: Conversation,
-    uid: string,
-    baseline?: ConvItem
-  ): ConvItem {
-    const pres = resolveConversationListPresentation(
-      {
-        id: conv.id,
-        name: conv.name,
-        contactName: conv.contactName,
-        conversationType: conv.conversationType,
-        directPeerId: conv.directPeerId,
-        metaName: baseline?.meta.name,
-        // ONLY A 1:1's PREVIOUS LABEL IS A FALLBACK. A group's baseline label may be a COMPUTED one
-        // (the generic word, drawn before its tree was read): fed back in as a name it would win
-        // over the members' first names for the whole session. `metaName` already carries the
-        // stored name of a named group.
-        fallbackDisplayName:
-          baseline?.conversationType === 'direct' ? baseline.displayName : undefined,
-      },
-      uid
-    );
-    return {
-      meta: {
-        id: key,
-        name: conv.name,
-        lifecycle: conv.lifecycle,
-        updatedAt: conversationRecency(conv) || (baseline?.meta.updatedAt ?? 0),
-        awaitingAdmission: conv.awaitingAdmission === true,
-      },
-      contactId: pres.contactId,
-      displayName: pres.displayName,
-      displayNameResolved: pres.displayNameResolved,
-      conversationType: pres.conversationType,
-      isReady: conv.lifecycle === 'active',
-      unreadCount: conv.unreadCount ?? baseline?.unreadCount ?? 0,
-      imageMediaId: conv.imageMediaId ?? baseline?.imageMediaId ?? null,
-      // Only device lines loaded: the baseline's preview, never an empty row.
-      lastMessageContent:
-        (conv.messages?.length > 0 ? previewContentOf(conv.messages) : undefined) ??
-        baseline?.lastMessageContent,
-      lastActivityAt:
-        conv.messages?.length > 0 ? conversationRecency(conv) : baseline?.lastActivityAt,
-      order: conv,
-    };
-  }
 
   /**
    * A salon's row: the salon beside its community, the community's avatar, and the preview ONLY when
    * a row of the salon is already decrypted in memory (a salon's messages are not kept on the device,
    * so the list never reads or opens one for this card).
    */
-  function buildItemFromSalon(row: RecentSalonRow): ConvItem {
+  function buildItemFromSalon(row: RecentSalonRow): PanelItem {
     const { conv } = row;
     return {
       meta: {
@@ -159,46 +68,31 @@
   }
 
   /**
-   * Merge the IndexedDB baseline with the live globalConvs map.
-   *
-   * The baseline only seeds the list before the live map is authoritative (avoids a flash on
-   * a cold /posts load). Once conversations have been restored, the live map is the sole
-   * source of membership, so deletions disappear immediately instead of being resurrected
-   * from the stale onMount snapshot.
+   * The stored rows merged with the live map (`heldConversations.ts`, the one rule the universal
+   * search's Discussions section reads too): the stored baseline only seeds the list before the live
+   * map is authoritative, so a cold /posts load does not flash empty and a deletion is not resurrected.
    */
-  const displayItems = $derived.by(() => {
+  const displayItems = $derived.by((): PanelItem[] => {
     const uid = globalSession.userId ?? getSavedUserId() ?? '';
     if (!uid) return [];
-
-    const liveAuthoritative = globalSession.isLoggedIn && globalConvs.conversationsRestored;
-    const byId = new SvelteMap<string, ConvItem>();
-
-    if (!liveAuthoritative) {
-      for (const item of idbItems) {
-        byId.set(item.meta.id, item);
-      }
-    }
-
-    if (globalSession.isLoggedIn) {
-      for (const [key, conv] of globalConvs.conversations.entries()) {
-        if (isChannelConversationId(key) || isChannelConversationId(conv.id)) continue;
-        const baseline = byId.get(key);
-        byId.set(key, buildItemFromLive(key, conv, uid, baseline));
-      }
-      // THE SALONS JOIN THE SAME LIST, in the same order (see `recentSalonRows`): no second fetch,
-      // the rows are the ones the communities already keep in the map.
-      for (const row of recentSalonRows(
-        globalConvs.conversations.entries(),
-        globalChannels.channelWorkspaces,
-        isSalonMuted
-      )) {
-        byId.set(row.key, buildItemFromSalon(row));
-      }
-    }
-
-    return [...byId.values()]
+    const held: PanelItem[] = mergeHeldConversations({
+      stored: idbItems,
+      live: globalSession.isLoggedIn ? globalConvs.conversations.entries() : null,
+      uid,
+      liveAuthoritative: globalSession.isLoggedIn && globalConvs.conversationsRestored,
+    });
+    // THE SALONS JOIN THE SAME LIST, in the same order (see `recentSalonRows`): no second fetch, the
+    // rows are the ones the communities already keep in the map.
+    const salons = globalSession.isLoggedIn
+      ? recentSalonRows(
+          globalConvs.conversations.entries(),
+          globalChannels.channelWorkspaces,
+          isSalonMuted
+        ).map(buildItemFromSalon)
+      : [];
+    return [...held, ...salons]
       .sort((a, b) => compareConversationRecency(a.order, b.order))
-      .slice(0, 20);
+      .slice(0, PANEL_ROWS);
   });
 
   const isLoading = $derived(idbLoading && displayItems.length === 0);
@@ -209,38 +103,8 @@
       idbLoading = false;
       return;
     }
-    // A KILL BEFORE `clearAuth()` LEAVES THE SAVED USER AT A DELETED ACCOUNT, and this panel runs
-    // with no login: opening its store would re-create `CanariDB_<id>` behind the owed wipe.
-    if (isDeletedAccountHere(uid)) {
-      console.warn(
-        `[POSTS] ${uid.slice(0, 8)} was deleted from this device - its stored conversations are not opened`
-      );
-      idbLoading = false;
-      return;
-    }
     try {
-      // ASK THE RUNTIME WHICH STORE THIS DEVICE HAS. This used to build an `IndexedDbStorage`
-      // directly, which is the web backend: on a phone, where the real message store is SQLite, it
-      // read an unrelated database and CREATED it by opening it. A Pixel 6a was measured on
-      // 2026-08-28 holding 5.9 MB of `CanariDB_<userId>` that nothing on that platform deletes, so
-      // the wrong store was also a store a revoked device kept.
-      const storage = await getStorage(uid);
-      const convos = await storage.getConversations();
-      // No `.sort()` here: `getConversations` answers most-recently-updated first, on both
-      // backends, and `db/conversationOrder.test.ts` pins it. This panel used to re-sort because the
-      // web backend did not keep that promise - which is fixed at the store, so the compensation
-      // went with it rather than being left as a second copy of the ordering rule.
-      loadHiddenUnopenable(uid);
-      idbItems = convos
-        .filter((meta) => !isChannelConversationId(meta.id))
-        .filter((meta) => !isHiddenFromList(meta.id, meta.lifecycle))
-        .slice(0, 20)
-        .map((meta) => buildItemFromMeta(meta, uid));
-      // IT DOES NOT CLOSE, DELIBERATELY, AND ADDING A `close()` HERE WOULD BREAK THE LIVE SESSION.
-      // `SqliteStorage.close()` closes the plugin's POOL for that path, and the pool is shared with
-      // the chat session running behind this page - a reader would be tearing down the writer's
-      // handle. The web backend has the opposite shape and its own connection, so the honest answer
-      // is that the lifetime belongs to whoever opened the session, not to this panel.
+      idbItems = (await readStoredConversations(uid)).slice(0, PANEL_ROWS);
     } catch (e) {
       // A reader that fails silently is a panel that renders empty and says nothing, which reads as
       // "no conversations" - the one answer it must not invent.
@@ -251,16 +115,7 @@
   });
 
   function navigateToConversation(metaId: string) {
-    // The reader's gesture first: an older landing, a carried restore or a running creation gives
-    // way to it (`readerGesture.ts`), then the ask is written.
-    noteReaderGesture({
-      label: `${metaId.slice(0, 8)}...`,
-      from: 'pending-open',
-      releaseLanding: true,
-    });
-    requestConversationOpening(metaId, sessionStorage);
-    // A salon lives under /communities, a conversation under /chat.
-    void goto(resolve(chatDeepLinkRoute(metaId)));
+    openHeldConversation(metaId);
   }
 </script>
 

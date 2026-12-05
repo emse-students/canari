@@ -69,7 +69,7 @@ services:
     # deploy-stack.sh, which writes this tag into the stack's `.env` line AUTHENTIK_TAG - the host's
     # copy of this file still reads `${AUTHENTIK_TAG}` - and restarts only when what RUNS differs.
     # The worker names the SAME image; deploy-stack.sh refuses a pair that differs.
-    image: ghcr.io/goauthentik/server:2026.8.6
+    image: ghcr.io/goauthentik/server:2026.11.0
     restart: unless-stopped
     command: server
     env_file:
@@ -130,7 +130,7 @@ services:
   # It holds AUTHENTIK_PUBLISH, the address the host's nginx proxies to, so the vhost does not move.
   gate:
     logging: *logging
-    image: nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     restart: unless-stopped
     command: ["nginx", "-c", "/etc/nginx/leave-in-app-browser/nginx.conf", "-g", "daemon off;"]
     # The DIRECTORY, not the file: a file replaced by a new inode keeps showing the old one through a
@@ -151,7 +151,7 @@ services:
 
   worker:
     logging: *logging
-    image: ghcr.io/goauthentik/server:2026.8.6
+    image: ghcr.io/goauthentik/server:2026.11.0
     restart: unless-stopped
     command: worker
     # STILL root, and no longer for the reason it was: the Docker socket below is gone. What is

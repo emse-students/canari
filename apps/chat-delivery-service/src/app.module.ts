@@ -22,6 +22,8 @@ import { TurnUsageMeter } from './services/turn-usage-meter.service';
 import { CallsController } from './controllers/calls.controller';
 import { CloudflareSfuController } from './controllers/cloudflare-sfu.controller';
 import { PushController } from './controllers/push.controller';
+import { MailCheckPushService } from './services/mail-check-push.service';
+import { MailCheckRound } from './entities/mail-check-round.entity';
 import { InternalController } from './controllers/internal.controller';
 import { AdminStorageController } from './controllers/admin-storage.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
@@ -127,6 +129,7 @@ class RedisShutdown implements OnModuleDestroy {
         UninvitedEntry,
         GroupLastMessage,
         ReportAccusation,
+        MailCheckRound,
       ],
       synchronize: typeormSynchronize(),
       // The session zone is pinned: see `PG_SESSION_OPTIONS`.
@@ -183,6 +186,7 @@ class RedisShutdown implements OnModuleDestroy {
     CloudflareSfuService,
     ApnsVoipService,
     TurnUsageMeter,
+    MailCheckPushService,
   ],
 })
 export class AppModule {}
