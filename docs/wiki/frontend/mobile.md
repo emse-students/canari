@@ -2764,7 +2764,7 @@ poison the next message.
 `onFirstActivityCreateWry`. `OnDestroy` (not a configuration change) removes the activity's proxy;
 a message queued for that activity before the destroy then reached `get_webview`, which `unwrap`ped
 the missing entry, and the looper callback turns any panic into SIGABRT. Upstream measured the same
-abort after a back gesture and fixed it in 0.58 (tauri-apps/wry#1846) -
+abort after a back gesture and fixed it in 0.57.2 (tauri-apps/wry#1846) -
 silently; the fork keeps its own version of it, for the log line below. `None` is what every caller already handles,
 and the gone-activity case logs `[WRY_MAIN_PIPE] no WebView for activity N` ONCE per activity - the
 evidence the device row reads. The same abort had a second road: every reply to a requester was

@@ -127,8 +127,8 @@ pub fn first_activity_id() -> Option<ActivityId> {
 
 /// The WebView of an activity, or `None` when it has none - including when the activity is gone.
 ///
-/// CANARI PATCH (the `None` half is upstream since 0.58, tauri-apps/wry#1846; the log is ours):
-/// upstream 0.57 `unwrap`ped the activity lookup. `OnDestroy` removes the activity's proxy, but
+/// CANARI PATCH (the `None` half is upstream since 0.57.2, tauri-apps/wry#1846; the log is ours):
+/// upstream 0.57.1 `unwrap`ped the activity lookup. `OnDestroy` removes the activity's proxy, but
 /// messages the tao thread queued for that activity before the destroy are still in the channel
 /// behind it; the next one (an `Eval`, typically) panicked here, inside the looper callback, where
 /// `ndk::utils::abort_on_panic` turns any panic into SIGABRT - Play's crash

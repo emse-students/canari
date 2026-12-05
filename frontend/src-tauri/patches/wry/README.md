@@ -12,7 +12,7 @@
 > exception after every message. Everything else is the published crate, unchanged (its `.cargo/`,
 > `Cargo.lock`, `renovate.json` and `MOBILE.md` dropped - the last carries an example private address
 > the public-repo guard rejects, and no build reads it). Upstream fixed the `get_webview` panic in
-> 0.58 (tauri-apps/wry#1846), silently, so the fork keeps its once-per-activity log line there; the
+> 0.57.2 (tauri-apps/wry#1846), silently, so the fork keeps its once-per-activity log line there; the
 > rest is still upstream in 0.58.2 (rebased by hand onto it for tauri 2.13, 2026-12-05). **One hunk is PERMANENT**: `src/android/kotlin/RustWebView.kt`
 > overrides `onCreateInputConnection` to hand the WebView's input connection to the app's
 > `KeyboardMediaBridge` (a GIF committed by the soft keyboard) - an app hook upstream will never
