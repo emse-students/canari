@@ -21,7 +21,6 @@ from collections import Counter
 from django.db import transaction
 
 from authentik.core.models import User
-from authentik.tenants.models import Tenant
 
 FORMATIONS = {"ICM": "ICM", "ISMIN": "ISMIN", "FSSS": "FSSS", "Master": "Autre"}
 STUDENT = "Elève"
@@ -115,9 +114,5 @@ def run():
 if MODE not in ("dry-run", "apply"):  # noqa: F821
     log(f"unknown mode {MODE!r}")  # noqa: F821
     sys.exit(2)
-tenants = list(Tenant.objects.filter(ready=True))
-if len(tenants) != 1:
-    log(f"expected exactly one ready tenant, found {len(tenants)}")
-    sys.exit(2)
-with tenants[0]:
-    sys.exit(run())
+# No tenant is entered: `ak shell` runs on the one schema (apply-blueprints.py says why).
+sys.exit(run())

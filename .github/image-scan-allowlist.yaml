@@ -328,204 +328,54 @@ vulnerabilities:
   # #4189). Left: the upstream images compose runs as-is - both postgres:18-alpine pins and the
   # nginx:1.31.9-alpine edge - whose newest digests still carry r2 (read 2026-11-27). Same exposure as
   # CVE-2026-86144 above; scoped by purl, so the rescan retires them the day the pins move.
+  # MiConnect's gate moved to nginx:1.31.10-alpine (2026-12-05, #4229), whose digest carries r3 - the
+  # CI scan of that pin reported these six on r3 - so each entry covers r3 too, the same exposure.
   - id: CVE-2026-11979
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
   - id: CVE-2026-86138
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
   - id: CVE-2026-86139
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
   - id: CVE-2026-86140
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
   - id: CVE-2026-86142
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
   - id: CVE-2026-86143
     purls:
       - "pkg:apk/alpine/libxml2@2.13.9-r2"
-    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
+      - "pkg:apk/alpine/libxml2@2.13.9-r3"
+    statement: "libxml2 2.13.9-r2 in postgres:18-alpine (both pins) and nginx:1.31.9-alpine (the edge), r3 in nginx:1.31.10-alpine (MiConnect's gate, whose generated configuration loads no module either): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads; postgres parses XML only for the xml type and its functions, which no schema or service query of ours uses, and its SQL is reached only by our services and the admin console. No patched upstream image yet (Alpine ships 2.13.9-r5; the newest postgres:18-alpine and nginx:1.31.9-alpine digests carry r2); remove when the pins are rebuilt."
 
-  # --- the identity provider, ghcr.io/goauthentik/server:2026.8.6 -------------------------------
+  # --- the identity provider, ghcr.io/goauthentik/server:2026.11.0 ------------------------------
   # An upstream image this repository cannot rebuild. Which one RUNS is the pin of
   # infrastructure/authentik/compose.yml since 2026-11-13: the release deploys it (deploy-stack.sh),
   # and the daily `drift` job reports a host that runs another. Measured on 2026.8.0, two kinds of entry:
   #   - FIXED by 2026.8.5: all 30 deleted on 2026-10-24, once the upgrade (#2315) and frontend-ssr's
   #     return to node:24-alpine left no scanned image reporting them;
   #   - 2026.8.6 (#3877) retired every other entry here (Python libraries, Debian apt, libbrotli1 and libpq5, the rest), deleted with the bump;
-  #   - still in 2026.8.6: no authentik release ships the fix yet. This one remains.
+  #   - 2026.11.0 (2026-12-05) retired the Debian krb5 (14 advisories, deb13u1) and libzstd1 entries:
+  #     the image carries neither package version any more (the CI rescan named them dead), deleted
+  #     with the bump;
+  #   - still in 2026.11.0: no authentik release ships the fix yet. This one remains.
   - id: CVE-2025-47273
     purls:
       - "pkg:pypi/setuptools@70.3.0"
-    statement: "authentik server (): still present in authentik 2026.8.6; no authentik release ships the fix yet. Upstream image."
-
-  # --- krb5 1.21.3-5+deb13u1, Debian, in the same authentik image (2026-11-23) ------------------
-  # The Trivy DB of 2026-11-23 (~02:00Z) reported 14 HIGH krb5 advisories, each on the six Debian
-  # binary packages of source krb5 the image carries (84 findings), fixed by Debian 1.21.3-5+deb13u2.
-  # The same 14 ids are already allowlisted above for Alpine's krb5-libs in postgres:18-alpine; these
-  # entries are separate, scoped to the Debian purls, so neither forgives the other. Read that day from
-  # ghcr.io: no authentik tag newer than 2026.8.6, and 2026.8.6 is the same digest as on 2026-11-20
-  # (da89d833..., config created 2026-11-20T01:32Z), so there was no pin to move to. Why the libraries
-  # are there: authentik's Kerberos source (`gssapi`, `python-kadmin-rs` in its pyproject at
-  # version/2026.8.6). No Kerberos source, LDAP source or LDAP provider is configured: counted
-  # read-only in both estates' authentik databases on 2026-11-23 (0 each). The pin is a tag, so an
-  # in-place upstream rebuild of 2026.8.6 carrying deb13u2 retires these entries too. Nine are kadmind flaws, two KDC-only, one in ticket authdata a SERVICE verifies, two in
-  # the ASN.1 decoder a client shares - the statements say which.
-  - id: CVE-2026-107364
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: the ASN.1 decoder is in libkrb5-3, which a client also uses on KDC replies, so this one is reachable in principle - but only if authentik speaks Kerberos, and nothing here makes it. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-119079
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: the ASN.1 decoder is in libkrb5-3, which a client also uses on KDC replies, so this one is reachable in principle - but only if authentik speaks Kerberos, and nothing here makes it. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112317
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a KDC-side flaw, in krb5kdc and its plugins (krb5-kdc, libkdb5), which the image does not ship - only the client libraries are reported. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-71199
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: the CAMMAC authorization data is checked by whatever accepts a Kerberos ticket (the KDC, or a service with a keytab); authentik accepts tickets only through a configured Kerberos source (SPNEGO, its keytab stored in authentik's database), and none is configured. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-71200
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a KDC-side flaw, in krb5kdc and its plugins (krb5-kdc, libkdb5), which the image does not ship - only the client libraries are reported. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112315
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112316
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112318
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112319
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112320
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112321
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112322
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-112323
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-  - id: CVE-2026-118380
-    purls:
-      - "pkg:deb/debian/libgssapi-krb5-2@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libgssrpc4t64@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libk5crypto3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkadm5clnt-mit12@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5-3@1.21.3-5+deb13u1"
-      - "pkg:deb/debian/libkrb5support0@1.21.3-5+deb13u1"
-    statement: "krb5 1.21.3-5+deb13u1 in authentik 2026.8.6's Debian base: a kadmind-side flaw (the admin server, krb5-admin-server and libkadm5srv), which the image does not ship - only the client libraries (libkadm5clnt, libgssrpc) are reported, and they decode replies, not the requests these advisories are about. authentik 2026.8.6 ships these client libraries for its optional Kerberos source (python gssapi, python-kadmin-rs), and no Kerberos source is configured (checked read-only on both estates, 2026-11-23). Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release and carries deb13u1; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships krb5 1.21.3-5+deb13u2."
-
-  # --- zstd 1.5.7+dfsg-1, Debian, in the same authentik image (2026-11-25) -----------------------
-  # The Trivy DB of 2026-11-25 (~07:11Z) reported CVE-2026-124851 (HIGH) on libzstd1 1.5.7+dfsg-1,
-  # fixed by Debian 1.5.7+dfsg-1+deb13u1 (DSA-6657-1); it turned main's CI and every pull request red.
-  # Upstream zstd 1.5.1-1.5.7: crafted input makes the DECOMPRESSED output carry the decoder's internal
-  # buffer (uninitialized memory, or literals of an earlier decompression on the same context), so the
-  # attacker must both supply zstd data and READ what came out. Measured in the image that day
-  # (sha256:da89d833..., ELF DT_NEEDED and ldd): only libcrypto.so.3 (OpenSSL 3.5.7, built -DZSTD)
-  # links libzstd; libssl, libpq, libldap, libsasl2, Python's _ssl, psycopg_c and cryptography reach it
-  # through it. OpenSSL uses it for TLS certificate decompression (RFC 8879), and authentik's TLS
-  # client does offer it (a handshake in the image showed `compress_certificate: zlib, zstd`), so a
-  # server authentik connects to can send a zstd-compressed certificate - but the expanded bytes are
-  # parsed by the client and never sent back. Nothing else decompresses zstd: Python 3.14 is built
-  # without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package, and the
-  # Go binary links no libzstd. No authentik tag is newer than 2026.8.6 (2026.11.0 is an rc), and the
-  # tag is still the 2026-11-20 digest. postgres, nginx and redis (Alpine zstd-libs 1.5.7-r2) and
-  # debian:bookworm-slim (1.5.4+dfsg2-5) carry affected versions too, but no fix is published for
-  # their distribution yet, so `--ignore-unfixed` hides them: the day one is, they go red on their own.
-  - id: CVE-2026-124851
-    purls:
-      - "pkg:deb/debian/libzstd1@1.5.7+dfsg-1"
-    statement: "libzstd1 1.5.7+dfsg-1 in authentik 2026.8.6's Debian base: the flaw leaks decoder memory into the decompressed OUTPUT, so it needs an attacker who supplies zstd data and reads the result. Here only libcrypto (OpenSSL) links libzstd, to decompress a TLS certificate a server sends (RFC 8879); authentik's TLS client offers it, but the expanded certificate is parsed locally and never returned to the peer. Python 3.14 has no _zstd, urllib3 and aiohttp accept gzip,deflate only, and the Go binary links no libzstd. Upstream image: 2026.8.6 (built 2026-11-20) is the newest authentik release; remove when an authentik release, or an in-place rebuild of the 2026.8.6 tag, ships 1.5.7+dfsg-1+deb13u1."
+    statement: "authentik server (): still present in authentik 2026.11.0; no authentik release ships the fix yet. Upstream image."
 
   # --- OpenSSL 3.5.9-r0 in the upstream Alpine images (CVE-2026-124709, 2026-12-01) -------------------
   # Alpine fixed it in `openssl 3.5.9-r2` the same day it was published. Read on 2026-12-01: the newest
@@ -575,11 +425,11 @@ vulnerabilities:
       - "pkg:deb/debian/openssl-provider-legacy@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.8.6's Debian base: a denial of service through unbounded QUIC frame queueing. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
+    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it): a denial of service through unbounded QUIC frame queueing. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
   - id: CVE-2026-124709
     purls:
       - "pkg:deb/debian/openssl@3.5.7-1~deb13u3"
       - "pkg:deb/debian/openssl-provider-legacy@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
       - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.8.6's Debian base: a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
+    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it): a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."

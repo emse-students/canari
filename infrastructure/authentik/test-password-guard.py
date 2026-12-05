@@ -22,7 +22,7 @@ from authentik.flows.models import Flow
 from authentik.policies.models import PolicyBinding
 from authentik.policies.reputation.models import Reputation
 from authentik.stages.authenticator_totp.models import TOTPDevice
-from authentik.tenants.models import Tenant
+from authentik.stages.password.models import PasswordDevice
 
 PASSWORD = "guard-test-correct-1"
 PREFIX = "guard-test-"
@@ -59,7 +59,7 @@ def sign_in(slug, username, password, address):
 
 def make_user(name, superuser=False, totp=False):
     user = User.objects.create(username=f"{PREFIX}{name}", name=name)
-    user.set_password(PASSWORD)
+    PasswordDevice.set_password(user, PASSWORD)
     user.save()
     if superuser:
         Group.objects.filter(is_superuser=True).first().users.add(user)
@@ -68,39 +68,38 @@ def make_user(name, superuser=False, totp=False):
     return user
 
 
-with Tenant.objects.get(ready=True):
+User.objects.filter(username__startswith=PREFIX).delete()
+Reputation.objects.filter(identifier__startswith=PREFIX).delete()
+try:
+    admin = make_user("admin", superuser=True)
+    second_factor = make_user("totp", totp=True)
+    reviewer = make_user("reviewer")
+    check(admin.is_superuser, "the admin probe is a superuser")
+
+    for slug in ("password-login", "default-authentication-flow"):
+        component, signed_in = sign_in(slug, admin.username, PASSWORD, "198.51.100.1")
+        check(component == "ak-stage-access-denied" and not signed_in, f"{slug} refuses a superuser, right password and all (got {component})")
+
+    component, signed_in = sign_in("password-login", second_factor.username, PASSWORD, "198.51.100.2")
+    check(component == "ak-stage-authenticator-validate" and not signed_in, f"password-login asks for the second factor (got {component})")
+
+    component, signed_in = sign_in("password-login", reviewer.username, PASSWORD, "198.51.100.3")
+    check(signed_in, f"password-login signs in an account with no second factor (got {component})")
+
+    # A fresh account: a successful sign-in earns +1, which the reviewer above just did.
+    target = make_user("target")
+    for attempt in range(5):
+        component, signed_in = sign_in("password-login", target.username, f"wrong-{attempt}", f"198.51.100.{10 + attempt}")
+        check(component == "ak-stage-password" and not signed_in, f"wrong password {attempt + 1} is refused by the password stage")
+    component, signed_in = sign_in("password-login", target.username, PASSWORD, "198.51.100.20")
+    check(component == "ak-stage-access-denied" and not signed_in, f"after five wrong passwords, from five addresses, the right one is refused (got {component})")
+
+    flow = Flow.objects.get(slug="miconnect-enrollment")
+    bindings = PolicyBinding.objects.filter(target=flow.pbm_uuid)
+    check(bindings.count() == 1, f"the enrolment flow carries exactly one policy binding (got {bindings.count()})")
+    anonymous = Client(HTTP_HOST="localhost").get("/api/v3/flows/executor/miconnect-enrollment/?query=").json()
+    check(anonymous.get("component") == "ak-stage-access-denied", f"the enrolment flow, opened directly, does not plan (got {anonymous.get('component')})")
+finally:
     User.objects.filter(username__startswith=PREFIX).delete()
     Reputation.objects.filter(identifier__startswith=PREFIX).delete()
-    try:
-        admin = make_user("admin", superuser=True)
-        second_factor = make_user("totp", totp=True)
-        reviewer = make_user("reviewer")
-        check(admin.is_superuser, "the admin probe is a superuser")
-
-        for slug in ("password-login", "default-authentication-flow"):
-            component, signed_in = sign_in(slug, admin.username, PASSWORD, "198.51.100.1")
-            check(component == "ak-stage-access-denied" and not signed_in, f"{slug} refuses a superuser, right password and all (got {component})")
-
-        component, signed_in = sign_in("password-login", second_factor.username, PASSWORD, "198.51.100.2")
-        check(component == "ak-stage-authenticator-validate" and not signed_in, f"password-login asks for the second factor (got {component})")
-
-        component, signed_in = sign_in("password-login", reviewer.username, PASSWORD, "198.51.100.3")
-        check(signed_in, f"password-login signs in an account with no second factor (got {component})")
-
-        # A fresh account: a successful sign-in earns +1, which the reviewer above just did.
-        target = make_user("target")
-        for attempt in range(5):
-            component, signed_in = sign_in("password-login", target.username, f"wrong-{attempt}", f"198.51.100.{10 + attempt}")
-            check(component == "ak-stage-password" and not signed_in, f"wrong password {attempt + 1} is refused by the password stage")
-        component, signed_in = sign_in("password-login", target.username, PASSWORD, "198.51.100.20")
-        check(component == "ak-stage-access-denied" and not signed_in, f"after five wrong passwords, from five addresses, the right one is refused (got {component})")
-
-        flow = Flow.objects.get(slug="miconnect-enrollment")
-        bindings = PolicyBinding.objects.filter(target=flow.pbm_uuid)
-        check(bindings.count() == 1, f"the enrolment flow carries exactly one policy binding (got {bindings.count()})")
-        anonymous = Client(HTTP_HOST="localhost").get("/api/v3/flows/executor/miconnect-enrollment/?query=").json()
-        check(anonymous.get("component") == "ak-stage-access-denied", f"the enrolment flow, opened directly, does not plan (got {anonymous.get('component')})")
-    finally:
-        User.objects.filter(username__startswith=PREFIX).delete()
-        Reputation.objects.filter(identifier__startswith=PREFIX).delete()
-    print("PASSWORD-GUARD-OK")
+print("PASSWORD-GUARD-OK")

@@ -32,7 +32,6 @@ from authentik.brands.models import Brand
 from authentik.core.models import PropertyMapping
 from authentik.flows.models import Flow, FlowStageBinding
 from authentik.policies.models import PolicyBinding, PolicyBindingModel
-from authentik.tenants.models import Tenant
 
 # Compared by digest and NEVER printed - a changed secret still shows up as a change.
 SECRETS = {"client_secret", "consumer_secret", "key"}
@@ -326,13 +325,12 @@ def run():
     return 0
 
 
-tenants = list(Tenant.objects.filter(ready=True))
-if len(tenants) != 1:
-    log(f"expected exactly one ready tenant, found {len(tenants)}")
-    sys.exit(2)
-with tenants[0]:
-    try:
-        sys.exit(run())
-    except RuntimeError as exc:
-        log(f"ERROR {exc}")
-        sys.exit(1)
+# NO TENANT IS ENTERED: `ak shell` already runs on the one schema authentik uses. authentik 2026.11
+# removed multi-tenancy (its `Tenant` model is gone), and on 2026.8 - which production runs until the
+# stable that upgrades it, while the pre-release's dry run and the daily drift check read it with this
+# file - the instance never enabled it, so the only tenant is the public schema `ak shell` starts in.
+try:
+    sys.exit(run())
+except RuntimeError as exc:
+    log(f"ERROR {exc}")
+    sys.exit(1)

@@ -450,7 +450,7 @@ def client_for(u):
     return c
 
 
-listing = client_for(person).get("/api/v3/core/applications/?page_size=200")
+listing = client_for(person).get("/api/v3/core/applications/@accessible/?page_size=200")
 assert listing.status_code == 200, listing.status_code
 listed = {a["slug"] for a in listing.json()["results"]}
 assert "canari" in listed, f"canari must stay listed: {sorted(listed)}"
@@ -555,7 +555,7 @@ def authorize(u, challenge):
 
 
 def listed(u):
-    listing = client_for(u).get("/api/v3/core/applications/?page_size=200")
+    listing = client_for(u).get("/api/v3/core/applications/@accessible/?page_size=200")
     assert listing.status_code == 200, listing.status_code
     return {a["slug"] for a in listing.json()["results"]}
 

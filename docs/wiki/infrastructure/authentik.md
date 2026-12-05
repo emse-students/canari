@@ -441,6 +441,67 @@ waiting deploy. What serialises them is that exactly one self-hosted runner runs
 executes one job at a time ([cicd](../cicd.md#there-is-one-runner-so-a-workflow-that-asks-for-it-must-say-what-it-may-not-overlap-with)).
 The day a second runner runs, that is false and this job needs a lock it can wait on.
 
+## authentik 2026.11 (2026-12-05): what changed, the rollout, the way back
+
+**The bump** (owner, 2026-12-05): `2026.8.6` -> `2026.11.0`, Dependabot's #4228, with the gate's
+`nginx:1.31.10-alpine` (#4229) in the same pull request. Every release note between the two was read
+(`version/2026.8.7`, a patch, and the `2026.11` notes and changelog at `version-2026.11`), and the
+source wherever a note left a doubt. One major step (2026.8 -> 2026.11), which authentik allows.
+
+### What changed, and what each change meant here
+
+| Upstream change | Here |
+| --- | --- |
+| **Multi-tenancy removed**: `authentik.tenants.models.Tenant` is gone; an instance holding extra tenant schemas stops before its migrations | `apply-blueprints.py`, `migrate-profile.py`, `export-profiles.py` and three tests entered `with Tenant...:`, so the first apply on 2026.11 died on `ModuleNotFoundError` (the bump's own CI said so). They enter nothing now: `ak shell` already runs on the one schema, on 2026.8 too (the instance never enabled tenancy), and `apply-blueprints.py` must work on BOTH, since the pre-release's dry run and the daily drift check read production on 2026.8 until the stable upgrades it. No extra tenant schema exists to stop the upgrade |
+| **Base URL required**: 2026.11 refuses to start once set up without one, and fills an empty one at its first start from `AUTHENTIK_WEB__BASE_URL`, then from the embedded outpost's `authentik_host` | Neither stack's value is in this repository. The release now refuses such an upgrade read-only, before the pull (`ak_base_url_verdict` in `release-lib.sh`), so the morning's `MiConnect production preflight` answers it the day before a release meets it. If it refuses: `AUTHENTIK_WEB__BASE_URL` in the stack's `.env` (declared in `.env.example`), server and worker recreated by hand - **a hand step on the host, owed to the owner** |
+| **Passwords are password devices**: `user.set_password()` raises | Four tests set a password that way; they call `PasswordDevice.set_password(user, ...)`. No blueprint expression sets a password. Existing hashes migrate by themselves |
+| **`GET /core/applications/` no longer evaluates policies** (view permissions only); the dashboard reads `@accessible/` | The two library checks of `test-blueprints.sh` read `/core/applications/@accessible/`. The handoff reader reads one application by slug, on the object permissions it already holds (unchanged) |
+| **The flow page's title moved** from a JS string (`window.authentik.flow.title`) to `<meta name="ak-flow-title">` | `test-consent-flow.py` reads the meta attribute, decoded once as the browser does. The typographic apostrophes of the titles stay |
+| **SAML sources verify the audience**: an `AudienceRestriction` must list the source's entity ID (its issuer, else its metadata URL built from the request) | **Not settled by any test.** The Alumni source sets no issuer, so its entity ID is `https://miconnect.emse.fr/source/saml/alumni/metadata/`, the one handed to Alumnforce ([below](#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)). Whether Alumnforce's assertions carry an `AudienceRestriction`, and with which value, was never measured. A mismatch logs `Assertion audience does not match source entity ID` with both values and refuses every Alumni sign-in: the Alumni reading is the first real one, on production only (dev holds no Alumnforce trust) |
+| SAML providers verify logout signatures; ML-DSA; RAC endpoints become devices; Entra ID, Platform SSO, the read-only role, GeoIP | No SAML provider, no RAC, no Entra source, no Platform SSO here. The managed read-only role's members gain the admin interface |
+| **Property mappings must return a dict or `None`** | Every mapping of `10-mappings.yaml` and `30-sources.yaml` returns a dict (`{}` included), read one by one |
+| OAuth2: refresh tokens hashed at rest, a reused one revokes its family, an inactive user's is refused; RP logins tracked per session for logout; logout with unfinished flows allowed | Existing refresh tokens keep working (looked up by their plaintext column, hashed at their next save, no backfill - migration `0039`). The refresh grant is closed on gated providers anyway ([below](#the-refresh-grant-is-closed-on-gated-providers-181)); the end-session tests pass unchanged |
+| Database migrations: the events index rebuild (writes to events blocked, about 12 s per million events), passwords to devices, icon paths, refresh-token columns | Short at our size. The user `password` columns are kept (nullable), like the refresh token's plaintext column |
+| Image: Debian krb5 deb13u2 and zstd deb13u1 | The 15 allowlist entries for them are deleted (the scan named them dead); setuptools and the QUIC-only OpenSSL entries stay |
+
+### The order of the rollout
+
+1. **This pull request merges** with `MiConnect blueprints (fresh)` and `(upgraded)` green on
+   2026.11.0 - the test instance boots this `compose.yml`, so they ARE the upgrade's proof.
+2. **The morning preflights** (`drift`'s test-stack preflight, and `MiConnect production preflight`)
+   run `main`'s pin: an upgrade to 2026.11 with no base URL source is refused there, read-only. A red
+   one is the hand step above, before any release.
+3. **The next pre-release** upgrades `miconnect-test` first (dump, recreate, checks, rollback on
+   failure), then deploys dev. The [readings](../backlog.d/reading-owed-authentik-2026-11-sign-ins.md)
+   are taken on dev.
+4. **The next stable** upgrades production first, once gate 8 has seen the morning preflight pass on
+   the `2026.11.0` pin, then applies the blueprints. Sign-in is down while `server` migrates.
+
+### The way back: a retag is NOT a rollback once 2026.11 has started
+
+**Pinning `2026.8.6` again does not bring a migrated instance back.** On its first start 2026.11 adds
+its row to `authentik_version_history`, and 2026.8.6's `ensure_allowed_version`
+(`lifecycle/migrate.py`, read at `version/2026.8.6`) accepts only a database of its own family or the
+previous one: on a database that says `2026.11.0` it raises `Major version skips are not allowed` and
+**does not start**. Some migrations were written to tolerate the old code (refresh tokens, the kept
+password columns), but the version check stops the old image first. And `--newer keep` keeps
+production on 2026.11 if the pin goes back. So the way back is **the dump restored**, never the tag:
+
+- **During the release it is automatic**: `deploy-stack.sh` dumps the database before the change
+  (`pg_dump -Fc` in the postgres container, read back in full by `pg_restore --list` and
+  `pg_restore -f /dev/null`, as `<stamp>-2026.8.6-to-2026.11.0.dump` under the runner account's
+  `~/authentik-release-dumps/<project>/`, kept three copies and 30 days), and a failed check restores
+  it (the state moved, so `ak_rollback_plan` says `restore`) and starts 2026.8.6 again.
+- **After a release that passed its checks, it is a hand restore, and it LOSES every write since the
+  upgrade** (accounts enrolled, profiles edited, Alumni links, consents): stop `server` and `worker`,
+  drop and recreate the database, `pg_restore` that dump, set the `.env` line back to `2026.8.6`,
+  `docker compose up -d --no-deps server worker` - the hand procedure of
+  [the release's section](#the-release-deploys-miconnects-version-2026-11-13), on the host, so an
+  owner's decision. Copy the dump aside first: the retention prunes it after 30 days. The nightly
+  archive's `authentik_db.sql.gz` ([backup](backup.md)) is the second copy.
+- **So a defect found after the upgrade is fixed forward** (a blueprint, or authentik's next patch),
+  unless sign-in is broken for everybody.
+
 ## The configuration is code: `infrastructure/authentik/blueprints/` (2026-09-30)
 
 Seven authentik blueprints, numbered in dependency order, name every object that was built by hand

@@ -400,6 +400,12 @@ case "$*" in
     if [ -f "$S/unreadable-after-stop" ] && [ -f "$S/events" ]; then exit 1; fi
     cat "$S/migrations"
     ;;
+  # where authentik 2026.11 would find its base URL (deploy-stack.sh, base_url_source): `base-url`
+  # holds the answer (`none`, or `unreadable` to fail the read), the embedded outpost's host by default
+  *"exec -i pg-id"*"probe=base-url"*)
+    cat >/dev/null
+    case "$(cat "$S/base-url" 2>/dev/null)" in unreadable) exit 2 ;; "") echo outpost ;; *) cat "$S/base-url" ;; esac
+    ;;
   *"exec pg-id"*pg_database_size*) if [ -f "$S/hugedb" ]; then echo 1000000000000000; else echo 1000; fi ;;
   *"exec pg-id"*pg_dump*) echo DUMPDATA ;;
   *"exec -i pg-id pg_restore --list"*) cat >/dev/null; printf ';\n1; TABLE a\n2; TABLE b\n' ;;
@@ -538,6 +544,14 @@ fi
 chmod 0600 "$S/dir/.env"
 run_deploy access; st=$?
 eq "a .env the runner reads and writes: the probe passes" "$st" 0
+
+for answer in none unreadable; do
+  fake_reset "$O" 2026.8.0; echo "$answer" >"$S/base-url"
+  run_deploy preflight; st=$?
+  eq "an upgrade to $pin_tag with the base URL source $answer: refused at the preflight, exit 1" "$st" 1
+  eq "  saying the base URL is missing" "$(grep -c 'does not start without' "$tmp/out")" 1
+  eq "  and nothing pulled, dumped or recreated" "$(changed)" 0
+done
 
 fake_reset "$O" 2026.8.0; touch "$S/migrate"
 run_deploy; st=$?
@@ -1110,6 +1124,15 @@ echo "the rehearsal verdict:"
 eq "production already on the pin: ok" "$(ak_rehearsal_verdict 2026.8.5 2026.7.0 2026.8.5)" ok
 eq "the test stack on production's version: ok" "$(ak_rehearsal_verdict 2026.8.0 2026.8.0 2026.8.5)" ok
 case "$(ak_rehearsal_verdict 2026.8.0 2026.7.0 2026.8.5)" in fail:*2026.7.0*2026.8.0*) pass "another version than production's: fail, naming both" ;; *) fail "a rehearsal from another version passes" ;; esac
+
+echo "the base URL verdict (authentik 2026.11 does not start without one):"
+eq "an upgrade that does not cross 2026.11: ok, whatever the source" "$(ak_base_url_verdict 2026.8.5 2026.8.6 none)" ok
+eq "an upgrade within 2026.11: ok" "$(ak_base_url_verdict 2026.11.0 2026.11.1 '')" ok
+for source in env settings outpost; do
+  eq "crossing 2026.11 with the $source source: ok" "$(ak_base_url_verdict 2026.8.6 2026.11.0 "$source")" ok
+done
+case "$(ak_base_url_verdict 2026.8.6 2026.11.0 none)" in refuse:*AUTHENTIK_WEB__BASE_URL*) pass "crossing 2026.11 with none: refused, naming the variable that lifts it" ;; *) fail "crossing 2026.11 without a base URL passes" ;; esac
+case "$(ak_base_url_verdict 2026.8.6 2026.12.0 '')" in refuse:*"could not be read"*) pass "an unreadable source: refused, never taken as present" ;; *) fail "an unreadable base URL source passes" ;; esac
 case "$(ak_rehearsal_verdict 2026.8.0 2026.8.5 2026.8.5)" in expected:*) pass "already on the pin while production runs an older one: expected (the window between an alpha and its stable), not a warning" ;; *) fail "the normal alpha-to-stable window is not 'expected'" ;; esac
 case "$(ak_rehearsal_verdict 2026.9.0 2026.8.5 2026.8.5)" in warn:*) pass "already on the pin while production runs a NEWER one: a warning" ;; *) fail "production newer than the pin is not a warning" ;; esac
 case "$(ak_rehearsal_verdict latest 2026.8.5 2026.8.5)" in warn:*) pass "already on the pin while production's tag is not a version: a warning, never 'expected'" ;; *) fail "an unparsable production tag is called expected" ;; esac

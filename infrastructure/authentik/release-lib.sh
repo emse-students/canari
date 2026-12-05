@@ -314,6 +314,30 @@ ak_disk_ceiling_ok() {
     [ "$2" -gt 0 ] && [ "$(((($1 * 1024) + $3) * 100))" -le "$(($4 * $2 * 1024))" ]
 }
 
+# ak_base_url_verdict <running-tag> <pin-tag> <source>  - may this upgrade START? authentik 2026.11 refuses
+# to start an instance that was set up without a base URL (core/setup/signals.py,
+# post_startup_require_base_url), and fills an empty one at its first start from AUTHENTIK_WEB__BASE_URL,
+# then from the embedded outpost's `authentik_host` (admin/apps.py, _backfill_base_url) - both read at
+# version-2026.11. An upgrade that crosses 2026.11 with none of the three is a server that never gets
+# healthy: the rollback restores the dump, sign-in down for its whole length. Refused before anything
+# is pulled, so the morning preflight names it the day before a release meets it.
+# <source> is what deploy-stack.sh read (base_url_source): `env`, `settings`, `outpost`, `none`, or
+# empty when it could not be read.
+#   ok              the upgrade does not cross 2026.11, or a source exists
+#   refuse:<why>    none, or unreadable (never taken as present)
+ak_base_url_verdict() {
+  local running="$1" pin="$2" source="$3"
+  if ! ak_is_version "$running" || ! ak_is_version "$pin" || ! ak_version_gt 2026.11 "$running" || ak_version_gt 2026.11 "$pin"; then
+    echo ok
+    return
+  fi
+  case "$source" in
+    env | settings | outpost) echo ok ;;
+    none) echo "refuse:authentik $pin does not start without a base URL, and this instance has none to fill it from: no Base URL in its system settings, no authentik_host on its embedded outpost, no AUTHENTIK_WEB__BASE_URL in the server's environment. Set AUTHENTIK_WEB__BASE_URL=<the instance's public https URL> in the stack's .env (a declared name, infrastructure/authentik/.env.example), recreate server and worker on the tag they run by hand, then run the preflight again" ;;
+    *) echo "refuse:whether authentik $pin would find a base URL could not be read (the system settings, the embedded outpost, the server's environment), and $pin does not start without one" ;;
+  esac
+}
+
 # ak_rehearsal_verdict <production-tag> <test-tag> <pin-tag>  - does this pre-release's test stack
 # rehearse the upgrade the stable will make to PRODUCTION (review of #3486, 2026-11-19)?
 #   ok            production already runs the pin (the stable changes nothing there), or the test

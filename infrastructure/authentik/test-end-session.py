@@ -34,6 +34,7 @@ from authentik.providers.oauth2.errors import TokenError
 from authentik.providers.oauth2.id_token import IDToken
 from authentik.providers.oauth2.models import OAuth2Provider, RefreshToken
 from authentik.providers.oauth2.views.end_session import EndSessionView
+from authentik.stages.password.models import PasswordDevice
 
 USERNAME = "end-session-probe"
 CANARI_SLUGS = ["canari", "canari-dev", "canari-local"]
@@ -130,7 +131,7 @@ try:
 
     # c. The no-return path ends both providers, with nothing to answer on the way.
     password = token_urlsafe(24)
-    user.set_password(password)
+    PasswordDevice.set_password(user, password)
     user.save()
     signed_in = signed_in_client(user, password)
     assert signed_in_user(signed_in) == USERNAME, "the probe could not sign in"

@@ -10,14 +10,12 @@
 import json
 
 from authentik.core.models import User
-from authentik.tenants.models import Tenant
 
-with Tenant.objects.get(ready=True):
-    count = 0
-    for user in User.objects.all().order_by("pk").iterator():
-        profile = (user.attributes or {}).get("profile")
-        if not profile:
-            continue
-        print("PROFILE " + json.dumps({"uid": user.uid, "uuid": str(user.uuid), "profile": profile}, ensure_ascii=False))
-        count += 1
-    print(f"EXPORTED {count}")
+count = 0
+for user in User.objects.all().order_by("pk").iterator():
+    profile = (user.attributes or {}).get("profile")
+    if not profile:
+        continue
+    print("PROFILE " + json.dumps({"uid": user.uid, "uuid": str(user.uuid), "profile": profile}, ensure_ascii=False))
+    count += 1
+print(f"EXPORTED {count}")

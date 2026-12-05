@@ -797,6 +797,34 @@ esac
 
 [ -n "$pg_id" ] || { err "no running postgresql container - nothing to dump, so nothing is changed"; exit 1; }
 
+# base_url_source - where authentik 2026.11 would find its base URL on this stack, read-only:
+# `env` (a non-empty AUTHENTIK_WEB__BASE_URL in the server's environment, filtered to that one name
+# before anything reads it, its value never printed), else `settings` (the Base URL system setting,
+# kept on 2026.8's default tenant row) or `outpost` (the embedded outpost's authentik_host), else
+# `none`; empty when the database cannot be read. The SQL travels on stdin: its literals would
+# otherwise sit inside two levels of shell quoting.
+base_url_source() {
+  if (docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$server_id" 2>/dev/null || true) | grep '^AUTHENTIK_WEB__BASE_URL=.' >/dev/null; then
+    echo env
+    return
+  fi
+  docker exec -i "$pg_id" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1 -v probe=base-url' 2>/dev/null <<'SQL' | tr -d '[:space:]' || true
+SELECT COALESCE(
+  (SELECT 'settings' FROM authentik_tenants_tenant WHERE schema_name = 'public' AND base_url <> ''),
+  (SELECT 'outpost' FROM authentik_outposts_outpost
+     WHERE managed = 'goauthentik.io/outposts/embedded' AND COALESCE(_config->>'authentik_host', '') <> '' LIMIT 1),
+  'none');
+SQL
+}
+
+# AUTHENTIK 2026.11 DOES NOT START WITHOUT A BASE URL (release-lib.sh, ak_base_url_verdict): refused here,
+# read-only and before the pull, so `preflight` - the morning's and each release's first step - says so.
+base_url_verdict="$(ak_base_url_verdict "$old_tag" "$pin_tag" "$(base_url_source)")"
+case "$base_url_verdict" in
+  ok) ;;
+  *) err "${base_url_verdict#refuse:}. Nothing was changed."; exit 1 ;;
+esac
+
 # 1. Everything that can fail without touching the stack, first - and READ-ONLY up to the end of the
 # dry run, which is the whole of `preflight`.
 images="$(compose_cmd --errlog "AUTHENTIK_TAG=$pin_tag" config --images)" ||
