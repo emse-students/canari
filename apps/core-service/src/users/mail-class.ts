@@ -21,8 +21,24 @@ export const MAIL_CLASS_BY_DOMAIN = {
 /** The class of an account that may use the mail client. `null` (stored NULL) is "not offered". */
 export type MailClass = (typeof MAIL_CLASS_BY_DOMAIN)[keyof typeof MAIL_CLASS_BY_DOMAIN];
 
+/**
+ * THE THIRD STATE OF THE COLUMN (2026-12-05, mail-client D10): a sign-in GRANTED `school_mail` came
+ * back with no school address - the account was not created by the CAS (an Alumni-created or local
+ * account), so it can NEVER have one. Distinct from NULL, which stays "not known yet": an account no
+ * granted sign-in has reached. The client hides the Mail tab on it; the relay refuses it like NULL.
+ */
+export const NO_SCHOOL_MAIL = 'none';
+
+/** What `users.mailClass` holds besides NULL ("not known yet"): a class, or {@link NO_SCHOOL_MAIL}. */
+export type StoredMailClass = MailClass | typeof NO_SCHOOL_MAIL;
+
 /** The classes, for a column's or a route's validation. */
 export const MAIL_CLASSES: readonly MailClass[] = [...new Set(Object.values(MAIL_CLASS_BY_DOMAIN))];
+
+/** Whether a stored value is a class the relay admits on - neither NULL nor {@link NO_SCHOOL_MAIL}. */
+export function isMailClass(value: string): value is MailClass {
+  return (MAIL_CLASSES as readonly string[]).includes(value);
+}
 
 /**
  * The school address of a `school_mail` claim, normalised, with its class - or `null` when the claim
