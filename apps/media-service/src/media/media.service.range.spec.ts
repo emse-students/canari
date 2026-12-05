@@ -7,6 +7,8 @@
  * per megabyte.
  */
 import { MediaService } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const UUID_A = '11111111-1111-4111-8111-111111111111';
 const UUID_PURGED = '33333333-3333-4333-8333-333333333333';
@@ -20,13 +22,12 @@ type MetaEntry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, MetaEntry> };
+  meta: MediaIndex<MetaEntry>;
   storage: {
     get: (id: string) => Promise<unknown>;
     size: (id: string) => Promise<number | null>;
     getRange: (id: string, offset: number, length: number) => Promise<unknown>;
   };
-  persistMetadata: () => Promise<void>;
   logger: { warn: (m: string) => void; log: (m: string) => void; debug: (m: string) => void };
 };
 
@@ -44,8 +45,8 @@ function serviceWith(items: Record<string, MetaEntry>) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const internals = service as unknown as ServiceInternals;
   const reads: { kind: 'whole' | 'range'; offset?: number; length?: number }[] = [];
-  let persistCalls = 0;
-  internals.meta = { items };
+  const backend = new MemoryIndexBackend<MetaEntry>();
+  internals.meta = memoryIndex(items, {}, backend);
   internals.storage = {
     get: (id) => {
       reads.push({ kind: 'whole' });
@@ -59,12 +60,8 @@ function serviceWith(items: Record<string, MetaEntry>) {
       );
     },
   };
-  internals.persistMetadata = () => {
-    persistCalls += 1;
-    return Promise.resolve();
-  };
   internals.logger = { warn: () => {}, log: () => {}, debug: () => {} };
-  return { service, reads, persisted: () => persistCalls, items };
+  return { service, reads, persisted: () => backend.commits, items };
 }
 
 describe('MediaService.downloadRange', () => {

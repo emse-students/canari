@@ -13,6 +13,8 @@
  * because it belongs to the association.
  */
 import { MediaService, isRetentionClass } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -37,7 +39,7 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: {
     delete: (id: string) => Promise<void>;
     get: (id: string) => Promise<unknown>;
@@ -48,7 +50,6 @@ type ServiceInternals = {
     warn: (msg: string) => void;
     error: (msg: string) => void;
   };
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
 };
@@ -63,7 +64,7 @@ function streamOf(bytes: Buffer) {
 }
 
 /**
- * A service with planted metadata, a recording storage stub and persistence disabled. Storage
+ * A service over an index holding the planted metadata, and a recording storage stub. Storage
  * holds every planted id until the service deletes it, so a download after a sweep reads what the
  * sweep actually left.
  */
@@ -74,7 +75,7 @@ function serviceWith(items: Record<string, Entry>): {
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       deleted.push(id);
@@ -94,7 +95,6 @@ function serviceWith(items: Record<string, Entry>): {
   // The constructor is bypassed, so the Logger it would have built is not there. Silent rather
   // than piped to the console: a spec that prints teaches its reader to skip the line that matters.
   internals.logger = { log: () => {}, warn: () => {}, error: () => {} };
-  internals.persistMetadata = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted };
 }
@@ -241,7 +241,7 @@ describe('retention class: account deletion', () => {
 });
 
 describe('account deletion is retried until it is complete', () => {
-  it('writes the index on a retry that has nothing left to delete, after a failed write', async () => {
+  it('fails the call when the tombstone cannot be written after the delete, and the retry ends it', async () => {
     const items: Record<string, Entry> = {
       [UUID_ARCHIVE]: {
         createdAt: LONG_IDLE,
@@ -250,19 +250,33 @@ describe('account deletion is retried until it is complete', () => {
         ownerId: 'departing-member',
       },
     };
-    const { service } = serviceWith(items);
+    const { service, deleted } = serviceWith(items);
     const internals = service as unknown as ServiceInternals;
-    const persist = jest
-      .fn()
-      .mockRejectedValueOnce(new Error('disk full'))
-      .mockResolvedValue(undefined);
-    internals.persistMetadata = persist;
+    // The database refuses the first section that writes a tombstone, as an outage would.
+    const backend = new MemoryIndexBackend<Entry>();
+    const transact = backend.transact.bind(backend);
+    let refuseTombstone = true;
+    backend.transact = (since, body) =>
+      transact(since, (changes) => {
+        const writes = body(changes);
+        if (refuseTombstone && writes.items.some(([, entry]) => entry?.purgedAt)) {
+          refuseTombstone = false;
+          throw new Error('database unreachable');
+        }
+        return writes;
+      });
+    internals.meta = memoryIndex(items, {}, backend);
 
     // The blob is gone, the index write failed: the call fails and the queue retries.
-    await expect(service.removeAllOwnedBy('departing-member')).rejects.toThrow('disk full');
-    // The retry finds nothing to delete, and still gets the index to disk.
-    expect(await service.removeAllOwnedBy('departing-member')).toEqual({ deleted: 0, failed: 0 });
-    expect(persist).toHaveBeenCalledTimes(2);
+    await expect(service.removeAllOwnedBy('departing-member')).rejects.toThrow(
+      'database unreachable'
+    );
+    // Nothing recorded the delete, so the entry is still live and the retry finds it again: the
+    // delete is repeated (a store delete of a missing object succeeds) and the tombstone written.
+    expect(items[UUID_ARCHIVE].purgedAt).toBeUndefined();
+    expect(await service.removeAllOwnedBy('departing-member')).toEqual({ deleted: 1, failed: 0 });
+    expect(deleted).toEqual([UUID_ARCHIVE, UUID_ARCHIVE]);
+    expect(items[UUID_ARCHIVE].purgedAt).toBeDefined();
   });
 
   it('leaves an object whose delete FAILED live, so the next call removes it', async () => {

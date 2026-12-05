@@ -16,12 +16,17 @@
  *  - a refused object whose delete fails is owed, kept in the index and retried by the sweep;
  *  - a completed legacy chunk upload's memo naming the owner goes with the erasure;
  *  - the record outlives the erasure by the derived window, and longer while an upload admitted
- *    before it still runs; it survives a restart, and an index entry that is not a digest is dropped.
+ *    before it still runs; it survives a restart (its row), and a JSON index entry that is not a
+ *    digest is dropped at the import.
  */
 import * as fs from 'fs-extra';
+import * as os from 'os';
 import * as path from 'path';
+import { Logger } from '@nestjs/common';
 import { MediaService } from './media.service';
 import { OWNER_ERASED, erasedOwnerKey, erasedOwnerKeptMs } from './erased-owners';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import { MediaIndex } from './media-index';
 
 // The record is keyed by an HMAC under this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -34,15 +39,13 @@ type Entry = {
 };
 
 type Internals = {
-  meta: { items: Record<string, Entry>; erasedOwners?: Record<string, number> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  persistMetadata: () => Promise<void>;
   uploadLocks: Map<string, Promise<void>>;
   forgetLapsedErasedOwners: (now: number) => number;
   retryPendingDeletes: () => Promise<number>;
   runSweep: () => Promise<void>;
-  loadMetadata: () => void;
   chunkTempPath: (id: string) => string;
 };
 
@@ -61,7 +64,19 @@ function build() {
     if (gate.held) await gate.held;
     stored.add(id);
   };
-  internals.meta = { items: Object.create(null) as Record<string, Entry> };
+  const backend = new MemoryIndexBackend<Entry>();
+  /** While set, a section writing an owed delete fails, as an unreachable database would. */
+  const index = { refusingOwedDeletes: false };
+  const transact = backend.transact.bind(backend);
+  backend.transact = (since, body) =>
+    transact(since, (changes) => {
+      const writes = body(changes);
+      if (index.refusingOwedDeletes && writes.items.some(([, entry]) => entry?.deletePending)) {
+        throw new Error('database unreachable');
+      }
+      return writes;
+    });
+  internals.meta = memoryIndex(Object.create(null) as Record<string, Entry>, {}, backend);
   internals.storage = {
     put: (id: string) => write(id),
     putFileStream: (id: string) => write(id),
@@ -77,9 +92,11 @@ function build() {
     error: (msg) => void errored.push(msg),
   };
   internals.uploadLocks = new Map();
-  internals.persistMetadata = () => Promise.resolve();
   const naming = (owner: string) =>
-    Object.values(internals.meta.items).filter((e) => e.ownerId === owner);
+    Object.values(internals.meta.committedCopy().items).filter((e) => e.ownerId === owner);
+  /** The sweep's trim of the records, in the section the sweep runs it in. */
+  const forget = (now: number) =>
+    internals.meta.section(() => internals.forgetLapsedErasedOwners(now));
   /** Holds the next store write until `release` is called; resolves `reached` when it starts. */
   const holdStore = () => {
     let release!: () => void;
@@ -93,7 +110,19 @@ function build() {
       },
     };
   };
-  return { service, internals, stored, warned, errored, naming, holdStore, deletes };
+  return {
+    service,
+    internals,
+    stored,
+    warned,
+    errored,
+    naming,
+    forget,
+    holdStore,
+    deletes,
+    index,
+    backend,
+  };
 }
 
 const refusal = { status: 410, response: { code: OWNER_ERASED } };
@@ -137,7 +166,7 @@ describe('the single-request upload of an erased owner', () => {
   it('A PERSON WHO CAME BACK: a token minted after the call is accepted, one minted at or before is refused', async () => {
     const { service, internals, stored, naming } = build();
     await service.removeAllOwnedBy(ALICE);
-    const erasedAt = internals.meta.erasedOwners?.[erasedOwnerKey(ALICE)] ?? 0;
+    const erasedAt = internals.meta.committedCopy().erasedOwners[erasedOwnerKey(ALICE)] ?? 0;
     // `iat` is whole seconds: a token of the second before the call is the erased account's.
     const before = (Math.floor(erasedAt / 1000) - 1) * 1000;
     const after = (Math.floor(erasedAt / 1000) + 2) * 1000;
@@ -173,7 +202,7 @@ describe('every other path that registers an object refuses an erased owner', ()
   it('a form file: dated by the forwarded token, undated is old', async () => {
     const { service, internals, stored, naming } = build();
     await service.removeAllOwnedBy('alice');
-    const erasedAt = internals.meta.erasedOwners?.[erasedOwnerKey('alice')] ?? 0;
+    const erasedAt = internals.meta.committedCopy().erasedOwners[erasedOwnerKey('alice')] ?? 0;
     await expect(service.uploadFormFile(Buffer.from('%PDF-1.4'), 'alice')).rejects.toMatchObject(
       refusal
     );
@@ -197,7 +226,7 @@ describe('every other path that registers an object refuses an erased owner', ()
       service.uploadPublicAsset(Buffer.alloc(4), 'image/webp', 'alice')
     ).rejects.toMatchObject(refusal);
     expect(stored.size).toBe(0);
-    expect(Object.keys(internals.meta.items)).toEqual([]);
+    expect(Object.keys(internals.meta.committedCopy().items)).toEqual([]);
   });
 
   it('a chunked init stages nothing, and a chunked complete of a session opened before removes its staging', async () => {
@@ -251,40 +280,45 @@ describe('what the erasure leaves nobody to end', () => {
 
     const [mediaId] = [...stored];
     expect(mediaId).toBeDefined();
-    const owed = internals.meta.items[mediaId];
+    const owed = internals.meta.committedCopy().items[mediaId];
     expect(owed).toMatchObject({ deletePending: true });
     expect(owed.ownerId).toBeUndefined();
     expect(owed.purgedAt).toBeDefined();
 
     // Still failing: retried, still owed.
     await expect(internals.retryPendingDeletes()).resolves.toBe(0);
-    expect(internals.meta.items[mediaId]?.deletePending).toBe(true);
+    expect(internals.meta.committedCopy().items[mediaId]?.deletePending).toBe(true);
     // Not trimmed with the old tombstones while owed, however old.
-    internals.meta.items[mediaId] = { ...owed, purgedAt: 1 };
+    await internals.meta.section(() => {
+      internals.meta.items[mediaId] = { ...owed, purgedAt: 1 };
+    });
     await internals.runSweep();
-    expect(internals.meta.items[mediaId]?.deletePending).toBe(true);
+    expect(internals.meta.committedCopy().items[mediaId]?.deletePending).toBe(true);
 
     // The store recovers: the sweep's retry confirms it, and the object is gone.
     deletes.failing = false;
     await internals.runSweep();
     expect(stored.has(mediaId)).toBe(false);
-    expect(internals.meta.items[mediaId]?.deletePending).toBeUndefined();
+    expect(internals.meta.committedCopy().items[mediaId]?.deletePending).toBeUndefined();
   });
 
-  it('a refusal stays a 410 when the owed delete cannot be written to the index yet', async () => {
-    const { service, internals, stored, holdStore, deletes, errored } = build();
+  it('a refusal stays a 410 when the owed delete cannot be written to the index, and says the object is untracked', async () => {
+    const { service, internals, stored, holdStore, deletes, errored, index } = build();
     const store = holdStore();
     const uploading = service.upload(Buffer.alloc(10), 'alice', 'archive');
     await store.reached;
     await service.removeAllOwnedBy('alice');
     deletes.failing = true;
-    internals.persistMetadata = () => Promise.reject(new Error('disk full'));
+    index.refusingOwedDeletes = true;
     store.release();
 
     await expect(uploading).rejects.toMatchObject(refusal);
     const [mediaId] = [...stored];
-    expect(internals.meta.items[mediaId]).toMatchObject({ deletePending: true });
-    expect(errored.some((e) => e.includes('could not be written to the index yet'))).toBe(true);
+    // The failed section kept nothing: no half-written entry stands for the owed delete.
+    expect(internals.meta.committedCopy().items[mediaId]).toBeUndefined();
+    expect(
+      errored.some((e) => e.includes('could not be written to the index - the object is untracked'))
+    ).toBe(true);
   });
 
   it("a completed chunk upload's memo naming the erased owner goes; another member's stays", async () => {
@@ -307,36 +341,47 @@ describe('what the erasure leaves nobody to end', () => {
 });
 
 describe('the record', () => {
+  /** The index's own lines, at its boot: captured rather than printed. */
+  let indexWarned: string[];
+  beforeEach(() => {
+    indexWarned = [];
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation((msg: unknown) => void indexWarned.push(String(msg)));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
   it('is kept past its window while an upload admitted before the erasure still runs, then dropped', async () => {
-    const { service, internals, holdStore } = build();
+    const { service, internals, holdStore, forget } = build();
     const store = holdStore();
     const uploading = service.upload(Buffer.alloc(10), 'alice');
     await store.reached;
     await service.removeAllOwnedBy('alice');
     const key = erasedOwnerKey('alice');
-    const lapsed = (internals.meta.erasedOwners?.[key] ?? 0) + erasedOwnerKeptMs();
+    const lapsed = (internals.meta.committedCopy().erasedOwners[key] ?? 0) + erasedOwnerKeptMs();
 
-    expect(internals.forgetLapsedErasedOwners(lapsed - 1)).toBe(0); // inside its window
-    expect(internals.forgetLapsedErasedOwners(lapsed)).toBe(0); // past it, but the upload runs
-    expect(internals.meta.erasedOwners?.[key]).toBeDefined();
+    await expect(forget(lapsed - 1)).resolves.toBe(0); // inside its window
+    await expect(forget(lapsed)).resolves.toBe(0); // past it, but the upload runs
+    expect(internals.meta.committedCopy().erasedOwners[key]).toBeDefined();
 
     store.release();
     await expect(uploading).rejects.toMatchObject(refusal);
-    expect(internals.forgetLapsedErasedOwners(lapsed)).toBe(1);
-    expect(internals.meta.erasedOwners?.[key]).toBeUndefined();
+    await expect(forget(lapsed)).resolves.toBe(1);
+    expect(internals.meta.committedCopy().erasedOwners[key]).toBeUndefined();
   });
 
   it('is NOT held past its window by an upload of a person who came back', async () => {
-    const { service, internals, holdStore } = build();
+    const { service, internals, holdStore, forget } = build();
     await service.removeAllOwnedBy('alice');
     const key = erasedOwnerKey('alice');
-    const erasedAt = internals.meta.erasedOwners?.[key] ?? 0;
+    const erasedAt = internals.meta.committedCopy().erasedOwners[key] ?? 0;
     const store = holdStore();
     const back = (Math.floor(erasedAt / 1000) + 2) * 1000;
     const uploading = service.upload(Buffer.alloc(10), 'alice', 'ephemeral', back);
     await store.reached;
     // The record would not refuse this upload, so it does not keep the record either.
-    expect(internals.forgetLapsedErasedOwners(erasedAt + erasedOwnerKeptMs())).toBe(1);
+    await expect(forget(erasedAt + erasedOwnerKeptMs())).resolves.toBe(1);
     store.release();
     await expect(uploading).resolves.toBeDefined();
   });
@@ -345,32 +390,44 @@ describe('the record', () => {
     const { service, internals } = build();
     const key = erasedOwnerKey('alice');
     await service.removeAllOwnedBy('alice');
-    const first = internals.meta.erasedOwners?.[key] ?? 0;
+    const first = internals.meta.committedCopy().erasedOwners[key] ?? 0;
     await new Promise((resolve) => setTimeout(resolve, 5));
     await service.removeAllOwnedBy('alice');
-    expect(internals.meta.erasedOwners?.[key]).toBeGreaterThan(first);
+    expect(internals.meta.committedCopy().erasedOwners[key]).toBeGreaterThan(first);
   });
 
-  it('survives a restart, and an entry that is not a digest with a time is dropped at load', async () => {
-    const { service } = build();
-    // The real write: temp file then rename, under this spec file's temporary working directory.
-    const internals = service as unknown as Internals;
-    delete (internals as Partial<Internals>).persistMetadata;
-    fs.ensureDirSync(path.join(process.cwd(), 'media_meta')); // the constructor's job
+  it('survives a restart: a replica booted over the same rows refuses her', async () => {
+    const { service, backend } = build();
     await service.removeAllOwnedBy('alice');
 
-    const file = path.join(process.cwd(), 'media_meta', 'media_metadata.json');
-    const onDisk = (await fs.readJson(file)) as { erasedOwners: Record<string, unknown> };
-    expect(JSON.stringify(onDisk)).not.toContain('alice');
-    onDisk.erasedOwners['not-a-digest'] = 1;
-    onDisk.erasedOwners[erasedOwnerKey('bob')] = 'yesterday';
-    await fs.writeJson(file, onDisk);
+    const restarted = build();
+    const rebooted = new MediaIndex<Entry>(backend, null);
+    await rebooted.boot();
+    restarted.internals.meta = rebooted;
+    expect(Object.keys(rebooted.committedCopy().erasedOwners)).toEqual([erasedOwnerKey('alice')]);
+    await expect(restarted.service.upload(Buffer.alloc(1), 'alice')).rejects.toMatchObject(refusal);
+  });
+
+  it('is imported from the JSON index of a build without Postgres, an entry that is not a digest with a time dropped', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erased-import-'));
+    const file = path.join(dir, 'media_metadata.json');
+    await fs.writeJson(file, {
+      items: {},
+      erasedOwners: {
+        [erasedOwnerKey('alice')]: Date.now(),
+        'not-a-digest': 1,
+        [erasedOwnerKey('bob')]: 'yesterday',
+      },
+    });
 
     const restarted = build();
-    restarted.internals.loadMetadata();
-    expect(Object.keys(restarted.internals.meta.erasedOwners ?? {})).toEqual([
-      erasedOwnerKey('alice'),
-    ]);
+    const imported = new MediaIndex<Entry>(new MemoryIndexBackend<Entry>(), file);
+    await imported.boot();
+    restarted.internals.meta = imported;
+    expect(Object.keys(imported.committedCopy().erasedOwners)).toEqual([erasedOwnerKey('alice')]);
+    expect(indexWarned.some((w) => w.includes('2 unreadable row(s), not imported'))).toBe(true);
     await expect(restarted.service.upload(Buffer.alloc(1), 'alice')).rejects.toMatchObject(refusal);
+    await imported.close();
+    fs.removeSync(dir);
   });
 });

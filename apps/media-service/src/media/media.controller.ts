@@ -801,7 +801,7 @@ export class MediaController {
   owned(
     @Body() body: { mediaIds?: unknown; ownerId?: unknown },
     @Headers('x-internal-secret') internalSecret: string | undefined
-  ): { owned: string[]; refused: string[] } {
+  ): Promise<{ owned: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
     const ids = this.boundedIds(body?.mediaIds, 'mediaIds');
     if (typeof body?.ownerId !== 'string' || body.ownerId.length === 0) {
@@ -880,11 +880,11 @@ export class MediaController {
    * (`BookingPosterMedia.reconcileOnce`).
    */
   @Get('internal/poster-list')
-  listPosters(@Headers('x-internal-secret') internalSecret: string | undefined): {
+  async listPosters(@Headers('x-internal-secret') internalSecret: string | undefined): Promise<{
     posters: Array<{ mediaId: string; spaceId: string | null }>;
-  } {
+  }> {
     assertInternalSecret(internalSecret);
-    return { posters: this.mediaService.listPosters() };
+    return { posters: await this.mediaService.listPosters() };
   }
 
   // ---------------------------------------------------------------------------
@@ -931,11 +931,13 @@ export class MediaController {
    * `CalendarMonthsService.reconcileOnce`.
    */
   @Get('internal/calendar-sheet-list')
-  listCalendarSheets(@Headers('x-internal-secret') internalSecret: string | undefined): {
+  async listCalendarSheets(
+    @Headers('x-internal-secret') internalSecret: string | undefined
+  ): Promise<{
     sheets: Array<{ mediaId: string; spaceId: string | null }>;
-  } {
+  }> {
     assertInternalSecret(internalSecret);
-    return { sheets: this.mediaService.listCalendarSheets() };
+    return { sheets: await this.mediaService.listCalendarSheets() };
   }
 
   // ---------------------------------------------------------------------------
@@ -1317,7 +1319,7 @@ export class MediaController {
     const refreshed = await this.mediaService.touch(strings);
     // Per id, how long the server keeps the object from now (`null`: no sweep takes it), so the
     // client's cache cap compares a copy's confirmation to the window it was really given.
-    return { refreshed, windows: this.mediaService.holdWindows(strings) };
+    return { refreshed, windows: await this.mediaService.holdWindows(strings) };
   }
 
   // ---------------------------------------------------------------------------

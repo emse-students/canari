@@ -20,6 +20,8 @@ import {
   mediaRetention,
   type MediaRetentionDays,
 } from './retention-settings';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -34,10 +36,9 @@ type Entry = {
 };
 
 type Internals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<string, () => void>;
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
   uploadLocks: Map<string, Promise<void>>;
@@ -48,7 +49,7 @@ function serviceWith(items: Record<string, Entry>) {
   const internals = service as unknown as Internals;
   const deleted: string[] = [];
   const put: string[] = [];
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       deleted.push(id);
@@ -62,7 +63,6 @@ function serviceWith(items: Record<string, Entry>) {
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
   internals.uploadLocks = new Map();
-  internals.persistMetadata = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, internals, deleted, put };
 }
@@ -83,13 +83,13 @@ describe('an ephemeral upload carries the idle window in force at its upload', (
     expect(items[id].idleRetentionMs).toBe(120 * DAY);
 
     // Idle 100 days: past the old 90, within the 120 it was uploaded under.
-    items[id].lastAccessAt = Date.now() - 100 * DAY;
+    items[id] = { ...items[id], lastAccessAt: Date.now() - 100 * DAY };
     // The setting is LOWERED afterwards: the file keeps the window it was stamped with.
     answer(30, 10);
     await internals.purgeExpiredMedia();
     expect(deleted).toEqual([]);
 
-    items[id].lastAccessAt = Date.now() - 121 * DAY;
+    items[id] = { ...items[id], lastAccessAt: Date.now() - 121 * DAY };
     await internals.purgeExpiredMedia();
     expect(deleted).toEqual([id]);
   });

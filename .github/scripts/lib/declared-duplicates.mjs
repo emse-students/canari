@@ -60,11 +60,14 @@ export const DECLARED_GROUPS = [
   {
     what: 'whether TypeORM may build the schema from the entities: an explicit TYPEORM_SYNCHRONIZE=1, refused next to NODE_ENV=production',
     compare: 'exact',
-    why: 'each service that owns a TypeORM schema must refuse it itself at boot; no shared TS package, for the reason the CORS allowlist below gives. Its spec sits beside the core-service copy.',
+    why: 'each service that owns a schema must refuse it itself at boot; no shared TS package, for the reason the CORS allowlist below gives. Its spec sits beside the core-service copy.',
     files: [
       'apps/core-service/src/typeorm-synchronize.ts',
       'apps/social-service/src/typeorm-synchronize.ts',
       'apps/chat-delivery-service/src/typeorm-synchronize.ts',
+      // No TypeORM here: the same switch lets the local and CI estates apply the media index's own
+      // schema files at boot (media-index-postgres.ts), and refuses it next to production.
+      'apps/media-service/src/typeorm-synchronize.ts',
     ],
   },
   {

@@ -52,6 +52,10 @@ The full route table, the other internal routes included, is the wiki's
 
 Client-facing `DELETE` endpoints do not exist. Blob deletion is triggered only by the 30-day idle retention sweep or account deletion via internal API.
 
+## The index lives in Postgres (2026-12-05)
+
+Every object's class, owner, clocks and holds, and the erased-owner record, are two tables in the estate's Postgres (migration `src/migrations/001_media_index.sql`, `DB_*` like core-service). Every read and write runs in a section (`media-index.ts`): one transaction under one advisory lock, which first applies what another replica committed, so two replicas behave as one process. `media_meta/media_metadata.json` is the rollback snapshot. The remaining slices before the service runs two replicas at once are in the [wiki](../../docs/wiki/services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05).
+
 ## Retention: 30-Day Idle Sweep
 
 `purgeExpiredMedia` deletes any object whose `lastAccessAt` is older than 30 days, leaving a tombstone trimmed after 90 days. Runs at boot, hourly, and on every download.

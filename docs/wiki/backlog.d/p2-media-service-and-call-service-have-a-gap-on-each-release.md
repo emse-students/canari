@@ -25,3 +25,18 @@ ledger of open sessions and staged bytes per owner) and `live_segments`. Moving 
 not a storage swap: two replicas each holding the map in memory would read each other's writes stale, so
 every site becomes a row-level read or write. It is not planned as one slice; the order is its own
 decision, to be taken with the owner before any code.
+
+**2026-12-05 - the owner's decision, and slice 1 built.** The gap is closed architecturally: the
+state moves into Postgres so the old and the new container can serve at once, with no handover, no
+downtime window and no timer ([the design and the slices](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
+**Slice 1, the index**, is built: two tables (migration `001_media_index.sql`, additive), every read
+and write in a section that one advisory lock orders, so two replicas behave as one process; the JSON
+file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it.
+The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
+ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
+legacy chunk route, staged parts to the object store; (4) the live segments - **waits for the owner**
+([open-questions](../open-questions.md#where-do-a-lives-segments-go-when-media-service-runs-two-replicas-parked-2026-12-05)),
+because Postgres would put replays in the backup D2 forbids; (5) the flip: drop the JSON snapshot and
+the per-replica mounts, turn the label to `overlap`. Reading owed on the first release carrying slice
+1: the boot's `[INDEX] ... imported as the truth` WARN once on each estate, then `loaded from
+Postgres` with no import at the next deploy, and `GET /api/media/:id` p95 against the release before.

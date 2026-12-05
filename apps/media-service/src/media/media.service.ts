@@ -1,6 +1,9 @@
 import {
+  Inject,
   Injectable,
   Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
   BadRequestException,
   UnprocessableEntityException,
   ForbiddenException,
@@ -14,13 +17,14 @@ import { StorageService, type StoredObject } from './storage.service';
 import { mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { parseByteRange } from './byte-range';
 import {
-  ERASED_OWNER_KEY_REGEX,
   OwnerErasedException,
   datesFromBeforeTheErasure,
   openedBeforeTheErasure,
   erasedOwnerKey,
   erasedOwnerKeptMs,
 } from './erased-owners';
+import { MediaIndex } from './media-index';
+import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs-extra';
 import * as path from 'path';
@@ -32,10 +36,35 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 /** How many finished legacy chunk sessions are remembered (uploadId -> mediaId) for an idempotent `complete`. */
 
 const CHUNK_DIR = path.join(process.cwd(), 'chunks_temp');
-// Stored in a dedicated directory so it can be mounted as a named Docker volume
-// and survive container restarts / redeployments.
+// THE INDEX LIVES IN POSTGRES since slice 1 of the move (owner, 2026-12-05; media-index.ts). This
+// file, on the `media_meta` volume, is its ROLLBACK SNAPSHOT: written after every commit, carrying
+// `postgresSeq`, so a rollback to a build that still reads it finds the index as it is - and read at
+// boot, where one WITHOUT `postgresSeq` (written by such a build) is imported as the truth.
 const MEDIA_DATA_DIR = path.join(process.cwd(), 'media_meta');
 const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
+
+/** The Nest token of the booted {@link MediaIndex} the service reads and writes through. */
+export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
+
+/**
+ * Builds the index every estate runs: the pool from `DB_*`, the tables checked (or, locally,
+ * applied), the JSON file imported when a build without Postgres wrote it, every row loaded. A failure
+ * refuses the boot - a media-service with no index would answer every read as absent.
+ */
+export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
+  fs.ensureDirSync(MEDIA_DATA_DIR);
+  const pool = mediaIndexPool();
+  pool.on('error', (err) => {
+    // An idle connection the server closed: the pool replaces it; a section in flight fails on its own.
+    new Logger('MediaIndexPool').error(`[INDEX] idle Postgres connection lost: ${err.message}`);
+  });
+  const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
+  await backend.prepareSchema();
+  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE);
+  await index.boot();
+  return index;
+}
+
 /**
  * Encrypted chat media blobs are purged after this idle period.
  *
@@ -764,14 +793,14 @@ function holdsOf(entry: MediaMetaEntry): MediaHolds | null {
 }
 
 /**
- * Writes an entry's holds AND the class derived from them (`reel` while a post hold exists,
+ * The entry with its holds AND the class derived from them (`reel` while a post hold exists,
  * `chat-reel` otherwise) - the class a build older than RC-14 reads from the same index: it keeps a
  * `reel` by omission, and sweeps a `chat-reel` 30 days after its upload, never a held file at 24 h
- * as it would a `reel-pending` (the rollback hazard of reels-in-chat 15.3).
+ * as it would a `reel-pending` (the rollback hazard of reels-in-chat 15.3). A NEW object: a stored
+ * entry is frozen, and the index sees a change only as an assignment (media-index.ts).
  */
-function writeHolds(entry: MediaMetaEntry, holds: MediaHolds): void {
-  entry.holds = holds;
-  entry.retentionClass = holds.post ? 'reel' : 'chat-reel';
+function withHolds(entry: MediaMetaEntry, holds: MediaHolds): MediaMetaEntry {
+  return { ...entry, holds, retentionClass: holds.post ? 'reel' : 'chat-reel' };
 }
 
 /**
@@ -783,17 +812,6 @@ function writeHolds(entry: MediaMetaEntry, holds: MediaHolds): void {
 function liveChatHold(entry: MediaMetaEntry, now: number): ChatHold | null {
   const chat = holdsOf(entry)?.chat ?? null;
   return chat && chat.dueAt >= now ? chat : null;
-}
-
-interface MediaMetadataStore {
-  items: Record<string, MediaMetaEntry>;
-  /**
-   * The owners whose erasure this service recorded: {@link erasedOwnerKey} digest -> time of the
-   * LATEST erasure call, in ms. Read by every path that registers an object
-   * ({@link MediaService.admitUploader}); dropped {@link ERASED_OWNER_KEPT_MS} after that call, once no
-   * upload of the owner runs. Absent on an index written before it existed, and until the first erasure.
-   */
-  erasedOwners?: Record<string, number>;
 }
 
 type DownloadResult =
@@ -827,29 +845,12 @@ interface ChunkSession {
   /** Gives the reserved bytes back; idempotent. */
   release: () => void;
 }
-/**
- * The erased-owner records of an index read from disk, null-prototype: a key that is not a digest or
- * a time that is not a finite number is dropped (and the drop is what a hand edit would cost).
- */
-function readErasedOwners(raw: unknown): Record<string, number> | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const records = Object.create(null) as Record<string, number>;
-  for (const [key, erasedAt] of Object.entries(raw as Record<string, unknown>)) {
-    if (!ERASED_OWNER_KEY_REGEX.test(key)) continue;
-    if (typeof erasedAt !== 'number' || !Number.isFinite(erasedAt)) continue;
-    records[key] = erasedAt;
-  }
-  return records;
-}
-
 /** The owner written on an object that outlives the account that uploaded it. */
 const DELETED_OWNER = '[deleted]';
 
 @Injectable()
-export class MediaService {
+export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
-  /** Null-prototype map of media UUID → meta; avoids prototype pollution when loading JSON. */
-  private readonly meta: MediaMetadataStore = { items: Object.create(null) };
   /** Per-uploadId locks that serialize concurrent chunk writes to prevent TOCTOU races. */
   private readonly uploadLocks = new Map<string, Promise<void>>();
   /**
@@ -880,11 +881,6 @@ export class MediaService {
    */
   private sweeping?: Promise<void>;
   /**
-   * The tail of the metadata write queue ({@link persistMetadata}); absent until the first write
-   * (specs build the service without its constructor, same reason as above).
-   */
-  private metadataWrites?: Promise<void>;
-  /**
    * Uploads running now, per owner id: the mint time of the credential each was admitted with
    * (`undefined`: undated), one element per upload ({@link admitUploader}). What keeps an erased
    * owner's record while an upload the record would still refuse - dated before the erasure, or not
@@ -898,10 +894,23 @@ export class MediaService {
     10
   );
 
-  constructor(private readonly storage: StorageService) {
+  /**
+   * THE INDEX (media-index.ts): every object's entry and the erased-owner record, held in Postgres
+   * and touchable only inside `this.meta.section(() => ...)` - a synchronous run that no other
+   * section, of this process or of another replica, interleaves with. Every "same synchronous run"
+   * argument in this file is an argument about ONE section.
+   */
+  constructor(
+    private readonly storage: StorageService,
+    @Inject(MEDIA_INDEX) private readonly meta: MediaIndex<MediaMetaEntry>
+  ) {
     fs.ensureDirSync(CHUNK_DIR);
-    fs.ensureDirSync(MEDIA_DATA_DIR);
-    this.loadMetadata();
+  }
+
+  /** The index is booted (the provider awaited it): the legacy backfill, then the sweep's schedule. */
+  async onModuleInit(): Promise<void> {
+    const backfilled = await this.meta.section(() => this.backfillPublicAssetFlags());
+    if (backfilled > 0) this.logger.log(`Backfilled the publicAsset flag on ${backfilled} entries`);
     this.logger.log(
       `Pending reel uploads expire ${PENDING_REEL_TTL_MS} ms (${(PENDING_REEL_TTL_MS / 3_600_000).toFixed(1)} h) after upload unless claimed`
     );
@@ -917,11 +926,17 @@ export class MediaService {
     timer.unref();
   }
 
+  /** The pending rollback snapshot is written, then the pool is closed. */
+  async onModuleDestroy(): Promise<void> {
+    await this.meta.close();
+  }
+
   // --- The erased-owner record (erased-owners.ts) ---
 
   /**
    * The refusal owed to `ownerId` when its erasure is recorded, logged here - or `null`. Returned
-   * rather than thrown so a path that already stored bytes can delete them before it throws.
+   * rather than thrown so a path that already stored bytes can delete them before it throws. Reads the
+   * record, so it runs INSIDE a section.
    */
   private erasedOwnerRefusal(
     ownerId: string | undefined,
@@ -932,7 +947,7 @@ export class MediaService {
     if (!ownerId) return null;
     const records = this.meta.erasedOwners;
     // No record at all (the usual case): nothing to key, nothing to refuse.
-    if (!records || Object.keys(records).length === 0) return null;
+    if (Object.keys(records).length === 0) return null;
     const erasedAt = records[erasedOwnerKey(ownerId)];
     if (erasedAt === undefined) return null;
     // A credential minted after the latest erasure call, in a session opened after it, is the
@@ -956,22 +971,28 @@ export class MediaService {
    *   cannot be dated and is judged old ({@link datesFromBeforeTheErasure})
    * @param openedAt when the upload session it completes was opened ({@link openedBeforeTheErasure})
    */
-  assertOwnerNotErased(
+  async assertOwnerNotErased(
     ownerId: string | undefined,
     issuedAt: number | undefined,
     where: string,
     openedAt?: number
-  ): void {
-    const refusal = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
+  ): Promise<void> {
+    const refusal = await this.meta.section(() =>
+      this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt)
+    );
     if (refusal) throw refusal;
   }
 
   /**
    * Runs one upload of `ownerId` that may register an object: refused at once for an erased owner,
    * and COUNTED while it runs, so the owner's record is not dropped under it (see
-   * {@link erasedOwnerKeptMs}). The check and the count happen in the caller's synchronous run, before
-   * anything is awaited. Every registering path runs inside one; the registration itself re-reads
-   * the record ({@link registerUnlessErased}), because an erasure may arrive while it runs.
+   * {@link erasedOwnerKeptMs}). The check and the count happen in ONE section, before anything is
+   * awaited. Every registering path runs inside one; the registration itself re-reads the record
+   * ({@link registerUnlessErased}), because an erasure may arrive while it runs.
+   *
+   * The count is THIS PROCESS's: a record is kept while an upload this replica admitted runs. A
+   * replica beside it during a deploy keeps its own count - the process-local ledgers are a slice of
+   * their own (docs/wiki/services/media-service.md, "Moving the state to Postgres").
    */
   async admitUploader<T>(
     ownerId: string | undefined,
@@ -979,12 +1000,18 @@ export class MediaService {
     where: string,
     run: () => Promise<T>
   ): Promise<T> {
-    this.assertOwnerNotErased(ownerId, issuedAt, where);
-    if (!ownerId) return run();
-    const inFlight = (this.uploadsInFlight ??= new Map<string, Array<number | undefined>>());
-    const running = inFlight.get(ownerId) ?? [];
-    running.push(issuedAt);
-    inFlight.set(ownerId, running);
+    const running = await this.meta.section(() => {
+      const refusal = this.erasedOwnerRefusal(ownerId, issuedAt, where);
+      if (refusal) throw refusal;
+      if (!ownerId) return null;
+      const inFlight = (this.uploadsInFlight ??= new Map<string, Array<number | undefined>>());
+      const list = inFlight.get(ownerId) ?? [];
+      list.push(issuedAt);
+      inFlight.set(ownerId, list);
+      return list;
+    });
+    if (!ownerId || !running) return run();
+    const inFlight = this.uploadsInFlight as Map<string, Array<number | undefined>>;
     try {
       return await run();
     } finally {
@@ -995,10 +1022,10 @@ export class MediaService {
 
   /**
    * THE REGISTRATION, ORDERED AGAINST THE ERASURE. `register` (the index entry) runs in the SAME
-   * synchronous run as the read of the record, and {@link removeAllOwnedBy} writes the record in its
-   * first synchronous run, before it reads the index. So an upload racing an erasure either
-   * registered first - and the erasure, which reads the index after, deletes it - or reads the record
-   * and is refused. Never kept.
+   * section as the read of the record, and {@link removeAllOwnedBy} writes the record in its own
+   * first section, before it reads the index. Sections never interleave, in one replica or across
+   * two, so an upload racing an erasure either registered first - and the erasure, which reads the
+   * index after, deletes it - or reads the record and is refused. Never kept.
    *
    * A refusal deletes the bytes already stored under `mediaId` and throws
    * {@link OwnerErasedException}.
@@ -1011,11 +1038,12 @@ export class MediaService {
     register: () => void,
     openedAt?: number
   ): Promise<void> {
-    const refusal = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
-    if (!refusal) {
-      register();
-      return;
-    }
+    const refusal = await this.meta.section(() => {
+      const refused = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
+      if (!refused) register();
+      return refused;
+    });
+    if (!refusal) return;
     await this.discardRefusedObject(mediaId, where);
     throw refusal;
   }
@@ -1025,8 +1053,9 @@ export class MediaService {
    * to end (the erasure, a sweep). An upload session asks it of the object it may have stored and
    * never registered.
    */
-  hasIndexEntry(mediaId: string): boolean {
-    return UUID_REGEX.test(mediaId) && this.meta.items[mediaId] !== undefined;
+  async hasIndexEntry(mediaId: string): Promise<boolean> {
+    if (!UUID_REGEX.test(mediaId)) return false;
+    return this.meta.section(() => this.meta.items[mediaId] !== undefined);
   }
 
   /**
@@ -1051,17 +1080,18 @@ export class MediaService {
         }`
       );
     }
-    this.meta.items[mediaId] = {
-      ...tombstoneOf(undefined, Date.now(), 'manual_delete'),
-      deletePending: true,
-    };
     try {
-      await this.persistMetadata();
+      await this.meta.section(() => {
+        this.meta.items[mediaId] = {
+          ...tombstoneOf(undefined, Date.now(), 'manual_delete'),
+          deletePending: true,
+        };
+      });
     } catch (err) {
-      // The owed delete is in memory, and the next write of the index carries it; the refusal stays
-      // the caller's answer, never a 500 over it.
+      // The refusal stays the caller's answer, never a 500 over it - but nothing records the owed
+      // delete now, so the object is UNTRACKED (the storage panel's `untracked` line counts it).
       this.logger.error(
-        `[ERASED_OWNER] ${where}: the owed delete of ${mediaId} could not be written to the index yet - the next index write carries it: ${
+        `[ERASED_OWNER] ${where}: the owed delete of ${mediaId} could not be written to the index - the object is untracked: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
@@ -1075,8 +1105,12 @@ export class MediaService {
    */
   private async retryPendingDeletes(): Promise<number> {
     let confirmed = 0;
-    for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-      if (!entry.deletePending) continue;
+    const owed = await this.meta.section(() =>
+      Object.entries(this.meta.items)
+        .filter(([, entry]) => entry.deletePending)
+        .map(([mediaId]) => mediaId)
+    );
+    for (const mediaId of owed) {
       try {
         await this.storage.delete(mediaId);
       } catch (err) {
@@ -1087,9 +1121,14 @@ export class MediaService {
         );
         continue;
       }
-      const settled: MediaMetaEntry = { ...entry };
-      delete settled.deletePending;
-      this.meta.items[mediaId] = settled;
+      await this.meta.section(() => {
+        const entry = this.meta.items[mediaId];
+        // Re-read: only a record still owing the delete is settled.
+        if (!entry?.deletePending) return;
+        const settled: MediaMetaEntry = { ...entry };
+        delete settled.deletePending;
+        this.meta.items[mediaId] = settled;
+      });
       confirmed += 1;
       this.logger.log(`[ERASED_OWNER] the owed delete of ${mediaId} is confirmed`);
     }
@@ -1110,12 +1149,14 @@ export class MediaService {
       // Read BEFORE the bytes are stored: an unreadable duration refuses the upload, never a file
       // kept under a window nobody chose.
       const stamp = this.retentionStampFor(retentionClass);
-      const release = this.reserveUploadBudgets(retentionClass, ownerId, encryptedBytes.length);
+      const release = await this.meta.section(() =>
+        this.reserveUploadBudgets(retentionClass, ownerId, encryptedBytes.length)
+      );
       const mediaId = uuidv4();
       try {
         await this.storage.put(mediaId, encryptedBytes, encryptedBytes.length);
-        // Registered in the same synchronous run that releases the reservation, so the bytes are
-        // never invisible to a concurrent check: counted as reserved, then as an entry.
+        // Registered in the same section that releases the reservation, so the bytes are never
+        // invisible to a concurrent check of this process: counted as reserved, then as an entry.
         await this.registerUnlessErased(mediaId, ownerId, issuedAt, 'upload', () => {
           this.setAccess(
             mediaId,
@@ -1130,7 +1171,6 @@ export class MediaService {
       } finally {
         release();
       }
-      await this.persistMetadata();
       return mediaId;
     });
   }
@@ -1158,7 +1198,6 @@ export class MediaService {
           contentType,
         };
       });
-      await this.persistMetadata();
       return mediaId;
     });
   }
@@ -1189,7 +1228,6 @@ export class MediaService {
       await this.registerUnlessErased(mediaId, ownerId, issuedAt, 'form file', () =>
         this.setAccess(mediaId, Date.now(), ownerId, SERVER_READ_ONLY_CLASS)
       );
-      await this.persistMetadata();
       this.logger.log(
         `Stored form file ${mediaId} (${stored.length} bytes, ${data.length} received) for ${ownerId}`
       );
@@ -1214,7 +1252,7 @@ export class MediaService {
     // object (up to PURGE_MAX_PER_RUN deletes) to learn whether the one it asked for is due.
     await this.expireIfDue(mediaId);
 
-    const entry = this.meta.items[mediaId];
+    const entry = await this.meta.section(() => this.meta.items[mediaId]);
     if (!formFile && isServerReadOnly(entry)) {
       this.logger.warn(`media ${mediaId}: a form file asked for as ordinary media - refused`);
       return { status: 'not_found' };
@@ -1233,8 +1271,7 @@ export class MediaService {
     }
 
     const data = await this.readStreamToBuffer(stream);
-    this.setAccess(mediaId, Date.now());
-    await this.persistMetadata();
+    await this.meta.section(() => this.setAccess(mediaId, Date.now()));
     return { status: 'ok', data };
   }
 
@@ -1259,7 +1296,7 @@ export class MediaService {
     }
     // A form file is plaintext for its form's managers only, and this is the route ANY member's JWT
     // reaches with nothing but the id - so it answers as if the object did not exist.
-    if (isServerReadOnly(this.meta.items[mediaId])) {
+    if (isServerReadOnly(await this.meta.section(() => this.meta.items[mediaId]))) {
       this.logger.warn(`media ${mediaId}: a form file asked for on the member route - refused`);
       return { status: 'not_found' };
     }
@@ -1276,7 +1313,7 @@ export class MediaService {
     // object (up to PURGE_MAX_PER_RUN deletes) to learn whether the one it asked for is due.
     await this.expireIfDue(mediaId);
 
-    const entry = this.meta.items[mediaId];
+    const entry = await this.meta.section(() => this.meta.items[mediaId]);
     if (isGoneTombstone(entry)) {
       return { status: 'purged' };
     }
@@ -1310,8 +1347,7 @@ export class MediaService {
       `media ${mediaId}: bytes ${requested.start}-${requested.end}/${size} served as a part`
     );
     if (requested.start === 0) {
-      this.setAccess(mediaId, Date.now());
-      await this.persistMetadata();
+      await this.meta.section(() => this.setAccess(mediaId, Date.now()));
     }
     return { status: 'ok', data, size, range: { start: requested.start, end: requested.end } };
   }
@@ -1322,7 +1358,7 @@ export class MediaService {
     }
     // No retention judgement: a public asset is never sweepable ({@link isSweepable}), and anything
     // else is refused below whatever its clock says.
-    const entry = this.meta.items[mediaId];
+    const entry = await this.meta.section(() => this.meta.items[mediaId]);
 
     // Normal path: metadata present and valid.
     if (this.isPublicAssetEntry(entry) && entry.contentType) {
@@ -1386,19 +1422,18 @@ export class MediaService {
    * @returns how many entries were actually refreshed, so the caller can log a no-op distinctly.
    */
   async touch(mediaIds: string[]): Promise<number> {
-    let refreshed = 0;
     const now = Date.now();
-
-    for (const mediaId of mediaIds) {
-      if (!UUID_REGEX.test(mediaId)) continue;
-      const entry = this.meta.items[mediaId];
-      if (!entry || entry.purgedAt) continue;
-      this.setAccess(mediaId, now);
-      refreshed += 1;
-    }
-
-    if (refreshed > 0) await this.persistMetadata();
-    return refreshed;
+    return this.meta.section(() => {
+      let refreshed = 0;
+      for (const mediaId of mediaIds) {
+        if (!UUID_REGEX.test(mediaId)) continue;
+        const entry = this.meta.items[mediaId];
+        if (!entry || entry.purgedAt) continue;
+        this.setAccess(mediaId, now);
+        refreshed += 1;
+      }
+      return refreshed;
+    });
   }
 
   /**
@@ -1411,7 +1446,12 @@ export class MediaService {
    * and malformed ids are absent: the server holds nothing for them. Keys are UUIDs (checked), so
    * a plain object cannot be polluted.
    */
-  holdWindows(mediaIds: string[], now = Date.now()): Record<string, number | null> {
+  holdWindows(mediaIds: string[], now = Date.now()): Promise<Record<string, number | null>> {
+    return this.meta.section(() => this.holdWindowsOf(mediaIds, now));
+  }
+
+  /** The body of {@link holdWindows}: reads the index, so it runs inside a section. */
+  private holdWindowsOf(mediaIds: string[], now: number): Record<string, number | null> {
     const windows: Record<string, number | null> = {};
     for (const mediaId of mediaIds) {
       if (!UUID_REGEX.test(mediaId)) continue;
@@ -1456,7 +1496,12 @@ export class MediaService {
    *
    * @returns how many entries actually changed, so a no-op backfill logs distinctly from a repair.
    */
-  async setRetentionClass(mediaIds: string[], retentionClass: RetentionClass): Promise<number> {
+  setRetentionClass(mediaIds: string[], retentionClass: RetentionClass): Promise<number> {
+    return this.meta.section(() => this.setRetentionClassOf(mediaIds, retentionClass));
+  }
+
+  /** The body of {@link setRetentionClass}, one section. */
+  private setRetentionClassOf(mediaIds: string[], retentionClass: RetentionClass): number {
     let changed = 0;
 
     for (const mediaId of mediaIds) {
@@ -1488,7 +1533,7 @@ export class MediaService {
         const chat = entry.holds.chat;
         if (retentionClass === 'ephemeral' && chat) {
           if (entry.holds.post) {
-            writeHolds(entry, { post: false, chat });
+            this.meta.items[mediaId] = withHolds(entry, { post: false, chat });
             changed += 1;
           }
           this.logger.warn(
@@ -1499,14 +1544,14 @@ export class MediaService {
         this.logger.warn(
           `media ${mediaId}: ${retentionClass} asked of a held file - its holds are dropped, the class rules it`
         );
-        delete entry.holds;
       }
 
-      entry.retentionClass = retentionClass;
+      const next: MediaMetaEntry = { ...entry, retentionClass };
+      delete next.holds;
+      this.meta.items[mediaId] = next;
       changed += 1;
     }
 
-    if (changed > 0) await this.persistMetadata();
     return changed;
   }
 
@@ -1533,7 +1578,7 @@ export class MediaService {
         refused.push(mediaId);
         continue;
       }
-      const entry = this.meta.items[mediaId];
+      const entry = await this.meta.section(() => this.meta.items[mediaId]);
       if (!entry || entry.purgedAt || isServerReadOnly(entry)) {
         refused.push(mediaId);
         continue;
@@ -1550,8 +1595,19 @@ export class MediaService {
         if (format !== 'jpeg' && format !== 'png' && format !== 'webp') {
           throw new Error(`format ${format ?? 'unknown'} is not a public image format`);
         }
-        entry.publicAsset = true;
-        entry.contentType = `image/${format}`;
+        // Judged again on the entry AS IT IS NOW: the decode was awaited, and a purge or a form
+        // file's registration may have landed meanwhile.
+        const done = await this.meta.section(() => {
+          const current = this.meta.items[mediaId];
+          if (!current || current.purgedAt || isServerReadOnly(current)) return false;
+          this.meta.items[mediaId] = {
+            ...current,
+            publicAsset: true,
+            contentType: `image/${format}`,
+          };
+          return true;
+        });
+        if (!done) throw new Error('purged or changed while it was being decoded');
         promoted.push(mediaId);
       } catch (err) {
         this.logger.warn(`media ${mediaId}: not promoted to a public asset - ${String(err)}`);
@@ -1559,7 +1615,6 @@ export class MediaService {
       }
     }
 
-    if (promoted.length > 0) await this.persistMetadata();
     return { promoted, refused };
   }
 
@@ -1584,7 +1639,7 @@ export class MediaService {
         refused.push(mediaId);
         continue;
       }
-      const entry = this.meta.items[mediaId];
+      const entry = await this.meta.section(() => this.meta.items[mediaId]);
       if (entry?.purgedAt) {
         deleted.push(mediaId);
         continue;
@@ -1595,10 +1650,14 @@ export class MediaService {
         continue;
       }
       await this.storage.delete(mediaId);
-      this.meta.items[mediaId] = tombstoneOf(entry, Date.now(), 'manual_delete');
+      await this.meta.section(() => {
+        // A tombstone written meanwhile keeps its own date and reason.
+        const current = this.meta.items[mediaId];
+        if (current?.purgedAt) return;
+        this.meta.items[mediaId] = tombstoneOf(current ?? entry, Date.now(), 'manual_delete');
+      });
       deleted.push(mediaId);
     }
-    if (deleted.length > 0) await this.persistMetadata();
     return { deleted, refused };
   }
 
@@ -1612,7 +1671,12 @@ export class MediaService {
    *
    * @returns the ids `ownerId` uploaded and the ids refused.
    */
-  ownedBy(mediaIds: string[], ownerId: string): { owned: string[]; refused: string[] } {
+  ownedBy(mediaIds: string[], ownerId: string): Promise<{ owned: string[]; refused: string[] }> {
+    return this.meta.section(() => this.ownedByOf(mediaIds, ownerId));
+  }
+
+  /** The body of {@link ownedBy}, one section. */
+  private ownedByOf(mediaIds: string[], ownerId: string): { owned: string[]; refused: string[] } {
     const owned: string[] = [];
     const refused: string[] = [];
     for (const mediaId of new Set(mediaIds)) {
@@ -1667,10 +1731,24 @@ export class MediaService {
     mediaIds: string[],
     ownerId: string
   ): Promise<{ claimed: string[]; refused: string[]; expired: string[] }> {
+    const answer = await this.meta.section(() => this.claimReelsOf(mediaIds, ownerId));
+    const { refused, expired } = answer;
+    if (refused.length > 0) {
+      this.logger.warn(
+        `Reel claim by ${ownerId}: ${refused.length} object(s) refused (${expired.length} past their pending window, ${refused.length - expired.length} unknown, purged, public or not theirs)`
+      );
+    }
+    return answer;
+  }
+
+  /** The body of {@link claimReels}, one section: the judgement and the promotion together. */
+  private claimReelsOf(
+    mediaIds: string[],
+    ownerId: string
+  ): { claimed: string[]; refused: string[]; expired: string[] } {
     const claimed: string[] = [];
     const refused: string[] = [];
     const expired: string[] = [];
-    let changed = false;
 
     for (const mediaId of new Set(mediaIds)) {
       const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
@@ -1716,25 +1794,17 @@ export class MediaService {
         // A take's file a conversation already holds (15.5): the post ADDS its hold, the chat hold
         // and its due time stay - `chat-reel` -> `reel`, and the chats keep the file past the post.
         if (!entry.holds || !entry.holds.post) {
-          writeHolds(entry, { post: true, chat: holds.chat });
-          changed = true;
+          this.meta.items[mediaId] = withHolds(entry, { post: true, chat: holds.chat });
           this.logger.log(
             `Reel claim by ${ownerId}: ${mediaId} also held by a chat until ${new Date(holds.chat.dueAt).toISOString()} - post hold added`
           );
         }
       } else if (entry.retentionClass !== 'reel') {
-        entry.retentionClass = 'reel';
-        changed = true;
+        this.meta.items[mediaId] = { ...entry, retentionClass: 'reel' };
       }
       claimed.push(mediaId);
     }
 
-    if (changed) await this.persistMetadata();
-    if (refused.length > 0) {
-      this.logger.warn(
-        `Reel claim by ${ownerId}: ${refused.length} object(s) refused (${expired.length} past their pending window, ${refused.length - expired.length} unknown, purged, public or not theirs)`
-      );
-    }
     return { claimed, refused, expired };
   }
 
@@ -1810,33 +1880,31 @@ export class MediaService {
     }
     const claimed: string[] = [];
     const refused: string[] = [];
-    let changed = false;
-    for (const mediaId of new Set(mediaIds)) {
-      const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
-      if (
-        !entry ||
-        entry.purgedAt ||
-        this.isPublicAssetEntry(entry) ||
-        !entry.ownerId ||
-        entry.ownerId !== ownerId
-      ) {
-        refused.push(mediaId);
-        continue;
-      }
-      if (entry.retentionClass === retentionClass && entry.claimedFor === binding) {
+    await this.meta.section(() => {
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (
+          !entry ||
+          entry.purgedAt ||
+          this.isPublicAssetEntry(entry) ||
+          !entry.ownerId ||
+          entry.ownerId !== ownerId
+        ) {
+          refused.push(mediaId);
+          continue;
+        }
+        if (entry.retentionClass === retentionClass && entry.claimedFor === binding) {
+          claimed.push(mediaId);
+          continue;
+        }
+        if (entry.retentionClass !== pending || nowMs - entry.createdAt > POSTER_CLAIM_WINDOW_MS) {
+          refused.push(mediaId);
+          continue;
+        }
+        this.meta.items[mediaId] = { ...entry, retentionClass, claimedFor: binding };
         claimed.push(mediaId);
-        continue;
       }
-      if (entry.retentionClass !== pending || nowMs - entry.createdAt > POSTER_CLAIM_WINDOW_MS) {
-        refused.push(mediaId);
-        continue;
-      }
-      entry.retentionClass = retentionClass;
-      entry.claimedFor = binding;
-      changed = true;
-      claimed.push(mediaId);
-    }
-    if (changed) await this.persistMetadata();
+    });
     if (refused.length > 0) {
       this.logger.warn(
         `${label} claim by ${ownerId}: ${refused.length} object(s) refused (unknown, purged, public, not theirs, not a ${pending} upload, older than ${POSTER_CLAIM_WINDOW_MS} ms, or bound elsewhere)`
@@ -1874,17 +1942,19 @@ export class MediaService {
     const { claimed, label } = CLAIM_FAMILIES[family];
     const released: string[] = [];
     const refused: string[] = [];
-    for (const mediaId of new Set(mediaIds)) {
-      const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
-      if (!entry || entry.purgedAt || !claimed.has(entry.retentionClass ?? '')) {
-        refused.push(mediaId);
-        continue;
+    await this.meta.section(() => {
+      for (const mediaId of new Set(mediaIds)) {
+        const entry = UUID_REGEX.test(mediaId) ? this.meta.items[mediaId] : undefined;
+        if (!entry || entry.purgedAt || !claimed.has(entry.retentionClass ?? '')) {
+          refused.push(mediaId);
+          continue;
+        }
+        const next: MediaMetaEntry = { ...entry, retentionClass: 'ephemeral' };
+        delete next.claimedFor;
+        this.meta.items[mediaId] = next;
+        released.push(mediaId);
       }
-      entry.retentionClass = 'ephemeral';
-      delete entry.claimedFor;
-      released.push(mediaId);
-    }
-    if (released.length > 0) await this.persistMetadata();
+    });
     if (refused.length > 0) {
       this.logger.warn(
         `${label} release: ${refused.length} object(s) refused (unknown, purged or not a claimed ${label.toLowerCase()})`
@@ -1897,8 +1967,8 @@ export class MediaService {
    * Every CLAIMED poster and the space it was claimed for - what social-service's reconciliation
    * reads to release a poster no space cites (a save that crashed between its claim and its commit).
    */
-  listPosters(): Array<{ mediaId: string; spaceId: string | null }> {
-    return this.listFamily('poster');
+  listPosters(): Promise<Array<{ mediaId: string; spaceId: string | null }>> {
+    return this.meta.section(() => this.listFamily('poster'));
   }
 
   /**
@@ -1906,10 +1976,11 @@ export class MediaService {
    * `calendar-months` reconciliation reads to release one no month cites: a publish that died
    * between its claim and its commit, or every object of a DELETED space (its rows cascade away).
    */
-  listCalendarSheets(): Array<{ mediaId: string; spaceId: string | null }> {
-    return this.listFamily('calendar-sheet');
+  listCalendarSheets(): Promise<Array<{ mediaId: string; spaceId: string | null }>> {
+    return this.meta.section(() => this.listFamily('calendar-sheet'));
   }
 
+  /** The claimed objects of a family; reads the index, so it runs inside a section. */
   private listFamily(family: ClaimFamilyName): Array<{ mediaId: string; spaceId: string | null }> {
     const { claimed } = CLAIM_FAMILIES[family];
     const out: Array<{ mediaId: string; spaceId: string | null }> = [];
@@ -1970,88 +2041,107 @@ export class MediaService {
     // A Map, not an object: `mediaId` is caller-supplied and may be refused precisely because it is
     // not a UUID, so it must never be a property name.
     const results = new Map<string, ReelPurgeOutcome>();
-    let changed = false;
 
     for (const { mediaId, ownerId } of items) {
       if (!UUID_REGEX.test(mediaId)) {
         results.set(mediaId, 'refused');
         continue;
       }
-      const entry = this.meta.items[mediaId];
-      if (!entry || entry.purgedAt) {
-        results.set(mediaId, 'absent');
+      // The judgement and its write (a released hold, or the tombstone) are ONE section: anything
+      // arriving while the store's delete is awaited meets the tombstone and refuses.
+      const step = await this.meta.section(() =>
+        this.judgeReelPurge(mediaId, ownerId, reason, label, now)
+      );
+      if ('outcome' in step) {
+        results.set(mediaId, step.outcome);
         continue;
       }
       if (
-        !ownerId ||
-        entry.ownerId !== ownerId ||
-        this.isPublicAssetEntry(entry) ||
-        entry.retentionClass === 'association' ||
-        isServerReadOnly(entry)
-      ) {
-        results.set(mediaId, 'refused');
-        this.logger.warn(
-          `Reel purge (${label}) refused for ${mediaId}: not owned by ${ownerId || '(none)'}, or protected`
-        );
-        continue;
-      }
-      const chat = holdsOf(entry)?.chat ?? null;
-      const liveChat = liveChatHold(entry, now);
-      if (!reason && liveChat) {
-        // The old caller drops its post row on ANY answer it does not retry, so whatever is not
-        // written here is never written: the post hold is RELEASED (the file is left to its chat
-        // hold, which the sweep honours - a `post` hold left behind would be kept for ever). The
-        // answer stays `refused`: an older reel worker counts outcomes by name, and `released` is
-        // a name it does not know.
-        if (holdsOf(entry)?.post) {
-          writeHolds(entry, { post: false, chat: liveChat });
-          changed = true;
-        }
-        results.set(mediaId, 'refused');
-        this.logger.warn(
-          `Reel purge (${label}) of ${mediaId}: a live chat holds it until ${new Date(liveChat.dueAt).toISOString()} - ` +
-            `post hold released, file kept; answered refused, the one outcome an older caller reads as "not deleted"`
-        );
-        continue;
-      }
-      if (reason !== 'moderation' && chat && chat.dueAt >= now) {
-        // The post's end is a statement about the FEED (D-postdelete): the chats keep their file.
-        writeHolds(entry, { post: false, chat });
-        changed = true;
-        results.set(mediaId, 'released');
-        this.logger.log(
-          `Reel purge (${label}) of ${mediaId}: post hold released, kept by a chat hold until ${new Date(chat.dueAt).toISOString()}`
-        );
-        continue;
-      }
-      // A file conversations held reads `410` everywhere, so their tiles draw the tombstone (15.4);
-      // one no conversation ever held keeps the reel purge's old `manual_delete`. Each end is named
-      // for what ended it: a moderator, its AUTHOR (a post the member deleted, never "expired" -
-      // review of #4055), or time.
-      const purgeReason: PurgeReason = !chat
-        ? 'manual_delete'
-        : reason === 'moderation'
-          ? 'reel_moderated'
-          : reason === 'author'
-            ? 'reel_deleted'
-            : 'reel_expired';
-      if (
-        !(await this.tombstoneThenDelete(mediaId, entry, now, purgeReason, `Reel purge (${label})`))
+        !(await this.deleteOrRestore(mediaId, step.entry, step.tombstone, `Reel purge (${label})`))
       ) {
         results.set(mediaId, 'failed');
         continue;
       }
-      changed = true;
       results.set(mediaId, 'deleted');
-      if (chat) {
+      if (step.chatHeld) {
         this.logger.log(
-          `Reel purge (${label}) deleted ${mediaId}, a file chats held (${purgeReason})`
+          `Reel purge (${label}) deleted ${mediaId}, a file chats held (${step.tombstone.purgeReason})`
         );
       }
     }
 
-    if (changed) await this.persistMetadata();
     return Object.fromEntries(results);
+  }
+
+  /**
+   * The synchronous half of {@link purgeReels} for one id, run in a section: an outcome already
+   * known (the hold released, a refusal), or the tombstone placed - and the entry it replaced, for
+   * the restore a failed delete owes.
+   */
+  private judgeReelPurge(
+    mediaId: string,
+    ownerId: string,
+    reason: ReelPurgeReason | undefined,
+    label: string,
+    now: number
+  ):
+    | { outcome: ReelPurgeOutcome }
+    | { entry: MediaMetaEntry; tombstone: MediaMetaEntry; chatHeld: boolean } {
+    const entry = this.meta.items[mediaId];
+    if (!entry || entry.purgedAt) return { outcome: 'absent' };
+    if (
+      !ownerId ||
+      entry.ownerId !== ownerId ||
+      this.isPublicAssetEntry(entry) ||
+      entry.retentionClass === 'association' ||
+      isServerReadOnly(entry)
+    ) {
+      this.logger.warn(
+        `Reel purge (${label}) refused for ${mediaId}: not owned by ${ownerId || '(none)'}, or protected`
+      );
+      return { outcome: 'refused' };
+    }
+    const chat = holdsOf(entry)?.chat ?? null;
+    const liveChat = liveChatHold(entry, now);
+    if (!reason && liveChat) {
+      // The old caller drops its post row on ANY answer it does not retry, so whatever is not
+      // written here is never written: the post hold is RELEASED (the file is left to its chat
+      // hold, which the sweep honours - a `post` hold left behind would be kept for ever). The
+      // answer stays `refused`: an older reel worker counts outcomes by name, and `released` is
+      // a name it does not know.
+      if (holdsOf(entry)?.post) {
+        this.meta.items[mediaId] = withHolds(entry, { post: false, chat: liveChat });
+      }
+      this.logger.warn(
+        `Reel purge (${label}) of ${mediaId}: a live chat holds it until ${new Date(liveChat.dueAt).toISOString()} - ` +
+          `post hold released, file kept; answered refused, the one outcome an older caller reads as "not deleted"`
+      );
+      return { outcome: 'refused' };
+    }
+    if (reason !== 'moderation' && chat && chat.dueAt >= now) {
+      // The post's end is a statement about the FEED (D-postdelete): the chats keep their file.
+      this.meta.items[mediaId] = withHolds(entry, { post: false, chat });
+      this.logger.log(
+        `Reel purge (${label}) of ${mediaId}: post hold released, kept by a chat hold until ${new Date(chat.dueAt).toISOString()}`
+      );
+      return { outcome: 'released' };
+    }
+    // A file conversations held reads `410` everywhere, so their tiles draw the tombstone (15.4);
+    // one no conversation ever held keeps the reel purge's old `manual_delete`. Each end is named
+    // for what ended it: a moderator, its AUTHOR (a post the member deleted, never "expired" -
+    // review of #4055), or time.
+    const purgeReason: PurgeReason = !chat
+      ? 'manual_delete'
+      : reason === 'moderation'
+        ? 'reel_moderated'
+        : reason === 'author'
+          ? 'reel_deleted'
+          : 'reel_expired';
+    return {
+      entry,
+      tombstone: this.placeTombstone(mediaId, entry, now, purgeReason),
+      chatHeld: !!chat,
+    };
   }
 
   /**
@@ -2076,38 +2166,40 @@ export class MediaService {
     now = Date.now()
   ): Promise<Record<string, ReelPurgeOutcome>> {
     const results = new Map<string, ReelPurgeOutcome>();
-    let changed = false;
     for (const { mediaId, ownerId } of items) {
       if (!UUID_REGEX.test(mediaId)) {
         results.set(mediaId, 'refused');
         this.logger.warn(`Chat-reel purge refused: ${JSON.stringify(mediaId)} is not a media id`);
         continue;
       }
-      const entry = this.meta.items[mediaId];
-      if (!entry || entry.purgedAt) {
-        results.set(mediaId, 'absent');
+      const step = await this.meta.section(
+        ():
+          | { outcome: ReelPurgeOutcome }
+          | { entry: MediaMetaEntry; tombstone: MediaMetaEntry } => {
+          const entry = this.meta.items[mediaId];
+          if (!entry || entry.purgedAt) return { outcome: 'absent' };
+          const ownedByAuthor = !!ownerId && entry.ownerId === ownerId;
+          if (!ownedByAuthor || !liveChatHold(entry, now)) {
+            this.logger.warn(
+              `Chat-reel purge refused for ${mediaId}: class ${entry.retentionClass ?? 'none'}, ` +
+                `${ownedByAuthor ? 'no live chat hold' : 'not uploaded by the row author'} - left in place`
+            );
+            return { outcome: 'refused' };
+          }
+          return { entry, tombstone: this.placeTombstone(mediaId, entry, now, 'reel_moderated') };
+        }
+      );
+      if ('outcome' in step) {
+        results.set(mediaId, step.outcome);
         continue;
       }
-      const ownedByAuthor = !!ownerId && entry.ownerId === ownerId;
-      if (!ownedByAuthor || !liveChatHold(entry, now)) {
-        results.set(mediaId, 'refused');
-        this.logger.warn(
-          `Chat-reel purge refused for ${mediaId}: class ${entry.retentionClass ?? 'none'}, ` +
-            `${ownedByAuthor ? 'no live chat hold' : 'not uploaded by the row author'} - left in place`
-        );
-        continue;
-      }
-      if (
-        !(await this.tombstoneThenDelete(mediaId, entry, now, 'reel_moderated', 'Chat-reel purge'))
-      ) {
+      if (!(await this.deleteOrRestore(mediaId, step.entry, step.tombstone, 'Chat-reel purge'))) {
         results.set(mediaId, 'failed');
         continue;
       }
-      changed = true;
       results.set(mediaId, 'deleted');
       this.logger.log(`Chat-reel purge deleted ${mediaId} (moderation, every hold ended)`);
     }
-    if (changed) await this.persistMetadata();
     return Object.fromEntries(results);
   }
 
@@ -2132,7 +2224,6 @@ export class MediaService {
     items: Array<{ mediaId: string; ownerId: string }>
   ): Promise<Record<string, FormFilePurgeOutcome>> {
     const results = new Map<string, FormFilePurgeOutcome>();
-    let changed = false;
 
     for (const { mediaId, ownerId } of items) {
       if (!UUID_REGEX.test(mediaId)) {
@@ -2140,7 +2231,7 @@ export class MediaService {
         this.logger.warn(`Form-file purge refused: ${JSON.stringify(mediaId)} is not a media id`);
         continue;
       }
-      const entry = this.meta.items[mediaId];
+      const entry = await this.meta.section(() => this.meta.items[mediaId]);
       if (!entry || entry.purgedAt) {
         results.set(mediaId, 'absent');
         continue;
@@ -2161,13 +2252,16 @@ export class MediaService {
         );
         continue;
       }
-      this.meta.items[mediaId] = tombstoneOf(entry, Date.now(), 'retention_expired');
-      changed = true;
+      await this.meta.section(() => {
+        // A tombstone written meanwhile keeps its own date and reason.
+        const current = this.meta.items[mediaId];
+        if (current?.purgedAt) return;
+        this.meta.items[mediaId] = tombstoneOf(current ?? entry, Date.now(), 'retention_expired');
+      });
       results.set(mediaId, 'deleted');
       this.logger.log(`Form-file purge deleted ${mediaId} (uploaded by ${ownerId})`);
     }
 
-    if (changed) await this.persistMetadata();
     return Object.fromEntries(results);
   }
 
@@ -2193,78 +2287,96 @@ export class MediaService {
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
-    const entry = this.meta.items[mediaId];
-    if (!entry || entry.purgedAt) return 'absent';
-    const owned = !!ownerId && entry.ownerId === ownerId;
-    const holds = holdsOf(entry);
-    // A WRITTEN hold set with no chat hold left is a release already done - a repeat, answered as
-    // one. Only a written set can say so: a plain `reel` was never sent and stays refused.
-    if (owned && entry.holds && !entry.holds.chat) {
-      this.logger.log(`Chat-reel ${mediaId}: chat hold already released - nothing to do`);
-      return 'absent';
-    }
-    if (!owned || !holds?.chat) {
-      this.logger.warn(
-        `Chat-reel delete refused for ${mediaId}: not a held reel owned by ${ownerId || '(none)'}`
-      );
-      return 'refused';
-    }
-    if (holds.post) {
-      writeHolds(entry, { post: true, chat: null });
-      await this.persistMetadata();
-      this.logger.log(`Chat-reel ${mediaId}: chat hold released by its sender, the post keeps it`);
-      return 'released';
-    }
-    if (
-      !(await this.tombstoneThenDelete(
-        mediaId,
-        entry,
-        Date.now(),
-        'reel_deleted',
-        'Chat-reel delete'
-      ))
-    ) {
+    const step = await this.meta.section(
+      ():
+        | { outcome: ChatReelRemoveOutcome }
+        | { entry: MediaMetaEntry; tombstone: MediaMetaEntry } => {
+        const entry = this.meta.items[mediaId];
+        if (!entry || entry.purgedAt) return { outcome: 'absent' };
+        const owned = !!ownerId && entry.ownerId === ownerId;
+        const holds = holdsOf(entry);
+        // A WRITTEN hold set with no chat hold left is a release already done - a repeat, answered as
+        // one. Only a written set can say so: a plain `reel` was never sent and stays refused.
+        if (owned && entry.holds && !entry.holds.chat) {
+          this.logger.log(`Chat-reel ${mediaId}: chat hold already released - nothing to do`);
+          return { outcome: 'absent' };
+        }
+        if (!owned || !holds?.chat) {
+          this.logger.warn(
+            `Chat-reel delete refused for ${mediaId}: not a held reel owned by ${ownerId || '(none)'}`
+          );
+          return { outcome: 'refused' };
+        }
+        if (holds.post) {
+          this.meta.items[mediaId] = withHolds(entry, { post: true, chat: null });
+          this.logger.log(
+            `Chat-reel ${mediaId}: chat hold released by its sender, the post keeps it`
+          );
+          return { outcome: 'released' };
+        }
+        return {
+          entry,
+          tombstone: this.placeTombstone(mediaId, entry, Date.now(), 'reel_deleted'),
+        };
+      }
+    );
+    if ('outcome' in step) return step.outcome;
+    if (!(await this.deleteOrRestore(mediaId, step.entry, step.tombstone, 'Chat-reel delete'))) {
       return 'failed';
     }
-    await this.persistMetadata();
     this.logger.log(`Chat-reel ${mediaId} deleted by its sender`);
     return 'deleted';
   }
 
   /**
-   * Deletes a JUDGED reel file: the tombstone lands SYNCHRONOUSLY, before the store's delete is
-   * awaited - the sweep's rule ({@link tombstoneAndDelete}). Judging, awaiting, then writing the
-   * tombstone from the stale entry let a hold or a claim placed during the await be overwritten: a
-   * take told `held` whose recipients then read `410`, or a post saved on a file deleted under it.
-   * Now anything arriving during the await meets the tombstone and refuses.
+   * The first half of deleting a JUDGED reel file: the tombstone, written in the SAME section as the
+   * judgement, before the store's delete is awaited - the sweep's rule ({@link expireInSection}).
+   * Judging, awaiting, then writing the tombstone from the stale entry let a hold or a claim placed
+   * during the await be overwritten: a take told `held` whose recipients then read `410`, or a post
+   * saved on a file deleted under it. Now anything arriving during the await - on this replica or
+   * another - meets the tombstone and refuses.
    *
-   * A FAILED DELETE PUTS THE ENTRY BACK (if the slot still holds this tombstone), unlike the sweep:
-   * these purges answer `failed` so their caller RETRIES, and a retry that met the tombstone would
-   * read `absent` and drop the only record of the file - stranding it. Nothing can have changed the
-   * entry meanwhile: every reader during the await saw the tombstone and refused.
-   *
-   * The restore is in memory: a process that dies after a failed delete, once another operation has
-   * persisted the index with the tombstone in it, strands the object exactly as the sweep's failed
-   * delete does ({@link tombstoneAndDelete}).
-   *
-   * @returns true when the object is gone; false (logged) when the store refused.
+   * @returns the tombstone AS STORED: its identity is what {@link deleteOrRestore} compares
    */
-  private async tombstoneThenDelete(
+  private placeTombstone(
     mediaId: string,
     entry: MediaMetaEntry,
     now: number,
-    purgeReason: PurgeReason,
+    purgeReason: PurgeReason
+  ): MediaMetaEntry {
+    this.meta.items[mediaId] = tombstoneOf(entry, now, purgeReason);
+    return this.meta.items[mediaId];
+  }
+
+  /**
+   * The second half: the store's delete. A FAILED DELETE PUTS THE ENTRY BACK if the slot still holds
+   * THIS tombstone (the very object: a row another replica wrote since arrives as a new one), unlike
+   * the sweep: these purges answer `failed` so their caller RETRIES, and a retry that met the
+   * tombstone would read `absent` and drop the only record of the file - stranding it.
+   *
+   * The restore is a section of its own, so a process that dies between the failed delete and that
+   * section leaves the committed tombstone - which strands the object exactly as the sweep's failed
+   * delete does ({@link expireInSection}).
+   *
+   * @returns true when the object is gone; false (logged) when the store refused.
+   */
+  private async deleteOrRestore(
+    mediaId: string,
+    entry: MediaMetaEntry,
+    tombstone: MediaMetaEntry,
     label: string
   ): Promise<boolean> {
-    const tombstone = tombstoneOf(entry, now, purgeReason);
-    this.meta.items[mediaId] = tombstone;
     try {
       await this.storage.delete(mediaId);
       return true;
     } catch (err) {
-      if (this.meta.items[mediaId] === tombstone) this.meta.items[mediaId] = entry;
+      const restored = await this.meta.section(() => {
+        if (this.meta.items[mediaId] !== tombstone) return false;
+        this.meta.items[mediaId] = entry;
+        return true;
+      });
       this.logger.warn(
-        `${label} could not delete ${mediaId} - entry restored for a retry: ${err instanceof Error ? err.message : String(err)}`
+        `${label} could not delete ${mediaId} - ${restored ? 'entry restored for a retry' : 'the entry changed meanwhile, left as it is'}: ${err instanceof Error ? err.message : String(err)}`
       );
       return false;
     }
@@ -2293,11 +2405,8 @@ export class MediaService {
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
-    const judged = this.judgeChatHold(mediaId, ownerId, now);
-    if (judged.status === 'answered') {
-      if (judged.dirty) await this.persistMetadata();
-      return judged.outcome;
-    }
+    const judged = await this.meta.section(() => this.judgeChatHold(mediaId, ownerId, now));
+    if (judged.status === 'answered') return judged.outcome;
 
     // The window IN FORCE now (the admin setting), fixed on the hold: read before the size, so an
     // unreadable duration refuses the hold before anything is charged.
@@ -2319,39 +2428,41 @@ export class MediaService {
 
     // Judged AGAIN after the await, from the index as it is now: a concurrent hold, a claim, a sweep
     // or a purge may have changed the entry meanwhile. The check, the charge and the write share one
-    // synchronous run, as the upload budget's do.
-    const again = this.judgeChatHold(mediaId, ownerId, now);
-    if (again.status === 'answered') {
-      if (again.dirty) await this.persistMetadata();
-      return again.outcome;
-    }
-    const entry = again.entry;
-    const release = this.reserveChatReelBudget('chat-reel', ownerId, size);
+    // section, as the upload budget's do.
     const dueAt = now + chatWindowMs;
-    try {
-      entry.size = size;
-      writeHolds(entry, { post: holdsOf(entry)?.post ?? false, chat: { heldAt: now, dueAt } });
-    } finally {
-      release();
-    }
-    await this.persistMetadata();
+    const placed = await this.meta.section((): ChatHoldOutcome | MediaMetaEntry => {
+      const again = this.judgeChatHold(mediaId, ownerId, now);
+      if (again.status === 'answered') return again.outcome;
+      const entry = again.entry;
+      const release = this.reserveChatReelBudget('chat-reel', ownerId, size);
+      try {
+        this.meta.items[mediaId] = withHolds(
+          { ...entry, size },
+          { post: holdsOf(entry)?.post ?? false, chat: { heldAt: now, dueAt } }
+        );
+      } finally {
+        release();
+      }
+      return this.meta.items[mediaId];
+    });
+    if ('status' in placed) return placed;
     this.logger.log(
-      `Chat hold on ${mediaId} by its owner: ${size} bytes charged, due ${new Date(dueAt).toISOString()}, class ${entry.retentionClass}`
+      `Chat hold on ${mediaId} by its owner: ${size} bytes charged, due ${new Date(dueAt).toISOString()}, class ${placed.retentionClass}`
     );
     return { status: 'held', dueAt };
   }
 
   /**
-   * The synchronous half of {@link holdForChat}: an outcome when the answer is already known (an
-   * existing hold included, written down if it was only implied by the class), or the entry a new
-   * hold is to be placed on.
+   * The synchronous half of {@link holdForChat}, run in a section: an outcome when the answer is
+   * already known (an existing hold included, written down if it was only implied by the class), or
+   * the entry a new hold is to be placed on.
    */
   private judgeChatHold(
     mediaId: string,
     ownerId: string,
     now: number
   ):
-    | { status: 'answered'; outcome: ChatHoldOutcome; dirty?: boolean }
+    | { status: 'answered'; outcome: ChatHoldOutcome }
     | { status: 'to-place'; entry: MediaMetaEntry } {
     const entry = this.meta.items[mediaId];
     if (!entry) return { status: 'answered', outcome: { status: 'absent' } };
@@ -2375,12 +2486,11 @@ export class MediaService {
     // A lapsed chat hold under a LIVE post keeps nothing: the published reel is held again, below.
     if (holds?.chat && holds.chat.dueAt >= now) {
       // A `chat-reel` upload: its class already held it, from its upload. Written down unchanged.
-      const dirty = !entry.holds;
-      if (dirty) writeHolds(entry, holds);
+      if (!entry.holds) this.meta.items[mediaId] = withHolds(entry, holds);
       this.logger.debug(
         `Chat hold on ${mediaId}: already held until ${holds.chat.dueAt} - unchanged`
       );
-      return { status: 'answered', outcome: { status: 'held', dueAt: holds.chat.dueAt }, dirty };
+      return { status: 'answered', outcome: { status: 'held', dueAt: holds.chat.dueAt } };
     }
     if (entry.retentionClass === 'reel-pending' && this.isDue(entry, now)) {
       this.logger.warn(`Chat hold refused on ${mediaId}: a pending upload past its window`);
@@ -2391,7 +2501,9 @@ export class MediaService {
 
   /**
    * Refuses (429) an upload that would take a member past the daily `chat-reel` budget, and RESERVES
-   * the bytes in the same synchronous run, returning the function that gives them back.
+   * the bytes in the same synchronous run, returning the function that gives them back. Reads the
+   * index, so it runs inside a section; the reservations are THIS PROCESS's (a replica beside it
+   * during a deploy holds its own - the process-local ledgers are a later slice of the move).
    *
    * WHY A RESERVATION. The check used to be followed by an `await` (the store write) before the
    * entry was registered, so N concurrent uploads all read the same `used` and all passed: the cap
@@ -2554,13 +2666,15 @@ export class MediaService {
     ownerId: string,
     bytes: number,
     restore = false
-  ): () => void {
-    return this.reserveUploadBudgets(retentionClass, ownerId, bytes, restore);
+  ): Promise<() => void> {
+    return this.meta.section(() =>
+      this.reserveUploadBudgets(retentionClass, ownerId, bytes, restore)
+    );
   }
 
   /**
    * Registers an object a session upload has already stored. `onRegistered` runs in the SAME
-   * synchronous run as the index entry, so the reservation hands over to it with no tick in which the
+   * section as the index entry, so the reservation hands over to it with no moment in which the
    * bytes count for neither (the invariant {@link reserveChatReelBudget} documents).
    */
   async registerUpload(
@@ -2587,7 +2701,6 @@ export class MediaService {
       },
       openedAt
     );
-    await this.persistMetadata();
   }
 
   /**
@@ -2612,7 +2725,7 @@ export class MediaService {
     ownerId: string
   ): Promise<'deleted' | 'absent' | 'refused'> {
     if (!UUID_REGEX.test(mediaId)) throw new BadRequestException('Invalid mediaId');
-    const entry = this.meta.items[mediaId];
+    const entry = await this.meta.section(() => this.meta.items[mediaId]);
     if (!entry || entry.purgedAt) {
       this.logger.log(`media ${mediaId}: withdrawal by its uploader - already gone`);
       return 'absent';
@@ -2652,25 +2765,27 @@ export class MediaService {
     // A form file is deleted by ONE path, its retention purge (`purgeFormFiles`, class AND owner),
     // or with its uploader's account. This generic delete takes any id a caller names, so it is
     // not one of those paths: an id copied from an answer must not reach the blob through it.
-    if (isServerReadOnly(this.meta.items[mediaId])) {
+    if (isServerReadOnly(await this.meta.section(() => this.meta.items[mediaId]))) {
       this.logger.warn(`media ${mediaId}: generic delete of a form file refused`);
       throw new ForbiddenException('A form file is deleted by its retention purge only.');
     }
     await this.storage.delete(mediaId);
     const now = Date.now();
-    const current = this.meta.items[mediaId];
-    // AN EXISTING TOMBSTONE KEEPS ITS OWN DATE AND REASON. Deleting the row that cites an object
-    // the sweep already took is exactly what a member does after meeting the loss, and rewriting
-    // the tombstone to `manual_delete` erased the only record that the sweep had been the cause -
-    // which is how the vault document lost on production in 2026-09 first read as a deletion.
-    if (current?.purgedAt) {
+    const kept = await this.meta.section(() => {
+      const current = this.meta.items[mediaId];
+      // AN EXISTING TOMBSTONE KEEPS ITS OWN DATE AND REASON. Deleting the row that cites an object
+      // the sweep already took is exactly what a member does after meeting the loss, and rewriting
+      // the tombstone to `manual_delete` erased the only record that the sweep had been the cause -
+      // which is how the vault document lost on production in 2026-09 first read as a deletion.
+      if (current?.purgedAt) return current.purgeReason ?? 'unknown';
+      this.meta.items[mediaId] = tombstoneOf(current, now, 'manual_delete');
+      return null;
+    });
+    if (kept) {
       this.logger.log(
-        `media ${mediaId}: delete asked of an object already purged (${current.purgeReason ?? 'unknown'}) - tombstone kept`
+        `media ${mediaId}: delete asked of an object already purged (${kept}) - tombstone kept`
       );
-      return;
     }
-    this.meta.items[mediaId] = tombstoneOf(current, now, 'manual_delete');
-    await this.persistMetadata();
   }
 
   /**
@@ -2703,39 +2818,42 @@ export class MediaService {
     let deleted = 0;
     let failed = 0;
 
-    // THE RECORD FIRST, in this synchronous run, BEFORE the index is read below: from here on every
-    // registration for this owner is refused ({@link registerUnlessErased}), and one that registered
-    // before is in the index this loop reads. Each call writes it again with its own time - the
-    // final pass of core's queue, after every token expired, is the one the window runs from - and
-    // the write below makes it durable before the route answers.
-    (this.meta.erasedOwners ??= Object.create(null) as Record<string, number>)[
-      erasedOwnerKey(ownerId)
-    ] = Date.now();
-    this.erasureIndexDirty = true;
-
-    for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-      if (entry.ownerId !== ownerId) continue;
-      if (entry.purgedAt) {
-        // A time-purge tombstone keeps its uploader for the reel claim (`tombstoneOf`): the erased
-        // account's id goes from it too.
-        const anonymous: MediaMetaEntry = { ...entry };
-        delete anonymous.ownerId;
-        delete anonymous.retentionClass;
-        this.meta.items[mediaId] = anonymous;
-        this.erasureIndexDirty = true;
-        continue;
+    // THE RECORD AND THE READ OF THE INDEX ARE ONE SECTION. From its commit on, every registration
+    // for this owner is refused ({@link registerUnlessErased}), on this replica or another; one that
+    // committed before is in the index this section reads. Each call writes the record again with
+    // its own time - the final pass of core's queue, after every token expired, is the one the
+    // window runs from - and the commit makes it durable before the route answers. The tombstones
+    // lose the erased id and the objects that outlive the account lose their owner in that same
+    // section; what is left to delete is listed, and each delete is awaited after it.
+    const toDelete = await this.meta.section(() => {
+      this.meta.erasedOwners[erasedOwnerKey(ownerId)] = Date.now();
+      const owned: string[] = [];
+      for (const [mediaId, entry] of Object.entries(this.meta.items)) {
+        if (entry.ownerId !== ownerId) continue;
+        if (entry.purgedAt) {
+          // A time-purge tombstone keeps its uploader for the reel claim (`tombstoneOf`): the erased
+          // account's id goes from it too.
+          const anonymous: MediaMetaEntry = { ...entry };
+          delete anonymous.ownerId;
+          delete anonymous.retentionClass;
+          this.meta.items[mediaId] = anonymous;
+          continue;
+        }
+        // `survivesAccountDeletion`, NOT "is not sweepable": a logo or a vault document outlives
+        // the member who uploaded it, but an archived post photo is still that member's and must go
+        // with the account. Exemption from the idle sweep is not exemption from erasure, and
+        // conflating the two here would have made account deletion silently stop reaching the feed.
+        if (this.survivesAccountDeletion(entry)) {
+          // The object stays, the person does not: it is no longer attributable to the erased account.
+          this.meta.items[mediaId] = { ...entry, ownerId: DELETED_OWNER };
+          continue;
+        }
+        owned.push(mediaId);
       }
-      // `survivesAccountDeletion`, NOT "is not sweepable": a logo or a vault document outlives
-      // the member who uploaded it, but an archived post photo is still that member's and must go
-      // with the account. Exemption from the idle sweep is not exemption from erasure, and
-      // conflating the two here would have made account deletion silently stop reaching the feed.
-      if (this.survivesAccountDeletion(entry)) {
-        // The object stays, the person does not: it is no longer attributable to the erased account.
-        this.meta.items[mediaId] = { ...entry, ownerId: DELETED_OWNER };
-        this.erasureIndexDirty = true;
-        continue;
-      }
+      return owned;
+    });
 
+    for (const mediaId of toDelete) {
       try {
         await this.storage.delete(mediaId);
         deleted += 1;
@@ -2751,28 +2869,18 @@ export class MediaService {
         );
         continue;
       }
-
-      this.meta.items[mediaId] = tombstoneOf(entry, Date.now(), 'manual_delete');
-      this.erasureIndexDirty = true;
+      await this.meta.section(() => {
+        const current = this.meta.items[mediaId];
+        // Already a tombstone (a sweep or a purge got there during the await): it keeps its own.
+        if (!current || current.purgedAt) return;
+        this.meta.items[mediaId] = tombstoneOf(current, Date.now(), 'manual_delete');
+      });
     }
 
     // The legacy chunk uploads too: an open one's staging, and a completed one's `.done` memo, which
     // names its opener for a day. A file that could not be removed is a failure: the retry removes it.
     failed += await this.endChunkUploadsOf(ownerId);
 
-    // Whenever an entry changed, here or in an earlier call whose write failed: the blob is gone, and
-    // a retry that finds nothing left to delete must still get the index to disk.
-    if (this.erasureIndexDirty) {
-      // Cleared BEFORE the write and set again if it fails: an entry changed by a concurrent call
-      // while this one awaited keeps its own flag, instead of being cleared by this one's success.
-      this.erasureIndexDirty = false;
-      try {
-        await this.persistMetadata();
-      } catch (err) {
-        this.erasureIndexDirty = true;
-        throw err;
-      }
-    }
     this.logger.log(
       `Account deletion for ${ownerId.slice(0, 8)}...: ${deleted} media deleted, ${failed} failed`
     );
@@ -2913,6 +3021,18 @@ export class MediaService {
       sweepIntervalMs: this.sweepIntervalMs,
     };
 
+    // One section for the whole listing: every object is judged against one state of the index.
+    await this.meta.section(() => this.tallyObjects(objects, stats, now, retentionCutoff));
+    return stats;
+  }
+
+  /** The body of {@link getStorageStats}: reads the index, so it runs inside a section. */
+  private tallyObjects(
+    objects: StoredObject[],
+    stats: MediaStorageStats,
+    now: number,
+    retentionCutoff: number
+  ): void {
     for (const object of objects) {
       stats.totalBytes += object.size;
 
@@ -3019,8 +3139,6 @@ export class MediaService {
         }
       }
     }
-
-    return stats;
   }
 
   // --- Chunked upload ---
@@ -3040,7 +3158,7 @@ export class MediaService {
     issuedAt?: number
   ): Promise<string> {
     // Nothing staged for an erased owner's old credential: its `complete` would be refused anyway.
-    this.assertOwnerNotErased(ownerId, issuedAt, 'chunked upload init');
+    await this.assertOwnerNotErased(ownerId, issuedAt, 'chunked upload init');
     const uploadId = uuidv4();
     if (retentionClass === 'chat-reel') {
       if (!Number.isInteger(totalBytes) || (totalBytes as number) <= 0) {
@@ -3049,7 +3167,9 @@ export class MediaService {
       if (maxBytes !== undefined && (totalBytes as number) > maxBytes) {
         throw new PayloadTooLargeException('Chunked upload exceeds 100 MB policy');
       }
-      const release = this.reserveUploadBudgets(retentionClass, ownerId, totalBytes as number);
+      const release = await this.meta.section(() =>
+        this.reserveUploadBudgets(retentionClass, ownerId, totalBytes as number)
+      );
       (this.chunkSessions ??= new Map()).set(uploadId, {
         ownerId: ownerId as string,
         declaredBytes: totalBytes as number,
@@ -3195,7 +3315,9 @@ export class MediaService {
     const where = 'chunked upload complete';
     // An erased owner: refused before the lock, and the staging of THEIR session goes with the
     // refusal - nothing will ever complete it.
-    const refusal = this.erasedOwnerRefusal(ownerId, issuedAt, where);
+    const refusal = await this.meta.section(() =>
+      this.erasedOwnerRefusal(ownerId, issuedAt, where)
+    );
     if (refusal) {
       await this.withUploadLock(uploadId, async () => {
         const opener =
@@ -3260,7 +3382,9 @@ export class MediaService {
           // No declaration at init (or another class): checked here, at assembly. A declared
           // session is already covered by its own reservation, appends being capped to it.
           try {
-            release = this.reserveUploadBudgets(retentionClass, ownerId, stat.size);
+            release = await this.meta.section(() =>
+              this.reserveUploadBudgets(retentionClass, ownerId, stat.size)
+            );
           } catch (err) {
             // The member is over their daily budget: the staged bytes are of no use to anyone.
             await fs.remove(tempFile);
@@ -3293,7 +3417,7 @@ export class MediaService {
         // THE RECORD IS WRITTEN BEFORE THE STAGING IS REMOVED: a crash between the two leaves the
         // record (a re-ask answers from it) and the staging (swept at 24 h), never neither.
         const recorded = await this.writeCompletedChunkUpload(uploadId, { mediaId, ownerId });
-        // Entry registered: the reservation hands over to it in this same synchronous run.
+        // Entry registered (committed): the reservation hands over to it.
         release();
         this.dropChunkSession(uploadId);
         if (recorded) {
@@ -3307,7 +3431,6 @@ export class MediaService {
             `Chunked upload ${uploadId}: completed as ${mediaId} but unrecorded, staging kept for a re-ask`
           );
         }
-        await this.persistMetadata();
 
         return mediaId;
       } finally {
@@ -3395,82 +3518,6 @@ export class MediaService {
       throw new BadRequestException('Invalid upload path');
     }
     return resolved;
-  }
-
-  private loadMetadata() {
-    try {
-      if (!fs.existsSync(MEDIA_META_FILE)) return;
-      const raw = fs.readJsonSync(MEDIA_META_FILE) as Partial<MediaMetadataStore>;
-      const items = Object.create(null) as Record<string, MediaMetaEntry>;
-      if (raw?.items && typeof raw.items === 'object' && !Array.isArray(raw.items)) {
-        for (const key of Object.keys(raw.items)) {
-          if (!UUID_REGEX.test(key)) continue;
-          const entry = raw.items[key];
-          if (!entry || typeof entry !== 'object') continue;
-          items[key] = entry;
-        }
-      }
-      this.meta.items = items;
-      this.meta.erasedOwners = readErasedOwners(raw?.erasedOwners);
-      if (this.backfillPublicAssetFlags()) {
-        void this.persistMetadata();
-      }
-    } catch (error) {
-      this.logger.warn(
-        `Unable to read media metadata index: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  }
-
-  /** In-memory index changed by an account erasure and not yet written (a failed write leaves it set). */
-  private erasureIndexDirty = false;
-
-  /**
-   * Writes the metadata index ATOMICALLY and ONE WRITE AT A TIME.
-   *
-   * Atomic: the JSON goes to `media_metadata.json.tmp`, then a rename puts it in place, so a crash or
-   * a full disk mid-write leaves the previous index whole rather than a truncated file that
-   * {@link loadMetadata} would fail to parse - and an unreadable index loses every entry, which the
-   * sweep then cannot see and an account deletion cannot reach.
-   *
-   * Serialised: every call queues behind the previous one ({@link metadataWrites}), so two writes
-   * never share the temp file and an older snapshot never renames over a newer one. Each write
-   * serialises the index as it is WHEN ITS TURN COMES, so the last write always carries the latest
-   * state. A failed write rejects to ITS caller and does not stop the next one from running.
-   */
-  private persistMetadata(): Promise<void> {
-    const previous = this.metadataWrites ?? Promise.resolve();
-    // Run after the previous write whatever its outcome: its failure was already handed to the
-    // caller that queued it, and must not poison every later write.
-    const write = previous.then(
-      () => this.writeMetadataFile(),
-      () => this.writeMetadataFile()
-    );
-    this.metadataWrites = write;
-    return write;
-  }
-
-  /** One temp-then-rename write of the index - only ever run by {@link persistMetadata}'s queue. */
-  private async writeMetadataFile(): Promise<void> {
-    const tmp = `${MEDIA_META_FILE}.tmp`;
-    try {
-      await fs.writeJson(
-        tmp,
-        {
-          items: { ...this.meta.items },
-          ...(this.meta.erasedOwners ? { erasedOwners: { ...this.meta.erasedOwners } } : {}),
-        },
-        { spaces: 2 }
-      );
-      await fs.rename(tmp, MEDIA_META_FILE);
-    } catch (error) {
-      this.logger.error(
-        `Media metadata index write failed (the previous index is kept): ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      throw error;
-    }
   }
 
   /** Reads an object storage stream into a single buffer. */
@@ -3561,15 +3608,17 @@ export class MediaService {
 
   /**
    * Marks legacy image rows as public (e.g. uploaded before `publicAsset` was persisted).
-   * Prevents association logos from being deleted by the retention job.
+   * Prevents association logos from being deleted by the retention job. Run in a section at boot.
+   *
+   * @returns how many entries it marked
    */
-  private backfillPublicAssetFlags(): boolean {
-    let changed = false;
+  private backfillPublicAssetFlags(): number {
+    let changed = 0;
     for (const [mediaId, entry] of Object.entries(this.meta.items)) {
       if (entry.purgedAt || entry.publicAsset) continue;
       if (!this.isLikelyPublicImageEntry(entry)) continue;
-      entry.publicAsset = true;
-      changed = true;
+      this.meta.items[mediaId] = { ...entry, publicAsset: true };
+      changed += 1;
       this.logger.log(`Backfilled publicAsset flag for ${mediaId}`);
     }
     return changed;
@@ -3582,7 +3631,8 @@ export class MediaService {
 
   /**
    * Records an access, and the owner on the FIRST write only - `setAccess` also runs on every
-   * download, where no uploader is in scope, so an ownerless call must never erase one.
+   * download, where no uploader is in scope, so an ownerless call must never erase one. Writes the
+   * index, so it runs inside a section.
    */
   private setAccess(
     mediaId: string,
@@ -3659,37 +3709,45 @@ export class MediaService {
       this.logger.debug('Retention sweep already in flight - joining it');
       return this.sweeping;
     }
-    this.sweeping = this.runSweep().finally(() => {
-      this.sweeping = undefined;
-    });
+    this.sweeping = this.runSweep()
+      .catch((err: unknown) => {
+        // Every caller fires and forgets (boot, the interval): the failure is reported HERE, once,
+        // and the next run starts from the index as it is - each section committed or rolled back.
+        this.logger.error(
+          `[SWEEP] the retention sweep failed and stopped: ${err instanceof Error ? err.message : String(err)}`
+        );
+      })
+      .finally(() => {
+        this.sweeping = undefined;
+      });
     return this.sweeping;
   }
 
   /**
    * A download's own retention verdict: when THIS entry is due, it is tombstoned and its blob
-   * deleted exactly as the sweep would ({@link tombstoneAndDelete}), so the caller answers `410`
+   * deleted exactly as the sweep would ({@link expireInSection}), so the caller answers `410`
    * without the whole index being swept first. A no-op for anything not due - which is every
    * entry the sweep would keep, by the same {@link isDue}.
    */
   private async expireIfDue(mediaId: string): Promise<void> {
-    const entry = this.meta.items[mediaId];
-    if (!entry || entry.purgedAt) return;
-    if (!this.isDue(entry, Date.now())) return;
+    const now = Date.now();
+    const expired = await this.meta.section(() => this.expireInSection(mediaId, now));
+    if (!expired) return;
     this.logger.debug(`media ${mediaId}: due at read time - expired before the sweep reached it`);
-    await this.tombstoneAndDelete(mediaId, entry, Date.now());
-    await this.persistMetadata();
+    await this.deleteExpired(mediaId);
   }
 
   /**
-   * Tombstones a due entry SYNCHRONOUSLY, then deletes its blob. The tombstone lands before the
-   * first `await`, which is what makes a claim during the delete meet a tombstone and refuse (see
-   * {@link purgeExpiredMedia}). A failed delete is logged and the tombstone kept.
+   * The judgement and the tombstone of the sweep, for ONE entry, in the caller's section: re-read,
+   * judged due, tombstoned - so a claim on this replica or another either landed before (and took the
+   * entry off the sweep) or meets the tombstone and refuses (see {@link purgeExpiredMedia}).
+   *
+   * @returns the class it had, when it was tombstoned; null when it is not due (or gone)
    */
-  private async tombstoneAndDelete(
-    mediaId: string,
-    entry: MediaMetaEntry,
-    now: number
-  ): Promise<void> {
+  private expireInSection(mediaId: string, now: number): string | null {
+    const entry = this.meta.items[mediaId];
+    if (!entry || entry.purgedAt) return null;
+    if (!this.isDue(entry, now)) return null;
     const retentionClass = entry.retentionClass ?? 'none';
     this.meta.items[mediaId] = tombstoneOf(
       entry,
@@ -3699,7 +3757,14 @@ export class MediaService {
     this.logger.log(
       `Retention delete ${mediaId}: class ${retentionClass}, uploaded ${Math.round((now - entry.createdAt) / 3_600_000)} h ago, last read ${Math.round((now - entry.lastAccessAt) / 3_600_000)} h ago`
     );
+    return retentionClass;
+  }
 
+  /**
+   * Deletes the blob of an entry {@link expireInSection} tombstoned (committed). A failed delete is
+   * logged and the tombstone kept.
+   */
+  private async deleteExpired(mediaId: string): Promise<void> {
     try {
       await this.storage.delete(mediaId);
     } catch (err) {
@@ -3708,8 +3773,8 @@ export class MediaService {
       // META_TOMBSTONE_MAX_AGE_MS, and the sweep only ever iterates the metadata - so an object
       // whose delete failed here can never be seen again. Measured 2026-08-11: 7 of the 26 live
       // objects on production have no metadata entry at all. Never swallow it silently. The reel
-      // purges' `tombstoneThenDelete` restores the entry instead, but only in memory: a death
-      // after another operation persisted its tombstone strands the object the same way.
+      // purges' `deleteOrRestore` restores the entry instead, in a section of its own: a death
+      // before that section strands the object the same way.
       this.logger.warn(
         `Retention delete failed for ${mediaId} (object may be stranded): ${
           err instanceof Error ? err.message : String(err)
@@ -3725,42 +3790,49 @@ export class MediaService {
     const purgedByClass: Record<string, number> = {};
     let capped = false;
 
-    for (const mediaId of Object.keys(this.meta.items)) {
-      const entry = this.meta.items[mediaId];
-      if (!entry || entry.purgedAt) continue;
-      if (!this.isDue(entry, now)) continue;
+    // The candidates are read in one section; each is judged AGAIN in its own section, where it is
+    // tombstoned, because a download, a claim or another replica's sweep may have changed it since.
+    // A replica beside this one during a deploy sweeps too: an entry either replica tombstoned is a
+    // tombstone to the other, so nothing is deleted twice (the per-run cap is per replica).
+    const candidates = await this.meta.section(() =>
+      Object.keys(this.meta.items).filter((mediaId) => {
+        const entry = this.meta.items[mediaId];
+        return !!entry && !entry.purgedAt && this.isDue(entry, now);
+      })
+    );
+    for (const mediaId of candidates) {
       if (purgedCount >= PURGE_MAX_PER_RUN) {
         capped = true;
         break;
       }
-
-      const retentionClass = entry.retentionClass ?? 'none';
+      const retentionClass = await this.meta.section(() => this.expireInSection(mediaId, now));
+      if (retentionClass === null) continue;
       purgedCount += 1;
       purgedByClass[retentionClass] = (purgedByClass[retentionClass] ?? 0) + 1;
-      // Tombstoned BEFORE the delete is awaited - see above.
-      await this.tombstoneAndDelete(mediaId, entry, now);
+      // Tombstoned (committed) BEFORE the delete is awaited - see above.
+      await this.deleteExpired(mediaId);
     }
 
-    // Remove tombstone entries (purgedAt != null) older than META_TOMBSTONE_MAX_AGE_MS.
-    // Prevents the metadata JSON from growing unbounded after many retention cycles.
-    let trimmedCount = 0;
-    for (const [mediaId, entry] of Object.entries(this.meta.items)) {
-      // A tombstone whose delete is still owed stays: it is the only pointer to the object.
-      if (
-        entry.purgedAt &&
-        !entry.deletePending &&
-        now - entry.purgedAt > META_TOMBSTONE_MAX_AGE_MS
-      ) {
-        delete this.meta.items[mediaId];
-        trimmedCount += 1;
+    // Remove tombstone entries (purgedAt != null) older than META_TOMBSTONE_MAX_AGE_MS - as a
+    // removal ROW (media-index.ts), so every replica forgets them too.
+    const { trimmedCount, forgottenOwners } = await this.meta.section(() => {
+      let trimmed = 0;
+      for (const [mediaId, entry] of Object.entries(this.meta.items)) {
+        // A tombstone whose delete is still owed stays: it is the only pointer to the object.
+        if (
+          entry.purgedAt &&
+          !entry.deletePending &&
+          now - entry.purgedAt > META_TOMBSTONE_MAX_AGE_MS
+        ) {
+          delete this.meta.items[mediaId];
+          trimmed += 1;
+        }
       }
-    }
-
-    const forgottenOwners = this.forgetLapsedErasedOwners(now);
+      return { trimmedCount: trimmed, forgottenOwners: this.forgetLapsedErasedOwners(now) };
+    });
     const deletesConfirmed = await this.retryPendingDeletes();
 
     if (purgedCount > 0 || trimmedCount > 0 || forgottenOwners > 0 || deletesConfirmed > 0) {
-      await this.persistMetadata();
       // Both windows are interpolated, never spelled: these two lines said "30 days" and
       // "> 90 days" in prose next to the constants they were meant to report, which is one edit
       // away from a log that lies about the policy it is enforcing.
@@ -3791,13 +3863,13 @@ export class MediaService {
    * Drops the record of every erased owner whose window ({@link ERASED_OWNER_KEPT_MS}) has passed
    * since the latest erasure call AND who has no upload running ({@link admitUploader}) - from then on
    * no request can still act as that owner, so the record has nothing left to refuse. One still
-   * running keeps its record, and says so.
+   * running keeps its record, and says so. Runs inside the sweep's section.
    *
-   * @returns how many records were dropped (the caller writes the index)
+   * @returns how many records were dropped
    */
   private forgetLapsedErasedOwners(now: number): number {
     const records = this.meta.erasedOwners;
-    if (!records || Object.keys(records).length === 0) return 0;
+    if (Object.keys(records).length === 0) return 0;
     const running = new Map<string, Array<number | undefined>>();
     for (const [ownerId, dates] of this.uploadsInFlight ?? []) {
       running.set(erasedOwnerKey(ownerId), dates);

@@ -7,6 +7,8 @@
  * claimed posters alone.
  */
 import { MediaService, POSTER_CLAIM_WINDOW_MS, POSTER_PENDING_TTL_MS } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const ALICE = 'alice';
 const BOB = 'bob';
@@ -25,21 +27,19 @@ type Entry = {
   claimedFor?: string;
 };
 
-function serviceWith(items: Record<string, Entry>): { service: MediaService; persisted: number[] } {
+function serviceWith(items: Record<string, Entry>): {
+  service: MediaService;
+  persisted: () => number;
+} {
   const service = Object.create(MediaService.prototype) as MediaService;
-  const persisted: number[] = [];
   const internals = service as unknown as {
-    meta: { items: Record<string, Entry> };
+    meta: MediaIndex<Entry>;
     logger: { log: () => void; warn: () => void; debug: () => void };
-    persistMetadata: () => Promise<void>;
   };
-  internals.meta = { items };
+  const backend = new MemoryIndexBackend<Entry>();
+  internals.meta = memoryIndex(items, {}, backend);
   internals.logger = { log: () => {}, warn: () => {}, debug: () => {} };
-  internals.persistMetadata = () => {
-    persisted.push(1);
-    return Promise.resolve();
-  };
-  return { service, persisted };
+  return { service, persisted: () => backend.commits };
 }
 
 const SPACE = 'space-1';
@@ -73,7 +73,7 @@ describe('claimPosters', () => {
       refused: [],
     });
     expect(items[id(2)].retentionClass).toBe('poster');
-    expect(persisted).toHaveLength(2);
+    expect(persisted()).toBe(2);
   });
 
   it('is idempotent for the same owner and space, and refuses the object for any other space', async () => {
@@ -89,7 +89,7 @@ describe('claimPosters', () => {
       NOW + 2 * POSTER_CLAIM_WINDOW_MS
     );
     expect(again).toEqual({ claimed: [id(1)], refused: [] });
-    expect(persisted).toHaveLength(1);
+    expect(persisted()).toBe(1);
     expect(
       (await service.claimPosters([id(1)], ALICE, OTHER_SPACE, 'poster', NOW)).refused
     ).toEqual([id(1)]);
@@ -163,7 +163,7 @@ describe('releasePosters', () => {
       }),
     };
     const { service } = serviceWith(items);
-    expect(service.listPosters()).toEqual([{ mediaId: id(1), spaceId: SPACE }]);
+    expect(await service.listPosters()).toEqual([{ mediaId: id(1), spaceId: SPACE }]);
     expect(await service.setRetentionClass([id(1)], 'ephemeral')).toBe(0);
     expect(items[id(1)].retentionClass).toBe('poster');
   });
@@ -192,7 +192,7 @@ describe('the poster classes and the sweep', () => {
 });
 
 describe('ownedBy', () => {
-  it("lists the uploader's own objects and refuses every other, without changing anything", () => {
+  it("lists the uploader's own objects and refuses every other, without changing anything", async () => {
     const items: Record<string, Entry> = {
       [id(1)]: upload({ retentionClass: 'archive' }),
       [id(2)]: upload({ ownerId: BOB }),
@@ -201,10 +201,13 @@ describe('ownedBy', () => {
       [id(5)]: upload({ publicAsset: true }),
     };
     const { service, persisted } = serviceWith(items);
-    const answer = service.ownedBy([id(1), id(2), id(3), id(4), id(5), id(6), 'not-a-uuid'], ALICE);
+    const answer = await service.ownedBy(
+      [id(1), id(2), id(3), id(4), id(5), id(6), 'not-a-uuid'],
+      ALICE
+    );
     expect(answer.owned).toEqual([id(1)]);
     expect(answer.refused).toEqual([id(2), id(3), id(4), id(5), id(6), 'not-a-uuid']);
-    expect(persisted).toHaveLength(0);
+    expect(persisted()).toBe(0);
     expect(items[id(1)].retentionClass).toBe('archive');
   });
 });

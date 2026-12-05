@@ -7,6 +7,8 @@
  * index to learn whether the one object it asked for was due.
  */
 import { MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 type Entry = {
   createdAt: number;
@@ -18,10 +20,9 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
 };
 
@@ -51,7 +52,7 @@ function serviceWith(items: Record<string, Entry>, gate?: Promise<void>) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: async (id: string) => {
       await (gate ?? new Promise((resolve) => setImmediate(resolve)));
@@ -61,7 +62,6 @@ function serviceWith(items: Record<string, Entry>, gate?: Promise<void>) {
       Promise.resolve(deleted.includes(id) ? null : streamOf(Buffer.from('ciphertext'))),
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
-  internals.persistMetadata = () => Promise.resolve();
   return { service, internals, deleted };
 }
 

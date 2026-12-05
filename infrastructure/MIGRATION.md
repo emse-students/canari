@@ -459,6 +459,12 @@ and the Authentik database. No separate bucket/key bootstrap is needed afterward
 the bucket/key from `GARAGE_ACCESS_KEY_ID`/`GARAGE_SECRET_ACCESS_KEY` on every boot, and is a no-op when
 the restored volumes already contain them. See [backup/README.md](backup/README.md).
 
+**The media index is in `auth_db` since 2026-12-05** (two tables, media-service migration 001; it reads
+the same `DB_*` as core-service, no new secret). The restored `media_meta` file carries `postgresSeq`
+and is therefore NOT imported over the restored tables - the database is the index. A `media_meta`
+restored from before that date has no `postgresSeq` and IS imported at the first boot, as the truth
+([media-service](../docs/wiki/services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
+
 **Live segments and replays are NOT restored, by design** (owner decision D2, 2026-11-09): they sit
 on the `live_segments` volume (media-service, `/app/live_segments`), which no backup reads, so a
 restored host starts with none. Nothing to bootstrap: `docker compose` creates the volume empty at the

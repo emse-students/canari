@@ -23,6 +23,8 @@ import {
   isRetentionClass,
   resolvePendingReelTtlMs,
 } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -45,13 +47,12 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: {
     delete: (id: string) => Promise<void>;
     listObjects: () => Promise<Array<{ id: string; size: number; lastModifiedMs: number | null }>>;
   };
   logger: { log: (msg: string) => void; warn: (msg: string) => void };
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   purgeOrphanedChunks: () => Promise<void>;
   sweepIntervalMs: number;
@@ -66,7 +67,7 @@ function serviceWith(
   const deleted: string[] = [];
   const logs: string[] = [];
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: async (id: string) => {
       if (deleteGate) await deleteGate;
@@ -83,7 +84,6 @@ function serviceWith(
     log: (msg: string) => void logs.push(msg),
     warn: (msg: string) => void logs.push(msg),
   };
-  internals.persistMetadata = () => Promise.resolve();
   internals.purgeOrphanedChunks = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted, logs };
@@ -135,8 +135,11 @@ describe('reel-pending: an unclaimed feed reel upload expires', () => {
     expect((await service.claimReels([CLAIMED], ALICE)).claimed).toEqual([CLAIMED]);
     expect(items[CLAIMED].retentionClass).toBe('reel');
     // A year later, the claimed reel is still not the sweep's.
-    items[CLAIMED].createdAt = Date.now() - 400 * DAY;
-    items[CLAIMED].lastAccessAt = Date.now() - 400 * DAY;
+    items[CLAIMED] = {
+      ...items[CLAIMED],
+      createdAt: Date.now() - 400 * DAY,
+      lastAccessAt: Date.now() - 400 * DAY,
+    };
     await purge(service);
 
     expect(deleted).toEqual([]);

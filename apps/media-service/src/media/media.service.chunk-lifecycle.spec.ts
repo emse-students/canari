@@ -12,6 +12,8 @@
 import * as fs from 'fs-extra';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const OWNER = 'owner-1';
 const SECOND_FILE = Buffer.alloc(1024, 7);
@@ -20,9 +22,8 @@ type Internals = {
   uploadLocks: Map<string, Promise<void>>;
   logger: { log: jest.Mock; warn: jest.Mock; debug: jest.Mock };
   storage: { putFileStream: jest.Mock };
-  meta: { items: Record<string, unknown> };
+  meta: MediaIndex<object>;
   setAccess: jest.Mock;
-  persistMetadata: jest.Mock;
   chunkTempPath: (id: string) => string;
 };
 
@@ -35,9 +36,8 @@ function service(putDelayMs = 0) {
     putFileStream: jest.fn(() => new Promise<void>((resolve) => setTimeout(resolve, putDelayMs))),
   };
   // An empty index: the member's daily bound reads it at assembly.
-  internals.meta = { items: {} };
+  internals.meta = memoryIndex({});
   internals.setAccess = jest.fn();
-  internals.persistMetadata = jest.fn().mockResolvedValue(undefined);
   return { svc, internals };
 }
 

@@ -23,6 +23,8 @@ import {
   stripImageMetadata,
 } from './media.service';
 import { clientRetentionClass } from './media.controller';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const ALICE = 'alice';
 const BOB = 'bob';
@@ -46,14 +48,13 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: {
     put: (id: string, data: Buffer, size: number) => Promise<void>;
     get: (id: string) => Promise<NodeJS.ReadableStream | null>;
     delete: (id: string) => Promise<void>;
   };
   logger: { log: () => void; warn: () => void; debug: () => void };
-  persistMetadata: () => Promise<void>;
 };
 
 const entry = (extra: Partial<Entry> = {}): Entry => ({
@@ -70,7 +71,7 @@ function serviceWith(
   const deleted: string[] = [];
   const stored: string[] = [];
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     put: (id: string) => {
       stored.push(id);
@@ -84,7 +85,6 @@ function serviceWith(
     },
   };
   internals.logger = { log: () => {}, warn: () => {}, debug: () => {} };
-  internals.persistMetadata = () => Promise.resolve();
   return { service, deleted, stored };
 }
 

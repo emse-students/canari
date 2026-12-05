@@ -318,6 +318,16 @@ services:
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?run 'make local-env' - infrastructure/.env carries no GARAGE_SECRET_ACCESS_KEY}
       GARAGE_BUCKET: ${GARAGE_BUCKET:?run 'make local-env' - infrastructure/.env carries no GARAGE_BUCKET}
       MEDIA_MAX_SIZE_MB: "${MEDIA_MAX_SIZE_MB:-50}"
+      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
+      # "Moving the state to Postgres"): the estate's database, through the variables core reads.
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USERNAME: admin
+      DB_PASSWORD: password
+      DB_DATABASE: auth_db
+      # Like core and social here: the local schema is built at boot, from this service's own
+      # migration files (media-index-postgres.ts); refused next to NODE_ENV=production.
+      TYPEORM_SYNCHRONIZE: "1"
       # The live segments' own store, the `live_segments` volume below: a live's segments become its
       # replay, and replays are NEVER backed up (docs/wiki/live-replays.md, D2). backup-objects.sh
       # mounts an allowlist of volumes that does not name it, asserted by backup-sources.test.sh.
@@ -326,6 +336,8 @@ services:
       - media_meta:/app/media_meta
       - live_segments:/app/live_segments
     depends_on:
+      postgres:
+        condition: service_started
       garage:
         condition: service_healthy
 

@@ -1,0 +1,253 @@
+/**
+ * The media index's rows in Postgres (migration `001_media_index.sql` of this service): the store
+ * behind {@link MediaIndex} in every estate. See `media-index.ts` for the design.
+ *
+ * ONE ADVISORY LOCK ORDERS EVERY WRITER. Each section is one transaction that takes
+ * `pg_advisory_xact_lock(MEDIA_INDEX_LOCK)` first, so two replicas' sections never overlap and the
+ * `seq` a write is given (one more than the highest committed) is commit order. The lock is released
+ * by the COMMIT or the ROLLBACK, never by hand, so a process that dies mid-section releases it with
+ * its connection.
+ *
+ * A WAIT FOR THE LOCK IS BOUNDED, AND THE BOUND IS A REFUSAL, NOT A RETRY: `lock_timeout` 5 s turns a
+ * section stuck behind another (a frozen replica holding the lock) into a visible error on the
+ * request that waited, instead of a queue of requests that never ends. Nothing retries it.
+ */
+import { Logger } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import { Pool, type PoolClient, type PoolConfig } from 'pg';
+import type { IndexBackend, IndexChanges, IndexRow, IndexState, IndexWrites } from './media-index';
+import { typeormSynchronize } from '../typeorm-synchronize';
+
+/**
+ * The advisory lock every section takes: one fixed 64-bit key, `canari/media/index` folded to a
+ * number (0x6d65646961696478 is "mediaidx" in ASCII). No other code of this repository takes it.
+ */
+export const MEDIA_INDEX_LOCK = '7882834937584575608';
+
+/** The tables migration 001 creates, checked at boot. */
+const TABLES = ['media_index_entries', 'media_erased_owners'] as const;
+
+/**
+ * The directory of this service's migration files: `src/migrations` beside `src/media` in the
+ * repository, and `/app/src/migrations` in the image (its Dockerfile copies them there), so one path
+ * relative to this file serves both.
+ */
+export function mediaMigrationsDir(): string {
+  return path.resolve(__dirname, '..', '..', 'src', 'migrations');
+}
+
+/**
+ * The pool, from the same `DB_*` variables every other service of the estate reads. `options` is
+ * how the integration spec points it at a throwaway schema.
+ */
+export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: PoolConfig = {}): Pool {
+  const missing = ['DB_HOST', 'DB_USERNAME', 'DB_PASSWORD', 'DB_DATABASE'].filter((k) => !env[k]);
+  if (missing.length > 0) {
+    throw new Error(
+      `media-service holds its index in Postgres and ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} unset - refusing to start`
+    );
+  }
+  return new Pool({
+    host: env.DB_HOST,
+    port: Number.parseInt(env.DB_PORT ?? '5432', 10),
+    user: env.DB_USERNAME,
+    password: env.DB_PASSWORD,
+    database: env.DB_DATABASE,
+    // Sections run one at a time per process; the second connection serves the boot's checks.
+    max: 2,
+    ...extra,
+  });
+}
+
+/** A `seq` column, which `pg` hands back as a string (bigint), as a number. */
+function seqOf(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new Error(`media index: unreadable seq ${String(value)}`);
+  return n;
+}
+
+export class PostgresIndexBackend<E> implements IndexBackend<E> {
+  private readonly logger = new Logger(PostgresIndexBackend.name);
+
+  constructor(private readonly pool: Pool) {}
+
+  /**
+   * Makes sure the tables exist. In an estate they come from the deploy's migrations, and their
+   * absence refuses the boot. Locally and in the CI boot (`TYPEORM_SYNCHRONIZE=1`, the estate-wide
+   * "build the schema here" switch, refused next to `NODE_ENV=production`) this service applies its
+   * own migration files, which are schema-only and idempotent - the same files the deploy applies.
+   */
+  async prepareSchema(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+    if (typeormSynchronize(env)) {
+      const dir = mediaMigrationsDir();
+      const files = fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith('.sql'))
+        .sort();
+      for (const file of files) {
+        this.logger.warn(
+          `[INDEX] applying ${file} here (TYPEORM_SYNCHRONIZE=1: a local or CI schema)`
+        );
+        await this.pool.query(fs.readFileSync(path.join(dir, file), 'utf8'));
+      }
+    }
+    const { rows } = await this.pool.query<{ name: string; present: boolean }>(
+      `SELECT t AS name, to_regclass(t) IS NOT NULL AS present FROM unnest($1::text[]) AS t`,
+      [[...TABLES]]
+    );
+    const absent = rows.filter((r) => !r.present).map((r) => r.name);
+    if (absent.length > 0) {
+      throw new Error(
+        `media index tables absent (${absent.join(', ')}): apps/media-service/src/migrations/001_media_index.sql was not applied to this database - refusing to start`
+      );
+    }
+    this.logger.log('[INDEX] the media index tables are present');
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  /** Runs `fn` in one transaction holding the index lock; rolls back on any throw. */
+  private async inLock<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL lock_timeout = '5s'`);
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [MEDIA_INDEX_LOCK]);
+      const out = await fn(client);
+      await client.query('COMMIT');
+      return out;
+    } catch (err) {
+      await client.query('ROLLBACK').catch((rollbackErr: unknown) => {
+        this.logger.error(
+          `[INDEX] ROLLBACK failed after a failed section (the connection is dropped with it): ${String(rollbackErr)}`
+        );
+      });
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The highest `seq` committed in either table: under the lock, that is every writer's last word. */
+  private async maxSeq(client: PoolClient): Promise<number> {
+    const { rows } = await client.query<{ seq: string }>(
+      `SELECT GREATEST(
+         COALESCE((SELECT max(seq) FROM media_index_entries), 0),
+         COALESCE((SELECT max(seq) FROM media_erased_owners), 0)
+       ) AS seq`
+    );
+    return seqOf(rows[0].seq);
+  }
+
+  async boot(
+    snapshot: { items: Record<string, E>; erasedOwners: Record<string, number> } | null
+  ): Promise<IndexState<E> & { imported: { written: number; removed: number } | null }> {
+    return this.inLock(async (client) => {
+      let imported: { written: number; removed: number } | null = null;
+      if (snapshot) {
+        const seq = (await this.maxSeq(client)) + 1;
+        const items = JSON.stringify(snapshot.items);
+        const erased = JSON.stringify(snapshot.erasedOwners);
+        // The file is the truth: every entry that differs is written, every row it does not name
+        // is removed (a NULL value, so a replica that has not looked still learns of it).
+        const wroteItems = await client.query(
+          `INSERT INTO media_index_entries (media_id, entry, seq)
+           SELECT key::uuid, value, $2::bigint FROM jsonb_each($1::jsonb)
+           ON CONFLICT (media_id) DO UPDATE SET entry = EXCLUDED.entry, seq = EXCLUDED.seq
+           WHERE media_index_entries.entry IS DISTINCT FROM EXCLUDED.entry`,
+          [items, seq]
+        );
+        const removedItems = await client.query(
+          `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint
+           WHERE entry IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys($1::jsonb) AS k WHERE k::uuid = media_id)`,
+          [items, seq]
+        );
+        const wroteErased = await client.query(
+          `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
+           SELECT key, (value #>> '{}')::bigint, $2::bigint FROM jsonb_each($1::jsonb)
+           ON CONFLICT (owner_key) DO UPDATE SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq
+           WHERE media_erased_owners.erased_at IS DISTINCT FROM EXCLUDED.erased_at`,
+          [erased, seq]
+        );
+        const removedErased = await client.query(
+          `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint
+           WHERE erased_at IS NOT NULL AND NOT ($1::jsonb ? owner_key)`,
+          [erased, seq]
+        );
+        imported = {
+          written: (wroteItems.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
+          removed: (removedItems.rowCount ?? 0) + (removedErased.rowCount ?? 0),
+        };
+      }
+      const items = Object.create(null) as Record<string, E>;
+      const erasedOwners = Object.create(null) as Record<string, number>;
+      const entryRows = await client.query<{ media_id: string; entry: E }>(
+        'SELECT media_id, entry FROM media_index_entries WHERE entry IS NOT NULL'
+      );
+      for (const row of entryRows.rows) items[row.media_id] = row.entry;
+      const erasedRows = await client.query<{ owner_key: string; erased_at: string }>(
+        'SELECT owner_key, erased_at FROM media_erased_owners WHERE erased_at IS NOT NULL'
+      );
+      for (const row of erasedRows.rows) erasedOwners[row.owner_key] = seqOf(row.erased_at);
+      return { items, erasedOwners, seq: await this.maxSeq(client), imported };
+    });
+  }
+
+  async transact(
+    since: number,
+    body: (changes: IndexChanges<E>) => IndexWrites<E>
+  ): Promise<number> {
+    return this.inLock(async (client) => {
+      const entryRows = await client.query<{ media_id: string; entry: E | null; seq: string }>(
+        'SELECT media_id, entry, seq FROM media_index_entries WHERE seq > $1::bigint',
+        [since]
+      );
+      const erasedRows = await client.query<{
+        owner_key: string;
+        erased_at: string | null;
+        seq: string;
+      }>('SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE seq > $1::bigint', [
+        since,
+      ]);
+      let watermark = since;
+      const items: Array<IndexRow<E>> = entryRows.rows.map((r) => {
+        watermark = Math.max(watermark, seqOf(r.seq));
+        return [r.media_id, r.entry];
+      });
+      const erasedOwners: Array<IndexRow<number>> = erasedRows.rows.map((r) => {
+        watermark = Math.max(watermark, seqOf(r.seq));
+        return [r.owner_key, r.erased_at === null ? null : seqOf(r.erased_at)];
+      });
+
+      const writes = body({ items, erasedOwners });
+      if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
+
+      // Every row of one section carries the same seq: they are applied together by any reader.
+      const seq = watermark + 1;
+      if (writes.items.length > 0) {
+        await client.query(
+          `INSERT INTO media_index_entries (media_id, entry, seq)
+           SELECT (r->>0)::uuid, NULLIF(r->1, 'null'::jsonb), $2::bigint
+           FROM jsonb_array_elements($1::jsonb) AS r
+           ON CONFLICT (media_id) DO UPDATE SET entry = EXCLUDED.entry, seq = EXCLUDED.seq`,
+          [JSON.stringify(writes.items), seq]
+        );
+      }
+      if (writes.erasedOwners.length > 0) {
+        await client.query(
+          `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
+           SELECT r->>0, (r->>1)::bigint, $2::bigint
+           FROM jsonb_array_elements($1::jsonb) AS r
+           ON CONFLICT (owner_key) DO UPDATE SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq`,
+          [JSON.stringify(writes.erasedOwners), seq]
+        );
+      }
+      return seq;
+    });
+  }
+}

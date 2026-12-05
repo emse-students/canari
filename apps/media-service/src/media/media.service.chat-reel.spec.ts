@@ -19,6 +19,8 @@ import {
   PayloadTooLargeException,
 } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MediaService, isRetentionClass } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -45,7 +47,7 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: {
     log: (msg: string) => void;
@@ -53,7 +55,6 @@ type ServiceInternals = {
     warn: (msg: string) => void;
     error: (msg: string) => void;
   };
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
   uploadLocks: Map<string, Promise<void>>;
@@ -71,14 +72,14 @@ function streamOf(bytes: Buffer) {
   };
 }
 
-/** A service with planted metadata, a recording storage stub and persistence disabled. */
+/** A service over an index holding the planted metadata, and a recording storage stub. */
 function serviceWith(items: Record<string, Entry>, failDeleteOf: string[] = []) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
   const put: Array<{ id: string; bytes: number }> = [];
   const failPut = { value: false };
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       if (failDeleteOf.includes(id)) return Promise.reject(new Error('store refused'));
@@ -109,7 +110,6 @@ function serviceWith(items: Record<string, Entry>, failDeleteOf: string[] = []) 
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
   internals.uploadLocks = new Map();
-  internals.persistMetadata = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted, put, failPut };
 }

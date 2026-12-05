@@ -10,6 +10,8 @@
  * These cases are built around that: what it serves, and - as much - what it must refuse to WRITE.
  */
 import { MediaService } from './media.service';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const UUID_PUBLIC = '11111111-1111-4111-8111-111111111111';
 const UUID_PRIVATE = '22222222-2222-4222-8222-222222222222';
@@ -24,9 +26,8 @@ type MetaEntry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, MetaEntry> };
+  meta: MediaIndex<MetaEntry>;
   storage: { get: (id: string) => Promise<unknown> };
-  persistMetadata: () => Promise<void>;
   logger: { warn: (m: string) => void; log: (m: string) => void };
 };
 
@@ -49,18 +50,14 @@ function streamOf(bytes: Buffer) {
 function serviceWith(items: Record<string, MetaEntry>, storedIds: string[]) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const internals = service as unknown as ServiceInternals;
-  let persistCalls = 0;
-  internals.meta = { items };
+  const backend = new MemoryIndexBackend<MetaEntry>();
+  internals.meta = memoryIndex(items, {}, backend);
   internals.storage = {
     get: (id: string) =>
       Promise.resolve(storedIds.includes(id) ? streamOf(Buffer.from('bytes')) : null),
   };
-  internals.persistMetadata = () => {
-    persistCalls += 1;
-    return Promise.resolve();
-  };
   internals.logger = { warn: () => {}, log: () => {} };
-  return { service, persisted: () => persistCalls };
+  return { service, persisted: () => backend.commits };
 }
 
 describe('MediaService.downloadPublic', () => {

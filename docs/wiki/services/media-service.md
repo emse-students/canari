@@ -297,19 +297,17 @@ Four consequences, all of which matter and none of which are obvious:
   file again). A delete, a moderation or an erasure keeps neither, and the account erasure strips
   the owner from the time-purge tombstones it finds. Tombstones count toward no daily upload bound.
 
-The index is a **JSON file** (`media_meta/media_metadata.json`), not a database table. If it is lost,
+The index is **two Postgres tables** since 2026-12-05 ([below](#moving-the-state-to-postgres-owner-2026-12-05));
+until then it was a JSON file (`media_meta/media_metadata.json`), which is now its rollback snapshot. If an entry is lost,
 `download()`'s `setAccess` re-creates the entry with `createdAt = now`, silently restarting every
 object's clock **and losing its class** - which is why the backfills below run at every boot rather
 than once. Since the allowlist, a lost class means "kept", never "swept".
 
-**It is written atomically and one write at a time (2026-10-11).** `persistMetadata` used to be a bare
-`writeJson` onto the index, called un-awaited from many paths at once: two writes could interleave on
-the one file, and a crash or a full disk mid-write left a truncated JSON that `loadMetadata` cannot
-parse - every entry lost at the next boot. It now writes `media_metadata.json.tmp` and renames it into
-place, and every call queues behind the previous one (`metadataWrites`), so no two writes share the
-temp file and an older snapshot never renames over a newer one. Each write serialises the index as it
-is when its turn comes; a failed write is logged, rejects to its own caller and does not block the
-next. Pinned by `media.service.persist-metadata.spec.ts`.
+**The JSON file was written atomically and one write at a time (2026-10-11).** `persistMetadata` used
+to be a bare `writeJson` onto the index, called un-awaited from many paths at once: two writes could
+interleave on the one file, and a crash mid-write left a truncated JSON - every entry lost at the next
+boot. Its temp-then-rename, queued write survives as the rollback snapshot's (`MediaIndex.queueSnapshot`,
+pinned by `media-index.spec.ts`); `persistMetadata` and its spec went with slice 1.
 
 ### A purged object reads as 410, an absent one as 404 - and both were already typed (measured 2026-10-08)
 
@@ -973,8 +971,8 @@ it: a request authenticated before the expiry can register after that pass start
 calls the route again.
 
 **The record.** `removeAllOwnedBy` writes, in its FIRST synchronous run and before it reads the index,
-`erasedOwners[key] = now` in the media index (`media_metadata.json`, written atomically with the
-entries). `key` is `HMAC-SHA256(K, ownerId)` with `K = HMAC-SHA256(JWT_SECRET,
+`erasedOwners[key] = now` in the media index (the `media_erased_owners` table since 2026-12-05,
+committed in the same section as the read of the entries). `key` is `HMAC-SHA256(K, ownerId)` with `K = HMAC-SHA256(JWT_SECRET,
 "canari/media/erased-owner/v1")`: a PSEUDONYM, not the id, and not a plain digest either - an id
 guessable from the school's directory would be re-identified by hashing the list. The record key is
 derived under its own label, never the raw secret, which already signs the access tokens: one key
@@ -1046,16 +1044,19 @@ so its outbox does not retry an upload no retry can mend.
   carrying no owner name. The erasure cannot attribute it after a restart, and it does not need to:
   its completion registers under the completer's own credential, which the record judges like any
   other, and the 24 h orphan purge (`purgeOrphanedChunks`) removes the staging.
-- *A refusal whose owed delete cannot be written to the index yet* stays a `410`: the tombstone is
-  in memory, the next index write carries it, and the failed write is an ERROR.
+- *A refusal whose owed delete cannot be written to the index* stays a `410`, and the ERROR line says
+  the object is now untracked (the section rolled back, so no half-written tombstone stands): the
+  storage panel's `untracked` count is where it shows. Since 2026-12-05 a database outage is the only
+  way to get here; the JSON era's "the next write carries it" went with the in-memory map.
 - *A session's staging whose removal fails* is a WARN naming the errno, and staging no session claims
   is what the hourly orphan sweep removes - the end is a fact (the session is gone), so no in-line
   retry loop: on the Linux hosts an open handle does not refuse an unlink, and a real fault (EACCES,
   EIO) is not mended by retrying at once.
 
 **The order with the erasure, and why it is never "kept".** The record is written in the same
-synchronous run that starts the erasure, before it reads the index; the registration reads the
-record in the same synchronous run that writes the entry. So a racing upload either registered
+section that starts the erasure, before it reads the index; the registration reads the record in the
+same section that writes the entry (one Postgres transaction under the index lock since 2026-12-05,
+so this holds across two replicas too). So a racing upload either registered
 first - its entry is in the index the erasure reads, and is deleted - or reads the record and is
 refused. The route erases the objects BEFORE it ends the sessions (the reverse order left a window
 for a session opened after the cancel), and it ends the COMPLETED sessions too: their memo serves
@@ -1102,6 +1103,150 @@ returning person's upload - the restart) and `upload-session.service.spec.ts` (t
 closing test, a `complete` between the two halves of the erasure, the race both ways, a person who
 came back, a session opened before, an object stored and never registered - ended by the erasure and
 by a refusal - with no staging-removal WARN allowed).
+
+## Moving the state to Postgres (owner, 2026-12-05)
+
+**The decision.** The release gap of this service ([backlog](../backlog.d/p2-media-service-and-call-service-have-a-gap-on-each-release.md))
+is closed ARCHITECTURALLY: what the service holds in its process or on its own volumes moves into
+Postgres, so that the old and the new container can serve at the same time during a deploy, and the
+service becomes `canari.deploy.replace: overlap` like every other one ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
+No single-writer handover, no downtime window, and no timer or retry papering over two writers. The
+work is several pull requests; each is deployable alone, and the service stays `exclusive` until the
+last one lands.
+
+### The state today, and where it lives
+
+| State | Where | Read by | Shared by two replicas today? |
+| --- | --- | --- | --- |
+| The media index: every object's class, owner, clocks, holds, tombstones | Postgres since slice 1 (was `media_meta/media_metadata.json`, held whole in memory) | almost every route, the sweep, the erasure | **yes, since slice 1** |
+| The erased-owner record (`erasedOwners`) | Postgres since slice 1 (was in the same JSON) | every registering path | **yes, since slice 1** |
+| The daily budgets: `chatReelReservations`, `memberUploadReservations` (bytes reserved, not yet registered) | process memory | every upload's admission | no - two replicas each admit up to the bound |
+| The uploads in flight (`uploadsInFlight`, keeps an erased-owner record past its window) | process memory | the sweep's trim of the records | no |
+| Upload sessions (WP-S1): sidecars, staged parts, the open-session ledger | the `media_upload_sessions` volume + process memory | the session routes, their sweep | no - a part sent to the other replica finds no session |
+| Legacy chunk uploads: `chunks_temp/`, `chunkOwners`, the `.done` memos | the container's filesystem + process memory | the chunk routes, the erasure | no |
+| Live segments | the `live_segments` volume | the live routes, social-service's live sweep | no |
+| The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
+
+### Slice 1: the index (built 2026-12-05)
+
+**Two tables, migration `apps/media-service/src/migrations/001_media_index.sql`.**
+`media_index_entries (media_id uuid PRIMARY KEY, entry jsonb, seq bigint NOT NULL)` and
+`media_erased_owners (owner_key text PRIMARY KEY, erased_at bigint, seq bigint NOT NULL)`, each with
+an index on `seq`. The entry stays one jsonb document: the service already reads and writes whole
+entries, and splitting the twenty fields into columns would turn every class added since 2026-09
+into a migration for no reader. A NULL `entry` (or `erased_at`) is a REMOVAL, never a deleted row
+(below).
+
+**THE SECTION IS THE WHOLE DESIGN** (`media-index.ts`, `media-index-postgres.ts`). Every piece of
+`media.service.ts` that touched the in-memory map in one synchronous run still does, but that run is
+now `meta.section(body)`: ONE transaction that takes `pg_advisory_xact_lock(MEDIA_INDEX_LOCK)`, reads
+every row whose `seq` is above this replica's watermark and applies it to the replica's map, runs the
+synchronous `body`, and writes the rows the body changed with `seq = max + 1`, all before COMMIT. So
+`seq` order is commit order, "every row after my watermark" is exactly what this replica has not
+seen, and two replicas are indistinguishable from ONE process running both request streams: no two
+sections - in one process or in two - ever interleave. Every argument this page makes about "the
+same synchronous run" (the erasure's record against a registration, a sweep's tombstone against a
+claim, a budget check against its reservation) therefore holds across processes UNCHANGED, which is
+why the refactor could keep each of them and only had to draw the section around it.
+
+**Nothing is read outside a section, by construction.** The map is a Proxy that THROWS
+(`IndexOutsideSectionError`) when touched outside one, so a stale read is not a risk the code takes,
+it is a line that cannot be written. Entries are deep-frozen: a change must be an assignment the
+section sees (copy-on-write: `items[id] = { ...entry, x }`), and an in-place edit is a TypeError. A
+body that throws, returns a promise, or whose transaction fails restores every key it changed (an
+undo log, exact because the values are frozen) and commits nothing; the watermark moves only on a
+commit. An `await` between two sections is a point where another replica may write, and the code is
+written for it: every second section RE-JUDGES what it read in the first (the reel purges restore a
+tombstone only if it is still the one they placed, compared by reference; `promoteToPublicAssets`
+re-judges the entry after the decode; `retryPendingDeletes` re-reads before settling).
+
+**A wait for the lock is bounded, and the bound is a refusal.** `SET LOCAL lock_timeout = '5s'`: a
+section stuck behind a frozen holder fails the request that waited with `lock_not_available`, logged,
+never retried. A replica that dies mid-section releases the lock with its connection.
+
+**Throughput.** Sections are serialised globally (one lock); each is a handful of round trips to a
+Postgres on the same host. Uploads are rare (853 in the 60 days read on 2026-11-13); the frequent
+writers are the access clock (one section per download or `touch` batch) and the hourly sweep, which
+runs its candidates' judgement as one section and each expiry as its own. Not yet measured under load:
+the first deploy's p95 on `GET /api/media/:id` against the release before it is the reading.
+
+**What stays the JSON file, and why: the rollback.** After every commit the replica writes
+`media_meta/media_metadata.json` (temp-then-rename, coalesced, captured BETWEEN sections so it only
+holds committed state) carrying `postgresSeq`, the watermark it was taken at. A rollback to a build
+before slice 1 reads it and finds the index as it is. At boot, a file WITHOUT `postgresSeq` was
+written by such a build and is IMPORTED AS THE TRUTH (every differing row upserted, every row it does
+not name marked removed, one WARN with the counts and one naming any row it could not read); a file
+WITH it is ignored, since Postgres already holds everything it says; an unreadable file REFUSES the
+boot rather than import nothing over the table. That makes the first deploy, a rollback, and the
+roll-forward after it all the same code path.
+
+**The boot.** `bootMediaIndex` (the `MEDIA_INDEX` provider) builds a pool from the estate's `DB_*`
+(core-service's variables, `auth_db`; no new secret), checks that both tables exist and REFUSES TO
+START if they do not (naming the migration file), imports the file if due, loads every live row.
+On a deployed estate the tables come from the deploy's migration step, which runs before any
+service is replaced; locally and in CI's boot (`TYPEORM_SYNCHRONIZE=1`) the service applies its own
+`src/migrations` files, the same idempotent files.
+
+**Tests.** `media-index.spec.ts` (the section's guard, rollback, refusal of an async body, two
+replicas over one in-memory store seeing each other's writes and removals, the snapshot, the import);
+`media-index.integration.spec.ts` against a real PostgreSQL in a throwaway schema (the migration twice,
+two replicas over two pools, a section PARKED on the lock a raw client holds and then seeing the other
+replica's claim, the `lock_timeout` refusal, the NULL row, the import), run by `boot-nest-apps` with a
+skip refused; the boot spec round-trips a section; every `media.service.*.spec.ts` runs over the
+in-memory store (`memoryIndex`), which has the Postgres store's semantics.
+
+### The slices after it, in order
+
+Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
+service stays `exclusive` until slice 5.
+
+1. **The index** - built above.
+2. **The process-local ledgers** - the two daily budgets' reservations and `uploadsInFlight`. Today a
+   reservation is a process-memory entry made in the same synchronous run as the check, so two
+   replicas would each admit a member up to the bound (at most twice it, and during an overlap only -
+   which is why slice 1 alone changes nothing: the service is still `exclusive`). They become rows
+   written in the SAME section as the check and removed by the section that registers or releases.
+   A reservation whose process died must be released by a FACT, never a clock: proposed, each replica
+   holds a session-level advisory lock on its own boot id for its whole life, and a section treats the
+   rows of a boot id whose lock nobody holds as released. Settled in that slice's review.
+3. **The upload sessions** - the sidecar becomes a row (owner, size, parts received, state), the
+   open-session ledger a query on it, and the staged parts move to the object store as multipart
+   parts (Garage speaks S3 multipart), so any replica can take the next part and the
+   `media_upload_sessions` volume goes. The legacy chunk route (`chunks_temp`, `chunkOwners`) is
+   either moved the same way or retired if no client still uses it (measured first: its route logs).
+4. **The live segments** - **NEEDS AN OWNER DECISION, parked in [open-questions](../open-questions.md).**
+   Segments in Postgres would enter `pg_dump`, and decision D2 says replays are NEVER backed up
+   ([live-replays](../live-replays.md)). The options are the object store under a prefix the backup
+   excludes (the replay purge already deletes by prefix), or a volume shared by both replicas. Nothing
+   in slices 1-3 depends on the answer.
+5. **The flip** - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
+   longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
+   shared volume), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`
+   mounts that two replicas cannot share, and turn the label to `overlap` with the drain the other
+   services carry (`drainOnSigterm` is already wired). The deploy's resolver report stops naming the
+   gap; that line's absence on the first release carrying it is the reading.
+
+### call-service
+
+Handled on 2026-12-02 and not part of this move: it is `overlap` under the contract that a release
+ends the calls it carries ([call-service](call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)),
+because a room holds live peer connections that cannot move between processes.
+
+### The migration rules every slice follows
+
+- **Additive only in the slice that ships the code reading it.** A new table or a new nullable
+  column; the old build ignores it, so the release can be rolled back with no schema step.
+- **`SET lock_timeout = '5s'` at the top of every file**, and nothing that takes a lock on an
+  existing busy table for long (no `ALTER ... SET NOT NULL` on a populated table, no index built
+  without `CONCURRENTLY` on one).
+- **Idempotent** (`IF NOT EXISTS`, upserts): the deploy ledger replays a file whose predecessor
+  failed mid-run, and the local estate replays every replayable file at each start
+  (`infrastructure/local/migrations-local-replay.txt`, regenerated by
+  `bun infrastructure/local/migration-class.mjs --write`).
+- **Anything destructive is HELD** ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)):
+  a `DROP`, a `DELETE` of rows, a type change ships only with its approval line merged by the owner
+  or by the lead under the 2026-11-03 delegation, after an adversarial review and a pass on dev, and
+  in a LATER release than the code that stopped reading what it drops. Slice 1 drops nothing.
 
 ## The test suite runs each file in a temporary directory (2026-11-09)
 
@@ -1151,6 +1296,8 @@ through the variable.
 | `MEDIA_UPLOAD_SESSION_MAX_OPEN`         | no       | Open sessions per member (default 4)                                                                                                                                                                         |
 | `MEDIA_UPLOAD_SESSION_MAX_STAGED_BYTES` | no       | Total declared size of open sessions (default 2 GiB)                                                                                                                                                         |
 | `LIVE_SEGMENTS_DIR`                     | no       | The live segments' own store (default `./live_segments`); both estates mount the `live_segments` volume at `/app/live_segments` - never backed up ([live-replays](../live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)) |
+| `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` | yes | The estate's Postgres (`auth_db`), where the index lives since 2026-12-05: the same variables core-service reads, no new secret. One missing refuses the boot |
+| `TYPEORM_SYNCHRONIZE`                   | no       | `1` on the local estate and the CI boot only: the boot applies this service's own `src/migrations` files (refused next to `NODE_ENV=production`, `typeorm-synchronize.ts`); every deployed estate gets them from the deploy's migration step |
 | `LIVE_ENABLED`                          | no       | `true` opens the two live segment routes; anything else is a 404. Rendered `true` on both estates since 2026-10-30; `lives_mode` closes the routes at runtime ([lives](lives.md)) |
 
 **Every one of these was named `MINIO_*` until 2026-08-18**, four days after the store itself
