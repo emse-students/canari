@@ -781,6 +781,13 @@ Journaling them would need a fourth peer set (the community's moderators) and a 
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
 
+## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
+
+Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+the object store under a `live/` prefix the object backup excludes, the recommended option taken
+under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
+Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.
+
 ## What does the school's mail server accept from one address, and one account? (parked 2026-12-05)
 
 **The facts** ([lot 4c](mail-client-transport.md#spread-over-the-round-what-one-address-costs-the-schools-mail-server)):

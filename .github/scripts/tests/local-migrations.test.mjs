@@ -59,6 +59,11 @@ const mustSkip = {
   'a CREATE TABLE next to an INSERT': 'CREATE TABLE IF NOT EXISTS t (a int); INSERT INTO t VALUES (1);',
   'a column type change': 'ALTER TABLE t ADD COLUMN IF NOT EXISTS a int, ALTER COLUMN b TYPE text;',
   'a RENAME': 'ALTER TABLE t RENAME TO u;',
+  'a constraint dropped, then a column': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c, DROP COLUMN a;',
+  'a constraint dropped without IF EXISTS': 'ALTER TABLE t DROP CONSTRAINT c;',
+  'a column dropped glued after a constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c,DROP"a";',
+  'a CASCADE glued to a quoted constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS "c"CASCADE;',
+  'a CASCADE after a constraint': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c CASCADE;',
   'an unbalanced BEGIN': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int);',
   'a psql meta-command': '\\gexec',
   'an E-string whose \' hides a DELETE (reviewed repro)': "COMMENT ON TABLE t IS E'it\\''; DELETE FROM t; COMMENT ON TABLE t IS 'x';",
@@ -76,6 +81,7 @@ const mustReplay = {
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
   'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',
+  'a constraint dropped if it exists': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS t_name_check;',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);
 

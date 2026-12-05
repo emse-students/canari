@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { MEDIA_INDEX } from './media/media.service';
+import type { MediaIndex } from './media/media-index';
 
 /**
  * THE ONLY TEST IN THIS REPOSITORY THAT CONSTRUCTS THE REAL APPLICATION.
@@ -30,9 +32,11 @@ import { AppModule } from './app.module';
  * that social-service and media-service did not have until this was added, which is why they had
  * been shipping 111 and 9 compiled test artefacts into their production images.
  *
- * WHAT IT WRITES: media-service has no TypeORM and no schema, so `TYPEORM_SYNCHRONIZE` means nothing
- * here (its siblings' boot specs carry the database warning). What it reaches is the S3 endpoint the
- * `boot-nest-apps` job starts for it, a throwaway like every service container in CI.
+ * WHAT IT WRITES: media-service has no TypeORM, but since slice 1 of the move to Postgres (owner,
+ * 2026-12-05) it holds its index there through `pg`: with `TYPEORM_SYNCHRONIZE=1` the boot applies
+ * this service's own migration files (`src/migrations`, schema-only, idempotent) to the disposable
+ * database, as the local estate does. It also reaches the S3 endpoint the `boot-nest-apps` job starts
+ * for it, a throwaway like every service container in CI.
  */
 describe('the real AppModule boots', () => {
   it('constructs every module, answers on its health route, and shuts down', async () => {
@@ -50,6 +54,15 @@ describe('the real AppModule boots', () => {
       const response = await fetch(`http://127.0.0.1:${port}/api/health`);
 
       expect(response.status).toBe(200);
+
+      // THE QUERY GATE: a section round-trips through the tables the boot just applied - the write,
+      // the lock, and the read of another writer's rows (none here) in one transaction.
+      const index = app.get<MediaIndex<{ probe: true }>>(MEDIA_INDEX);
+      const probe = '00000000-0000-4000-8000-000000000b00';
+      await index.section(() => {
+        index.items[probe] = { probe: true };
+      });
+      expect(await index.section(() => index.items[probe])).toEqual({ probe: true });
     } finally {
       // Closing matters as much as opening: it is what proves the module's own shutdown hooks run,
       // and a leaked handle here is a leaked handle in production.
@@ -59,15 +72,17 @@ describe('the real AppModule boots', () => {
     // on a hang, not a wait anybody expects to use.
   }, 120_000);
 
-  it('still has no ORM, which is why it carries no query gate', () => {
+  it('still has no ORM: its query gate is the section above, not an entity walk', () => {
     // ITS THREE SIBLINGS RUN A REAL `find` THROUGH EVERY REGISTERED ENTITY HERE, and this service
-    // does not, for one reason: it declares no `typeorm` and holds no entity. That is a fact about
-    // today's manifest, not a law, so it is ASSERTED rather than left as a comment - the day someone
-    // gives media-service a database, this fails and names the test that has to come with it.
+    // does not, for one reason: it declares no `typeorm` and holds no entity - its two tables are
+    // read and written through `pg` by `media-index-postgres.ts`, and the boot above round-trips them.
+    // ASSERTED rather than left as a comment: the day someone gives media-service an ORM, this fails
+    // and names the gate that has to come with it.
     const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>;
     };
 
     expect(manifest.dependencies?.typeorm).toBeUndefined();
+    expect(manifest.dependencies?.pg).toBeDefined();
   });
 });

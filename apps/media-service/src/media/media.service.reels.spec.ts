@@ -8,6 +8,8 @@
  * worker's idempotence and its per-item isolation are built on those words.
  */
 import { MediaService, isRetentionClass } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const ALICE = 'alice';
 const BOB = 'bob';
@@ -32,13 +34,12 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: {
     delete: (id: string) => Promise<void>;
     listObjects: () => Promise<Array<{ id: string; size: number; lastModifiedMs: number | null }>>;
   };
   logger: { log: (msg: string) => void; warn: (msg: string) => void };
-  persistMetadata: () => Promise<void>;
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
 };
@@ -57,7 +58,7 @@ function serviceWith(
   const service = Object.create(MediaService.prototype) as MediaService;
   const deleted: string[] = [];
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     delete: (id: string) => {
       if (failing.includes(id)) return Promise.reject(new Error('garage refused'));
@@ -72,7 +73,6 @@ function serviceWith(
       ),
   };
   internals.logger = { log: () => {}, warn: () => {} };
-  internals.persistMetadata = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted };
 }

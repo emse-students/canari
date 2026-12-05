@@ -1081,7 +1081,8 @@
               pour lui dire de l'envoyer à nouveau ; elle est effacée avec le compte. Quand un compte
               est supprimé, une empreinte de son identifiant calculée avec une clé secrète (HMAC) est
               gardée un jour avec l'heure de la suppression : c'est une donnée pseudonyme, qui sert à
-              refuser un envoi de fichier commencé avant la suppression et qui se terminerait après
+              refuser un envoi de fichier commencé avant la suppression et qui se terminerait après. Passé
+              ce jour, il n'en reste qu'une marque d'effacement sans l'heure, supprimée 7 jours plus tard.
             </td>
           </tr>
           <tr>

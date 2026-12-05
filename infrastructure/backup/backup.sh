@@ -96,21 +96,27 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$BACKUP_DIR"
 log "Demarrage de la sauvegarde -> $ARCHIVE_PATH"
 
-# ── 1. PostgreSQL Canari (auth_db) ────────────────────────────────────────────
-# Dump logique coherent via le conteneur (auth socket trust, pas de mot de passe).
-log "Dump PostgreSQL auth_db…"
-# La recette est dans dump-auth-db.sh, partagee avec le deploiement (sauvegarde juste avant une
-# migration approuvee par le proprietaire) ; elle verifie aussi le flux avec gzip -t.
-dump_auth_db "$STAGE/postgres_auth_db.sql.gz" "${DC[@]}" ||
-  fail "dump PostgreSQL auth_db impossible ou tronque"
-
-# ── 2. Metadonnees media-service ──────────────────────────────────────────────
+# ── 1. Metadonnees media-service ──────────────────────────────────────────────
+# AVANT le dump d auth_db, et c est voulu (2026-12-05) : l index des medias vit dans auth_db, et ce
+# volume n en garde que l instantane de repli (media_metadata.json, marque postgresSeq). Pris en
+# premier, l instantane n est jamais EN AVANCE sur le dump qui le suit : une restauration de cette
+# archive ne remet jamais un fichier qui nomme des lignes que la base restauree n a pas. Les lignes
+# ecrites entre les deux sont dans le dump, ce qui est l ordre normal. L ordre inverse est detecte
+# au demarrage (WARN, fichier mis de cote, jamais importe), docs/wiki/services/media-service.md.
 log "Archivage du volume media_meta…"
 docker run --rm \
   -v "${CANARI_COMPOSE_PROJECT}_media_meta":/data:ro \
   -v "$STAGE":/out \
   alpine:latest \
   tar czf /out/media_meta.tar.gz -C /data .
+
+# ── 2. PostgreSQL Canari (auth_db) ────────────────────────────────────────────
+# Dump logique coherent via le conteneur (auth socket trust, pas de mot de passe).
+log "Dump PostgreSQL auth_db…"
+# La recette est dans dump-auth-db.sh, partagee avec le deploiement (sauvegarde juste avant une
+# migration approuvee par le proprietaire) ; elle verifie aussi le flux avec gzip -t.
+dump_auth_db "$STAGE/postgres_auth_db.sql.gz" "${DC[@]}" ||
+  fail "dump PostgreSQL auth_db impossible ou tronque"
 
 # ── 3. Authentik (stack miconnect) ────────────────────────────────────────────
 # DEPUIS LE 2026-06-22 CETTE STACK N EST PLUS SUR CETTE MACHINE : elle a sa
