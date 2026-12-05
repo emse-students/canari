@@ -737,4 +737,4 @@ finally:
     User.objects.filter(username__startswith=PREFIX).delete()
     User.objects.filter(username__startswith="alumni-991").delete()
     FlowToken.objects.filter(identifier__startswith="consent-e2e-").delete()
-print("CONSENT-OK")
+ak_marker("CONSENT-OK")

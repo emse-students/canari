@@ -135,4 +135,4 @@ status, body = redeem(authorize(None), verifier)
 refused("unchallenged code, a verifier", status, body)
 
 user.delete()
-print("PKCE-OK")
+ak_marker("PKCE-OK")

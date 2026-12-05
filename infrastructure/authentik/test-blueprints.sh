@@ -144,7 +144,7 @@ SQL
 from authentik.admin.utils import get_system_settings
 got = get_system_settings().base_url
 assert got == "$rendered", f"the Base URL setting after the upgrade is {got!r}, not the rendered variable (the outpost names https://stale.example.test)"
-print("BASE-URL-OK")
+ak_marker("BASE-URL-OK")
 PY
       echo "::error::the upgrade to $current_image did not fill the Base URL setting from AUTHENTIK_WEB__BASE_URL"
       exit 1
@@ -197,7 +197,7 @@ bound = [(b.order, b.stage.name) for b in FlowStageBinding.objects.filter(target
 assert bound == [(10, "miconnect-logout-redirect-mino")], f"MinoWiki's sign-out runs {bound}"
 stage = RedirectStage.objects.get(name="miconnect-logout-redirect-mino")
 assert (stage.mode, stage.target_static) == ("static", "https://mino.emse.fr/"), (stage.mode, stage.target_static)
-print("ARCHIVES-RETIRED-OK")
+ak_marker("ARCHIVES-RETIRED-OK")
 PY
   echo "::error::Archives MINO is not fully retired by the blueprints - read the assertion above"
   exit 1
@@ -349,7 +349,7 @@ if len(revoked) != 1:
     raise SystemExit(f"{len(revoked)} revocation Event(s), not exactly one")
 older = Event.objects.create(action="model_updated", app="test", user={"pk": editor.pk, "username": editor.username}, context={"model": {"app": "authentik_core", "model_name": "user"}, "http_request": {"path": "/api/v3/core/users/1/", "method": "PATCH"}}, client_ip="127.0.0.1")
 Event.objects.filter(pk=older.pk).update(created=revoked[0].created - timedelta(seconds=1))
-print("CUTOFF-PLANTED")
+ak_marker("CUTOFF-PLANTED")
 PY
     echo "::error::the upgrade did not record exactly one revocation Event, or the pre-cutoff PATCH could not be planted"
     exit 1
@@ -466,7 +466,7 @@ if problems:
     for p in problems:
         print("  -", p)
     raise SystemExit("a SAML source is unsigned, weakly signed, or enabled without a certificate")
-print("SAML-SOURCES-OK")
+ak_marker("SAML-SOURCES-OK")
 PY
   echo "::error::a SAML source is unsigned, weakly signed, or enabled without a verification certificate - read the assertion above"
   exit 1
@@ -537,7 +537,7 @@ if not target.startswith(redirect):
     target = body.get("to", "")
     assert target.startswith(redirect), f"authorizing on dev was refused: {json.dumps(body)[:400]}"
 assert "code" in parse_qs(urlparse(target).query), target
-print("LOGIN-POLISH-OK")
+ak_marker("LOGIN-POLISH-OK")
 PY
   echo "::error::the CAS button name or the hidden dev tiles are wrong - read the assertion above"
   exit 1
@@ -705,7 +705,7 @@ finally:
     outsider.delete()
     member.delete()
     reader.delete()
-print("RESEAU-APP-OK")
+ak_marker("RESEAU-APP-OK")
 PY
   echo "::error::the Reseau console's provider or its group gate is wrong - read the assertion above"
   exit 1
