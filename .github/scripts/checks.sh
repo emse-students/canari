@@ -138,7 +138,16 @@ check_frontend_prepare() {
 }
 
 check_frontend_lint() {
-  (cd frontend && bun run lint && bun run check && bun run format:check)
+  (cd frontend && bun run lint) || return 1
+  # `bun run check` pins its own heap (see the `check` script); a V8 abort (SIGABRT, 134) still
+  # means the type graph outgrew it, so name that cause rather than leaving a bare failure.
+  local rc=0
+  (cd frontend && bun run check) || rc=$?
+  if [ "$rc" -eq 134 ] || [ "$rc" -eq 133 ]; then
+    echo "svelte-check ran out of memory (V8 heap abort, exit $rc): raise --max-old-space-size in frontend/package.json 'check' scripts" >&2
+  fi
+  [ "$rc" -eq 0 ] || return "$rc"
+  (cd frontend && bun run format:check)
 }
 
 check_dead_code() {
