@@ -56,19 +56,17 @@ export class SmokeError extends Error {
 
 /**
  * The response headers that separate one hop from the next, read from an ALLOWLIST: a server or
- * proxy banner, the edge's request or ray id, an upstream status, a retry hint. Never cookies,
+ * proxy product, the edge's request or ray id, an upstream status, a retry hint. Never cookies,
  * authorization or anything a body carries, so a failure line is safe to print in a public log.
  */
 export const HOP_HEADERS = [
   'server',
-  'via',
   'cf-ray',
   'cf-cache-status',
   'x-request-id',
   'x-correlation-id',
   'x-envoy-upstream-service-time',
   'x-upstream-status',
-  'x-powered-by',
   'retry-after',
   'content-type',
 ];
@@ -76,14 +74,19 @@ export const HOP_HEADERS = [
 /**
  * The evidence that names the hop which answered a failed request: which side it was (`idp` or
  * `app`), the method and path (never the host or query), the status, the elapsed time of THAT request
- * and the allowlisted headers. A bare gateway timeout and an application error differ exactly here.
+ * and the allowlisted headers (`server` reduced to its product token, values sanitised). A bare gateway timeout and an application error differ exactly here.
  * @param {Response} res
  * @param {{ side: string, method: string, path: string, ms: number }} meta
  */
 export function hopEvidence(res, { side, method, path, ms }) {
   const seen = HOP_HEADERS.flatMap((name) => {
-    const value = res.headers.get(name);
-    return value ? [`${name}=${value.slice(0, 80)}`] : [];
+    const raw = res.headers.get(name);
+    if (!raw) return [];
+    // `server` keeps its product token only: a version or a hostname is reconnaissance in a public log.
+    const value = name === 'server' ? (/^[A-Za-z][A-Za-z0-9_-]*/.exec(raw)?.[0] ?? '') : raw;
+    // Printable ASCII only, and `%` neutralised: a header must not be able to inject a workflow command.
+    const safe = value.replace(/[^ -~]|%/g, '?').slice(0, 80);
+    return safe ? [`${name}=${safe}`] : [];
   });
   const headers = seen.length > 0 ? seen.join('; ') : 'none of the identifying headers present';
   return `HTTP ${res.status} from ${side} ${method} ${path} after ${ms} ms [${headers}]`;
@@ -256,7 +259,7 @@ export async function smokeLogin(o) {
   const jar = new Jar();
   const stages = [];
 
-  const appOrigin = origin.replace(/\/+$/, '');
+  const appOrigin = new URL(origin).origin;
   /** What each response needs to name its hop: filled by `timed`, read by `evidenceOf`. */
   const meta = new WeakMap();
 
@@ -278,7 +281,7 @@ export async function smokeLogin(o) {
     } catch (err) {
       throw new SmokeError(
         'transport',
-        `no response from ${where.side} ${where.method} ${where.path} after ${Date.now() - started} ms (${err?.name ?? 'error'})`
+        `no response from ${where.side} ${where.method} ${where.path} after ${Date.now() - started} ms (${err?.name ?? 'error'}${(err?.cause?.code ?? err?.code) ? `, ${err?.cause?.code ?? err?.code}` : ''})`
       );
     }
     meta.set(res, { ...where, ms: Date.now() - started });

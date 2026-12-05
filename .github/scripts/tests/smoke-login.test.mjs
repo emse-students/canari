@@ -221,6 +221,11 @@ function fake(mode) {
       const url = new URL(req.url);
       if (url.pathname === '/api/auth/oidc/callback') {
         if (mode === 'callback-500') return new Response('boom', { status: 500 });
+        if (mode === 'callback-502')
+          return new Response('bad gateway', {
+            status: 502,
+            headers: { server: 'edge-x/9.9', 'x-request-id': 'req-app-1' },
+          });
         return Response.json({ access_token: 't', user: { id: 'u1' } });
       }
       if (url.pathname === '/api/auth/verify') {
@@ -240,13 +245,14 @@ function fake(mode) {
 async function run(
   mode,
   creds = { username: 'smoke', password: PASSWORD },
-  flowSlug = 'password-login'
+  flowSlug = 'password-login',
+  mapOrigin = (o) => o
 ) {
   const f = fake(mode);
   const lines = [];
   try {
     const out = await smokeLogin({
-      origin: f.backendOrigin,
+      origin: mapOrigin(f.backendOrigin),
       idpUrl: f.idpOrigin,
       clientId: 'cid',
       ...creds,
@@ -476,8 +482,15 @@ check(
 const hopCases = [
   {
     status: 502,
-    headers: { server: 'gateway-a', via: '1.1 proxy-a' },
-    expect: ['server=gateway-a', 'via=1.1 proxy-a'],
+    headers: { server: 'gateway-a', via: '1.1 10.0.0.5 (host.internal)' },
+    expect: ['server=gateway-a'],
+    absent: ['10.0.0.5', 'host.internal', 'via='],
+  },
+  {
+    status: 502,
+    headers: { server: 'nginx/1.27.3' },
+    expect: ['server=nginx'],
+    absent: ['1.27.3'],
   },
   {
     status: 504,
@@ -531,6 +544,10 @@ for (const c of hopCases) {
     `HTTP ${c.status}: the failure carries its own identifying headers`
   );
   check(
+    (c.absent ?? []).every((a) => !msg.includes(a)),
+    `HTTP ${c.status}: no version, address, hostname or via value reaches the line`
+  );
+  check(
     !/SECRET|sess=|authorization/i.test(msg) &&
       !msg.includes('127.0.0.1') &&
       !msg.includes(PASSWORD),
@@ -581,6 +598,44 @@ for (const c of hopCases) {
       err.stage === 'transport' &&
       /no response from idp GET .* after \d+ ms/.test(err.message),
     'a request with no answer at all is named as a transport failure with its elapsed time'
+  );
+}
+
+// --- side=app, a normalised origin, and a header that tries to inject a workflow command
+{
+  const r = await run('callback-502');
+  check(
+    r.err instanceof SmokeError &&
+      r.err.stage === 'oidc-callback' &&
+      r.err.message.includes('HTTP 502 from app POST /api/auth/oidc/callback') &&
+      r.err.message.includes('server=edge-x') &&
+      !r.err.message.includes('9.9') &&
+      r.err.message.includes('x-request-id=req-app-1'),
+    'a 502 on the callback is named as the app side, with its product and request id'
+  );
+  const mixed = await run(
+    'callback-502',
+    undefined,
+    'password-login',
+    (o) => `${o.replace('http://', 'HTTP://')}/`
+  );
+  check(
+    mixed.err instanceof SmokeError &&
+      mixed.err.message.includes('HTTP 502 from app POST /api/auth/oidc/callback'),
+    'a mixed-case origin with a trailing slash is still labelled app, never idp'
+  );
+  const injected = hopEvidence(
+    new Response(null, {
+      status: 502,
+      headers: { 'x-request-id': 'a%0A::error::pwn' + String.fromCharCode(233, 9) },
+    }),
+    { side: 'app', method: 'GET', path: '/p', ms: 1 }
+  );
+  check(
+    !/[^ -~]/.test(injected) &&
+      !injected.includes('%') &&
+      !injected.includes(String.fromCharCode(10)),
+    'a header value is reduced to printable ASCII with % neutralised'
   );
 }
 
