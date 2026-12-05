@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import { parseBuildStamp } from '../../tools/cross-client-harness/buildstamp.mjs';
+import { ROUTE_TABLE, routeProblems } from './ssr-routes.mjs';
 
 /** The page `Dockerfile.frontend-ssr`'s HEALTHCHECK fetches; the probe asks for the same one. */
 const HEALTHCHECK_PATH = '/login';
@@ -52,10 +53,15 @@ const LISTENING = /^Listening on (http:\/\/\S+)/;
  * `test-frontend` job has none of its own, so GitHub's default would hold it for six hours.
  *
  * @param {string} buildDir the adapter-node `build/` directory
+ * With `routes` (the main gate passes {@link ROUTE_TABLE}), the same process is then asked each of
+ * those pages (`ssr-routes.mjs`): ONE server, one spawn, one ready line. The server's own output is
+ * printed in a collapsed group even on success, so a `[SEO] DEGRADED` line is read, not lost.
+ *
  * @param {string} [nodeBin] the node executable
+ * @param {Array<[string, number]> | null} [routes] the pages to ask once the server is listening
  * @returns {Promise<string[]>} one sentence per failure; empty when the server started and answered
  */
-export async function ssrStartProblems(buildDir, nodeBin = 'node') {
+export async function ssrStartProblems(buildDir, nodeBin = 'node', routes = null) {
   const root = mkdtempSync(join(tmpdir(), 'ssr-start-'));
   const app = join(root, 'app');
   cpSync(buildDir, app, { recursive: true });
@@ -64,9 +70,19 @@ export async function ssrStartProblems(buildDir, nodeBin = 'node') {
   const env = { ...process.env, NODE_ENV: 'production', PORT: '0', HOST: '127.0.0.1' };
   delete env.NODE_PATH;
   delete env.NODE_OPTIONS;
+  // NO BACKEND, ON PURPOSE: a runner's own backend address or secret would turn the routes' generic
+  // heads into enriched ones, and the gate would prove a path production does not take without one.
+  for (const name of ['SOCIAL_SERVICE_URL', 'CORE_SERVICE_URL', 'INTERNAL_SECRET', 'ORIGIN']) {
+    delete env[name];
+  }
   const child = spawn(nodeBin, ['index.js'], { cwd: app, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
-  child.stderr.on('data', (chunk) => (stderr += chunk));
+  let output = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+    output += chunk;
+  });
+  child.stdout.on('data', (chunk) => (output += chunk));
   const exited = new Promise((resolve) => child.on('close', (code) => resolve({ code })));
   try {
     const ready = await new Promise((resolve) => {
@@ -92,10 +108,13 @@ export async function ssrStartProblems(buildDir, nodeBin = 'node') {
         `the SSR server answered ${HEALTHCHECK_PATH} with ${res.status}, not 200 - the image's healthcheck would fail: ${stderr.trim()}`,
       ];
     }
-    return [];
+    return routes ? await routeProblems(ready.url, routes) : [];
   } finally {
     child.kill();
     await exited;
+    if (routes) console.log(`::group::SSR server output
+${output.trim()}
+::endgroup::`);
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -148,11 +167,11 @@ if (import.meta.main) {
   }
   const problems = [
     ...buildProblems(frontendDir, sha),
-    ...(await ssrStartProblems(join(frontendDir, 'build'))),
+    ...(await ssrStartProblems(join(frontendDir, 'build'), 'node', ROUTE_TABLE)),
   ];
   for (const p of problems) console.error(`::error::${p}`);
   if (problems.length > 0) process.exit(1);
   console.log(
-    `[frontend-build] ok - the build names ${sha.slice(0, 9)}, carries its wasm and protobuf module, and its server starts with no node_modules`
+    `[frontend-build] ok - the build names ${sha.slice(0, 9)}, carries its wasm and protobuf module, and its server starts with no node_modules and answers each kind of page`
   );
 }
