@@ -962,12 +962,6 @@ export async function replayConversationHistory(params: {
      * are the two readings a reader needs, and only a number tells them apart.
      */
     let evictedFramesSkipped = 0;
-    /**
-     * Frames of a group this device holds no state for yet (`group-unknown`): a fresh device meets
-     * hundreds of one group's frames before its join lands. Counted and said ONCE at the page's end,
-     * never per frame - the page is consumed as before, only the burst of identical lines is gone.
-     */
-    let groupUnknownFrames = 0;
     const myDeviceId = mlsService.getDeviceId();
     // The store of mutations that came before their message, reached through this replay's own
     // accessors: the conversation is filed under `contactName` in memory and under `id` at rest.
@@ -1386,10 +1380,6 @@ export async function replayConversationHistory(params: {
             markSeen(rowKey);
             continue;
           }
-          if (kind === 'group-unknown') {
-            groupUnknownFrames++;
-            continue;
-          }
           if (kind === 'evicted') {
             // A frame for a group this device was REMOVED from. Unreadable for good, exactly like
             // the two below - but it is NOT a loss and must not be counted as one: we are not
@@ -1678,12 +1668,6 @@ export async function replayConversationHistory(params: {
     // After the bodies and the post-save pass: each deferred mutation onto the row the store now
     // holds (one batched read), and only those whose target is still absent are parked.
     await settleWalkedMutations(pendingDeps, id, walked);
-
-    if (groupUnknownFrames > 0) {
-      console.info(
-        `[HISTORY] ${groupUnknownFrames} frame(s) of ${id.slice(0, 8)}... skipped: this device holds no state for the group yet (its join has not landed)`
-      );
-    }
 
     if (mlsUpdated) {
       log(
