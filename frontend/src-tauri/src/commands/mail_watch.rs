@@ -50,47 +50,100 @@ pub(crate) const MAIL_WATCH_DIR: &str = "mail_watch";
 /// The cursor text a page may store: an address and a number in JSON, never more.
 const MAX_CURSOR_LEN: usize = 1024;
 
-/// The cursor file of `user_id` in `dir`, or an error for an id outside the account allowlist
+/// The list of the mail notices the PAGE's watcher shows (iOS), at most this long: two arrays of at
+/// most 50 item ids each in JSON (`mailShownNotices.ts`), never a subject or a sender.
+const MAX_SHOWN_LEN: usize = 4096;
+
+/// One of the page watcher's per-account files: its cursor, or the list of the notices it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchFile {
+    /// `cursor_<id>.json`, which Android's native watcher reads too.
+    Cursor,
+    /// `page_shown_<id>.json`: the notices the PAGE posted (iOS), rechecked at every wake-up
+    /// (docs/wiki/mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01). Not
+    /// `shown_<id>.json`, which is the Android native watch's own list, in its own form.
+    PageShown,
+}
+
+impl WatchFile {
+    fn name(self, user_id: &str) -> String {
+        match self {
+            WatchFile::Cursor => format!("cursor_{user_id}.json"),
+            WatchFile::PageShown => format!("page_shown_{user_id}.json"),
+        }
+    }
+
+    fn max_len(self) -> usize {
+        match self {
+            WatchFile::Cursor => MAX_CURSOR_LEN,
+            WatchFile::PageShown => MAX_SHOWN_LEN,
+        }
+    }
+}
+
+/// The `kind` file of `user_id` in `dir`, or an error for an id outside the account allowlist
 /// (refused, never sanitised: a sanitised id names another account's file).
-fn cursor_path(dir: &Path, user_id: &str) -> Result<std::path::PathBuf, String> {
+fn watch_path(dir: &Path, user_id: &str, kind: WatchFile) -> Result<std::path::PathBuf, String> {
     if !super::storage::is_wipeable_account_id(user_id) {
         return Err("an account id outside the allowlist".into());
     }
-    Ok(dir
-        .join(MAIL_WATCH_DIR)
-        .join(format!("cursor_{user_id}.json")))
+    Ok(dir.join(MAIL_WATCH_DIR).join(kind.name(user_id)))
+}
+
+/// The cursor file of `user_id` in `dir` ([`watch_path`]).
+fn cursor_path(dir: &Path, user_id: &str) -> Result<std::path::PathBuf, String> {
+    watch_path(dir, user_id, WatchFile::Cursor)
+}
+
+/// The `kind` text of `user_id`, `None` when none was written.
+pub(crate) fn read_watch_file(
+    dir: &Path,
+    user_id: &str,
+    kind: WatchFile,
+) -> Result<Option<String>, String> {
+    let path = watch_path(dir, user_id, kind)?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read {kind:?}: {e}")),
+    }
+}
+
+/// Writes the `kind` text of `user_id` ATOMICALLY (a sibling file renamed over it): a process killed
+/// mid-write leaves the old text or the new one, never half of one. The temp file's bytes are synced
+/// BEFORE the rename (a power loss after it must not expose a renamed but empty file), and on unix
+/// the directory after it (the rename itself is durable only once its directory entry is).
+pub(crate) fn write_watch_file(
+    dir: &Path,
+    user_id: &str,
+    kind: WatchFile,
+    value: &str,
+) -> Result<(), String> {
+    use std::io::Write as _;
+    if value.len() > kind.max_len() {
+        return Err(format!("a {kind:?} of {} bytes", value.len()));
+    }
+    let path = watch_path(dir, user_id, kind)?;
+    let parent = path.parent().ok_or("no parent")?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("create {kind:?}: {e}"))?;
+    file.write_all(value.as_bytes())
+        .map_err(|e| format!("write {kind:?}: {e}"))?;
+    file.sync_all().map_err(|e| format!("sync {kind:?}: {e}"))?;
+    drop(file);
+    std::fs::rename(&tmp, &path).map_err(|e| format!("rename {kind:?}: {e}"))?;
+    sync_dir(parent)
 }
 
 /// The cursor text of `user_id`, `None` when none was written.
 pub(crate) fn read_cursor(dir: &Path, user_id: &str) -> Result<Option<String>, String> {
-    let path = cursor_path(dir, user_id)?;
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("read cursor: {e}")),
-    }
+    read_watch_file(dir, user_id, WatchFile::Cursor)
 }
 
-/// Writes the cursor text of `user_id` ATOMICALLY (a sibling file renamed over it): a process killed
-/// mid-write leaves the old cursor or the new one, never half of one. The temp file's bytes are
-/// synced BEFORE the rename (a power loss after it must not expose a renamed but empty file), and on
-/// unix the directory after it (the rename itself is durable only once its directory entry is).
+/// Writes the cursor text of `user_id` atomically ([`write_watch_file`]).
 pub(crate) fn write_cursor(dir: &Path, user_id: &str, value: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    if value.len() > MAX_CURSOR_LEN {
-        return Err(format!("a cursor of {} bytes", value.len()));
-    }
-    let path = cursor_path(dir, user_id)?;
-    let parent = path.parent().ok_or("no parent")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
-    let tmp = path.with_extension("json.tmp");
-    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("create cursor: {e}"))?;
-    file.write_all(value.as_bytes())
-        .map_err(|e| format!("write cursor: {e}"))?;
-    file.sync_all().map_err(|e| format!("sync cursor: {e}"))?;
-    drop(file);
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename cursor: {e}"))?;
-    sync_dir(parent)
+    write_watch_file(dir, user_id, WatchFile::Cursor, value)
 }
 
 /// Makes a rename in `dir` durable: on unix the directory is opened and synced; elsewhere (Windows
@@ -141,12 +194,18 @@ pub(crate) fn erase_vault(dir: &Path, user_id: &str) -> Result<(), String> {
     remove_all(&[path.with_extension("bin.tmp"), path])
 }
 
-/// Erases everything the watcher keeps natively for `user_id`: its cursor and the sealed password
-/// ([`erase_vault`]). Idempotent.
+/// Erases everything the watcher keeps natively for `user_id`: its cursor, the list of the notices
+/// the page shows, and the sealed password ([`erase_vault`]). Idempotent.
 pub(crate) fn forget(dir: &Path, user_id: &str) -> Result<(), String> {
-    let path = cursor_path(dir, user_id)?;
+    let cursor = cursor_path(dir, user_id)?;
+    let shown = watch_path(dir, user_id, WatchFile::PageShown)?;
     erase_vault(dir, user_id)?;
-    remove_all(&[path.with_extension("json.tmp"), path])
+    remove_all(&[
+        shown.with_extension("json.tmp"),
+        shown,
+        cursor.with_extension("json.tmp"),
+        cursor,
+    ])
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -178,6 +237,31 @@ pub(crate) fn mail_watch_cursor_write(
     write_cursor(&data_dir(&app)?, &user_id, &value)
         .inspect_err(|e| log::warn!("[MailWatch] cursor not written: {e}"))?;
     log::debug!("[MailWatch] cursor written ({} bytes)", value.len());
+    Ok(())
+}
+
+/// The page reads the list of the mail notices it shows (iOS: `mailShownNotices.ts`).
+#[tauri::command]
+pub(crate) fn mail_watch_shown_read(
+    app: tauri::AppHandle,
+    user_id: String,
+) -> Result<Option<String>, String> {
+    let found = read_watch_file(&data_dir(&app)?, &user_id, WatchFile::PageShown)
+        .inspect_err(|e| log::warn!("[MailWatch] shown list not read: {e}"))?;
+    log::debug!("[MailWatch] shown list read (present={})", found.is_some());
+    Ok(found)
+}
+
+/// The page writes the list of the mail notices it shows, before it posts one and after a recheck.
+#[tauri::command]
+pub(crate) fn mail_watch_shown_write(
+    app: tauri::AppHandle,
+    user_id: String,
+    value: String,
+) -> Result<(), String> {
+    write_watch_file(&data_dir(&app)?, &user_id, WatchFile::PageShown, &value)
+        .inspect_err(|e| log::warn!("[MailWatch] shown list not written: {e}"))?;
+    log::debug!("[MailWatch] shown list written ({} bytes)", value.len());
     Ok(())
 }
 
@@ -264,6 +348,49 @@ mod tests {
         assert_eq!(read_cursor(&dir, "alice").unwrap(), None);
         assert!(vault("bob").exists(), "another account is untouched");
         assert!(erase_vault(&dir, "../bob").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_shown_list_is_its_own_file_per_account_and_goes_with_the_forget() {
+        let dir = std::env::temp_dir().join(format!("canari-mail-shown-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            read_watch_file(&dir, "alice", WatchFile::PageShown).unwrap(),
+            None
+        );
+        write_cursor(&dir, "alice", "c").unwrap();
+        write_watch_file(&dir, "alice", WatchFile::PageShown, "s").unwrap();
+        write_watch_file(&dir, "bob", WatchFile::PageShown, "b").unwrap();
+        assert!(dir
+            .join(MAIL_WATCH_DIR)
+            .join("page_shown_alice.json")
+            .exists());
+        assert_eq!(
+            read_cursor(&dir, "alice").unwrap().as_deref(),
+            Some("c"),
+            "the list never overwrites the cursor"
+        );
+        forget(&dir, "alice").unwrap();
+        assert_eq!(
+            read_watch_file(&dir, "alice", WatchFile::PageShown).unwrap(),
+            None
+        );
+        assert_eq!(
+            read_watch_file(&dir, "bob", WatchFile::PageShown)
+                .unwrap()
+                .as_deref(),
+            Some("b"),
+            "another account is untouched"
+        );
+        assert!(write_watch_file(
+            &dir,
+            "alice",
+            WatchFile::PageShown,
+            &"x".repeat(MAX_SHOWN_LEN + 1)
+        )
+        .is_err());
+        assert!(read_watch_file(&dir, "../bob", WatchFile::PageShown).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

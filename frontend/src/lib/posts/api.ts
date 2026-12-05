@@ -1,4 +1,5 @@
 import { searchQueryString, type PostSearchCriteria } from './postSearchFilters';
+import { publishedByQuery, type ProfilePublisher } from './publishedBy';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError, refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { responseOrigin } from '$lib/utils/apiJson';
@@ -651,6 +652,26 @@ export async function searchPosts(
   opts: { limit?: number; offset?: number } = {}
 ): Promise<PostEntity[]> {
   return readPosts<PostEntity[]>(`/api/posts/search?${searchQueryString(criteria, opts)}`);
+}
+
+/**
+ * One page of a publisher's posts, for its profile (`GET /api/posts/published-by`, `publishedBy.ts`):
+ * the rows are stamped like every read of posts, and `nextCursor` is null on the last page.
+ */
+export async function listPublishedBy(
+  publisher: ProfilePublisher,
+  cursor: string | null
+): Promise<{ posts: PostEntity[]; nextCursor: string | null }> {
+  const issuedAt = nextPostSequence();
+  const q = publishedByQuery(publisher, {
+    cursor,
+    withReplays: serverLiveReplaysMode() === 'on',
+  });
+  const page = await request<{ posts: PostEntity[]; nextCursor: string | null }>(
+    `/api/posts/published-by?${q}`
+  );
+  stampServed(page.posts, issuedAt);
+  return page;
 }
 
 /**

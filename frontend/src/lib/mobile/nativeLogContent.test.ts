@@ -339,7 +339,7 @@ const REVIEWED_GROUPS: [string, string[]][] = [
       'NotificationService.swift|key, privacy: .public',
       'SystemComponentsPlugin.swift|last',
       'SystemComponentsPlugin.swift|name, privacy: .public',
-      'mls.rs|outcome.forgotten',
+      '2x mls.rs|outcome.forgotten',
       'mls.rs|outcome.not_held',
       'mls_account_state.rs|left.join(", ")',
       'mls_account_state.rs|match &located { None => "absent from this install", Some(p) if p.starts_with(data_dir.join(PARKED_S',

@@ -2,6 +2,8 @@ import { Log } from '$lib/utils/Log';
 import { classifyMailFailure, MailError, type MailErrorKind } from './mailErrors';
 import { refusalBackoffMs } from './relayRefusalGate';
 import type { MailSession, MailSoap } from './mailSession';
+import type { ShownMailNotices } from './mailShownNotices';
+import { mailShownCheckOf } from './mailShownRules';
 import type { MessageSummary } from './mailTypes';
 import {
   itemNumber,
@@ -21,6 +23,7 @@ import {
   createWaitSetRequest,
   destroyWaitSetRequest,
   searchRequest,
+  shownCheckRequest,
   waitSetRequest,
 } from './zimbraRequests';
 
@@ -268,7 +271,24 @@ export interface MailWatcherDeps {
   onRunEnded?(reason: string): void;
   /** Where the cursor is kept (the platform's by default). */
   store?: MailCursorStore;
+  /**
+   * The notices this page shows, rechecked at every read of the delta and taken down once their mail
+   * is read, deleted or moved (iOS, `mailShownNotices.ts`). Absent where the page cannot take its
+   * notices down (the web, a desktop) and on Android, whose native watch keeps its own list.
+   */
+  shown?: ShownMailNotices;
 }
+
+/**
+ * The recheck's failures that take nothing down and end nothing: a fault of no other meaning (were
+ * Partage to refuse the `item:` form) or an unreadable answer. Said at ERROR; the next read asks
+ * again. Every other failure is the run's, as for any call.
+ */
+const RECHECK_FAILS_ALONE: ReadonlySet<MailErrorKind> = new Set<MailErrorKind>([
+  'server',
+  'invalid_query',
+  'not_found',
+]);
 
 /** How one {@link MailWatcher.checkOnce} ended (the iOS background refresh reports it to the system). */
 export type CheckOutcome = 'done' | 'not_ready' | 'failed';
@@ -398,6 +418,7 @@ export class MailWatcher {
     const generation = session.generation;
     const current = () => session.generation === generation && readyAccount(session) === account;
     const next = this.delta.then(async () => {
+      if (this.deps.shown) await this.recheckShown(call, this.deps.shown, current);
       const read = await readNewInboxMail(call, this.deps.userId, account, this.store, current);
       if (read.fresh.length === 0) return;
       if (!current()) {
@@ -412,6 +433,57 @@ export class MailWatcher {
     });
     this.delta = next.catch(() => undefined);
     return next;
+  }
+
+  /**
+   * THE RECHECK OF THE NOTICES SHOWN (docs/wiki/mail-client-transport.md#a-notice-goes-when-its-mail-is-read-2026-12-01):
+   * ONE search for exactly the listed ids, before the delta; every one no longer unread in the inbox
+   * (read, deleted, moved) has its notice taken down and leaves the list. A transport failure or a
+   * lapsed session throws, as any call of the read does; a fault of no other meaning, or an answer
+   * that cannot prove which are read, takes nothing down and says so at ERROR.
+   */
+  private async recheckShown(
+    call: MailCall,
+    shown: ShownMailNotices,
+    current: () => boolean
+  ): Promise<void> {
+    const listed = await shown.listed();
+    if (listed.length === 0) {
+      Log.d('MAIL-WATCH', 'recheck: no notice shown - nothing asked');
+      return;
+    }
+    let gone: number[] | null;
+    try {
+      gone = mailShownCheckOf(listed, parseMessagePage(await call(shownCheckRequest(listed)), 0));
+    } catch (err) {
+      const failure = classifyMailFailure(err);
+      if (!RECHECK_FAILS_ALONE.has(failure.kind)) throw err;
+      Log.w(
+        'MAIL-WATCH',
+        `ERROR: recheck of ${listed.length} shown notice(s) refused (${failure.kind}, ${failure.code}) - nothing taken down`
+      );
+      return;
+    }
+    if (gone === null) {
+      Log.w(
+        'MAIL-WATCH',
+        `ERROR: recheck of ${listed.length} shown notice(s) answered a partial page - nothing taken down`
+      );
+      return;
+    }
+    if (gone.length === 0) {
+      Log.d('MAIL-WATCH', `recheck: checked ${listed.length}, all still unread in the inbox`);
+      return;
+    }
+    if (!current()) throw superseded();
+    const outcome = await shown.clear(gone);
+    // Said on the outcome: a take-down that failed is said by the list at ERROR, never as done here.
+    if (outcome.kind === 'cleared') {
+      Log.i(
+        'MAIL-WATCH',
+        `recheck: checked ${listed.length}, ${gone.length} (${gone.join(',')}) read, deleted or moved - ${outcome.notices} notice(s) taken down`
+      );
+    }
   }
 
   /** One run; resolves with why it ended. */

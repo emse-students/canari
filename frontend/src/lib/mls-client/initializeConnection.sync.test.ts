@@ -7,6 +7,7 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast: showToastMock }));
 
 import { syncConnectionAfterWsOpen } from './initializeConnection';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
+import { KeyPackageRoundNotWrittenError } from './keyPackages';
 import { workspaceScope } from '$lib/mls-client/distributionScope';
 
 /**
@@ -387,6 +388,34 @@ describe('syncConnectionAfterWsOpen (a refused device is not a deferred one)', (
     // The word that made this defect invisible for as long as it lasted.
     expect(lines.some((l) => l.includes('deferred to next connection'))).toBe(false);
     expect(showToastMock).toHaveBeenCalledTimes(1);
+  });
+
+  // REVIEW OF #4461: a state that cannot be written refuses every connection's round identically, so
+  // it is neither a deferral nor a toast-worthy user action - one ERROR line per connection, with the
+  // cause, and never the word that hid the device cap.
+  it('names an unwritable state at error once, with its cause, and never as a deferral', async () => {
+    const log = vi.fn();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await syncConnectionAfterWsOpen({
+      mlsService: refusingStub(
+        new KeyPackageRoundNotWrittenError(new Error('QuotaExceededError'), 51)
+      ) as any,
+      userId: 'u1',
+      deviceKeyB64: 'pin1',
+      processDeviceInvitationsLocally: vi.fn().mockResolvedValue(undefined),
+      onGroupMissing: vi.fn().mockResolvedValue(undefined),
+      onStrandedSeat: vi.fn().mockResolvedValue(undefined),
+      log,
+    });
+
+    const said = error.mock.calls.map((c) => String(c[0]));
+    expect(said.filter((l) => l.includes('[KP] NOT published'))).toHaveLength(1);
+    expect(said[0]).toContain('QuotaExceededError');
+    expect(said[0]).toContain('51 minted bundle(s) taken back');
+    const lines = log.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => l.includes('deferred to next connection'))).toBe(false);
+    expect(showToastMock).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it('still defers a transport failure, which the next connection really can fix', async () => {
