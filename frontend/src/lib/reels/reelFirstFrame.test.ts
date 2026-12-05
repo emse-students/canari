@@ -14,8 +14,8 @@ vi.mock('$lib/utils/mediaPlaceholder', () => ({
 const { preparedMediaPlaceholder } = await import('./reelFirstFrame');
 
 it('a picture is published with its own ThumbHash', async () => {
-  const file = new File([new Uint8Array(4)], 'photo.webp', { type: 'image/webp' });
-  await expect(preparedMediaPlaceholder(file)).resolves.toBe('hash-of-photo.webp');
+  const file = new File([new Uint8Array(4)], 'IMG_1234.webp', { type: 'image/webp' });
+  await expect(preparedMediaPlaceholder(file)).resolves.toBe('hash-of-IMG_1234.webp');
 });
 
 it('a file that is neither a picture nor a video gets none, and nothing is decoded', async () => {

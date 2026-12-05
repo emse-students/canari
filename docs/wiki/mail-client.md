@@ -124,6 +124,12 @@ reversible, written here). The review's finding is in brackets.
   school address leaves the device at sign-out, as the privacy policy says ("jusqu'à votre
   déconnexion") and [the transport page](mail-client-transport.md#eligibility) details.
 
+## The order: newest on top, fixed (owner, 2026-12-05)
+
+Every list asks Partage for `sortBy: dateDesc` and the client never re-sorts or reverses a page (the
+pagination append keeps the server's order). An opened conversation is parsed newest first
+(`parseConversation`), the newest is the one open, and the reply bar answers it. There is no setting.
+
 ## What was measured (2026-11-27)
 
 From public DNS, anonymous probes, and the owner's own account with the owner's approval. A session
