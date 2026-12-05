@@ -14,6 +14,7 @@
    * activate/deactivate, delete. Anything that edits a field lives in the editor, once.
    */
   import { onMount } from 'svelte';
+  import { revealOnMount } from './revealOnMount';
   import {
     listAssociationPartnershipsForManage,
     updatePartnershipCard,
@@ -147,17 +148,17 @@
     </div>
   {/if}
 
-  <!-- Keyed on the identity being edited, so switching cards reseeds the form rather than
-       carrying the previous card's values into it. -->
-  {#if editing !== null}
-    {#key editing}
+  <!-- A NEW partnership has no card to stand in for, so its editor opens here, above the list.
+       Editing an existing one opens IN THE PLACE OF ITS CARD, inside the grid, below. -->
+  {#if editing === 'new'}
+    <div use:revealOnMount>
       <PartnershipEditor
         {asso}
-        card={editingCard}
+        card={null}
         onSaved={handleSaved}
         onClose={() => (editing = null)}
       />
-    {/key}
+    </div>
   {/if}
 
   {#if cardsLoading}
@@ -171,74 +172,92 @@
   {:else}
     <ul class={CARD_GRID}>
       {#each cards as card (card.id)}
-        <li>
-          <CardTile
-            iconUrl={card.iconUrl}
-            fallbackIcon={PARTNERSHIP_FALLBACK_ICON}
-            accentColor={cardAccentColor}
-            badgeText={card.badgeText}
-          >
-            <div class="flex flex-col gap-3 p-4">
-              <div class="min-w-0 flex-1">
+        {#if editing === card.id}
+          <!-- THE EDITOR TAKES THE CARD'S PLACE AND THE GRID'S FULL WIDTH. Above the grid it opened
+               at the top of a multi-column list, out of view for every card but the first row, and
+               "Modifier" looked dead (owner, 2026-12-05). Keyed on the card id so a switch reseeds. -->
+          <li class="col-span-full" data-testid="partnership-editor-slot">
+            {#key card.id}
+              <div use:revealOnMount>
+                <PartnershipEditor
+                  {asso}
+                  card={editingCard}
+                  onSaved={handleSaved}
+                  onClose={() => (editing = null)}
+                />
+              </div>
+            {/key}
+          </li>
+        {:else}
+          <li>
+            <CardTile
+              iconUrl={card.iconUrl}
+              fallbackIcon={PARTNERSHIP_FALLBACK_ICON}
+              accentColor={cardAccentColor}
+              badgeText={card.badgeText}
+            >
+              <div class="flex flex-col gap-3 p-4">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <p class="text-text-main text-sm font-semibold">{card.title}</p>
+                    <span
+                      class="rounded-full px-2 py-0.5 text-xs font-semibold {card.isActive
+                        ? 'bg-green-ok/15 text-green-ok'
+                        : 'bg-cn-surface-alt text-text-muted'}"
+                    >
+                      {card.isActive
+                        ? m.asso_partnership_status_active()
+                        : m.asso_partnership_status_inactive()}
+                    </span>
+                    {#if card.membersOnly}
+                      <span
+                        class="bg-amber-warn/15 text-amber-warn-text rounded-full px-2 py-0.5 text-xs font-semibold"
+                      >
+                        {m.asso_partnership_members_only_label()}
+                      </span>
+                    {/if}
+                  </div>
+                  <p class="text-text-muted mt-0.5 text-xs">
+                    {modeLabel(card.claimMode)}
+                    {#if card.claimMode === 'code_pool'}
+                      · {m.asso_partnership_claimed_count({
+                        claimed: card.claimedCount,
+                        total: card.totalCodes,
+                      })}
+                    {/if}
+                  </p>
+                </div>
                 <div class="flex flex-wrap items-center gap-2">
-                  <p class="text-text-main text-sm font-semibold">{card.title}</p>
-                  <span
-                    class="rounded-full px-2 py-0.5 text-xs font-semibold {card.isActive
-                      ? 'bg-green-ok/15 text-green-ok'
-                      : 'bg-cn-surface-alt text-text-muted'}"
+                  <button
+                    type="button"
+                    onclick={() => (editing = editing === card.id ? null : card.id)}
+                    class="border-cn-border inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
+                  >
+                    <Pencil size={12} />
+                    {m.asso_partnership_edit_button()}
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => handleToggleActive(card)}
+                    class="border-cn-border rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
                   >
                     {card.isActive
-                      ? m.asso_partnership_status_active()
-                      : m.asso_partnership_status_inactive()}
-                  </span>
-                  {#if card.membersOnly}
-                    <span
-                      class="bg-amber-warn/15 text-amber-warn-text rounded-full px-2 py-0.5 text-xs font-semibold"
-                    >
-                      {m.asso_partnership_members_only_label()}
-                    </span>
-                  {/if}
+                      ? m.asso_partnership_deactivate_button()
+                      : m.asso_partnership_activate_button()}
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => handleDelete(card)}
+                    title={m.common_delete_button()}
+                    class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 ml-auto rounded-xl border transition-colors"
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
-                <p class="text-text-muted mt-0.5 text-xs">
-                  {modeLabel(card.claimMode)}
-                  {#if card.claimMode === 'code_pool'}
-                    · {m.asso_partnership_claimed_count({
-                      claimed: card.claimedCount,
-                      total: card.totalCodes,
-                    })}
-                  {/if}
-                </p>
               </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onclick={() => (editing = editing === card.id ? null : card.id)}
-                  class="border-cn-border inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
-                >
-                  <Pencil size={12} />
-                  {m.asso_partnership_edit_button()}
-                </button>
-                <button
-                  type="button"
-                  onclick={() => handleToggleActive(card)}
-                  class="border-cn-border rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-(--cn-surface)"
-                >
-                  {card.isActive
-                    ? m.asso_partnership_deactivate_button()
-                    : m.asso_partnership_activate_button()}
-                </button>
-                <button
-                  type="button"
-                  onclick={() => handleDelete(card)}
-                  title={m.common_delete_button()}
-                  class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 ml-auto rounded-xl border transition-colors"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          </CardTile>
-        </li>
+            </CardTile>
+          </li>
+        {/if}
       {/each}
     </ul>
   {/if}
