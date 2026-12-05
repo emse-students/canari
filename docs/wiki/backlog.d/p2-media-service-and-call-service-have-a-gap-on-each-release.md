@@ -36,7 +36,8 @@ downtime window and no timer ([the design and the slices](../services/media-serv
 **Slice 1, the index**, is built: two tables (migration `001_media_index.sql`, additive), every read
 and write in a section that one advisory lock orders, so two replicas behave as one process; the JSON
 file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it,
-ONCE (an `import` mark in Postgres), and refused at ERROR over rows the last snapshot did not hold.
+ONCE (an `import` mark in Postgres), and over rows it never saw MERGED against the base file beside
+it (only what that build changed is applied) - no refusal left for a human, short of a lost base.
 The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
 ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
 legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup

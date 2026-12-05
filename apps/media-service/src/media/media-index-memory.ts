@@ -1,7 +1,8 @@
 /**
  * The media index's rows in memory: the store the SPECS give {@link MediaIndex}, with the semantics
  * of `PostgresIndexBackend` (rows after a watermark, one `seq` per section, NULL as a removal, the
- * `import` and `snapshot` marks judged by the same {@link importVerdict}). Each call runs to
+ * `import`, `snapshot` and `reaped` marks, the file judged by the same {@link importVerdict} and
+ * merged by the same {@link mergeRows}). Each call runs to
  * completion in one synchronous run, which is what the advisory lock gives the real store. One
  * instance shared by two `MediaIndex` replicas is how a spec shows two processes seeing each other's
  * writes. Never wired into the module: no estate keeps its index in a process.
@@ -9,6 +10,7 @@
 import {
   MediaIndex,
   importVerdict,
+  mergeRows,
   type BootResult,
   type IndexBackend,
   type IndexChanges,
@@ -28,10 +30,11 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
   readonly entries = new Map<string, StoredRow<E>>();
   readonly erased = new Map<string, StoredRow<number>>();
   /** The `media_index_marks` rows. */
-  readonly marks: { import: { seq: number; digest: string } | null; snapshot: number } = {
-    import: null,
-    snapshot: 0,
-  };
+  readonly marks: {
+    import: { seq: number; digest: string } | null;
+    snapshot: number;
+    reaped: number;
+  } = { import: null, snapshot: 0, reaped: 0 };
   /** How many sections committed a write: what a spec counts instead of file writes. */
   commits = 0;
   /** The store's clock, in ms: a spec moves it to age the rows. */
@@ -50,40 +53,41 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       importedDigest: this.marks.import?.digest ?? null,
       snapshotSeq: this.marks.snapshot,
     };
-    const verdict = file ? importVerdict(file.digest, facts) : null;
+    const verdict = file ? importVerdict(file.digest, facts, file.base !== null) : null;
     let imported: { written: number; removed: number } | null = null;
-    if (file && verdict === 'import') {
+    if (file && (verdict === 'import' || verdict === 'merge')) {
       const seq = facts.maxSeq + 1;
       const at = this.now();
       let written = 0;
       let removed = 0;
-      for (const [key, value] of Object.entries(file.items)) {
-        if (JSON.stringify(this.entries.get(key)?.value) === JSON.stringify(value)) continue;
-        this.entries.set(key, { value, seq, at });
-        written += 1;
-      }
-      for (const [key, row] of this.entries) {
-        if (row.value !== null && !(key in file.items)) {
-          this.entries.set(key, { value: null, seq, at });
-          removed += 1;
+      const put = <V>(table: Map<string, StoredRow<V>>, key: string, value: V | null) => {
+        const current = table.get(key)?.value ?? null;
+        if (JSON.stringify(current) === JSON.stringify(value)) return;
+        table.set(key, { value, seq, at });
+        if (value === null) removed += 1;
+        else written += 1;
+      };
+      if (verdict === 'merge' && file.base) {
+        const rows = mergeRows(file.base, file);
+        for (const [key, value] of rows.items) put(this.entries, key, value);
+        for (const [key, value] of rows.erasedOwners) put(this.erased, key, value);
+      } else {
+        for (const [key, value] of Object.entries(file.items)) put(this.entries, key, value);
+        for (const [key, row] of this.entries) {
+          if (row.value !== null && !(key in file.items)) put(this.entries, key, null);
         }
-      }
-      for (const [key, value] of Object.entries(file.erasedOwners)) {
-        if (this.erased.get(key)?.value === value) continue;
-        this.erased.set(key, { value, seq, at });
-        written += 1;
-      }
-      for (const [key, row] of this.erased) {
-        if (row.value !== null && !(key in file.erasedOwners)) {
-          this.erased.set(key, { value: null, seq, at });
-          removed += 1;
+        for (const [key, value] of Object.entries(file.erasedOwners)) put(this.erased, key, value);
+        for (const [key, row] of this.erased) {
+          if (row.value !== null && !(key in file.erasedOwners)) put(this.erased, key, null);
         }
+        // The file equals the store at this seq: a snapshot as good as one written.
+        this.marks.snapshot = Math.max(this.marks.snapshot, seq);
       }
       this.marks.import = { seq, digest: file.digest };
       imported = { written, removed };
     }
     let committedSinceSnapshot = 0;
-    if (verdict === 'refused') {
+    if (verdict === 'refused' || verdict === 'merge') {
       for (const row of [...this.entries.values(), ...this.erased.values()]) {
         if (row.seq > facts.snapshotSeq) committedSinceSnapshot += 1;
       }
@@ -116,6 +120,7 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
         if (row.value === null && row.seq < top && row.at < horizon) {
           table.delete(key);
           reaped += 1;
+          this.marks.reaped = Math.max(this.marks.reaped, row.seq);
         }
       }
     }
@@ -132,10 +137,13 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
   ): Promise<number> {
     const items: Array<IndexRow<E>> = [];
     const erasedOwners: Array<IndexRow<number>> = [];
-    for (const [key, row] of this.entries) if (row.seq > since) items.push([key, row.value]);
-    for (const [key, row] of this.erased) if (row.seq > since) erasedOwners.push([key, row.value]);
+    // Below the reaped mark, a removal this replica never read may be gone: every live row instead.
+    const whole = since < this.marks.reaped;
+    const wanted = (row: StoredRow<unknown>) => (whole ? row.value !== null : row.seq > since);
+    for (const [key, row] of this.entries) if (wanted(row)) items.push([key, row.value]);
+    for (const [key, row] of this.erased) if (wanted(row)) erasedOwners.push([key, row.value]);
     const watermark = Math.max(since, this.maxSeq());
-    const writes = body({ items, erasedOwners });
+    const writes = body({ items, erasedOwners, whole });
     if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
     const seq = watermark + 1;
     const at = this.now();

@@ -7,8 +7,9 @@
  * What only a real database can judge: the advisory lock ordering two replicas' sections, the
  * `lock_timeout` bound turning a stuck wait into a refusal, the jsonb round trip, the NULL row that
  * carries a removal, the import's set-based upsert and its `import` mark (once, and refused over rows
- * the last snapshot did not hold), the reaping of old removal rows, the migration applied under the
- * lock, and the pool's `idle_in_transaction_session_timeout`. Each ordering is run deterministically: a raw
+ * the last snapshot did not hold), the merge of a rollback against its base, the reaping of old
+ * removal rows and the whole reload of a replica behind it, the migration applied under the lock, the
+ * pool's `idle_in_transaction_session_timeout`, and a section whose session the server ended. Each ordering is run deterministically: a raw
  * client holds the lock in an open transaction, the test reads `pg_locks` until the replica's section
  * is parked on it, then commits. No sleep anywhere.
  *
@@ -36,6 +37,7 @@ type Entry = { ownerId?: string; holds?: { chat: { dueAt: number } | null } };
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
+const D = '44444444-4444-4444-8444-444444444444';
 const DIGEST = 'b'.repeat(64);
 
 maybe('the media index on PostgreSQL', () => {
@@ -106,7 +108,8 @@ maybe('the media index on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    for (const p of pools) await p.end();
+    // A replica a case closed has ended its own pool already.
+    for (const p of pools) if (!p.ended) await p.end();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.end();
     for (const dir of dirs) fs.removeSync(dir);
@@ -348,7 +351,12 @@ maybe('the media index on PostgreSQL', () => {
         e.includes('Postgres holds 1 row(s) committed after the last snapshot written (seq 0')
       )
     ).toBe(true);
-    expect(await fs.pathExists(`${file}.refused-${booted.watermark}`)).toBe(true);
+    expect(
+      fs
+        .readdirSync(path.dirname(file))
+        .some((n) => n.startsWith(`${path.basename(file)}.refused-${booted.watermark}-`))
+    ).toBe(true);
+    logged.error = [];
   });
 
   it('reaps removal rows past the horizon, never the one holding the highest seq', async () => {
@@ -384,5 +392,100 @@ maybe('the media index on PostgreSQL', () => {
       one.items[C] = {};
     });
     expect(one.watermark).toBe(before + 1);
+  });
+
+  it('merges a rollback against its base: its changes applied, rows it never saw kept', async () => {
+    await truncate();
+    const file = tmpFile();
+    const running = await replica(file);
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice' };
+      running.items[B] = { ownerId: 'bob' };
+      running.erasedOwners[DIGEST] = 5;
+    });
+    await running.close();
+    // Committed after the snapshot, by a replica writing no file: the rollback never sees it.
+    const other = await replica();
+    await other.section(() => {
+      other.items[C] = { ownerId: 'carol' };
+    });
+    await fs.writeJson(file, {
+      items: { [B]: { ownerId: 'bob' }, [D]: { ownerId: 'dan' } },
+      erasedOwners: {},
+    });
+    const booted = await replica(file);
+    expect(booted.committedCopy()).toEqual({
+      items: { [B]: { ownerId: 'bob' }, [C]: { ownerId: 'carol' }, [D]: { ownerId: 'dan' } },
+      erasedOwners: {},
+    });
+    expect(
+      logged.warn.some((w) =>
+        w.includes('merged: what it changed from its base, 1 row(s) written, 2 removed')
+      )
+    ).toBe(true);
+  });
+
+  it('imports, not refuses, after an import whose boot snapshot never landed and a rollback', async () => {
+    await truncate();
+    await new PostgresIndexBackend<Entry>(pool()).boot({
+      items: { [A]: { ownerId: 'alice' } },
+      erasedOwners: {},
+      digest: 'first',
+      base: null,
+    });
+    const file = tmpFile();
+    await fs.writeJson(file, {
+      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
+      erasedOwners: {},
+    });
+    const booted = await replica(file);
+    expect(Object.keys(booted.committedCopy().items).sort()).toEqual([A, B]);
+    expect(logged.error).toEqual([]);
+  });
+
+  it('a replica behind the reap reloads whole, and sees the removal it never read', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    await one.section(() => {
+      one.items[A] = {};
+      one.items[B] = {};
+    });
+    await two.section(() => Object.keys(two.items));
+    await one.section(() => {
+      delete one.items[A];
+    });
+    await one.section(() => {
+      one.items[C] = {};
+    });
+    await admin.query(
+      `UPDATE ${schema}.media_index_entries SET written_at = written_at - interval '2 minutes'`
+    );
+    expect(await one.reapRemovals(60_000)).toBe(1);
+    expect(await two.section(() => Object.keys(two.items).sort())).toEqual([B, C]);
+    expect(logged.warn.some((w) => w.includes('reloading the whole index'))).toBe(true);
+  });
+
+  it('a section whose session the server ends fails alone: the process lives, the next one runs', async () => {
+    await truncate();
+    const one = await replica();
+    const held = await holdTheLock();
+    const parked = one.section(() => {
+      one.items[A] = {};
+    });
+    await untilParkedOnTheLock();
+    await admin.query(
+      `SELECT pg_terminate_backend(pid) FROM pg_locks
+       WHERE locktype = 'advisory' AND NOT granted
+         AND ((classid::bigint << 32) | objid::bigint) = $1::bigint`,
+      [MEDIA_INDEX_LOCK]
+    );
+    await expect(parked).rejects.toThrow(/terminat/i);
+    await held.release();
+    await one.section(() => {
+      one.items[B] = {};
+    });
+    expect(Object.keys(one.committedCopy().items)).toEqual([B]);
+    logged.error = [];
   });
 });

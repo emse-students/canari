@@ -464,12 +464,14 @@ reads the same `DB_*` as core-service, no new secret). The restored `media_meta`
 `postgresSeq` and is therefore NEVER imported over the restored tables - the database is the index.
 `backup.sh` archives `media_meta` BEFORE it dumps `auth_db`, so a file from the same archive is never
 ahead of the database. A file that IS ahead (`postgresSeq` above the restored rows: a database and a
-file from two different nights) is logged at WARN at the first boot, moved aside as
-`media_metadata.json.ahead-of-postgres-<seq>`, and never imported: the database restored is the index,
-and the file aside is the evidence of what it lacks. A `media_meta` restored from before 2026-12-05 has
-no `postgresSeq` and is imported at the first boot, as the truth, only over an EMPTY index (or one the
-last snapshot covered); over rows it would revert it is refused at ERROR and kept aside as
-`.refused-<seq>`
+file from two different nights) is logged at ERROR at the first boot, moved aside as
+`media_metadata.json.ahead-of-postgres-<seq>-<epoch ms>` (a name that never overwrites another; the
+sweep deletes it after 7 days), and never imported: the database restored is the index, and the file
+aside is the evidence of what it lacks. Restore `media_metadata.postgres.json` (the base) with the main
+file - both are in `media_meta`. A `media_meta` restored from before 2026-12-05 has no `postgresSeq`
+and is imported at the first boot, as the truth, over an EMPTY index; over rows it never saw it is
+MERGED against the base (only what that build changed is applied), and refused at ERROR only when the
+base is missing
 ([media-service](../docs/wiki/services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
 
 **Live segments and replays are NOT restored, by design** (owner decision D2, 2026-11-09): they sit

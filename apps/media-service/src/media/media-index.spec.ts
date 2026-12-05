@@ -13,16 +13,24 @@
  *  - the rollback snapshot holds committed state under the watermark that names it;
  *  - at boot, a JSON index written by a build without Postgres is imported as the truth ONCE (the
  *    `import` mark, so a crash before the next snapshot, or a second replica, never re-imports it),
- *    and only when Postgres holds nothing after the last snapshot; otherwise it is refused at ERROR
- *    and kept aside. One written by this build is not, one AHEAD of Postgres (a restore) is kept
- *    aside with a WARN, and an unreadable one refuses the boot;
- *  - removal rows are reaped past the horizon, never the one holding the highest seq.
+ *    when Postgres holds nothing after the last snapshot (an import counting as one); over rows it
+ *    never saw it is MERGED against the base beside it, and refused at ERROR only with no base. One
+ *    written by this build is not, one AHEAD of Postgres (a restore) is kept aside at ERROR under a
+ *    name that never overwrites, and an unreadable one refuses the boot;
+ *  - removal rows are reaped past the horizon, never the one holding the highest seq, and a replica
+ *    behind the reap reloads whole; kept-aside files are reaped past the same horizon.
  */
 import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import { Logger } from '@nestjs/common';
-import { IndexKeyError, IndexOutsideSectionError, MediaIndex, importVerdict } from './media-index';
+import {
+  IndexKeyError,
+  IndexOutsideSectionError,
+  MediaIndex,
+  baseFileOf,
+  importVerdict,
+} from './media-index';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 
 type Entry = { ownerId?: string; lastAccessAt?: number };
@@ -30,6 +38,8 @@ type Entry = { ownerId?: string; lastAccessAt?: number };
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
+const D = '44444444-4444-4444-8444-444444444444';
+const E = '55555555-5555-4555-8555-555555555555';
 const DIGEST = 'a'.repeat(64);
 
 const dirs: string[] = [];
@@ -57,6 +67,15 @@ afterEach(() => {
   if (logged.error.length > 0)
     throw new Error(`the index logged an ERROR: ${logged.error.join(' | ')}`);
 });
+
+/** The kept-aside files of `file` of one kind, by name. */
+function asides(file: string, kind: string): string[] {
+  const prefix = `${path.basename(file)}.${kind}-`;
+  return fs
+    .readdirSync(path.dirname(file))
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => path.join(path.dirname(file), name));
+}
 
 /** A booted replica over `backend`, with an optional snapshot file. */
 async function replica(
@@ -241,6 +260,8 @@ describe('the rollback snapshot', () => {
       erasedOwners: {},
       postgresSeq: index.watermark,
     });
+    // The base beside it holds the same bytes: what a rollback started from, for the roll-forward.
+    expect(await fs.readJson(baseFileOf(file))).toEqual(await fs.readJson(file));
     expect(await fs.pathExists(`${file}.tmp`)).toBe(false);
   });
 
@@ -315,7 +336,7 @@ describe('the boot', () => {
     expect(third.committedCopy().items).toEqual({ [B]: { ownerId: 'bob' } });
   });
 
-  it('refuses at ERROR a file that would revert rows committed after the last snapshot, and keeps it aside', async () => {
+  it('refuses at ERROR, with NO base, a file that would revert rows committed after the last snapshot', async () => {
     const backend = new MemoryIndexBackend<Entry>();
     const file = tmpFile();
     // A replica with no snapshot file: its rows were never covered by a snapshot (seq 0), as when
@@ -337,7 +358,8 @@ describe('the boot', () => {
     });
     const refusal = logged.error.find((e) => e.includes('NOT imported, Postgres stays the index'));
     expect(refusal).toContain('2 row(s) committed after the last snapshot written (seq 0');
-    const aside = `${file}.refused-${booted.watermark}`;
+    const [aside] = asides(file, 'refused');
+    expect(aside).toMatch(new RegExp(`refused-${booted.watermark}-\\d+$`));
     expect(await fs.readJson(aside)).toEqual({
       items: { [C]: { ownerId: 'carol' } },
       erasedOwners: {},
@@ -346,17 +368,86 @@ describe('the boot', () => {
     logged.error = [];
   });
 
-  it('keeps aside with a WARN a stamped file AHEAD of Postgres (a restore paired an older database)', async () => {
+  it('keeps aside at ERROR a stamped file AHEAD of Postgres (a restore paired an older database)', async () => {
     const backend = new MemoryIndexBackend<Entry>();
     const file = tmpFile();
     await fs.writeJson(file, { items: { [A]: {} }, erasedOwners: {}, postgresSeq: 9 });
     const booted = await replica(backend, file);
     expect(booted.committedCopy().items).toEqual({});
     expect(
-      logged.warn.some((w) => w.includes('a restore paired a database older than the file'))
+      logged.error.some((e) => e.includes('a restore paired a database older than the file'))
     ).toBe(true);
-    expect((await fs.readJson(`${file}.ahead-of-postgres-0`)).postgresSeq).toBe(9);
+    const [aside] = asides(file, 'ahead-of-postgres');
+    expect((await fs.readJson(aside)).postgresSeq).toBe(9);
     expect((await fs.readJson(file)).postgresSeq).toBe(0);
+    logged.error = [];
+  });
+
+  it('never overwrites a kept-aside file: a name already taken refuses the boot', async () => {
+    const file = tmpFile();
+    await fs.writeJson(file, { items: {}, erasedOwners: {}, postgresSeq: 9 });
+    jest.spyOn(Date, 'now').mockReturnValue(1_000);
+    await fs.writeJson(`${file}.ahead-of-postgres-0-1000`, { evidence: true });
+    const index = new MediaIndex<Entry>(new MemoryIndexBackend<Entry>(), file);
+    await expect(index.boot()).rejects.toThrow('refusing to boot rather than overwrite it');
+    expect(await fs.readJson(`${file}.ahead-of-postgres-0-1000`)).toEqual({ evidence: true });
+  });
+
+  it('MERGES a rollback over rows it never saw: its own changes applied, the others kept', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    const running = await replica(backend, file);
+    await running.section(() => {
+      running.items[A] = { ownerId: 'alice' };
+      running.items[B] = { ownerId: 'bob' };
+    });
+    await running.close();
+    // Rows the snapshot never held: a replica writing no file commits E after it.
+    const other = await replica(backend);
+    await other.section(() => {
+      other.items[E] = { ownerId: 'erin' };
+    });
+    // The rollback started from the snapshot, removed A, added D, and wrote its own file.
+    await fs.writeJson(file, {
+      items: { [B]: { ownerId: 'bob' }, [D]: { ownerId: 'dan' } },
+      erasedOwners: {},
+    });
+
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items).toEqual({
+      [B]: { ownerId: 'bob' },
+      [D]: { ownerId: 'dan' },
+      [E]: { ownerId: 'erin' },
+    });
+    expect(
+      logged.warn.some((w) =>
+        w.includes('merged: what it changed from its base, 1 row(s) written, 1 removed')
+      )
+    ).toBe(true);
+    expect(backend.marks.import?.digest).toBeDefined();
+  });
+
+  it('imports, not refuses, after an import whose boot snapshot never landed and a rollback', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const file = tmpFile();
+    // The first import, then a crash before the boot's snapshot: no base, the file still unstamped.
+    await backend.boot({
+      items: { [A]: { ownerId: 'alice' } },
+      erasedOwners: {},
+      digest: 'first',
+      base: null,
+    });
+    // The rollback read that file and wrote G.
+    await fs.writeJson(file, {
+      items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
+      erasedOwners: {},
+    });
+    const booted = await replica(backend, file);
+    expect(booted.committedCopy().items).toEqual({
+      [A]: { ownerId: 'alice' },
+      [B]: { ownerId: 'bob' },
+    });
+    expect(logged.warn.some((w) => w.includes('imported as the truth'))).toBe(true);
   });
 
   it('does not import a JSON index this build wrote (it carries postgresSeq)', async () => {
@@ -391,14 +482,14 @@ describe('the boot', () => {
 
   it('judges an unstamped file by the marks, one rule for both stores', () => {
     const fresh = { maxSeq: 0, importedDigest: null, snapshotSeq: 0 };
-    expect(importVerdict('d1', fresh)).toBe('import');
-    expect(importVerdict('d1', { ...fresh, maxSeq: 5, importedDigest: 'd1' })).toBe(
+    expect(importVerdict('d1', fresh, false)).toBe('import');
+    expect(importVerdict('d1', { ...fresh, maxSeq: 5, importedDigest: 'd1' }, true)).toBe(
       'already-imported'
     );
-    expect(importVerdict('d2', { maxSeq: 5, importedDigest: 'd1', snapshotSeq: 5 })).toBe('import');
-    expect(importVerdict('d2', { maxSeq: 6, importedDigest: 'd1', snapshotSeq: 5 })).toBe(
-      'refused'
-    );
+    const ahead = { maxSeq: 6, importedDigest: 'd1', snapshotSeq: 5 };
+    expect(importVerdict('d2', { ...ahead, maxSeq: 5 }, true)).toBe('import');
+    expect(importVerdict('d2', ahead, true)).toBe('merge');
+    expect(importVerdict('d2', ahead, false)).toBe('refused');
   });
 
   it('boots empty with no file', async () => {
@@ -456,5 +547,50 @@ describe('close', () => {
     await index.close();
     await pending;
     expect((await fs.readJson(file)).items).toEqual({ [A]: { ownerId: 'alice' } });
+  });
+});
+
+describe('a replica behind the reap', () => {
+  it('reloads the whole index: a removal it never read and that was reaped is still seen', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    let clock = 1_000_000;
+    backend.now = () => clock;
+    const one = await replica(backend);
+    const two = await replica(backend);
+    await one.section(() => {
+      one.items[A] = {};
+      one.items[B] = {};
+    });
+    await two.section(() => Object.keys(two.items));
+    await one.section(() => {
+      delete one.items[A];
+    });
+    clock += 100;
+    await one.section(() => {
+      one.items[C] = {};
+    });
+    // A's removal row is reaped before `two` ever read it.
+    expect(await one.reapRemovals(50)).toBe(1);
+    expect(await two.section(() => Object.keys(two.items).sort())).toEqual([B, C]);
+    expect(logged.warn.some((w) => w.includes('reloading the whole index'))).toBe(true);
+    // Caught up: the next section is a delta again.
+    logged.warn = [];
+    await two.section(() => Object.keys(two.items));
+    expect(logged.warn).toEqual([]);
+  });
+});
+
+describe('kept-aside index files', () => {
+  it('are reaped past the horizon, a younger one kept', async () => {
+    const file = tmpFile();
+    const index = await replica(new MemoryIndexBackend<Entry>(), file);
+    const old = `${file}.refused-3-${Date.now() - 10_000}`;
+    const young = `${file}.ahead-of-postgres-4-${Date.now()}`;
+    await fs.writeJson(old, {});
+    await fs.writeJson(young, {});
+    await index.reapRemovals(5_000);
+    expect(await fs.pathExists(old)).toBe(false);
+    expect(await fs.pathExists(young)).toBe(true);
+    expect(await fs.pathExists(file)).toBe(true);
   });
 });

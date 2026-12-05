@@ -1171,7 +1171,9 @@ section stuck behind a frozen holder fails the request that waited with `lock_no
 never retried. A replica that dies mid-section releases the lock with its connection, and one that
 stalls with its socket open is ended by the SERVER: the pool sets
 `idle_in_transaction_session_timeout = 30s`, far above any section (its body is synchronous, so a
-transaction idle that long has a holder that is not coming back). Locally and in CI the migration files
+transaction idle that long has a holder that is not coming back). The session the server ends emits
+an `error` on its checked-out client: it is listened to, logged at ERROR, and the connection destroyed
+on release, so it fails that one section and never the process. Locally and in CI the migration files
 are applied under the same lock, so two replicas booting at once apply them one after the other.
 
 **A read is ONE section, and its access clock cannot fail it.** `download` and `downloadRange` judge
@@ -1194,9 +1196,13 @@ measured under load: the p95 of `GET /api/media/:id` on dev against the release 
 reading OWED before the stable (the backlog entry's readings).
 
 **What stays the JSON file, and why: the rollback.** At boot and after every commit the replica writes
-`media_meta/media_metadata.json` (temp-then-rename, coalesced, captured BETWEEN sections so it only
-holds committed state) carrying `postgresSeq`, the watermark it was taken at, then records that seq
-as the `snapshot` mark. A rollback to a build before slice 1 reads it and finds the index as it is.
+a PAIR (captured BETWEEN sections, so it only holds committed state, coalesced, each temp-then-rename):
+`media_meta/media_metadata.json`, the file a build before slice 1 reads, and its BASE
+`media_metadata.postgres.json`, the same bytes in a file such a build never touches. Both carry
+`postgresSeq`, the watermark they were taken at; the main file is renamed FIRST, so a crash between
+the renames leaves a base older than the main file (its extra differences carry values Postgres
+already holds - a no-op to merge), never newer. Then the seq is recorded as the `snapshot` mark; a
+failure of that mark alone is its own ERROR line, distinct from a failed file.
 
 **At boot, a file WITHOUT `postgresSeq` was written by a build without Postgres, and ONE judgement
 decides it** (`importVerdict`, shared by both stores so the specs judge the real thing):
@@ -1205,29 +1211,43 @@ decides it** (`importVerdict`, shared by both stores so the specs judge the real
   the import survive a crash, a SIGKILL or a refused disk between the import and the next snapshot,
   and what lets two replicas boot on the same pre-Postgres file (slice 5) with ONE import between them;
 - no row was ever committed, or none after the `snapshot` mark (`maxSeq <= snapshotSeq`): the
-  cutover, or a rollback that started from the last snapshot - which held the whole index - and wrote
-  this file: **imported as the truth** (every differing row upserted, every row it does not name
-  marked removed, one WARN with the counts and one naming any row it could not read), the `import`
-  mark written in the SAME transaction as the rows, so the import happened once or not at all;
-- otherwise rows were committed that the file never saw (a rollback that read an older file):
-  importing would revert them, so it is **REFUSED** - one ERROR with the counts (rows after the last
-  snapshot, its seq, the highest seq), the file kept as `media_metadata.json.refused-<seq>` for a
-  repair by hand, Postgres stays the index. No repair runs by itself: the state is not known broken.
+  cutover, or a rollback that started from the whole index: **imported as the truth** (every
+  differing row upserted, every row it does not name marked removed, one WARN with the counts and one
+  naming any row it could not read). The `import` mark and a `snapshot` mark at the import's own seq
+  (the file equals Postgres there) are written in the SAME transaction as the rows: an import whose
+  boot snapshot never landed, followed by a rollback, still rolls forward as an import;
+- otherwise rows were committed that the file never saw, and the base says what the rollback
+  started from: **MERGED** - only what that build changed (`mergeRows`: every key whose value differs
+  between the base and the file, with the file's value, NULL where it removed one) is written over
+  Postgres, in one transaction with the `import` mark; every row it never saw is kept. A key both
+  touched takes the rollback's value: the service is `exclusive`, so the Postgres build was stopped
+  while the rollback ran, and the rollback's write is the later one. No human step, no refusal;
+- with no base (a volume that lost `media_metadata.postgres.json`, the only way to get here) it is
+  **REFUSED**: what that build changed cannot be told apart from what it never saw, so Postgres stays
+  the index and one ERROR gives the counts.
 
 A file WITH `postgresSeq` is never imported. One whose `postgresSeq` is ABOVE every row Postgres holds
-came with a database older than itself (a restore pairing two nights): one WARN, the file kept as
-`.ahead-of-postgres-<seq>`, the evidence of what the database lacks. `backup.sh` archives `media_meta`
-BEFORE it dumps `auth_db`, so the file of one archive is never ahead of its dump
-([MIGRATION](../../../infrastructure/MIGRATION.md)). An unreadable file REFUSES the boot rather than
-import nothing over the table. The first deploy, a rollback and the roll-forward after it are the same
-code path.
+came with a database older than itself (a restore pairing two nights): one ERROR, the file kept aside,
+the evidence of what the database lacks. `backup.sh` archives `media_meta` BEFORE it dumps `auth_db`,
+so the file of one archive is never ahead of its dump ([MIGRATION](../../../infrastructure/MIGRATION.md)).
+An unreadable file, or an unreadable base, REFUSES the boot rather than import or merge a guess. The
+first deploy, a rollback and the roll-forward after it are the same code path.
 
-**Removal rows are reaped after 7 days** (`REMOVAL_ROW_KEPT_MS`, the hourly sweep, `written_at`). A
-NULL row exists so a replica that has not looked learns of the removal; every replica runs a section
-at least hourly, so seven days is far past the last reader. The row holding the highest `seq` is never
-reaped, so the next `seq` stays above every one ever handed out. That is also what keeps the register
-true: an erased owner's pseudonym, once its record lapses, stops being a row in every dump within the
-week ([register](../compliance/register-of-processing.md)).
+**A kept-aside file never overwrites one, and does not stay.** It is named
+`media_metadata.json.<ahead-of-postgres|refused>-<seq>-<epoch ms>` through a hard link (which FAILS
+on an existing name) then an unlink; a failure refuses the boot, since the next snapshot would
+otherwise overwrite the evidence. The sweep deletes a kept-aside file 7 days after the time in its
+name, the removal rows' horizon ([register](../compliance/register-of-processing.md), C6).
+
+**Removal rows are reaped after 7 days** (`REMOVAL_ROW_KEPT_MS`, the hourly sweep, `written_at`), and
+the 7 days are the PRIVACY horizon only: correctness rests on a mark, not on the clock. A NULL row
+exists so a replica that has not looked learns of the removal; the reap raises the `reaped` mark to
+the highest seq it deleted, and a section whose watermark is below that mark - a replica that may have
+missed a reaped removal, however long it was away - reloads EVERY live row and replaces its tables
+(one WARN) instead of applying a delta. The row holding the highest `seq` is never reaped, so the next
+`seq` stays above every one ever handed out. That keeps the register true: an erased owner's
+pseudonym, once its record lapses, stops being a row in the database within the week
+([register](../compliance/register-of-processing.md)).
 
 **The boot.** `bootMediaIndex` (the `MEDIA_INDEX` provider) builds a pool from the estate's `DB_*`
 (core-service's variables, `auth_db`; no new secret), checks that both tables exist and REFUSES TO
@@ -1239,11 +1259,14 @@ service is replaced; locally and in CI's boot (`TYPEORM_SYNCHRONIZE=1`) the serv
 **Tests.** `media-index.spec.ts` (the section's guard, rollback, refusal of an async body and of an
 uppercase or misshapen key, two replicas over one in-memory store seeing each other's writes and
 removals, the snapshot, the import, the import found again after a crash reverting nothing, the refused
-import and the file ahead of Postgres kept aside, the verdict's four cases, the reap, `close` awaiting a
-section in flight); `media-index.integration.spec.ts` against a real PostgreSQL in a throwaway schema
+import, the merge against the base, the import after a lost boot snapshot, the file ahead of Postgres
+kept aside, a taken aside name refusing the boot, the verdict's cases, the reap and the whole reload of
+a replica behind it, the reap of kept-aside files, `close` awaiting a section in flight); `media-index.integration.spec.ts` against a real PostgreSQL in a throwaway schema
 (the migration twice and under the lock, two replicas over two pools, a section PARKED on the lock a raw
 client holds and then seeing the other replica's claim, the `lock_timeout` refusal, the pool's
-`idle_in_transaction_session_timeout`, the NULL row, the import, its mark, its refusal, the reap), run by
+`idle_in_transaction_session_timeout`, a section whose session the server ended, the NULL row, the
+import, its mark, its refusal, the merge, the import after a lost boot snapshot, the reap and the whole
+reload), run by
 `boot-nest-apps` with a skip refused; `media.service.range.spec.ts` (one section per read, a failed
 access clock serving anyway, no revival) and `media.service.erased-owner.spec.ts` (a failed
 registration deleting its object, the tombstone restored by value, the sweep's reap); the boot spec round-trips a section; every `media.service.*.spec.ts` runs over the

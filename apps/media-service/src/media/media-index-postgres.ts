@@ -18,6 +18,7 @@ import * as path from 'path';
 import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import {
   importVerdict,
+  mergeRows,
   type BootResult,
   type ImportFacts,
   type IndexBackend,
@@ -134,6 +135,15 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   /** Runs `fn` in one transaction holding the index lock; rolls back on any throw. */
   private async inLock<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    // A session the SERVER ends while checked out (idle_in_transaction_session_timeout, a restart)
+    // emits 'error' on the client: unheard, Node would end the process. Logged, and the connection
+    // is destroyed on release rather than handed to the next section.
+    let lost: Error | undefined;
+    const onError = (err: Error) => {
+      lost = err;
+      this.logger.error(`[INDEX] the section's connection was ended: ${err.message}`);
+    };
+    client.on('error', onError);
     try {
       await client.query('BEGIN');
       await client.query(`SET LOCAL lock_timeout = '5s'`);
@@ -149,7 +159,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       });
       throw err;
     } finally {
-      client.release();
+      client.off('error', onError);
+      client.release(lost);
     }
   }
 
@@ -181,8 +192,17 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   async boot(file: UnstampedFile<E> | null): Promise<BootResult<E>> {
     return this.inLock(async (client) => {
       const facts = await this.importFacts(client);
-      const verdict = file ? importVerdict(file.digest, facts) : null;
+      const verdict = file ? importVerdict(file.digest, facts, file.base !== null) : null;
       let imported: { written: number; removed: number } | null = null;
+      if (file && verdict === 'merge' && file.base) {
+        const seq = facts.maxSeq + 1;
+        imported = await this.writeMerge(client, mergeRows(file.base, file), seq);
+        await client.query(
+          `INSERT INTO media_index_marks (name, seq, digest) VALUES ('import', $1::bigint, $2)
+           ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
+          [seq, file.digest]
+        );
+      }
       if (file && verdict === 'import') {
         const seq = facts.maxSeq + 1;
         const items = JSON.stringify(file.items);
@@ -222,13 +242,20 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
            ON CONFLICT (name) DO UPDATE SET seq = EXCLUDED.seq, digest = EXCLUDED.digest`,
           [seq, file.digest]
         );
+        // The file equals the store at this seq: as good as a snapshot written there, so a crash
+        // before the boot's own snapshot still lets a rollback started from this file roll forward.
+        await client.query(
+          `INSERT INTO media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
+           ON CONFLICT (name) DO UPDATE SET seq = GREATEST(media_index_marks.seq, EXCLUDED.seq)`,
+          [seq]
+        );
         imported = {
           written: (wroteItems.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
           removed: (removedItems.rowCount ?? 0) + (removedErased.rowCount ?? 0),
         };
       }
       let committedSinceSnapshot = 0;
-      if (verdict === 'refused') {
+      if (verdict === 'refused' || verdict === 'merge') {
         const { rows } = await client.query<{ n: string }>(
           `SELECT (SELECT count(*) FROM media_index_entries WHERE seq > $1::bigint)
                 + (SELECT count(*) FROM media_erased_owners WHERE seq > $1::bigint) AS n`,
@@ -270,20 +297,73 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   async reapRemovals(olderThanMs: number): Promise<number> {
     return this.inLock(async (client) => {
       const top = await this.maxSeq(client);
-      const entries = await client.query(
+      const entries = await client.query<{ seq: string }>(
         `DELETE FROM media_index_entries
          WHERE entry IS NULL AND seq < $1::bigint
-           AND written_at < now() - make_interval(secs => $2::double precision / 1000)`,
+           AND written_at < now() - make_interval(secs => $2::double precision / 1000)
+         RETURNING seq`,
         [top, olderThanMs]
       );
-      const erased = await client.query(
+      const erased = await client.query<{ seq: string }>(
         `DELETE FROM media_erased_owners
          WHERE erased_at IS NULL AND seq < $1::bigint
-           AND written_at < now() - make_interval(secs => $2::double precision / 1000)`,
+           AND written_at < now() - make_interval(secs => $2::double precision / 1000)
+         RETURNING seq`,
         [top, olderThanMs]
       );
-      return (entries.rowCount ?? 0) + (erased.rowCount ?? 0);
+      const deleted = [...entries.rows, ...erased.rows].map((r) => seqOf(r.seq));
+      if (deleted.length > 0) {
+        // The proof a lagging replica reloads by: below this seq, a removal may be gone.
+        await client.query(
+          `INSERT INTO media_index_marks (name, seq) VALUES ('reaped', $1::bigint)
+           ON CONFLICT (name) DO UPDATE SET seq = GREATEST(media_index_marks.seq, EXCLUDED.seq)`,
+          [Math.max(...deleted)]
+        );
+      }
+      return deleted.length;
     });
+  }
+
+  /** Writes a merge's rows (a value, or NULL for a removal) at `seq`; counts what changed. */
+  private async writeMerge(
+    client: PoolClient,
+    rows: { items: Array<IndexRow<E>>; erasedOwners: Array<IndexRow<number>> },
+    seq: number
+  ): Promise<{ written: number; removed: number }> {
+    const puts = Object.fromEntries(rows.items.filter(([, v]) => v !== null));
+    const gone = rows.items.filter(([, v]) => v === null).map(([k]) => k);
+    const erasedPuts = Object.fromEntries(rows.erasedOwners.filter(([, v]) => v !== null));
+    const erasedGone = rows.erasedOwners.filter(([, v]) => v === null).map(([k]) => k);
+    const wrote = await client.query(
+      `INSERT INTO media_index_entries (media_id, entry, seq)
+       SELECT key::uuid, value, $2::bigint FROM jsonb_each($1::jsonb)
+       ON CONFLICT (media_id) DO UPDATE
+         SET entry = EXCLUDED.entry, seq = EXCLUDED.seq, written_at = now()
+       WHERE media_index_entries.entry IS DISTINCT FROM EXCLUDED.entry`,
+      [JSON.stringify(puts), seq]
+    );
+    const removed = await client.query(
+      `UPDATE media_index_entries SET entry = NULL, seq = $2::bigint, written_at = now()
+       WHERE entry IS NOT NULL AND media_id = ANY($1::uuid[])`,
+      [gone, seq]
+    );
+    const wroteErased = await client.query(
+      `INSERT INTO media_erased_owners (owner_key, erased_at, seq)
+       SELECT key, (value #>> '{}')::bigint, $2::bigint FROM jsonb_each($1::jsonb)
+       ON CONFLICT (owner_key) DO UPDATE
+         SET erased_at = EXCLUDED.erased_at, seq = EXCLUDED.seq, written_at = now()
+       WHERE media_erased_owners.erased_at IS DISTINCT FROM EXCLUDED.erased_at`,
+      [JSON.stringify(erasedPuts), seq]
+    );
+    const removedErased = await client.query(
+      `UPDATE media_erased_owners SET erased_at = NULL, seq = $2::bigint, written_at = now()
+       WHERE erased_at IS NOT NULL AND owner_key = ANY($1::text[])`,
+      [erasedGone, seq]
+    );
+    return {
+      written: (wrote.rowCount ?? 0) + (wroteErased.rowCount ?? 0),
+      removed: (removed.rowCount ?? 0) + (removedErased.rowCount ?? 0),
+    };
   }
 
   async transact(
@@ -291,17 +371,27 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
     body: (changes: IndexChanges<E>) => IndexWrites<E>
   ): Promise<number> {
     return this.inLock(async (client) => {
+      const reaped = await client.query<{ seq: string }>(
+        `SELECT seq FROM media_index_marks WHERE name = 'reaped'`
+      );
+      // Below the reaped mark, a removal this replica never read may be gone: every live row instead.
+      const whole = reaped.rows.length > 0 && since < seqOf(reaped.rows[0].seq);
       const entryRows = await client.query<{ media_id: string; entry: E | null; seq: string }>(
-        'SELECT media_id, entry, seq FROM media_index_entries WHERE seq > $1::bigint',
-        [since]
+        whole
+          ? 'SELECT media_id, entry, seq FROM media_index_entries WHERE entry IS NOT NULL'
+          : 'SELECT media_id, entry, seq FROM media_index_entries WHERE seq > $1::bigint',
+        whole ? [] : [since]
       );
       const erasedRows = await client.query<{
         owner_key: string;
         erased_at: string | null;
         seq: string;
-      }>('SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE seq > $1::bigint', [
-        since,
-      ]);
+      }>(
+        whole
+          ? 'SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE erased_at IS NOT NULL'
+          : 'SELECT owner_key, erased_at, seq FROM media_erased_owners WHERE seq > $1::bigint',
+        whole ? [] : [since]
+      );
       let watermark = since;
       const items: Array<IndexRow<E>> = entryRows.rows.map((r) => {
         watermark = Math.max(watermark, seqOf(r.seq));
@@ -312,7 +402,7 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         return [r.owner_key, r.erased_at === null ? null : seqOf(r.erased_at)];
       });
 
-      const writes = body({ items, erasedOwners });
+      const writes = body({ items, erasedOwners, whole });
       if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
 
       // Every row of one section carries the same seq: they are applied together by any reader.
