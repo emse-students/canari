@@ -212,9 +212,7 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
     try {
       const ctx = makeCtx({
         generateKeyPackageImpl: vi.fn().mockRejectedValue(new DeviceRevokedError('d-revoked')),
-        loadStateWithKey: vi
-          .fn()
-          .mockRejectedValue(new Error('MLS_MANAGER_ABSENT: install failed')),
+        loadStateWithKey: vi.fn().mockRejectedValue('MLS_MANAGER_ABSENT: install failed'),
       });
 
       await expect(generateKeyPackage(ctx)).rejects.toThrow('install failed');

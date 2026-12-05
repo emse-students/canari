@@ -289,9 +289,7 @@ describe('TauriMlsService resume - no native session under a signed-in one', () 
   it('reports the vacancy and rejects with MlsSessionVacantError', async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === 'recharger_mls_au_resume'
-        ? Promise.reject(
-            new Error('MLS_MANAGER_ABSENT: no MLS session is installed in this process')
-          )
+        ? Promise.reject('MLS_MANAGER_ABSENT: no MLS session is installed in this process')
         : Promise.resolve(undefined)
     );
     const lost = vi.fn();
