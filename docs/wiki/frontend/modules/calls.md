@@ -1342,6 +1342,101 @@ compiles. **Owed on hardware** (iPhone):
 - answer on CallKit and do not open the app for more than 60 s: what CallKit's UI and the Phone
   app's Recents show (`answered but not taken over by the page by the ring's deadline`).
 
+## Answering without the app lock (owner question, 2026-12-05)
+
+**The question** (owner, 2026-12-05): *"est-il possible que l'empreinte digitale ne soit plus
+demandée pour répondre à un appel ? Même si l'app est fermée depuis longtemps."* Today an answer on
+the native ring of a killed app (Android's full-screen screen or CallStyle notification, the
+iPhone's CallKit) reaches the page as `pending_call_accept.json` and waits behind the app lock - the
+fingerprint sheet, Face ID or the PIN keypad - before the session, the socket and the join start
+([the ring's facts](#an-answer-from-the-ring-joins-on-the-rings-facts-2026-10-30)). **Status: a
+decision owed to the owner; nothing is built.** Principle 1 (*vos messages sont à vous*) governs it.
+
+**Who meets the lock at all.** Not every phone does. With "Rester connecté" ticked (the app's default
+since 2026-11-16, [sessions](../../sessions.md#stay-signed-in-on-the-pin-gate-ticked-by-default-in-the-app-unticked-on-the-web-owner-2026-11-16))
+and no biometrics, a cold start already opens with no prompt: the hardware-held key is read
+unattended. Enabling biometrics turns that off, and its sheet comes back at every launch or after
+12 h ([the cadence](auth.md#how-often-the-sheet-comes-back---the-biometric-cadence-2026-09-28)) - so
+"closed for a long time" with a fingerprint is exactly the case past the 12 h window. A PIN-only
+phone with "Rester connecté" unticked meets the keypad at every cold start.
+
+### What the answer needs, and where each secret lives
+
+| Secret | Where it lives | Needs the user present? |
+|---|---|---|
+| Access token | memory only, minted from the refresh credential | no |
+| Refresh credential | the Chromium cookie file (Android), a plugin-store file on `tauri://localhost` (iOS): inside the sandbox, not a keystore ([sessions](../../sessions.md#the-native-refresh-credential-could-live-in-the-platform-keychain-on-both-platforms-2026-08-27)) | no |
+| At-rest key (seals `mls.bin`, the messages, seeds, outbox) | the hardware keystore, random since 2026-10-22, with an UNATTENDED copy: Android the same alias with `setUserAuthenticationRequired(false)`; iOS the background item `mls_bg_key_<alias>`, `AfterFirstUnlockThisDeviceOnly`, no access control ([auth](auth.md#where-the-key-lives)) | **no** - the push extension, the quick reply and the native Decline already read it on a locked phone |
+| The prompted copy (iOS only) | the `.userPresence` item, enforced by the Secure Enclave | yes - but it holds the same key as the unattended copy |
+| Media keys | the call conversation's MLS `exportSecret` at its CURRENT epoch (1:1: per direction; group: per sender, [one key per sender](#one-key-per-sender-wp-gc1-2026-11-13)). Frames are keyed FROM MLS; there is no separate SFrame key exchange | needs the MLS state, so the at-rest key |
+| Signalling | the room token from call-service (access token), the `call_answered` frame sealed in the call's MLS group, the gateway socket | the access token and the MLS state |
+
+**So on a phone the lock is not cryptographic.** Nothing the answer needs requires the user: on
+Android the biometric sheet was always a UX gate (the key was never bound to user authentication); on
+iOS the unattended item opens the same key, which the 12 h window and "Rester connecté" already use.
+The PIN itself opens nothing locally - the server's `pin-check` accepts it, then the key is read. The
+lock protects the messages as a SCREEN in front of a key the app can read. That is the product
+decision of 2026-10-22 ("notifications stay complete on a locked phone"), not a defect, and it frames
+every option below: none of them puts within reach a key that is out of reach today.
+
+**What already exists for "a call under the lock".** The call screen steps back to the top bar while
+`PinModal` is up, and the conversation behind stays sealed
+([which layer](#which-layer-the-call-is-on-and-what-it-may-never-cover)): a call can already live
+under the keypad. And the phone's OWN lock is passed before the app is reached, on both platforms:
+Android's Answer dismisses the keyguard before the call screen, and an iPhone answered on the lock
+screen must be opened ("Ouvrir dans Canari"), which asks for Face ID or the passcode.
+
+### What WhatsApp and Signal do
+
+- **WhatsApp**: its fingerprint / Face ID lock (2019) lets a call ring and be answered while the app
+  is locked; the vendor said so at launch. The defect this invites is public: a 2019 report showed a
+  call path leading INTO the chats past the lock - the call became a bypass of the app lock.
+- **Signal**: its screen lock leaves calls ringing and answerable; the content stays behind the lock.
+  Whether a call is answerable from the OS lock screen depends on the platform's call surface
+  (CallKit on iOS; on Android, reports show it varying by version).
+
+Both treat the app lock as a privacy screen over content, and the call as something the caller
+started and the person holding the phone may answer.
+
+### The options
+
+| | What it does | What a person holding the phone gains | Cost |
+|---|---|---|---|
+| **A. Status quo** | the answer waits for the app lock | nothing new | the friction the owner reports; and the answer can be lost past the ring's deadline ([backlog](../../backlog.d/p3-ios-an-answer-on-the-locked-callkit-screen-is-lost-if-the-app-opens-after-the-ring-deadline.md)) |
+| **B. Call-only session after the phone's unlock** (recommended) | an answer drained from the native ring (`pending_call_accept.json`, written ONLY by the ring's private intent, never by a link) opens the session with the unattended key read (`unattendedKeyRead`, the path "Rester connecté" and the 12 h window take) and joins, while `PinModal` STAYS UP: the call is the top bar above the keypad; the feed and every conversation stay behind it until the PIN or the fingerprint; the call's end leaves the keypad, never the app | someone who already passed the PHONE's lock (its owner, or someone handed the phone unlocked) can answer a Canari call ringing at that moment and talk to the caller. Not the messages: they stay behind the keypad. A stolen LOCKED phone gains nothing: the phone's lock comes first, unchanged | the decrypted session sits in memory behind the keypad during the call, as it does today whenever the app re-locks over a live session; a defect in the gate (the WhatsApp class above) would show messages - so the gate is tested as a SECURITY boundary: back, a tap on the bar, the call's end, a deep link, a notification tap all land on the keypad |
+| **B'. Answer from the phone's lock screen** | B, plus joining with the phone still locked: iOS keeps CallKit's audio with the page joining unseen; Android shows the call over the keyguard (`showWhenLocked`) | anyone holding a LOCKED phone can answer a ringing Canari call, as with an ordinary phone call | much larger native work (a background join on iOS, a lock-screen activity on Android) and a wider trade-off |
+| **C. A narrower key for calls** | the call key reaches the phone in a form a narrower key opens (a per-device call key the caller seals to, or the exporter secret cached under its own unattended key) | same as B | REJECTED: no narrower key protects anything, since the key it would narrow is already unattended-readable by decision; the exporter secret must be read at the group's current epoch at join time ([its own group](#the-answer-joins-on-its-own-group-184-2026-11-28)), so a cached one is stale after any commit; a caller-sealed call key is a new protocol every earlier client ignores. It would only shield against code already running in the page, which B's gate does not claim to stop either |
+
+On the web and the desktop the at-rest key is derived from the PIN, so nothing opens the state before
+it is typed - but no native ring reaches them; the question is the phones'.
+
+### Recommendation
+
+**B, on both phones, behind a server switch** (the `platform_config` pattern of `calls_mode`, `off`
+by default, flipped by the lead once its readings pass), **with the phone's own unlock still
+required**. It keeps principle 1 as the app lock keeps it today - the messages stay behind the PIN or
+the fingerprint, only the call connects - and it changes no key's reach. It is the WhatsApp and Signal
+behaviour without the further step of B' onto the phone's lock screen, which is a separate and wider trade-off. It
+needs the owner's yes because it changes what the app lock means: today "nothing of Canari without
+the lock", after it "nothing of Canari without the lock, except answering the call that is ringing".
+The fix of the [late-answer entry](../../backlog.d/p3-ios-an-answer-on-the-locked-callkit-screen-is-lost-if-the-app-opens-after-the-ring-deadline.md)
+(the answer reaches the server at the tap) is independent and useful under every option.
+
+**The decision owed to the owner** (two questions):
+
+1. May an answer on Canari's call screen connect the call without the fingerprint or the PIN, the
+   messages staying locked until they are entered? - yes, always (recommended) / yes, as a setting
+   in Sécurité / no.
+2. If yes: must the phone itself be unlocked first (today's step; recommended), or may the call be
+   answered from the phone's lock screen like an ordinary call (B')?
+
+**What B is built from, once answered.** `startLoginFlow` reads the drained answer before deciding
+to prompt; an answer present -> `loginImpl({ unattendedKeyRead: true })` with the gate held up
+(`callView.setLocked(true)`), and no 12 h proof written (only `biometricLoginImpl` writes it, so a
+call never renews the window). Its reading, on both phones: a killed app past the 12 h window,
+Answer, the call joins with the keypad up; a hang-up, back, a tap on the bar and a notification tap
+each land on the keypad; the feed never paints before the unlock.
+
 ## Lot 1 (2026-10-17) - 1:1 audio, peer to peer, dev builds only
 
 **What it is.** The user's 2026-10-16 decision made concrete: a 1:1 call goes DIRECT between the
