@@ -22,9 +22,10 @@
    * Whether the two feed controls belong on this route.
    *
    * BOTH ARE ABOUT POSTS AND NOTHING ELSE: `+` publishes a post, and the bell counts POST
-   * notifications (`getPostNotifications`; chat carries its own unread marks on the Discussions tab). Drawn on every route they promised things the route could
-   * not do - a `+` on Discussions publishes nothing there - so they are drawn where they mean
-   * something (user, 2026-09-14: *"ca n'a pas de sens sur les autres onglets non ?"*).
+   * notifications (`getPostNotifications`; chat carries its own unread marks on the Discussions
+   * tab). Drawn on every route they promised things the route could not do - a `+` on Discussions
+   * publishes nothing there - so they are drawn where they mean something (user, 2026-09-14:
+   * *"ca n'a pas de sens sur les autres onglets non ?"*).
    *
    * The whole `/posts` area, not just the feed index, because a post's own page is still the posts
    * area and both links navigate back to the feed on their own.

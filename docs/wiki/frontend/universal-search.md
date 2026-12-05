@@ -104,6 +104,11 @@ and an answer whose epoch is not the latest is dropped. So a slow answer to an o
 overwrite the answer to a newer one, whatever the network does. A query shorter than 2 characters
 asks nothing (`MIN_QUERY_LENGTH`).
 
+**The one `setTimeout` (`universalSearch.svelte.ts`, in `setQuery`) is a USER-INPUT DEBOUNCE and nothing else** (reviewed 2026-12-05):
+it exists so the server is not asked once per letter typed. Nothing is correct because of it, and nothing would be wrong
+without it except traffic: the epoch above decides which answer is shown, `submit()` and the chips ask without it, and a
+test drives it with fake timers. It is the kind of timer the project allows - it paces a human, it does not wait for a state.
+
 ## The local message index
 
 **What it holds.** The searchable words of every message of the direct and group conversations the

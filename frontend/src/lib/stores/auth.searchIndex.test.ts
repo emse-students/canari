@@ -1,5 +1,9 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+const endMailOnSignOut = vi.hoisted(() =>
+  vi.fn(async (_cause: string, _userId?: string | null) => {})
+);
+vi.mock('$lib/mail/mailSignOut', () => ({ endMailOnSignOut }));
 import { openIndex, registerIndex, type DiscardableIndex } from '$lib/search/localIndexRegistry';
 
 /**
@@ -23,6 +27,7 @@ function heldIndex(): DiscardableIndex & { discarded: boolean } {
 }
 
 beforeEach(() => {
+  endMailOnSignOut.mockClear();
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(null, { status: 204 }))
@@ -43,5 +48,14 @@ describe('a sign-out drops the local message index', () => {
     registerIndex(index, 'u-1');
     await clearAuthLocally();
     expect(index.discarded).toBe(true);
+  });
+
+  it('does so ALONGSIDE the school mailbox sign-out: one sign-out calls both, neither replaces the other', async () => {
+    const index = heldIndex();
+    registerIndex(index, 'u-1');
+    await clearAuth('chosen');
+    expect(index.discarded).toBe(true);
+    expect(endMailOnSignOut).toHaveBeenCalledTimes(1);
+    expect(endMailOnSignOut.mock.calls[0]?.[0]).toBe('signed out');
   });
 });

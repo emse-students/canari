@@ -75,14 +75,27 @@ export function wireUniversalSearch(opts: {
   onStoreChanged: () => void;
   onOpenEvent: (event: AssociationCalendarFeedEvent) => void;
 }): UniversalSearchWiring {
-  const uid = globalSession.userId ?? getSavedUserId() ?? '';
-  const stored = once(() => (uid ? readStoredConversations(uid) : Promise.resolve([])));
+  // THE ACCOUNT IS READ LAZILY: the search can mount before the session id is known, and the first
+  // id seen afterwards is the account that opened it (a later, different one reads nothing - see
+  // `messageIndex`). Capturing it once at mount left the stored rows and the index disabled for good.
+  let owner = '';
+  const uid = (): string => {
+    owner ||= globalSession.userId ?? getSavedUserId() ?? '';
+    return owner;
+  };
+  let storedRows: { uid: string; rows: Promise<HeldConversation[]> } | null = null;
+  const stored = (): Promise<HeldConversation[]> => {
+    const id = uid();
+    if (!id) return Promise.resolve([]);
+    if (storedRows?.uid !== id) storedRows = { uid: id, rows: readStoredConversations(id) };
+    return storedRows.rows;
+  };
 
   const conversations = async (): Promise<HeldConversation[]> =>
     mergeHeldConversations({
       stored: await stored(),
       live: globalSession.isLoggedIn ? globalConvs.conversations.entries() : null,
-      uid,
+      uid: uid(),
       liveAuthoritative: globalSession.isLoggedIn && globalConvs.conversationsRestored,
     });
 
@@ -93,10 +106,11 @@ export function wireUniversalSearch(opts: {
     const signedIn = globalSession.userId ?? getSavedUserId() ?? '';
     const storage = globalSession.storage;
     const key = globalSession.deviceKeyB64;
-    if (!uid || signedIn !== uid || !storage || !key) return null;
+    const id = uid();
+    if (!id || signedIn !== id || !storage || !key) return null;
     if (index?.isDiscarded) index = null;
     index ??= openLocalMessageIndex(
-      uid,
+      id,
       {
         conversationIds: async () => (await conversations()).map((c) => c.meta.id),
         readMessages: (id) => storage.getMessages(id, key),
@@ -110,7 +124,7 @@ export function wireUniversalSearch(opts: {
     return index;
   };
 
-  const selfLabels = (): string[] => selfConversationLabels(selfConversationTitle('', uid));
+  const selfLabels = (): string[] => selfConversationLabels(selfConversationTitle('', uid()));
 
   const providers: SearchProvider[] = [
     peopleProvider({ searchDirectory }),
