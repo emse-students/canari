@@ -257,6 +257,27 @@ fi
 pin="$(ak_pin_image "$compose" 2>&1)" || { err "cannot read the pinned image from $compose_shown: $pin"; exit 1; }
 pin_tag="$(ak_tag_of "$pin")"
 
+# THE BASE URL THIS RELEASE WRITES (release-lib.sh, "THE BASE URL AUTHENTIK 2026.11 NEEDS"): handed by
+# the workflow as AK_BASE_URL from the estate's GitHub secret, MICONNECT_BASE_URL for production and
+# DEV_MICONNECT_BASE_URL for the test stack. Owed by every deploy and preflight, refused before
+# anything is read from the stack when missing or not a URL .env can carry. The value is never printed:
+# the log is public, and the public names of MiConnect stay out of this repository.
+base_url=""
+base_url_md5=""
+if [ "$mode" = deploy ] || [ "$mode" = preflight ]; then
+  base_url="$(ak_base_url_normal "${AK_BASE_URL:-}")"
+  if [ -z "$base_url" ]; then
+    err "AK_BASE_URL is empty: the workflow hands it from the estate's GitHub secret (MICONNECT_BASE_URL for production, DEV_MICONNECT_BASE_URL for the test stack), and the release writes it into the stack's .env as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its base URL from. Set the secret, then re-run. Nothing was changed."
+    exit 1
+  fi
+  if ! ak_base_url_renderable "$base_url"; then
+    err "AK_BASE_URL is not an http(s) URL the stack's .env can carry (http:// or https://, a host, and no whitespace, quote, backslash, backtick, \$ or #): correct the estate's GitHub secret (MICONNECT_BASE_URL for production, DEV_MICONNECT_BASE_URL for the test stack), then re-run. Nothing was changed."
+    exit 1
+  fi
+  base_url_md5="$(printf '%s' "$base_url" | md5sum | cut -c1-32)"
+fi
+unset AK_BASE_URL
+
 # THE PRE-RELEASE REHEARSES PRODUCTION'S UPGRADE, or says it cannot (review of #3486, 2026-11-19):
 # both tags are read from the `server` each stack RUNS.
 if [ "$mode" = rehearsal ]; then
@@ -703,8 +724,47 @@ env_documents() {
     docker inspect -f '{{json .Config.Env}}' "$3"
 }
 
+# run_sql_file <file> - one SQL file run read-only in the stack's postgres, its output with the
+# whitespace removed. The SQL travels on stdin, so its literals never sit inside two levels of shell
+# quoting; psql's messages go to the run's private log (they can name the stack), never the public one.
+run_sql_file() {
+  [ -n "$pg_id" ] || return 0
+  docker exec -i "$pg_id" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <"$1" 2>>"$compose_log" | tr -d '[:space:]' || true
+}
+
+# base_url_probe - what authentik 2026.11 would find on this stack's 2026.8 database, read-only, as
+# `<setting>:<md5>:<outpost>:<md5>` (release-lib.sh, ak_base_url_verdict): the Base URL system setting,
+# which 2026.11's first migration copies from 2026.8's tenant row and keeps whenever it is set, and the
+# embedded outpost's authentik_host, its fallback. Each is `empty`, `valid` or `invalid` after
+# authentik's own normalization, with the md5 of the normalized value, so ak_base_url_notes can compare
+# it with the rendered one and no value leaves the database. Empty when it cannot be read. The SQL is
+# its own file (base-url-probe.sql), which test-blueprints.sh also runs on a real 2026.8 database.
+base_url_probe() { run_sql_file "$here/base-url-probe.sql"; }
+
+# base_url_setting_check <running-tag> - ON A STACK ALREADY ON 2026.11 OR LATER, the secret is no longer
+# what authentik reads: its Base URL system setting is (filled once, at the first start). A setting that
+# is not the secret's value is a WARNING naming the way to change it - a blueprint or the admin
+# interface, never the secret alone - read from base-url-setting.sql as `<state>:<md5>`. Never refuses:
+# the stack runs on the setting it has.
+base_url_setting_check() {
+  local answer note
+  if ! ak_is_version "$1" || ak_version_gt 2026.11 "$1"; then return 0; fi
+  answer="$(run_sql_file "$here/base-url-setting.sql")"
+  case "$answer" in
+    empty:* | valid:* | invalid:*) ;;
+    *)
+      echo "::warning title=MiConnect ($project)::the Base URL system setting of authentik $1 could not be read (psql's messages: $(shown "$compose_log")), so whether it is the estate's secret is unknown"
+      return 0
+      ;;
+  esac
+  while IFS= read -r note; do
+    if [ -n "$note" ]; then echo "::warning title=MiConnect ($project)::$note"; fi
+  done < <(ak_base_url_notes "$base_url_md5" "$answer:empty:")
+}
+
 if [ "$mode" = preflight ] && [ "$decision" != upgrade ]; then
   refuse_unseen_changes
+  base_url_setting_check "$old_tag"
   log "preflight: $decision - nothing restarts for the version, and compose would recreate nothing the release could not carry"
   exit 0
 fi
@@ -796,6 +856,30 @@ case "$decision" in
 esac
 
 [ -n "$pg_id" ] || { err "no running postgresql container - nothing to dump, so nothing is changed"; exit 1; }
+
+# AUTHENTIK 2026.11 DOES NOT START WITHOUT A BASE URL (release-lib.sh, ak_base_url_verdict): refused here,
+# read-only and before the pull and the dump, so `preflight` - the morning's and each release's first
+# step - says so. The database is read only by an upgrade that crosses 2026.11: after it, the tenant
+# table is gone and the setting is authentik's own.
+base_url_answer=""
+if ak_base_url_crosses "$old_tag" "$pin_tag"; then
+  base_url_answer="$(base_url_probe)"
+else
+  base_url_setting_check "$old_tag"
+fi
+base_url_verdict="$(ak_base_url_verdict "$old_tag" "$pin_tag" valid "$base_url_answer")"
+case "$base_url_verdict" in
+  ok) ;;
+  *"could not be read"*) err "${base_url_verdict#refuse:} (psql's messages: $(shown "$compose_log")). Nothing was changed."; exit 1 ;;
+  *) err "${base_url_verdict#refuse:}. Nothing was changed."; exit 1 ;;
+esac
+# WHAT 2026.11 WOULD KEEP THAT IS NOT THE RENDERED VALUE, said and never refused: production's outpost
+# names a public name that only redirects now (read 2026-12-05), and that stays visible here.
+if [ -n "$base_url_answer" ]; then
+  while IFS= read -r note; do
+    [ -n "$note" ] && echo "::warning title=MiConnect ($project)::$note"
+  done < <(ak_base_url_notes "$base_url_md5" "$base_url_answer")
+fi
 
 # 1. Everything that can fail without touching the stack, first - and READ-ONLY up to the end of the
 # dry run, which is the whole of `preflight`.
@@ -936,7 +1020,10 @@ rollback() {
 
 phase=changing
 st=0
-write_env "$(printf '%s\n' "$env_before" | ak_env_set_tag "$pin_tag")" || st=$?
+# THE VERSION LINE AND THE BASE URL, in ONE write that the recreate below applies: 2026.11 fills its
+# Base URL setting from AUTHENTIK_WEB__BASE_URL at its first start (release-lib.sh). The rollback puts
+# the .env before this run back, line included.
+write_env "$(printf '%s\n' "$env_before" | ak_env_set_tag "$pin_tag" | ak_env_set_base_url "$base_url")" || st=$?
 case "$st" in
   0) ;;
   1) err "the .env line could not be written; the file is as it was - nothing was changed"; exit 1 ;;

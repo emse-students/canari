@@ -306,6 +306,19 @@ export class MailSession {
   }
 
   /**
+   * CUTS the connection, a call in flight on it included, and lets the next call open a new one -
+   * unlike {@link restartConnection}, which lets a call in flight finish. For the iOS background
+   * check whose budget ended while it signed in (`backgroundRefresh`): the sign-in's request frozen
+   * across the suspension would otherwise hold the renewal in flight (`renewOnce`), which every later
+   * wake joins. Cut, it fails `closed`, the renewal settles, and the next wake signs in afresh. The
+   * token and the remembered password are untouched.
+   */
+  abandonConnection(reason: string): void {
+    Log.i('MAIL', `the connection is cut (${reason})`);
+    this.soap.close();
+  }
+
+  /**
    * Signs out: the epoch moves, the token is dropped and the remembered password forgotten BEFORE
    * the first await (a renewal or a sign-in in flight finds the epoch moved and installs nothing),
    * then the server is told, then the connection closed.
