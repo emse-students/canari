@@ -237,7 +237,8 @@ describe('a failed unlock keeps the identity unless the session is dead', () => 
     const branchEnd = failureCatch.indexOf('} else if (cb.onLoginFailed)', expired);
     expect(expired).toBeGreaterThan(-1);
     expect(branchEnd).toBeGreaterThan(expired);
-    const clearCall = 'clearUserLocally();';
+    // Keeping the school mail's owed sends: the server ended the session, nobody chose it (D16).
+    const clearCall = 'clearUserLocally({ keepOwedMail: true });';
     const first = failureCatch.indexOf(clearCall);
     expect(first).toBeGreaterThan(expired);
     expect(first).toBeLessThan(branchEnd);

@@ -4,6 +4,7 @@ import {
   MAIL_HOST,
   ZimbraFault,
   ZimbraSoapClient,
+  ZimbraHttpRefusal,
   ZimbraUnreadableAnswer,
   readSoapAnswer,
   soapEnvelope,
@@ -56,6 +57,17 @@ describe('readSoapAnswer', () => {
       ZimbraUnreadableAnswer
     );
     expect(() => readSoapAnswer(503, utf8('{"Body":{}}'))).toThrow(ZimbraUnreadableAnswer);
+  });
+
+  it('calls a 4xx without a fault a REFUSAL in front of Zimbra, never an unreadable answer', () => {
+    expect(() => readSoapAnswer(413, utf8('<html>Request Entity Too Large</html>'))).toThrow(
+      ZimbraHttpRefusal
+    );
+    expect(() => readSoapAnswer(429, utf8('{"Body":{}}'))).toThrow(ZimbraHttpRefusal);
+    // A fault is a fault, whatever the status.
+    expect(() =>
+      readSoapAnswer(400, utf8('{"Body":{"Fault":{"Detail":{"Error":{"Code":"mail.X"}}}}}'))
+    ).toThrow(ZimbraFault);
   });
 });
 

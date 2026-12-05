@@ -385,6 +385,38 @@ describe('from sign-in to sign-out', () => {
     vi.unstubAllGlobals();
   });
 
+  it('a chosen sign-out with mails owed on the device says how many FIRST; cancelled, nothing ends', async () => {
+    const { signOutByChoice } = await import('$lib/stores/auth');
+    const { confirmStore, resolveConfirm } = await import('$lib/stores/confirm.svelte');
+    const { ACCOUNT_KEY } = await import('$lib/utils/accountLocalKeys');
+    // Two sends and one action owed by the mail outbox (sealed entries; only their keys are read) -
+    // one send another account's: the sign-out erases every account's, so it counts every one.
+    localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000001:send:a'), 'x');
+    localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000002:act:b'), 'x');
+    localStorage.setItem(ACCOUNT_KEY.mailOutbox('user-2', '000000000003:send:c'), 'x');
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cancelled = signOutByChoice();
+    await vi.waitFor(() => expect(confirmStore.pending).not.toBeNull());
+    expect(confirmStore.pending!.message).toContain('2');
+    resolveConfirm(false);
+    await cancelled;
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(gotoMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ACCOUNT_KEY.mailOutbox('user-1', '000000000001:send:a'))).toBe('x');
+
+    const confirmed = signOutByChoice();
+    await vi.waitFor(() => expect(confirmStore.pending).not.toBeNull());
+    resolveConfirm(true);
+    await confirmed;
+    expect(gotoMock).toHaveBeenCalledWith('/login', { replace: true });
+    // Chosen: the user store's sweep (mocked here) erases the owed mail, every account's.
+    const { clearUserLocally } = await import('$lib/stores/user');
+    expect(vi.mocked(clearUserLocally).mock.calls.at(-1)?.[0]?.keepOwedMail).toBeFalsy();
+    vi.unstubAllGlobals();
+  });
+
   it('a chosen sign-out that fails is logged as an error and told to the user, never swallowed', async () => {
     const { signOutByChoice } = await import('$lib/stores/auth');
     const { toastStore } = await import('$lib/stores/toast.svelte');

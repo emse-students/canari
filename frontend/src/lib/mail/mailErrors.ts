@@ -1,6 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { HttpProtocolError } from './http1';
-import { ZimbraFault, ZimbraUnreadableAnswer } from './soapClient';
+import { ZimbraFault, ZimbraHttpRefusal, ZimbraUnreadableAnswer } from './soapClient';
 import { MailTlsError, MailTlsLoadError } from './tlsConnection';
 import { MailTransportError, type RelayRefusal } from './transport';
 
@@ -58,8 +58,9 @@ export type MailErrorKind =
    */
   | 'transport'
   /**
-   * The request was NEVER SENT: the connection was spent before its turn (lot 1's `not_sent`).
-   * Safe to send again on a new connection, whatever the call - `SendMsg` included.
+   * The request was NEVER SENT: the connection was spent before its turn (lot 1's `not_sent`), or it
+   * never opened at all (`MailTransportError` `unreachable`, typed where the relay socket or the
+   * native socket failed to open). Safe to send again, whatever the call - `SendMsg` included.
    */
   | 'not_sent'
   /**
@@ -73,7 +74,27 @@ export type MailErrorKind =
    * because what is new is read from the device's own cursor, not from the wait set.
    */
   | 'wait_lost'
-  /** The server answered with a fault this client does not name, or an unreadable answer. */
+  /**
+   * The upload an attachment named is gone (`mail.NO_SUCH_UPLOAD`): Zimbra keeps an upload 15 minutes
+   * after its last use (`FileUploadServlet.UPLOAD_TIMEOUT_MSEC`, docs/wiki/mail-client.md D16), so a
+   * message owed longer than that must have its attachments added again.
+   */
+  | 'upload_expired'
+  /**
+   * The server asks for the same request again (`mail.TRY_AGAIN`, the send of the same `suid` still
+   * in flight there: `mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN`, or an HTTP 429 in front of
+   * Zimbra). Nothing was done.
+   */
+  | 'try_again'
+  /**
+   * An answer came back and could not be read (a proxy 502/504, a 200 with no message id or no JSON).
+   * Unlike a fault, the request MAY have been carried out: a send is not marked refused, it is
+   * UNCERTAIN. A 4xx in front of Zimbra is not this: it is a refusal (`ZimbraHttpRefusal`).
+   */
+  | 'answer_unreadable'
+  /** The device refused to keep what Canari wrote (storage full or unavailable). */
+  | 'device_storage'
+  /** The server answered with a fault this client does not name. */
   | 'server'
   /** A throw no layer typed: a bug, logged as one. */
   | 'internal';
@@ -111,7 +132,9 @@ export const FAULT_KINDS: Readonly<Record<string, MailErrorKind>> = {
   'mail.NO_SUCH_FOLDER': 'not_found',
   'mail.NO_SUCH_ITEM': 'not_found',
   'mail.NO_SUCH_PART': 'not_found',
-  'mail.NO_SUCH_UPLOAD': 'not_found',
+  'mail.NO_SUCH_UPLOAD': 'upload_expired',
+  'mail.TRY_AGAIN': 'try_again',
+  'mail.SENDING_MESSAGE_IN_PENDING_STATE_TRY_AGAIN': 'try_again',
   'mail.QUERY_PARSE_ERROR': 'invalid_query',
   'mail.MESSAGE_TOO_BIG': 'too_large',
   'mail.UPLOAD_REJECTED': 'too_large',
@@ -151,13 +174,23 @@ const RELAY_REFUSAL_KINDS: Readonly<Record<RelayRefusal, MailErrorKind>> = {
 export function classifyMailFailure(err: unknown, origin: FaultOrigin = 'call'): MailError {
   if (err instanceof MailError) return err;
   if (err instanceof ZimbraFault) return new MailError(faultKind(err.code, origin), err.code, err);
+  if (err instanceof ZimbraHttpRefusal) {
+    // Refused in front of Zimbra, typed at the throw: nothing ran. Too many is a wait, too large is
+    // the message's size, any other 4xx is a refusal of this request.
+    const kind: MailErrorKind =
+      err.status === 429 ? 'try_again' : err.status === 413 ? 'too_large' : 'server';
+    return new MailError(kind, `http-${err.status}`, err);
+  }
   if (err instanceof ZimbraUnreadableAnswer) {
-    return new MailError('server', `unreadable-${err.status}`, err);
+    return new MailError('answer_unreadable', `unreadable-${err.status}`, err);
   }
   if (err instanceof MailTransportError) {
     if (err.kind === 'refused' && err.refusal) {
       return new MailError(RELAY_REFUSAL_KINDS[err.refusal], `relay-${err.refusal}`, err);
     }
+    // `unreachable` is typed at the throw (`relayTransport.ts`, `tauriSocketTransport.ts`): the
+    // connection NEVER OPENED, so no byte of any request left - which is what `not_sent` says.
+    if (err.kind === 'unreachable') return new MailError('not_sent', err.kind, err);
     return new MailError('transport', err.kind, err);
   }
   if (err instanceof MailTlsError) {

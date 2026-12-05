@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
-  import { clearAuth, leaveSignedOut } from '$lib/stores/auth';
+  import { clearAuth, confirmChosenSignOut, leaveSignedOut } from '$lib/stores/auth';
   import { getIdentitySplit } from '$lib/stores/tokenIdentity.svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -16,6 +16,8 @@
   let signingOut = $state(false);
 
   async function handleSignOut() {
+    // Mails owed on the device are said first (D16).
+    if (!(await confirmChosenSignOut())) return;
     signingOut = true;
     try {
       console.warn('[AUTH] Sign-out from the identity-split notice - ending the session.');

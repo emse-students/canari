@@ -7659,7 +7659,7 @@
   "mail_error_not_signed_in": "Ta boîte mail n'est pas ouverte.",
   "mail_error_transport": "Le serveur mail ne répond pas. Vérifie ta connexion.",
   "mail_error_server": "Le serveur mail a renvoyé une erreur.",
-  "mail_error_not_sent": "La demande n'est pas partie : la connexion a été coupée avant. Tu peux réessayer sans risque, rien ne sera fait deux fois.",
+  "mail_error_not_sent": "La demande n'est pas partie : pas de connexion au serveur mail. Tu peux réessayer sans risque, rien ne sera fait deux fois.",
   "mail_error_incompatible": "Cette version de Canari ne peut pas parler au serveur mail de l'école. Mets l'application à jour.",
   "mail_error_wait_lost": "La surveillance des nouveaux mails s'est interrompue. Elle reprend d'elle-même.",
   "mail_notif_public_title": "Nouveau mail",
@@ -7796,6 +7796,68 @@
   "mail_draft_saved": "Brouillon enregistré",
   "local_draft_restored": "Brouillon retrouvé sur cet appareil",
   "mail_local_draft_restored": "Mail retrouvé : votre brouillon n'a pas été perdu",
+  "mail_action_queued": "L'action est gardée sur cet appareil et sera appliquée dès que le serveur mail répondra",
+  "mail_outbox_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} mail en attente d'envoi",
+        "countPlural=other": "{count} mails en attente d'envoi"
+      }
+    }
+  ],
+  "mail_outbox_refused_toast": "Un mail n'a pas pu être envoyé : {reason}",
+  "mail_outbox_sent_toast": "Un mail en attente est parti",
+  "mail_outbox_retake": "Reprendre",
+  "mail_outbox_discard": "Supprimer",
+  "mail_device_copy_banner": "Hors ligne · copie gardée sur cet appareil",
+  "mail_error_upload_expired": "Une pièce jointe a expiré sur le serveur mail. Ajoute-la à nouveau.",
+  "mail_error_try_again": "Le serveur mail traite encore cette demande. Réessaie dans un instant.",
+  "mail_error_answer_unreadable": "La réponse du serveur mail est illisible : la demande a peut-être été faite.",
+  "mail_error_device_storage": "Cet appareil n'a plus de place pour garder ce que Canari écrit.",
+  "mail_send_queued_offline": "Pas de connexion au serveur mail : ton mail est gardé sur cet appareil et partira dès qu'il répondra",
+  "mail_send_queued_session": "La session mail doit être rouverte : ton mail est gardé sur cet appareil et partira une fois reconnecté",
+  "mail_send_queued_busy": "Le serveur mail est indisponible pour le moment : ton mail est gardé sur cet appareil et partira dès qu'il le sera",
+  "mail_outbox_uncertain": "Envoi incertain : {subject}",
+  "mail_outbox_uncertain_hint": "Le serveur n'a pas confirmé l'envoi, le mail est peut-être parti. Regarde tes mails envoyés avant de le renvoyer.",
+  "mail_outbox_uncertain_toast": "Le serveur mail n'a pas confirmé l'envoi d'un mail",
+  "mail_outbox_resend": "Renvoyer",
+  "mail_outbox_refused_reason": "Non envoyé : {subject}. {reason}",
+  "mail_outbox_unreadable": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} élément en attente ne s'ouvre plus sur cet appareil",
+        "countPlural=other": "{count} éléments en attente ne s'ouvrent plus sur cet appareil"
+      }
+    }
+  ],
+  "mail_outbox_upload_dropped": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} pièce jointe a expiré sur le serveur mail et a été retirée : ajoute-la à nouveau",
+        "countPlural=other": "{count} pièces jointes ont expiré sur le serveur mail et ont été retirées : ajoute-les à nouveau"
+      }
+    }
+  ],
+  "mail_signout_owed_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} mail en attente n'est pas encore parti. Te déconnecter l'effacera de cet appareil.",
+        "countPlural=other": "{count} mails en attente ne sont pas encore partis. Te déconnecter les effacera de cet appareil."
+      }
+    }
+  ],
+  "mail_signout_owed_confirm_label": "Se déconnecter quand même",
+  "mail_outbox_act_refused": "Une action n'a pas été appliquée : {reason}",
+  "mail_outbox_act_uncertain": "Le serveur mail n'a pas confirmé une action",
+  "mail_outbox_act_retry": "Réessayer",
   "search_placeholder": "Rechercher dans Canari…",
   "search_label": "Rechercher dans tout Canari",
   "search_close_aria": "Fermer la recherche",

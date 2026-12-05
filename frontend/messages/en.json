@@ -7650,7 +7650,7 @@
   "mail_error_not_signed_in": "Your mailbox is not open.",
   "mail_error_transport": "The mail server does not answer. Check your connection.",
   "mail_error_server": "The mail server returned an error.",
-  "mail_error_not_sent": "The request did not go out: the connection dropped first. You can try again safely, nothing will be done twice.",
+  "mail_error_not_sent": "The request did not go out: no connection to the mail server. You can try again safely, nothing will be done twice.",
   "mail_error_incompatible": "This version of Canari cannot talk to the school mail server. Update the app.",
   "mail_error_wait_lost": "Watching for new mail stopped. It resumes by itself.",
   "mail_notif_public_title": "New mail",
@@ -7787,6 +7787,68 @@
   "mail_draft_saved": "Draft saved",
   "local_draft_restored": "Draft found on this device",
   "mail_local_draft_restored": "Mail found: your draft was not lost",
+  "mail_action_queued": "The action is kept on this device and will be applied as soon as the mail server answers",
+  "mail_outbox_waiting": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} mail waiting to be sent",
+        "countPlural=other": "{count} mails waiting to be sent"
+      }
+    }
+  ],
+  "mail_outbox_refused_toast": "A mail could not be sent: {reason}",
+  "mail_outbox_sent_toast": "A waiting mail has left",
+  "mail_outbox_retake": "Edit",
+  "mail_outbox_discard": "Delete",
+  "mail_device_copy_banner": "Offline · copy kept on this device",
+  "mail_error_upload_expired": "An attachment expired on the mail server. Add it again.",
+  "mail_error_try_again": "The mail server is still working on this request. Try again in a moment.",
+  "mail_error_answer_unreadable": "The mail server's answer could not be read: the request may have been carried out.",
+  "mail_error_device_storage": "This device has no room left to keep what Canari writes.",
+  "mail_send_queued_offline": "No connection to the mail server: your mail is kept on this device and will leave as soon as it answers",
+  "mail_send_queued_session": "The mail session must be reopened: your mail is kept on this device and will leave once you are signed in again",
+  "mail_send_queued_busy": "The mail server is unavailable for now: your mail is kept on this device and will leave as soon as it is back",
+  "mail_outbox_uncertain": "Send not confirmed: {subject}",
+  "mail_outbox_uncertain_hint": "The server did not confirm the send, the mail may have left. Check your sent mail before sending it again.",
+  "mail_outbox_uncertain_toast": "The mail server did not confirm a mail was sent",
+  "mail_outbox_resend": "Send again",
+  "mail_outbox_refused_reason": "Not sent: {subject}. {reason}",
+  "mail_outbox_unreadable": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} waiting item no longer opens on this device",
+        "countPlural=other": "{count} waiting items no longer open on this device"
+      }
+    }
+  ],
+  "mail_outbox_upload_dropped": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} attachment expired on the mail server and was removed: add it again",
+        "countPlural=other": "{count} attachments expired on the mail server and were removed: add them again"
+      }
+    }
+  ],
+  "mail_signout_owed_confirm": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} waiting mail has not left yet. Signing out will erase it from this device.",
+        "countPlural=other": "{count} waiting mails have not left yet. Signing out will erase them from this device."
+      }
+    }
+  ],
+  "mail_signout_owed_confirm_label": "Sign out anyway",
+  "mail_outbox_act_refused": "An action was not applied: {reason}",
+  "mail_outbox_act_uncertain": "The mail server did not confirm an action",
+  "mail_outbox_act_retry": "Try again",
   "search_placeholder": "Search Canari…",
   "search_label": "Search all of Canari",
   "search_close_aria": "Close the search",
