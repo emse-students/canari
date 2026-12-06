@@ -1293,12 +1293,20 @@ export interface IStorage {
    * nothing written. It is what makes an outbound index handed out once whatever two documents
    * believe about who leads: a reservation resumed after another writer advanced (or removed) the
    * row cannot write its older count back (channel-encryption, WP-30: the orderings of `reserveOutboundSlot`).
+   *
+   * `expect`, when given (and `sentCountWas` is not), is the same compare-and-swap for a RECEIVED
+   * session ({@link GraineWriteExpectation}): `absent` lands only while no row holds the session
+   * id (its first save), `floor` only while the stored row still exists, carries no `sentCount` and
+   * still has exactly the `firstIndex` the caller read. Otherwise {@link StoreWriteRefusedError},
+   * nothing written. It is what keeps a late copy of a seed - a second admission of it, or a floor
+   * read before another writer lowered it - from putting a higher floor back (`storeIncomingSeed`).
    */
   saveGraineSession(
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    expect?: GraineWriteExpectation
   ): Promise<void>;
   /**
    * Every session held for one channel, newest first. Undecryptable rows are skipped and reported
@@ -1307,6 +1315,12 @@ export interface IStorage {
   getGraineSessions(channelId: string, deviceKeyB64: string): Promise<StoredGraineSession[]>;
   /** One session by id, or null. The lookup a received message makes before it can be opened. */
   getGraineSession(sessionId: string, deviceKeyB64: string): Promise<StoredGraineSession | null>;
+  /**
+   * One session by id, read for a WRITE: like {@link getGraineSession}, but an unreadable row is
+   * answered as such ({@link GraineSessionRead}) rather than as null, with what a write needs to
+   * replace exactly that row. Not logged here: the caller decides, and says what it decided.
+   */
+  readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead>;
   /**
    * Every session held for one COMMUNITY, newest first - what a joiner's history bundle is built
    * from. Scoped to the community and not to a channel because one bundle answers for all of them:
@@ -1415,13 +1429,73 @@ export class FeedPageUnreadableError extends Error {
 }
 
 /**
+ * What the stored row must be for a write of a RECEIVED Graine session to land, judged in the
+ * write's own transaction (`IStorage.saveGraineSession`'s `expect`):
+ *
+ * - `absent`: no row holds the session id - the session's FIRST save. Two documents admitting one
+ *   session each read "not held"; only the first insert lands, the second is judged again as a copy.
+ * - `floor`: the row is still there, still received (no `sentCount`), still at `floorWas` - the floor
+ *   the caller read before lowering it.
+ * - `unreadable`: the row this device's key could not open ({@link GraineSessionRead}) is still
+ *   there, sealed exactly as it was read (`ivWas`, its IV in base64: a fresh random one per seal,
+ *   so any rewrite or purge since the read changes or removes it). Only that row is replaced. A null
+ *   `ivWas` names a row with NO IV (corrupt): it lands only while the row still carries none, and the
+ *   first writer to replace it gives it one, so a second is refused.
+ */
+export type GraineWriteExpectation =
+  | { kind: 'absent' }
+  | { kind: 'floor'; floorWas: number }
+  | { kind: 'unreadable'; ivWas: string | null };
+
+/**
+ * What the store holds under one session id, told apart where {@link IStorage.getGraineSession}
+ * folds them into null. A write must know which, because replacing an unreadable row is not
+ * inserting a new one ({@link GraineWriteExpectation}):
+ *
+ * - `absent`: no row;
+ * - `held`: the row, opened;
+ * - `unreadable`: a row that will NEVER open under this key, with its seal's IV - `decryptData`'s
+ *   `PayloadUnreadableError` and only that (a tag that does not verify, a plaintext that is not
+ *   JSON), or a row with no IV at all (`ivB64` null: corrupt, nothing to decrypt). A failure that
+ *   may pass (the key import, the engine) is thrown, never answered as this, because this answer
+ *   lets a write replace the row.
+ */
+export type GraineSessionRead =
+  | { kind: 'absent' }
+  | { kind: 'held'; session: StoredGraineSession }
+  | { kind: 'unreadable'; ivB64: string | null };
+
+/**
+ * A write the store neither made nor refused. Either the statement gave no answer at all (an
+ * insert that returned no row, neither its own nor the one it met: a driver that dropped it), or it
+ * changed no row while the row read back still matches the condition it was written under - a driver
+ * whose count is not to be trusted, OR a legitimate race the store cannot tell from one: the row was
+ * purged under the statement and re-admitted, at exactly the floor it was read at, before the
+ * read-back. Nothing re-runs on it (a re-run could meet the same answer for ever); the store says it
+ * at `error` where it is met, naming both causes.
+ */
+export class StoreWriteUnconfirmedError extends Error {
+  constructor(readonly what: string) {
+    super(`${what}: the write was neither made nor refused`);
+    this.name = 'StoreWriteUnconfirmedError';
+  }
+}
+
+/**
  * A write refused because the condition its caller wrote under no longer held at the write
- * (`IStorage.saveGraineSession`'s `onlyWhile`): nothing was written. Typed so the caller tells it
- * from a storage failure without reading a message.
+ * (`IStorage.saveGraineSession`'s `onlyWhile`, `sentCountWas` or `expect`): nothing was written.
+ * Typed so the caller tells it from a storage failure without reading a message.
  */
 export class StoreWriteRefusedError extends Error {
-  constructor(readonly what: string) {
-    super(`${what}: not written - the condition it was written under no longer holds`);
+  /**
+   * @param why What the store found instead of the condition, when it can say - carried on the
+   *   type so the caller's one line names it, rather than a second line from the store.
+   */
+  constructor(
+    readonly what: string,
+    readonly why?: string
+  ) {
+    super(`${what}: not written - ${why ?? 'the condition it was written under no longer holds'}`);
     this.name = 'StoreWriteRefusedError';
   }
 }

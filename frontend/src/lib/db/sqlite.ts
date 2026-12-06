@@ -11,6 +11,8 @@ import {
 import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readState';
 import { OutboxEntryWrittenAloneError } from '$lib/utils/chat/messageWrittenError';
 import type {
+  GraineSessionRead,
+  GraineWriteExpectation,
   MessageMove,
   MessageRowStanding,
   ConversationMeta,
@@ -36,7 +38,12 @@ import type {
   PendingMutationReseal,
   PendingMutationWrite,
 } from './types';
-import { FeedPageUnreadableError, StoreWriteRefusedError, isPendingGroupExitKind } from './types';
+import {
+  FeedPageUnreadableError,
+  StoreWriteRefusedError,
+  StoreWriteUnconfirmedError,
+  isPendingGroupExitKind,
+} from './types';
 import {
   joinPendingMutation,
   pendingMessageTag,
@@ -73,6 +80,10 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
+  alreadyHeldRefusal,
+  graineWriteRefusal,
+  sealedIvB64,
+  storedFirstIndex,
   graineClearColumns,
   toEncryptedGraineRow,
 } from './graineCodec';
@@ -2323,7 +2334,7 @@ export class SqliteStorage implements IStorage {
       workspaceId: String(row.workspace_id),
       channelId: String(row.channel_id),
       senderId: String(row.sender_id),
-      firstIndex: Number(row.first_index) || 0,
+      firstIndex: storedFirstIndex(row.first_index),
       createdAt: rowTimestampMs(row.created_at),
       sentCount: row.sent_count ?? undefined,
       distributionEpoch: row.distribution_epoch ?? undefined,
@@ -2362,7 +2373,8 @@ export class SqliteStorage implements IStorage {
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    expect?: GraineWriteExpectation
   ): Promise<void> {
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     if (onlyWhile && !onlyWhile()) {
@@ -2371,6 +2383,10 @@ export class SqliteStorage implements IStorage {
     const c = graineClearColumns(session);
     if (sentCountWas !== undefined) {
       await this.swapGraineSession(c, encrypted, sentCountWas);
+      return;
+    }
+    if (expect !== undefined) {
+      await this.writeReceivedGraineSession(c, encrypted, expect);
       return;
     }
     await this.db.execute(
@@ -2432,6 +2448,107 @@ export class SqliteStorage implements IStorage {
     throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`);
   }
 
+  /**
+   * The received-session half of {@link saveGraineSession}: ONE statement, so it lands only while
+   * the row is what the caller read. Anything else is refused, nothing written, judged by
+   * `graineWriteRefusal` - the same judgement IndexedDB makes in its transaction.
+   *
+   * - `absent` (a first save): `INSERT ... ON CONFLICT DO UPDATE SET session_id = session_id
+   *   RETURNING`, whose answer is the STATEMENT's own: the row it inserted (its own IV) or the row it
+   *   met (another IV - the conflict proven, and that row's floor named, with no read-back to race a
+   *   purge). The update on conflict changes nothing. No row back at all is a statement the driver
+   *   dropped: {@link StoreWriteUnconfirmedError}, never a refusal to re-run on.
+   * - `unreadable`: `UPDATE ... WHERE iv = $n` - or, for a row with no IV (null, empty or not text,
+   *   as `sealedIvB64` reads it), `WHERE iv IS NULL OR iv = '' OR typeof(iv) <> 'text'`; the first
+   *   replacement gives it one, so a second is refused.
+   * - `floor`: `UPDATE ... WHERE sent_count IS NULL AND first_index = $n`.
+   *
+   * An UPDATE's refusal is READ BACK, never assumed from `rowsAffected`. A row that still matches
+   * after a statement that changed nothing is either a count the driver did not report, or a race
+   * the store cannot tell from one: the row purged under the statement and re-admitted at exactly the
+   * floor it was read at before the read-back. Neither may be re-run on (the first could repeat for
+   * ever), so both are {@link StoreWriteUnconfirmedError}, said at `error` naming both.
+   */
+  private async writeReceivedGraineSession(
+    c: GraineClearColumns,
+    encrypted: { iv: Uint8Array; cipherText: Uint8Array },
+    expect: GraineWriteExpectation
+  ): Promise<void> {
+    const ivB64 = uint8ToBase64(encrypted.iv);
+    const values = [
+      c.sessionId,
+      c.workspaceId,
+      c.channelId,
+      c.senderId,
+      c.firstIndex,
+      c.createdAt,
+      c.sentCount ?? null,
+      c.distributionEpoch ?? null,
+      ivB64,
+      uint8ToBase64(encrypted.cipherText),
+    ];
+    if (expect.kind === 'absent') {
+      const answered: any[] = await this.db.select(
+        `INSERT INTO graine
+           (session_id, workspace_id, channel_id, sender_id, first_index, created_at, sent_count, distribution_epoch, iv, cipher_text)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT(session_id) DO UPDATE SET session_id = session_id
+         RETURNING first_index, sent_count, iv`,
+        values
+      );
+      const met = answered?.[0];
+      if (met === undefined) {
+        console.error(
+          `[GRAINE] session ${c.sessionId}: its first save answered no row - neither the one it inserted nor the one it met - so the driver dropped the statement; neither made nor refused`
+        );
+        throw new StoreWriteUnconfirmedError(`the Graine session ${c.sessionId}`);
+      }
+      if (sealedIvB64(met.iv) === ivB64) return;
+      // The conflict, PROVEN by the statement: another writer stored the session first. Not logged
+      // here; the reason rides on the type, and the caller says it once.
+      throw new StoreWriteRefusedError(
+        `the Graine session ${c.sessionId}`,
+        alreadyHeldRefusal({ firstIndex: met.first_index })
+      );
+    }
+    const update = `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
+         created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10`;
+    const result =
+      expect.kind === 'unreadable'
+        ? expect.ivWas === null
+          ? await this.db.execute(
+              // "No IV" exactly as `sealedIvB64` reads this column: null, empty, or not text.
+              `${update} WHERE session_id = $1 AND (iv IS NULL OR iv = '' OR typeof(iv) <> 'text')`,
+              values
+            )
+          : await this.db.execute(`${update} WHERE session_id = $1 AND iv = $11`, [
+              ...values,
+              expect.ivWas,
+            ])
+        : await this.db.execute(
+            `${update} WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
+            [...values, expect.floorWas]
+          );
+    if ((result?.rowsAffected ?? 0) > 0) return;
+    const rows: any[] = await this.db.select(
+      'SELECT first_index, sent_count, iv FROM graine WHERE session_id = $1',
+      [c.sessionId]
+    );
+    const held = rows[0]
+      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count, iv: rows[0].iv }
+      : undefined;
+    const why = graineWriteRefusal(expect, held);
+    if (why === null) {
+      console.error(
+        `[GRAINE] session ${c.sessionId}: the write changed no row (rowsAffected ${String(result?.rowsAffected)}), yet the row still matches what it was written under - neither made nor refused: a driver fault, or a purge and re-admission in between`
+      );
+      throw new StoreWriteUnconfirmedError(`the Graine session ${c.sessionId}`);
+    }
+    // Not logged here: another copy of the same seed was stored first. The reason rides on the
+    // type, and the caller says it once, with what it does next.
+    throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`, why);
+  }
+
   /** Every session known for a channel, newest first. See {@link IStorage.getGraineSessions}. */
   async getGraineSessions(channelId: string, deviceKeyB64: string): Promise<StoredGraineSession[]> {
     const rows: any[] = await this.db.select('SELECT * FROM graine WHERE channel_id = $1', [
@@ -2451,6 +2568,32 @@ export class SqliteStorage implements IStorage {
     if (rows.length === 0) return null;
     const decoded = await this.decodeGraineRows(rows, deviceKeyB64);
     return decoded[0] ?? null;
+  }
+
+  /** One session by id, an unreadable row told from no row. See {@link IStorage.readGraineSession}. */
+  async readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead> {
+    const rows: any[] = await this.db.select('SELECT * FROM graine WHERE session_id = $1', [
+      sessionId,
+    ]);
+    const row = rows[0];
+    if (!row) return { kind: 'absent' };
+    const ivB64 = sealedIvB64(row.iv);
+    // No IV, nothing to decrypt: corrupt, and as unreadable as a tag that does not verify.
+    if (ivB64 === null) return { kind: 'unreadable', ivB64 };
+    let payload: unknown;
+    try {
+      payload = await decryptData(
+        base64ToUint8(row.cipher_text),
+        base64ToUint8(ivB64),
+        deviceKeyB64
+      );
+    } catch (e) {
+      // ONLY the permanent answer: anything else may pass, and `unreadable` lets a write replace
+      // the row. Rethrown as it is.
+      if (e instanceof PayloadUnreadableError) return { kind: 'unreadable', ivB64 };
+      throw e;
+    }
+    return { kind: 'held', session: decodeGraineSession(this.graineRowColumns(row), payload) };
   }
 
   /** Every session of a community, newest first. See {@link IStorage.getGraineSessionsForWorkspace}. */
@@ -2511,6 +2654,10 @@ export class SqliteStorage implements IStorage {
 
   /** Non-destructive restore of one row. See {@link IStorage.importEncryptedGraineRow}. */
   async importEncryptedGraineRow(row: EncryptedGraineRow): Promise<void> {
+    // A row with no IV is corruption, and is refused at the door rather than stored to be met later.
+    if (sealedIvB64(row.iv) === null) {
+      throw new StoreWriteRefusedError(`the Graine session ${row.sessionId}`, 'it carries no IV');
+    }
     await this.db.execute(
       `INSERT OR IGNORE INTO graine
          (session_id, workspace_id, channel_id, sender_id, first_index, created_at, sent_count, distribution_epoch, iv, cipher_text)
