@@ -509,6 +509,89 @@ describe('the native answer is a private intent carrying every fact the join nee
   });
 });
 
+describe('an answer on the ring reaches the server at the tap (late-answer fix, 2026-12-05)', () => {
+  // The server holds the call for a user who answered in time while they unlock the phone and the
+  // app opens (`noteAnswerOnRing`); it learns of the answer only if the native layer tells it AT THE
+  // TAP, before any lock, under the device's PushSecret.
+  it('Android: the answer taken from the ring posts call-answered off the main thread', () => {
+    const answer = read('android/app/src/main/java/fr/emse/canari/CallRingAnswer.kt');
+    const take = between(answer, 'fun takeAnswer(', 'private fun prefs(', 'takeAnswer');
+    expect(take).toMatch(
+      /pending accept written"\)[\s\S]*?Thread\(null, \{\s*CanariFirebaseMessagingService\.postCallAnswered\(appContext, groupId, callId\)/
+    );
+    const post = between(
+      push,
+      'internal fun postCallAnswered(',
+      'internal fun readOutboxMirror(',
+      'postCallAnswered'
+    );
+    expect(post).toContain('/api/mls/push/call-answered');
+    expect(post).toContain('"Authorization", "PushSecret $secret"');
+  });
+
+  it('iOS: the CallKit answer posts call-answered off the main queue, after the pending accept', () => {
+    const answerMm = between(
+      pushMm,
+      'performAnswerCallAction:(CXAnswerCallAction *)action {',
+      'performEndCallAction:',
+      'performAnswerCallAction'
+    );
+    expect(answerMm).toMatch(
+      /kPendingCallAcceptFileName[\s\S]*?dispatch_get_global_queue\(QOS_CLASS_USER_INITIATED, 0\), \^\{\s*CanariPostCallAnswered\(groupId, callId\);/
+    );
+    const post = between(
+      pushMm,
+      'static void CanariPostCallAnswered(',
+      'static void CanariFetchWelcomeBundle(',
+      'CanariPostCallAnswered'
+    );
+    expect(post).toContain('/api/mls/push/call-answered');
+    expect(post).toContain('CanariHttpRequest(@"POST", url, secret, body, &status)');
+  });
+});
+
+describe('the phone unlocked is a native fact (M4, security review of #4470)', () => {
+  it('Android: canariDeviceLock answers !isDeviceLocked && resumed', () => {
+    const main = read('android/app/src/main/java/fr/emse/canari/MainActivity.kt');
+    expect(main).toContain(
+      'webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")'
+    );
+    const bridge = between(
+      main,
+      'private inner class DeviceLockBridge {',
+      '\n    }\n',
+      'DeviceLockBridge'
+    );
+    expect(bridge).toContain('.isDeviceLocked');
+    expect(bridge).toContain('val resumed = isInForeground');
+    expect(bridge).toContain('!locked && resumed');
+    // A read that fails is LOCKED, never unlocked.
+    expect(bridge).toMatch(/catch \(e: Exception\) \{[\s\S]*?false\s*\}/);
+  });
+
+  it('iOS: canariDeviceLock answers applicationState == Active and isProtectedDataAvailable', () => {
+    const ios = read('apple/Sources/canari/canari_ios.mm');
+    const handler = between(
+      ios,
+      '@implementation CanariDeviceLockHandler',
+      '@end',
+      'CanariDeviceLockHandler'
+    );
+    expect(handler).toContain('app.applicationState == UIApplicationStateActive');
+    expect(handler).toContain('app.isProtectedDataAvailable');
+    expect(ios).toContain('name:@"canariDeviceLock"');
+    expect(
+      between(ios, 'static void CanariRegisterCallPageHandlers(', '\n}\n', 'register')
+    ).toContain('CanariObserveDeviceLock();');
+  });
+
+  it('iOS: the push secret adoption is serialised (the answer POST runs on its own queue)', () => {
+    const fn = between(pushMm, 'NSString *CanariRetrievePushSecret(void) {', '\n}\n', 'retrieve');
+    expect(fn).toContain('@synchronized(lock)');
+    expect(fn).toContain('return CanariRetrievePushSecretLocked();');
+  });
+});
+
 describe('a decline on the ring reaches the caller', () => {
   const receiver = read(
     'android/app/src/main/java/fr/emse/canari/CanariNotificationActionReceiver.kt'

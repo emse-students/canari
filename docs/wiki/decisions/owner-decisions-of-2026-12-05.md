@@ -56,3 +56,15 @@ durability, is what the media decision answers to.
     design question takes the recommended option: the object store under a `live/` prefix the object
     backup leaves out, which keeps D2 and needs no shared filesystem (the replay purge already deletes by
     prefix). Not a volume both replicas mount.
+12. **A call answered on Canari's native ring connects without the fingerprint or the PIN; the
+    messages stay locked until they are entered, and the phone's own unlock is still required**
+    (option B of [calls](../frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+    Asked whether the answer may skip the app lock, the owner chose *"Oui, toujours"* (not a setting);
+    asked whether it may also skip the phone's lock (B'), *"Téléphone déverrouillé"*. Principle 1 is
+    kept as the app lock keeps it today: the lock is a screen in front of a key the phone already
+    reads unattended (decision of 2026-10-22), and only the ringing call passes it. Only an answer
+    from the ring's private intent opens the call-only session, never a link; no 12 h proof is
+    written, so a call never extends the biometric window. It ships behind
+    `platform_config.call_answer_unlock_mode`, `off` until its readings pass on the Mi 9T and the
+    iPhone 12, then flipped by the lead. The answer also reaches the server at the tap, so an answer
+    given in time is no longer lost to a slow unlock.

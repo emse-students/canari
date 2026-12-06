@@ -26,8 +26,11 @@
  */
 import { appendLog } from '$lib/utils/sessionLog';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { isIosTauriRuntime } from '$lib/utils/appVersion';
+import { deviceUnlockedAndActive } from '$lib/mobile/deviceLock';
 import {
   getTabLeadership,
+  isSingleWebviewRuntime,
   onLeaderTabChanged,
   whenTabLeadershipDecided,
 } from '$lib/mls-client/tabLeader';
@@ -51,6 +54,12 @@ const MAX_PENDING_AGE_MS = 2 * 60_000;
 
 let pending: PendingCallAccept | null = null;
 let handler: ((why: string) => void) | null = null;
+/** Told when an answer is recorded: the shell, which may open the call before the app lock. */
+let recordedListener: (() => void) | null = null;
+/** The drain in flight, joined by every caller that arrives while it runs. */
+let drainInFlight: Promise<void> | null = null;
+/** A drain was asked while one ran: that one runs ONE more pass once it ends ({@link drainNativePendingCallAccept}). */
+let drainAskedAgain = false;
 let caughtUp = false;
 /** Waiters of {@link whenNextCatchUp}, released the next time the session reads caught up. */
 let caughtUpWaiters: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
@@ -172,6 +181,26 @@ export function setPendingCallAccept(intent: PendingCallAccept): void {
     `[CallAccept] pending accept recorded call=${intent.callId} caller=${intent.callerId ? 'named' : 'unknown'} ${Date.now() - intent.acceptedAt} ms after the native tap`
   );
   actIfReady('the answer was recorded');
+  recordedListener?.();
+}
+
+/**
+ * Registers THE one listener told each time an answer is recorded (`ChatBackgroundService`: an answer
+ * given while the app lock is on screen may open the session for the call -
+ * `stores/callAnswerUnlock.svelte.ts`). A later registration replaces the earlier; `null` removes it.
+ */
+export function setPendingCallAcceptRecordedListener(fn: (() => void) | null): void {
+  recordedListener = fn;
+}
+
+/**
+ * Whether an answer from the NATIVE ring is held and still fresh - read, not taken. Every intent this
+ * module holds came from the native answer file (`drainNativePendingCallAccept`, the only writer of
+ * {@link setPendingCallAccept} in the app); a link never records one. So this is the fact the
+ * call-answer unlock asks: "did the person answer on the ring" - never "did a URL say so".
+ */
+export function hasFreshNativeCallAnswer(): boolean {
+  return pending !== null && Date.now() - pending.acceptedAt <= MAX_PENDING_AGE_MS;
 }
 
 /** Drops a pending intent: the account that answered signed out, and the next one never joins it. */
@@ -246,13 +275,61 @@ export function parsePendingCallAccept(raw: string): PendingCallAccept | null {
  * leaves it where it is; the leader reads it on its next drain, or when it takes the lead. An
  * election still undecided is waited for, never guessed (`whenTabLeadershipDecided` always ends).
  */
-export async function drainNativePendingCallAccept(): Promise<void> {
+export function drainNativePendingCallAccept(): Promise<void> {
+  // ONE DRAIN AT A TIME, JOINED: the cold start drains at mount AND before it decides how to unlock
+  // (`startLoginFlow`, which must know whether the launch is an answer); two concurrent drains would
+  // hand the file to one and an empty read to the other, which would decide on "no answer".
+  //
+  // A REQUEST THAT ARRIVES DURING A DRAIN IS NEVER ABSORBED BY IT: the running pass may have
+  // decided before the request's reason existed - on the iPhone, a pass that read the app as not
+  // yet active leaves the file, and the handover's `canari:call-accept` joining that pass would
+  // leave it for good. So the request is noted, and the drain runs one more pass when the current
+  // one ends; every caller's promise resolves after it. A pass that finds the file gone reads
+  // nothing, so the answer is still recorded once. Bounded by the requests, never by a clock.
+  if (drainInFlight) {
+    drainAskedAgain = true;
+    return drainInFlight;
+  }
+  drainInFlight = (async () => {
+    do {
+      drainAskedAgain = false;
+      await drainOnce();
+    } while (drainAskedAgain);
+  })().finally(() => {
+    drainInFlight = null;
+  });
+  return drainInFlight;
+}
+
+async function drainOnce(): Promise<void> {
   // Not a Tauri runtime: no native ring, nothing to drain.
   if (!isTauriRuntime()) return;
   const known = getTabLeadership();
-  const side = known === 'undecided' ? await whenTabLeadershipDecided() : known;
+  // A single-instance webview IS the leader, by the election's own rule (`isSingleWebviewRuntime`):
+  // waiting for an election the login has not started would hold a cold start's answer until after
+  // the unlock it is meant to decide.
+  const side =
+    known === 'undecided'
+      ? isSingleWebviewRuntime()
+        ? 'leader'
+        : await whenTabLeadershipDecided()
+      : known;
   if (side === 'follower') {
     console.debug('[CallAccept] a follower tab leaves the native answer file for the leader');
+    return;
+  }
+  // ON THE IPHONE THE ANSWER IS THE PAGE'S ONLY ONCE THE APP IS ACTIVE ON AN UNLOCKED PHONE. Until
+  // then a CallKit End may still cancel it by removing the file (`CanariCancelPendingCallAccept`),
+  // and a page PushKit launched in the background must not already hold it in memory - nor decide
+  // the call-answer unlock on it while the phone is locked, which would spend the answer on a
+  // refusal. The file is LEFT where it is: the handover at `didBecomeActive` tells the page
+  // (`canari:call-accept`), which drains it then and decides again. The file stays single-use - the
+  // drain that reads it clears it - and its 2-minute bound runs from the native tap, not the drain.
+  // Android has no such handover (the answer intent IS the activation), so it drains as before.
+  if (isIosTauriRuntime() && !(await deviceUnlockedAndActive(appendLog))) {
+    appendLog(
+      '[CallAccept] the app is not active on an unlocked iPhone - any answer file is left for the handover'
+    );
     return;
   }
   let raw: string | null;

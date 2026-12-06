@@ -110,6 +110,13 @@ internal object CallRingAnswer {
             tmp.writeText(pending.toString())
             if (!tmp.renameTo(File(dir, PENDING_FILE))) error("rename failed")
             Log.i(TAG, "takeAnswer: call=$callId answered on the ring - pending accept written")
+            // The answer reaches the server AT THE TAP, not when the page joins after the unlock
+            // (the late-answer fix of 2026-12-05): off the main thread, as the network must be.
+            val appContext = context.applicationContext
+            val groupId = entry.optString("groupId")
+            Thread(null, {
+                CanariFirebaseMessagingService.postCallAnswered(appContext, groupId, callId)
+            }, "canari-call-answered").start()
             true
         } catch (e: Exception) {
             Log.e(TAG, "takeAnswer: the pending accept of call=$callId could not be written: ${e.message}") // log-safe: message of a system or native call (Exception); this try parses and names no user input
