@@ -5,9 +5,9 @@ target: 1.9.0
 "View the form" in the form manager called `window.open(..., '_blank')`, which the iOS WKWebView ignores
 (found 2026-12-01 on the iPhone 12, [sitting](../device-verification.md#the-readings-of-2026-12-01-184-alpha9-build-100800409-the-extension-memory-the-quick-reply-the-notes-avatar-the-offline-writes-and-drafts)).
 Fixed: `openFormView` (`frontend/src/lib/forms/openFormView.ts`) navigates in place in the native shell and
-opens a tab on the web; the form editor's "Voir le formulaire" does the same after saving. The other
+opens a tab on the web; the form editor's "Voir le formulaire" does the same on every path (after a save that is logged at error if it fails). The other
 `window.open` sites were audited: the calendar button is already guarded by `isTauriRuntime`, and the
 sibling-site opener goes through the system browser on the native shells.
 
-**The reading that deletes this entry**: on the iPhone, "View the form" opens the fill page and Back returns
-to the manager; then the form-answer draft reading that was blocked by it.
+**The reading that deletes this entry**: on the iPhone, "View the form" in the manager AND "Voir le formulaire" in the form editor open the fill page and Back returns
+to where the reader was; then the form-answer draft reading that was blocked by it.

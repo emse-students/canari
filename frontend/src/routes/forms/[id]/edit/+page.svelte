@@ -775,14 +775,24 @@
    * and pointed at the form once the save returns.
    */
   async function openView(e: MouseEvent) {
-    if (!form || !autosave || autosave.settled) return;
-    e.preventDefault();
     if (isTauriRuntime()) {
-      // The native WebView opens no second window: save, then leave the editor for the preview.
-      await autosave.flush();
-      await gotoAppPath(formViewHref(form, autosave.hasChanges));
+      // The native WebView opens no second window (the anchor's `_blank` does nothing there either):
+      // save what can be saved, then leave the editor for the preview. A failed save is said at error
+      // and the preview shows the last saved revision - the reader still gets somewhere.
+      e.preventDefault();
+      if (!form) return;
+      if (autosave && !autosave.settled) {
+        try {
+          await autosave.flush();
+        } catch (err) {
+          console.error('[forms-editor] saving before the preview failed:', err);
+        }
+      }
+      await gotoAppPath(formViewHref(form, autosave?.hasChanges ?? false));
       return;
     }
+    if (!form || !autosave || autosave.settled) return;
+    e.preventDefault();
     const tab = window.open('', '_blank');
     await autosave.flush();
     const href = formViewHref(form, autosave.hasChanges);
