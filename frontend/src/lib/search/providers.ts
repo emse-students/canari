@@ -351,7 +351,7 @@ export function commentsProvider(deps: {
 }
 
 /** One comment as a row: the words around the match, when it was written, the post it opens. */
-export function commentSearchHit(row: CommentSearchHit, query: string): SearchHit {
+function commentSearchHit(row: CommentSearchHit, query: string): SearchHit {
   const text = row.text.trim();
   return {
     key: `comment/${row.postId}/${row.commentId}`,

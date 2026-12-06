@@ -6,6 +6,7 @@
  */
 import { flushSync, mount, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+import { flushMacrotask } from '../../../test/flush';
 
 const undoAnimations = adoptTransitionAnimations();
 afterAll(() => undoAnimations());
@@ -139,7 +140,7 @@ describe('a message hit opens the conversation at the message', () => {
     requestMessageJump('bob', 'm1');
     const s = setup();
     try {
-      await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 5; i++) await flushMacrotask();
       expect(s.highlighted()).toBe('');
     } finally {
       s.dispose();
@@ -152,7 +153,7 @@ describe('a message hit opens the conversation at the message', () => {
     const s = setup({ switchAway: true });
     try {
       await vi.waitFor(() => expect(s.onLoadOlderMessages).toHaveBeenCalled());
-      await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 5; i++) await flushMacrotask();
       expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(1);
       expect(s.highlighted()).toBe('');
     } finally {
