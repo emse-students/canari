@@ -218,6 +218,11 @@ struct RoomClaims {
     /// older than the relay leg, and on a 1:1 call's: the client's `Join` decides, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<RoomMode>,
+    /// Present only on a HAND-OFF token, minted by a replica leaving with a room that never paired
+    /// ([`p2p_hand_off`]): the Join it carries seats afresh, like chat-delivery-service's token,
+    /// and the flag only names the arrival in the log of the replica that receives it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    handoff: bool,
 }
 
 /// How long a resume token lives: the longest call chat-delivery-service counts (its room binding
@@ -282,6 +287,12 @@ struct AppState {
     upgrade_origins: origin::UpgradeOrigins,
     /// Says an origin's refused upgrades once, then at each power of ten of their count.
     refused_origins: log_repeat::RepeatCounter,
+    /// Set once, when this replica is told to stop: from then on a p2p room that has never paired
+    /// is handed to the replica that replaces this one ([`hand_off_unpaired_rooms`]). A LOCK, not
+    /// an atomic: a fresh p2p `Join` holds the read side across its seating and its own reading of
+    /// the flag, and the sweep takes the write side to set it, so every room seated here is either
+    /// seen by the sweep or hands itself off - never neither.
+    draining: std::sync::RwLock<bool>,
 }
 
 struct Room {
@@ -349,6 +360,9 @@ enum Disposition {
     Resumed,
     /// The peer answered none of the last keepalive pings: a half-open socket, the network gone.
     KeepaliveLost,
+    /// P2P: this replica was told to stop while the room had never paired, and handed the seat to
+    /// the replica that replaces it - the socket was closed with a token that seats it there.
+    HandedOff,
 }
 
 impl Disposition {
@@ -364,6 +378,7 @@ impl Disposition {
             Disposition::RoomReaped => "room-reaped",
             Disposition::Resumed => "resumed",
             Disposition::KeepaliveLost => "keepalive-lost",
+            Disposition::HandedOff => "handed-off",
         }
     }
 
@@ -373,7 +388,10 @@ impl Disposition {
     fn is_expected(self) -> bool {
         matches!(
             self,
-            Disposition::ClientClose | Disposition::SiblingEvicted | Disposition::Resumed
+            Disposition::ClientClose
+                | Disposition::SiblingEvicted
+                | Disposition::Resumed
+                | Disposition::HandedOff
         )
     }
 
@@ -1044,6 +1062,7 @@ async fn main() -> anyhow::Result<()> {
         keepalive: keepalive_from(std::env::var("CALL_KEEPALIVE_MS").ok()),
         upgrade_origins,
         refused_origins: log_repeat::RepeatCounter::new(256),
+        draining: std::sync::RwLock::new(false),
     });
 
     // Background task: evict rooms idle for more than 30 minutes.
@@ -1062,8 +1081,13 @@ async fn main() -> anyhow::Result<()> {
     info!("Call service listening on {}", listener.local_addr()?);
     // SIGTERM closes the listener (a new `Join` lands on the replica that replaced this one), then
     // the process waits for its open rooms - see `drain`.
+    // The rooms that never paired leave with the signal, each seat told where to take it back.
+    let shutdown_state = state.clone();
     axum::serve(listener, app)
-        .with_graceful_shutdown(drain::termination_requested())
+        .with_graceful_shutdown(async move {
+            drain::termination_requested().await;
+            hand_off_unpaired_rooms(&shutdown_state);
+        })
         .await?;
     info!("The listener is closed; waiting for the open rooms");
     drain::wait_until_drained(
@@ -1277,9 +1301,15 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
             }
             Some(msg) = rx.recv() => {
                 if matches!(msg, SignalMessage::Shutdown) {
-                    // Our seat was resumed on another socket: this one is the same device's stale
-                    // connection. Its record already says `resumed`.
-                    info!("[call] {} closing - its seat was resumed on a new socket", peer_id);
+                    // Our seat moved: resumed on another socket (this one is the same device's
+                    // stale connection) or handed to the next replica. Its record already says
+                    // which, the first cause winning.
+                    let why = session
+                        .ledger
+                        .as_ref()
+                        .and_then(|l| l.disposition())
+                        .map_or("no record", Disposition::as_str);
+                    info!("[call] {} closing - its seat moved ({})", peer_id, why);
                     // Bounded like every write: a stale socket the peer no longer reads must not
                     // hold this loop.
                     match bounded_write(period, writer_socket.send(Message::Close(None))).await {
@@ -1560,9 +1590,33 @@ async fn handle_signal(
                     Some(seat) => p2p_resume(
                         state, user_id, peer_id, &group_id, &seat, session, room_id, notify_tx,
                     ),
-                    None => p2p_join(
-                        state, user_id, peer_id, &group_id, max_seats, session, room_id, notify_tx,
-                    ),
+                    None => {
+                        if claims.handoff {
+                            info!(
+                                "[call] p2p room={} peer={} carried over from a replica that left before the room paired",
+                                room_id, peer_id
+                            );
+                        }
+                        // Held across the seating AND the reading below (`AppState::draining`).
+                        let draining = state
+                            .draining
+                            .read()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        p2p_join(
+                            state,
+                            user_id,
+                            peer_id,
+                            &group_id,
+                            max_seats,
+                            session,
+                            room_id.clone(),
+                            notify_tx,
+                        );
+                        if *draining {
+                            // The sweep already ran: a room opened here now goes on at once.
+                            p2p_hand_off(state, &room_id);
+                        }
+                    }
                 }
                 return;
             }
@@ -2442,24 +2496,20 @@ fn mint_resume_token(
     group_id: &str,
     seat: &str,
 ) -> Option<String> {
-    let exp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() + RESUME_TOKEN_TTL_SECS)
-        .ok()?;
+    let exp = expiry_in(RESUME_TOKEN_TTL_SECS)?;
     let claims = RoomClaims {
         room_id: room_id.to_string(),
         sub: user_id.to_string(),
         group_id: group_id.to_string(),
-        exp: exp as usize,
+        exp,
         seat: Some(seat.to_string()),
         // A resume never seats anyone new: the seat count was the room's own from its first Join.
         max_seats: None,
         // A resume token only ever names a p2p seat; its mode was the room's from its first Join.
         mode: None,
+        handoff: false,
     };
-    match EncodingKey::from_secret(state.call_room_secret.as_bytes())
-        .and_then(|key| encode(&Header::new(Algorithm::HS256), &claims, &key))
-    {
+    match sign_room_claims(state, &claims) {
         Ok(token) => Some(token),
         Err(e) => {
             error!(
@@ -2469,6 +2519,130 @@ fn mint_resume_token(
             None
         }
     }
+}
+
+/// The `exp` claim `secs` from now, `None` only if the system clock reads before 1970.
+fn expiry_in(secs: u64) -> Option<usize> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| (d.as_secs() + secs) as usize)
+        .ok()
+}
+
+/// Signs room claims with `CALL_ROOM_SECRET`, the key every room token is checked against.
+fn sign_room_claims(
+    state: &Arc<AppState>,
+    claims: &RoomClaims,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    EncodingKey::from_secret(state.call_room_secret.as_bytes())
+        .and_then(|key| encode(&Header::new(Algorithm::HS256), claims, &key))
+}
+
+/// Mints the HAND-OFF token of a seat of a room that never paired: a room token like
+/// chat-delivery-service's - same room, user, group, the room's cap, mode p2p - which the replica
+/// that replaces this one seats afresh. It grants nothing the holder's own room token had not
+/// granted. It lives as long as an away seat would have waited for its device (the seat grace):
+/// the client's resume ladder runs inside it, and past it the hand-off is over by the same bound.
+fn mint_hand_off_token(
+    state: &Arc<AppState>,
+    room_id: &str,
+    peer: &P2pPeer,
+    max_seats: usize,
+) -> Option<String> {
+    let claims = RoomClaims {
+        room_id: room_id.to_string(),
+        sub: peer.user_id.clone(),
+        group_id: peer.group_id.clone(),
+        exp: expiry_in(state.p2p_seat_grace.as_secs())?,
+        seat: None,
+        max_seats: Some(max_seats),
+        mode: Some(RoomMode::P2p),
+        handoff: true,
+    };
+    match sign_room_claims(state, &claims) {
+        Ok(token) => Some(token),
+        Err(e) => {
+            error!(
+                "[call] p2p hand-off token NOT minted room={} peer={}: {} - its resume will be answered call-over",
+                room_id, peer.peer_id, e
+            );
+            None
+        }
+    }
+}
+
+/// Hands a room that never paired to the replica that replaces this one: the room leaves this
+/// replica's table, and each present seat gets a `Joined` carrying a hand-off token as its resume
+/// token, then its socket is closed. The client resumes as after any lost socket - the deploy has
+/// already moved the traffic, so it lands on the new replica - and that token seats it there,
+/// where the other party's `Join` pairs with it. Returns whether the room was handed off.
+///
+/// WHY THROUGH THE CLIENT. The two replicas share nothing, by design (the room table is process
+/// memory). The seat's whole state fits in a signed token, and the client already re-joins with
+/// the last token a `Joined` gave it when its socket drops (`CallService.ts`), so the new replica
+/// needs no channel to the old one and the client no new code.
+fn p2p_hand_off(state: &Arc<AppState>, room_id: &str) -> bool {
+    let mut taken = None;
+    let removed = state.p2p_rooms.remove_if(room_id, |_, room| {
+        taken = room.hand_off();
+        room.is_empty()
+    });
+    let Some(handed) = taken else {
+        return false;
+    };
+    if removed.is_some() {
+        info!("[call] p2p room {} removed - handed off", room_id);
+    }
+    for gone in &handed.away {
+        warn!(
+            "[call] p2p hand-off room={} peer={}: its socket was already gone, nothing can tell it where to go - its resume will be answered call-over",
+            room_id, gone.peer_id
+        );
+    }
+    for peer in handed.present {
+        peer.ledger.end(Disposition::HandedOff);
+        let Some(token) = mint_hand_off_token(state, room_id, &peer, handed.max_seats) else {
+            p2p_send(&peer.tx, SignalMessage::Shutdown, room_id, &peer.peer_id);
+            continue;
+        };
+        info!(
+            "[call] p2p hand-off room={} peer={} seats={} - its socket is closed with a token for the next replica",
+            room_id, peer.peer_id, handed.max_seats
+        );
+        // No `others`: this replica no longer states the room, the next one will at the re-join.
+        p2p_send(
+            &peer.tx,
+            SignalMessage::Joined {
+                room_id: room_id.to_string(),
+                resume_token: Some(token),
+                others: None,
+            },
+            room_id,
+            &peer.peer_id,
+        );
+        p2p_send(&peer.tx, SignalMessage::Shutdown, room_id, &peer.peer_id);
+    }
+    true
+}
+
+/// Runs once, when this replica is told to stop: sets [`AppState::draining`] and hands off every
+/// p2p room that never paired ([`p2p_hand_off`]). A room that paired stays and ends with its
+/// sockets ([`drain`]). Says how many of each, the reading to take on a release.
+fn hand_off_unpaired_rooms(state: &Arc<AppState>) {
+    let mut draining = state
+        .draining
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *draining = true;
+    // The ids first: `remove_if` takes the shard lock an iteration would still hold.
+    let ids: Vec<RoomId> = state.p2p_rooms.iter().map(|r| r.key().clone()).collect();
+    drop(draining);
+    let handed = ids.iter().filter(|id| p2p_hand_off(state, id)).count();
+    info!(
+        "[call] stop requested: {} p2p room(s) that never paired handed to the next replica, {} room(s) stay until their call ends",
+        handed,
+        ids.len() - handed + state.rooms.len()
+    );
 }
 
 /// Sends `Joined` with a fresh resume token for this socket's seat and the count of the seats
@@ -3831,6 +4005,7 @@ mod tests {
         assert_eq!(Disposition::RoomReaped.as_str(), "room-reaped");
         assert_eq!(Disposition::Resumed.as_str(), "resumed");
         assert_eq!(Disposition::KeepaliveLost.as_str(), "keepalive-lost");
+        assert_eq!(Disposition::HandedOff.as_str(), "handed-off");
     }
 
     /// Only the network failing keeps a p2p seat for a resume: a Close frame is a hangup and a
@@ -3851,6 +4026,7 @@ mod tests {
             Disposition::SiblingEvicted,
             Disposition::RoomReaped,
             Disposition::Resumed,
+            Disposition::HandedOff,
         ] {
             assert!(!d.keeps_p2p_seat(), "{} must free the seat", d.as_str());
         }
@@ -3909,6 +4085,7 @@ mod tests {
         assert!(Disposition::ClientClose.is_expected());
         assert!(Disposition::SiblingEvicted.is_expected());
         assert!(Disposition::Resumed.is_expected());
+        assert!(Disposition::HandedOff.is_expected());
         for d in [
             Disposition::TransportError,
             Disposition::StreamEnded,

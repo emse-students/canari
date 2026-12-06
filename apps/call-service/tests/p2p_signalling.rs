@@ -1590,28 +1590,49 @@ async fn a_token_signing_a_mode_refuses_a_join_in_the_other() {
     }
 }
 
-/// A replica told to stop by the deploy (SIGTERM) refuses what is new, keeps the call it carries, and
-/// exits once that call is over - `src/drain.rs`. UNIX ONLY: the signal does not exist elsewhere,
-/// and CI is Linux.
+/// Sends SIGTERM to the service, as the deploy does to the replica it retires.
 #[cfg(unix)]
-#[tokio::test]
-async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room() {
-    let mut svc = start().await;
-    let mut alice = join(&svc, "alice", "drain-room").await;
-    joined(&mut alice, "drain-room").await;
-
+fn sigterm(svc: &Service) {
     let status = Command::new("kill")
         .args(["-TERM", &svc.child.id().to_string()])
         .status()
         .expect("send SIGTERM");
     assert!(status.success());
+}
+
+/// Waits for the service's process to exit by itself and asserts it exited cleanly.
+#[cfg(unix)]
+async fn exits_cleanly(svc: &mut Service) {
+    let mut child = std::mem::replace(
+        &mut svc.child,
+        Command::new("true").spawn().expect("a placeholder child"),
+    );
+    let exit = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .unwrap()
+        .expect("wait for the drained replica");
+    assert!(exit.success(), "a drained replica exits cleanly: {exit:?}");
+}
+
+/// A replica told to stop by the deploy (SIGTERM) refuses what is new, keeps the call it carries, and
+/// exits once that call is over - `src/drain.rs`. The call is PAIRED: a room that never paired is
+/// handed off instead (below). UNIX ONLY: the signal does not exist elsewhere, and CI is Linux.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room() {
+    let mut svc = start().await;
+    let (alice, _, bob, _) = paired(&svc, "drain-room").await;
+
+    sigterm(&svc);
+    svc.logged(&["stop requested", "0 p2p room(s)", "1 room(s) stay"])
+        .await;
     svc.logged(&["Draining", "1 room(s) still open"]).await;
 
     // Nothing new reaches it: the listener is closed.
     let url = format!(
         "ws://127.0.0.1:{}/ws?token={}",
         svc.port,
-        session_token("bob")
+        session_token("carol")
     );
     assert!(
         connect_async(url).await.is_err(),
@@ -1624,15 +1645,145 @@ async fn a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room
     );
 
     // The last room ends with its last socket: the process exits.
+    let (mut alice, mut bob) = (alice, bob);
     alice.close(None).await.expect("close alice's socket");
+    bob.close(None).await.expect("close bob's socket");
     svc.logged(&["Drained"]).await;
-    let mut child = std::mem::replace(
-        &mut svc.child,
-        Command::new("true").spawn().expect("a placeholder child"),
+    exits_cleanly(&mut svc).await;
+}
+
+/// Reads a socket the server is closing: every text frame until the Close, which must come.
+#[cfg(unix)]
+async fn frames_until_closed(ws: &mut Ws) -> Vec<Value> {
+    timeout(LIVENESS, async {
+        let mut frames = Vec::new();
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(t))) => {
+                    frames.push(serde_json::from_str::<Value>(&t).unwrap())
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return frames,
+                Some(Ok(_)) => continue,
+            }
+        }
+    })
+    .await
+    .expect("the server never closed the socket")
+}
+
+/// The caller rings on the replica a release retires: SIGTERM hands its room over. Its socket gets a
+/// `Joined` whose resume token is a hand-off token (and no `others`: that replica no longer states
+/// the room), then is closed; the retiring replica exits at once, since nothing is left open.
+/// Returns the caller's hand-off token.
+#[cfg(unix)]
+async fn ringing_caller_handed_off(room: &str) -> String {
+    let mut old = start().await;
+    let mut alice = join(&old, "alice", room).await;
+    joined(&mut alice, room).await;
+
+    sigterm(&old);
+    let frames = frames_until_closed(&mut alice).await;
+    let [handed] = frames.as_slice() else {
+        panic!("one frame before the Close, the hand-off: {frames:?}")
+    };
+    assert_eq!(handed["type"], "Joined", "{handed}");
+    assert_eq!(handed["room_id"], room, "{handed}");
+    assert!(handed.get("others").is_none(), "{handed}");
+    old.logged(&["stop requested", "1 p2p room(s) that never paired"])
+        .await;
+    old.logged(&["session end", "disposition=handed-off"]).await;
+    old.logged(&["Drained"]).await;
+    exits_cleanly(&mut old).await;
+    handed["resume_token"]
+        .as_str()
+        .expect("the hand-off carries a token")
+        .to_string()
+}
+
+/// THE STRADDLE (backlog p2-a-ringing-call-straddling-a-release-fails): the caller joined the
+/// replica a release retires, the callee answers on the one that replaced it. The caller re-joins
+/// the new replica with its hand-off token - as `CallService.ts` re-joins with the last token a
+/// `Joined` gave it when its socket drops - and the callee's `Join` pairs with it there, the caller
+/// still the initiator. The token is the caller's alone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_caller_ringing_across_a_release_is_paired_on_the_next_replica() {
+    let room = "straddle-room";
+    let token = ringing_caller_handed_off(room).await;
+    let new = start().await;
+
+    let mut mallory = join_with(&new, "bob", room, &token).await;
+    assert_eq!(
+        recv(&mut mallory).await,
+        json!({ "type": "Refused", "reason": "token-refused" }),
+        "a hand-off token seats its holder only"
     );
-    let exit = tokio::task::spawn_blocking(move || child.wait())
-        .await
-        .unwrap()
-        .expect("wait for the drained replica");
-    assert!(exit.success(), "a drained replica exits cleanly: {exit:?}");
+
+    let mut alice = join_with(&new, "alice", room, &token).await;
+    joined(&mut alice, room).await;
+    new.logged(&["carried over from a replica that left before the room paired"])
+        .await;
+    let mut bob = join(&new, "bob", room).await;
+    joined(&mut bob, room).await;
+    assert_eq!(
+        recv(&mut bob).await,
+        json!({ "type": "PeerReady", "initiator": false })
+    );
+    assert_eq!(
+        recv(&mut alice).await,
+        json!({ "type": "PeerReady", "initiator": true })
+    );
+    let offer = json!({ "type": "Offer", "sdp": "{\"type\":\"offer\",\"sdp\":\"v=0 straddle\"}" });
+    send(&mut alice, offer.clone()).await;
+    assert_eq!(recv(&mut bob).await, offer);
+}
+
+/// The callee's `Join` may reach the new replica BEFORE the caller's re-join: the two still pair in
+/// one room, the first one in initiating, as on any replica.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_callee_answering_before_the_handed_off_caller_returns_is_paired_with_it() {
+    let room = "straddle-room-callee-first";
+    let token = ringing_caller_handed_off(room).await;
+    let new = start().await;
+
+    let mut bob = join(&new, "bob", room).await;
+    joined(&mut bob, room).await;
+    let mut alice = join_with(&new, "alice", room, &token).await;
+    joined(&mut alice, room).await;
+    assert_eq!(
+        recv(&mut bob).await,
+        json!({ "type": "PeerReady", "initiator": true })
+    );
+    assert_eq!(
+        recv(&mut alice).await,
+        json!({ "type": "PeerReady", "initiator": false })
+    );
+}
+
+/// A mesh room that never paired carries its cap to the next replica: the hand-off token signs it,
+/// so the callees' group-call tokens agree with the room it opens there.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_handed_off_mesh_room_keeps_its_cap() {
+    let room = "straddle-mesh";
+    let mut old = start().await;
+    let mut alice = join_mesh(&old, "alice", room, 3).await;
+    joined(&mut alice, room).await;
+    sigterm(&old);
+    let frames = frames_until_closed(&mut alice).await;
+    let token = frames[0]["resume_token"]
+        .as_str()
+        .expect("the hand-off carries a token")
+        .to_string();
+    old.logged(&["Drained"]).await;
+    exits_cleanly(&mut old).await;
+
+    let new = start().await;
+    let mut alice = join_with(&new, "alice", room, &token).await;
+    joined(&mut alice, room).await;
+    let mut bob = join_mesh(&new, "bob", room, 3).await;
+    joined(&mut bob, room).await;
+    assert_eq!(until(&mut alice, "PeerReady").await["initiator"], true);
+    assert_eq!(until(&mut bob, "PeerReady").await["initiator"], false);
 }

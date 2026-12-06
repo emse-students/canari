@@ -1,0 +1,18 @@
+## Reading owed - a call still ringing across a release is handed to the next call-service replica (2026-12-06)
+
+target: 1.9.0
+
+Built 2026-12-06 (was the P2 "a call still ringing while a release moves call-service fails", found
+2026-12-02). At SIGTERM the retiring replica hands every p2p room that never paired to the next one
+through its client: a `Joined` carrying a hand-off token, then a closed socket; the client resumes
+with that token as after any lost socket, and the new replica seats it afresh, where the callee's
+`Join` pairs with it ([call-service](../services/call-service.md#a-release-replaces-this-service-beside-the-old-one-2026-12-02)).
+The Rust tests run two replicas in turn over real sockets; none runs `CallService.ts`.
+
+**Closing reading (dev, two bench devices).** Place a 1:1 call from one device and leave it ringing;
+cut a pre-release (or re-run dev's deploy) so call-service is replaced while it rings; answer on the
+other device after the deploy moved the list. Expected: the call connects. The retiring replica logs
+`stop requested: 1 p2p room(s) that never paired handed to the next replica`, `p2p hand-off room=`
+and `session end ... disposition=handed-off`, then `Drained`; the new one logs `carried over from a
+replica that left before the room paired`, then `p2p paired`. The caller's log shows `signalling
+WebSocket closed` then `signalling resumed on attempt 1`.

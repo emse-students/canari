@@ -65,7 +65,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
-use tracing::debug;
+use tracing::{debug, error};
 
 use crate::{bump, CallLedger, PeerId};
 
@@ -181,6 +181,18 @@ pub(crate) enum ResumeOutcome {
 pub(crate) struct Departure {
     pub(crate) user_id: String,
     pub(crate) tell: Vec<P2pPeer>,
+}
+
+/// What a hand-off took out of a room that never paired ([`P2pRoom::hand_off`]).
+pub(crate) struct HandOff {
+    /// The seats whose socket is alive: each is told where to take its seat back.
+    pub(crate) present: Vec<P2pPeer>,
+    /// The seats whose socket was already gone: nothing can reach them, and their resume on the
+    /// replica that replaces this one is answered `call-over`, as it was before the hand-off.
+    pub(crate) away: Vec<P2pPeer>,
+    /// The room's seat count, signed into the hand-off token so the room the seat opens on the
+    /// next replica has the same cap as this one.
+    pub(crate) max_seats: usize,
 }
 
 /// Where a frame from one seat goes.
@@ -475,6 +487,39 @@ impl P2pRoom {
         Some(Departure {
             user_id: gone.peer.user_id,
             tell: room.present_others(peer_id),
+        })
+    }
+
+    /// Empties a room that NEVER paired, for a replica that is leaving (SIGTERM), and returns what
+    /// it held; `None` when there is nothing to hand off - the room is empty, or it paired once.
+    ///
+    /// WHY ONLY AN UNPAIRED ROOM. Its whole state is "these users wait, in this group, under this
+    /// cap": nothing a signed token cannot carry to the next replica, where the seat is taken
+    /// afresh and the pairing happens there. A room that paired holds a negotiation in progress
+    /// (or a call whose partner hung up, which its resume must still be told): it stays here and
+    /// ends with its sockets, as the drain says. Decided under the room's lock, the lock a join
+    /// and a pairing take, so a pairing either happened before (no hand-off) or never happens here.
+    pub(crate) fn hand_off(&self) -> Option<HandOff> {
+        let Ok(mut room) = self.inner.lock() else {
+            // A panic while holding the lock: the seats cannot be trusted, so nothing is handed off
+            // and the room drains with its sockets, as every room did before the hand-off.
+            error!(
+                "[call] p2p hand-off skipped: the room lock is poisoned - the room drains in place"
+            );
+            return None;
+        };
+        if room.paired_once || room.seats.is_empty() {
+            return None;
+        }
+        let max_seats = room.cap();
+        let (present, away): (Vec<Seat>, Vec<Seat>) = std::mem::take(&mut room.seats)
+            .into_iter()
+            .partition(|s| s.present);
+        room.paired.clear();
+        Some(HandOff {
+            present: present.into_iter().map(|s| s.peer).collect(),
+            away: away.into_iter().map(|s| s.peer).collect(),
+            max_seats,
         })
     }
 
@@ -1016,6 +1061,57 @@ mod tests {
                 ..
             } if matches!(others.as_slice(), [OtherSeat::Present(Pairing { resumed: false, .. })])
         ));
+    }
+
+    /// A caller still ringing alone is handed off whole: its seat comes out, the room is empty
+    /// (so the retiring replica can leave), and the cap goes with it.
+    #[test]
+    fn a_room_that_never_paired_is_handed_off_whole() {
+        let room = P2pRoom::default();
+        let (a, _ra) = peer("alice", "pc");
+        room.join(a, 3);
+        let handed = room.hand_off().expect("an unpaired room is handed off");
+        let present: Vec<_> = handed.present.iter().map(|p| p.peer_id.as_str()).collect();
+        assert_eq!(present, ["alice:pc"]);
+        assert!(handed.away.is_empty());
+        assert_eq!(handed.max_seats, 3, "the room's cap travels with its seat");
+        assert!(room.is_empty());
+        assert!(
+            room.hand_off().is_none(),
+            "an emptied room hands off nothing"
+        );
+    }
+
+    /// A seat whose socket was already gone cannot be told where to go: it is named apart.
+    #[test]
+    fn an_away_seat_of_an_unpaired_room_is_named_apart() {
+        let room = P2pRoom::default();
+        let (a, _ra) = peer("alice", "pc");
+        room.join(a, DEFAULT_MAX_SEATS);
+        room.mark_absent("alice:pc").expect("alice is seated");
+        let handed = room.hand_off().expect("an unpaired room is handed off");
+        assert!(handed.present.is_empty());
+        assert_eq!(handed.away.len(), 1);
+        assert!(room.is_empty());
+    }
+
+    /// A room that paired once stays where it is - whether the pair is still there or one side
+    /// hung up since, which its partner's resume must still be told.
+    #[test]
+    fn a_room_that_paired_once_is_not_handed_off() {
+        let room = P2pRoom::default();
+        let (a, _ra) = peer("alice", "pc");
+        let (b, _rb) = peer("bob", "phone");
+        join2(&room, a);
+        join2(&room, b);
+        assert!(room.hand_off().is_none());
+        assert!(room.contains("alice:pc") && room.contains("bob:phone"));
+        room.leave("bob:phone");
+        assert!(
+            room.hand_off().is_none(),
+            "a call whose partner hung up is over, not waiting"
+        );
+        assert!(room.contains("alice:pc"));
     }
 
     #[test]
