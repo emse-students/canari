@@ -13,6 +13,7 @@ import { FLOOR_VERSION_PATTERN } from '../semver';
 import { RETENTION_SETTINGS, type RetentionKey } from '../retention';
 import {
   CALLS_MODES,
+  CALL_ANSWER_UNLOCK_MODES,
   CALL_RELAYS,
   CHECKPOINT_SKIP_MODES,
   GROUP_CALLS_MODES,
@@ -20,6 +21,7 @@ import {
   LIVE_REPLAYS_MODES,
   MAIL_MODES,
   PUSH_MODES,
+  type CallAnswerUnlockMode,
   type CallRelay,
   type CallsMode,
   type CheckpointSkipMode,
@@ -78,6 +80,11 @@ export class UpdatePlatformConfigDto {
   @IsOptional()
   @IsIn(CHECKPOINT_SKIP_MODES)
   checkpointSkipMode?: CheckpointSkipMode;
+
+  /** The call-answer switch: `off` waits for the app lock, `on` joins a native answer under the keypad. */
+  @IsOptional()
+  @IsIn(CALL_ANSWER_UNLOCK_MODES)
+  callAnswerUnlockMode?: CallAnswerUnlockMode;
 
   /** The live replays switch: `off` deletes a live at its end, `on` keeps a live started now three days. */
   @IsOptional()
