@@ -3830,6 +3830,40 @@ schema the unaware device left unseated, the delete without the kind refused, `r
 only an unheld group), `admission.integration.spec.ts` (nobody else is
 admitted, the owner's own commit is), `calls.service.spec.ts`, `moderation.service.spec.ts`.
 
+## The production log of 2026-12-06: which lines are expected, which were repeats
+
+Seven recurring lines were read against "noise is never acceptable". Each is either expected and
+necessary (one line, at the level its cause deserves) or was a repeat of one fact, now said once.
+
+- **`[CRON] reportQueueDepth` WARN, hourly for the same device.** A repeat: the state ("this device holds
+  a runaway queue") does not change while the depth grows. It now goes through the `report_accusations`
+  ledger ([ledger](../../../apps/chat-delivery-service/src/utils/report-accusations.ts), kind
+  `deep_queue`): ONE WARN when a device crosses the threshold, ONE LOG line when it leaves the report,
+  and the daily summary counts the standing ones. Durable state, no clock. The WARN still carries
+  `oldest` and `lastKeyPackage`, the evidence separating a live device that cannot keep up from debris;
+  the cause of a given deep queue is read from those two fields on the line, which is why it is not
+  guessed here.
+- **`[PUSH_SECRET] rejected ... reason=no_stored_secret`.** Two causes wore one line. A device whose
+  SESSION ended (replay, revocation, idle expiry, sign-out elsewhere) has its push row deleted by the
+  session end (`endSessionPushRegistration`) while its background workers still hold the secret: the
+  typed 403 is the expected answer and the device registers afresh at its next sign-in. A device whose
+  session is LIVE and whose row is missing lost it to something else (a gone token, an eviction, the
+  90-day sweep). The guard now reads the session row and the build the device last stated
+  (`readMissingRowEvidence`): `session=ended` is ONE INFO line per device and episode (ledger kind
+  `push_secret_refused`, released by the device's next `/register`), however often a caller asks again;
+  `session=live` (or `unread`) stays a WARN on every call, carrying `build=`. The iOS callers are not shown
+  to stop on the typed 403 ([entry](../backlog.d/p3-native-push-secret-callers-after-a-typed-refusal.md)). `reason=mismatch` is the iOS launch race already filed
+  ([entry](../backlog.d/p3-ios-launch-push-refresh-races-register-and-its-secret.md)), unchanged.
+- **FCM `registration-token-not-registered`.** The purge existed at every send site (message, welcome
+  request, social, ring, mail-check; an allowlist of two codes, by id AND token). What was noisy was two
+  WARNs for one event (the deletion, then `FCM failed`). It is now ONE INFO line carrying the code; any
+  other failure is still the WARN. The harness classifier's `deleted invalid token user=` wording is kept.
+- **`[PUSH_PERMISSION_OFF]`.** A person switching notifications off is their right (charter, principle 3),
+  not a defect: the per-build breakdown is a LOG line. The total stays in the daily `[PUSH_COVERAGE]` line.
+- **`reclaimExpiredKeyPackages: N device(s) hold an EXPIRED last-resort package`.** A standing state that
+  only the owner's reconnect repairs, repeated at every boot and every hour. Now the ledger's kind
+  `expired_last_resort`: a device is named once, released with one LOG line when it republishes.
+
 ## Environment variables
 
 | Variable | Required | Description |

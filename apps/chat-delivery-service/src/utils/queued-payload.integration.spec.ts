@@ -119,6 +119,9 @@ const ENTITIES = [
   DeviceRoutesOwed,
 ];
 
+/** The accusation ledger the hourly reports settle through. */
+const LEDGER_MIGRATION = join(__dirname, '..', 'migrations', '049_report_accusations.sql');
+
 /** A throwaway database and schema of their own, `synchronize`d when `synchronize` is set. */
 const schemaSource = (name: string, synchronize: boolean) =>
   isolatedSource(URL as string, name, synchronize ? ENTITIES : undefined);
@@ -283,6 +286,9 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
 
   beforeAll(async () => {
     ds = await schemaSource(schema, true);
+    // The depth report settles its accusations through the ledger (migration 049), which `synchronize`
+    // does not build: it is no entity.
+    await ds.query(readFileSync(LEDGER_MIGRATION, 'utf8'));
     repo = (e) => ds.getRepository(e);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

@@ -53,6 +53,7 @@ import { MLS_WAKE_VERSION, parseWakeVersion } from '../utils/push-mode';
 import { parseGroupCallVersion } from '../utils/group-calls-mode';
 import { serveEnvelope, sweepDeviceEnvelopes } from '../utils/push-envelope';
 import { cutDeviceId } from '../utils/log-repeat';
+import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
 import { coreUrl, mediaUrl, socialUrl } from '../internal/service-urls';
 import { RouteParams } from '../common/route-params';
 import {
@@ -611,6 +612,18 @@ export class PushController {
         `locale=${locale ?? 'unstated'} voip=${voipToken === undefined ? 'unstated' : voipToken === null ? 'none' : 'set'} ` +
         `session=${sessionId.slice(0, 8)} wake=${wakeVersion} groupCall=${groupCallVersion}`
     );
+    // A fresh registration ends the episode of a refusal for want of a row: the next one is named again.
+    try {
+      await releaseAccusation(
+        this.pushTokenRepo.manager,
+        REPORT_KINDS.pushSecretRefused,
+        `${userId}/${deviceId}`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[PUSH_REGISTER] the refusal ledger of ${userId}:${cutDeviceId(deviceId)} was not released: ${String(e)}`
+      );
+    }
     // THE APP IS OPEN, so the envelopes this device was woken for are on screen over HTTP - the second
     // of an envelope's three deaths (`utils/push-envelope.ts`). A failure here costs storage, never
     // the registration: the device must still receive its secret.

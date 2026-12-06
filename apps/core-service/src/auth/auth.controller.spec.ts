@@ -747,29 +747,37 @@ describe('AuthController sessions', () => {
       // carried one and whose store write failed, which is a defect. A client with an empty store
       // correctly sends no header, so no other field separates them. Measured 2026-08-27: every iOS
       // device on prod was on 0.14.5, one build before this transport existed.
+      // A build BEFORE the launch guard is expected (debug); a current one is the defect (WARN).
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
       const req = makeReq({ origin: 'tauri://localhost' });
       const out = makeRes();
 
-      await expect(controller.refreshToken(req, out.res, '0.14.7')).rejects.toThrow(
+      await expect(controller.refreshToken(req, out.res, '1.8.7')).rejects.toThrow(
         UnauthorizedException
       );
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('client=1.8.7'));
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('client=0.14.7'));
+      await expect(controller.refreshToken(req, makeRes().res, '1.8.3')).rejects.toThrow(
+        UnauthorizedException
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('client=1.8.3'));
       warn.mockRestore();
+      debug.mockRestore();
     });
 
     it('says `unstated` rather than nothing when the client is too old to name itself', async () => {
       // An absent parameter must read as an ANSWER - "a build from before this existed" - not as a
       // gap in the line that leaves a reader wondering whether the field was dropped.
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
       const req = makeReq({ origin: 'tauri://localhost' });
       const out = makeRes();
 
       await expect(controller.refreshToken(req, out.res)).rejects.toThrow(UnauthorizedException);
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('client=unstated'));
-      warn.mockRestore();
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('client=unstated'));
+      debug.mockRestore();
     });
 
     it('does not accuse a cookie platform of an empty header - there it is IGNORED, not missing', async () => {

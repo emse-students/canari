@@ -648,6 +648,16 @@ infers the other's platform, and nothing is learnt by being refused.
   account's `Refresh token replay detected` (the entry linked above). The eight Android lines are
   the cookie path's own witness (an empty jar the page cannot see) and stay.
 
+**Read again on 2026-12-06 (production, ~40 lines a day, `tauri://localhost` and `http://tauri.localhost`).**
+The launch guard above first shipped in `1.8.6-alpha.1`, so a `tauri://localhost` line whose `client=`
+is older (or `unstated`) is the known behaviour of a build that cannot be fixed from here, and
+`isPreGuardNativeRefresh` (`refresh-transport.ts`) now logs it at DEBUG with that sentence. A build at or
+past the floor stays a WARN: it is the one cause that is a client defect (a store that came back empty
+while a session was believed), and `#4504` (the lost rotation answer) does not touch it - that is a
+replay question, not a missing credential. The `http://tauri.localhost` lines are the cookie path's own
+witness and stay. The count by build is not readable from the repository: the next reading counts
+`Refresh refused for the NATIVE app` by `client=` and expects zero below the floor to be gone from WARN.
+
 **What it costs, stated plainly:** on those platforms the credential is readable by the app's own
 JavaScript instead of being `httpOnly`. It is the same trade Android already makes in substance - its
 refresh token sits in the Chromium cookie file inside the app sandbox - and the file used here has the

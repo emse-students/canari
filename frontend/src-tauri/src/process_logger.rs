@@ -45,6 +45,10 @@ pub const MAX_LEVEL: LevelFilter = LevelFilter::Debug;
 /// `mls_core` reports each of them better (`lib.rs`, `log_plugin_builder`).
 pub const SILENCED_TARGET: &str = "openmls";
 
+/// The target sqlx logs each statement under, at debug. It is capped at WARN so a slow statement
+/// still shows and the per-statement narration does not (`lib.rs`, `log_plugin_builder`).
+pub const QUIET_STATEMENT_TARGET: &str = "sqlx::query";
+
 /// A global logger with a fallback sink and, once attached, a primary one.
 pub struct ProcessLogger {
     fallback: fn(&Record),
@@ -77,6 +81,7 @@ impl ProcessLogger {
         metadata.level() <= MAX_LEVEL
             && target != SILENCED_TARGET
             && !target.starts_with(&format!("{SILENCED_TARGET}::"))
+            && !(target == QUIET_STATEMENT_TARGET && metadata.level() > LevelFilter::Warn)
     }
 }
 
@@ -301,6 +306,18 @@ mod tests {
         assert_eq!(FALLBACK_HITS.load(Ordering::SeqCst), before);
         // A module merely STARTING with the letters is not the library.
         emit(&logger, "openmls_traits_wrapper", log::Level::Error);
+        assert_eq!(FALLBACK_HITS.load(Ordering::SeqCst), before + 1);
+    }
+
+    #[test]
+    fn the_fallback_keeps_slow_sqlx_statements_and_drops_the_rest() {
+        let _guard = FALLBACK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let before = FALLBACK_HITS.load(Ordering::SeqCst);
+        let logger = ProcessLogger::new(count_fallback);
+        emit(&logger, QUIET_STATEMENT_TARGET, log::Level::Debug);
+        emit(&logger, QUIET_STATEMENT_TARGET, log::Level::Info);
+        assert_eq!(FALLBACK_HITS.load(Ordering::SeqCst), before);
+        emit(&logger, QUIET_STATEMENT_TARGET, log::Level::Warn);
         assert_eq!(FALLBACK_HITS.load(Ordering::SeqCst), before + 1);
     }
 }
