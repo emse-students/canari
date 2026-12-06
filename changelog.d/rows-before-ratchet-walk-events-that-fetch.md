@@ -1,0 +1,3 @@
+### Fixed - an archive walk decrypting in place stores its notices, nicknames and bundles before any checkpoint claims their advance
+
+On Tauri and the web fallback, a replayed membership notice, nickname, invitation or history bundle was applied after its page's row mark, so a kill right after a checkpoint could lose it on this device. None of them awaits a request any more - a notice names its people from what the device holds, and a bundle's withheld windows are read before the mark - so every replayed event lands under the mark ([chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).

@@ -23,7 +23,7 @@ import { mkNoticeEnvelope, parseEnvelope, serializeEnvelope, type NoticeSpec } f
 import { noticeText, noticeUserIds } from './noticeText';
 import type { AddMessageToChatOptions, Conversation } from '$lib/types';
 import { GROUP_NAME_REFUSAL_TEXT, ownRenameFromRelay, sameShownName } from './groupName';
-import { resolveDisplayNames } from '$lib/utils/users/displayName';
+import { knownDisplayNameOrId, resolveDisplayNames } from '$lib/utils/users/displayName';
 import { SYSTEM_SENDER_ID } from './messageUtils';
 import { isRawId } from './rawId';
 import { parseHistoryGrant } from './historyGrant';
@@ -112,10 +112,30 @@ export function noticeContent(spec: NoticeSpec, nameOf: (userId: string) => stri
   return serializeEnvelope(mkNoticeEnvelope(noticeText(spec, nameOf), spec));
 }
 
-/** The departure notice of `leaver`, as stored content (live handler and archive replay share it). */
+/** The departure notice of `leaver`, as stored content (the live handler's). */
 export async function memberLeftContent(leaver: string): Promise<string> {
   const spec: NoticeSpec = { event: 'memberLeft', actor: leaver };
   return noticeContent(spec, await resolveDisplayNames([leaver]));
+}
+
+/**
+ * {@link visibleNoticeContent} drawn from the names this device already holds - NO ROUND TRIP
+ * (`knownDisplayNameOrId`). The archive walk's: it draws a notice under its page's row mark, which
+ * never spans a request (rows before ratchet, review of #4505). A name not held stays an id, which
+ * the hex-id pass names once the row is stored and the renderer names from the notice's ids.
+ */
+export function visibleNoticeContentKnown(
+  event: VisibleNoticeEvent,
+  data: Record<string, unknown>,
+  actor: string
+): string | null {
+  const spec = visibleNoticeSpec(event, data, actor);
+  return spec ? noticeContent(spec, knownDisplayNameOrId) : null;
+}
+
+/** {@link memberLeftContent} with no round trip - see {@link visibleNoticeContentKnown}. */
+export function memberLeftContentKnown(leaver: string): string {
+  return noticeContent({ event: 'memberLeft', actor: leaver }, knownDisplayNameOrId);
 }
 
 /**
