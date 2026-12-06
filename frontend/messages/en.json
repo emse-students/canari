@@ -1281,20 +1281,45 @@
   ],
   "admin_storage_redis_label": "Cache (Redis)",
   "admin_storage_unavailable": "Measurement unavailable.",
-  "admin_storage_media_growth_title": "What was written",
+  "admin_storage_expiry_unknown": "date unknown (not measured)",
+  "admin_storage_owners_too_few": "Not measured (too few accounts): percentiles are shown from {min} accounts, below that they would be one person's total.",
   "admin_storage_media_week_range": "{from}-{to} d",
   "admin_storage_media_week_current": "Last 7 days",
-  "admin_storage_media_older": "Beyond {days} d: {size}. Retention erases part of it, so this is not a growth measurement.",
-  "admin_storage_media_undated": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object carries no write date and is absent from the bars above.",
-        "countPlural=other": "{count} objects carry no write date and are absent from the bars above."
-      }
-    }
-  ],
+  "admin_storage_not_measured": "not measured",
+  "admin_storage_observatory_unavailable": "Not measured: this server does not report these aggregates yet.",
+  "admin_storage_kinds_title": "Bytes by kind",
+  "admin_storage_kinds_desc": "What the bucket holds, by what each object is kept for. Objects outside the index are listed below.",
+  "admin_storage_kind_ephemeral": "Chat attachments (swept when idle)",
+  "admin_storage_kind_reel": "Reels (feed, chats, pending)",
+  "admin_storage_kind_archive": "Feed media and avatars (kept)",
+  "admin_storage_kind_public": "Public assets (logos)",
+  "admin_storage_kind_association": "Association documents (kept)",
+  "admin_storage_kind_other": "Forms, posters, calendars",
+  "admin_storage_kind_unclassified": "Unclassified (kept, nobody named a class)",
+  "admin_storage_bar_value": "{size} · objects: {count}",
+  "admin_storage_owners_title": "Bytes per account",
+  "admin_storage_owners_desc": "How much each account holds, as a distribution. Aggregates only: the admin observes the system, never a person.",
+  "admin_storage_owners_count": "Accounts holding at least one object: {count}.",
+  "admin_storage_owners_percentiles": "Median {p50} · 90% hold under {p90} · 99% hold under {p99} · largest {max}",
+  "admin_storage_owners_none": "Not measured: no object names its account.",
+  "admin_storage_owners_bucket_under": "under {size}",
+  "admin_storage_owners_bucket_over": "{size} and more",
+  "admin_storage_owners_unattributed": "Objects naming no account (stored before attribution began), outside this distribution: {count} ({size}).",
+  "admin_storage_months_title": "Bytes created per month",
+  "admin_storage_months_desc": "Objects still stored, by the month they were created. Retention removes old chat attachments, so early months undercount what was written then.",
+  "admin_storage_expiry_title": "What retention removes, and when",
+  "admin_storage_expiry_desc": "Time left before the sweep takes each object. Kept classes (feed media, vault documents, logos) never appear here.",
+  "admin_storage_expiry_overdue": "Overdue",
+  "admin_storage_expiry_day1": "under 1 d",
+  "admin_storage_expiry_day3": "1-3 d",
+  "admin_storage_expiry_week1": "3-7 d",
+  "admin_storage_expiry_week2": "7-14 d",
+  "admin_storage_expiry_later": "over 14 d",
+  "admin_storage_chart_col_name": "Category",
+  "admin_storage_chart_col_bytes": "Bytes",
+  "admin_storage_chart_col_owners": "Accounts",
+  "admin_storage_chart_empty": "Nothing to show.",
+  "admin_storage_infra_title": "Server",
   "admin_storage_media_retention_title": "Retention",
   "admin_storage_media_retention_healthy": "No object beyond the {days}-day window. Swept every {hours} h.",
   "admin_storage_media_retention_pending": [
@@ -1342,58 +1367,8 @@
   ],
   "admin_storage_media_untracked": "{count} ({size}) with no metadata entry: the sweep iterates the metadata and never sees them.",
   "admin_storage_media_tombstoned": "{count} ({size}) marked deleted yet still in the bucket: a delete that failed.",
-  "admin_storage_media_public": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object ({size}) is a public asset, exempt from retention.",
-        "countPlural=other": "{count} objects ({size}) are public assets, exempt from retention."
-      }
-    }
-  ],
-  "admin_storage_media_archive": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object ({size}) is feed media (posts, comments, avatars), kept indefinitely.",
-        "countPlural=other": "{count} objects ({size}) are feed media (posts, comments, avatars), kept indefinitely."
-      }
-    }
-  ],
-  "admin_storage_media_association": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object ({size}) is an association document, kept indefinitely, even after the uploader's account is deleted.",
-        "countPlural=other": "{count} objects ({size}) are association documents, kept indefinitely, even after the uploader's account is deleted."
-      }
-    }
-  ],
-  "admin_storage_media_reel": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object ({size}) is a CanaReels video, deleted with its reel one month after publication.",
-        "countPlural=other": "{count} objects ({size}) are CanaReels videos, deleted with their reel one month after publication."
-      }
-    }
-  ],
   "admin_storage_reels": "{live} reels alive, {overdue} overdue for deletion (an overdue reel is still there after its month: the hourly worker has not removed it).",
   "admin_storage_replays": "{live} live replays showing ({size}); {evictions} deleted before their 3 days by the total cap in 30 days (a non-zero count means the LIVE_REPLAY_TOTAL_MAX_GB cap is too small).",
-  "admin_storage_media_unclassified": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} object ({size}) carries no retention class (uploaded before 2026-10-01 or by an old client): the sweep never touches it.",
-        "countPlural=other": "{count} objects ({size}) carry no retention class (uploaded before 2026-10-01 or by an old client): the sweep never touches them."
-      }
-    }
-  ],
   "admin_storage_mls_title": "MLS",
   "admin_storage_mls_desc": "What the database and the cache above are made of. Numbers only: nothing here warns, classifies or acts.",
   "admin_storage_mls_tables_title": "Tables",

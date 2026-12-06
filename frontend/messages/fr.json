@@ -1317,20 +1317,45 @@
   ],
   "admin_storage_redis_label": "Cache (Redis)",
   "admin_storage_unavailable": "Mesure indisponible.",
-  "admin_storage_media_growth_title": "Ce qui a été écrit",
+  "admin_storage_expiry_unknown": "date inconnue (non mesurée)",
+  "admin_storage_owners_too_few": "Non mesuré (trop peu de comptes) : les percentiles s'affichent à partir de {min} comptes, en dessous ils seraient le total d'une personne.",
   "admin_storage_media_week_range": "{from}-{to} j",
   "admin_storage_media_week_current": "7 derniers jours",
-  "admin_storage_media_older": "Au-delà de {days} j : {size}. La rétention en efface une partie, ce n'est donc pas une mesure de croissance.",
-  "admin_storage_media_undated": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet sans date d'écriture, absent des barres ci-dessus.",
-        "countPlural=other": "{count} objets sans date d'écriture, absents des barres ci-dessus."
-      }
-    }
-  ],
+  "admin_storage_not_measured": "non mesuré",
+  "admin_storage_observatory_unavailable": "Non mesuré : ce serveur ne fournit pas encore ces agrégats.",
+  "admin_storage_kinds_title": "Octets par nature",
+  "admin_storage_kinds_desc": "Ce que contient le bucket, selon ce pour quoi chaque objet est conservé. Les objets hors index sont listés plus bas.",
+  "admin_storage_kind_ephemeral": "Pièces jointes de discussion (purgées si inactives)",
+  "admin_storage_kind_reel": "Reels (fil, discussions, en attente)",
+  "admin_storage_kind_archive": "Médias du fil et avatars (conservés)",
+  "admin_storage_kind_public": "Ressources publiques (logos)",
+  "admin_storage_kind_association": "Documents d'association (conservés)",
+  "admin_storage_kind_other": "Formulaires, affiches, calendriers",
+  "admin_storage_kind_unclassified": "Sans classe (conservés, personne ne l'a nommée)",
+  "admin_storage_bar_value": "{size} · objets : {count}",
+  "admin_storage_owners_title": "Octets par compte",
+  "admin_storage_owners_desc": "Ce que détient chaque compte, sous forme de distribution. Agrégats seulement : l'admin observe le système, jamais une personne.",
+  "admin_storage_owners_count": "Comptes détenant au moins un objet : {count}.",
+  "admin_storage_owners_percentiles": "Médiane {p50} · 90 % détiennent moins de {p90} · 99 % moins de {p99} · le plus gros {max}",
+  "admin_storage_owners_none": "Non mesuré : aucun objet ne nomme son compte.",
+  "admin_storage_owners_bucket_under": "moins de {size}",
+  "admin_storage_owners_bucket_over": "{size} et plus",
+  "admin_storage_owners_unattributed": "Objets ne nommant aucun compte (stockés avant l'attribution), hors de cette distribution : {count} ({size}).",
+  "admin_storage_months_title": "Octets créés par mois",
+  "admin_storage_months_desc": "Objets encore stockés, par mois de création. La rétention retire les vieilles pièces jointes : les premiers mois sous-estiment ce qui a été écrit alors.",
+  "admin_storage_expiry_title": "Ce que la rétention retire, et quand",
+  "admin_storage_expiry_desc": "Temps restant avant que la purge ne prenne chaque objet. Les classes conservées (médias du fil, coffre, logos) n'apparaissent jamais ici.",
+  "admin_storage_expiry_overdue": "En retard",
+  "admin_storage_expiry_day1": "moins de 1 j",
+  "admin_storage_expiry_day3": "1-3 j",
+  "admin_storage_expiry_week1": "3-7 j",
+  "admin_storage_expiry_week2": "7-14 j",
+  "admin_storage_expiry_later": "plus de 14 j",
+  "admin_storage_chart_col_name": "Catégorie",
+  "admin_storage_chart_col_bytes": "Octets",
+  "admin_storage_chart_col_owners": "Comptes",
+  "admin_storage_chart_empty": "Rien à afficher.",
+  "admin_storage_infra_title": "Serveur",
   "admin_storage_media_retention_title": "Rétention",
   "admin_storage_media_retention_healthy": "Aucun objet au-delà de la fenêtre de {days} jours. Balayage toutes les {hours} h.",
   "admin_storage_media_retention_pending": [
@@ -1378,58 +1403,8 @@
   ],
   "admin_storage_media_untracked": "{count} ({size}) sans entrée de métadonnées : le balayage parcourt les métadonnées, il ne les voit pas.",
   "admin_storage_media_tombstoned": "{count} ({size}) marqués supprimés mais toujours dans le bucket : une suppression a échoué.",
-  "admin_storage_media_public": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet ({size}) est une ressource publique, exemptée de rétention.",
-        "countPlural=other": "{count} objets ({size}) sont des ressources publiques, exemptées de rétention."
-      }
-    }
-  ],
-  "admin_storage_media_archive": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet ({size}) est un média du fil (posts, commentaires, avatars), conservé indéfiniment.",
-        "countPlural=other": "{count} objets ({size}) sont des médias du fil (posts, commentaires, avatars), conservés indéfiniment."
-      }
-    }
-  ],
-  "admin_storage_media_association": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet ({size}) est un document d'association, conservé indéfiniment, même après la suppression du compte qui l'a envoyé.",
-        "countPlural=other": "{count} objets ({size}) sont des documents d'associations, conservés indéfiniment, même après la suppression du compte qui les a envoyés."
-      }
-    }
-  ],
-  "admin_storage_media_reel": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet ({size}) est une vidéo de CanaReels, supprimée avec son reel un mois après la publication.",
-        "countPlural=other": "{count} objets ({size}) sont des vidéos de CanaReels, supprimées avec leur reel un mois après la publication."
-      }
-    }
-  ],
   "admin_storage_reels": "{live} reels en vie, {overdue} en retard de suppression (un reel en retard est encore là passé son mois : le traitement horaire ne l'a pas retiré).",
   "admin_storage_replays": "{live} replays de live en ligne ({size}) ; {evictions} supprimés avant leurs 3 jours par le plafond total en 30 jours (un chiffre non nul veut dire que le plafond LIVE_REPLAY_TOTAL_MAX_GB est trop petit).",
-  "admin_storage_media_unclassified": [
-    {
-      "declarations": ["input count", "input size", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} objet ({size}) n'a aucune classe de rétention (envoyé avant le 2026-10-01 ou par un ancien client) : le balayage n'y touche jamais.",
-        "countPlural=other": "{count} objets ({size}) n'ont aucune classe de rétention (envoyés avant le 2026-10-01 ou par un ancien client) : le balayage n'y touche jamais."
-      }
-    }
-  ],
   "admin_storage_mls_title": "MLS",
   "admin_storage_mls_desc": "Ce que contiennent la base et le cache ci-dessus. Des nombres seulement : rien ici n'alerte, ne classe ni n'agit.",
   "admin_storage_mls_tables_title": "Tables",

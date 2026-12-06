@@ -29,6 +29,28 @@ describe('alumniLinkReminderDue', () => {
     );
   });
 
+  it.each(['ICM', 'ISMIN'])('is offered to a %s member', (formation) => {
+    const p = { cursus: [{ formation, promo: 2024 }], alumniLinked: false };
+    expect(alumniLinkReminderDue(p, new Date(2030, 0, 1))).toBe(true);
+  });
+
+  it.each(['FISA', 'PDIS', 'Autre', 'icm'])('is not offered to a %s member', (formation) => {
+    const p = { cursus: [{ formation, promo: 2024 }], alumniLinked: false };
+    expect(alumniLinkReminderDue(p, new Date(2030, 0, 1))).toBe(false);
+  });
+
+  it('is offered to a multi-cursus member holding ICM, dated by the eligible cursus only', () => {
+    const p = {
+      cursus: [
+        { formation: 'FISA', promo: 2020 },
+        { formation: 'ICM', promo: 2024 },
+      ],
+      alumniLinked: false,
+    };
+    expect(alumniLinkReminderDue(p, new Date(2025, 7, 31))).toBe(false);
+    expect(alumniLinkReminderDue(p, new Date(2025, 8, 1))).toBe(true);
+  });
+
   it('lets the earliest cursus decide', () => {
     const two = { cursus: [icm(2026), { formation: 'ISMIN', promo: 2024 }], alumniLinked: false };
     expect(alumniLinkReminderDue(two, new Date(2025, 8, 1))).toBe(true);
