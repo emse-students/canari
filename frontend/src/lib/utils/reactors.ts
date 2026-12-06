@@ -15,7 +15,7 @@ export interface ReactorGroup {
   userIds: string[];
 }
 
-export interface ReactorRow {
+interface ReactorRow {
   userId: string;
   /** The group the person reacted with - the "All" tab shows its emoji. */
   key: string;
