@@ -3077,6 +3077,8 @@
   "form_builder_other_hint": "Whoever picks \"Other\" can write what they mean. The text stays optional.",
   "form_option_other_label": "Other",
   "form_fill_comment_label": "A comment? (optional)",
+  "form_clear_answer": "Clear my answer",
+  "form_clear_answer_aria": "Clear my answer: {label}",
   "form_fill_other_placeholder": "Please specify",
   "form_fill_other_label": "Specify your answer \"{label}\"",
   "form_list_answer_comment": "Comment",
@@ -5612,7 +5614,13 @@
       }
     }
   ],
-  "form_builder_priced_by_grid": "Prices for this question are set in the pricing grid, not here.",
+  "form_builder_priced_by_grid": "Prices for this question are set in the pricing grid (Payment section), not here.",
+  "form_builder_option_add_price": "Add a price to an option",
+  "form_builder_option_add_price_hint": "Turns on payment for the form: each option can then cost a supplement.",
+  "form_price_preview_title": "Price for these choices",
+  "form_price_preview_hint": "Pick answers to see the total a person would pay.",
+  "form_price_preview_total": "Price for these choices: {amount}",
+  "form_price_preview_none": "No answer picked",
   "form_view_not_open_to_you_title": "This form is not meant for you",
   "form_view_not_open_to_you_desc": "Access is limited to certain class years, tracks or members.",
   "form_view_combination_closed_title": "Combination unavailable",

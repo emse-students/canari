@@ -3113,6 +3113,8 @@
   "form_builder_other_hint": "Qui choisit « Autre » peut écrire ce qu'il veut dire. Le texte reste facultatif.",
   "form_option_other_label": "Autre",
   "form_fill_comment_label": "Un commentaire ? (facultatif)",
+  "form_clear_answer": "Effacer ma réponse",
+  "form_clear_answer_aria": "Effacer ma réponse : {label}",
   "form_fill_other_placeholder": "Précisez",
   "form_fill_other_label": "Précisez votre réponse « {label} »",
   "form_list_answer_comment": "Commentaire",
@@ -5612,7 +5614,13 @@
       }
     }
   ],
-  "form_builder_priced_by_grid": "Les tarifs de cette question sont fixés dans la grille tarifaire, pas ici.",
+  "form_builder_priced_by_grid": "Les tarifs de cette question sont fixés dans la grille tarifaire (section Paiement), pas ici.",
+  "form_builder_option_add_price": "Ajouter un prix à une option",
+  "form_builder_option_add_price_hint": "Active le paiement du formulaire : chaque option peut alors coûter un supplément.",
+  "form_price_preview_title": "Prix pour ces choix",
+  "form_price_preview_hint": "Choisissez des réponses pour voir le total qu'une personne paierait.",
+  "form_price_preview_total": "Prix pour ces choix : {amount}",
+  "form_price_preview_none": "Aucune réponse choisie",
   "form_view_not_open_to_you_title": "Ce formulaire ne vous est pas destiné",
   "form_view_not_open_to_you_desc": "Son accès est réservé à certaines promotions, formations ou cotisants.",
   "form_view_combination_closed_title": "Combinaison indisponible",
