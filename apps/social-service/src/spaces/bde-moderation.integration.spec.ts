@@ -21,7 +21,7 @@ import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { ModerationController } from '../moderation/moderation.controller';
 import { ModerationService } from '../moderation/moderation.service';
-import { noticeBioErased } from '../moderation/moderation-notice';
+import { actingPlaceOfPersonAct, noticeBioErased } from '../moderation/moderation-notice';
 import {
   journalModerationAct,
   readJournal,
@@ -277,6 +277,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     // The moderation journal (migration 195), and the bio erasures it adopts (core-service 035):
     // every act below journals itself, and the journal's scope is proven on this very fixture.
     await createModerationJournal(client);
+    // One bell notice per erased bio, from the schema (migration 200).
+    await client.query(migration('200_post_notifications_erasure_unique.sql'));
     // The notice of a moderation act is written only while the person's category is on.
     await createNotificationPreferenceTable((sql) => client.query(sql));
     await client.query(
@@ -2062,42 +2064,37 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       }
     });
 
-    it('an erased bio is told once, naming the PLACE and the reason and never the actor; a retry writes nothing (decision 16)', async () => {
+    it('an erased bio is told once, naming the place captured at ACT time and the reason, never the actor (decision 16)', async () => {
       const E = {
         bde: '30000000-0000-4000-8000-000000000001',
         admin: '30000000-0000-4000-8000-000000000002',
         gone: '30000000-0000-4000-8000-000000000004',
+        race: '30000000-0000-4000-8000-000000000005',
+        ghost: '30000000-0000-4000-8000-000000000006',
+        off: '30000000-0000-4000-8000-000000000003',
       };
-      const bellRows = async () =>
+      const bellRows = async (ids: string[] = Object.values(E)) =>
         (
           await client.query(
             `SELECT "recipientId", "postId", type, "actorId", "actorName", text, meta
                FROM post_notifications WHERE meta->>'erasureId' = ANY($1) ORDER BY id`,
-            [Object.values(E)]
+            [ids]
           )
         ).rows;
       try {
-        // A BDE moderator's erasure: the BDE of the space the person belongs to.
-        const asBde = {
-          erasureId: E.bde,
-          targetUserId: 'seStudent',
-          actorId: 'seMod',
-          actedAs: 'moderator' as const,
-          reason: 'insult',
-        };
+        // The place is read when the authority is proven (what `may-moderate` hands core-service).
+        const place = await actingPlaceOfPersonAct(db, 'seMod', 'seStudent');
+        expect(place).toEqual({ kind: 'bde', name: 'bdeSe' });
+        const asBde = { erasureId: E.bde, targetUserId: 'seStudent', place, reason: 'insult' };
         expect(await noticeBioErased(db, asBde)).toBe('told');
-        // A retry after a lost answer, and a concurrent one: nothing more is written.
+        // A retry after a lost answer: nothing more is written.
         expect(await noticeBioErased(db, asBde)).toBe('already');
-        expect(await Promise.all([noticeBioErased(db, asBde), noticeBioErased(db, asBde)])).toEqual(
-          ['already', 'already']
-        );
         // The platform admin's: the platform, no name.
         expect(
           await noticeBioErased(db, {
             erasureId: E.admin,
             targetUserId: 'gaStudent',
-            actorId: 'admin',
-            actedAs: 'platform',
+            place: { kind: 'platform', name: null },
             reason: null,
           })
         ).toBe('told');
@@ -2120,28 +2117,68 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           const stored = JSON.stringify(n);
           for (const actor of ['seMod', 'admin']) expect(stored).not.toContain(actor);
         }
-        // A moderator whose account went before the telling: the neutral place, no accusation.
+        // No place was captured (a contract gap, or an old answer): the neutral kind, no accusation.
         const accuse = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
         expect(
           await noticeBioErased(db, {
             ...asBde,
             erasureId: E.gone,
             targetUserId: 'gaStudent',
-            actorId: '',
+            place: null,
           })
         ).toBe('told');
         expect(accuse).not.toHaveBeenCalled();
         accuse.mockRestore();
-        expect((await bellRows()).at(-1)!.meta.placeKind).toBe('moderation');
-        // A person whose "moderation" category is off is not told, and a later turn tells nothing.
+        expect((await bellRows([E.gone]))[0].meta.placeKind).toBe('moderation');
+        // A person with no account here has nobody to tell: a verdict that closes the question.
+        expect(
+          await noticeBioErased(db, { ...asBde, erasureId: E.ghost, targetUserId: 'nobody' })
+        ).toBe('skipped');
+        expect(await bellRows([E.ghost])).toHaveLength(0);
+        // A person whose "moderation" category is off is not told.
         await client.query(
           `INSERT INTO notification_preference ("userId", "disabledCategories")
            VALUES ('seStudent', '["moderation"]'::jsonb)
            ON CONFLICT ("userId") DO UPDATE SET "disabledCategories" = '["moderation"]'::jsonb`
         );
-        expect(
-          await noticeBioErased(db, { ...asBde, erasureId: '30000000-0000-4000-8000-000000000003' })
-        ).toBe('skipped');
+        expect(await noticeBioErased(db, { ...asBde, erasureId: E.off })).toBe('skipped');
+        await client.query(`DELETE FROM notification_preference WHERE "userId" = 'seStudent'`);
+        expect(await bellRows([E.off])).toHaveLength(0);
+
+        // TWO REAL SESSIONS, each in its own transaction, on an erasure not yet told: the schema's key
+        // decides - one writes, the other waits for its commit and answers `already`.
+        const sessions = await Promise.all(
+          [0, 1].map(async () => {
+            const c = new Client({
+              connectionString: URL,
+              options: `${SPEC_SESSION} -c search_path=${schema},public`,
+            });
+            await c.connect();
+            return c;
+          })
+        );
+        try {
+          const verdicts = await Promise.all(
+            sessions.map(async (c) => {
+              await c.query('BEGIN');
+              try {
+                const v = await noticeBioErased(
+                  { query: (sql, params) => c.query(sql, params).then((r) => r.rows) },
+                  { ...asBde, erasureId: E.race }
+                );
+                await c.query('COMMIT');
+                return v;
+              } catch (e) {
+                await c.query('ROLLBACK');
+                throw e;
+              }
+            })
+          );
+          expect([...verdicts].sort((a, b) => a.localeCompare(b))).toEqual(['already', 'told']);
+          expect(await bellRows([E.race])).toHaveLength(1);
+        } finally {
+          await Promise.all(sessions.map((c) => c.end()));
+        }
       } finally {
         await client.query(`DELETE FROM notification_preference WHERE "userId" = 'seStudent'`);
         await client.query(`DELETE FROM post_notifications WHERE meta->>'erasureId' = ANY($1)`, [

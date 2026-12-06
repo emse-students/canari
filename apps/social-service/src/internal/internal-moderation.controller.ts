@@ -10,7 +10,11 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
-import { noticeBioErased } from '../moderation/moderation-notice';
+import {
+  actingPlaceOfPersonAct,
+  noticeBioErased,
+  type ActingPlace,
+} from '../moderation/moderation-notice';
 import { RouteParams } from '../common/route-params';
 import { assertInternalSecret } from './internal-secret.util';
 
@@ -37,14 +41,18 @@ export class InternalModerationController {
     private readonly dataSource: DataSource
   ) {}
 
-  /** `200 { allowed: true }` when `moderatorId` may moderate `userId`, else a typed 403. */
+  /**
+   * `200 { allowed: true, place }` when `moderatorId` may moderate `userId`, else a typed 403. `place` is
+   * the place the moderator acts from, read NOW, so core-service records it with the act and the notice
+   * that follows never re-resolves it (what acted, never who).
+   */
   @Post('users/:userId/may-moderate')
   @HttpCode(200)
   async mayModerateUser(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('userId') userId: string,
     @Body() body: { moderatorId?: unknown }
-  ): Promise<{ allowed: true }> {
+  ): Promise<{ allowed: true; place: ActingPlace }> {
     assertInternalSecret(secret);
     const moderatorId = typeof body?.moderatorId === 'string' ? body.moderatorId.trim() : '';
     if (!moderatorId) {
@@ -53,44 +61,46 @@ export class InternalModerationController {
     }
     // The ids are stored lowercase (`NginxAuthGuard`). The question is asked WITHOUT the admin override:
     // core-service answers the platform admin itself, so an admin id asked here is judged as a member.
-    await this.associations.assertModeratesUser(moderatorId.toLowerCase(), userId.toLowerCase());
+    const moderator = moderatorId.toLowerCase();
+    const target = userId.toLowerCase();
+    await this.associations.assertModeratesUser(moderator, target);
+    const place = await actingPlaceOfPersonAct(this.dataSource.manager, moderator, target);
     this.logger.debug(
       `[MODERATION_SCOPE] moderator=${moderatorId.slice(0, 8)} moderates user=${userId.slice(0, 8)}`
     );
-    return { allowed: true };
+    return { allowed: true, place };
   }
 
   /**
    * Tells a person a moderator ERASED their bio (decision 16 -> decision 14), asked by core-service
-   * AFTER it committed the erasure. Idempotent on `erasureId` (the `bio_erasures` row id): a retry
-   * writes nothing twice. `actorId` only resolves the PLACE that acted and is stored nowhere.
-   * Answers `{ told }`: `told`, `already` or `skipped` (the person's category is off).
+   * AFTER it committed the erasure. Idempotent on `erasureId` (the `bio_erasures` row id, a UNIQUE key of
+   * the bell row): a retry writes nothing twice. `place` is the one captured when the erasure was made;
+   * no actor id is part of the question. Answers `{ told }`: `told`, `already` or `skipped`.
    */
   @Post('users/:userId/bio-erased')
   @HttpCode(200)
   async bioErased(
     @Headers('x-internal-secret') secret: string | undefined,
     @Param('userId') userId: string,
-    @Body() body: { erasureId?: unknown; actorId?: unknown; actorRole?: unknown; reason?: unknown }
+    @Body() body: { erasureId?: unknown; place?: unknown; reason?: unknown }
   ): Promise<{ told: 'told' | 'already' | 'skipped' }> {
     assertInternalSecret(secret);
     const erasureId = typeof body?.erasureId === 'string' ? body.erasureId.trim() : '';
-    const actorRole = body?.actorRole;
-    if (
-      !UUID_RE.test(erasureId) ||
-      (actorRole !== 'platform-admin' && actorRole !== 'bde-moderator')
-    ) {
-      this.logger.warn('[MODERATION_NOTICE] bio-erased refused: erasureId or actorRole malformed');
-      throw new BadRequestException('erasureId (uuid) and actorRole are required');
+    if (!UUID_RE.test(erasureId)) {
+      this.logger.warn('[MODERATION_NOTICE] bio-erased refused: erasureId malformed');
+      throw new BadRequestException('erasureId (uuid) is required');
     }
-    const actorId = typeof body.actorId === 'string' ? body.actorId.trim().toLowerCase() : '';
+    const rawPlace = body.place as { kind?: unknown; name?: unknown } | null | undefined;
+    const place =
+      rawPlace && typeof rawPlace.kind === 'string'
+        ? { kind: rawPlace.kind, name: typeof rawPlace.name === 'string' ? rawPlace.name : null }
+        : null;
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
     const told = await this.dataSource.transaction((manager) =>
       noticeBioErased(manager, {
         erasureId,
         targetUserId: userId.toLowerCase(),
-        actorId,
-        actedAs: actorRole === 'platform-admin' ? 'platform' : 'moderator',
+        place,
         reason: reason || null,
       })
     );

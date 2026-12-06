@@ -41,9 +41,8 @@ export type NoticeAction = 'hidden' | 'deleted' | 'muted' | 'erased';
 /** What it was done to. A `reel` and a `replay` are posts of those kinds. */
 export type NoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
 
-/** The kind of place that acted. No actor, whatever the kind. */
 /**
- * `moderation` is the NEUTRAL kind: no place resolved for a moderator's row (a gap in the backwards
+ * The kind of place that acted. No actor, whatever the kind. `moderation` is the NEUTRAL kind: no place resolved for a moderator's row (a gap in the backwards
  * reading, logged as an error). The notice then says "moderation", never a BDE that did not act.
  */
 export type NoticePlaceKind = 'platform' | 'bde' | 'institution' | 'moderation';
@@ -165,7 +164,7 @@ export interface JournalRowFacts {
 }
 
 /** The place that acted, by the row's `actedAs`; null when nothing names one (never the case for staff). */
-export async function actingPlace(
+async function actingPlace(
   db: Queryable,
   row: JournalRowFacts
 ): Promise<{ kind: NoticePlaceKind; name: string | null }> {
@@ -219,80 +218,105 @@ async function recipientsOfModerationCategory(
   return rows.map((r) => r.id);
 }
 
+/** The place kinds a caller may name; anything else reads as the neutral kind. */
+const PLACE_KINDS: readonly NoticePlaceKind[] = ['platform', 'bde', 'institution', 'moderation'];
+
+/** A place as it travels between the two services: what acted, never who. */
+export interface ActingPlace {
+  kind: NoticePlaceKind;
+  name: string | null;
+}
+
+/**
+ * The place a BDE moderator acts from over a PERSON, read at ACT time and handed to core-service with
+ * the scope verdict (`may-moderate`): the BDE of a space the person belongs to (`actingPlace`, the same
+ * backwards reading as the journal's). An unresolvable place is an ERROR there - a gap, never a path - and
+ * answers the neutral kind. Read once, when the authority is proven: the telling, possibly retried days
+ * later, never re-resolves a membership that may have changed.
+ */
+export async function actingPlaceOfPersonAct(
+  db: Queryable,
+  moderatorId: string,
+  targetUserId: string
+): Promise<ActingPlace> {
+  return actingPlace(db, {
+    act: 'bio_erased',
+    actedAs: 'moderator',
+    actorId: moderatorId,
+    targetKind: 'user',
+    targetId: targetUserId,
+    parentId: null,
+    placeAssociationId: null,
+    placeAuthorId: targetUserId,
+    publisherAssociationId: null,
+    reason: null,
+  });
+}
+
 /**
  * Writes the notice of a bio a moderator ERASED (decision 16: "the person is told (decision 14)").
  * core-service commits the erasure (`bio_erasures`) and asks for this over the internal channel, so
  * the notice cannot join the erasure's transaction; it is made safe to ask twice instead.
  *
- * IDEMPOTENT FROM DURABLE STATE: the bell row carries `meta.erasureId`, the `bio_erasures` row id, and
- * is written only when no row of this type already carries it - decided under an advisory lock on that
- * id, so two concurrent retries write one. The same place and reason as any notice: the platform for a
- * platform admin, else the BDE of a space the person belongs to (`actingPlace`); the reason the
- * moderator gave is the `note`. NEVER the actor: `actorId` is read only to resolve the place and is
- * stored nowhere (`actorId`/`actorName` of the row are `''`). In the caller's transaction.
+ * IDEMPOTENT FROM THE SCHEMA: the bell row carries `meta.erasureId`, the `bio_erasures` row id, under a
+ * partial UNIQUE index (migration 200); the insert is `ON CONFLICT DO NOTHING`, so a retry after a lost
+ * answer, or two at once in separate transactions, write one row (the loser waits for the winner's
+ * commit, then answers `already`). The PLACE is the one captured when the erasure was made (`place`):
+ * the platform for a platform admin, else the BDE of a space the person belonged to. The reason the
+ * moderator gave is the `note`. NEVER the actor: no actor id reaches this function, and the row's
+ * `actorId`/`actorName` are `''`. In the caller's transaction.
  *
- * @returns `told` when a row was written, `already` when this erasure was told before, `skipped` when
- *   the person's "Modération" category is off.
+ * @returns `told` when a row was written; `already` when this erasure was told before; `skipped` -
+ *   a verdict that closes the question - when the person's "Modération" category is off or they have no
+ *   account here (nobody to tell).
  */
 export async function noticeBioErased(
   db: Queryable,
   input: {
     erasureId: string;
     targetUserId: string;
-    actorId: string;
-    actedAs: 'platform' | 'moderator';
+    place: { kind: string; name: string | null } | null;
     reason: string | null;
   }
 ): Promise<'told' | 'already' | 'skipped'> {
   const { erasureId, targetUserId } = input;
-  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-    `bio-erased-notice:${erasureId}`,
-  ]);
-  const prior = (await db.query(
-    `SELECT 1 FROM post_notifications WHERE type = $1 AND meta->>'erasureId' = $2 LIMIT 1`,
-    [MODERATION_NOTICE_TYPE, erasureId]
-  )) as unknown[];
-  if (prior.length > 0) {
-    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: already told`);
-    return 'already';
+  const known = (await db.query(`SELECT 1 FROM users WHERE id = $1`, [targetUserId])) as unknown[];
+  if (known.length === 0) {
+    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: no account here, nobody told`);
+    return 'skipped';
   }
   if ((await recipientsOfModerationCategory(db, [targetUserId])).length === 0) {
     logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: category off, nobody told`);
     return 'skipped';
   }
-  // A moderator whose account went before the telling left no id to read a membership from: the place
-  // is then the neutral kind, an EXPECTED case (not the gap `actingPlace` accuses).
-  const place =
-    input.actedAs === 'moderator' && !input.actorId
-      ? { kind: 'moderation' as const, name: null }
-      : await actingPlace(db, {
-          act: 'bio_erased',
-          actedAs: input.actedAs,
-          actorId: input.actorId,
-          targetKind: 'user',
-          targetId: targetUserId,
-          parentId: null,
-          placeAssociationId: null,
-          placeAuthorId: targetUserId,
-          publisherAssociationId: null,
-          reason: input.reason,
-        });
+  const kind = PLACE_KINDS.find((k) => k === input.place?.kind) ?? 'moderation';
+  if (kind === 'moderation' && input.place?.kind !== 'moderation') {
+    logger.debug(
+      `[NOTICE] bio erasure ${erasureId.slice(0, 8)}: no place was captured, the notice says "moderation"`
+    );
+  }
   const meta = {
     action: 'erased',
     subject: 'account',
-    placeKind: place.kind,
-    placeName: place.name,
+    placeKind: kind,
+    placeName: kind === 'bde' || kind === 'institution' ? (input.place?.name ?? null) : null,
     reason: null,
     note: input.reason?.trim() || null,
     openable: false,
     erasureId,
   };
-  await db.query(
+  const written = (await db.query(
     `INSERT INTO post_notifications ("recipientId", type, "postId", "actorId", "actorName", text, meta)
-     VALUES ($1, $2, $3, '', '', '', $4::jsonb)`,
+     VALUES ($1, $2, $3, '', '', '', $4::jsonb)
+     ON CONFLICT ((meta->>'erasureId')) WHERE type = 'moderation_notice' AND meta->>'erasureId' IS NOT NULL
+     DO NOTHING RETURNING 1`,
     [targetUserId, MODERATION_NOTICE_TYPE, targetUserId, JSON.stringify(meta)]
-  );
-  logger.log(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: told, place=${place.kind}`);
+  )) as unknown[];
+  if (written.length === 0) {
+    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: already told`);
+    return 'already';
+  }
+  logger.log(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: told, place=${kind}`);
   return 'told';
 }
 

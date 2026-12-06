@@ -73,6 +73,7 @@ describe('a moderator erases a bio', () => {
       actorId: 'admin-id',
       actorRole: 'platform-admin',
       reason: 'insult',
+      place: { kind: 'platform', name: null },
     });
     expect(axios.post).not.toHaveBeenCalled();
   });
@@ -88,7 +89,10 @@ describe('a moderator erases a bio', () => {
   });
 
   it('asks social-service with the internal secret and erases ONLY on 200 { allowed: true }', async () => {
-    axios.post.mockResolvedValue({ status: 200, data: { allowed: true } });
+    axios.post.mockResolvedValue({
+      status: 200,
+      data: { allowed: true, place: { kind: 'bde', name: 'BDE SE' } },
+    });
     await service().erase(asBde);
     const [url, body, config] = axios.post.mock.calls[0] as [
       string,
@@ -103,7 +107,17 @@ describe('a moderator erases a bio', () => {
       actorId: 'bde-actor-id',
       actorRole: 'bde-moderator',
       reason: 'insult',
+      // The place captured WITH the verdict, kept with the act.
+      place: { kind: 'bde', name: 'BDE SE' },
     });
+  });
+
+  it('a verdict with no readable place still permits, recording none, at warn', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    axios.post.mockResolvedValue({ status: 200, data: { allowed: true } });
+    await service().erase(asBde);
+    expect(eraseBio).toHaveBeenCalledWith('u1', expect.objectContaining({ place: null }));
+    expect(warn).toHaveBeenCalled();
   });
 
   it.each([

@@ -2,10 +2,8 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import axios from 'axios';
 import { DataSource } from 'typeorm';
 import { SWEEP_INTERVAL_MS } from '../auth/auth-sessions.service';
-import { DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { socialUrl } from '../internal/service-urls';
 import { internalSocialRequestConfig } from '../payment/social-internal-client';
-import type { BioErasureActorRole } from './entities/bio-erasure.entity';
 
 /** The internal route on social-service that writes the notice of an erased bio. */
 export function internalBioErasedUrl(targetUserId: string): string {
@@ -18,12 +16,17 @@ const TOLD_ANSWERS: readonly string[] = ['told', 'already', 'skipped'];
 /** How many owed notices one pass asks for; the next pass takes the rest. */
 const BATCH = 100;
 
+/** After this many failed attempts a row that stays owed is an ERROR, not a retry in progress. */
+export const BIO_NOTICE_ESCALATE_AFTER = 5;
+
 interface OwedRow {
   id: string;
   targetUserId: string;
   actorUserId: string;
-  actorRole: BioErasureActorRole;
   reason: string;
+  placeKind: string | null;
+  placeName: string | null;
+  attempts: number;
 }
 
 /**
@@ -31,15 +34,17 @@ interface OwedRow {
  *
  * The notice is a bell row in social-service, a different database from `bio_erasures`, so it cannot
  * join the erasure's transaction. After the erasure commits, this service asks social-service over the
- * internal channel to write it - the place that acted and the reason, NEVER the actor (the actor's id
- * goes along only so social-service can resolve the place, and is stored nowhere).
+ * internal channel to write it - the PLACE that acted, as captured with the act, and the reason, NEVER
+ * the actor: no actor id is part of the question.
  *
  * RETRYABLE FROM DURABLE STATE, NOT A CLOCK: `bio_erasures."toldAt"` is NULL while the notice is owed
- * and is set only once social-service answered. The question is IDEMPOTENT on the row id (social-service
- * writes nothing twice for one `erasureId`), so a lost answer asked again is safe. {@link tellPending}
- * runs right after each erasure and hourly (the same timer shape as `BioErasureRetentionService`)
- * for every owed row, so an outage of social-service delays the telling and loses nothing. A failure is
- * logged and left owed, per row: one failing row never stops the others.
+ * and is set only once social-service answered. The question is IDEMPOTENT on the row id (a unique key
+ * of the bell row), so a lost answer asked again is safe. {@link tellPending} runs right after each
+ * erasure and hourly (the timer shape of `BioErasureRetentionService`) for every owed row, the LEAST
+ * RECENTLY TRIED first, so a row that can never succeed cannot starve newer ones; it is counted
+ * (`attempts`) and escalates to an ERROR after {@link BIO_NOTICE_ESCALATE_AFTER}. A failure is logged
+ * and left owed, per row: one failing row never stops the others. An erasure by the person themselves
+ * has nobody to tell and is closed without asking.
  */
 @Injectable()
 export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
@@ -68,10 +73,10 @@ export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
     let owed: OwedRow[];
     try {
       owed = (await this.dataSource.query(
-        `SELECT id, "targetUserId", "actorUserId", "actorRole", reason
+        `SELECT id, "targetUserId", "actorUserId", reason, "placeKind", "placeName", attempts
            FROM bio_erasures
           WHERE "toldAt" IS NULL ${targetUserId ? 'AND "targetUserId" = $2' : ''}
-          ORDER BY "erasedAt" LIMIT $1`,
+          ORDER BY "lastTriedAt" NULLS FIRST, "erasedAt" LIMIT $1`,
         targetUserId ? [BATCH, targetUserId] : [BATCH]
       )) as OwedRow[];
     } catch (e) {
@@ -89,43 +94,81 @@ export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
     return closed;
   }
 
+  /** Marks a row told. A zero-row update (another pass closed it first) is a debug line, not an event. */
+  private async close(row: OwedRow, how: string): Promise<void> {
+    const [, affected] = (await this.dataSource.query(
+      `UPDATE bio_erasures SET "toldAt" = now() WHERE id = $1 AND "toldAt" IS NULL`,
+      [row.id]
+    )) as [unknown, number];
+    if (affected === 0) {
+      this.logger.debug(`[BIO_ERASURE] notice ${row.id.slice(0, 8)} was already closed`);
+    } else {
+      this.logger.log(`[BIO_ERASURE] notice ${row.id.slice(0, 8)} ${how}`);
+    }
+  }
+
   /** One row: asks, then marks it told. False (and logged) when it stays owed. */
   private async tell(row: OwedRow): Promise<boolean> {
     const short = row.id.slice(0, 8);
     try {
+      if (row.actorUserId === row.targetUserId) {
+        // The person erased their own bio (an admin, or a moderator whose scope reaches them): nobody
+        // to tell.
+        await this.close(row, 'closed: a self-erasure tells nobody');
+        return true;
+      }
       const res = await axios.post<{ told?: unknown }>(
         internalBioErasedUrl(row.targetUserId),
         {
           erasureId: row.id,
-          // The placeholder of a deleted moderator names nobody: no id is sent, and the place is neutral.
-          actorId: row.actorUserId === DELETED_ACCOUNT ? '' : row.actorUserId,
-          actorRole: row.actorRole,
           reason: row.reason,
+          place: row.placeKind ? { kind: row.placeKind, name: row.placeName } : null,
         },
         { ...internalSocialRequestConfig(), timeout: 5_000 }
       );
       const told = res.data?.told;
       if (res.status !== 200 || typeof told !== 'string' || !TOLD_ANSWERS.includes(told)) {
-        this.logger.error(
-          `[BIO_ERASURE] notice ${short} not a verdict status=${res.status} - left owed (contract drift between the two services?)`
-        );
+        await this.fail(row, `answer is no verdict (status=${res.status})`, true);
         return false;
       }
-      await this.dataSource.query(
-        `UPDATE bio_erasures SET "toldAt" = now() WHERE id = $1 AND "toldAt" IS NULL`,
-        [row.id]
-      );
-      this.logger.log(`[BIO_ERASURE] notice ${short} ${told}`);
+      await this.close(row, told);
       return true;
     } catch (e) {
+      const status = axios.isAxiosError(e) ? e.response?.status : undefined;
       const detail = axios.isAxiosError(e)
-        ? `status=${e.response?.status ?? 'none'} code=${e.code ?? 'none'}`
+        ? `status=${status ?? 'none'} code=${e.code ?? 'none'}`
         : e instanceof Error
           ? e.message
           : String(e);
-      // Left owed: the next pass asks again, and the question is idempotent.
-      this.logger.warn(`[BIO_ERASURE] notice ${short} not delivered, will retry: ${detail}`);
+      // A 4xx is social-service REFUSING the question (a bad secret, a malformed body): a contract
+      // break, never a transient. A 5xx or a transport failure is a retry in progress.
+      await this.fail(row, detail, status !== undefined && status >= 400 && status < 500);
+      this.logger.debug(`[BIO_ERASURE] notice ${short} left owed`);
       return false;
+    }
+  }
+
+  /** Counts a failed attempt (so the sweep moves on) and says it at the level it deserves. */
+  private async fail(row: OwedRow, detail: string, contractBreak: boolean): Promise<void> {
+    const attempts = row.attempts + 1;
+    try {
+      await this.dataSource.query(
+        `UPDATE bio_erasures SET attempts = attempts + 1, "lastTriedAt" = now()
+          WHERE id = $1 AND "toldAt" IS NULL`,
+        [row.id]
+      );
+    } catch (e) {
+      this.logger.error(
+        `[BIO_ERASURE] notice ${row.id.slice(0, 8)} attempt not counted: ${e instanceof Error ? e.message : String(e)}`
+      );
+    }
+    const line = `[BIO_ERASURE] notice ${row.id.slice(0, 8)} not delivered (attempt ${attempts}): ${detail}`;
+    if (contractBreak || attempts >= BIO_NOTICE_ESCALATE_AFTER) {
+      this.logger.error(
+        `${line} - ${contractBreak ? 'contract break?' : 'still owed, a human must look'}`
+      );
+    } else {
+      this.logger.warn(`${line} - will retry`);
     }
   }
 }

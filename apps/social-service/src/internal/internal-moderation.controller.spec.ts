@@ -15,7 +15,7 @@ describe('InternalModerationController', () => {
   const transaction = jest.fn();
   const controller = new InternalModerationController(
     { assertModeratesUser } as unknown as AssociationsService,
-    { transaction } as unknown as DataSource
+    { transaction, manager: { query: jest.fn() } } as unknown as DataSource
   );
 
   beforeEach(() => {
@@ -31,10 +31,15 @@ describe('InternalModerationController', () => {
     jest.restoreAllMocks();
   });
 
-  it('answers allowed when the predicate passes, asking it in the lowercase spelling', async () => {
+  it('answers allowed with the place the moderator acts from, asking in the lowercase spelling', async () => {
+    const place = { kind: 'bde', name: 'BDE SE' };
+    const read = jest
+      .spyOn(moderationNotice, 'actingPlaceOfPersonAct')
+      .mockResolvedValue(place as never);
     await expect(
       controller.mayModerateUser('shared-secret', 'TARGET', { moderatorId: 'Mod' })
-    ).resolves.toEqual({ allowed: true });
+    ).resolves.toEqual({ allowed: true, place });
+    expect(read).toHaveBeenCalledWith(expect.anything(), 'mod', 'target');
     expect(assertModeratesUser).toHaveBeenCalledWith('mod', 'target');
   });
 
@@ -70,9 +75,10 @@ describe('InternalModerationController', () => {
 
   describe('the notice of an erased bio', () => {
     const erasureId = '30000000-0000-4000-8000-000000000001';
-    const body = { erasureId, actorId: 'Mod', actorRole: 'bde-moderator', reason: ' insult ' };
+    const place = { kind: 'bde', name: 'BDE SE' };
+    const body = { erasureId, place, reason: ' insult ' };
 
-    it('writes the notice in one transaction, in the lowercase spelling, with the role as the capacity', async () => {
+    it('writes the notice in one transaction, in the lowercase spelling, with the place captured at act time', async () => {
       transaction.mockImplementation((fn: (m: unknown) => unknown) => fn({ query: jest.fn() }));
       const notice = jest.spyOn(moderationNotice, 'noticeBioErased').mockResolvedValue('told');
       await expect(controller.bioErased('shared-secret', 'TARGET', body)).resolves.toEqual({
@@ -81,8 +87,7 @@ describe('InternalModerationController', () => {
       expect(notice).toHaveBeenCalledWith(expect.anything(), {
         erasureId,
         targetUserId: 'target',
-        actorId: 'mod',
-        actedAs: 'moderator',
+        place,
         reason: 'insult',
       });
     });
@@ -92,7 +97,7 @@ describe('InternalModerationController', () => {
       await expect(controller.bioErased('wrong', 't', body)).rejects.toBeInstanceOf(
         ForbiddenException
       );
-      for (const bad of [{}, { ...body, erasureId: 'x' }, { ...body, actorRole: 'owner' }]) {
+      for (const bad of [{}, { ...body, erasureId: 'x' }]) {
         await expect(controller.bioErased('shared-secret', 't', bad)).rejects.toBeInstanceOf(
           BadRequestException
         );
