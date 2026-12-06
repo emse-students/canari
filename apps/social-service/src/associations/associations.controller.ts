@@ -475,7 +475,7 @@ export class AssociationsController {
     if (
       this.legacySightings.firstToday(`${link}|${shape}`, new Date().toISOString().slice(0, 10))
     ) {
-      this.logger.warn(`${AGENDA_LEGACY_LINK_TAG} shape=${shape} link=${link}`);
+      this.logger.log(`${AGENDA_LEGACY_LINK_TAG} shape=${shape} link=${link}`);
     }
     return shape === 'pair';
   }

@@ -46,6 +46,7 @@ import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
 import {
   REFRESH_HEADER,
   REFRESH_RECEIPT_PARAM,
+  isPreGuardNativeRefresh,
   refreshProtocolOf,
   usesBodyRefreshTransport,
 } from './refresh-transport';
@@ -970,7 +971,16 @@ export class AuthController {
       if (TAURI_WEBVIEW_ORIGINS.includes(origin as (typeof TAURI_WEBVIEW_ORIGINS)[number])) {
         // A native shell reaching here is not an anonymous visitor: the app only asks for a
         // refresh once it believes it has a session, so the cookie was expected to be there.
-        this.logger.warn(`Refresh refused for the NATIVE app: ${detail}`);
+        // A build that PREDATES the launch guard (1.8.6-alpha.1) asks at every signed-out cold start
+        // by design and cannot be fixed from here: its refusal is expected, so it is a debug line
+        // (isPreGuardNativeRefresh). A current build reaching here is the defect, and stays a WARN.
+        if (isPreGuardNativeRefresh(origin, clientVersion)) {
+          this.logger.debug(
+            `Refresh refused for a native app older than the launch guard (expected): ${detail}`
+          );
+        } else {
+          this.logger.warn(`Refresh refused for the NATIVE app: ${detail}`);
+        }
       } else {
         // Every anonymous first page load asks once and legitimately has nothing. Debug, or the
         // log becomes a census of visitors and stops being read at all.

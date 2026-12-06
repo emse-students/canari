@@ -4,6 +4,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Logger } from '@nestjs/common';
 import { AppController } from './app.controller';
+import {
+  memoryAccusationLedger,
+  type MemoryAccusationLedger,
+} from './testing/memoryAccusationLedger';
 import { QueuedMessage } from './entities/queued-message.entity';
 import { KeyPackage } from './entities/key-package.entity';
 import { OneTimeKeyPackage, usableOneTimePackage } from './entities/one-time-key-package.entity';
@@ -53,7 +57,11 @@ describe('AppController - reclaimExpiredKeyPackages', () => {
   let otkpBuilder: ReturnType<typeof stubQueryBuilder>;
   let fallbackBuilders: ReturnType<typeof stubQueryBuilder>[];
   const otkpRepo = emptyRepo();
-  const keyPackageRepo = emptyRepo();
+  let ledger: MemoryAccusationLedger;
+  const keyPackageRepo = {
+    ...emptyRepo(),
+    manager: { query: (sql: string, params?: unknown[]) => ledger.query(sql, params) },
+  };
 
   /** Invoke the private cron body the same way the scheduler does. */
   const run = () =>
@@ -87,6 +95,7 @@ describe('AppController - reclaimExpiredKeyPackages', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    ledger = memoryAccusationLedger();
     estate(0, []);
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
@@ -163,6 +172,23 @@ describe('AppController - reclaimExpiredKeyPackages', () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('u2/d2@reported:2026-09-14T08:00:00.000Z')
     );
+  });
+
+  it('names a device ONCE while it stays expired, and says so once when it heals', async () => {
+    const elapsed = new Date('2026-09-14T08:00:00.000Z');
+    const row = { userId: 'u1', deviceId: 'd1', notAfter: elapsed, createdAt: elapsed };
+    estate(0, [row]);
+    await run();
+    estate(0, [row]);
+    await run();
+    estate(0, [row]);
+    await run();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    estate(0, []);
+    await run();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('no longer reported'));
+    expect(ledger.rows.get('expired_last_resort')?.size ?? 0).toBe(0);
   });
 
   it('caps the names it prints but not the number it reports', async () => {
