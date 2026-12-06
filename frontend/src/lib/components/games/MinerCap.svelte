@@ -5,12 +5,12 @@
    * modal read as one family. Decorative: the row that wears it carries the label.
    */
   interface Props {
-    /** Height in px; the drawing is square. */
+    /** Height in px; the drawing is square and drawn small by default (24 in a 32 box): a cap is wide, so it takes less of the box than the tall lamp to weigh the same. */
     size?: number;
     class?: string;
   }
 
-  let { size = 28, class: className = '' }: Props = $props();
+  let { size = 24, class: className = '' }: Props = $props();
 </script>
 
 <svg

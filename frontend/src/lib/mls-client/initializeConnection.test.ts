@@ -749,17 +749,19 @@ describe('initializeConnection - the history pass leaves a group being created o
     incarnationMock.mockResolvedValue('store-stuck');
     const stuck = pass({ asked: ['g-creating'], complete: false, unreachable: ['g-old'] });
     reconcileAllGroupsMock.mockResolvedValue(stuck);
-    let log = await connect(creatingMls());
-    log = await connect(creatingMls());
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('no longer hold the sweep open'));
-    log = await connect(creatingMls());
+    await connect(creatingMls());
+    const second = await connect(creatingMls());
+    expect(second).not.toHaveBeenCalledWith(
+      expect.stringContaining('no longer hold the sweep open')
+    );
+    const log = await connect(creatingMls());
     expect(log).toHaveBeenCalledWith(expect.stringContaining('WARN 1 group(s) stayed unreachable'));
     expect(log).toHaveBeenCalledWith(expect.stringContaining('g-old'));
     // The sweep is closed: the connection is recorded, and the next one is not a sweep.
     expect(groupsAskedInOpenSweep('u-c', 'dev-c', 'store-stuck').size).toBe(0);
     reconcileAllGroupsMock.mockClear();
-    log = await connect(creatingMls());
-    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('sweeping every group'));
+    const next = await connect(creatingMls());
+    expect(next).not.toHaveBeenCalledWith(expect.stringContaining('sweeping every group'));
   });
 
   it('an unreachable group of a pass the BACKGROUND cut is not counted against it', async () => {
