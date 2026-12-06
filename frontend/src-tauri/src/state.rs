@@ -71,6 +71,38 @@ pub(crate) fn live_manager_mut(slot: &mut Option<MlsManager>) -> Result<&mut Mls
 /// Separate from tauri-plugin-sql (JS side) so it stays reachable from Rust commands.
 pub(crate) struct PendingDb(pub Arc<sqlx::SqlitePool>);
 
+/// Adds `column` to `pending_mls_messages` with `alter` when the table does not have it yet - the
+/// upgrade of a database created before that column existed.
+///
+/// THE SCHEMA IS READ FIRST, NOT LEARNT FROM A FAILING ALTER. Until 2026-12-06 the ALTER ran on
+/// every start and its result was dropped (`let _ =`), so the expected "duplicate column" and a
+/// real failure (locked file, full disk) looked the same: silent. SQLite reports both as the
+/// generic `SQLITE_ERROR`, so no error code separates them; `pragma_table_info` states the fact
+/// instead, and the ALTER now runs only when it is owed, so any failure it returns is a real one.
+/// Logged rather than propagated: a start that could not add the column was not fatal before
+/// either, and the queries that need it fail loudly on their own.
+pub(crate) async fn add_pending_column_if_missing(
+    pool: &sqlx::SqlitePool,
+    column: &'static str,
+    alter: &'static str,
+) {
+    log::debug!("add_pending_column_if_missing: {column}"); // log-safe: a compile-time column name
+    let present: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT 1 FROM pragma_table_info('pending_mls_messages') WHERE name = ?",
+    )
+    .bind(column)
+    .fetch_optional(pool)
+    .await;
+    match present {
+        Ok(Some(_)) => log::debug!("pending DB: column {column} already present"), // log-safe: a compile-time column name
+        Ok(None) => match sqlx::query(alter).execute(pool).await {
+            Ok(_) => log::info!("pending DB: added column {column}"), // log-safe: a compile-time column name
+            Err(e) => log::error!("pending DB: adding column {column} failed: {e}"), // log-safe: a compile-time column name
+        },
+        Err(e) => log::error!("pending DB: reading the columns before adding {column} failed: {e}"), // log-safe: a compile-time column name
+    }
+}
+
 /// Result of a batch KeyPackage generation: the two things the caller publishes, and nothing else.
 ///
 /// IT CARRIED THE WHOLE ENCRYPTED STATE UNTIL 2026-09-16, AND NOTHING EVER READ IT. The command
@@ -242,4 +274,44 @@ pub(crate) fn decrypt_messages_batch(
         .into_iter()
         .map(map_decrypt_outcome)
         .collect()
+}
+
+#[cfg(test)]
+mod pending_column_tests {
+    use super::add_pending_column_if_missing;
+
+    const ALTER: &str =
+        "ALTER TABLE pending_mls_messages ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0";
+
+    async fn columns(pool: &sqlx::SqlitePool) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT name FROM pragma_table_info('pending_mls_messages') ORDER BY cid",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A table created before the column gets it once; a second start finds it present and runs
+    /// no ALTER (which would fail with "duplicate column" and leave the table as it is).
+    #[test]
+    fn the_column_is_added_once_and_a_second_start_leaves_it() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let pool = sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await
+                .unwrap();
+            sqlx::query("CREATE TABLE pending_mls_messages (id TEXT PRIMARY KEY)")
+                .execute(&pool)
+                .await
+                .unwrap();
+
+            add_pending_column_if_missing(&pool, "attempt_count", ALTER).await;
+            assert_eq!(columns(&pool).await, vec!["id", "attempt_count"]);
+
+            add_pending_column_if_missing(&pool, "attempt_count", ALTER).await;
+            assert_eq!(columns(&pool).await, vec!["id", "attempt_count"]);
+        });
+    }
 }

@@ -134,7 +134,7 @@ describe('LiveChatPanel mentions (owner, 2026-11-09)', () => {
       ],
     });
     typeInto(editorOf(target), '@');
-    const rows = [...target.querySelectorAll('[data-mention-suggestion]')];
+    const rows = [...document.querySelectorAll('[data-mention-suggestion]')];
     expect(rows.map((r) => r.getAttribute('data-mention-suggestion'))).toEqual([BOB]);
   });
 
@@ -142,7 +142,7 @@ describe('LiveChatPanel mentions (owner, 2026-11-09)', () => {
     const { target, send } = render({ lines: [line({ authorId: BOB })] });
     const editor = editorOf(target);
     typeInto(editor, '@');
-    target
+    document
       .querySelector<HTMLElement>(`[data-mention-suggestion="${BOB}"]`)!
       .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     flushSync();

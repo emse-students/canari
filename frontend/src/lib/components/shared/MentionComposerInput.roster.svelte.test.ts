@@ -45,6 +45,6 @@ it('opens on a bare @ from a static roster, and stops there', () => {
   sel.addRange(range);
   editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
   flushSync();
-  expect(target.querySelectorAll('[data-mention-suggestion]').length).toBe(1);
+  expect(document.querySelectorAll('[data-mention-suggestion]').length).toBe(1);
   unmount(app);
 });
