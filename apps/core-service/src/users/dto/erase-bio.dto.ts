@@ -38,7 +38,10 @@ class EraseBioPipe implements PipeTransform {
   });
 
   transform(value: unknown, metadata: ArgumentMetadata): Promise<unknown> {
-    return this.inner.transform(value ?? {}, metadata);
+    // The metatype is named HERE, not read from the handler's parameter: the handler types its body
+    // `unknown`, so the GLOBAL pipe (which runs first and strips unknown fields) sees a plain Object
+    // and passes the body through untouched, leaving this pipe the raw body to refuse.
+    return this.inner.transform(value ?? {}, { ...metadata, metatype: EraseBioDto });
   }
 }
 

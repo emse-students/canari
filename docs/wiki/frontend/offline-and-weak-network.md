@@ -957,12 +957,7 @@ version, so a block needs a future upgrade with a stale tab open, and a typed re
 their callers already handle. **The log lines name a database with its account id cut to eight
 characters** (`idbLogName`): the in-app log does not redact ids.
 
-**The web message store, one operation short.** `IndexedDbStorage` takes the handle through
-`ensureDb()` (64 methods, several spanning more than one transaction), and every `db.transaction()`
-of it goes through `IdbConnection.begin()`: a closing connection is classified at the throw and the
-cache dropped, so it costs ONE refused operation and the next call reopens - with or without the
-`close` event, which an iOS home-screen web app may never deliver. Retrying that one operation is
-[its own entry](../backlog.d/p2-the-web-message-store-retries-the-operation-a-closing-connection-refused.md).
+**The web message store reopens for the operation that met the dead handle (2026-12-06).** `IndexedDbStorage` begins EVERY transaction through `IdbConnection.transaction()` (its private `tx()` for a bare transaction, `transact()` for the promise-wrapped reads and writes; `ensureDb()` is gone). A connection the system closed is found at the throw, dropped and reopened ONCE, and the operation runs on the new one, with or without the `close` event, which an iOS home-screen web app may never deliver. It is ONE transaction per call: a method spanning several (`resealPendingMutations`, `updateOutboxEntry`, the order-key derivation, a move) asks again for each, so a retry never re-runs work that already committed, and the handle is asked for AFTER any sealing await instead of being held across it (the old shape could begin on a handle that closed during the encryption). A fresh connection closed again before its first transaction still surfaces `closed-again`, typed. Tests: `indexeddbReopen.test.ts` (a read, a write, an add-if-absent applied once, a delete and another object store, one refused begin then exactly one that carried the work, a multi-transaction move, `closed-again`).
 
 **The reading owed** is [its backlog entry](../backlog.d/reading-owed-ios-send-after-overnight-suspension.md):
 the iPhone app left in the background overnight, a text and an image sent in the morning.
