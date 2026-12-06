@@ -8,9 +8,8 @@ const coldTap: ListingHoldInput = {
   targetIsChannel: false,
   targetDisplayed: false,
   enRoute: true,
-  routingRequested: true,
   onTargetRoute: false,
-  navigating: true,
+  routingSettled: false,
 };
 
 function run(inputs: ListingHoldInput[]): string[] {
@@ -23,22 +22,38 @@ describe('community listing gate', () => {
     expect(
       run([
         coldTap,
-        { ...coldTap, enRoute: false, onTargetRoute: true, navigating: false },
+        { ...coldTap, enRoute: false, onTargetRoute: true, routingSettled: true },
         {
           ...coldTap,
           enRoute: false,
           onTargetRoute: true,
-          navigating: false,
+          routingSettled: true,
           targetDisplayed: true,
         },
       ])
     ).toEqual(['hold-announce', 'hold', 'start']);
   });
 
+  it('holds right after markRouting: goto has not settled, navigating.to is still null, the page is not the target', () => {
+    // The shell's state one pass after `markRouting()` on a cold tap from `/`.
+    expect(
+      run([
+        { ...coldTap, routingSettled: false, onTargetRoute: false },
+        { ...coldTap, routingSettled: false, onTargetRoute: false },
+      ])
+    ).toEqual(['hold-announce', 'hold']);
+  });
+
+  it('starts when a goto that no-oped settled with no arrival', () => {
+    expect(
+      run([coldTap, { ...coldTap, routingSettled: true, onTargetRoute: false, enRoute: true }])
+    ).toEqual(['hold-announce', 'start']);
+  });
+
   it('starts when the reader leaves mid-goto: the landing stays pending, enRoute stays true', () => {
     // Tapped Communities while goto('/chat') was in flight: nothing navigates any more, the page is not
     // the target's, and notifNav.pending is never cleared.
-    expect(run([coldTap, { ...coldTap, navigating: false, onTargetRoute: false }])).toEqual([
+    expect(run([coldTap, { ...coldTap, routingSettled: true, onTargetRoute: false }])).toEqual([
       'hold-announce',
       'start',
     ]);
@@ -47,8 +62,8 @@ describe('community listing gate', () => {
   it('starts when the reader leaves the target route after arriving, never displayed', () => {
     expect(
       run([
-        { ...coldTap, enRoute: false, onTargetRoute: true, navigating: false },
-        { ...coldTap, enRoute: false, onTargetRoute: false, navigating: false },
+        { ...coldTap, enRoute: false, onTargetRoute: true, routingSettled: true },
+        { ...coldTap, enRoute: false, onTargetRoute: false, routingSettled: true },
       ])
     ).toEqual(['hold-announce', 'start']);
   });
@@ -59,16 +74,14 @@ describe('community listing gate', () => {
         {
           ...coldTap,
           enRoute: false,
-          routingRequested: false,
           onTargetRoute: true,
-          navigating: false,
+          routingSettled: true,
         },
         {
           ...coldTap,
           enRoute: false,
-          routingRequested: false,
           onTargetRoute: false,
-          navigating: false,
+          routingSettled: true,
         },
       ])
     ).toEqual(['hold-announce', 'start']);
@@ -85,7 +98,6 @@ describe('community listing gate', () => {
         landing: 1,
         pendingTarget: null,
         enRoute: false,
-        routingRequested: false,
       })
     ).toBe('start');
   });

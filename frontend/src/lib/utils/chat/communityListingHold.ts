@@ -10,8 +10,8 @@
  *
  * THE HOLD ENDS BY STATE, NEVER BY A CLOCK, AND IT CAN NEVER OUTLIVE THE LANDING'S WAY:
  *  - the target is on screen, or nothing is pending (abandoned, signed out);
- *  - the landing asked for its route and the reader then went elsewhere (mid-`goto`, or after the
- *    arrival): `notifNav.pending` stays set in that case for ever, so the route is read too;
+ *  - the landing's route request ended without arriving (the reader went elsewhere mid-`goto`, or a
+ *    `goto` that no-oped), or the reader left the route after the arrival: `notifNav.pending` stays set in that case for ever, so the route is read too;
  *  - a salon target is never held: a salon exists only in that listing.
  * Once the listing is asked for, the gate stays idle for the rest of the rise of its trigger: a
  * release is final, so a restore that rebuilds the map and un-displays the target cannot hold again.
@@ -31,12 +31,13 @@ export interface ListingHoldInput {
   targetDisplayed: boolean;
   /** `notifNav.enRoute`: pending and its route not reached yet. */
   enRoute: boolean;
-  /** The landing has asked for its route (`notifNav.routingRequested`). */
-  routingRequested: boolean;
   /** The page on screen is the target's route. */
   onTargetRoute: boolean;
-  /** A navigation is in flight (`navigating.to !== null`). */
-  navigating: boolean;
+  /**
+   * The landing's `goto` has ENDED (`notifNav.routingSettled`). Not `navigating.to`: SvelteKit sets
+   * that only after `goto` has resolved the intent, so right after the call it still reads null.
+   */
+  routingSettled: boolean;
 }
 
 /** What the shell does this pass: nothing, say the hold once, hold quietly, or ask for the listing. */
@@ -51,7 +52,7 @@ export function communityListingHeldForLanding(
   if (input.targetDisplayed) return false;
   // The landing asked for its route, nothing is carrying it there and the page is not it: the
   // reader left. `enRoute` alone cannot say so - it stays true for ever after a leave mid-`goto`.
-  if (input.routingRequested && !input.onTargetRoute && !input.navigating) return false;
+  if (input.routingSettled && !input.onTargetRoute) return false;
   // Arrived and still on the target's route: waiting for the pane. Left the route: released.
   if (!input.enRoute) return input.onTargetRoute;
   return true;

@@ -401,9 +401,15 @@
     });
     if (step !== 'await-arrival') lastRoutedLanding = landing;
     if (step === 'route') {
-      notifNav.markRouting();
       appendLog(`[notifNav] routing to ${targetRoute} for pending conversation ${id}`);
-      void goto(resolve(targetRoute));
+      // The request's END is recorded for THIS landing: it is what tells "on its way" from "left"
+      // (`communityListingHeldForLanding`), arrived or not - a superseded or no-op goto settles too.
+      const routedLanding = landing;
+      void goto(resolve(targetRoute))
+        .catch((e: unknown) =>
+          appendLog(`[notifNav] routing to ${targetRoute} failed: ${String(e)}`)
+        )
+        .finally(() => notifNav.markRoutingSettled(routedLanding));
     }
     if (step !== 'select') return;
     // The route is reached: whatever waited for the landing to LEAVE (the feed's first draw) may go.
@@ -1947,9 +1953,8 @@
       targetIsChannel: target !== null && isChannelConversationId(target),
       targetDisplayed: key !== null && globalConvs.selectedContact === key,
       enRoute: notifNav.enRoute,
-      routingRequested: notifNav.routingRequested,
       onTargetRoute: target !== null && page.url.pathname === chatDeepLinkRoute(target),
-      navigating: navigating.to !== null,
+      routingSettled: notifNav.routingSettled,
     });
     if (answer === 'hold-announce') {
       appendLog(

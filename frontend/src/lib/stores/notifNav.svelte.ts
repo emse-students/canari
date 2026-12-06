@@ -34,8 +34,8 @@ let landingFrom = $state<LandingCause>('tap');
 let landingSeq = $state(0);
 /** The landing whose target route has been reached (`landingStep` answered `select`), 0 for none. */
 let arrivedSeq = $state(0);
-/** The landing whose route the landing effect has asked for (`markRouting`), 0 for none. */
-let routingSeq = $state(0);
+/** The landing whose route request has SETTLED (the `goto` promise ended, arrived or not), 0 for none. */
+let routingSettledSeq = $state(0);
 
 export const notifNav = {
   get pending(): string | null {
@@ -75,13 +75,13 @@ export const notifNav = {
   get enRoute(): boolean {
     return pendingConvoId !== null && arrivedSeq !== landingSeq;
   },
-  /** Whether the CURRENT landing has asked for its route: what tells "on its way" from "left". */
-  get routingRequested(): boolean {
-    return routingSeq === landingSeq;
+  /** Whether the CURRENT landing's route request has ended - the page it ended on is the answer. */
+  get routingSettled(): boolean {
+    return routingSettledSeq === landingSeq;
   },
-  /** Records that the CURRENT landing asked for its route. */
-  markRouting() {
-    routingSeq = landingSeq;
+  /** Records that the route request of landing `seq` ended; a request of an older landing is ignored. */
+  markRoutingSettled(seq: number) {
+    if (seq === landingSeq) routingSettledSeq = seq;
   },
   /** Records that the CURRENT landing has reached its target's route. */
   markArrived() {
