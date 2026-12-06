@@ -78,6 +78,12 @@ function makeWorld(initial: {
             .map(({ id, authorId, images, comments }) => ({ id, authorId, images, comments }))
         );
       }
+      if (/^SELECT 1 FROM posts WHERE id = \$1 FOR UPDATE$/i.test(statement.trim())) {
+        // The post's row lock, taken BEFORE its notifications go (the order every writer uses).
+        return Promise.resolve(
+          posts.filter((p) => p.id === params[0]).map(() => ({ '?column?': 1 }))
+        );
+      }
       if (/^DELETE FROM post_notifications/i.test(statement.trim())) {
         // `postId = $1 AND type <> $2`: the moderation notice is kept.
         notifications = notifications.filter((n) => n.postId !== params[0] || n.type === params[1]);
@@ -216,6 +222,14 @@ describe('ReelRetentionScheduler - the cascade', () => {
 
     expect(report).toMatchObject({ due: 1, deleted: 1, failed: 0 });
     expect(world.posts).toHaveLength(0);
+    // The post is locked BEFORE its notifications are deleted: the one order, so an erasure holding it cannot circle.
+    const lockAt = world.sql.findIndex((q) =>
+      q.startsWith('SELECT 1 FROM posts WHERE id = $1 FOR UPDATE')
+    );
+    expect(lockAt).toBeGreaterThanOrEqual(0);
+    expect(lockAt).toBeLessThan(
+      world.sql.findIndex((q) => q.startsWith('DELETE FROM post_notifications'))
+    );
     expect([...world.blobs.keys()]).toEqual([]);
     // The notification that pointed at the dead reel goes; an unrelated one stays.
     expect(world.notifications()).toEqual([{ id: 'n2', postId: 'someone-elses' }]);

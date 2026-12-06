@@ -754,6 +754,8 @@
   // again when the queue says the server holds it, so the post appears where its author is.
   $effect(() =>
     onPostPublished((post) => {
+      // An edit and a comment reach the cards that show their post (`postEdit.ts`, the comment bus).
+      if (post.kind) return;
       Log.d('POSTS', `queued post ${post.id} published: refreshing the feed`);
       void refreshPosts();
       void loadScheduled();

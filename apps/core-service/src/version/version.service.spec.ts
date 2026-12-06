@@ -110,6 +110,12 @@ describe('VersionService', () => {
     expect(out.publishQueue).toBe(true);
   });
 
+  it('says its estate serves queued comments and edits, so a client queues them only when it does', async () => {
+    const out = await service.getVersion();
+
+    expect(out.queuedWrites).toBe(true);
+  });
+
   it('says its estate builds forms as drafts, so a form editor uses drafts only when it does', async () => {
     const out = await service.getVersion();
 

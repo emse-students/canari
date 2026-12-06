@@ -36,7 +36,12 @@ import { publishFailureMessage } from '$lib/posts/publishFailure';
 import { COMMENT_REMOVED_BY_MODERATION } from '$lib/posts/commentRemovedRefusal';
 import { refusalCode } from '$lib/utils/apiRefusal';
 import { withCommentCountDelta, type CommentChange } from '$lib/posts/commentChange';
-import { PostListeners } from '$lib/posts/postListeners';
+import { publishPostComments } from '$lib/posts/commentBus';
+import { uploadCommentPicture, type PreparedPicture } from '$lib/posts/commentPicture';
+import { serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
+import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
+import { isQuotaError } from '$lib/db/outboxBlob';
+import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 import {
   PERSONAL_COMMENT_IDENTITY,
   commentIdentityFields,
@@ -63,28 +68,13 @@ export interface CommentThreadHost {
   fail(message: string): void;
 }
 
-/** How a new comment ended: sent, refused before anything was written, or failed after. */
-export type CommentOutcome = 'sent' | 'refused' | 'failed';
-
-type CommentsListener = (change: CommentChange, from: object) => void;
-/** Surfaces listening for a thread written elsewhere, by post id. */
-const listeners = new PostListeners<[change: CommentChange, from: object]>(
-  'post-comments',
-  'comments'
-);
-
 /**
- * Tells every surface showing `postId` a write made on another one (`from`, which its own
- * listener ignores). A listener that throws is logged and does not stop the others.
+ * How a new comment ended: sent, QUEUED (a comment with a picture: it is on the device and the publish
+ * queue sends it), refused before anything was written, or failed after.
  */
-export function publishPostComments(postId: string, change: CommentChange, from: object): void {
-  listeners.publish(postId, change, from);
-}
+export type CommentOutcome = 'sent' | 'queued' | 'refused' | 'failed';
 
-/** Listens for {@link publishPostComments} on `postId`. Returns the unsubscribe. */
-export function onPostComments(postId: string, listener: CommentsListener): () => void {
-  return listeners.on(postId, listener);
-}
+export { onPostComments, publishPostComments } from '$lib/posts/commentBus';
 
 /** The ids of `rows`, for the membership tests below (not observed by any template). */
 function idsOf(rows: readonly PostComment[]): Set<string> {
@@ -163,7 +153,8 @@ export class PostCommentThread {
   }
 
   /**
-   * Adds a comment (or a reply to `parentId`) carrying `text` and/or `media`.
+   * Adds a comment (or a reply to `parentId`) of text and/or an ALREADY UPLOADED `media` (the direct
+   * way, `addWithPicture`). A picture still to upload is {@link addWithPicture}'s.
    *
    * THE COMMENT IS COMPLETE BEFORE IT IS SENT, so it is shown before it is sent, under a local id
    * listed in `pending`, and `clear` empties the caller's box at that moment. A mute already known
@@ -177,9 +168,9 @@ export class PostCommentThread {
   async add(
     text: string,
     parentId: string | undefined,
-    media: PostMediaRef | undefined,
     clear: () => void,
-    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY,
+    media?: PostMediaRef
   ): Promise<CommentOutcome> {
     const userId = this.host.userId().trim();
     if ((!text && !media) || !userId) return 'refused';
@@ -235,6 +226,94 @@ export class PostCommentThread {
       this.pending.delete(pendingId);
       this.submitting = false;
     }
+  }
+
+  /** Sends a comment from a composer: with a picture it is queued, without one it is shown and sent. */
+  send(
+    text: string,
+    parentId: string | undefined,
+    picture: PreparedPicture | undefined,
+    clear: () => void,
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+  ): Promise<CommentOutcome> {
+    return picture
+      ? this.addWithPicture(text, parentId, picture, clear, identity)
+      : this.add(text, parentId, clear, identity);
+  }
+
+  /**
+   * Adds a comment that carries a PICTURE: queued on the device, then sent by the publish queue
+   * (`queueComment`) - the picture goes up in resumable parts and the comment follows under its
+   * client id, so a weak link or a suspended app never loses it. NO ROW IS DRAWN BEFORE THE SERVER
+   * HOLDS IT: the queue's banner is the progress line, and the comment arrives in the thread when it
+   * lands (`publishPostComments`). `clear` empties the caller's box once the comment is on the
+   * device; a failure to write it (a full disk) keeps everything and says why.
+   */
+  async addWithPicture(
+    text: string,
+    parentId: string | undefined,
+    picture: PreparedPicture,
+    clear: () => void,
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+  ): Promise<CommentOutcome> {
+    const userId = this.host.userId().trim();
+    if (!userId) return 'refused';
+    if (cachedMuteStatus()?.isMuted) {
+      Log.d('PostCommentThread.addWithPicture', 'refused: the reader is muted');
+      this.host.fail(m.post_action_not_allowed());
+      return 'refused';
+    }
+    // WHICH WAY THE PICTURE TRAVELS IS DECIDED BY WHAT THE ESTATE SERVES, never by a failure: until
+    // `/api/version` advertises `queuedWrites` (production before its deploy - a tester build reaches
+    // phones first) the picture is uploaded here and the comment sent with it, as it always was.
+    if (serverQueuedWrites() !== true) {
+      Log.d(
+        'PostCommentThread.addWithPicture',
+        `queuedWrites not served (${String(serverQueuedWrites())}): the picture uploads from the thread`
+      );
+      return this.addDirectWithPicture(text, parentId, picture, clear, identity);
+    }
+    this.submitting = true;
+    try {
+      await queueComment(userId, {
+        postId: this.host.read().id,
+        payload: { text, ...(parentId ? { parentId } : {}), ...commentIdentityFields(identity) },
+        picture: picture.file,
+        dims: picture.dims,
+      });
+      clear();
+      return 'queued';
+    } catch (err) {
+      console.error('[post-comments] a comment with a picture could not be queued', err);
+      this.host.fail(
+        isQuotaError(err) ? m.publish_queue_enqueue_storage_full() : m.publish_queue_enqueue_error()
+      );
+      return 'failed';
+    } finally {
+      this.submitting = false;
+    }
+  }
+
+  /** The direct way of {@link addWithPicture}: upload the picture, then add the comment carrying it. */
+  private async addDirectWithPicture(
+    text: string,
+    parentId: string | undefined,
+    picture: PreparedPicture,
+    clear: () => void,
+    identity: CommentIdentity
+  ): Promise<CommentOutcome> {
+    this.submitting = true;
+    let media: PostMediaRef;
+    try {
+      media = await uploadCommentPicture(picture);
+    } catch (err) {
+      console.error('[post-comments] the comment picture could not be uploaded', err);
+      this.host.fail(imageNotCleanableMessage(err) ?? m.post_comment_media_error());
+      return 'failed';
+    } finally {
+      this.submitting = false;
+    }
+    return this.add(text, parentId, clear, identity, media);
   }
 
   /**

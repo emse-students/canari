@@ -3,6 +3,7 @@ import type { EntityManager } from 'typeorm';
 import type { StoredComment } from './comment-identity';
 import { refuseUnpublishedPost } from './comment-publication';
 import { PUBLISHED_SQL } from './publication-time';
+import { retireCommentIds } from './comment-client-id';
 
 const logger = new Logger('CommentWrite');
 
@@ -55,8 +56,20 @@ export async function writeComments<T>(
       throw new NotFoundException('Post not found');
     }
     if (opts.requirePublished && rows[0].published === false) refuseUnpublishedPost(postId);
-    const { next, result } = await write(rows[0].comments ?? [], m);
+    const current = rows[0].comments ?? [];
+    const { next, result } = await write(current, m);
     if (next) {
+      // EVERY COMMENT THAT LEAVES THE ARRAY IS RETIRED HERE, in the transaction that removes it:
+      // the writer's delete, a withdrawal, a moderator's removal and a prune alike, so a queued
+      // resend of it is a 410 and never brings it back (`comment-client-id.ts`). One place, so a
+      // removal path added later cannot forget.
+      const kept = new Set(next.map((c) => c.id));
+      const removed = current.filter((c) => !kept.has(c.id));
+      if (removed.length > 0) {
+        const retired = await retireCommentIds(m, postId, removed);
+        if (retired > 0)
+          logger.debug(`writeComments ${postId.slice(0, 8)}: ${retired} comment id(s) retired`);
+      }
       await m.query(`UPDATE posts SET comments = $2::jsonb WHERE id = $1`, [
         postId,
         JSON.stringify(next),

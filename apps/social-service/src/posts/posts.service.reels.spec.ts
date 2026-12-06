@@ -72,7 +72,11 @@ function makeService(opts: {
       // The delete's transaction (its moderator journals itself in it): the same recorded queries,
       // the same repository.
       transaction: jest.fn((fn: (m: unknown) => unknown) =>
-        fn({ query: postRepo.manager.query, withRepository: () => postRepo })
+        fn({
+          query: postRepo.manager.query,
+          withRepository: () => postRepo,
+          getRepository: () => postRepo,
+        })
       ),
       query: jest.fn((sql: string, params: unknown[] = []) => {
         queries.push({ sql, params });

@@ -12,6 +12,8 @@ const EXEMPT: Record<string, string> = {
   markPostRead: 'reads the reader own bell: adds nothing for anybody',
   updatePost: 'corrects what the reader already published, behind the publisher check',
   withdrawPost: 'takes back the reader own post',
+  withdrawComment: 'takes back the reader own queued comment: adds nothing',
+  withdrawEdit: 'takes back the reader own queued edit: adds nothing for anybody',
   deletePost: 'takes back the reader own post, or a moderator deletion',
   removeReaction: 'takes back the reader own reaction: adds nothing',
   likeComment:

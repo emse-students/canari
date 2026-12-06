@@ -69,7 +69,10 @@ async function open(reach: InstitutionReach | null) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   mounted.push(
-    mount(EditPostForm, { target, props: { post, onSaved: vi.fn(), onCancel: vi.fn() } })
+    mount(EditPostForm, {
+      target,
+      props: { post, onSaved: vi.fn(), onQueued: vi.fn(), onCancel: vi.fn() },
+    })
   );
   flushSync();
   for (let i = 0; i < 6; i++) await tick();

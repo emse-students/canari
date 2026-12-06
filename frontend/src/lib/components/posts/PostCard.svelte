@@ -11,7 +11,6 @@
     type PostEntity,
     type PostComment,
     type PinSpace,
-    type PostMediaRef,
     type Poll,
   } from '$lib/posts/api';
   import { Log } from '$lib/utils/Log';
@@ -61,6 +60,10 @@
   import PostActionsMenu from './PostActionsMenu.svelte';
   import PostFeedback from './PostFeedback.svelte';
   import EditPostForm from './EditPostForm.svelte';
+  import type { PreparedPicture } from '$lib/posts/commentPicture';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { onPostEdited } from '$lib/posts/postEdit';
+  import { hasQueuedEdit } from '$lib/posts/publishQueue/publishQueue.svelte';
   import RepublishDialog from './RepublishDialog.svelte';
   import { Clock } from '@lucide/svelte';
   import { isReplay } from '$lib/live/replayTimeline';
@@ -491,11 +494,21 @@
 
   /** Enters edit mode (shows EditPostForm in place of PostContent). */
   function startEditPost() {
+    // An edit still on its way (the publish queue) was built on the media the post held then: a
+    // second one opened now would be built on the same stale list and could drop the first's media.
+    if (hasQueuedEdit(localPost.id)) {
+      Log.d('PostCard.startEditPost', `refused: an edit of ${localPost.id} is still queued`);
+      showToast(m.post_edit_queued_pending(), 'info');
+      return;
+    }
     editingPost = true;
   }
 
-  /** Called by EditPostForm on successful save; merges the updated post and closes edit mode. */
-  function onPostSaved(updated: PostEntity) {
+  /**
+   * The post as the server holds it after an edit - answered to the editor, or, for an edit the
+   * publish queue sent, to every card showing the post (`postEdit.ts`).
+   */
+  function applyEdited(updated: PostEntity) {
     // Applied on the answer: a feed row read before it must not put the old text back. The
     // COMMENTS are not the edit's: an edit changes none, and the answer's list may be the feed's
     // first few where the card holds the expanded thread - so they are left as the card has them.
@@ -503,8 +516,21 @@
     ledger.answered(Object.keys(edited) as (keyof PostEntity)[]);
     localPost = { ...localPost, ...edited };
     onEdited?.(localPost);
+  }
+
+  /** Called by EditPostForm on successful save; merges the updated post and closes edit mode. */
+  function onPostSaved(updated: PostEntity) {
+    applyEdited(updated);
     editingPost = false;
   }
+
+  // AN EDIT THAT ADDED MEDIA IS SENT BY THE QUEUE, after its editor closed: its answer arrives here.
+  $effect(() =>
+    onPostEdited(postId, (updated) => {
+      Log.d('PostCard.onPostEdited', `the queue saved an edit of ${postId}`);
+      applyEdited(updated);
+    })
+  );
 
   /**
    * Deletes the post once its author confirms ({@link deletePostAfterConfirm}), then calls onDelete
@@ -521,18 +547,18 @@
   }
 
   /**
-   * Posts a new comment (or reply) with optional encrypted media. The box empties when the row is
-   * shown, and gets the text back if the write failed and nothing was typed meanwhile.
+   * Posts a new comment (or reply), with an optional picture the publish queue sends. The box empties
+   * when the row is shown (or the comment is queued), and gets the text back if the write failed and nothing was typed meanwhile.
    */
   async function handleAddComment(
     parentId?: string,
-    media?: PostMediaRef,
+    picture?: PreparedPicture,
     identity?: CommentIdentity
   ): Promise<CommentOutcome> {
     const text = commentText.trim();
-    if (!text && !media) return 'refused';
+    if (!text && !picture) return 'refused';
     commentError = '';
-    const outcome = await thread.add(text, parentId, media, () => (commentText = ''), identity);
+    const outcome = await thread.send(text, parentId, picture, () => (commentText = ''), identity);
     if (outcome === 'failed' && !commentText.trim()) commentText = text;
     return outcome;
   }
@@ -847,6 +873,7 @@
               post={localPost}
               {authToken}
               onSaved={onPostSaved}
+              onQueued={() => (editingPost = false)}
               onCancel={() => (editingPost = false)}
             />
           </div>

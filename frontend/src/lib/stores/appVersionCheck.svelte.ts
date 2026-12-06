@@ -299,6 +299,17 @@ export function serverPublishQueue(): boolean | null {
 }
 
 /**
+ * Whether this estate serves the QUEUED EDIT and COMMENT routes (`queuedWrites`): a comment under a
+ * client id, the withdrawal of a queued comment, the withdrawal of a queued edit. Read by
+ * `publishQueue.svelte.ts`, which sends an edit or a comment of the queue only once it is `true`;
+ * `null` is "not known", never "no" ({@link serverPublishQueue}).
+ */
+export function serverQueuedWrites(): boolean | null {
+  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.queuedWrites;
+  return loadCachedServerInfo()?.queuedWrites ?? null;
+}
+
+/**
  * Whether this estate builds forms as drafts (`formDrafts`), as the last `/api/version` answer said -
  * or `null` when no server has ever answered. The form editors use drafts only when it is `true`,
  * and save as before otherwise (docs/wiki/legacy-compatibility.md, "a form editor newer than its

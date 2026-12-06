@@ -29,7 +29,13 @@
   ]);
 
   async function remove(view: PublishView) {
-    if (!(await showConfirm(m.publish_queue_delete_confirm(), { danger: true }))) return;
+    const question =
+      view.kind === 'edit'
+        ? m.publish_queue_delete_confirm_edit()
+        : view.kind === 'comment'
+          ? m.publish_queue_delete_confirm_comment()
+          : m.publish_queue_delete_confirm();
+    if (!(await showConfirm(question, { danger: true }))) return;
     await deleteQueuedPost(view.id);
   }
 </script>

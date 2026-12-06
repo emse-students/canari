@@ -49,12 +49,24 @@
  * withdrawal `404`. The queue sends nothing until `/api/version` says `publishQueue`
  * (`serverReady`): its rows wait, and the answer that says so starts the pass.
  *
+ * THREE KINDS OF WRITE, ONE PASS (item 2 of the weak-network entry). A new post is created under its
+ * own id; an EDIT that adds media (`QueuedEdit`) uploads its files, then sends ONE `PATCH` carrying the
+ * media the post held followed by the new ones; a COMMENT with a picture (`QueuedComment`) uploads it,
+ * then sends the comment under its client id. What differs by kind - the request that ends the write,
+ * how a Delete takes it back, which capability of `/api/version` it waits for - is
+ * `queuedWrite.ts`'s and nothing else here branches on it.
+ *
  * ONE RUNNER PER ACCOUNT ACROSS TABS: a pass holds a Web Lock where the engine has one, so two tabs
  * never upload the same media; a tab whose pass waits behind another's runs it after, from the store.
  * The other tabs draw the rows from the store ({@link PublishQueue.refreshViews}) and the runner's
  * broadcast, and hand their Retry, Pause and Delete to it ({@link PublishQueue.nudge}).
  */
-import type { CreatePostPayload, PostMediaRef } from '$lib/posts/api';
+import type {
+  CreatePostPayload,
+  PostComment,
+  PostMediaRef,
+  UpdatePostPayload,
+} from '$lib/posts/api';
 import { reelDeclarationFor, type ReelRule } from '$lib/reels/reelRule';
 import type { ImageDimensions, MediaRef } from '$lib/media';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
@@ -74,6 +86,7 @@ import {
   INSTITUTION_REACH_OUTSIDE_AUDIENCE,
   INSTITUTION_REACH_REQUIRED,
 } from '$lib/posts/institutionReach';
+import { POST_EDIT_STALE } from '$lib/posts/editStaleRefusal';
 import type {
   PublishQueueStore,
   QueuedFile,
@@ -82,6 +95,14 @@ import type {
   QueuedTakePreparation,
   QueuedUploadClass,
 } from './publishQueueStore';
+import {
+  queuedWriteKind,
+  queuedWriteReady,
+  sendQueuedWrite,
+  takeBackQueuedWrite,
+  type QueuedWriteKind,
+  type ServedPostFacts,
+} from './queuedWrite';
 
 /** The rungs of the wait after a failure with no answer, in ms; the last one repeats. */
 export const PUBLISH_RETRY_LADDER_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
@@ -89,6 +110,10 @@ export const PUBLISH_RETRY_LADDER_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 /** What the progress line shows for one queued post. */
 export interface PublishView {
   id: string;
+  /** What the line is about: a post, an edit of one, a comment (the label and the confirm differ). */
+  kind: QueuedWriteKind;
+  /** The post an edit or a comment is about, so a surface can tell its post has a write pending. */
+  postId?: string;
   phase:
     | 'queued'
     | 'preparing'
@@ -173,11 +198,50 @@ export interface PublishQueueDeps {
    * live row cites (`POST /api/posts/:id/withdraw`).
    */
   withdrawPost: (postId: string, mediaIds: string[]) => Promise<{ deleted: boolean }>;
+  /** Changes a published post (`PATCH /api/posts/:id`) - what an EDIT ends with. */
+  updatePost: (postId: string, payload: UpdatePostPayload) => Promise<unknown>;
+  /** Adds a comment under its client id (`POST /api/posts/:id/comments`) - what a COMMENT ends with. */
+  addComment: (
+    postId: string,
+    payload: {
+      id: string;
+      text: string;
+      parentId?: string;
+      associationId?: string;
+      anonymous?: boolean;
+      media?: PostMediaRef;
+    }
+  ) => Promise<{ comment: PostComment }>;
+  /** Retires a queued comment's id, deletes it if it landed, and its uncited media. */
+  withdrawComment: (
+    postId: string,
+    commentId: string,
+    mediaIds: string[]
+  ) => Promise<{ deleted: boolean }>;
+  /**
+   * Takes a queued EDIT back (`POST /api/posts/:id/edits/:editId/withdraw`): the server says whether
+   * it landed (then the post as it stands comes back), else deletes the media it uploaded.
+   */
+  withdrawEdit: (
+    postId: string,
+    editId: string,
+    mediaIds: string[]
+  ) => Promise<{ landed: boolean; post: unknown }>;
+  /**
+   * The post as the server holds it now, `null` when it is gone: what an edit's UNKNOWN outcome is
+   * decided from (a withdrawal route missing on a rolled-back estate, `takeBackQueuedWrite`).
+   */
+  readPost: (postId: string) => Promise<ServedPostFacts | null>;
   /**
    * Whether the estate serves what the queue sends (`publishQueue` in `/api/version`): `true`, or
    * `false`/`null` (an older estate, or not known yet) - then nothing is sent and the rows wait.
    */
   serverReady: () => boolean | null;
+  /**
+   * Whether the estate serves the EDIT and COMMENT routes (`queuedWrites`): the same three answers.
+   * Only those two kinds wait for it; a new post needs `serverReady` alone.
+   */
+  serverWrites: () => boolean | null;
   /**
    * Throws unless the session that would carry the next request is the queue's own account: a
    * {@link PublishAccountMismatchError}, or what the session throws when there is none.
@@ -192,8 +256,8 @@ export interface PublishQueueDeps {
   /** Whether `error` says the session ENDED (a dead refresh credential) - never a transport failure. */
   sessionEnded: (error: unknown) => boolean;
   assertNotMuted: () => Promise<void>;
-  /** The member's sentence for a refusal (`publishFailureMessage`). */
-  failureMessage: (error: unknown) => string;
+  /** The member's sentence for a refusal of `post`'s write (`publishFailureMessage`). */
+  failureMessage: (error: unknown, post: QueuedPost) => string;
   /** Runs `fn` as the only pass of this account's queue across tabs. */
   lock: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Waits `ms` or until `signal` aborts - the ladder's cadence. */
@@ -204,7 +268,18 @@ export interface PublishQueueDeps {
    * must not overwrite a runner's progress elsewhere.
    */
   onViews: (views: PublishView[], fromRunner: boolean) => void;
-  onPublished: (post: QueuedPost) => void;
+  /** `result` is the server's answer to the request that ended the write (the edited post, the comment). */
+  onPublished: (post: QueuedPost, result: unknown) => void;
+  /**
+   * The member deleted an EDIT that had already LANDED: the post is shown as the server holds it and
+   * they are told it was already saved (never "cancelled"). `served` is the withdrawal's answer.
+   */
+  onEditLanded: (post: QueuedPost, served: unknown) => void;
+  /**
+   * A queued edit's or comment's route answered 404: the estate no longer serves `queuedWrites`.
+   * The app asks `/api/version` again, so its cached capability stops sending to the missing route.
+   */
+  onQueuedWritesAbsent: () => void;
   /**
    * The pass ended, HOWEVER it ended - the queue empty or stopped, a `halt`, an unexpected error, or
    * a last post gone with no row drawn after it. What the runner holds for a pass (the screen) goes.
@@ -264,6 +339,8 @@ const FINAL_REFUSAL_CODES: ReadonlySet<string> = new Set([
   INSTITUTION_REACH_NOT_OFFERED,
   INSTITUTION_REACH_INVALID,
   INSTITUTION_REACH_OUTSIDE_AUDIENCE,
+  // An edit written from a post that has changed since: its payload is what it was, so is the answer.
+  POST_EDIT_STALE,
 ]);
 
 /** Whether `error` is the typed refusal of a reel whose own pending upload expired (`uploadAgain`). */
@@ -544,6 +621,8 @@ export class PublishQueue {
     const prev = this.views.get(post.id);
     const view: PublishView = {
       id: post.id,
+      kind: queuedWriteKind(post),
+      ...(post.kind ? { postId: post.postId } : {}),
       phase: prev && !STICKY_PHASES.has(prev.phase) ? prev.phase : 'queued',
       index: done,
       count: post.media.length,
@@ -585,23 +664,24 @@ export class PublishQueue {
       const workable = posts.filter((p) => !p.failure);
       // A post a CHAT TAKE waits on goes before the others (15.5): the take's conversations send
       // nothing until it is handed over, and a slow post queued earlier is no reason to hold them.
-      const next =
-        workable.find((p) => p.withdrawn) ??
-        workable.find((p) => !p.paused && p.chatTakeId && !p.takeHandedOver) ??
-        workable.find((p) => !p.paused);
-      if (!next) return;
-      if (!this.estateServes()) {
-        // No ladder: nothing here would change by asking again. The answer of `/api/version` that
-        // says so starts the next pass (`publishQueue.svelte.ts`). A chat take waiting on one of
-        // these posts would wait as long: it is told now and uploads its own file.
-        for (const p of workable) {
-          if (p.chatTakeId && !p.takeHandedOver) {
-            await this.handOverTake(p, 'the estate does not serve the publish queue');
-          }
-          this.setView(p, { phase: 'waiting' });
+      // What the estate cannot take yet WAITS, whatever the others do: an edit or a comment needs
+      // `queuedWrites` on top of the queue, so a post can still go while they wait. No ladder:
+      // nothing here would change by asking again - the answer of `/api/version` that says so
+      // starts the next pass (`publishQueue.svelte.ts`). A chat take waiting on one of these posts
+      // would wait as long: it is told now and uploads its own file.
+      const ready = workable.filter((p) => this.estateServes(p));
+      for (const p of workable) {
+        if (ready.includes(p)) continue;
+        if (p.chatTakeId && !p.takeHandedOver) {
+          await this.handOverTake(p, 'the estate does not serve the publish queue');
         }
-        return;
+        this.setView(p, { phase: 'waiting' });
       }
+      const next =
+        ready.find((p) => p.withdrawn) ??
+        ready.find((p) => !p.paused && p.chatTakeId && !p.takeHandedOver) ??
+        ready.find((p) => !p.paused);
+      if (!next) return;
       const outcome: Outcome = next.withdrawn
         ? await this.withdraw(next)
         : await this.process(next);
@@ -632,10 +712,14 @@ export class PublishQueue {
    * local value. Nothing is sent to an estate that would drop the client id or answer the withdrawal
    * `404`.
    */
-  private estateServes(): boolean {
-    if (this.deps.serverReady() === true) return true;
+  private estateServes(post: QueuedPost): boolean {
+    const estate = {
+      publishQueue: this.deps.serverReady(),
+      queuedWrites: this.deps.serverWrites(),
+    };
+    if (queuedWriteReady(post, estate)) return true;
     this.deps.log(
-      '[PUBLISH-QUEUE] the estate does not say publishQueue (older, or not known yet): nothing sent'
+      `[PUBLISH-QUEUE] ${post.id} (${queuedWriteKind(post)}): the estate does not say ${estate.publishQueue === true ? 'queuedWrites' : 'publishQueue'} (older, or not known yet): nothing sent`
     );
     return false;
   }
@@ -660,6 +744,8 @@ export class PublishQueue {
   private async reelDeclaration(
     post: QueuedPost
   ): Promise<{ kind: 'reel'; durationMs: number } | null> {
+    // An edit and a comment are never a reel: only a new post's single video is read against the rule.
+    if (post.kind !== undefined) return null;
     if (post.media.length !== 1 || !post.media[0].prepared?.type.startsWith('video/')) return null;
     const rule = await this.deps.reelRule();
     if (!rule) {
@@ -700,7 +786,8 @@ export class PublishQueue {
       await this.checkpoint(abort, post);
       // Before the first byte leaves, as the composer did: the server refuses a muted author's post
       // anyway, but only after every media went up a weak link for nothing.
-      if (!post.media.some((m) => m.ref)) await this.deps.assertNotMuted();
+      // An edit of one's own post is not participation: the server decides it, as it always did.
+      if (post.kind !== 'edit' && !post.media.some((m) => m.ref)) await this.deps.assertNotMuted();
 
       for (let i = 0; i < post.media.length; i++) {
         const media = post.media[i];
@@ -823,12 +910,7 @@ export class PublishQueue {
       // EVERY VERTICAL VIDEO OF 90 S OR LESS IS A CANAREEL (owner, 2026-11-09): decided here, on the
       // PREPARED frame and length - what the server is told - for a post whose only content is it.
       const declared = await declare();
-      await this.deps.createPost({
-        ...post.payload,
-        ...declared,
-        id: post.id,
-        media: post.media.map((m) => m.ref!),
-      });
+      const result = await sendQueuedWrite(this.deps, post, declared);
       // A Delete pressed while the create was on the wire wins: no toast, the runner takes it down.
       // A Pause pressed then does NOT: a landed post cannot be paused, so it is published - the
       // record goes, and the mark with it. A sign-out leaves the record: the next session's create
@@ -845,8 +927,10 @@ export class PublishQueue {
       this.emitViews();
       this.waits = 0;
       this.busy = 0;
-      this.deps.log(`[PUBLISH-QUEUE] ${post.id} published (${post.media.length} media)`);
-      this.deps.onPublished(post);
+      this.deps.log(
+        `[PUBLISH-QUEUE] ${post.id} ${queuedWriteKind(post)} published (${post.media.length} media)`
+      );
+      this.deps.onPublished(post, result);
       return 'published';
     } catch (error) {
       if (
@@ -900,7 +984,7 @@ export class PublishQueue {
         m.ref && (m.uploadClass ?? 'archive') === 'archive' ? [m.ref.mediaId] : []
       );
       await this.handOverTake(post, 'the post was deleted');
-      const landed = (await this.deps.withdrawPost(post.id, mediaIds)).deleted;
+      const { landed, post: served } = await takeBackQueuedWrite(this.deps, post, mediaIds);
       for (const media of post.media) {
         if (!media.ref && media.upload?.uploadId) {
           // Best effort: the server's session sweep is the backstop, and `release` logs a failure.
@@ -913,8 +997,10 @@ export class PublishQueue {
       this.waits = 0;
       this.busy = 0;
       this.deps.log(
-        `[PUBLISH-QUEUE] ${post.id} taken back (${landed ? 'the post was online' : 'never online'})`
+        `[PUBLISH-QUEUE] ${post.id} ${queuedWriteKind(post)} taken back (${landed ? 'it was online' : 'never online'})`
       );
+      // A Delete that arrived after the edit LANDED undid nothing: the member is told so.
+      if (post.kind === 'edit' && landed) this.deps.onEditLanded(post, served);
       return 'gone';
     } catch (error) {
       if (error instanceof StepAbortedError || this.stopped) return 'gone';
@@ -1051,7 +1137,7 @@ export class PublishQueue {
       this.busy = 0;
       post.failure = {
         stage,
-        message: this.deps.failureMessage(error),
+        message: this.deps.failureMessage(error, post),
         ...(retryCannotCure(error) ? { final: true as const } : {}),
       };
       const kept = await this.deps.store.update(post).catch((e) => {

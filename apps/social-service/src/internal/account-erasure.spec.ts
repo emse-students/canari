@@ -19,6 +19,7 @@ import {
   ERASED_PINS_SQL,
   ERASURE_ASSOCIATION_LOCK_SQL,
   ERASURE_PROPOSAL_STATEMENTS,
+  ERASURE_POST_LOCK_SQL,
   ERASURE_ROW_STATEMENTS,
   ERASURE_STATEMENTS,
   WRITE_SCRUBBED_POST_SQL,
@@ -301,6 +302,9 @@ describe('eraseSocialRows - the order of the map locks', () => {
     expect(at(ERASURE_CARTE_SPACES_LOCK_SQL)).toBeGreaterThanOrEqual(0);
     expect(at(ERASURE_CARTE_SPACES_LOCK_SQL)).toBeLessThan(at(ERASURE_CARTES_LOCK_SQL));
     expect(at(ERASURE_CARTES_LOCK_SQL)).toBeLessThan(firstRowStatement);
+    // Every post it writes is locked, in id order, before the first row statement writes one.
+    expect(at(ERASURE_POST_LOCK_SQL)).toBeGreaterThanOrEqual(0);
+    expect(at(ERASURE_POST_LOCK_SQL)).toBeLessThan(firstRowStatement);
     expect(at(WRITE_SCRUBBED_CARTE_SQL)).toBeGreaterThan(at(CANDIDATE_CARTES_SQL));
     expect(result.cartesWithheld).toEqual([{ id: 'p1', lines: 1 }]);
   });

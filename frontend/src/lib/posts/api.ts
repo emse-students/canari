@@ -584,6 +584,14 @@ export interface UpdatePostPayload {
   studentsOnly?: boolean;
   /** An institution post's reach, changed after publication; absent leaves it as stored. */
   reach?: InstitutionReach;
+  /**
+   * The id a QUEUED edit is sent under (the queue's record id): the server claims it, so a resend of
+   * an applied edit is answered from the post, and a Delete of the queued edit learns whether it
+   * landed (`withdrawEdit`). Absent for a direct edit.
+   */
+  editId?: string;
+  /** What a queued edit was written FROM: a post no longer that is refused `POST_EDIT_STALE` (409). */
+  base?: { markdown: string; mediaIds: string[] };
 }
 
 /**
@@ -723,6 +731,24 @@ export async function withdrawPost(
   });
 }
 
+/**
+ * Takes back an edit the publish queue may have sent (`POST /api/posts/:id/edits/:editId/withdraw`).
+ * The server waits for a `PATCH` of the same id in flight, then says whether the edit LANDED:
+ * `landed: true` (with the post as the server holds it) means nothing was undone; `false` means it
+ * can no longer land, and the media it uploaded that no live row cites are deleted. `404` on an
+ * estate without `queuedWrites`.
+ */
+export async function withdrawEdit(
+  postId: string,
+  editId: string,
+  mediaIds: string[]
+): Promise<{ ok: boolean; landed: boolean; post: PostEntity | null }> {
+  return request<{ ok: boolean; landed: boolean; post: PostEntity | null }>(
+    `/api/posts/${postId}/edits/${editId}/withdraw`,
+    { method: 'POST', body: JSON.stringify({ mediaIds }) }
+  );
+}
+
 /** @param limitOrOptions Pass a number for backward compatibility (`limit` only) or query options. */
 /**
  * Whether to ask a list in its ranked shape, from the estate's ANSWER, never from its absence.
@@ -845,6 +871,11 @@ export async function removeReaction(postId: string): Promise<{
 export async function addComment(
   postId: string,
   payload: {
+    /**
+     * The comment's id, minted on the device by the publish queue: the server stores the comment
+     * under it, so a resend of one whose answer was lost is the same comment (`comment-client-id.ts`).
+     */
+    id?: string;
     text: string;
     parentId?: string;
     media?: PostImageRef;
@@ -858,6 +889,31 @@ export async function addComment(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+/**
+ * Takes back a comment the publish queue may have sent (`POST /api/posts/:id/comments/:cid/withdraw`):
+ * the id is retired (a send still on its way is refused `410`), the comment deleted if it landed,
+ * and the uploaded media no live row cites deleted. `404` on an estate without `queuedWrites`. A
+ * `410` answer means moderation already removed the comment: nothing is left to take back, which is
+ * what the member asked for, so it reads as `deleted: false`.
+ */
+export async function withdrawComment(
+  postId: string,
+  commentId: string,
+  mediaIds: string[]
+): Promise<{ ok: boolean; deleted: boolean }> {
+  try {
+    return await request<{ ok: boolean; deleted: boolean }>(
+      `/api/posts/${postId}/comments/${commentId}/withdraw`,
+      { method: 'POST', body: JSON.stringify({ mediaIds }) }
+    );
+  } catch (error) {
+    if (error instanceof ApiRefusalError && error.status === 410) {
+      return { ok: true, deleted: false };
+    }
+    throw error;
+  }
 }
 
 /** One page of a post's comments, as whole threads - see `CommentPage`. */

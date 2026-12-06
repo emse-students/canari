@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument */
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -36,6 +38,13 @@ import {
   rowsReleasedBy,
 } from './comment-removal';
 import { forgetCommentNotices, writeComments } from './comment-write';
+import {
+  claimCommentId,
+  commentClientIdVerdict,
+  isClaimableCommentId,
+  readCommentClaim,
+  retireCommentIds,
+} from './comment-client-id';
 import { announceCampusTrend } from './campus-trend';
 import { authorNoticeKind } from './post-activity-notice';
 import {
@@ -201,6 +210,8 @@ export class PostInteractionsService {
     postId: string,
     data: {
       userId: string;
+      /** The client's id for the comment (`comment-client-id.ts`); absent: the server mints it. */
+      id?: string;
       text?: string;
       parentId?: string;
       media?: any;
@@ -242,7 +253,7 @@ export class PostInteractionsService {
     }
 
     const comment = {
-      id: crypto.randomUUID(),
+      id: data.id ?? crypto.randomUUID(),
       userId: data.userId,
       ...(masked ? {} : { displayName, firstName, lastName }),
       ...(anonymous ? { anonymous: true } : {}),
@@ -255,10 +266,18 @@ export class PostInteractionsService {
     };
     // The parent is read under the post's lock, with the append: a moderation delete that lands
     // first is seen here, never overwritten by this write (`writeComments`).
-    const parent = await writeComments(
+    const { parent, replay } = await writeComments(
       this.postRepo.manager,
       postId,
-      (existing) => {
+      async (existing, m) => {
+        // EVERY comment's id is claimed under the lock, from durable state: one row for the id
+        // across EVERY post (`comment-client-id.ts`). A server-minted id is always free, so its
+        // verdict is `create`; a client's decides between a replay, a 409 and a 410.
+        const claim = await claimCommentId(m, comment.id, postId, data.userId);
+        const held = existing.find((c) => c.id === comment.id) ?? null;
+        if (commentClientIdVerdict({ claim, held }, postId, data.userId) === 'replay') {
+          return { result: { parent: undefined, replay: held as StoredComment } };
+        }
         const found = data.parentId ? existing.find((c) => c.id === data.parentId) : undefined;
         if (data.parentId) {
           if (!found) throw new NotFoundException('Parent comment not found');
@@ -274,10 +293,21 @@ export class PostInteractionsService {
               throw new BadRequestException('Comment nesting limit reached (max 3 levels)');
           }
         }
-        return { next: [...existing, comment], result: found };
+        return { next: [...existing, comment], result: { parent: found, replay: undefined } };
       },
       { requirePublished: true }
     ); // a scheduled post takes no comment: decided under the lock, DB clock
+    if (replay) {
+      // NOTHING IS APPENDED AND NOBODY IS NOTIFIED AGAIN: the first request did both.
+      this.logger.log(
+        `[COMMENT-CREATE] comment ${String(replay.id).slice(0, 8)} sent again: answered from its row`
+      );
+      const [servedAgain] = await this.identity.serve([replay], post, {
+        viewerId: data.userId,
+        isGlobalAdmin,
+      });
+      return { ok: true, comment: servedAgain };
+    }
     post.comments = [...(post.comments ?? []), comment];
 
     // Fire-and-forget: notify the post author (also for an association post), the parent comment
@@ -670,6 +700,92 @@ export class PostInteractionsService {
       isGlobalAdmin,
     });
     return { ok: true, comment: served };
+  }
+
+  /**
+   * THE QUEUE'S DELETE OF A COMMENT IT QUEUED, whether or not its add landed (`POST
+   * /posts/:postId/comments/:commentId/withdraw`): the id is retired FIRST, so an add still on its
+   * way is refused (410) or removes itself; then the writer's own comment, if one holds the id, is
+   * deleted through {@link deleteComment}, and the picture the queue uploaded is deleted unless a
+   * live row cites it. Only ever the caller's own comment, admin or not. Every step is idempotent.
+   *
+   * No held-back release as for a post: a comment's picture released by its delete is no longer
+   * `archive`, so media-service refuses the deletion and the idle sweep ends it instead.
+   *
+   * @returns `deleted: true` when a comment was removed, `false` when there was none.
+   * @throws ConflictException when the id is another writer's or another post's (nothing is retired).
+   * @throws GoneException when moderation already removed the comment: there is nothing to take back.
+   *
+   * NEVER A 404: a post or a comment that is gone is answered `ok`, never refused. The client reads a BARE
+   * 404 on this route as "the estate does not serve it" (`takeBackQueuedWrite`).
+   */
+  async withdrawComment(
+    postId: string,
+    commentId: string,
+    userId: string,
+    mediaIds: string[] = []
+  ): Promise<{ ok: true; deleted: boolean }> {
+    // The route's comment id is opaque (other routes carry server-minted ids): only a client-minted
+    // uuid can have been queued, so anything else is not a thing this route can take back.
+    if (!isClaimableCommentId(commentId)) {
+      throw new BadRequestException('Not a queued comment id');
+    }
+    // THE CHECK AND THE RETIREMENT ARE ONE LOCKED STEP: an add of this id holds the same post lock
+    // for its own claim and append (`addComment`), so either it landed first - and is seen here, then
+    // deleted - or it comes after the retirement and is refused (410). Two plain reads around an
+    // unlocked write left a window where an add committed after the second read and survived.
+    let row: StoredComment | null;
+    try {
+      row = await writeComments(this.postRepo.manager, postId, async (comments, m) => {
+        const held = comments.find((c) => c.id === commentId) ?? null;
+        // The claim names the writer even when moderation blanked the row's own `userId`.
+        const claim = await readCommentClaim(m, commentId);
+        if (claim && (claim.postId !== postId || claim.userId !== userId)) {
+          this.logger.warn(
+            `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's or post's id - refused`
+          );
+          throw new ConflictException('This comment id is not yours on this post');
+        }
+        if (held?.removedByModeration === true) {
+          this.logger.log(
+            `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: removed by moderation`
+          );
+          throw new GoneException('This comment was removed by moderation');
+        }
+        if (held && held.userId !== userId) {
+          this.logger.warn(
+            `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's id - refused`
+          );
+          throw new ConflictException("This comment id is another writer's");
+        }
+        await retireCommentIds(m, postId, [{ id: commentId, userId }]);
+        return { result: held };
+      });
+    } catch (e) {
+      // The post is gone: no add can land on it any more, so there is nothing to retire.
+      if (!(e instanceof NotFoundException)) throw e;
+      this.logger.log(`[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: its post is gone`);
+      row = null;
+    }
+    if (row) {
+      try {
+        await this.deleteComment(postId, commentId, userId, false);
+      } catch (e) {
+        // The delete is a second transaction: the comment (its writer deleted it) or its post went in
+        // between. Either way the row this call saw is gone, which is what the withdrawal asked for -
+        // an answer, never a 404, which the client reads as "this route is not served" (a rolled-back
+        // estate). Anything else is the failure it is.
+        if (!(e instanceof NotFoundException)) throw e;
+        this.logger.log(
+          `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: gone before its delete ran (${e.message})`
+        );
+      }
+    }
+    const media = await this.mediaRetention.deleteWithdrawnMedia(userId, mediaIds);
+    this.logger.log(
+      `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: ${row ? 'deleted' : 'no row'}, the id is retired; media ${media.deleted} deleted, ${media.absent} gone, ${media.cited} cited, ${media.refused} refused`
+    );
+    return { ok: true, deleted: !!row };
   }
 
   /**

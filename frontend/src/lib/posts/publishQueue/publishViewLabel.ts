@@ -2,7 +2,8 @@ import { m } from '$lib/paraglide/messages';
 import type { PublishView } from './publishQueue';
 
 /**
- * The one line the progress banner shows for a queued post, in the member's language. A post with no
+ * The one line the progress banner shows for a queued write (a post, an edit, a comment), in the
+ * member's language. A post with no
  * media goes straight to `publishing`; the media numbers are 1-based for the reader.
  */
 export function publishViewLabel(view: PublishView): string {
@@ -25,8 +26,16 @@ export function publishViewLabel(view: PublishView): string {
     case 'uploading':
       return m.publish_queue_uploading({ current, count, percent });
     case 'publishing':
-      return m.publish_queue_publishing();
+      return view.kind === 'edit'
+        ? m.publish_queue_publishing_edit()
+        : view.kind === 'comment'
+          ? m.publish_queue_publishing_comment()
+          : m.publish_queue_publishing();
     default:
-      return m.publish_queue_queued();
+      return view.kind === 'edit'
+        ? m.publish_queue_queued_edit()
+        : view.kind === 'comment'
+          ? m.publish_queue_queued_comment()
+          : m.publish_queue_queued();
   }
 }

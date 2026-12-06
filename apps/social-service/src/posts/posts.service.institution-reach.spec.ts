@@ -10,6 +10,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import type { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { withUpdateTransaction } from './update-transaction.it-fixture';
 import type { Post } from './entities/post.entity';
 import type { RedisService } from '../common/redis/redis.service';
 import type { FollowsService } from '../follows/follows.service';
@@ -56,7 +57,7 @@ function makeService(existing?: Partial<Post>, opts: { canPost?: boolean } = {})
     },
   };
   const service = new PostsService(
-    postRepo as unknown as Repository<Post>,
+    withUpdateTransaction(postRepo) as unknown as Repository<Post>,
     { setex: jest.fn(), get: jest.fn(), incr, deleteByPattern } as unknown as RedisService,
     {} as FollowsService,
     {
