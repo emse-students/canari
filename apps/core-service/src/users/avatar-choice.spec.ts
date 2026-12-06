@@ -60,6 +60,14 @@ describe('"Aucune photo" sticks', () => {
     expect([...(present ?? [])]).toEqual(['other']);
   });
 
+  it('presence fails closed when the choices cannot be read: unanswered, never "has a photo"', async () => {
+    const store = fakeStore([ME]);
+    store.noneAmong.mockRejectedValue(new Error('db down'));
+    mockedAxios.get.mockResolvedValue({ data: { withPhoto: [ME] } });
+
+    expect(await avatarService(store).fetchAvatarPresence([ME])).toBeNull();
+  });
+
   it('a member who chose nothing is served exactly as before', async () => {
     mockedAxios.get.mockResolvedValue({ status: 200, data: new ArrayBuffer(1), headers: {} });
 

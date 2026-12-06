@@ -8,8 +8,8 @@
   import { profileHubRows } from '$lib/profile/profileSections';
   import { m } from '$lib/paraglide/messages';
   import AvatarChoiceModal from '$lib/components/profile/AvatarChoiceModal.svelte';
-  import { forgetUserAvatar } from '$lib/utils/userAvatarCache';
-  import { refreshOwnAvatarOnServer, reloadOwnAvatarInBrowser } from '$lib/avatarChoice/api';
+  import { refreshOwnAvatarOnServer } from '$lib/avatarChoice/api';
+  import { afterOwnPhotoChange } from '$lib/avatarChoice/ownPhotoChanged';
   import { watchReturnFromGallery } from '$lib/avatarChoice/galleryReturn';
   import { Log } from '$lib/utils/Log';
 
@@ -23,8 +23,10 @@
   // Re-keys the header so its face is drawn again from what the server now answers.
   let avatarEpoch = $state(0);
   const changeProfilePhoto = () => (choosingPhoto = true);
-  function photoChanged() {
-    if (profile) forgetUserAvatar(profile.id);
+  // EVERY change of the own photo ends here (the choices and the return from MiGallery): the browser's
+  // cached avatar answer is replaced, this device's copy forgotten, then the header redraws.
+  async function photoChanged() {
+    if (profile) await afterOwnPhotoChange(profile.id);
     avatarEpoch += 1;
   }
   // Back from MiGallery's picker (an event, not a timer): the server drops its cached copy of the
@@ -35,9 +37,7 @@
     } catch (e) {
       Log.w('ProfileMe', `the server kept its cached photo: ${String(e)}`);
     }
-    // The browser may hold a cached 404 for ten minutes: replace it before the redraw reads it.
-    if (profile) await reloadOwnAvatarInBrowser(profile.id);
-    photoChanged();
+    await photoChanged();
   }
 
   // Fallback display name when displayName is empty.

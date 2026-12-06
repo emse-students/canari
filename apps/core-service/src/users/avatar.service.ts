@@ -190,12 +190,14 @@ export class AvatarService {
 
   /**
    * "Aucune photo" is the member's own word: their id leaves the presence list, whatever the gallery
-   * holds. If the choices cannot be read the gallery's answer stands - logged, never hidden.
+   * holds. FAILS CLOSED: if the choices cannot be read nobody can say who has a photo, so the answer is
+   * `null` (clients ask each avatar, and the avatar route answers 502 for the same reason) - never a
+   * list that says "has a photo" for a member who chose none. Logged.
    */
   private async withoutChosenNone(
     userIds: readonly string[],
     present: Set<string>
-  ): Promise<Set<string>> {
+  ): Promise<Set<string> | null> {
     if (!this.choices) return present;
     try {
       const none = await this.choices.noneAmong(userIds);
@@ -203,9 +205,9 @@ export class AvatarService {
       return new Set([...present].filter((id) => !none.has(id)));
     } catch (error) {
       this.logger.warn(
-        `Avatar choices unreadable for ${userIds.length} id(s) - the gallery's presence answer stands: ${String(error)}`
+        `Avatar choices unreadable for ${userIds.length} id(s) - presence unanswered rather than wrong: ${String(error)}`
       );
-      return present;
+      return null;
     }
   }
 
