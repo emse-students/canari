@@ -67,17 +67,102 @@ export class GateRank {
   }
 }
 
+/**
+ * WHAT A QUEUED REQUEST TELLS THE GATE ABOUT ITSELF, so that the next free slot goes to the request
+ * the reader is waiting for rather than to the one asked for first (owner, 2026-12-06: scrolling
+ * back up a conversation, "the media load one after the other, videos slow everything down").
+ *
+ * The gate reads it when a slot frees, never on a clock: `distance` is a function so the answer is
+ * the row's position NOW, after the reader has scrolled, not where it was when it queued. A request
+ * with no hint keeps first-come order, which is every caller that predates this.
+ */
+export interface LoadHint {
+  /**
+   * A BIG body (a video, or a file over {@link LARGE_BODY_BYTES}). Large bodies run in their own
+   * class, capped by the gate's `largeLimit`, so one 40 MB clip never holds every slot a photo is
+   * waiting for, and a photo never starves a clip either: the classes do not share slots.
+   */
+  large?: boolean;
+  /** The size in bytes when known: at the same distance the smaller body goes first. */
+  bytes?: number;
+  /**
+   * How far the row is from the visible area, in px, 0 when any part of it is visible. Read at
+   * every pick; a row that throws is read as far away (and said).
+   */
+  distance?: () => number;
+}
+
+/** From this size a body is read as large whatever its type (a choice, not a measurement). */
+export const LARGE_BODY_BYTES = 2 * 1024 * 1024;
+
+/** One request waiting for a slot. `seq` keeps first-come order among equals. */
+interface Waiter {
+  release: () => void;
+  hint: LoadHint | undefined;
+  seq: number;
+}
+
+/**
+ * Orders two waiters: VISIBLE before not-visible, then SMALL class before LARGE, then NEAREST,
+ * then SMALLEST, then first asked. Exported for the tests: the order is the whole design, and it is
+ * a pure function of the two hints.
+ */
+export function compareWaiters(
+  a: { hint?: LoadHint; seq: number },
+  b: { hint?: LoadHint; seq: number }
+): number {
+  const da = distanceOf(a.hint);
+  const db = distanceOf(b.hint);
+  const visible = Number(da > 0) - Number(db > 0);
+  if (visible) return visible;
+  const cls = Number(!!a.hint?.large) - Number(!!b.hint?.large);
+  if (cls) return cls;
+  if (da !== db) return da - db;
+  const ba = a.hint?.bytes ?? 0;
+  const bb = b.hint?.bytes ?? 0;
+  if (ba !== bb) return ba - bb;
+  return a.seq - b.seq;
+}
+
+function distanceOf(hint: LoadHint | undefined): number {
+  if (!hint?.distance) return 0;
+  try {
+    const d = hint.distance();
+    return Number.isFinite(d) ? Math.max(0, d) : Number.MAX_SAFE_INTEGER;
+  } catch (err) {
+    console.warn(
+      '[request-gate] a queued request could not say where its row is - read as far',
+      err
+    );
+    return Number.MAX_SAFE_INTEGER;
+  }
+}
+
 export class RequestGate {
   private active = 0;
-  private readonly waiting: (() => void)[] = [];
-  private readonly waitingBackground: (() => void)[] = [];
+  private activeLarge = 0;
+  private seq = 0;
+  private readonly waiting: Waiter[] = [];
+  private readonly waitingBackground: Waiter[] = [];
 
-  /** @param limit How many tasks may run at once. */
-  constructor(private readonly limit: number) {}
+  /**
+   * @param limit How many tasks may run at once.
+   * @param largeLimit How many of them may be LARGE ({@link LoadHint.large}); defaults to `limit`,
+   *   which is no class at all.
+   */
+  constructor(
+    private readonly limit: number,
+    private readonly largeLimit: number = limit
+  ) {}
 
   /** How many tasks are running right now. Exported for the tests and for a report. */
   get inFlight(): number {
     return this.active;
+  }
+
+  /** How many of the running tasks are large. */
+  get inFlightLarge(): number {
+    return this.activeLarge;
   }
 
   /** How many are queued behind them, in both lanes. */
@@ -93,54 +178,66 @@ export class RequestGate {
    *
    * @param lane `background` waits behind every foreground task and leaves one slot free
    *   ({@link GateLane}); a {@link GateRank} may be promoted to the foreground while it waits.
+   * @param hint What the task is, to be ordered by ({@link LoadHint}); none keeps first-come order.
    * @throws whatever `task` throws, or the abort reason when the wait was abandoned.
    */
   async run<T>(
     task: () => Promise<T>,
     signal?: AbortSignal,
-    lane: GateLane | GateRank = 'foreground'
+    lane: GateLane | GateRank = 'foreground',
+    hint?: LoadHint
   ): Promise<T> {
     if (signal?.aborted) throw signal.reason;
     const rank = typeof lane === 'string' ? null : lane;
     const startLane = rank ? rank.lane : (lane as GateLane);
     let queue = startLane === 'background' ? this.waitingBackground : this.waiting;
+    const large = !!hint?.large;
 
-    if (this.admits(startLane)) {
-      this.active++;
+    if (
+      (startLane === 'foreground' ? this.waiting.length === 0 : this.queued === 0) &&
+      this.admits(startLane, large)
+    ) {
+      this.take(large);
     } else {
       await new Promise<void>((resolve, reject) => {
         let unwatch = () => {};
-        const release = () => {
-          signal?.removeEventListener('abort', onAbort);
-          unwatch();
-          resolve();
-        };
         const onAbort = () => {
           // Leave the queue rather than taking a slot and doing nothing with it.
-          const i = queue.indexOf(release);
+          const i = queue.indexOf(waiter);
           if (i >= 0) queue.splice(i, 1);
           unwatch();
           reject(signal?.reason);
         };
+        const waiter: Waiter = {
+          hint,
+          seq: this.seq++,
+          release: () => {
+            signal?.removeEventListener('abort', onAbort);
+            unwatch();
+            resolve();
+          },
+        };
         signal?.addEventListener('abort', onAbort, { once: true });
-        queue.push(release);
+        queue.push(waiter);
         if (rank && queue === this.waitingBackground) {
           unwatch = rank.watch(() => {
-            const i = this.waitingBackground.indexOf(release);
+            const i = this.waitingBackground.indexOf(waiter);
             if (i < 0) return;
             this.waitingBackground.splice(i, 1);
             queue = this.waiting;
-            this.waiting.push(release);
+            this.waiting.push(waiter);
             console.debug(
               '[request-gate] a queued background task was joined by the foreground - moved to its lane'
             );
             this.next();
           });
         }
+        // A slot of THIS class may be free although others wait (they are of the other class).
+        this.next();
       });
       // The slot was counted when it was handed over; the signal may have fired since.
       if (signal?.aborted) {
-        this.leave();
+        this.leave(large);
         throw signal.reason;
       }
     }
@@ -148,39 +245,63 @@ export class RequestGate {
     try {
       return await task();
     } finally {
-      this.leave();
+      this.leave(large);
     }
   }
 
-  /** Whether a task of `lane` may start now, with nobody of its rank queued ahead of it. */
-  private admits(lane: GateLane): boolean {
-    if (lane === 'foreground') return this.active < this.limit && this.waiting.length === 0;
-    return (
-      this.waiting.length === 0 &&
-      this.waitingBackground.length === 0 &&
-      this.active < this.limit - 1
-    );
+  private take(large: boolean): void {
+    this.active++;
+    if (large) this.activeLarge++;
   }
 
-  private leave(): void {
+  /**
+   * Whether a task of `lane` and class may take a slot now (the queue's order is the caller's).
+   * With a large class (`largeLimit < limit`) the two classes do not share slots: large ones keep
+   * `largeLimit`, small ones the rest, and a background task leaves one slot of ITS class free.
+   */
+  private admits(lane: GateLane, large: boolean): boolean {
+    const classed = this.largeLimit < this.limit;
+    if (!classed && this.active >= this.limit) return false;
+    const cap = large ? this.largeLimit : classed ? this.limit - this.largeLimit : this.limit;
+    const used = large ? this.activeLarge : classed ? this.active - this.activeLarge : this.active;
+    return lane === 'foreground' ? used < cap : used < cap - 1;
+  }
+
+  private leave(large: boolean): void {
     this.active--;
+    if (large) this.activeLarge--;
     this.next();
   }
 
-  /** Hands free slots on: every foreground waiter first, then background ones, one slot kept free. */
+  /**
+   * Hands free slots on: the best admissible foreground waiter first ({@link compareWaiters}),
+   * then, only when no foreground waiter is left, background ones with one slot kept free. A waiter
+   * of a full class is passed over, never blocking one of the other class behind it.
+   */
   private next(): void {
-    while (this.active < this.limit && this.waiting.length > 0) {
-      this.active++;
-      this.waiting.shift()!();
+    for (;;) {
+      const w = this.pick(this.waiting, 'foreground');
+      if (!w) break;
+      this.take(!!w.hint?.large);
+      w.release();
     }
-    while (
-      this.waiting.length === 0 &&
-      this.active < this.limit - 1 &&
-      this.waitingBackground.length > 0
-    ) {
-      this.active++;
-      this.waitingBackground.shift()!();
+    if (this.waiting.length > 0) return;
+    for (;;) {
+      const w = this.pick(this.waitingBackground, 'background');
+      if (!w) break;
+      this.take(!!w.hint?.large);
+      w.release();
     }
+  }
+
+  /** Removes and returns the best waiter of `queue` that may start now, or null. */
+  private pick(queue: Waiter[], lane: GateLane): Waiter | null {
+    let best = -1;
+    for (let i = 0; i < queue.length; i++) {
+      if (!this.admits(lane, !!queue[i].hint?.large)) continue;
+      if (best < 0 || compareWaiters(queue[i], queue[best]) < 0) best = i;
+    }
+    return best < 0 ? null : queue.splice(best, 1)[0];
   }
 }
 
@@ -188,11 +309,13 @@ export class RequestGate {
  * THE ONE GATE EVERY MEDIA BYTE GOES THROUGH, whether it is a post attachment, a chat bubble, a
  * shared-media thumbnail or an avatar.
  *
- * THREE, AND THE NUMBER IS A SHARE OF THE LINK RATHER THAN A GUESS AT A LATENCY. A browser gives
- * an origin six connections over HTTP/1.1 and one multiplexed stream over HTTP/2; under either,
- * three concurrent downloads leave the app's own requests - the next page of history, the feed, a
- * message being sent - a share of the link they otherwise had to fight sixty photos for. Being
- * wrong costs a little throughput on a fast link and never a wrong answer, which is why it is a
- * constant here rather than anything adaptive.
+ * FOUR, ONE OF THEM FOR A LARGE BODY (a video; `LoadHint.large`), AND THE NUMBER IS A SHARE OF THE LINK
+ * RATHER THAN A GUESS AT A LATENCY. A browser gives an origin six connections over HTTP/1.1 and one
+ * multiplexed stream over HTTP/2; under either, three small downloads plus one large leave the app's
+ * own requests - the next page of history, the feed, a message being sent - a share of the link they
+ * otherwise had to fight sixty photos for, and a clip never holds the slots a photo waits for. The
+ * slot is held to the END OF THE BODY for the whole-blob paths (`mediaBlobCache`), so the cap bounds
+ * transfers, not only response heads. Being wrong costs a little throughput on a fast link and never
+ * a wrong answer, which is why it is a constant here rather than anything adaptive.
  */
-export const mediaRequestGate = new RequestGate(3);
+export const mediaRequestGate = new RequestGate(4, 1);

@@ -18,7 +18,8 @@ import {
   resolveMediaCredential,
 } from './mediaErrors';
 import { noteMediaCacheHit } from './mediaTouch';
-import { GateRank, mediaRequestGate, type GateLane } from './requestGate';
+import { mediaLoadHint } from './mediaLoadPolicy';
+import { GateRank, mediaRequestGate, type GateLane, type LoadHint } from './requestGate';
 import { declareMp4Duration, isMp4Type } from './mp4Duration';
 import { joinMediaHead, readAfterHead } from './mediaHeadStore';
 import {
@@ -205,11 +206,38 @@ async function fetchMediaObject(
   baseUrl: string,
   signal?: AbortSignal,
   onStart?: () => void,
-  options: { from?: number; lane?: GateLane | GateRank } = {}
+  options: { from?: number; lane?: GateLane | GateRank; hint?: LoadHint } = {}
 ): Promise<Response> {
-  const { from, lane } = options;
+  return (await requestMedia(mediaId, baseUrl, signal, onStart, options)).res;
+}
+
+/** What {@link requestMedia} may be asked: see {@link fetchMediaObject} for `from` and `lane`. */
+interface RequestMediaOptions<T> {
+  from?: number;
+  lane?: GateLane | GateRank;
+  /** What the request is, for the gate's order ({@link LoadHint}). */
+  hint?: LoadHint;
+  /** Reads the body INSIDE the gate's slot (see {@link requestMedia}). */
+  read?: (res: Response) => Promise<T>;
+}
+
+/**
+ * {@link fetchMediaObject}, and when `read` is given the BODY is read INSIDE the gate's slot, so the
+ * slot is held to the last byte: a video body in transfer keeps its place in the large class instead
+ * of competing, unbounded, with the photos the reader is waiting for (the slot used to be released
+ * at the response head). The status is classified BEFORE the body is read, so a refusal never reads
+ * one. A `read` failure is typed like any lost link (`readMediaBody`).
+ */
+async function requestMedia<T = undefined>(
+  mediaId: string,
+  baseUrl: string,
+  signal?: AbortSignal,
+  onStart?: () => void,
+  options: RequestMediaOptions<T> = {}
+): Promise<{ res: Response; value: T }> {
+  const { from, lane, hint, read } = options;
   const url = `${baseUrl.replace(/\/$/, '')}/api/media/${encodeURIComponent(mediaId)}`;
-  const res = await mediaRequestGate.run(
+  return mediaRequestGate.run(
     async () => {
       // Out of the queue: from here the abort reaches the request itself (see `SharedLoad`).
       onStart?.();
@@ -217,22 +245,26 @@ async function fetchMediaObject(
         Authorization: `Bearer ${await resolveMediaCredential(getToken)}`,
       };
       if (from !== undefined) headers.Range = `bytes=${from}-`;
+      let res: Response;
       try {
-        return await fetch(url, { headers, signal });
+        res = await fetch(url, { headers, signal });
       } catch (err) {
         // An abandoned load is not an unreachable link: its own abort goes up unchanged.
         if (signal?.aborted) throw err;
         throw new MediaUnreachableError(err);
       }
+      if (!res.ok && !(from !== undefined && res.status === 416)) {
+        if (res.status === 410) throw new MediaPurgedError();
+        if (res.status === 404) throw new MediaNotFoundError();
+        throw new MediaDownloadError(res.status);
+      }
+      const value = read ? await readMediaBody(() => read(res), signal) : (undefined as T);
+      return { res, value };
     },
     signal,
-    lane
+    lane,
+    hint
   );
-  if (res.ok) return res;
-  if (from !== undefined && res.status === 416) return res;
-  if (res.status === 410) throw new MediaPurgedError();
-  if (res.status === 404) throw new MediaNotFoundError();
-  throw new MediaDownloadError(res.status);
 }
 
 /** Drops a cached ciphertext, so the next attempt downloads it again instead of re-reading it. */
@@ -339,6 +371,8 @@ interface DownloadOptions {
   segmented?: boolean;
   /** The load's rank in the gate ({@link GateRank}). */
   lane?: GateRank;
+  /** What the load is, for the gate's order ({@link LoadHint}). */
+  hint?: LoadHint;
 }
 
 /**
@@ -351,18 +385,26 @@ async function downloadCiphertext(
   baseUrl: string,
   signal: AbortSignal | undefined,
   onStart: (() => void) | undefined,
-  { segmented = false, lane }: DownloadOptions
+  { segmented = false, lane, hint }: DownloadOptions
 ): Promise<ArrayBuffer> {
-  const whole = () => fetchMediaObject(mediaId, baseUrl, signal, onStart, { lane });
+  // The body is read inside the slot: the gate bounds transfers, not only response heads.
+  const whole = async () =>
+    (
+      await requestMedia(mediaId, baseUrl, signal, onStart, {
+        lane,
+        hint,
+        read: (res) => res.arrayBuffer(),
+      })
+    ).value;
   // A read for the foreground raises the head it joins (`GateRank`); one fetched ahead does not.
   const head = segmented ? joinMediaHead(mediaId, lane?.lane ?? 'foreground') : null;
-  if (!head) return (await whole()).arrayBuffer();
+  if (!head) return whole();
   console.debug(`[mediaBlobCache] ${mediaId}: joins the head fetched ahead, asks for the rest`);
   try {
     return await readAfterHead(
       head,
       (from) => fetchMediaObject(mediaId, baseUrl, signal, onStart, { from, lane }),
-      whole,
+      async () => new Response(await whole()),
       signal
     );
   } finally {
@@ -396,7 +438,8 @@ function loadDecryptedBlobUrl(
   ref: MediaRef,
   baseUrl: string,
   signal?: AbortSignal,
-  lane?: GateLane
+  lane?: GateLane,
+  hint?: LoadHint
 ): Promise<string> {
   return sharedPooledLoad(
     decryptedPool,
@@ -408,6 +451,7 @@ function loadDecryptedBlobUrl(
       const ciphertext = await fetchCiphertext(ref.mediaId, baseUrl, loadSignal, onStart, {
         segmented: ref.encoding === SEGMENTED_MEDIA_ENCODING,
         lane: rank,
+        hint,
       });
       let plaintext: ArrayBuffer;
       try {
@@ -471,14 +515,17 @@ function loadRawBlobUrl(mediaId: string, baseUrl: string, signal?: AbortSignal):
  *   `mediaRequestGate`'s queue, or stopped on the wire (`SharedLoad`).
  * @param lane   The gate's lane: `background` for media fetched ahead of the reader. A load already
  *   running keeps the lane it started in.
+ * @param hint   How far the row is from the screen ({@link mediaLoadHint} fills the rest from the
+ *   ref). A load already running keeps the hint it started with.
  */
 export async function acquireDecryptedMediaBlobUrl(
   ref: MediaRef,
   baseUrl: string,
   signal?: AbortSignal,
-  lane?: GateLane
+  lane?: GateLane,
+  distance?: () => number
 ): Promise<string> {
-  return loadDecryptedBlobUrl(ref, baseUrl, signal, lane);
+  return loadDecryptedBlobUrl(ref, baseUrl, signal, lane, mediaLoadHint(ref, distance));
 }
 
 /**
@@ -493,6 +540,24 @@ export async function acquireDecryptedMediaBlobUrl(
  */
 export function retainWarmDecryptedMediaBlobUrl(ref: MediaRef): string | null {
   return decryptedPool.tryRetain(decryptedKey(ref));
+}
+
+/**
+ * Whether this media costs NO transfer: its decrypted blob is in memory, or its ciphertext is in the
+ * cache (a lookup of the key, no body read). It lifts the "big video waits for a tap" rule
+ * (`shouldAutoLoadMedia`): a clip already on the device loads at once, as before. A cache that
+ * cannot be read says so and answers "not held" - the tap is then the way in.
+ */
+export async function isMediaHeldLocally(ref: MediaRef, baseUrl: string): Promise<boolean> {
+  if (decryptedPool.has(decryptedKey(ref))) return true;
+  if (typeof caches === 'undefined') return false;
+  try {
+    const cache = await caches.open(CIPHER_CACHE_NAME);
+    return (await cache.match(cipherCacheKey(baseUrl, ref.mediaId))) !== undefined;
+  } catch (err) {
+    console.warn('[mediaBlobCache] could not look up the cached ciphertext', ref.mediaId, err);
+    return false;
+  }
 }
 
 /**
