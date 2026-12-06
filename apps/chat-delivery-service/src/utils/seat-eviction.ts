@@ -40,11 +40,13 @@ import { KeyPackage } from '../entities/key-package.entity';
  * frames under it SHARED, against a re-read of who holds a seat (`enqueueForLiveGroup`). An eviction
  * deletes all three under it, so none outlives the seat it was written for.
  *
- * THE ONE ORDER, so no two of these writers wait on each other in a cycle: the seat lock, then the
- * `dm_groups` row, then `dm_group_members` and its interval, then `queued_message`, then
- * `dm_device_group_memberships`, then `dm_seat_evictions` last. A removal
- * (`MembersController.removeGroupMember`), an eviction (`MessagingService.evictSeats`,
- * `eraseSeats`), one device's departure (`endDeviceMemberships`) and a group's end
+ * THE ONE ORDER, so no two of these writers wait on each other in a cycle: the seat lock (several
+ * of them sorted by group id, as the device purge takes them), then the key packages (in device
+ * order, `heldKeyPackages`), then the `dm_groups` row, then `dm_group_members` and its interval,
+ * then `queued_message`, then `dm_device_group_memberships`, then `dm_seat_evictions` last. A
+ * removal (`MembersController.removeGroupMember`), an eviction (`MessagingService.evictSeats`,
+ * `eraseSeats`), a device purge (`MessagingService.purgeDeviceRows`: the PIN reset, a revocation,
+ * the stale-device GC), one device's departure (`endDeviceMemberships`) and a group's end
  * (`GROUP_OWNED_TABLES`, which takes no seat lock; its callers write or lock the `dm_groups` row
  * first) all delete in it. Each eviction moves the group's generation FIRST, right after the lock:
  * that is its `dm_groups` row, second in the order.
@@ -65,6 +67,20 @@ function seatLockKey(groupId: string): string {
  */
 export async function takeSeatLock(m: EntityManager, groupId: string): Promise<void> {
   await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [seatLockKey(groupId)]);
+}
+
+/**
+ * TRIES `groupId`'s seat lock in the transaction `m` carries, never waiting: true when taken (held
+ * until `m` ends), false when another transaction holds it. For a caller already holding rows a
+ * holder of that lock may be waiting on (`MessagingService.purgeDeviceRows`), where waiting would
+ * close a cycle. `m` MUST be transactional.
+ */
+export async function tryTakeSeatLock(m: EntityManager, groupId: string): Promise<boolean> {
+  const [row] = (await m.query(
+    `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS taken`,
+    [seatLockKey(groupId)]
+  )) as { taken: boolean }[];
+  return row?.taken === true;
 }
 
 /**
@@ -116,9 +132,12 @@ export async function heldKeyPackages(
   devices: ReadonlyArray<{ userId: string; deviceId: string }>
 ): Promise<Set<string>> {
   if (devices.length === 0) return new Set();
+  // IN (userId, deviceId) ORDER: the device purge locks the same rows `FOR UPDATE` in the same
+  // order (`MessagingService.purgeDeviceRows`), so the two can never each hold one the other wants.
   const rows = await m.getRepository(KeyPackage).find({
     where: devices.map(({ userId, deviceId }) => ({ userId, deviceId })),
     select: { userId: true, deviceId: true },
+    order: { userId: 'ASC', deviceId: 'ASC' },
     lock: { mode: 'pessimistic_read' },
   });
   return new Set(rows.map((r) => `${r.userId}:${r.deviceId}`));

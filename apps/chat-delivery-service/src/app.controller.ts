@@ -1472,17 +1472,27 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
 
     if (staleDevices.size === 0) return;
 
+    // One device per try: a purge that fails (a busy seat lock rolls it back, nothing done) is
+    // accused and retried by the next run, and never stops the devices after it.
+    let failed = 0;
     for (const { userId, deviceId } of staleDevices.values()) {
-      const purged = await this.messagingService.purgeDeviceFootprint(userId, deviceId);
-      this.logger.log(
-        `[CRON] cleanupStaleDevices: purged device=${userId}:${deviceId} ` +
-          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted}`
-      );
+      try {
+        const purged = await this.messagingService.purgeDeviceFootprint(userId, deviceId);
+        this.logger.log(
+          `[CRON] cleanupStaleDevices: purged device=${userId}:${deviceId} ` +
+            `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted}`
+        );
+      } catch (e) {
+        failed++;
+        this.logger.error(
+          `[CRON] cleanupStaleDevices: device=${userId}:${deviceId} NOT purged: ${String(e)}`
+        );
+      }
     }
 
     this.logger.log(
-      `[CRON] cleanupStaleDevices: purged ${staleDevices.size} stale device(s) ` +
-        `(${orphanRows.length} of them with no KeyPackage at all)`
+      `[CRON] cleanupStaleDevices: purged ${staleDevices.size - failed} of ${staleDevices.size} stale device(s) ` +
+        `(${orphanRows.length} of them with no KeyPackage at all, ${failed} failed)`
     );
   }
 

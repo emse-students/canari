@@ -160,6 +160,7 @@ import {
   settleSeatDeparture,
   takeSeatLock,
   takeSharedSeatLock,
+  tryTakeSeatLock,
   withSeatLock,
   type SeatClaim,
 } from '../utils/seat-eviction';
@@ -1183,6 +1184,27 @@ export interface DeviceRowsPurge {
   keyGroupsRecorded: number;
 }
 
+/** A device that held nothing: what a purge reports for it. */
+const EMPTY_DEVICE_ROWS_PURGE: DeviceRowsPurge = {
+  groupIds: [],
+  keyPackagesDeleted: 0,
+  oneTimeKeyPackagesDeleted: 0,
+  queuedMessagesDeleted: 0,
+  keyGroupsRecorded: 0,
+};
+
+/**
+ * Thrown inside {@link MessagingService.purgeDeviceRows} when a group whose seat was admitted during
+ * the purge has its seat lock held: awaiting it could close a cycle with that admit, so the
+ * transaction rolls back and nothing is done. A type, so no catch reads a message.
+ */
+export class SeatLockBusy extends Error {
+  constructor(readonly groupId: string) {
+    super(`seat lock of group ${groupId} busy during a device purge`);
+    this.name = 'SeatLockBusy';
+  }
+}
+
 @Injectable()
 export class MessagingService {
   private readonly logger = new Logger(MessagingService.name);
@@ -1305,9 +1327,10 @@ export class MessagingService {
     deviceId: string,
     options: { recordKeyGroupsHeld?: boolean } = {}
   ): Promise<DeviceFootprintPurge> {
-    const rows = await this.deviceGroupRepo.manager.transaction((manager) =>
-      this.purgeDeviceRows(manager, userId, deviceId, options)
+    const purged = await this.deviceGroupRepo.manager.transaction((manager) =>
+      this.purgeDeviceRows(manager, userId, [deviceId], options)
     );
+    const rows = purged.get(deviceId) ?? EMPTY_DEVICE_ROWS_PURGE;
     await this.dropDeviceRoutes(userId, deviceId, rows.groupIds);
     return {
       groupsCleaned: rows.groupIds.length,
@@ -1319,69 +1342,118 @@ export class MessagingService {
   }
 
   /**
-   * Deletes every database row of one device's footprint through `manager`, which MUST be
-   * transactional: its key packages, the groups it held (read here, for the routes the caller
-   * drops after the commit), the key groups it held when `recordKeyGroupsHeld`, its device rows
-   * with everything queued for it ({@link endDeviceMemberships}), its one-time prekeys and its push
-   * tokens. Nothing in Redis - {@link dropDeviceRoutes} does that once the rows are committed.
+   * Deletes every database row of the footprint of `deviceIds` (devices of `userId`) through
+   * `manager`, which MUST be transactional, and returns, per device, what went - with the groups
+   * whose seats went, the routes its caller drops once this commits ({@link dropDeviceRoutes}).
    *
-   * THE KEY PACKAGES GO FIRST. Every writer that admits a device into a group reads its key package
-   * `FOR SHARE` under the group's seat lock (`heldKeyPackages`), so this delete waits for an admit
-   * in flight, and the device rows read after it include the seat that admit wrote; deleted after
-   * them, an admit committing in between would have left a seat with no key package behind.
+   * IN THE ONE ORDER OF `utils/seat-eviction.ts`, so no admit, eviction or send waits on it in a
+   * cycle:
+   *
+   * 1. The SEAT LOCKS of every group the devices hold a seat or a queued row in, read unlocked, all
+   *    of them, sorted by group id ({@link takeSeatLock}). An admit, an eviction or a send in one of
+   *    them is wholly before (its rows are deleted here) or wholly after (it finds no key package,
+   *    no seat) - never interleaved, so no queued row is written for a seat this deletes.
+   * 2. The KEY PACKAGES, locked `FOR UPDATE` in device order - the order {@link heldKeyPackages}
+   *    reads them `FOR SHARE` in - so an admit into a group NOT locked above, which takes its seat
+   *    lock then these rows, either holds them all first (it commits, then this goes on) or waits
+   *    for this commit and finds them gone.
+   * 3. The groups re-read: a seat committed between the read of 1 and the lock of 2 (an admit that
+   *    finished in between) adds a group. Its lock is TRIED, never awaited: an admit holding it now
+   *    may be waiting for the key packages locked in 2, and awaiting it would close that cycle. A
+   *    busy lock throws {@link SeatLockBusy}: the transaction rolls back, nothing done.
+   * 4. Then, device by device in a fixed order: the key groups held (`recordKeyGroupsHeld`), the key
+   *    packages, the queue and the device rows ({@link endDeviceMemberships}, queue first), the
+   *    one-time prekeys, the push tokens.
    *
    * WHY A CALLER'S TRANSACTION: the PIN reset purges inside the transaction that deletes the
    * verifier, so a device that re-enrols under the new PIN - with the SAME device id, when it is the
-   * device that asked - publishes its rows only after the purge committed, and none of them is
-   * ever deleted by it.
+   * device that asked - writes its rows only after this committed, and none of them is deleted by
+   * it.
    */
   async purgeDeviceRows(
     manager: EntityManager,
     userId: string,
-    deviceId: string,
+    deviceIds: readonly string[],
     options: { recordKeyGroupsHeld?: boolean } = {}
-  ): Promise<DeviceRowsPurge> {
-    const keyPackages = await manager.getRepository(KeyPackage).delete({ userId, deviceId });
-    const memberships = await manager.getRepository(DeviceGroupMembership).find({
-      where: { userId, deviceId },
-      select: { groupId: true },
-    });
-    const groupIds = [...new Set(memberships.map((m) => m.groupId))];
+  ): Promise<Map<string, DeviceRowsPurge>> {
+    const devices = [...new Set(deviceIds)].sort();
+    const purged = new Map<string, DeviceRowsPurge>();
+    if (devices.length === 0) return purged;
+    const groupsOf = async (): Promise<string[]> =>
+      (
+        (await manager.query(
+          `SELECT "groupId" FROM dm_device_group_memberships
+            WHERE "userId" = $1 AND "deviceId" = ANY($2)
+           UNION
+           SELECT "groupId" FROM queued_message
+            WHERE "recipientId" = $1 AND "deviceId" = ANY($2) AND "groupId" IS NOT NULL
+           ORDER BY 1`,
+          [userId, devices]
+        )) as { groupId: string }[]
+      ).map((r) => r.groupId);
 
-    let keyGroupsRecorded = 0;
-    if (options.recordKeyGroupsHeld) {
-      const recorded: unknown[] = await manager.query(
-        `INSERT INTO dm_revoked_device_groups ("groupId", "userId", "deviceId")
-         SELECT DISTINCT m."groupId", m."userId", m."deviceId"
-           FROM dm_device_group_memberships m
-           JOIN dm_groups g ON g.id = m."groupId"
-          WHERE m."userId" = $1 AND m."deviceId" = $2
-            AND (g."distributionWorkspaceId" IS NOT NULL OR g."distributionChannelId" IS NOT NULL)
-         ON CONFLICT DO NOTHING
-         RETURNING "groupId"`,
-        [userId, deviceId]
-      );
-      keyGroupsRecorded = recorded.length;
-      this.logger.log(
-        `[PURGE_DEVICE] revoked device=${cutUserId(userId)}:${cutDeviceId(deviceId)} key groups recorded=${keyGroupsRecorded} of ${groupIds.length} group(s) held`
-      );
-    }
-    // The device rows and everything queued for the device - Welcomes included - go together.
-    const ended = await endDeviceMemberships(manager, { userId, deviceId }, 'all');
-    const oneTimeKeyPackages = await manager
-      .getRepository(OneTimeKeyPackage)
-      .delete({ userId, deviceId });
-    await manager.getRepository(PushToken).delete({ userId, deviceId });
-    this.logger.debug(
-      `[PURGE_DEVICE] rows of device=${cutUserId(userId)}:${cutDeviceId(deviceId)} deleted: keyPackages=${keyPackages.affected ?? 0} groups=${groupIds.length} queued=${ended.queued}`
+    const locked = await groupsOf();
+    for (const groupId of locked) await takeSeatLock(manager, groupId);
+    await manager.query(
+      `SELECT "deviceId" FROM key_package WHERE "userId" = $1 AND "deviceId" = ANY($2)
+        ORDER BY "userId", "deviceId" FOR UPDATE`,
+      [userId, devices]
     );
-    return {
-      groupIds,
-      keyPackagesDeleted: keyPackages.affected ?? 0,
-      oneTimeKeyPackagesDeleted: oneTimeKeyPackages.affected ?? 0,
-      queuedMessagesDeleted: ended.queued,
-      keyGroupsRecorded,
-    };
+    const held = new Set(locked);
+    for (const groupId of await groupsOf()) {
+      if (held.has(groupId)) continue;
+      if (!(await tryTakeSeatLock(manager, groupId))) {
+        this.logger.error(
+          `[PURGE_DEVICE] user=${cutUserId(userId)}: a seat in group=${groupId} was admitted during the purge and its seat lock is held - rolled back, nothing done`
+        );
+        throw new SeatLockBusy(groupId);
+      }
+      held.add(groupId);
+    }
+
+    for (const deviceId of devices) {
+      const memberships = await manager.getRepository(DeviceGroupMembership).find({
+        where: { userId, deviceId },
+        select: { groupId: true },
+      });
+      const groupIds = [...new Set(memberships.map((m) => m.groupId))];
+      let keyGroupsRecorded = 0;
+      if (options.recordKeyGroupsHeld) {
+        const recorded: unknown[] = await manager.query(
+          `INSERT INTO dm_revoked_device_groups ("groupId", "userId", "deviceId")
+           SELECT DISTINCT m."groupId", m."userId", m."deviceId"
+             FROM dm_device_group_memberships m
+             JOIN dm_groups g ON g.id = m."groupId"
+            WHERE m."userId" = $1 AND m."deviceId" = $2
+              AND (g."distributionWorkspaceId" IS NOT NULL OR g."distributionChannelId" IS NOT NULL)
+           ON CONFLICT DO NOTHING
+           RETURNING "groupId"`,
+          [userId, deviceId]
+        );
+        keyGroupsRecorded = recorded.length;
+        this.logger.log(
+          `[PURGE_DEVICE] revoked device=${cutUserId(userId)}:${cutDeviceId(deviceId)} key groups recorded=${keyGroupsRecorded} of ${groupIds.length} group(s) held`
+        );
+      }
+      const keyPackages = await manager.getRepository(KeyPackage).delete({ userId, deviceId });
+      // The queue, then the device rows - Welcomes included - in the one order.
+      const ended = await endDeviceMemberships(manager, { userId, deviceId }, 'all');
+      const oneTimeKeyPackages = await manager
+        .getRepository(OneTimeKeyPackage)
+        .delete({ userId, deviceId });
+      await manager.getRepository(PushToken).delete({ userId, deviceId });
+      this.logger.debug(
+        `[PURGE_DEVICE] rows of device=${cutUserId(userId)}:${cutDeviceId(deviceId)} deleted: keyPackages=${keyPackages.affected ?? 0} groups=${groupIds.length} queued=${ended.queued}`
+      );
+      purged.set(deviceId, {
+        groupIds,
+        keyPackagesDeleted: keyPackages.affected ?? 0,
+        oneTimeKeyPackagesDeleted: oneTimeKeyPackages.affected ?? 0,
+        queuedMessagesDeleted: ended.queued,
+        keyGroupsRecorded,
+      });
+    }
+    return purged;
   }
 
   /**
@@ -1395,6 +1467,9 @@ export class MessagingService {
    * Otherwise the route goes, and a seat written later routes itself after this. Removed with no
    * lock, the route of a seat written in between was lost.
    *
+   * Each group is its own try: one that fails is accused and the others are still dropped; the
+   * first failure is thrown once all were tried.
+   *
    * @returns how many routes were removed.
    */
   async dropDeviceRoutes(
@@ -1404,22 +1479,31 @@ export class MessagingService {
   ): Promise<number> {
     const memberKey = `${userId}:${deviceId}`;
     let dropped = 0;
+    let firstFailure: unknown;
     for (const groupId of groupIds) {
-      await withSeatLock(this.deviceGroupRepo.manager, groupId, async (m) => {
-        const seat = await m.getRepository(DeviceGroupMembership).findOne({
-          where: { userId, deviceId, groupId, status: 'active' as const },
-          select: { deviceId: true },
+      try {
+        await withSeatLock(this.deviceGroupRepo.manager, groupId, async (m) => {
+          const seat = await m.getRepository(DeviceGroupMembership).findOne({
+            where: { userId, deviceId, groupId, status: 'active' as const },
+            select: { deviceId: true },
+          });
+          if (seat) {
+            this.logger.log(
+              `[PURGE_DEVICE] route KEPT group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} - an active seat was written after the purge`
+            );
+            return;
+          }
+          await this.redis.srem(`group:members:${groupId}`, memberKey);
+          dropped++;
         });
-        if (seat) {
-          this.logger.log(
-            `[PURGE_DEVICE] route KEPT group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} - an active seat was written after the purge`
-          );
-          return;
-        }
-        await this.redis.srem(`group:members:${groupId}`, memberKey);
-        dropped++;
-      });
+      } catch (e) {
+        firstFailure ??= e;
+        this.logger.error(
+          `[PURGE_DEVICE] route NOT dropped group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)}: ${String(e)}`
+        );
+      }
     }
+    if (firstFailure !== undefined) throw firstFailure;
     return dropped;
   }
 

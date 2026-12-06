@@ -531,7 +531,9 @@ export class SecurityController {
    *     (KeyPackages, one-time prekeys, push tokens, queued messages, per-device group memberships)
    *     of the devices that held a key package. A device enrols under the new PIN only once that
    *     transaction committed, so nothing it writes - a new device, or the asking device set up
-   *     again under its OWN id - is ever deleted by the reset that preceded it.
+   *     again under its OWN id - is ever deleted by the reset that preceded it. The locks follow the
+   *     one order of `utils/seat-eviction.ts`: the seat locks of every group the devices hold,
+   *     sorted, then their key packages in device order, then the rows device by device.
    *   - After the commit: drops the Redis routes of the groups those seats were in, each under the
    *     group's seat lock against a re-read (`MessagingService.dropDeviceRoutes`), so a route of a
    *     seat re-written since is kept.
@@ -581,12 +583,16 @@ export class SecurityController {
       this.logger.log(
         `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
       );
-      purged = await this.pinVerifierRepo.manager.transaction(async (manager) => {
-        await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
-        return this.purgeAtCommitPoint(manager, safeUserId);
-      });
+      purged = await this.accuseRollback(safeUserId, () =>
+        this.pinVerifierRepo.manager.transaction(async (manager) => {
+          await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
+          return this.purgeAtCommitPoint(manager, safeUserId);
+        })
+      );
     } else {
-      const applied = await this.applyResetAttempt(safeUserId, attempt);
+      const applied = await this.accuseRollback(safeUserId, () =>
+        this.applyResetAttempt(safeUserId, attempt)
+      );
       // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
       // application, and running them again would clear the revocations and purge the devices
       // registered SINCE - a new device enrolled under the PIN chosen after the reset.
@@ -624,6 +630,22 @@ export class SecurityController {
     }
 
     return { ok: true, devicesPurged, outcome: 'applied' };
+  }
+
+  /**
+   * Runs `reset` - the reset's one transaction - and accuses a failure as what it is: the
+   * transaction rolled back, so the verifier, the revocations and every device row are as they were.
+   * The client reads it by the attempt's fate (`fenced`, the same salt): nothing happened.
+   */
+  private async accuseRollback<T>(userId: string, reset: () => Promise<T>): Promise<T> {
+    try {
+      return await reset();
+    } catch (e) {
+      this.logger.error(
+        `[PIN_RESET] user=${userId}: the reset transaction failed and was rolled back, nothing done: ${String(e)}`
+      );
+      throw e;
+    }
   }
 
   /**
@@ -728,6 +750,12 @@ export class SecurityController {
    * the commit is never cleared by it either. Run after the commit, each of those deletes raced
    * those writes. Only the Redis routes cannot be in it: they follow, by group
    * ({@link ResetPurge.groupsByDevice}).
+   *
+   * ALL THE DEVICES IN ONE CALL, so the purge takes its locks in the one order of
+   * `utils/seat-eviction.ts` across all of them: the seat locks of every group they hold, sorted,
+   * then their key packages in device order, then the rows device by device. Purged one device at a
+   * time, the transaction held one device's rows while it waited for the next one's, and an admit
+   * or an eviction holding the second could wait on the first: a cycle.
    */
   private async purgeAtCommitPoint(manager: EntityManager, userId: string): Promise<ResetPurge> {
     await manager.getRepository(RevokedDevice).delete({ userId });
@@ -735,11 +763,10 @@ export class SecurityController {
       where: { userId },
       select: { deviceId: true },
     });
+    const deviceIds = [...new Set(rows.map((d) => d.deviceId))];
+    const purged = await this.messagingService.purgeDeviceRows(manager, userId, deviceIds);
     const groupsByDevice = new Map<string, string[]>();
-    for (const deviceId of new Set(rows.map((d) => d.deviceId))) {
-      const deleted = await this.messagingService.purgeDeviceRows(manager, userId, deviceId);
-      groupsByDevice.set(deviceId, deleted.groupIds);
-    }
+    for (const [deviceId, deleted] of purged) groupsByDevice.set(deviceId, deleted.groupIds);
     this.logger.debug(
       `[PIN_RESET] user=${userId}: revocations cleared and ${groupsByDevice.size} device(s) purged in the commit transaction`
     );

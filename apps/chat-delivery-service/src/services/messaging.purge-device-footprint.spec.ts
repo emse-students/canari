@@ -2,7 +2,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { MessagingService } from './messaging.service';
+import { MessagingService, SeatLockBusy } from './messaging.service';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -18,16 +18,22 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
  * A DEVICE THAT IS DELETED, REVOKED OR COLLECTED LEAVES EVERY GROUP WITH ITS QUEUE, IN ONE
  * TRANSACTION (`purgeDeviceRows`): its key packages first, then its device rows and everything
  * queued for it - Welcomes included - then its one-time prekeys and push tokens, so no Welcome
- * outlives the membership it was for. Its routes go after the commit, each under the group's seat
- * lock against a re-read (`dropDeviceRoutes`): a seat written since keeps its route.
+ * outlives the membership it was for. THE LOCKS COME FIRST, in the one order of
+ * `utils/seat-eviction.ts`: every seat lock sorted, then the key packages, then the deletes. Its
+ * routes go after the commit, each under the group's seat lock against a re-read
+ * (`dropDeviceRoutes`): a seat written since keeps its route.
  */
 describe('MessagingService - purgeDeviceFootprint', () => {
   let service: MessagingService;
   let txDeletes: Array<{ entity: unknown; where: unknown }>;
   /** Every statement the row transaction ran, in order: a recording INSERT, then the deletes. */
   let txSteps: string[];
-  /** The groups whose seat lock a route drop took. */
+  /** Every lock taken, in order: `seat:<group>` (awaited), `try:<group>`, `key packages`. */
   let seatLocks: string[];
+  /** What the group read returns, call by call: the second read is the one after the key lock. */
+  let groupReads: string[][];
+  /** Whether a tried seat lock is free. */
+  let tryLockFree: boolean;
   /** The active seats a route drop's re-read finds: `group:user:device`. */
   let activeSeats: Set<string>;
   const transaction = jest.fn();
@@ -47,12 +53,26 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     txSteps = [];
     seatLocks = [];
     activeSeats = new Set();
+    groupReads = [];
+    tryLockFree = true;
     transaction.mockImplementation((cb: (m: unknown) => Promise<unknown>) =>
       cb({
         query: (sql: string, params: unknown[]) => {
+          if (sql.includes('pg_try_advisory_xact_lock')) {
+            seatLocks.push(`try:${String(params[0])}`);
+            return Promise.resolve([{ taken: tryLockFree }]);
+          }
           if (sql.includes('pg_advisory_xact_lock')) {
             seatLocks.push(String(params[0]));
             return Promise.resolve([]);
+          }
+          if (sql.includes('FOR UPDATE')) {
+            seatLocks.push('key packages');
+            return Promise.resolve([]);
+          }
+          if (sql.trim().startsWith('SELECT "groupId"')) {
+            const groups = groupReads.shift() ?? ['g-1', 'g-2'];
+            return Promise.resolve(groups.map((groupId) => ({ groupId })));
           }
           txSteps.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
           // The two key groups of the device's three groups.
@@ -95,6 +115,35 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     service = module.get(MessagingService);
   });
 
+  it('takes every seat lock, sorted, then the key packages, before it deletes anything', async () => {
+    groupReads = [
+      ['g-a', 'g-b'],
+      ['g-a', 'g-b'],
+    ];
+    await service.purgeDeviceFootprint('bob', 'b1');
+
+    expect(seatLocks.slice(0, 3)).toEqual(['seat:g-a', 'seat:g-b', 'key packages']);
+    expect(txSteps[0]).toBe('DELETE KeyPackage');
+  });
+
+  it('a seat admitted during the purge whose lock is busy rolls the purge back - nothing deleted', async () => {
+    groupReads = [['g-a'], ['g-a', 'g-new']];
+    tryLockFree = false;
+    await expect(service.purgeDeviceFootprint('bob', 'b1')).rejects.toBeInstanceOf(SeatLockBusy);
+
+    expect(seatLocks).toEqual(['seat:g-a', 'key packages', 'try:seat:g-new']);
+    expect(txDeletes).toEqual([]);
+    expect(redis.srem).not.toHaveBeenCalled();
+  });
+
+  it('a seat admitted during the purge whose lock is free is locked and purged with the rest', async () => {
+    groupReads = [['g-a'], ['g-a', 'g-new']];
+    await service.purgeDeviceFootprint('bob', 'b1');
+
+    expect(seatLocks.slice(0, 3)).toEqual(['seat:g-a', 'key packages', 'try:seat:g-new']);
+    expect(txSteps[0]).toBe('DELETE KeyPackage');
+  });
+
   it('deletes every row of the device in one transaction, its key packages first', async () => {
     const purged = await service.purgeDeviceFootprint('bob', 'b1');
 
@@ -116,9 +165,21 @@ describe('MessagingService - purgeDeviceFootprint', () => {
 
     // One transaction for the rows, then one per group for its route.
     expect(transaction).toHaveBeenCalledTimes(3);
-    expect(seatLocks).toEqual(['seat:g-1', 'seat:g-2']);
+    // The rows' transaction locked g-1 and g-2; each route drop then takes its group's lock again.
+    expect(seatLocks.slice(-2)).toEqual(['seat:g-1', 'seat:g-2']);
     expect(redis.srem).toHaveBeenCalledWith('group:members:g-1', 'bob:b1');
     expect(redis.srem).toHaveBeenCalledWith('group:members:g-2', 'bob:b1');
+  });
+
+  it('a route that fails to drop is accused, the others still drop, and the failure is thrown last', async () => {
+    redis.srem.mockRejectedValueOnce(new Error('redis down'));
+    await expect(service.dropDeviceRoutes('bob', 'b1', ['g-1', 'g-2'])).rejects.toThrow(
+      'redis down'
+    );
+    expect(redis.srem.mock.calls).toEqual([
+      ['group:members:g-1', 'bob:b1'],
+      ['group:members:g-2', 'bob:b1'],
+    ]);
   });
 
   it('keeps the route of a seat written after the purge - the same device id enrolled again', async () => {
@@ -132,8 +193,8 @@ describe('MessagingService - purgeDeviceFootprint', () => {
 
     // Read from the rows the transaction then deletes - a crash in between cannot lose the binding.
     expect(txSteps).toEqual([
-      'DELETE KeyPackage',
       'INSERT INTO dm_revoked_device_groups',
+      'DELETE KeyPackage',
       'DELETE QueuedMessage',
       'DELETE DeviceGroupMembership',
       'DELETE OneTimeKeyPackage',

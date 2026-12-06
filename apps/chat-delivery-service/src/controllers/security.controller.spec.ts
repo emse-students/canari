@@ -525,9 +525,9 @@ describe('SecurityController - resetPin', () => {
     revocationsDelete.mockReset();
     revocationsDelete.mockImplementation(async () => order.push('delete revocations'));
     purgeRows.mockReset();
-    purgeRows.mockImplementation(async (_m: unknown, _u: string, d: string) => {
-      order.push(`purge ${d}`);
-      return { groupIds: [`g-${d}`] };
+    purgeRows.mockImplementation(async (_m: unknown, _u: string, devices: string[]) => {
+      order.push(`purge ${devices.join(',')}`);
+      return new Map(devices.map((d) => [d, { groupIds: [`g-${d}`] }]));
     });
     dropRoutes.mockReset();
     dropRoutes.mockImplementation(async (_u: string, d: string) => {
@@ -585,8 +585,8 @@ describe('SecurityController - resetPin', () => {
       'delete verifier',
       'delete revocations',
       'find devices',
-      'purge d1',
-      'purge d2',
+      // ALL the devices in one call: the purge takes its locks across them in the one order.
+      'purge d1,d2',
       'commit',
       'routes d1',
       'routes d2',
@@ -630,12 +630,13 @@ describe('SecurityController - resetPin', () => {
   });
 
   it('a purge that fails fails the whole reset - nothing committed, no route dropped, nobody told', async () => {
-    purgeRows.mockImplementation(async (_m: unknown, _u: string, d: string) => {
-      order.push(`purge ${d}`);
-      if (d === 'd2') throw new Error('db down');
-      return { groupIds: [] };
+    purgeRows.mockImplementation(async () => {
+      throw new Error('db down');
     });
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toThrow('db down');
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('rolled back, nothing done'));
+    logged.mockRestore();
     expect(order).not.toContain('commit');
     expect(dropRoutes).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();

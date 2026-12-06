@@ -1371,16 +1371,33 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   of #4373), and the re-enrolled asking device lost its key package and push token, left
   un-invitable (`no_key_package`) and unpushed, silently (review of #4486). A revocation recorded
   after the commit is never cleared either.
+- **The purge takes its locks in THE ONE ORDER of `utils/seat-eviction.ts`, for all the devices in
+  one call**: the seat locks of every group they hold a seat or a queued row in, sorted by group id;
+  then their key packages `FOR UPDATE` in device order (`heldKeyPackages` reads them `FOR SHARE` in
+  the same order); then the groups re-read - a seat an admit committed in between adds a group whose
+  lock is TRIED, never awaited (an admit holding it may wait on those key packages), a busy one
+  rolling the reset back (`SeatLockBusy`); then the rows device by device. Purged one device at a
+  time, the transaction held one device's rows while it waited for the next, and an admit reading
+  both key packages, or an eviction deleting the person's queue, could close a cycle with it (second
+  review of #4486). Holding the seat locks also means no send writes a queued row for a seat the
+  purge deletes. A failed reset transaction is accused once, `rolled back, nothing done`.
 - **Only the Redis routes follow the commit** (`MessagingService.dropDeviceRoutes`), one per group
   the purged seats were in, each under the group's seat lock against a re-read: a seat found
   `active` was written after the purge (the asking device seated again) and keeps its route; any
-  other route goes, and a seat written later routes itself after it (`routeActiveSeat`). A failed
-  route drop is accused and answered 5xx; the purge itself cannot fail after the commit any more.
+  other route goes, and a seat written later routes itself after it (`routeActiveSeat`). Each group
+  is its own try: a failed drop is accused, the others still drop, and the reset answers 5xx; the
+  purge itself cannot fail after the commit any more. The stale-device GC purges each device in its
+  own try too.
 - Held by `pin-reset-attempt.integration.spec.ts`, against the REAL row purge: a device enrolled the
   moment the reset transaction resolves - a new one and the asking one under its own id - keeps its
   key package, one-time prekey, push token, seat and route, and a revocation recorded then stays,
-  with and without an attempt (both cases fail on a purge run after the commit). The order case in
-  `security.controller.spec.ts` pins every delete before the commit and the routes after it.
+  with and without an attempt (both cases fail on a purge run after the commit); a purge failing on
+  the second device (a trigger refusing its push token delete) leaves the verifier, the revocations
+  and every row intact, the fence `fenced`, the salt unchanged; an admit of both devices racing a
+  reset - into a held group and a new one, pinned until the reset is seen waiting on it
+  (`pg_blocking_pids`) and free - always completes on both sides with no orphan seat. The order case
+  in `security.controller.spec.ts` pins every delete before the commit and the routes after it;
+  `messaging.purge-device-footprint.spec.ts` pins the locks before any delete.
 - An attempt's row is pruned 90 days after it was made (`prunePinResetAttempts`, daily): past that
   window a pruned row decides nothing a client can meet (`deletePinResetAttemptsPastRetention`
   says why).
