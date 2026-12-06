@@ -114,7 +114,17 @@ export class AvatarService {
       'MIGALLERY_API_URL',
       'https://gallery.mitv.fr'
     );
-    this.avatarApiKey = this.configService.get<string>('MIGALLERY_API_KEY', '');
+    const ownKey = this.configService.get<string>('MIGALLERY_AVATAR_API_KEY', '');
+    const legacyKey = this.configService.get<string>('MIGALLERY_API_KEY', '');
+    this.avatarApiKey = ownKey || legacyKey;
+    if (!ownKey && legacyKey) {
+      // A SIGNAL, never a path: the shared key reaches every MiGallery purpose, so narrowing it for
+      // one breaks the other (2026-12-06). Removal condition: docs/wiki/legacy-compatibility.md.
+      this.logger.warn(
+        'MIGALLERY_AVATAR_API_KEY is not set: using the shared legacy MIGALLERY_API_KEY; ' +
+          'set MIGALLERY_AVATAR_API_KEY'
+      );
+    }
     // Throws (the process refuses to boot) when a directory is named on a non-dev estate.
     this.devAvatars = loadDevAvatars(
       this.configService.get<string>('DEV_AVATAR_OVERRIDE_DIR'),
@@ -129,7 +139,7 @@ export class AvatarService {
 
     if (!this.avatarApiKey) {
       this.logger.warn(
-        'MIGALLERY_API_KEY is not set - this estate has no avatar provider, so every avatar ' +
+        'MIGALLERY_AVATAR_API_KEY is not set - this estate has no avatar provider, so every avatar ' +
           'answers as absent and clients draw initials. Announced ONCE here rather than per ' +
           'request: it cannot change while this process lives.'
       );

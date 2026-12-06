@@ -760,12 +760,38 @@ const galleryLogger = new Logger('LinkPreview');
 
 /** Whether the absent key was already reported by this process (it cannot change while it lives). */
 let galleryKeyMissingReported = false;
+/** Whether the shared legacy key was already reported as in use (once per process). */
+let galleryLegacyKeyReported = false;
+
+/**
+ * The key for MiGallery's album preview: `MIGALLERY_PREVIEW_API_KEY`, else, for the transition only,
+ * the shared legacy `MIGALLERY_API_KEY` - said ONCE at WARN, because using it is a signal that the
+ * split is not finished (removal condition: docs/wiki/legacy-compatibility.md).
+ */
+export function resolveGalleryPreviewKey(): string {
+  const own = process.env.MIGALLERY_PREVIEW_API_KEY || '';
+  if (own) return own;
+  const legacy = process.env.MIGALLERY_API_KEY || '';
+  if (legacy && !galleryLegacyKeyReported) {
+    galleryLegacyKeyReported = true;
+    galleryLogger.warn(
+      '[LINK_PREVIEW] MIGALLERY_PREVIEW_API_KEY is not set: using the shared legacy MIGALLERY_API_KEY; set MIGALLERY_PREVIEW_API_KEY'
+    );
+  }
+  return legacy;
+}
+
+/** Test seam: forgets the once-per-process reports. */
+export function resetGalleryKeyReportsForTests(): void {
+  galleryKeyMissingReported = false;
+  galleryLegacyKeyReported = false;
+}
 
 /**
  * Fetches a link-preview payload for a MiGallery album URL, for EVERY visibility, private included.
  *
- * Reads MiGallery's `GET /api/albums/[id]/preview` with `MIGALLERY_API_URL` / `MIGALLERY_API_KEY`
- * (a READ-scoped key): name, date, location and visibility, never the album's grant lists. It used
+ * Reads MiGallery's `GET /api/albums/[id]/preview` with `MIGALLERY_API_URL` / `MIGALLERY_PREVIEW_API_KEY`
+ * (a `preview`-scoped key): name, date, location and visibility, never the album's grant lists. It used
  * to read `/api/albums/[id]/info`, which also returns those lists and became the staff's in
  * MiGallery v2.23.1: the read key got `403 Write or Admin scope required`, this function returned
  * null without a word, and every album link fell to the HTML of a page that sends an anonymous
@@ -805,7 +831,7 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
     /\/$/,
     ''
   );
-  const apiKey = process.env.MIGALLERY_API_KEY || '';
+  const apiKey = resolveGalleryPreviewKey();
 
   if (!apiKey) {
     // A state of the estate read from its environment, fixed for the life of the process: said
@@ -813,7 +839,7 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
     if (!galleryKeyMissingReported) {
       galleryKeyMissingReported = true;
       galleryLogger.warn(
-        '[LINK_PREVIEW] MIGALLERY_API_KEY is not set: every MiGallery album card falls back to the page'
+        '[LINK_PREVIEW] MIGALLERY_PREVIEW_API_KEY is not set: every MiGallery album card falls back to the page'
       );
     }
     return null;
@@ -842,7 +868,7 @@ export async function fetchMiGalleryPreview(targetUrl: URL): Promise<{
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       galleryLogger.error(
-        `[LINK_PREVIEW] MiGallery refused the album preview (${res.status}): MIGALLERY_API_KEY must hold the read scope - falling back to the page`
+        `[LINK_PREVIEW] MiGallery refused the album preview (${res.status}): MIGALLERY_PREVIEW_API_KEY must hold the preview scope - falling back to the page`
       );
     } else if (res.status === 404 && data.code === MIGALLERY_ALBUM_NOT_FOUND) {
       galleryLogger.warn('[LINK_PREVIEW] MiGallery knows no such album (/albums/{uuid}, 404)');

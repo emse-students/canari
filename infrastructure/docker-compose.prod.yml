@@ -312,6 +312,10 @@ services:
       SOCIAL_SERVICE_URL: http://mesh:3014
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-}
       MIGALLERY_API_URL: ${MIGALLERY_API_URL:-https://gallery.mitv.fr}
+      # One key per MiGallery purpose (2026-12-06: narrowing the shared one cut avatars for 18 min).
+      # The shared MIGALLERY_API_KEY is read ONLY while the own key is unset, with a boot WARN
+      # (legacy-compatibility.md#the-shared-migallery-key-2026-12-06).
+      MIGALLERY_PREVIEW_API_KEY: ${MIGALLERY_PREVIEW_API_KEY:-}
       MIGALLERY_API_KEY: ${MIGALLERY_API_KEY:-}
       # Server-side Safe Browsing lookup for shared links (WP-SAFELINK-1). Optional and
       # fails open: unset means no check, never a blocked link.
@@ -539,6 +543,7 @@ services:
       SKY_API_URL: ${SKY_API_URL:-https://sky.emse.fr}
       SKY_API_KEY: ${SKY_API_KEY:-}
       MIGALLERY_API_URL: ${MIGALLERY_API_URL:-https://gallery.mitv.fr}
+      MIGALLERY_AVATAR_API_KEY: ${MIGALLERY_AVATAR_API_KEY:-}
       MIGALLERY_API_KEY: ${MIGALLERY_API_KEY:-}
       # PRODUCTION ONLY (WP4): the authentik service account that writes a person's profile. Dev holds
       # none and refuses the edit with a typed error, because both estates share ONE MiConnect.

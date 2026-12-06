@@ -421,6 +421,20 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The shared MiGallery key (2026-12-06)
+
+**Site:** `AvatarService` (core-service, `MIGALLERY_AVATAR_API_KEY || MIGALLERY_API_KEY`) and
+`resolveGalleryPreviewKey` (chat-delivery `url-guard.ts`, `MIGALLERY_PREVIEW_API_KEY || MIGALLERY_API_KEY`),
+each logging WARN once when it takes the shared key; plus the `MIGALLERY_API_KEY` lines of both
+compose files, `.env.example`, `env-manifest.tsv`, the two workflows and `MIGRATION.md`.
+**Why it exists:** one key read by two services meant narrowing it for one purpose broke the other
+(avatars `403` for 18 minutes, 2026-12-06). The split needs two keys minted by a human, so the code
+accepts the old one until they exist, as a signal and not a path.
+**Removal condition:** `MIGALLERY_AVATAR_API_KEY` and `MIGALLERY_PREVIEW_API_KEY` are set in production
+AND dev (a deploy with no `legacy MIGALLERY_API_KEY` WARN in either service's boot log), then the old
+key is deleted in MiGallery and in GitHub. The removal is minutes of code; the owner's steps are in
+[MIGRATION](../../infrastructure/MIGRATION.md).
+
 ### Removal once every account has opened its state on a build with KILL-2 - the `localStorage` ledger migration (#2515)
 
 `mls-client/stateLedgerMigration.ts` moves the seen-ciphertext marks

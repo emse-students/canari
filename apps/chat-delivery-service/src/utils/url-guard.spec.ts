@@ -14,6 +14,7 @@ import {
   galleryWideCoverFor,
   fetchMiGalleryPreview,
   LINK_PREVIEW_USER_AGENT,
+  resetGalleryKeyReportsForTests,
 } from './url-guard';
 
 describe('isPrivateIpAddress', () => {
@@ -391,7 +392,8 @@ describe('MiGallery album cover', () => {
 
   describe('fetchMiGalleryPreview', () => {
     const realFetch = global.fetch;
-    const realKey = process.env.MIGALLERY_API_KEY;
+    const realKey = process.env.MIGALLERY_PREVIEW_API_KEY;
+    const realLegacyKey = process.env.MIGALLERY_API_KEY;
     const realBase = process.env.MIGALLERY_API_URL;
     let warn: jest.SpyInstance;
     let error: jest.SpyInstance;
@@ -399,7 +401,9 @@ describe('MiGallery album cover', () => {
     let fetchMock: jest.Mock;
 
     beforeEach(() => {
-      process.env.MIGALLERY_API_KEY = 'test-key';
+      process.env.MIGALLERY_PREVIEW_API_KEY = 'test-key';
+      delete process.env.MIGALLERY_API_KEY;
+      resetGalleryKeyReportsForTests();
       delete process.env.MIGALLERY_API_URL;
       warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -410,8 +414,10 @@ describe('MiGallery album cover', () => {
       warn.mockRestore();
       error.mockRestore();
       debug.mockRestore();
-      if (realKey === undefined) delete process.env.MIGALLERY_API_KEY;
-      else process.env.MIGALLERY_API_KEY = realKey;
+      if (realKey === undefined) delete process.env.MIGALLERY_PREVIEW_API_KEY;
+      else process.env.MIGALLERY_PREVIEW_API_KEY = realKey;
+      if (realLegacyKey === undefined) delete process.env.MIGALLERY_API_KEY;
+      else process.env.MIGALLERY_API_KEY = realLegacyKey;
       if (realBase === undefined) delete process.env.MIGALLERY_API_URL;
       else process.env.MIGALLERY_API_URL = realBase;
     });
@@ -437,6 +443,33 @@ describe('MiGallery album cover', () => {
       expect(fetchMock.mock.calls[0][1].headers['x-api-key']).toBe('test-key');
     });
 
+    it('reads its own key, never the shared one, when both are set', async () => {
+      process.env.MIGALLERY_API_KEY = 'shared-key';
+      answerWith(200, { name: 'Gala', date: '2026-05-15', visibility: 'unlisted' });
+      await preview();
+      expect(fetchMock.mock.calls[0][1].headers['x-api-key']).toBe('test-key');
+      expect(logged(warn)).not.toContain('legacy');
+    });
+
+    it('falls back to the shared legacy key at WARN, once per process', async () => {
+      delete process.env.MIGALLERY_PREVIEW_API_KEY;
+      process.env.MIGALLERY_API_KEY = 'shared-key';
+      answerWith(200, { name: 'Gala', date: '2026-05-15', visibility: 'unlisted' });
+      await preview();
+      await preview();
+      expect(fetchMock.mock.calls[0][1].headers['x-api-key']).toBe('shared-key');
+      expect(logged(warn).match(/shared legacy MIGALLERY_API_KEY/g)).toHaveLength(1);
+    });
+
+    it('says once that it has no key at all, and asks nothing', async () => {
+      delete process.env.MIGALLERY_PREVIEW_API_KEY;
+      answerWith(200, {});
+      expect(await preview()).toBeNull();
+      expect(await preview()).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(logged(warn).match(/MIGALLERY_PREVIEW_API_KEY is not set/g)).toHaveLength(1);
+    });
+
     it('gives a PRIVATE album its whole card: title, date and place, and the wide cover', async () => {
       answerWith(200, {
         name: 'Gala',
@@ -456,7 +489,7 @@ describe('MiGallery album cover', () => {
     it('accuses a refused key at ERROR, naming the read scope and the status', async () => {
       answerWith(403, { message: 'Read, Write or Admin scope required' });
       expect(await preview()).toBeNull();
-      expect(logged(error)).toMatch(/refused the album preview \(403\).*read scope/);
+      expect(logged(error)).toMatch(/refused the album preview \(403\).*preview scope/);
     });
 
     it('tells a MiGallery with no preview route from an album it does not know', async () => {
