@@ -1421,6 +1421,10 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         prefix: '[CRON] reclaimExpiredKeyPackages',
         items: 'device(s) holding an expired last-resort package',
       },
+      [REPORT_KINDS.pushSecretRefused]: {
+        prefix: '[PUSH_SECRET]',
+        items: 'device(s) refused for want of a push row after their session ended',
+      },
       [REPORT_KINDS.deepQueue]: {
         prefix: '[CRON] reportQueueDepth',
         items: 'device(s) with a runaway undelivered queue',

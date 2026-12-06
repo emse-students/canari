@@ -3849,8 +3849,10 @@ necessary (one line, at the level its cause deserves) or was a repeat of one fac
   typed 403 is the expected answer and the device registers afresh at its next sign-in. A device whose
   session is LIVE and whose row is missing lost it to something else (a gone token, an eviction, the
   90-day sweep). The guard now reads the session row and the build the device last stated
-  (`readMissingRowEvidence`): `session=ended` is one INFO line, `session=live` (or `unread`) stays a
-  WARN carrying `build=`. `reason=mismatch` is the iOS launch race already filed
+  (`readMissingRowEvidence`): `session=ended` is ONE INFO line per device and episode (ledger kind
+  `push_secret_refused`, released by the device's next `/register`), however often a caller asks again;
+  `session=live` (or `unread`) stays a WARN on every call, carrying `build=`. The iOS callers are not shown
+  to stop on the typed 403 ([entry](../backlog.d/p3-native-push-secret-callers-after-a-typed-refusal.md)). `reason=mismatch` is the iOS launch race already filed
   ([entry](../backlog.d/p3-ios-launch-push-refresh-races-register-and-its-secret.md)), unchanged.
 - **FCM `registration-token-not-registered`.** The purge existed at every send site (message, welcome
   request, social, ring, mail-check; an allowlist of two codes, by id AND token). What was noisy was two

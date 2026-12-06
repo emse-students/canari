@@ -114,6 +114,11 @@ describe('isPreGuardNativeRefresh', () => {
     expect(isPreGuardNativeRefresh(IOS, '1.9.0-alpha.5')).toBe(false);
   });
 
+  it('never excuses a broken stamp: 0.0.0 or an unparseable version is a current build gone wrong', () => {
+    expect(isPreGuardNativeRefresh(IOS, '0.0.0')).toBe(false);
+    expect(isPreGuardNativeRefresh(IOS, 'dev')).toBe(false);
+  });
+
   it('never excuses the cookie path, whatever the version: an empty jar is its own witness', () => {
     expect(isPreGuardNativeRefresh(ANDROID, '1.8.3')).toBe(false);
     expect(isPreGuardNativeRefresh(undefined, '1.8.3')).toBe(false);

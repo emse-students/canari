@@ -1031,9 +1031,7 @@ export function activationRefusalException(
     reason === 'not_entitled' ||
     reason === 'departed'
     ? new ForbiddenException(
-        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', {
-          reason,
-        })
+        refusalBody(RefusalCode.NOT_A_MEMBER, 'This device holds no seat in this group', { reason })
       )
     : new BadRequestException(`Device is not addressable: ${reason}`);
 }

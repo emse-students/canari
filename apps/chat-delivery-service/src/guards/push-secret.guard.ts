@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { PushToken } from '../entities/push-token.entity';
 import { sanitizeQueryValue } from '../utils/sanitize';
+import { claimAccusation, REPORT_KINDS } from '../utils/report-accusations';
 
 /**
  * The request field {@link PushSecretGuard} writes once the PushSecret is proven: the user it
@@ -77,6 +78,36 @@ export async function readMissingRowEvidence(
 }
 
 /**
+ * The one INFO line of a refusal whose session ended, once per device and episode. A ledger that
+ * cannot be written is logged and the line is printed anyway: the evidence is never lost to save a line.
+ */
+async function logSessionEndedRefusalOnce(
+  pushTokenRepo: Repository<PushToken>,
+  logger: Logger,
+  line: string,
+  userId: string,
+  deviceId: string,
+  evidence: MissingRowEvidence
+): Promise<void> {
+  let first = true;
+  try {
+    first = await claimAccusation(
+      pushTokenRepo.manager,
+      REPORT_KINDS.pushSecretRefused,
+      `${userId}/${deviceId}`,
+      'session-ended'
+    );
+  } catch (e) {
+    logger.warn(`[PUSH_SECRET] the once-per-episode ledger could not be written: ${String(e)}`);
+  }
+  if (first) {
+    logger.log(
+      `${line} session=ended build=${evidence.build} (expected: its session ended; said once until it registers again)`
+    );
+  }
+}
+
+/**
  * Verifies a `PushSecret` header against the secret stored for `userId:deviceId`, and throws a
  * `403` typed {@link PUSH_SECRET_REJECTED} on any failure. THE one implementation: the push
  * controller's routes and {@link PushSecretGuard} both call it.
@@ -104,8 +135,10 @@ export async function verifyPushSecret(
     const line = `[PUSH_SECRET] rejected user=${userId} device=${deviceId} reason=no_stored_secret`;
     if (evidence.sessionLive === false) {
       // EXPECTED: the session ended and took the registration with it; nothing to fix, the device
-      // registers afresh at its next sign-in.
-      logger.log(`${line} session=ended build=${evidence.build} (expected: its session ended)`);
+      // registers afresh at its next sign-in. Said ONCE per device per episode (ledger, released by
+      // the device's next registration): a caller that keeps asking after the typed refusal must not
+      // turn one fact into a line per call.
+      await logSessionEndedRefusalOnce(pushTokenRepo, logger, line, userId, deviceId, evidence);
     } else {
       logger.warn(
         `${line} session=${evidence.sessionLive === null ? 'unread' : 'live'} build=${evidence.build}`

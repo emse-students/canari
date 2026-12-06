@@ -2,6 +2,11 @@
 
 import { Logger } from '@nestjs/common';
 import { verifyPushSecret, PUSH_SECRET_REJECTED } from './push-secret.guard';
+import {
+  memoryAccusationLedger,
+  type MemoryAccusationLedger,
+} from '../testing/memoryAccusationLedger';
+import { REPORT_KINDS, releaseAccusation } from '../utils/report-accusations';
 
 /**
  * `reason=no_stored_secret` has two causes the log used to word alike: a device whose session ended
@@ -13,18 +18,23 @@ describe('verifyPushSecret - a missing push row', () => {
   let warn: jest.SpyInstance;
   let log: jest.SpyInstance;
 
+  let ledger: MemoryAccusationLedger;
+  /** The evidence read answers `evidence`; every ledger statement goes to the in-memory ledger. */
   const repo = (evidence: unknown) =>
     ({
       findOne: jest.fn().mockResolvedValue(null),
       manager: {
-        query:
-          evidence instanceof Error
-            ? jest.fn().mockRejectedValue(evidence)
-            : jest.fn().mockResolvedValue([evidence]),
+        query: jest.fn((sql: string, params?: unknown[]) => {
+          if (sql.includes('report_accusations')) return ledger.query(sql, params);
+          return evidence instanceof Error ? Promise.reject(evidence) : Promise.resolve([evidence]);
+        }),
       },
     }) as never;
 
+  afterEach(() => jest.restoreAllMocks());
+
   beforeEach(() => {
+    ledger = memoryAccusationLedger();
     warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
     log = jest.spyOn(logger, 'log').mockImplementation(() => undefined);
   });
@@ -62,5 +72,35 @@ describe('verifyPushSecret - a missing push row', () => {
     ).rejects.toBeDefined();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('session=unread'));
+  });
+
+  it('says a session-ended refusal ONCE per device however often the caller asks, and again after it registers', async () => {
+    const r = repo({ sessionLive: false, build: '1.8.3' });
+    for (let call = 0; call < 5; call++) {
+      await verifyPushSecret(r, logger, 'PushSecret s', 'u1', 'd1').catch(() => undefined);
+    }
+    expect(log).toHaveBeenCalledTimes(1);
+
+    // Another device is its own episode.
+    await verifyPushSecret(r, logger, 'PushSecret s', 'u1', 'd2').catch(() => undefined);
+    expect(log).toHaveBeenCalledTimes(2);
+
+    // The device registers afresh: the episode ends, the next refusal is named again.
+    await releaseAccusation(
+      (r as unknown as { manager: { query: never } }).manager,
+      REPORT_KINDS.pushSecretRefused,
+      'u1/d1'
+    );
+    await verifyPushSecret(r, logger, 'PushSecret s', 'u1', 'd1').catch(() => undefined);
+    expect(log).toHaveBeenCalledTimes(3);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('never silences a live-session refusal: every call is a WARN', async () => {
+    const r = repo({ sessionLive: true, build: '1.8.7' });
+    for (let call = 0; call < 3; call++) {
+      await verifyPushSecret(r, logger, 'PushSecret s', 'u1', 'd1').catch(() => undefined);
+    }
+    expect(warn).toHaveBeenCalledTimes(3);
   });
 });

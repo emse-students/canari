@@ -34,6 +34,7 @@ export const REPORT_KINDS = {
   staleBase: 'stale_base',
   deepQueue: 'deep_queue',
   expiredLastResort: 'expired_last_resort',
+  pushSecretRefused: 'push_secret_refused',
 } as const;
 
 /** One of {@link REPORT_KINDS}. */
@@ -192,4 +193,43 @@ export async function summarizeAccusations(
     );
   }
   return out;
+}
+
+/**
+ * Claims ONE event-driven accusation: true when this call is the first to name `id` in `state` since
+ * it was last released, false when it was already named so.
+ *
+ * FOR A FACT THAT ARRIVES AS A REQUEST, NOT AS A REPORT'S RUN. {@link settleAccusations} releases every
+ * item a run does not name, which is right for an hourly report and wrong here: a refused request names
+ * one device and says nothing of the others. The release is therefore explicit
+ * ({@link releaseAccusation}), called by the event that ends the episode. The same single statement as
+ * the report's claim, so two replicas refusing the same device at once accuse it once.
+ */
+export async function claimAccusation(
+  db: Queryable,
+  report: ReportKind,
+  id: string,
+  state: string
+): Promise<boolean> {
+  const rows = (await db.query(
+    `INSERT INTO report_accusations (report, "itemId", state) VALUES ($1, $2, $3)
+     ON CONFLICT (report, "itemId") DO UPDATE
+        SET state = EXCLUDED.state, "accusedAt" = now()
+      WHERE report_accusations.state IS DISTINCT FROM EXCLUDED.state
+     RETURNING "itemId"`,
+    [report, id, state]
+  )) as { itemId: string }[];
+  return rows.length > 0;
+}
+
+/** Ends an event-driven accusation's episode, so the next occurrence is named again. Idempotent. */
+export async function releaseAccusation(
+  db: Queryable,
+  report: ReportKind,
+  id: string
+): Promise<void> {
+  await db.query(`DELETE FROM report_accusations WHERE report = $1 AND "itemId" = $2`, [
+    report,
+    id,
+  ]);
 }

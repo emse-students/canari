@@ -30,7 +30,13 @@ export function memoryAccusationLedger(
     query(sql: string, params: unknown[] = []) {
       const text = sql.trim();
       if (text.startsWith('INSERT INTO report_accusations')) {
-        const [report, ids, states] = params as [string, string[], string[]];
+        const [report, rawIds, rawStates] = params as [
+          string,
+          string | string[],
+          string | string[],
+        ];
+        const ids = Array.isArray(rawIds) ? rawIds : [rawIds];
+        const states = Array.isArray(rawStates) ? rawStates : [rawStates];
         const table = of(report);
         const written: { itemId: string }[] = [];
         ids.forEach((id, i) => {
@@ -39,6 +45,14 @@ export function memoryAccusationLedger(
           written.push({ itemId: id });
         });
         return Promise.resolve(written);
+      }
+      if (
+        text.startsWith('INSERT INTO report_accusations') === false &&
+        text.startsWith('DELETE FROM report_accusations')
+      ) {
+        const [report, id] = params as [string, string];
+        of(report).delete(id);
+        return Promise.resolve([]);
       }
       if (text.startsWith('WITH gone AS (') && text.includes('DELETE FROM report_accusations')) {
         const [report, ids] = params as [string, string[]];

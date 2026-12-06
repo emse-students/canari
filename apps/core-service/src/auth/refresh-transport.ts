@@ -125,7 +125,8 @@ export const NATIVE_LAUNCH_GUARD_FLOOR = '1.8.6-alpha.1';
  * 43 of those on `1.8.3`). That population cannot be fixed from here - the build is on the device -
  * and the refusal it earns is the right answer, so the line says nothing a reader can act on: it
  * names an old build, and old builds leave as people update. `client=` is the discriminator the
- * server already holds, and `unstated` is older still (the parameter predates the guard).
+ * server already holds, and `unstated` is older still (the parameter predates the guard by months). A version that is `0.0.0` or
+ * does not parse is a broken stamp on a current build, and stays a WARN.
  *
  * ONLY the body-transport origin: on `http://tauri.localhost` (Android) the credential is the cookie
  * jar's, which the page cannot see, so an empty jar is the cookie path's own witness whatever the
@@ -141,6 +142,11 @@ export function isPreGuardNativeRefresh(
 ): boolean {
   if (!origin || !(BODY_TRANSPORT_ORIGINS as readonly string[]).includes(origin)) return false;
   const stated = clientVersion?.trim();
+  // ABSENT is a build older than the parameter itself (sent by every build since 2026-08-28).
   if (!stated) return true;
+  // A stamp that is missing or unreadable is what a CURRENT build with a broken release stamp sends
+  // (`getClientAppVersion()` falls back to '0.0.0'): never excused, so a broken stamp cannot hide the
+  // defect this line exists to name.
+  if (!/^\d+\.\d+\.\d+/.test(stated) || /^0\.0\.0(?:[-+]|$)/.test(stated)) return false;
   return compareSemver(stated, NATIVE_LAUNCH_GUARD_FLOOR) < 0;
 }
