@@ -72,10 +72,38 @@ export async function changeAdminFlag(opts: {
   }
 }
 
-/** The journal, newest first. Throws on a transport or status failure: the caller says so. */
-export async function fetchAdminFlagJournal(): Promise<AdminFlagJournalRow[]> {
-  Log.d('admin.flag journal fetch');
-  const res = await apiFetch(`${coreUrl()}/api/users/admin/flag-journal`);
+/** One page of the journal and the cursor of the next (`null` on the last). */
+export interface AdminFlagJournalPage {
+  rows: AdminFlagJournalRow[];
+  next: string | null;
+}
+
+/**
+ * One page of the journal, newest first; `cursor` is the previous page's `next`. Throws on a
+ * transport or status failure: the caller says so.
+ */
+export async function fetchAdminFlagJournal(cursor?: string): Promise<AdminFlagJournalPage> {
+  Log.d(`admin.flag journal fetch paged=${cursor !== undefined}`);
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  const res = await apiFetch(`${coreUrl()}/api/users/admin/flag-journal${query}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as AdminFlagJournalRow[];
+  return (await res.json()) as AdminFlagJournalPage;
+}
+
+/** What the server writes in place of an erased admin's id (`DELETED_ACCOUNT`). */
+const DELETED_ACCOUNT = '[deleted]';
+
+/**
+ * The name the journal shows for an actor or a target: NEVER a bare id. An erased account (the
+ * server's `[deleted]` marker) or one not in the loaded list reads "a deleted account", and a
+ * listed person with no name reads "an unnamed account".
+ */
+export function journalPersonName(
+  id: string,
+  users: readonly { id: string; displayName?: string | null }[]
+): string {
+  if (id === DELETED_ACCOUNT) return m.admin_users_journal_erased_person();
+  const user = users.find((u) => u.id === id);
+  if (!user) return m.admin_users_journal_erased_person();
+  return user.displayName?.trim() || m.admin_users_journal_unnamed_person();
 }

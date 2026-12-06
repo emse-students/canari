@@ -347,7 +347,56 @@ maybe('a user write against PostgreSQL', () => {
       ['it-other-admin', 'granted'],
     ]);
     expect((await rowOf(id))?.admin).toBe(true);
-    expect((await service.listAdminFlagChanges()).filter((r) => r.targetId === id)).toHaveLength(2);
+    expect(
+      (await service.listAdminFlagChanges()).rows.filter((r) => r.targetId === id)
+    ).toHaveLength(2);
+  });
+
+  it('the journal pages on (at, id): every row once, newest first, ties included', async () => {
+    const id = await seed();
+    // Five rows sharing ONE instant, so only the id can tell them apart, plus an older one.
+    for (let i = 0; i < 5; i++) {
+      await ds.query(
+        `INSERT INTO admin_flag_changes ("actorId", "targetId", "action", "at")
+         VALUES ('it-page-actor', $1, 'granted', '2026-12-01T10:00:00.123456Z')`,
+        [id]
+      );
+    }
+    await ds.query(
+      `INSERT INTO admin_flag_changes ("actorId", "targetId", "action", "at")
+       VALUES ('it-page-actor', $1, 'removed', '2026-11-30T10:00:00.000001Z')`,
+      [id]
+    );
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await service.listAdminFlagChanges({ limit: 2, cursor });
+      pages++;
+      for (const r of page.rows) if (r.actorId === 'it-page-actor') seen.push(r.id);
+      cursor = page.next ?? undefined;
+    } while (cursor);
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(new Set(seen).size).toBe(6);
+    expect(seen).toHaveLength(6);
+    // Newest first: the five tied rows (descending id) before the older one.
+    const tied = seen.slice(0, 5);
+    expect([...tied].sort().reverse()).toEqual(tied);
+    const rows = (await service.listAdminFlagChanges({ limit: 200 })).rows;
+    expect(rows.find((r) => r.id === seen[5])?.action).toBe('removed');
+    expect(rows.find((r) => r.id === seen[0])?.at).toBe('2026-12-01T10:00:00.123456Z');
+  });
+
+  it('a journal cursor this server did not write is a 400', async () => {
+    await expect(service.listAdminFlagChanges({ cursor: 'not-a-cursor' })).rejects.toMatchObject({
+      status: 400,
+    });
+    const forged = Buffer.from(JSON.stringify({ at: "x'; DROP TABLE users;--", id: 'y' })).toString(
+      'base64url'
+    );
+    await expect(service.listAdminFlagChanges({ cursor: forged })).rejects.toMatchObject({
+      status: 400,
+    });
   });
 
   it('a flag write on a row that is gone changes nothing and journals nothing', async () => {

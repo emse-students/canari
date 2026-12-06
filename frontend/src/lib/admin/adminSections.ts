@@ -155,7 +155,7 @@ const ENTRIES: readonly AdminEntry[] = [
     may: GLOBAL,
   },
   {
-    // PLACEHOLDER until the observatory page (branch feat/admin-observatory) merges: its one row
+    // PLACEHOLDER until the observatory page (PR #4513) merges: its one row
     // will replace this key, usage and storage; until then it opens the status page.
     key: 'observatory',
     href: '/admin/status',

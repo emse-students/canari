@@ -19,6 +19,7 @@
   import {
     changeAdminFlag,
     fetchAdminFlagJournal,
+    journalPersonName,
     type AdminFlagJournalRow,
   } from '$lib/admin/adminFlag';
 
@@ -38,6 +39,9 @@
   let adminsOnly = $state(false);
   let journal = $state<AdminFlagJournalRow[]>([]);
   let journalError = $state(false);
+  /** The cursor of the next older page, or `null` when the journal is shown whole. */
+  let journalNext = $state<string | null>(null);
+  let journalMoreBusy = $state(false);
 
   const selfId = getSavedUserId();
 
@@ -52,16 +56,34 @@
     });
   });
 
-  const nameOf = (id: string) =>
-    users.find((u) => u.id === id)?.displayName ?? m.admin_users_journal_erased_person();
+  const nameOf = (id: string) => journalPersonName(id, users);
 
+  /** The newest page, replacing what is shown (after a change, a refresh). */
   async function loadJournal() {
     try {
-      journal = await fetchAdminFlagJournal();
+      const page = await fetchAdminFlagJournal();
+      journal = page.rows;
+      journalNext = page.next;
       journalError = false;
     } catch (e) {
       Log.d('admin.users.journal failed', e);
       journalError = true;
+    }
+  }
+
+  /** The next older page, appended: older rows stay reachable past the first page. */
+  async function loadMoreJournal() {
+    if (!journalNext || journalMoreBusy) return;
+    journalMoreBusy = true;
+    try {
+      const page = await fetchAdminFlagJournal(journalNext);
+      journal = [...journal, ...page.rows];
+      journalNext = page.next;
+    } catch (e) {
+      Log.d('admin.users.journal more failed', e);
+      showToast(m.admin_users_journal_load_error(), 'error');
+    } finally {
+      journalMoreBusy = false;
     }
   }
 
@@ -249,6 +271,11 @@
           </li>
         {/each}
       </ul>
+      {#if journalNext}
+        <Button variant="secondary" onclick={loadMoreJournal} loading={journalMoreBusy}>
+          {m.admin_users_journal_more()}
+        </Button>
+      {/if}
     {/if}
   </section>
 </div>

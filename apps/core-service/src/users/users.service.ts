@@ -13,6 +13,12 @@ import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
+import {
+  decodeJournalCursor,
+  encodeJournalCursor,
+  type AdminFlagJournalPage,
+  type AdminFlagJournalRow,
+} from './admin-flag-journal';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
 import {
@@ -556,15 +562,38 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * The journal of platform-admin grants and removals, newest first, `limit` rows (default 50, at
-   * most 200). Global admin only at the route; ids only, the page resolves the names.
+   * One page of the journal of platform-admin grants and removals, newest first, ordered and paged
+   * on `(at, id)` like the catalogue (`/admin/spaces`): a page costs the same at any depth and a row
+   * written meanwhile never shifts the next one. `limit` defaults to 50, at most 200; `cursor` is the
+   * previous page's `next`. The time is read as text at microsecond precision, because a JavaScript
+   * date keeps milliseconds and a cursor rounded that way would skip or repeat rows.
    */
-  async listAdminFlagChanges(limit = 50): Promise<AdminFlagChange[]> {
-    const take = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200);
-    this.logger.debug(`[ADMIN] flag journal read take=${take}`);
-    return this.dataSource
-      .getRepository(AdminFlagChange)
-      .find({ order: { at: 'DESC', id: 'DESC' }, take });
+  async listAdminFlagChanges(
+    opts: { limit?: number; cursor?: string } = {}
+  ): Promise<AdminFlagJournalPage> {
+    const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
+    const after = opts.cursor ? decodeJournalCursor(opts.cursor) : null;
+    this.logger.debug(`[ADMIN] flag journal read take=${take} paged=${after !== null}`);
+    const params: unknown[] = [take + 1];
+    let where = '';
+    if (after) {
+      params.push(after.at, after.id);
+      where = 'WHERE ("at", id) < ($2::timestamptz, $3::uuid)';
+    }
+    const found: AdminFlagJournalRow[] = await this.dataSource.query(
+      `SELECT id, "actorId", "targetId", "action",
+              to_char("at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "at"
+         FROM admin_flag_changes ${where}
+        ORDER BY "at" DESC, id DESC
+        LIMIT $1`,
+      params
+    );
+    const rows = found.slice(0, take);
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next: found.length > take && last ? encodeJournalCursor({ at: last.at, id: last.id }) : null,
+    };
   }
 
   /**

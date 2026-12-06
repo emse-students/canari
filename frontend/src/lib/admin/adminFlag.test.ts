@@ -13,7 +13,7 @@ vi.mock('$lib/stores/confirm.svelte', () => confirm);
 const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('$lib/utils/apiFetch', () => api);
 
-import { changeAdminFlag } from './adminFlag';
+import { changeAdminFlag, journalPersonName } from './adminFlag';
 import { toastStore, dismissToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 
@@ -42,5 +42,20 @@ describe('changeAdminFlag', () => {
     api.apiFetch.mockResolvedValue(new Response('{}', { status: 200 }));
     expect(await changeAdminFlag({ targetId: 'u1', name: 'A', grant: false })).toBe('done');
     expect(api.apiFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('journalPersonName', () => {
+  const users = [
+    { id: 'u1', displayName: 'Ana Dupont' },
+    { id: 'u2', displayName: null },
+  ];
+  it('names a listed person', () => {
+    expect(journalPersonName('u1', users)).toBe('Ana Dupont');
+  });
+  it('never shows an id: erased, unlisted and unnamed accounts read as words', () => {
+    expect(journalPersonName('[deleted]', users)).toBe(m.admin_users_journal_erased_person());
+    expect(journalPersonName('gone-uuid', users)).toBe(m.admin_users_journal_erased_person());
+    expect(journalPersonName('u2', users)).toBe(m.admin_users_journal_unnamed_person());
   });
 });

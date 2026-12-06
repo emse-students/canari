@@ -19,4 +19,5 @@ CREATE TABLE IF NOT EXISTS admin_flag_changes (
 );
 
 CREATE INDEX IF NOT EXISTS "IDX_admin_flag_changes_target" ON admin_flag_changes ("targetId");
-CREATE INDEX IF NOT EXISTS "IDX_admin_flag_changes_at" ON admin_flag_changes ("at" DESC);
+-- The journal is paged newest first on (at, id) (keyset), so the index carries the pair.
+CREATE INDEX IF NOT EXISTS "IDX_admin_flag_changes_at" ON admin_flag_changes ("at" DESC, id DESC);

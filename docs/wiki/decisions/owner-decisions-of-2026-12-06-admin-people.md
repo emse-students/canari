@@ -38,14 +38,14 @@ time ([register C31](../compliance/register-of-processing.md)), and no session, 
 | --- | --- | --- |
 | S1 | Hub regrouped: A traiter, Personnes, Communaute, Observatoire, Configuration, Raccourcis; homogeneous rows | 1.9.1 |
 | S2 | `/admin/users` safe: confirmation, durable journal, toast, Toggle and Button, profile link, admins-only filter | 1.9.1 |
-| S3 | Directory condensed (decision 7) | 1.9.1 |
+| S3 | Directory condensed (decision 7) | shipped in PR #4516 |
 | S4 | Person page v1 on existing endpoints, the redirect, the link from the profile | 1.9.1 |
 | S5 | Server paged admin search, summary, profile changes (register C1 line) | 1.9.2 |
 | S6 | Queues folded in as views, redirects | 1.9.2 |
 | S7 | Tabs filled | 1.9.2 |
 | S8 | Suspension controls and "Voir en tant que" | 1.10.0 |
 
-Each slice has an entry in `backlog.d/` until it is built.
+Each slice but S3 has an entry in `backlog.d/` until it is built (S3 lives in its own pull request).
 
 ## Facts the study found
 
@@ -59,8 +59,8 @@ Each slice has an entry in `backlog.d/` until it is built.
 - D51 keeps e-mail and last sign-in disclosure on the Alumni duplicates page only (register C1): it
   stays ONLY in the Identite Alumni tab.
 - The observatory row (`/admin/status`, `/admin/usage`, `/admin/storage` as one) is built on branch
-  `feat/admin-observatory`; until its pull request exists the hub carries a placeholder `observatory`
-  row pointing at `/admin/status`.
+  PR #4513; until it merges the hub carries a placeholder `observatory` row pointing at
+  `/admin/status`.
 
 ## Sources
 

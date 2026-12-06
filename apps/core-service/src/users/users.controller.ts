@@ -682,15 +682,11 @@ export class UsersController {
    */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Get('admin/flag-journal')
-  async adminFlagJournal(@Query('limit') limit?: string) {
-    const rows = await this.usersService.listAdminFlagChanges(limit ? Number(limit) : undefined);
-    return rows.map((r) => ({
-      id: r.id,
-      actorId: r.actorId,
-      targetId: r.targetId,
-      action: r.action,
-      at: r.at,
-    }));
+  adminFlagJournal(@Query('limit') limit?: string, @Query('cursor') cursor?: string) {
+    return this.usersService.listAdminFlagChanges({
+      limit: limit ? Number(limit) : undefined,
+      cursor: cursor || undefined,
+    });
   }
 
   /** Returns all users with their admin status; requires global admin. */

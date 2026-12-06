@@ -13,6 +13,11 @@ export type AdminFlagAction = 'granted' | 'removed';
  * the rest (`CORE_ERASURE_STATEMENTS`). See migration `043_admin_flag_changes.sql`.
  */
 @Entity('admin_flag_changes')
+// Paged newest first on `(at, id)`. The migration builds it `DESC` and a decorator cannot say so:
+// production and dev never run `synchronize` (off unless TYPEORM_SYNCHRONIZE=1, set only by the
+// local stack and the CI boot probe), so the migration's index is the one that exists there; the
+// ascending one `synchronize` builds elsewhere serves the same ordering backwards.
+@Index('IDX_admin_flag_changes_at', ['at', 'id'])
 export class AdminFlagChange {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -23,7 +28,7 @@ export class AdminFlagChange {
 
   /** The person whose flag changed. */
   @Column({ type: 'varchar', length: 255 })
-  @Index()
+  @Index('IDX_admin_flag_changes_target')
   targetId!: string;
 
   @Column({ type: 'varchar', length: 16 })

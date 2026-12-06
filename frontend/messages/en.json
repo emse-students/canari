@@ -1611,6 +1611,8 @@
   "admin_users_journal_empty": "No change recorded.",
   "admin_users_journal_load_error": "Could not load the journal.",
   "admin_users_journal_erased_person": "a deleted account",
+  "admin_users_journal_unnamed_person": "an unnamed account",
+  "admin_users_journal_more": "Show more",
   "admin_platform_load_error": "Unable to load the configuration",
   "admin_platform_save_needs_load": "The configuration could not be loaded: reload it before saving.",
   "admin_platform_save_error": "Could not save",

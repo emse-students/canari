@@ -627,7 +627,7 @@ when declined or failed, and a toast - never a timer - to tell it. The server wr
 column and one row of `admin_flag_changes` (migration 043: actor, target, `granted`/`removed`, time)
 in ONE transaction (`UsersService.setAdmin`), so a row exists exactly when the flag changed; the
 actor is the authenticated caller, never a body field. `GET /api/users/admin/flag-journal` (global
-admin) serves it newest first, ids only, and the page lists it under the people. The rows are covered
+admin) serves it newest first, ids only, in keyset pages on `(at, id)` (`{ rows, next }`, 50 a page, the time kept at microsecond precision; a cursor the server did not write is a 400), and the page lists it under the people with "Afficher plus"; an erased or unlisted person reads "un compte supprimé", never an id. The rows are covered
 by the erasure rule of `profile_changes`: rows about an erased person go, the erased admin's id is
 blanked on the rest ([account-erasure](../../account-erasure.md)).
 

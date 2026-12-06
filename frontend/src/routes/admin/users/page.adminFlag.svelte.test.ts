@@ -60,7 +60,7 @@ beforeEach(() => {
   api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
     if (init?.method === 'PATCH') return json({ ok: true });
     if (url.endsWith('/admin/list')) return json(USERS);
-    if (url.endsWith('/admin/flag-journal')) return json(JOURNAL);
+    if (url.includes('/admin/flag-journal')) return json({ rows: JOURNAL, next: null });
     return json({});
   });
 });
@@ -100,6 +100,8 @@ describe('/admin/users flag change', () => {
     expect(bob.checked).toBe(true);
 
     bob.click();
+    // The click flipped the switch at once; the declined confirmation must put it back.
+    expect(bob.checked).toBe(false);
     await vi.waitFor(() => expect(confirm.showConfirm).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(bob.checked).toBe(true));
     expect(patches()).toHaveLength(0);
@@ -129,12 +131,14 @@ describe('/admin/users flag change', () => {
     api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
       if (init?.method === 'PATCH') return json({}, 500);
       if (url.endsWith('/admin/list')) return json(USERS);
-      return json(JOURNAL);
+      return json({ rows: JOURNAL, next: null });
     });
     const target = await render();
     const ana = switchOf(rowOf(target, 'Ana Dupont'));
 
     ana.click();
+    // Flipped by the click, put back by the failed write.
+    expect(ana.checked).toBe(true);
     await vi.waitFor(() => expect(patches()).toHaveLength(1));
     await vi.waitFor(() => expect(ana.checked).toBe(false));
     expect(toastStore.toasts.map((t) => t.message)).toContain(m.common_generic_error_label());
@@ -166,6 +170,69 @@ describe('/admin/users flag change', () => {
     expect(target.querySelector('[data-testid="admin-flag-journal"]')!.textContent).toContain(
       m.admin_users_journal_granted({ actor: 'Moi Admin', target: 'Bob Martin' })
     );
+  });
+
+  it('names an erased or unlisted actor and target, never a bare id', async () => {
+    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') return json({ ok: true });
+      if (url.endsWith('/admin/list')) return json(USERS);
+      return json({
+        rows: [
+          {
+            id: 'j2',
+            actorId: '[deleted]',
+            targetId: 'ghost-uuid-1234',
+            action: 'removed',
+            at: '2026-12-02T10:00:00Z',
+          },
+        ],
+        next: null,
+      });
+    });
+    const target = await render();
+    const text = target.querySelector('[data-testid="admin-flag-journal"]')!.textContent!;
+    expect(text).toContain(
+      m.admin_users_journal_removed({
+        actor: m.admin_users_journal_erased_person(),
+        target: m.admin_users_journal_erased_person(),
+      })
+    );
+    expect(text).not.toContain('ghost-uuid-1234');
+    expect(text).not.toContain('[deleted]');
+  });
+
+  it('older journal rows stay reachable: "show more" asks with the cursor and appends', async () => {
+    const older = {
+      id: 'j0',
+      actorId: 'u-bob',
+      targetId: 'u-ana',
+      action: 'granted',
+      at: '2026-11-01T10:00:00Z',
+    };
+    api.apiFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') return json({ ok: true });
+      if (url.endsWith('/admin/list')) return json(USERS);
+      if (url.includes('cursor=CUR1')) return json({ rows: [older], next: null });
+      return json({ rows: JOURNAL, next: 'CUR1' });
+    });
+    const target = await render();
+    const journal = () => target.querySelector('[data-testid="admin-flag-journal"]')!;
+    expect(journal().querySelectorAll('li')).toHaveLength(1);
+
+    const more = [...journal().querySelectorAll('button')].find((b) =>
+      b.textContent!.includes(m.admin_users_journal_more())
+    )!;
+    more.click();
+    await vi.waitFor(() => expect(journal().querySelectorAll('li')).toHaveLength(2));
+    expect(journal().textContent).toContain(
+      m.admin_users_journal_granted({ actor: 'Bob Martin', target: 'Ana Dupont' })
+    );
+    // Last page: no button any more.
+    expect(
+      [...journal().querySelectorAll('button')].some((b) =>
+        b.textContent!.includes(m.admin_users_journal_more())
+      )
+    ).toBe(false);
   });
 
   it('each row links to the profile', async () => {
