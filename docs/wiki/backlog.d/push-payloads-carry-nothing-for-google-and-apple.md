@@ -2,6 +2,16 @@
 
 target: 1.9.0
 
+_2026-12-06: **production is on `full`, NOT `wake`, and has been since before 2026-12-05 23:00 UTC.**
+Production `/api/version` answers `push.mode: full`, and every `[PUSH_SEND]` in the chat-delivery
+logs reads `mode=full` from at least that hour. The revert from `wake` happened by hand between
+2026-12-02 and 2026-12-05; nothing recorded who did it or why, because the core-service logs of that
+period were lost at the 1.8.7 deploy (the `pushMode full -> wake` WARN line is the only audit a
+setting change had). The owner says under `wake` notifications came late or went missing; the one
+documented case is the 2026-12-02 Battery Saver fetch failure, fixed by #4398 in 1.8.6. Since this
+PR every setting change leaves a row in `platform_config_changes` (core migration 045), so the next
+flip or revert is dated and attributed durably ([admin](../frontend/modules/admin.md#settings-history))._
+
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._
@@ -21,6 +31,20 @@ _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._
 _2026-11-20: moved to 1.7.2 when 1.7.1 shipped._
 
 _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
+
+### What must pass before `wake` returns (ordered, 2026-12-06)
+
+Production is on `full`. The G1-G6 table below predates the revert: where it says production is on
+`wake`, read this list instead. In order, each step owed before the next:
+
+1. **Items 4 and 5 of [the wake-replay reading](reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md)
+   read for real** on the Mi 9T: item 4 with Battery Saver ON, the phone UNPLUGGED (the diagnostics
+   `net(...)` fragment), and item 5 with Data Saver ON for Canari.
+2. **A check on the owner's phone that late or missing notifications are gone**, with the
+   `[PUSH_WAKE] fetch` failure counts read from `push_delivery_daily` (the query of G2) over the
+   window of the check, not from logs.
+3. **Then the 7-day measure: `unfetched_pct` of `message/visible` under 1 %** over 7 consecutive
+   days (G6). It RESTARTS FROM ZERO: the days under `wake` before the revert count for nothing.
 
 ### What stands between now and `push_mode = wake` in production (re-measured 2026-11-30)
 

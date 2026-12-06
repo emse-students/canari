@@ -1,0 +1,93 @@
+// @vitest-environment happy-dom
+/**
+ * THE SETTINGS HISTORY NAMES WHO MOVED WHAT, FROM WHAT TO WHAT (admin /admin/platform).
+ *
+ * Names are resolved like the administrator-rights journal (never a bare id), a null value reads as
+ * a dash, the next page is appended, and a failed read says so rather than showing an empty list.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, unmount } from 'svelte';
+
+const api = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+vi.mock('$lib/utils/apiFetch', () => api);
+
+import PlatformConfigJournal from './PlatformConfigJournal.svelte';
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const ROW = {
+  id: 'r1',
+  actorId: 'u-ana',
+  field: 'pushMode',
+  oldValue: 'full',
+  newValue: 'wake',
+  at: '2026-12-05T10:00:00.000000Z',
+};
+
+const mounted: (() => void)[] = [];
+function render() {
+  const target = document.body.appendChild(document.createElement('div'));
+  const instance = mount(PlatformConfigJournal, { target, props: { revision: 1 } });
+  mounted.push(() => unmount(instance));
+  return target;
+}
+
+beforeEach(() => {
+  api.apiFetch.mockReset();
+});
+afterEach(() => {
+  mounted.splice(0).forEach((fn) => fn());
+  document.body.innerHTML = '';
+});
+
+describe('PlatformConfigJournal', () => {
+  it('lists who, which field, from, to, with the actor named', async () => {
+    api.apiFetch.mockImplementation(async (url: string) =>
+      url.includes('/admin/list')
+        ? json([{ id: 'u-ana', displayName: 'Ana Dupont' }])
+        : json({
+            rows: [ROW, { ...ROW, id: 'r2', actorId: '[deleted]', oldValue: null }],
+            next: null,
+          })
+    );
+    const target = render();
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-testid="platform-config-journal-row"]')).toHaveLength(2)
+    );
+    await vi.waitFor(() => expect(target.textContent).toContain('Ana Dupont'));
+    const text = target.textContent!;
+    expect(text).toContain('pushMode');
+    expect(text).toContain('full');
+    expect(text).toContain('wake');
+    // An erased actor and an empty old value never show as an id or as the word "null".
+    expect(text).not.toContain('[deleted]');
+    expect(text).not.toContain('null');
+  });
+
+  it('appends the next page on "show more"', async () => {
+    api.apiFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/admin/list')) return json([]);
+      return url.includes('cursor=c1')
+        ? json({ rows: [{ ...ROW, id: 'r2' }], next: null })
+        : json({ rows: [ROW], next: 'c1' });
+    });
+    const target = render();
+    await vi.waitFor(() => expect(target.querySelector('button')).not.toBeNull());
+    target.querySelector('button')!.click();
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-testid="platform-config-journal-row"]')).toHaveLength(2)
+    );
+  });
+
+  it('says so when the journal cannot be read', async () => {
+    api.apiFetch.mockImplementation(async (url: string) =>
+      url.includes('/admin/list') ? json([]) : json({}, 500)
+    );
+    const target = render();
+    await vi.waitFor(() =>
+      expect(target.querySelector('[data-testid="platform-config-journal-error"]')).not.toBeNull()
+    );
+    expect(target.querySelectorAll('[data-testid="platform-config-journal-row"]')).toHaveLength(0);
+  });
+});

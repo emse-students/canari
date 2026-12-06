@@ -8,16 +8,19 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import {
   PlatformService,
+  type PlatformConfigJournalPage,
   type PlatformConfigPublic,
   type RetentionApplied,
   type WithheldReleaseResult,
 } from './platform.service';
+import { AdminFlagJournalQueryDto } from '../users/dto/user.dto';
 import { UpdatePlatformConfigDto } from './dto/update-platform-config.dto';
 import { PublishAnnouncementDto } from './dto/publish-announcement.dto';
 import { AnnouncementService, type AnnouncementForAdmin } from './announcement.service';
@@ -75,6 +78,19 @@ export class PlatformAdminController {
     @Body() dto: UpdatePlatformConfigDto
   ): Promise<PlatformConfigPublic> {
     return this.platformService.updateConfig(dto, xUserId.trim().toLowerCase());
+  }
+
+  /**
+   * The journal of platform setting changes, newest first: who moved which field, from what to what,
+   * and when, in keyset pages on `(at, id)`. Global admin only; actor ids, never names.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('journal')
+  getConfigJournal(@Query() query: AdminFlagJournalQueryDto): Promise<PlatformConfigJournalPage> {
+    return this.platformService.listConfigChanges({
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
   }
 
   /**
