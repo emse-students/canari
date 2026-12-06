@@ -26,7 +26,7 @@
 import { Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Client, Pool, type PoolClient, type PoolConfig } from 'pg';
+import { Client, Pool, type ClientConfig, type PoolClient, type PoolConfig } from 'pg';
 import {
   changedKeys,
   judgeFile,
@@ -135,6 +135,27 @@ export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: Pool
   });
 }
 
+/**
+ * The liveness connection's config, from the POOL's own resolved options - one reading of the
+ * credentials, never a second one of the environment - plus what that session needs of its own: TCP
+ * keepalive and no idle or statement timeout. `pg-pool` stores `password` (and `ssl.key`) as
+ * NON-ENUMERABLE properties so a logged pool never prints them, so a spread of `pool.options` drops
+ * them and the connection is refused with "client password must be a string" (SCRAM); both are
+ * carried by name.
+ */
+export function livenessClientConfig(pool: Pool): ClientConfig {
+  const base = pool.options as PoolConfig;
+  const config: ClientConfig = {
+    ...base,
+    password: base.password,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: LIVENESS_KEEPALIVE_DELAY_MS,
+    options: `${base.options ?? ''} -c idle_session_timeout=0 -c statement_timeout=0`.trim(),
+  };
+  if (base.ssl && typeof base.ssl === 'object') config.ssl = { ...base.ssl, key: base.ssl.key };
+  return config;
+}
+
 /** A `seq` column, which `pg` hands back as a string (bigint), as a number. */
 function seqOf(value: unknown): number {
   const n = Number(value);
@@ -191,19 +212,32 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
    * it ends.
    */
   async acquireBoot(): Promise<number> {
-    const client = new Client({
-      ...this.pool.options,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: LIVENESS_KEEPALIVE_DELAY_MS,
-      options:
-        `${this.pool.options.options ?? ''} -c idle_session_timeout=0 -c statement_timeout=0`.trim(),
-    });
+    const client = new Client(livenessClientConfig(this.pool));
     await client.connect();
+    let id: number;
+    try {
+      id = await this.takeBootLock(client);
+    } catch (err) {
+      // No lock was taken, so no liveness was lost: the connection is ended, never left open beside a
+      // boot that fails.
+      this.logger.error(
+        `[LEDGER] no boot id could be taken (the boot fails): ${err instanceof Error ? err.message : String(err)}`
+      );
+      await client.end().catch(() => undefined);
+      throw err;
+    }
     client.on('error', (err: Error) => this.loseLiveness(err));
     client.on('end', () => {
       this.livenessEnded = true;
       this.loseLiveness(new Error('the connection was closed'));
     });
+    this.liveness = client;
+    this.bootId = id;
+    return id;
+  }
+
+  /** The next boot id whose liveness lock `client`'s session took. */
+  private async takeBootLock(client: Client): Promise<number> {
     for (;;) {
       const next = await client.query<{ id: number }>(
         `SELECT nextval('media_replica_boot_seq')::integer AS id`
@@ -213,11 +247,7 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         'SELECT pg_try_advisory_lock($1::integer, $2::integer) AS ok',
         [this.lockNamespace, id]
       );
-      if (got.rows[0].ok) {
-        this.liveness = client;
-        this.bootId = id;
-        return id;
-      }
+      if (got.rows[0].ok) return id;
       this.logger.warn(
         `[LEDGER] the liveness lock of boot id ${id} is already held by another session - taking the next id`
       );

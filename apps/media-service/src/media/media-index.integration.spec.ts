@@ -218,6 +218,31 @@ maybe('the media index on PostgreSQL', () => {
     expect(rows[0].idle_in_transaction_session_timeout).toBe('30s');
   });
 
+  it('takes its liveness lock from DB_* fields, as the estate boots it (the password a SCRAM login needs)', async () => {
+    // Every other case reaches the database through a connection string, which carries the password
+    // in an ENUMERABLE field; the estate passes separate fields, and pg-pool hides the password one.
+    const url = new globalThis.URL(URL as string);
+    const env = {
+      DB_HOST: url.hostname,
+      DB_PORT: url.port || '5432',
+      DB_USERNAME: decodeURIComponent(url.username),
+      DB_PASSWORD: decodeURIComponent(url.password),
+      DB_DATABASE: url.pathname.slice(1),
+    };
+    const p = mediaIndexPool(env, { options: `-c search_path=${schema}` });
+    pools.push(p);
+    const store = new PostgresIndexBackend<Entry>(p, {
+      lockNamespace: NS,
+      onLivenessLost: (err) => {
+        throw err;
+      },
+    });
+    await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
+    const bootId = await store.acquireBoot();
+    expect(bootId).toBeGreaterThan(0);
+    await store.close(bootId);
+  });
+
   it("two replicas see each other's writes and removals, through the jsonb and bigint round trip", async () => {
     await truncate();
     const one = await replica();

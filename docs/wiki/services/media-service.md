@@ -1391,6 +1391,12 @@ with no such ERROR is a process that was KILLED. Why this fact, checked against 
   two hours) - a bound on NOTICING, never a decision - and the slow case - a lock held after its process
   died - errs the safe way: rows counted longer. A FROZEN process (SIGSTOP) keeps its lock and its rows
   count: also the safe way.
+- **The liveness connection's credentials** come from the POOL's resolved options
+  (`livenessClientConfig`), never from a second reading of the environment. `pg-pool` keeps
+  `password` and `ssl.key` NON-ENUMERABLE, so a spread of `pool.options` drops them: the first draft
+  did, every spec (which connects through a URL) passed, and the CI boot (separate `DB_*` fields) was
+  refused by SCRAM ("client password must be a string"). Both are carried by name, pinned in
+  `media-index-postgres.spec.ts` and by an integration case that boots from `DB_*` fields.
 - **The alternatives.** `pg_stat_activity` (a boot recorded with its connection's `pid` and
   `backend_start`) is the same fact - a live session - with more columns and no exclusivity: not
   simpler. A heartbeat column is a clock (refused by rule). Recording `pg_postmaster_start_time()` per
