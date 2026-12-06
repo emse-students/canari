@@ -47,6 +47,8 @@ import { REEL_MEDIA_EXPIRED, type ReelPurgeReason } from '../internal/reel-media
 import { singleMediaModeOf, singleMediaSql, type SingleMediaMode } from './full-screen-post-sql';
 import { publicationTime } from './publication-time';
 import { clientIdVerdict } from './post-client-id';
+import { enterEdit, markEditApplied, retireEdit } from './queued-edit';
+import { assertEditBase, type PostUpdateData } from './post-edit-base';
 import { violatesUniqueColumns } from '../common/pg-errors';
 import {
   invalidatePostListCache,
@@ -3270,26 +3272,74 @@ export class PostsService {
     return page;
   }
 
-  /** Updates a post's content. Its author alone: see `assertMayEdit`. */
-  async updatePost(
+  /**
+   * Updates a post's content. Its author alone: see `assertMayEdit`.
+   *
+   * An edit the app QUEUED carries its own `editId` (`queued-edit.ts`): the claim row is taken first
+   * and held until this transaction ends, so a deletion of the queued edit waits for it and learns
+   * whether it landed; a resend of an applied edit is answered from the post as it stands, never
+   * applied twice; a withdrawn id is a 410. The work itself runs on the pool as ever - the claim row
+   * is the only thing this transaction locks, so nothing here waits on it.
+   */
+  async updatePost(postId: string, userId: string, data: PostUpdateData, isGlobalAdmin = false) {
+    const { editId } = data;
+    if (!editId) return this.applyPostUpdate(postId, userId, data, isGlobalAdmin);
+    return this.postRepo.manager.transaction(async (m) => {
+      const verdict = await enterEdit(m, editId, postId, userId);
+      if (verdict === 'replay') {
+        const post = await this.postRepo.findOne({ where: { id: postId } });
+        if (!post) throw new NotFoundException('Post not found');
+        return this.serveToReader(post, { viewerId: userId, isGlobalAdmin });
+      }
+      const served = await this.applyPostUpdate(postId, userId, data, isGlobalAdmin);
+      await markEditApplied(m, editId);
+      return served;
+    });
+  }
+
+  /**
+   * THE QUEUE'S DELETE OF AN EDIT IT QUEUED (`POST /posts/:postId/edits/:editId/withdraw`): the id is
+   * retired under the row lock a `PATCH` in flight holds, so the answer is certain. `landed: true`:
+   * the edit is on the post - nothing is discarded and the post is returned as the server holds it.
+   * `landed: false`: the edit can no longer land, and the media it uploaded are deleted unless a live
+   * row cites them. Idempotent.
+   */
+  async withdrawEdit(
+    postId: string,
+    editId: string,
+    userId: string,
+    mediaIds: string[],
+    isGlobalAdmin = false
+  ) {
+    const { landed } = await this.postRepo.manager.transaction((m) =>
+      retireEdit(m, editId, postId, userId)
+    );
+    if (landed) {
+      const post = await this.postRepo.findOne({ where: { id: postId } });
+      return {
+        ok: true as const,
+        landed: true as const,
+        post: post ? await this.serveToReader(post, { viewerId: userId, isGlobalAdmin }) : null,
+      };
+    }
+    const media = await this.mediaRetention.deleteWithdrawnMedia(userId, mediaIds);
+    this.logger.log(
+      `[EDIT-QUEUE] edit ${editId.slice(0, 8)} withdrawn, not landed: media ${media.deleted} deleted, ${media.absent} gone, ${media.cited} cited, ${media.refused} refused`
+    );
+    return { ok: true as const, landed: false as const, post: null };
+  }
+
+  /** The body of an edit: see {@link updatePost}. */
+  private async applyPostUpdate(
     postId: string,
     userId: string,
-    data: {
-      markdown: string;
-      media?: any[];
-      images?: any[];
-      polls?: any[];
-      attachedFormId?: string | null;
-      linkedCalendarEventId?: string | null;
-      scheduledAt?: string | null;
-      studentsOnly?: boolean;
-      reach?: unknown;
-    },
-    isGlobalAdmin = false
+    data: PostUpdateData,
+    isGlobalAdmin: boolean
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
     await this.assertMayEdit(post, userId, isGlobalAdmin);
+    assertEditBase(post, data.base);
     await this.applyStudentsOnly(post, data.studentsOnly);
     await this.applyInstitutionReach(post, data.reach);
 

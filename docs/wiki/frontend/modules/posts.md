@@ -734,16 +734,16 @@ branches on a kind anywhere else:
 
 | | new post | edit that adds media | comment with a picture |
 | --- | --- | --- | --- |
-| record id | the post's id | its own (an edit has no server id to carry) | the comment's id |
+| record id | the post's id | its own, sent as the PATCH's `editId` | the comment's id |
 | media prepared by | the queue (post preset) | the queue (post preset, as the editor did) | **the composer** (`IMAGE_COMPRESS_PRESETS.comment`, recorded as `prepared`, so the queue never prepares it again) |
 | ends with | `POST /api/posts` under the id | ONE `PATCH /api/posts/:id` carrying `keep` (the media the post held, in order) then the new refs | `POST /api/posts/:id/comments` under the client `id`, the picture cut to the fields the comment route takes (`commentMediaOf`) |
-| a resend of a lost answer | the id | the same body is the same state | the id: the server answers the comment it holds, no second notification |
-| Delete | `withdraw` (id retired, post deleted if landed, uncited media deleted) | `POST /api/posts/:id/discard-media`: only the uncited uploads; **the post is never touched** | `POST /api/posts/:id/comments/:cid/withdraw` (id retired, comment deleted if landed, uncited media deleted) |
+| a resend of a lost answer | the id | the `editId`: the server answers the post it holds, an edit is never applied twice | the id: the server answers the comment it holds, no second notification |
+| Delete | `withdraw` (id retired, post deleted if landed, uncited media deleted) | `POST /api/posts/:id/edits/:editId/withdraw`: the server answers whether the edit LANDED; only if not are the uncited uploads deleted | `POST /api/posts/:id/comments/:cid/withdraw` (id retired, comment deleted if landed, uncited media deleted) |
 | waits for | `publishQueue` | `publishQueue` and `queuedWrites` | `publishQueue` and `queuedWrites` |
 | told on landing | a toast; the page reads its feed again | a toast; `publishPostEdited` -> every card showing the post (`postEdit.ts`) | no toast; `publishPostComments` (`commentBus.ts`) -> every thread showing the post |
 
 [Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
-the comment's client id, the tombstone table (`deleted_comment_ids`, migration 199), the two routes
+the claim tables (`comment_client_ids`, `queued_edit_ids`, migration 199), the two withdraw routes
 above. **Release order**: `/api/version` carries `queuedWrites: true` (`serverQueuedWrites()`), and
 the pass sends an edit or a comment only once the estate says so, per post (`queuedWriteReady`) - a
 new post goes on while they wait, and each capability's answer wakes the pass
@@ -759,14 +759,31 @@ the banner's line carries `kind` and `postId`): it would be built on the media l
 was built on and could drop its media. A card in ANOTHER tab of the same account is not told (the
 runner tab's surfaces are): it shows the edit at its next read.
 
-**A Delete pressed while the PATCH is on the wire cannot always undo it**: a request whose answer
-was lost may have landed, and the post then cites its new media and keeps them - the post as the
-server holds it, never a half edit. The discard deletes only media no live row cites.
+**A Delete pressed while the PATCH is on the wire has ONE answer.** The PATCH carries the record's id
+as `editId` and the server claims it, holding the claim row for the whole edit; the Delete asks
+`POST /api/posts/:id/edits/:editId/withdraw`, which waits for an edit in flight and answers
+`landed`. Landed: nothing is discarded, the card takes the post as the server holds it
+(`onEditLanded` -> `announcePublished` with its own sentence, "Vos modifications étaient déjà
+enregistrées"), never "cancelled". Not landed: it never will (a PATCH of a retired id is a 410) and the
+uploaded media no live row cites are deleted - so the post can never cite a blob the Delete removed.
+([the order](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06).)
+**A stale edit is refused, not applied**: the PATCH names what it started from (`base`: the text and the
+media ids), and a post that changed since answers `409 POST_EDIT_STALE`, said as "ce post a changé
+depuis vos modifications" (`publish_queue_edit_stale`), the member Deletes the line and edits again.
+
+**DIRECT WHILE THE ESTATE DOES NOT SERVE `queuedWrites` (decided, 2026-12-06).** A tester build reaches
+phones before production deploys the routes, and a queued edit or comment would sit "en attente" for
+ever. So the editor and the comment thread choose by what `/api/version` says, and log the choice
+(`serverQueuedWrites() === true`: the queue; anything else, `false` or not known yet: the composer
+uploads itself and sends one request, as it always did - `EditPostForm.uploadNewFilesDirect`,
+`uploadCommentPicture`). This is capability gating, decided before anything is sent, never a fallback
+after a failure; the direct code goes the day every estate advertises the capability.
 
 **The comment's picture is prepared where the member sees it.** `CommentComposer` still compresses
 at pick time (a failure is said beside the box with a Retry that re-prepares the same file), but
 uploads NOTHING: it hands a `PreparedPicture` to `onSubmit`, and `PostCommentThread.send` queues it
-(`addWithPicture`) - **no row is drawn before the server holds the comment** (the banner is the
+(`addWithPicture`; on an estate without `queuedWrites` it uploads the picture there and adds the
+comment carrying it) - **no row is drawn before the server holds the comment** (the banner is the
 progress line), `clear()` runs once the comment is on the device, and a send that did not go keeps
 the picture (it was never uploaded). A comment with no picture is unchanged: shown at once under a
 local id, sent at once. Before this the composer uploaded the picture the moment it was picked

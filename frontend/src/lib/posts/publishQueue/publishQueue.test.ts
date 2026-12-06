@@ -140,6 +140,10 @@ interface Rig {
   viewSources: boolean[];
   /** What the server's withdrawal answers: whether a post was there. */
   withdrawLanded: boolean;
+  /** Whether the server says the EDIT being deleted had landed (`withdrawEdit`), with the post it holds. */
+  editLanded: boolean;
+  /** What `onEditLanded` was handed: the served post of each landed edit that was deleted. */
+  landedEdits: unknown[];
   /** The account the session would carry the next request as. */
   sessionUser: string;
   /** Every create payload, whole: what the server was told the post IS. */
@@ -197,6 +201,8 @@ function rig(
     sent: [] as Rig['sent'],
     viewSources: [] as boolean[],
     withdrawLanded: false,
+    editLanded: false,
+    landedEdits: [] as unknown[],
     sessionUser: 'alice',
     payloads: [] as Array<Record<string, unknown>>,
     rule: { maxDurationMs: 90_000, maxAspectRatio: 0.8 },
@@ -303,9 +309,13 @@ function rig(
       r.sent.push({ withdrawComment: commentId, postId, mediaIds });
       return { deleted: r.withdrawLanded };
     },
-    discardMedia: async (postId, mediaIds) => {
-      r.calls.push(`discard:${postId}`);
-      r.sent.push({ discard: postId, mediaIds });
+    withdrawEdit: async (postId, editId, mediaIds) => {
+      r.calls.push(`withdraw-edit:${editId}`);
+      r.sent.push({ withdrawEdit: editId, postId, mediaIds });
+      return {
+        landed: r.editLanded,
+        post: r.editLanded ? { id: postId, markdown: 'as the server holds it' } : null,
+      };
     },
     serverReady: () => r.serverReady,
     serverWrites: () => r.serverWrites,
@@ -339,6 +349,9 @@ function rig(
     onPublished: (p, result) => {
       r.published.push(p.id);
       r.results.push(result);
+    },
+    onEditLanded: (_p, served) => {
+      r.landedEdits.push(served);
     },
     passEnded: () => {
       hooks.ended?.();
@@ -1478,6 +1491,7 @@ function queueEditRecord(
     queuedAt,
     postId: 'post-9',
     keep: [{ type: 'image', mediaId: 'old-1', key: 'k', iv: 'i', mimeType: 'image/webp', size: 5 }],
+    base: { markdown: 'text before', mediaIds: ['old-1'] },
     payload: { markdown: 'edited text' },
     media: Array.from({ length: n }, (_, i) => ({
       name: `e${i}.jpg`,
@@ -1532,8 +1546,13 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
       'upload:e1.webp',
       'update:post-9',
     ]);
-    const sent = r.sent[0] as { payload: { markdown: string; media: MediaRef[] } };
+    const sent = r.sent[0] as {
+      payload: { markdown: string; media: MediaRef[]; editId: string; base: unknown };
+    };
     expect(sent.payload.markdown).toBe('edited text');
+    // The record's id is the edit's id, and the PATCH names what the edit started from (S1, M3).
+    expect(sent.payload.editId).toBe('edit-1');
+    expect(sent.payload.base).toEqual({ markdown: 'text before', mediaIds: ['old-1'] });
     expect(sent.payload.media.map((m) => m.mediaId)).toEqual([
       'old-1',
       'm-e0.webp-1',
@@ -1606,7 +1625,7 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
     expect(r.calls).toEqual([]);
   });
 
-  it('Delete of an EDIT discards its uploaded media and never touches the post', async () => {
+  it('Delete of an EDIT withdraws it by its own id with its media, and never touches the post', async () => {
     const r = rig();
     queueEditRecord(r.store, 'edit-1', 1);
     r.onCheckpoint = () => {
@@ -1617,9 +1636,47 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
     r.sessionUser = 'alice';
     await r.queue.remove('edit-1');
     await r.queue.drain();
-    expect(r.sent).toEqual([{ discard: 'post-9', mediaIds: ['m-e0.webp-1'] }]);
+    expect(r.sent).toEqual([
+      { withdrawEdit: 'edit-1', postId: 'post-9', mediaIds: ['m-e0.webp-1'] },
+    ]);
     expect(r.withdrawals).toHaveLength(0);
     expect(r.store.posts.size).toBe(0);
+    // It had not landed: nothing is shown as saved.
+    expect(r.landedEdits).toEqual([]);
+    expect(r.published).toEqual([]);
+  });
+
+  it('M3: Delete of an EDIT the server says LANDED shows the post as the server holds it, never "cancelled"', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.editLanded = true;
+    await r.queue.remove('edit-1');
+    await r.queue.drain();
+    expect(r.landedEdits).toEqual([{ id: 'post-9', markdown: 'as the server holds it' }]);
+    // Told as the landed notice, not as a fresh publish, and the line is gone.
+    expect(r.published).toEqual([]);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('M3: Delete of a COMMENT or a post that landed is not announced as an edit that landed', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.withdrawLanded = true;
+    await r.queue.remove('comment-1');
+    await r.queue.drain();
+    expect(r.landedEdits).toEqual([]);
   });
 
   it('Delete of a COMMENT withdraws it by its own id, with its media', async () => {

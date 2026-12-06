@@ -28,6 +28,7 @@ import {
   restoreComment as restoreCommentApi,
   type PostComment,
   type PostEntity,
+  type PostMediaRef,
 } from '$lib/posts/api';
 import { assertNotMuted, cachedMuteStatus } from '$lib/moderation/muteCheck';
 import { describeModerationRefusal } from '$lib/moderation/moderationRefusal';
@@ -36,7 +37,9 @@ import { COMMENT_REMOVED_BY_MODERATION } from '$lib/posts/commentRemovedRefusal'
 import { refusalCode } from '$lib/utils/apiRefusal';
 import { withCommentCountDelta, type CommentChange } from '$lib/posts/commentChange';
 import { publishPostComments } from '$lib/posts/commentBus';
-import type { PreparedPicture } from '$lib/posts/commentPicture';
+import { uploadCommentPicture, type PreparedPicture } from '$lib/posts/commentPicture';
+import { serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
+import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
 import { isQuotaError } from '$lib/db/outboxBlob';
 import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 import {
@@ -150,7 +153,8 @@ export class PostCommentThread {
   }
 
   /**
-   * Adds a TEXT comment (or a reply to `parentId`). One with a picture is {@link addWithPicture}'s.
+   * Adds a comment (or a reply to `parentId`) of text and/or an ALREADY UPLOADED `media` (the direct
+   * way, `addWithPicture`). A picture still to upload is {@link addWithPicture}'s.
    *
    * THE COMMENT IS COMPLETE BEFORE IT IS SENT, so it is shown before it is sent, under a local id
    * listed in `pending`, and `clear` empties the caller's box at that moment. A mute already known
@@ -165,10 +169,11 @@ export class PostCommentThread {
     text: string,
     parentId: string | undefined,
     clear: () => void,
-    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY
+    identity: CommentIdentity = PERSONAL_COMMENT_IDENTITY,
+    media?: PostMediaRef
   ): Promise<CommentOutcome> {
     const userId = this.host.userId().trim();
-    if (!text || !userId) return 'refused';
+    if ((!text && !media) || !userId) return 'refused';
     if (cachedMuteStatus()?.isMuted) {
       Log.d('PostCommentThread.add', 'refused: the reader is muted');
       this.host.fail(m.post_action_not_allowed());
@@ -187,6 +192,7 @@ export class PostCommentThread {
       likes: [],
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a stamp written once, never observed
       createdAt: new Date().toISOString(),
+      ...(media ? { media } : {}),
     };
     this.pending.add(pendingId);
     const before = this.host.read();
@@ -202,6 +208,7 @@ export class PostCommentThread {
       const result = await addComment(this.host.read().id, {
         text,
         parentId,
+        media,
         ...commentIdentityFields(identity),
       });
       this.host.write(withComment(this.host.read(), pendingId, result.comment));
@@ -256,6 +263,16 @@ export class PostCommentThread {
       this.host.fail(m.post_action_not_allowed());
       return 'refused';
     }
+    // WHICH WAY THE PICTURE TRAVELS IS DECIDED BY WHAT THE ESTATE SERVES, never by a failure: until
+    // `/api/version` advertises `queuedWrites` (production before its deploy - a tester build reaches
+    // phones first) the picture is uploaded here and the comment sent with it, as it always was.
+    if (serverQueuedWrites() !== true) {
+      Log.d(
+        'PostCommentThread.addWithPicture',
+        `queuedWrites not served (${String(serverQueuedWrites())}): the picture uploads from the thread`
+      );
+      return this.addDirectWithPicture(text, parentId, picture, clear, identity);
+    }
     this.submitting = true;
     try {
       await queueComment(userId, {
@@ -275,6 +292,28 @@ export class PostCommentThread {
     } finally {
       this.submitting = false;
     }
+  }
+
+  /** The direct way of {@link addWithPicture}: upload the picture, then add the comment carrying it. */
+  private async addDirectWithPicture(
+    text: string,
+    parentId: string | undefined,
+    picture: PreparedPicture,
+    clear: () => void,
+    identity: CommentIdentity
+  ): Promise<CommentOutcome> {
+    this.submitting = true;
+    let media: PostMediaRef;
+    try {
+      media = await uploadCommentPicture(picture);
+    } catch (err) {
+      console.error('[post-comments] the comment picture could not be uploaded', err);
+      this.host.fail(imageNotCleanableMessage(err) ?? m.post_comment_media_error());
+      return 'failed';
+    } finally {
+      this.submitting = false;
+    }
+    return this.add(text, parentId, clear, identity, media);
   }
 
   /**

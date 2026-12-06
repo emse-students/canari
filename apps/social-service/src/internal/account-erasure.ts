@@ -147,6 +147,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The client ids its DELETED salon messages left (migration 090): what keeps a repeated send from
   // posting a removed message again. An erased account repeats no send, so they go with it.
   'channel_message_client_tombstones.authorId': { action: 'delete' },
+  // The claims of a queued comment's and edit's client id (migration 199): who wrote it. EMPTIED, not
+  // deleted - the row is what keeps the id unique across posts and retired, and with no writer
+  // left nobody can send it again (a replay needs the same writer).
+  'comment_client_ids.userId': { action: 'anonymise' },
+  'queued_edit_ids.userId': { action: 'anonymise' },
   // The outbox entry of a salon row (migration 093): its mentions are ids of OTHER accounts, but it
   // lives only until the broadcast and the push are handed off (seconds, or the next boot after a
   // crash), and it cascades with its message - an erased author's messages are deleted below.
@@ -777,6 +782,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // Its salon messages, reactions and pins included. The pinned ones are read back
   // ({@link ERASED_PINS_SQL}) BEFORE this runs, so the salons can be told their pin is gone.
   { label: 'channel_messages', sql: `DELETE FROM channel_messages WHERE "authorId" = $1` },
+  {
+    label: 'comment_client_ids',
+    sql: `UPDATE comment_client_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+  {
+    label: 'queued_edit_ids',
+    sql: `UPDATE queued_edit_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
   {
     label: 'channel_message_client_tombstones',
     sql: `DELETE FROM channel_message_client_tombstones WHERE "authorId" = $1`,

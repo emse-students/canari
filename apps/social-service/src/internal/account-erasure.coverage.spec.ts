@@ -68,9 +68,10 @@ const RAW_TABLES = [
   // Migration 135's retired post ids: an id and a date, no account - written BY the erasure's own
   // delete of the member's posts, so a resend of one never brings it back.
   'deleted_post_ids',
-  // Migration 199's retired comment ids: an id and a date, no account - written by the author's
-  // delete and the queue's withdrawal, so a resend of one never brings it back.
-  'deleted_comment_ids',
+  // Migration 199's client-id claims: a comment's or an edit's id, its post and its writer (emptied by
+  // the erasure, the row stays so an id stays unique and retired).
+  'comment_client_ids',
+  'queued_edit_ids',
   // Migration 080's per-association mute: its entity went with engagement WP-3, which copied the
   // rows into `account_bells` (migration 143); the table stays until its held drop.
   'association_push_mutes',

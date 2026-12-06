@@ -258,12 +258,6 @@ export class WithdrawPostDto {
   mediaIds?: string[];
 }
 
-/**
- * The queue's discard of the media a deleted QUEUED EDIT uploaded (`POST /posts/:id/discard-media`):
- * social-service deletes the caller's own, unless a live row cites them. Same shape as a withdrawal.
- */
-export class DiscardMediaDto extends WithdrawPostDto {}
-
 export class CreatePostDto {
   /**
    * The post's id, minted by the CLIENT when it queued the post, so a resend after a lost answer
@@ -688,7 +682,33 @@ export class EditCommentDto {
   text: string;
 }
 
+/** What a queued edit was written from (`assertEditBase`): the text and the media ids the post held. */
+export class PostEditBaseDto {
+  @IsString()
+  @MaxLength(50_000)
+  markdown: string;
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  mediaIds: string[];
+}
+
 export class UpdatePostDto {
+  /**
+   * The id a QUEUED edit is sent under, minted by the client (`queued-edit.ts`): a resend of an
+   * applied edit is answered from the post, a withdrawn one is a 410. Absent for a direct edit.
+   */
+  @IsUUID('4')
+  @IsOptional()
+  editId?: string;
+
+  /** What a queued edit started from; a post no longer that is a 409 `POST_EDIT_STALE`. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PostEditBaseDto)
+  base?: PostEditBaseDto;
+
   /** Text or media, as on create; a reel's caption can only be emptied in a request that still names its media. */
   @IsString()
   @Validate(PostBodyOrMediaConstraint)

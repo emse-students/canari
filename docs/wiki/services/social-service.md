@@ -1836,35 +1836,62 @@ can read the post anyway. Tests: `post-client-id.spec.ts`, `posts.service.client
 ## A queued comment or edit is the same write twice (2026-12-06)
 
 The background publish queue also carries a COMMENT that has a picture and an EDIT that adds media
-([posts](../frontend/modules/posts.md#the-background-publish-queue)). Three server pieces make a
-resend harmless, and one capability tells the client they exist.
+([posts](../frontend/modules/posts.md#the-background-publish-queue)). Both are sent under an id the
+device minted, and sent again until an answer arrives, so the server makes the second send harmless
+and tells a Delete whether the first one landed. Migration 199 (additive: two new tables) holds the
+state; one capability, `queuedWrites`, tells the client the routes exist.
 
-- **A client comment id.** `POST /api/posts/:postId/comments` takes an optional `id` (UUID v4,
-  `AddCommentDto.id`). A comment lives inside its post's `jsonb` array, so the id is checked INSIDE
-  the `writeComments` callback, under the post's row lock, from the stored array: the writer's own
-  comment under that id is a REPLAY (served to the writer, nothing appended, no notice sent again,
-  `[COMMENT-CREATE] comment <id> sent again`), another writer's is `409`, and an id with no row
-  but a tombstone is `410` (`commentClientIdVerdict`, `comment-client-id.ts`). No `id`: the server
-  mints one, as before.
-- **A deleted comment is never created again.** Migration 199 (additive) adds
-  `deleted_comment_ids (id, "deletedAt")`: an id and a date, no account. No trigger can write it
-  (there is no row to delete), so `deleteComment` writes the id of every comment it removes, in the
-  same locked transaction, and the queue's withdrawal writes its own. The table is listed as
-  account-free in the erasure coverage spec.
+- **A comment id is unique across EVERY post** (`comment_client_ids (id PK, "postId", "userId",
+  "deletedAt")`). A comment lives inside its post's `jsonb` array, so nothing else keeps its id
+  unique beyond that post - and moderation looks a comment up by id alone (`findPostIdForComment`,
+  reports, the journal), so two posts holding one public id would let a report or a delete reach the
+  other writer's comment. `POST /api/posts/:postId/comments` takes an optional `id` (UUID v4); under
+  the post's row lock `addComment` CLAIMS it (`INSERT ... ON CONFLICT DO NOTHING`; the primary key
+  also arbitrates two posts at once). A replay needs the same writer AND the same post and answers
+  from the stored row (nothing appended, no notice sent again, `[COMMENT-CREATE] comment <id> sent
+  again`); anything else is `409`. An id that a comment of another post already holds WITHOUT a claim
+  (written before the table) is `409` too (`commentHeldElsewhere`, the scan moderation's lookup
+  already does). No `id`: the server mints one, as before, and writes no claim.
+- **A comment that went stays gone** (`deletedAt`). `writeComments` itself retires the claim of every
+  comment that leaves the array (`retireCommentIds`, in the same transaction): the writer's delete, a
+  withdrawal, a moderator's removal (`deleteCommentById`) and the prune of an emptied moderation
+  tombstone alike, so a removal path added later cannot forget. A create under a retired id is `410`,
+  and so is a replay of a comment moderation turned into a tombstone (the writer is told it is gone,
+  never a `409` that would read as a conflict of theirs).
 - **`POST /api/posts/:postId/comments/:commentId/withdraw {mediaIds}`** is the queue's Delete of a
-  comment: it writes the tombstone FIRST, deletes the writer's comment if a row holds the id
-  (through `deleteComment`), then deletes the named media no live row cites
-  (`deleteWithdrawnMedia`). Answer `{ ok, deleted }`. Only the caller's own comment, an admin
-  included: another writer's row is `409` and the tombstone is taken back. No held-back release as
-  for a post: a comment's picture released by its delete is no longer `archive`, so media-service
-  refuses it and the idle sweep ends it.
-- **`POST /api/posts/:postId/discard-media {mediaIds}`** is the Delete of a queued EDIT: it deletes
-  the caller's own named media no live row cites and touches no post or comment. Answer
-  `{ ok, deleted }` (a count). An edit the server applied while its answer was lost keeps its
-  pictures, which the post now cites.
+  comment: under the post lock it checks the claim and the row, RETIRES the id, then deletes the
+  writer's comment if a row holds the id (through `deleteComment`) and the named media no live row
+  cites (`deleteWithdrawnMedia`). Answer `{ ok, deleted }`. Only the caller's own comment, an admin
+  included: another writer's or another post's id is `409` and nothing is retired; a comment
+  moderation already removed is `410` (nothing to take back). An id that is not a uuid is `400`.
+  Throttled per user (60 a minute, `UserResourceThrottlerGuard`).
+- **An edit is claimed too** (`queued_edit_ids (id PK, "postId", "userId", "appliedAt",
+  "retiredAt")`, `queued-edit.ts`). `PATCH /api/posts/:postId` takes an optional `editId` (UUID v4,
+  the queue's record id): it claims the id and HOLDS THE CLAIM ROW for the whole edit, marking it
+  applied in the transaction that ends it. The row lock is the order between the edit and a Delete:
+  - `POST /api/posts/:postId/edits/:editId/withdraw {mediaIds}` retires the id and WAITS for an edit
+    in flight, then answers `{ ok, landed, post }`. `landed: true` (the edit is on the post): nothing
+    is discarded and the post comes back as the server holds it, so the client shows it and says it
+    was already saved. `landed: false`: the edit can no longer land (a `PATCH` of a retired id is
+    `410`), so the media it uploaded and no live row cites are deleted - no `PATCH` can cite them
+    between the ownership check and the save, which is the race a plain "discard the media" route
+    had. Both orders are decided by durable state, never a clock; a crash between the save and the
+    `appliedAt` write is safe because the discard never deletes a cited blob.
+  - A resend of an applied edit is answered from the post (nothing applied twice); another writer's or
+    another post's edit id is `409`; a `PATCH` that fails leaves no claim behind (its transaction
+    rolls back), so the queue may send it again. The claim row, not the post row, is what the
+    transaction holds: the edit itself runs on the pool as ever, so nothing in it waits on that lock.
+- **A stale queued edit never overwrites a newer one.** The `PATCH` may carry `base` (the text and
+  the media ids the edit started from, `assertEditBase`); a post that is no longer that is `409
+  POST_EDIT_STALE` and nothing is written. Only the text and the media are compared: `updatedAt` moves
+  with every reaction and comment, which would refuse an edit nobody contradicted.
+- **Retention.** A claim is an id, the post's id, the writer and a date, no text, and lives as long as
+  its post (an id must stay unique and retired as long as a resend could arrive). The erasure of the
+  writer's account empties `userId` and keeps the row (`account-erasure.ts`), so the id stays unique
+  and stays retired, and nobody can send it again.
 - **Capability `queuedWrites`** in core-service's `/api/version`, always `true` from this release:
-  an older estate drops the comment id and answers both routes `404`, so the client sends a queued
-  comment or edit only once it reads `true`.
+  an older estate drops the ids and answers the routes `404`, so the client queues a comment or an edit
+  only once it reads `true` (until then it uploads from the composer, as before).
 
 ## Redis events published
 

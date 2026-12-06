@@ -30,6 +30,8 @@ export async function queueEdit(
   edit: {
     postId: string;
     keep: PostMediaRef[];
+    /** What the edit starts from (`UpdatePostPayload.base`): the post's text and media ids. */
+    base: { markdown: string; mediaIds: string[] };
     payload: Omit<UpdatePostPayload, 'media' | 'images'>;
     files: PickedFile[];
   }
@@ -46,6 +48,7 @@ export async function queueEdit(
       queuedAt: Date.now(),
       postId: edit.postId,
       keep: edit.keep,
+      base: edit.base,
       payload: edit.payload,
       media: edit.files.map(({ file, caption }) => ({
         name: file.name,

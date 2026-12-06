@@ -18,7 +18,7 @@ import { m } from '$lib/paraglide/messages';
 import {
   addComment,
   createPost,
-  discardPostMedia,
+  withdrawEdit,
   getReelLimits,
   updatePost,
   withdrawComment,
@@ -30,6 +30,7 @@ import { reelRuleOf } from '$lib/reels/reelRule';
 import { MediaService } from '$lib/media';
 import { SEGMENTED_MEDIA_ENCODING, writesSegmented } from '$lib/mediaSegmented';
 import { assertNotMuted } from '$lib/moderation/muteCheck';
+import type { CommentChange } from '$lib/posts/commentChange';
 import { publishFailureMessage } from '$lib/posts/publishFailure';
 import { getToken, SessionExpiredError } from '$lib/stores/auth';
 import { serverPublishQueue, serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
@@ -153,6 +154,15 @@ export function startPublishQueue(userId: string): void {
   // sleep during a slow send stops the app, and with battery saver the stopped app loses the
   // network within seconds - the member who watched their publish never left the app.
   const screen = new PublishScreenHold(screenAwakeHolder('publish'), isAppOnScreen, appendLog);
+  /** Where an ended write is told, with the sentence an EDIT's notice carries. */
+  const announcerWith = (editText: string) => ({
+    toast: (text: string) => showToast(text, 'info'),
+    comment: (postId: string, change: CommentChange) =>
+      publishPostComments(postId, change, QUEUE_ORIGIN),
+    edited: publishPostEdited,
+    texts: { post: m.publish_queue_published(), edit: editText },
+    log: appendLog,
+  });
   const queue = new PublishQueue({
     store,
     prepare: (file, onProgress, signal, take) =>
@@ -188,7 +198,7 @@ export function startPublishQueue(userId: string): void {
     addComment: (postId, payload) => addComment(postId, payload),
     withdrawPost: (postId, mediaIds) => withdrawPost(postId, mediaIds),
     withdrawComment: (postId, commentId, mediaIds) => withdrawComment(postId, commentId, mediaIds),
-    discardMedia: (postId, mediaIds) => discardPostMedia(postId, mediaIds),
+    withdrawEdit: (postId, editId, mediaIds) => withdrawEdit(postId, editId, mediaIds),
     serverReady: serverPublishQueue,
     serverWrites: serverQueuedWrites,
     assertNotMuted,
@@ -218,14 +228,12 @@ export function startPublishQueue(userId: string): void {
       // progress, and would overwrite the runner's in every tab that adopted them.
       if (fromRunner) channel?.postMessage({ type: 'views', views } satisfies ChannelMessage);
     },
+    // The member deleted an edit that had already landed: the post as the server holds it, and the
+    // sentence that says it was already saved - never the one for a cancelled edit.
+    onEditLanded: (post, served) =>
+      announcePublished(post, served, announcerWith(m.publish_queue_edit_already_saved())),
     onPublished: (post, result) => {
-      announcePublished(post, result, {
-        toast: (text) => showToast(text, 'info'),
-        comment: (postId, change) => publishPostComments(postId, change, QUEUE_ORIGIN),
-        edited: publishPostEdited,
-        texts: { post: m.publish_queue_published(), edit: m.publish_queue_edit_saved() },
-        log: appendLog,
-      });
+      announcePublished(post, result, announcerWith(m.publish_queue_edit_saved()));
       for (const listener of publishedListeners) {
         try {
           listener(post);

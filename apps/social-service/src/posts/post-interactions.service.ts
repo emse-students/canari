@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -37,7 +38,14 @@ import {
   rowsReleasedBy,
 } from './comment-removal';
 import { forgetCommentNotices, writeComments } from './comment-write';
-import { commentClientIdVerdict, tombstonableCommentIds } from './comment-client-id';
+import {
+  claimCommentId,
+  commentClientIdVerdict,
+  isClaimableCommentId,
+  commentHeldElsewhere,
+  readCommentClaim,
+  retireCommentIds,
+} from './comment-client-id';
 import { announceCampusTrend } from './campus-trend';
 import { authorNoticeKind } from './post-activity-notice';
 import {
@@ -263,18 +271,15 @@ export class PostInteractionsService {
       this.postRepo.manager,
       postId,
       async (existing, m) => {
-        // A CLIENT ID decides under the lock, from durable state: the stored row (a resend of a
-        // comment whose answer was lost) or the tombstone of a deleted one (`comment-client-id.ts`).
+        // A CLIENT ID decides under the lock, from durable state: its claim (one row for the id
+        // across EVERY post), the stored row, and any other post holding it (`comment-client-id.ts`).
         if (data.id) {
+          const claim = await claimCommentId(m, data.id, postId, data.userId);
           const held = existing.find((c) => c.id === data.id) ?? null;
-          const deleted =
-            !held &&
-            (
-              (await m.query('SELECT 1 FROM deleted_comment_ids WHERE id = $1', [
-                data.id,
-              ])) as unknown[]
-            ).length > 0;
-          const verdict = commentClientIdVerdict(held, deleted, data.userId);
+          // A free id (just claimed) that no comment of this post holds: look at the other posts.
+          const elsewhere =
+            claim === null && !held ? await commentHeldElsewhere(m, data.id, postId) : false;
+          const verdict = commentClientIdVerdict({ claim, held, elsewhere }, postId, data.userId);
           if (verdict === 'replay') {
             return { result: { parent: undefined, replay: held as StoredComment } };
           }
@@ -704,39 +709,6 @@ export class PostInteractionsService {
   }
 
   /**
-   * THE QUEUE'S DISCARD OF A DELETED QUEUED EDIT (`POST /posts/:postId/discard-media`): deletes the
-   * media the edit uploaded under `userId` as their uploader, EXCEPT any a live row cites. It never
-   * touches a post or a comment, so an edit the server already applied (its answer was lost) keeps
-   * its pictures: they are cited. Idempotent: an object already gone answers `absent`.
-   *
-   * @returns how many media were deleted.
-   */
-  async discardMedia(
-    userId: string,
-    mediaIds: string[] = []
-  ): Promise<{ ok: true; deleted: number }> {
-    const media = await this.mediaRetention.deleteWithdrawnMedia(userId, mediaIds);
-    this.logger.log(
-      `[EDIT-DISCARD] user ${userId.slice(0, 8)}: media ${media.deleted} deleted, ${media.absent} gone, ${media.cited} cited, ${media.refused} refused`
-    );
-    return { ok: true, deleted: media.deleted };
-  }
-
-  /** Writes the uuid-shaped `ids` to `deleted_comment_ids` (migration 199), once each. */
-  private async tombstoneCommentIds(
-    m: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
-    ids: readonly string[]
-  ): Promise<void> {
-    const wanted = tombstonableCommentIds(ids);
-    if (wanted.length === 0) return;
-    await m.query(
-      'INSERT INTO deleted_comment_ids (id) SELECT unnest($1::uuid[]) ON CONFLICT (id) DO NOTHING',
-      [wanted]
-    );
-    this.logger.debug(`[COMMENT-DELETE] ${wanted.length} comment id(s) retired`);
-  }
-
-  /**
    * THE QUEUE'S DELETE OF A COMMENT IT QUEUED, whether or not its add landed (`POST
    * /posts/:postId/comments/:commentId/withdraw`): the id is retired FIRST, so an add still on its
    * way is refused (410) or removes itself; then the writer's own comment, if one holds the id, is
@@ -747,7 +719,8 @@ export class PostInteractionsService {
    * `archive`, so media-service refuses the deletion and the idle sweep ends it instead.
    *
    * @returns `deleted: true` when a comment was removed, `false` when there was none.
-   * @throws ConflictException when the id is another writer's comment (the tombstone is taken back).
+   * @throws ConflictException when the id is another writer's or another post's (nothing is retired).
+   * @throws GoneException when moderation already removed the comment: there is nothing to take back.
    */
   async withdrawComment(
     postId: string,
@@ -755,21 +728,40 @@ export class PostInteractionsService {
     userId: string,
     mediaIds: string[] = []
   ): Promise<{ ok: true; deleted: boolean }> {
-    // THE CHECK AND THE TOMBSTONE ARE ONE LOCKED STEP: an add of this id holds the same post lock
-    // for its own check and append (`addComment`), so either it landed first - and is seen here, then
-    // deleted - or it comes after the tombstone and is refused (410). Two plain reads around an
-    // unlocked tombstone left a window where an add committed after the second read and survived.
+    // The route's comment id is opaque (other routes carry server-minted ids): only a client-minted
+    // uuid can have been queued, so anything else is not a thing this route can take back.
+    if (!isClaimableCommentId(commentId)) {
+      throw new BadRequestException('Not a queued comment id');
+    }
+    // THE CHECK AND THE RETIREMENT ARE ONE LOCKED STEP: an add of this id holds the same post lock
+    // for its own claim and append (`addComment`), so either it landed first - and is seen here, then
+    // deleted - or it comes after the retirement and is refused (410). Two plain reads around an
+    // unlocked write left a window where an add committed after the second read and survived.
     let row: StoredComment | null;
     try {
       row = await writeComments(this.postRepo.manager, postId, async (comments, m) => {
         const held = comments.find((c) => c.id === commentId) ?? null;
+        // The claim names the writer even when moderation blanked the row's own `userId`.
+        const claim = await readCommentClaim(m, commentId);
+        if (claim && (claim.postId !== postId || claim.userId !== userId)) {
+          this.logger.warn(
+            `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's or post's id - refused`
+          );
+          throw new ConflictException('This comment id is not yours on this post');
+        }
+        if (held?.removedByModeration === true) {
+          this.logger.log(
+            `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: removed by moderation`
+          );
+          throw new GoneException('This comment was removed by moderation');
+        }
         if (held && held.userId !== userId) {
           this.logger.warn(
             `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's id - refused`
           );
           throw new ConflictException("This comment id is another writer's");
         }
-        await this.tombstoneCommentIds(m, [commentId]);
+        await retireCommentIds(m, postId, [{ id: commentId, userId }]);
         return { result: held };
       });
     } catch (e) {
@@ -850,12 +842,6 @@ export class PostInteractionsService {
             target: { kind: 'comment', id: commentId, postId },
           });
         }
-        // THE IDS GO ON THE TOMBSTONE TABLE in the transaction that removes them: a queued comment
-        // sent again after this delete is refused (410), never brought back.
-        await this.tombstoneCommentIds(
-          m,
-          planned.removed.map((c) => String(c.id))
-        );
         return { next: planned.comments, result: { plan: planned, asWriter: writer } };
       }
     );

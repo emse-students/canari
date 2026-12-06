@@ -12,7 +12,40 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 import { m } from '$lib/paraglide/messages';
 import type { PostEntity } from '$lib/posts/api';
 
-const env = vi.hoisted(() => ({ updatePost: vi.fn(), queueEdit: vi.fn() }));
+const env = vi.hoisted(() => ({
+  updatePost: vi.fn(),
+  queueEdit: vi.fn(),
+  uploaded: [] as string[],
+  /** What `/api/version` says about the edit and comment routes. */
+  queuedWrites: true as boolean | null,
+}));
+vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  serverQueuedWrites: () => env.queuedWrites,
+}));
+// The direct way (an estate without `queuedWrites`) prepares, encrypts and uploads here.
+vi.mock('$lib/media', async (orig) => ({
+  ...(await orig<typeof import('$lib/media')>()),
+  preparePostMedia: (file: File) => Promise.resolve({ file, dims: undefined, loudness: undefined }),
+  MediaService: class {
+    uploadLimits() {
+      return Promise.resolve({ maxPlaintextBytes: 1e9 });
+    }
+    encryptAndUpload(file: File) {
+      env.uploaded.push(file.name);
+      return Promise.resolve({
+        type: 'image',
+        mediaId: 'uploaded-1',
+        key: 'k',
+        iv: 'i',
+        mimeType: file.type,
+        size: file.size,
+      });
+    }
+  },
+}));
+vi.mock('$lib/reels/reelFirstFrame', () => ({
+  preparedMediaPlaceholder: () => Promise.resolve(null),
+}));
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
   updatePost: env.updatePost,
@@ -65,6 +98,8 @@ afterEach(() => {
   document.body.innerHTML = '';
   env.updatePost.mockReset();
   env.queueEdit.mockReset();
+  env.uploaded.length = 0;
+  env.queuedWrites = true;
   vi.restoreAllMocks();
 });
 
@@ -124,6 +159,8 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
     expect(userId).toBe('user-a');
     expect(edit.postId).toBe('p1');
     expect(edit.keep).toEqual([KEPT]);
+    // What the edit started from, so the server refuses it over a post that changed since (S1).
+    expect(edit.base).toEqual({ markdown: 'saved text', mediaIds: ['kept-1'] });
     expect(edit.payload.markdown).toBe('saved text');
     expect(edit.payload).not.toHaveProperty('media');
     expect(edit.files.map((f: { file: File }) => f.file)).toEqual([photo]);
@@ -151,5 +188,32 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
     expect(env.updatePost.mock.calls[0][1].media).toEqual([KEPT]);
     expect(onSaved).toHaveBeenCalledOnce();
     expect(onQueued).not.toHaveBeenCalled();
+  });
+
+  it('S2: while the estate does not serve queuedWrites, new media upload from the editor and ONE PATCH carries them', async () => {
+    for (const known of [false, null]) {
+      env.queuedWrites = known;
+      env.uploaded.length = 0;
+      env.queueEdit.mockReset();
+      env.updatePost.mockReset();
+      env.updatePost.mockResolvedValue({ id: 'p1' });
+      const { target, onSaved, onQueued } = await open();
+      const photo = new File([new Uint8Array([1, 2])], `new-${String(known)}.jpg`, {
+        type: 'image/jpeg',
+      });
+      await paste(target, photo);
+      await save(target);
+      // The queue is never offered an edit the estate cannot take: capability, not a retry.
+      expect(env.queueEdit).not.toHaveBeenCalled();
+      expect(env.uploaded).toEqual([photo.name]);
+      expect(env.updatePost).toHaveBeenCalledOnce();
+      expect(
+        env.updatePost.mock.calls[0][1].media.map((r: { mediaId: string }) => r.mediaId)
+      ).toEqual(['kept-1', 'uploaded-1']);
+      expect(onSaved).toHaveBeenCalledOnce();
+      expect(onQueued).not.toHaveBeenCalled();
+      while (mounted.length) unmount(mounted.pop()!);
+      document.body.innerHTML = '';
+    }
   });
 });

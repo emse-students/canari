@@ -25,6 +25,7 @@ describe('queueEdit', () => {
     const id = await queueEdit('alice', {
       postId: 'p1',
       keep: [KEPT],
+      base: { markdown: 'before', mediaIds: ['kept'] },
       payload: { markdown: 'text' },
       files: [{ file: photo, caption: '  a view ' }],
     });
@@ -35,6 +36,7 @@ describe('queueEdit', () => {
       id,
       postId: 'p1',
       keep: [KEPT],
+      base: { markdown: 'before', mediaIds: ['kept'] },
       payload: { markdown: 'text' },
       landing: null,
     });

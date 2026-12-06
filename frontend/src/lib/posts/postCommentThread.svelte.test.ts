@@ -17,6 +17,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { m } from '$lib/paraglide/messages';
 import { PostCommentThread } from './postCommentThread.svelte';
 import { queueComment } from '$lib/posts/publishQueue/queueWrites';
+import { uploadCommentPicture } from '$lib/posts/commentPicture';
 
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
@@ -35,6 +36,13 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
 }));
 
 vi.mock('$lib/posts/publishQueue/queueWrites', () => ({ queueComment: vi.fn() }));
+
+/** What `/api/version` says about the edit and comment routes: `true`, `false` or not known yet. */
+const estate = vi.hoisted(() => ({ queuedWrites: true as boolean | null }));
+vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
+  serverQueuedWrites: () => estate.queuedWrites,
+}));
+vi.mock('$lib/posts/commentPicture', () => ({ uploadCommentPicture: vi.fn() }));
 
 const c = (n: number): PostComment => ({
   id: `c${n}`,
@@ -436,5 +444,48 @@ describe('a comment with a picture goes through the publish queue', () => {
     expect(await thread.send('nice', undefined, picture, clear)).toBe('failed');
     expect(clear).not.toHaveBeenCalled();
     expect(state.failures).toEqual([m.publish_queue_enqueue_error()]);
+  });
+});
+
+describe('S2: a comment with a picture while the estate does not serve queuedWrites', () => {
+  const picture = {
+    file: new File([new Uint8Array([1])], 'c.webp', { type: 'image/webp' }),
+    dims: { width: 40, height: 30 },
+  };
+  const ref = { type: 'image', mediaId: 'm1', key: 'k', iv: 'i', mimeType: 'image/webp', size: 1 };
+  const post = () => ({ id: 'p', comments: [], commentCount: 0 }) as unknown as PostEntity;
+
+  for (const known of [false, null] as const) {
+    it(`uploads the picture itself and sends the comment with it (queuedWrites ${String(known)})`, async () => {
+      estate.queuedWrites = known;
+      vi.mocked(queueComment).mockClear();
+      vi.mocked(uploadCommentPicture).mockResolvedValue(ref as never);
+      vi.mocked(addComment).mockResolvedValue({
+        ok: true,
+        comment: served({ media: ref as never }),
+      });
+      const { thread } = threadOn(post());
+      expect(await thread.send('nice', undefined, picture, () => {})).toBe('sent');
+      expect(uploadCommentPicture).toHaveBeenCalledWith(picture);
+      expect(vi.mocked(addComment).mock.calls.at(-1)![1]).toMatchObject({
+        text: 'nice',
+        media: ref,
+      });
+      // Never the queue, and never a send of the capability the estate has not advertised.
+      expect(queueComment).not.toHaveBeenCalled();
+    });
+  }
+
+  it('says why and sends nothing when the picture could not go up', async () => {
+    estate.queuedWrites = false;
+    vi.mocked(addComment).mockClear();
+    vi.mocked(uploadCommentPicture).mockRejectedValue(new Error('offline'));
+    const { thread, state } = threadOn(post());
+    const clear = vi.fn();
+    expect(await thread.send('nice', undefined, picture, clear)).toBe('failed');
+    expect(clear).not.toHaveBeenCalled();
+    expect(addComment).not.toHaveBeenCalled();
+    expect(state.failures).toEqual([m.post_comment_media_error()]);
+    estate.queuedWrites = true;
   });
 });

@@ -15,7 +15,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FeedAudienceGuard } from './feed-audience.guard';
+import { Throttle } from '@nestjs/throttler';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { PostsService } from './posts.service';
 import { assertCreateKindShape } from './reel-rules';
 import { resolveListFeed } from './list-feed';
@@ -39,10 +41,12 @@ import {
   EditCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
-  DiscardMediaDto,
   MarkNotificationsReadDto,
 } from './dto/post.dto';
 import { RouteParams } from '../common/route-params';
+
+/** The queue's withdrawals per signed-in user per minute: a long queue deleted at once fits, a loop does not. */
+const WITHDRAWALS_PER_MINUTE = 60;
 
 /** Manages post resources including reactions, comments, polls, and notifications. */
 @RouteParams({
@@ -51,6 +55,7 @@ import { RouteParams } from '../common/route-params';
   eventId: 'uuid',
   pollId: 'opaque',
   commentId: 'opaque',
+  editId: 'uuid',
 })
 @Controller('posts')
 export class PostsController {
@@ -529,7 +534,8 @@ export class PostsController {
    * landed: the id is retired, the comment (if any) deleted, its uploaded picture deleted unless a
    * live row cites it (`withdrawComment`). Only ever the caller's own comment, admin or not.
    */
-  @UseGuards(NginxAuthGuard)
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: WITHDRAWALS_PER_MINUTE, ttl: 60_000 } })
   @HttpPost(':postId/comments/:commentId/withdraw')
   withdrawComment(
     @Headers('x-user-id') xUserId: string,
@@ -541,13 +547,21 @@ export class PostsController {
   }
 
   /**
-   * The app discards the media a deleted queued EDIT uploaded: the caller's own, unless a live row
-   * cites them. The post is never touched.
+   * The author deletes an edit the app queued, whether or not its `PATCH` landed: answers `landed`
+   * (and the post as it stands when it did) after waiting for a `PATCH` of the same id in flight;
+   * when it did not, the media it uploaded no live row cites are deleted (`withdrawEdit`).
    */
-  @UseGuards(NginxAuthGuard)
-  @HttpPost(':postId/discard-media')
-  discardMedia(@Headers('x-user-id') xUserId: string, @Body() body: DiscardMediaDto) {
-    return this.interactions.discardMedia(xUserId, body?.mediaIds ?? []);
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: WITHDRAWALS_PER_MINUTE, ttl: 60_000 } })
+  @HttpPost(':postId/edits/:editId/withdraw')
+  withdrawEdit(
+    @Headers('x-user-id') xUserId: string,
+    @Headers('x-global-admin') ga: string,
+    @Param('postId') postId: string,
+    @Param('editId') editId: string,
+    @Body() body: WithdrawPostDto
+  ) {
+    return this.service.withdrawEdit(postId, editId, xUserId, body?.mediaIds ?? [], ga === 'true');
   }
 
   /** Toggles a like from the calling user on a specific comment. */

@@ -158,8 +158,9 @@ interface QueuedNewPost extends QueuedBase {
 
 /**
  * An edit of a published post that adds media: the files go up first, then ONE `PATCH` carries the
- * whole edit with the media the post already held (`keep`, in order) followed by the new ones. A
- * `PATCH` of the same body is the same state, so a resend needs no id.
+ * whole edit with the media the post already held (`keep`, in order) followed by the new ones. The
+ * record's id is the edit's id (`UpdatePostPayload.editId`): the server claims it, so a resend is
+ * answered from the post and a Delete learns whether the edit landed.
  */
 interface QueuedEdit extends QueuedBase {
   kind: 'edit';
@@ -167,6 +168,8 @@ interface QueuedEdit extends QueuedBase {
   postId: string;
   /** The refs the post held when the edit was pressed, kept before the new media. */
   keep: PostMediaRef[];
+  /** What the edit was written from (the text and media ids): a post no longer that refuses it. */
+  base?: { markdown: string; mediaIds: string[] };
   payload: Omit<UpdatePostPayload, 'media' | 'images'>;
 }
 

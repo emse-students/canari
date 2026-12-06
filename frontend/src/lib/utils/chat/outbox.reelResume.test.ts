@@ -1262,7 +1262,7 @@ describe('one take, several conversations (RC-13)', () => {
       updatePost: async () => undefined,
       addComment: async () => ({ comment: {} as PostComment }),
       withdrawComment: async () => ({ deleted: false }),
-      discardMedia: async () => undefined,
+      withdrawEdit: async () => ({ landed: false, post: null }),
       serverReady: () => true,
       serverWrites: () => true,
       assertAccount: async () => undefined,
@@ -1274,6 +1274,7 @@ describe('one take, several conversations (RC-13)', () => {
       sleep: async () => undefined,
       onViews: () => undefined,
       onPublished: () => undefined,
+      onEditLanded: () => undefined,
       passEnded: () => undefined,
       log: () => undefined,
     });

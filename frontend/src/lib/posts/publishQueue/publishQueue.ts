@@ -216,8 +216,15 @@ export interface PublishQueueDeps {
     commentId: string,
     mediaIds: string[]
   ) => Promise<{ deleted: boolean }>;
-  /** Deletes the media a deleted queued EDIT uploaded and no live row cites. */
-  discardMedia: (postId: string, mediaIds: string[]) => Promise<unknown>;
+  /**
+   * Takes a queued EDIT back (`POST /api/posts/:id/edits/:editId/withdraw`): the server says whether
+   * it landed (then the post as it stands comes back), else deletes the media it uploaded.
+   */
+  withdrawEdit: (
+    postId: string,
+    editId: string,
+    mediaIds: string[]
+  ) => Promise<{ landed: boolean; post: unknown }>;
   /**
    * Whether the estate serves what the queue sends (`publishQueue` in `/api/version`): `true`, or
    * `false`/`null` (an older estate, or not known yet) - then nothing is sent and the rows wait.
@@ -256,6 +263,11 @@ export interface PublishQueueDeps {
   onViews: (views: PublishView[], fromRunner: boolean) => void;
   /** `result` is the server's answer to the request that ended the write (the edited post, the comment). */
   onPublished: (post: QueuedPost, result: unknown) => void;
+  /**
+   * The member deleted an EDIT that had already LANDED: the post is shown as the server holds it and
+   * they are told it was already saved (never "cancelled"). `served` is the withdrawal's answer.
+   */
+  onEditLanded: (post: QueuedPost, served: unknown) => void;
   /**
    * The pass ended, HOWEVER it ended - the queue empty or stopped, a `halt`, an unexpected error, or
    * a last post gone with no row drawn after it. What the runner holds for a pass (the screen) goes.
@@ -958,7 +970,7 @@ export class PublishQueue {
         m.ref && (m.uploadClass ?? 'archive') === 'archive' ? [m.ref.mediaId] : []
       );
       await this.handOverTake(post, 'the post was deleted');
-      const landed = await takeBackQueuedWrite(this.deps, post, mediaIds);
+      const { landed, post: served } = await takeBackQueuedWrite(this.deps, post, mediaIds);
       for (const media of post.media) {
         if (!media.ref && media.upload?.uploadId) {
           // Best effort: the server's session sweep is the backstop, and `release` logs a failure.
@@ -973,6 +985,8 @@ export class PublishQueue {
       this.deps.log(
         `[PUBLISH-QUEUE] ${post.id} ${queuedWriteKind(post)} taken back (${landed ? 'it was online' : 'never online'})`
       );
+      // A Delete that arrived after the edit LANDED undid nothing: the member is told so.
+      if (post.kind === 'edit' && landed) this.deps.onEditLanded(post, served);
       return 'gone';
     } catch (error) {
       if (error instanceof StepAbortedError || this.stopped) return 'gone';

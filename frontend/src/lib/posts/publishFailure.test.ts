@@ -20,6 +20,7 @@ import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION } from '$lib/posts/postEventLink';
+import { POST_EDIT_STALE } from '$lib/posts/editStaleRefusal';
 import { MediaUploadError, overDailyLimitSentence } from '$lib/utils/mediaErrors';
 
 const FALLBACK = m.post_create_publish_error();
@@ -173,5 +174,15 @@ describe('publishFailureMessage - an event of another association', () => {
 
   it('leaves a bare 400 on the fallback: the sentence follows the code, never the prose', () => {
     expect(publishFailureMessage(refusal(null), FALLBACK)).toBe(FALLBACK);
+  });
+});
+
+describe('publishFailureMessage - a queued edit over a post that changed (S1)', () => {
+  it('words POST_EDIT_STALE as "not applied, edit it again", never the server prose or the fallback', () => {
+    const refusal = new ApiRefusalError(409, POST_EDIT_STALE, 'This post changed since ...');
+    const shown = publishFailureMessage(refusal, FALLBACK);
+    expect(shown).toBe(m.publish_queue_edit_stale());
+    expect(shown).not.toBe(FALLBACK);
+    expect(shown).not.toContain('This post changed since');
   });
 });

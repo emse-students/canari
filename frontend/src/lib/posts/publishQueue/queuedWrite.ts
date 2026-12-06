@@ -62,7 +62,12 @@ export function sendQueuedWrite(
   const refs = post.media.map((m) => m.ref!);
   switch (post.kind) {
     case 'edit':
-      return deps.updatePost(post.postId, { ...post.payload, media: [...post.keep, ...refs] });
+      return deps.updatePost(post.postId, {
+        ...post.payload,
+        media: [...post.keep, ...refs],
+        editId: post.id,
+        ...(post.base ? { base: post.base } : {}),
+      });
     case 'comment':
       return deps.addComment(post.postId, {
         ...post.payload,
@@ -79,28 +84,36 @@ export function sendQueuedWrite(
   }
 }
 
+/** What taking a write back found: whether it had landed, and for an edit that did, the post as it stands. */
+export interface TakenBack {
+  landed: boolean;
+  /** The edited post as the server holds it, when an EDIT had landed (`withdrawEdit`'s answer). */
+  post?: unknown;
+}
+
 /**
  * Takes `post`'s write back everywhere (the member's Delete), idempotently: a post is withdrawn (its
  * id retired, the row deleted if it landed, its uncited media deleted), a comment likewise, and an
- * EDIT only has its uncited uploaded media discarded - the post it edits is never touched. A
- * `PATCH` that was on the wire when the member pressed Delete may have landed: the post then cites
- * its media and keeps them, which is the post as the server holds it, never a half edit.
+ * EDIT is withdrawn by its own id. THE SERVER ANSWERS WHETHER THE EDIT LANDED, after waiting for a
+ * `PATCH` still on the wire (`queued-edit.ts`): when it did, nothing is discarded - the post cites
+ * its media - and the caller shows the post as the server holds it; when it did not, it never will,
+ * and its uploaded media are deleted. A landed edit is never reported as cancelled.
  *
  * @param mediaIds the `archive` blobs this write uploaded.
- * @returns whether the write had landed (`false` for an edit, which keeps no row of its own).
  */
 export async function takeBackQueuedWrite(
-  deps: Pick<PublishQueueDeps, 'withdrawPost' | 'withdrawComment' | 'discardMedia'>,
+  deps: Pick<PublishQueueDeps, 'withdrawPost' | 'withdrawComment' | 'withdrawEdit'>,
   post: QueuedPost,
   mediaIds: string[]
-): Promise<boolean> {
+): Promise<TakenBack> {
   switch (post.kind) {
-    case 'edit':
-      if (mediaIds.length > 0) await deps.discardMedia(post.postId, mediaIds);
-      return false;
+    case 'edit': {
+      const out = await deps.withdrawEdit(post.postId, post.id, mediaIds);
+      return { landed: out.landed, post: out.post };
+    }
     case 'comment':
-      return (await deps.withdrawComment(post.postId, post.id, mediaIds)).deleted;
+      return { landed: (await deps.withdrawComment(post.postId, post.id, mediaIds)).deleted };
     default:
-      return (await deps.withdrawPost(post.id, mediaIds)).deleted;
+      return { landed: (await deps.withdrawPost(post.id, mediaIds)).deleted };
   }
 }

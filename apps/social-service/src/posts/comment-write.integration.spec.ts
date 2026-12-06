@@ -13,12 +13,16 @@
  *
  * GATED ON `SOCIAL_IT_DATABASE_URL`; everything happens in a throwaway schema, dropped at the end.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ConflictException, GoneException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { ModerationService } from '../moderation/moderation.service';
 import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
+import { enterEdit, markEditApplied, retireEdit } from './queued-edit';
 import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
 import { hiddenCommentTextWithheldSql } from './post-notifications.service';
@@ -36,6 +40,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
   let ds: DataSource;
   let interactions: PostInteractionsService;
   let moderation: ModerationService;
+  let notifyPostActivity: jest.Mock;
   /** The standing `viewerFor` answers: the comment rights themselves are proven in `comment-identity.spec.ts`. */
   let standing: Partial<CommentViewer> = {};
 
@@ -109,8 +114,13 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       CREATE TABLE ${schema}.post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
         "commentId" varchar(255), text varchar NOT NULL);
     `);
+    // The claim tables of queued comments and edits: the SHIPPED migration, so the DDL is proven too.
+    await client.query(
+      readFileSync(join(__dirname, '..', 'migrations', '199_queued_write_ids.sql'), 'utf8')
+    );
     // A moderation delete journals itself in its transaction (migration 195).
     await createModerationJournal(ds);
+    notifyPostActivity = jest.fn(() => Promise.resolve());
     const notifications = {
       createNotification: jest.fn(() => Promise.resolve()),
       renderMentionsForPush: jest.fn((t: string) => Promise.resolve(t)),
@@ -122,13 +132,18 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       // The author's door, proven in `entity-author-door.integration.spec.ts`: open here.
       postAuthorIsTold: jest.fn(() => Promise.resolve(true)),
       // The author's activity row: its own spec proves it, a no-op here.
-      notifyPostActivity: jest.fn(() => Promise.resolve()),
+      notifyPostActivity,
     };
     interactions = new PostInteractionsService(
       ds.getRepository(Post),
       notifications as never,
       { notifyContent: jest.fn(() => Promise.resolve()) } as never,
-      { release: jest.fn(() => Promise.resolve()) } as never,
+      {
+        release: jest.fn(() => Promise.resolve()),
+        deleteWithdrawnMedia: jest.fn(() =>
+          Promise.resolve({ deleted: 0, absent: 0, cited: 0, refused: 0, notTaken: [] })
+        ),
+      } as never,
       {
         serve: jest.fn((rows: unknown[]) => Promise.resolve(rows)),
         viewerFor: jest.fn(() =>
@@ -474,5 +489,201 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       await holder.end();
     }
     expect(await stored(postId)).toEqual([]);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // THE ID A QUEUED COMMENT OR EDIT IS SENT UNDER (migration 199, review of #4484).
+  // ---------------------------------------------------------------------------------------------
+  const CID = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c6d';
+
+  /** The `deletedAt` of a comment's claim, `null` for a live claim, `undefined` for none. */
+  const claimOf = async (id: string) =>
+    (
+      await client.query(
+        `SELECT "postId", "userId", "deletedAt" FROM comment_client_ids WHERE id = $1`,
+        [id]
+      )
+    ).rows[0] as { postId: string; userId: string | null; deletedAt: Date | null } | undefined;
+
+  /** Lets the fire-and-forget notice of a landed comment run, by yielding to the loop, never a clock. */
+  const settleNotices = async () => {
+    for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  /** A withdraw and an add of one id raced on the post's lock: the first, then the second, as queued. */
+  const raceWithdrawAndAdd = async (n: string, order: 'add first' | 'withdraw first') => {
+    standing = { viewerId: 'u1' };
+    const postId = `40000000-0000-4000-8000-0000000000${n}`;
+    const id = `0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c${n}`;
+    await seed(postId, []);
+    const add = () =>
+      interactions
+        .addComment(postId, { userId: 'u1', text: 'queued', id })
+        .catch((e: unknown) => e);
+    const withdraw = () => interactions.withdrawComment(postId, id, 'u1');
+    const [first, second] = await raceUnderHeldLock<unknown>(
+      postId,
+      order === 'add first' ? [add, withdraw] : [withdraw, add]
+    );
+    return { postId, id, first, second };
+  };
+
+  it('S4: a withdraw racing an add of the same id, the add queued first: the comment lands, is deleted, and its id stays retired', async () => {
+    const { postId, id, first, second } = await raceWithdrawAndAdd('20', 'add first');
+    expect((first as { comment: { id?: string } }).comment.id).toBe(id);
+    expect(second).toEqual({ ok: true, deleted: true });
+    expect(await stored(postId)).toEqual([]);
+    expect((await claimOf(id))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('S4: a withdraw racing an add of the same id, the withdraw queued first: the add is a 410 and nothing lands', async () => {
+    const { postId, id, first, second } = await raceWithdrawAndAdd('21', 'withdraw first');
+    expect(first).toEqual({ ok: true, deleted: false });
+    expect(second).toBeInstanceOf(GoneException);
+    expect(await stored(postId)).toEqual([]);
+    expect((await claimOf(id))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('S4: two concurrent adds of one id make ONE comment and tell the post author ONCE', async () => {
+    const postId = '40000000-0000-4000-8000-000000000022';
+    const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c22';
+    await seed(postId, []);
+    notifyPostActivity.mockClear();
+    const send = () => interactions.addComment(postId, { userId: 'u1', text: 'twice', id });
+    const outcomes = await raceUnderHeldLock<{ comment: Record<string, unknown> }>(postId, [
+      send,
+      send,
+    ]);
+    expect(outcomes.map((o) => o.comment.id)).toEqual([id, id]);
+    expect((await stored(postId)).map((c) => c.id)).toEqual([id]);
+    await settleNotices();
+    expect(notifyPostActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it('M1: one id sent for two posts at once is ONE claim - the second is a 409 and writes nothing', async () => {
+    const a = '40000000-0000-4000-8000-000000000023';
+    const b = '40000000-0000-4000-8000-000000000024';
+    await seed(a, []);
+    await seed(b, []);
+    const results = await Promise.all(
+      [a, b].map((postId) =>
+        interactions
+          .addComment(postId, { userId: 'u1', text: 'same id', id: CID })
+          .catch((e: unknown) => e)
+      )
+    );
+    expect(results.filter((r) => r instanceof ConflictException)).toHaveLength(1);
+    const winner = (await claimOf(CID))!.postId;
+    expect([a, b]).toContain(winner);
+    const holders = [a, b].filter((p) => p === winner);
+    expect(holders).toHaveLength(1);
+    for (const p of [a, b]) {
+      expect((await stored(p)).map((c) => c.id)).toEqual(p === winner ? [CID] : []);
+    }
+    // Moderation's lookup by id alone now finds exactly the one comment.
+    expect(await moderation.findPostIdForComment(CID)).toBe(winner);
+  });
+
+  it('M1: another writer posting a copied public id is refused and the original is untouched', async () => {
+    const original = '40000000-0000-4000-8000-000000000025';
+    const target = '40000000-0000-4000-8000-000000000026';
+    const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c25';
+    // A comment older than the claim table: it holds the id with no claim.
+    await seed(original, [{ id, userId: 'u1', text: 'victim', parentId: null }]);
+    await seed(target, []);
+    await expect(
+      interactions.addComment(target, { userId: 'mallory', text: 'copy', id })
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(await stored(target)).toEqual([]);
+    expect(await claimOf(id)).toBeUndefined();
+    expect(await moderation.findPostIdForComment(id)).toBe(original);
+  });
+
+  it('M2: a moderator removal retires the id: a resend of the removed comment is a 410', async () => {
+    const postId = '40000000-0000-4000-8000-000000000027';
+    const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c27';
+    await seed(postId, []);
+    await interactions.addComment(postId, { userId: 'u1', text: 'to be moderated', id });
+    await moderation.deleteCommentById(id, () => true, MODERATOR);
+    expect(await stored(postId)).toEqual([]);
+    expect((await claimOf(id))?.deletedAt).toBeInstanceOf(Date);
+    notifyPostActivity.mockClear();
+    await expect(
+      interactions.addComment(postId, { userId: 'u1', text: 'to be moderated', id })
+    ).rejects.toBeInstanceOf(GoneException);
+    await settleNotices();
+    expect(notifyPostActivity).not.toHaveBeenCalled();
+    expect(await stored(postId)).toEqual([]);
+  });
+
+  it('M2: a prune of an emptied moderation tombstone retires its id too', async () => {
+    const postId = '40000000-0000-4000-8000-000000000028';
+    const parent = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c28';
+    const reply = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c29';
+    await seed(postId, [
+      { id: parent, userId: 'u1', text: 'p', parentId: null },
+      { id: reply, userId: 'u2', text: 'r', parentId: parent },
+    ]);
+    // The moderator may take the parent but not the reply: the parent stays as a tombstone.
+    await moderation.deleteCommentById(parent, (c) => c.id !== reply, MODERATOR);
+    expect((await stored(postId)).map((c) => c.id)).toEqual([parent, reply]);
+    expect((await claimOf(parent))?.deletedAt ?? null).toBeNull();
+    // The reply's own writer deletes it: the tombstone has nothing left to keep, and is pruned.
+    standing = { viewerId: 'u2' };
+    await interactions.deleteComment(postId, reply, 'u2');
+    expect(await stored(postId)).toEqual([]);
+    expect((await claimOf(parent))?.deletedAt).toBeInstanceOf(Date);
+    expect((await claimOf(reply))?.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('M3: a withdrawal arriving while the edit is IN FLIGHT waits, then answers landed: true', async () => {
+    const postId = '40000000-0000-4000-8000-000000000030';
+    const editId = '5a1e8b6d-3d7c-4f0a-9b12-6d7e8f901230';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const patch = ds.manager.transaction(async (m) => {
+      expect(await enterEdit(m, editId, postId, 'u1')).toBe('apply');
+      await gate;
+      await markEditApplied(m, editId);
+    });
+    const withdraw = ds.manager.transaction((m) => retireEdit(m, editId, postId, 'u1'));
+    // The withdrawal is seen QUEUED on the edit's row, asked of PostgreSQL, never a clock.
+    await queuedOnLock(1);
+    release();
+    await patch;
+    expect(await withdraw).toEqual({ landed: true });
+  });
+
+  it('M3: a withdrawal that commits first makes the PATCH a 410, and it applies nothing', async () => {
+    const postId = '40000000-0000-4000-8000-000000000031';
+    const editId = '5a1e8b6d-3d7c-4f0a-9b12-6d7e8f901231';
+    expect(await ds.manager.transaction((m) => retireEdit(m, editId, postId, 'u1'))).toEqual({
+      landed: false,
+    });
+    await expect(
+      ds.manager.transaction((m) => enterEdit(m, editId, postId, 'u1'))
+    ).rejects.toBeInstanceOf(GoneException);
+  });
+
+  it('M3: a PATCH sent again after it applied is a replay, and a failed one leaves no claim', async () => {
+    const postId = '40000000-0000-4000-8000-000000000032';
+    const editId = '5a1e8b6d-3d7c-4f0a-9b12-6d7e8f901232';
+    await expect(
+      ds.manager.transaction(async (m) => {
+        await enterEdit(m, editId, postId, 'u1');
+        throw new Error('the edit failed');
+      })
+    ).rejects.toThrow('the edit failed');
+    expect(
+      (await client.query(`SELECT 1 FROM queued_edit_ids WHERE id = $1`, [editId])).rowCount
+    ).toBe(0);
+    await ds.manager.transaction(async (m) => {
+      await enterEdit(m, editId, postId, 'u1');
+      await markEditApplied(m, editId);
+    });
+    expect(await ds.manager.transaction((m) => enterEdit(m, editId, postId, 'u1'))).toBe('replay');
+    await expect(
+      ds.manager.transaction((m) => enterEdit(m, editId, postId, 'mallory'))
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });
