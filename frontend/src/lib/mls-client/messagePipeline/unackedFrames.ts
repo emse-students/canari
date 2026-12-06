@@ -146,6 +146,18 @@ export function refusedBacklogMark(): number {
 }
 
 /**
+ * The groups refused `absent-conversation` AFTER `mark` was taken ({@link refusedBacklogMark}) and
+ * not delivered again since. Read, never taken: what discharges them is still the pull that lists
+ * them ({@link dischargeRefusedBacklog}). The cold start's row-seeding hold asks it at its release,
+ * because a refusal inside the hold is a frame routed ahead of the rows the hold exists to wait for.
+ */
+export function groupsRefusedSince(mark: number): string[] {
+  const groups: string[] = [];
+  for (const [groupId, seq] of refusedBacklog) if (seq > mark) groups.push(groupId);
+  return groups;
+}
+
+/**
  * A pull that started at `upTo` listed the whole mailbox, and the queue has handled what it listed:
  * every refusal marked at or before `upTo` has been delivered again. Later marks are kept.
  *
@@ -256,7 +268,10 @@ export function reportUnackedFrames(log: (msg: string) => void): void {
   );
 }
 
-/** Test seam: drops the tally and the work list without reporting either. */
+/**
+ * Drops the tally and the work list without reporting either: at a sign-out, whose next account
+ * must not re-fetch for the leaving one's groups, and between tests.
+ */
 export function resetUnackedFrames(): void {
   tally.clear();
   awaiting.clear();

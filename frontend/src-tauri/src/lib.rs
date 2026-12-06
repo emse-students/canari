@@ -1789,26 +1789,21 @@ pub fn run() {
             .map_err(|e| format!("pending DB schema: {e}"))?;
 
             tauri::async_runtime::block_on(async {
-                let _ = sqlx::query(
+                state::add_pending_column_if_missing(
+                    &pending_pool,
+                    "is_ready",
                     "ALTER TABLE pending_mls_messages \
                      ADD COLUMN is_ready INTEGER NOT NULL DEFAULT 0",
                 )
-                .execute(&pending_pool)
                 .await;
-                Ok::<(), String>(())
-            })
-            .map_err(|e: String| format!("pending DB migration: {e}"))?;
-
-            tauri::async_runtime::block_on(async {
-                let _ = sqlx::query(
+                state::add_pending_column_if_missing(
+                    &pending_pool,
+                    "attempt_count",
                     "ALTER TABLE pending_mls_messages \
                      ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0",
                 )
-                .execute(&pending_pool)
                 .await;
-                Ok::<(), String>(())
-            })
-            .map_err(|e: String| format!("pending DB migration attempt_count: {e}"))?;
+            });
 
             tauri::async_runtime::block_on(async {
                 sqlx::query(
