@@ -4572,7 +4572,7 @@
   "directory_filters_apply": "Show results",
   "directory_filters_title": "Filter members",
   "directory_filters_clear": "Clear all",
-  "directory_filters_btn_count": "Filters ({count} active)",
+  "directory_filters_btn_count": "Filters ({count})",
   "directory_filters_btn": "Filters",
   "directory_search_aria": "Search for a member by name",
   "directory_subtitle": "Find Canari members by name, class year, programme or association",

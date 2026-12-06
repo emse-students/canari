@@ -4608,7 +4608,7 @@
   "directory_filters_apply": "Afficher les résultats",
   "directory_filters_title": "Filtrer les membres",
   "directory_filters_clear": "Tout effacer",
-  "directory_filters_btn_count": "Filtres ({count} actifs)",
+  "directory_filters_btn_count": "Filtres ({count})",
   "directory_filters_btn": "Filtres",
   "directory_search_aria": "Rechercher un membre par son nom",
   "directory_subtitle": "Retrouve les membres de Canari par nom, promo, cursus ou association",
