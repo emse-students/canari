@@ -225,6 +225,117 @@ describe('NativeTabBar', () => {
       expect(nativeTabBar.status).toBe('native');
       expect(configuredLists().at(-1)).toContain('mail');
       expect(configuredLists().at(-1)).toHaveLength(MOBILE_NAV_PLACES.length + 1);
+      // The mount's own configuration caught the move (the loop), before the bar went native.
+      expect(plugin.configureTabBar.mock.invocationCallOrder.at(-1)).toBeLessThan(
+        plugin.onTabSelected.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('the Mail gate opening between the configuration and native ends with five tabs', async () => {
+      let listening!: () => void;
+      plugin.onTabSelected.mockImplementationOnce(async (h: (e: { id: string }) => void) => {
+        selectTabHandler = h;
+        await new Promise<void>((resolve) => (listening = resolve));
+        return { unregister: vi.fn().mockResolvedValue(undefined) };
+      });
+      await mountBar({ visible: true });
+      mailGate.open.value = true;
+      await settle();
+      listening();
+      await settle(PASS);
+
+      expect(nativeTabBar.status).toBe('native');
+      expect(configuredLists().at(-1)).toHaveLength(MOBILE_NAV_PLACES.length + 1);
+      expect(configuredLists().at(-1)).toContain('mail');
+    });
+
+    it('a pass never races another: a gate opening during a native rebuild waits for it', async () => {
+      await mountBar({ visible: true });
+      let answer!: () => void;
+      plugin.configureTabBar.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve))
+      );
+      themeStore.setPreference('dark');
+      await settle(PASS);
+      expect(plugin.configureTabBar).toHaveBeenCalledTimes(2);
+      mailGate.open.value = true;
+      await settle(PASS);
+      // The theme's pass has not answered: the gate's pass is owed, not sent beside it.
+      expect(plugin.configureTabBar).toHaveBeenCalledTimes(2);
+      answer();
+      await settle(PASS);
+
+      expect(plugin.configureTabBar).toHaveBeenCalledTimes(3);
+      expect(configuredLists().at(-1)).toContain('mail');
+    });
+
+    it('selects only a tab the bar holds: /mail before the Mail tab is configured asks nothing', async () => {
+      route.page.url = new URL('https://canari.emse.fr/mail');
+      try {
+        let answer!: () => void;
+        await mountBar({ visible: true });
+        plugin.selectTab.mockClear();
+        plugin.configureTabBar.mockImplementationOnce(
+          () => new Promise<void>((resolve) => (answer = resolve))
+        );
+        mailGate.open.value = true;
+        await settle(PASS);
+        expect(plugin.selectTab).not.toHaveBeenCalledWith('mail');
+        answer();
+        await settle(PASS);
+        expect(plugin.selectTab).toHaveBeenCalledWith('mail');
+      } finally {
+        route.page.url = new URL('https://canari.emse.fr/posts');
+      }
+    });
+
+    it('a pass refused after one succeeded keeps the native bar, loudly', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      plugin.configureTabBar
+        .mockImplementationOnce(async () => {
+          mailGate.open.value = true; // the gate opens while the plugin answers the first pass
+        })
+        .mockRejectedValueOnce(new Error('host view controller unavailable'));
+      await mountBar({ visible: true });
+      await settle(PASS);
+
+      expect(nativeTabBar.status).toBe('native');
+      expect(configuredLists()[0]).not.toContain('mail');
+      expect(error.mock.calls.flat().join(' ')).toContain('the bar keeps');
+      expect(error.mock.calls.flat().join(' ')).not.toContain('web bar');
+      error.mockRestore();
+    });
+
+    it('a bar destroyed during its setup is not left configured over the next page', async () => {
+      let answer!: () => void;
+      plugin.configureTabBar.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve))
+      );
+      await mountBar({ visible: true });
+      while (mounted.length) mounted.pop()!();
+      answer();
+      await settle(PASS);
+
+      expect(nativeTabBar.status).toBe('pending');
+      expect(plugin.removeTabBar).toHaveBeenCalledTimes(1);
+      expect(plugin.onTabSelected).not.toHaveBeenCalled();
+    });
+
+    it('a bar destroyed while its glyphs draw never configures', async () => {
+      let drawn!: () => void;
+      const held = new Promise<void>((resolve) => (drawn = resolve));
+      const draw = icons.lucideIconPng.getMockImplementation()!;
+      icons.lucideIconPng.mockImplementationOnce(async (icon: unknown, color: string) => {
+        await held;
+        return draw(icon, color);
+      });
+      await mountBar({ visible: true });
+      while (mounted.length) mounted.pop()!();
+      drawn();
+      await settle(PASS);
+
+      expect(plugin.configureTabBar).not.toHaveBeenCalled();
+      expect(plugin.removeTabBar).not.toHaveBeenCalled();
     });
 
     it('the Mail gate opening while the glyphs draw is no TypeError, and ends with five tabs', async () => {
@@ -275,6 +386,7 @@ describe('NativeTabBar', () => {
       route.page.url = new URL('https://canari.emse.fr/chat');
       await settle();
       route.page.url = new URL('https://canari.emse.fr/posts');
+      await settle();
 
       expect(plugin.configureTabBar).toHaveBeenCalledTimes(1);
     });

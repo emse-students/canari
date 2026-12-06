@@ -18,7 +18,9 @@ the account's eligibility (`MailClient.readEligibility`), asynchronous on its ow
 **The shape to weigh.** A `localStorage` fact written by every LIVE answer (like
 `adoptLiveCallAnswerUnlockMode`), read only by the navigation bars' first `places`, with the
 eligibility the device last read for that account; the live answer then corrects a stale value
-through the existing rebuild path (`configuredIds` against `places`), and a mismatch is logged as
-what it is - the persisted fact was wrong - never silently. Closed by the same reading as
+through the existing rebuild path (`configuredIds` against `places`). **A persisted hint the live
+answer corrects is an ACCUSATION, never the normal path**: it is logged at a level that accuses (the
+persisted fact was wrong, with both values), and its rate is measured against the cold starts before
+the hint is believed - a hint corrected on most launches is a defect of the hint, not a working one. Closed by the same reading as
 [the places-once fix](native-tab-bar-places-once-reading.md), plus no `apply tabs=4` while the
 persisted mode is `on`.

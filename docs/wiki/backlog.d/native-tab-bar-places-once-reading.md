@@ -15,3 +15,10 @@ included, its dot when the inbox has unread mail). The in-app log never carries
 `the native tab bar could not be configured`; the native log (`python -m pymobiledevice3 syslog
 live`) may still show `TabBarOverlay apply tabs=4` then `apply tabs=5` - that rebuild is
 [its own entry](native-tab-bar-mail-mode-at-cold-start.md) - but its last `apply` is `tabs=5`.
+
+**Known and accepted, named so the reading does not mistake it.** A rebuild the plugin REFUSES once
+the bar is native (a re-place or a re-colour) is logged at error level (`configuration failed - the
+bar keeps <ids>`) and NOT retried until the next change of `places` or of the theme: the bar keeps
+its last good list meanwhile. One such line in the reading is a finding, not a pass. A refusal of the
+mount's first pass still hands the bottom to the web bar; one after a pass succeeded keeps the native
+bar, because two bars are worse than one with a stale list.

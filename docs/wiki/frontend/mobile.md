@@ -2245,7 +2245,13 @@ start from a notification). Now `configureOnce` takes the list once and draws, o
 that one list; `configure` runs ONE pass at a time (a pass asked for meanwhile is owed and runs
 after, so two answers can never land out of order) and loops while `places` differs from
 `configuredIds`; and the rebuild effect compares `places` with `configuredIds`, never with a value
-it saw first. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
+it saw first. The selection follows the same fact (`selectTab` only for a tab in `configuredIds`:
+a cold start from a mail notification lands on `/mail` before the bar holds Mail), and so does a
+theme change (redrawn when the DOM's colours differ from those the held glyphs were drawn in). **A
+refused pass after one succeeded keeps the native bar** at error level, with its last good list, and
+is not retried until the next change; only a refusal before any pass hands the bottom to the web
+bar. **A pass that outlives a destroy configures nothing**, and the mount's setup removes a bar the
+plugin already holds, since `onDestroy` removed none while the status was `pending`. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
 live answer - and is its own entry, [mail mode at cold start](../backlog.d/native-tab-bar-mail-mode-at-cold-start.md).
 Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
 second read to disagree with the first.
