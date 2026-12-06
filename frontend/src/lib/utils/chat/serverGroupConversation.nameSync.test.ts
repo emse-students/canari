@@ -118,10 +118,9 @@ async function sweep(
 
 const said = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map((c) => String(c[0])).join('\n');
 
-// Sealed names, step 3: this build never writes a group's name to the server, so its list is the
-// name an OLDER build last wrote - stale from the first rename made since. It is never read again
-// before a write (there is none), and an undated name a member chose is not relabelled from it.
-describe('nothing is owed to the server, and its stale list relabels no name a member chose', () => {
+// Sealed names, slice C: the server names no group. A list that still carries a name (an older
+// server) is never read for one: nothing relabels a row from it, a placeholder included.
+describe('nothing is owed to the server, and its list relabels nothing', () => {
   it('an UNDATED own rename (no server time in its answer) is not relabelled back', async () => {
     const { row: after, getGroupMeta } = await sweep(row({ name: 'X' }), 'Old');
     expect(after.name).toBe('X');
@@ -134,9 +133,10 @@ describe('nothing is owed to the server, and its stale list relabels no name a m
     expect(after.name).toBe('X');
   });
 
-  it('a PLACEHOLDER - the raw id a Welcome or a push left - still takes the listed name', async () => {
-    const { row: after } = await sweep(row({ name: GROUP_ID }), 'Old', { nameSync: null });
-    expect(after.name).toBe('Old');
+  it('a PLACEHOLDER - the raw id a Welcome or a push left - is not relabelled from the list either', async () => {
+    const { row: after, log } = await sweep(row({ name: GROUP_ID }), 'Old', { nameSync: null });
+    expect(after.name).toBe(GROUP_ID);
+    expect(said(log)).not.toContain('relabelled');
   });
 });
 
@@ -369,8 +369,11 @@ describe('the pending frame (a send with no answer) is re-sent as the same frame
  * it states that name once, silently, and every member dates it. "Once" is stored state: the date on
  * the row (persisted with its rank), or a record of a statement the server took without a time.
  */
-describe('the one-time name statement of an undated group', () => {
+describe("this device's own name statement, sent until it is answered", () => {
   const STATED: NameStatementOutcome = { sent: { receivedAt: T + 60_000 } };
+  /** A row holding this device's own recorded statement of its name, not answered yet. */
+  const ownRow = (name: string, messageId = 'created-0', over: Partial<Conversation> = {}) =>
+    row({ name, nameSync: { statement: { name, messageId, sentAt: T } }, ...over });
 
   /** A real `node:sqlite` engine behind the plugin's `execute`/`select` - the phone's store. */
   async function sqliteStore() {
@@ -466,10 +469,14 @@ describe('the one-time name statement of an undated group', () => {
 
   it('states the name once, dates the row at a statement rank, and a restart states nothing again', async () => {
     const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
-    const first = await connect(phone, storage, 'Les ROOTz');
+    const phone = new Map([[GROUP_ID, ownRow('Les ROOTz')]]);
+    const first = await connect(phone, storage, '');
     expect(first.state).toHaveBeenCalledTimes(1);
-    expect(first.state.mock.calls[0][0]).toMatchObject({ name: 'Les ROOTz', sentAt: T });
+    expect(first.state.mock.calls[0][0]).toEqual({
+      name: 'Les ROOTz',
+      messageId: 'created-0',
+      sentAt: T,
+    });
     expect(phone.get(GROUP_ID)).toMatchObject({
       name: 'Les ROOTz',
       nameAt: T + 60_000,
@@ -480,34 +487,18 @@ describe('the one-time name statement of an undated group', () => {
     // ONCE IS STORED STATE: the row read back from the store alone carries the date and its rank.
     const reopened = await restart(storage);
     expect(reopened.get(GROUP_ID)).toMatchObject({ nameAt: T + 60_000, nameFromStatement: true });
-    const second = await connect(reopened, storage, 'Les ROOTz');
+    const second = await connect(reopened, storage, '');
     expect(second.state).not.toHaveBeenCalled();
   });
 
   it('answered with no server time: recorded as answered, and never stated again - restart included', async () => {
     const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
-    await connect(phone, storage, 'Les ROOTz', { state: { sent: { receivedAt: null } } });
+    const phone = new Map([[GROUP_ID, ownRow('Les ROOTz')]]);
+    await connect(phone, storage, '', { state: { sent: { receivedAt: null } } });
     expect(phone.get(GROUP_ID)!.nameAt).toBeUndefined();
     expect(phone.get(GROUP_ID)!.nameSync?.statement).toMatchObject({ answered: true });
-    const again = await connect(await restart(storage), storage, 'Les ROOTz');
+    const again = await connect(await restart(storage), storage, '');
     expect(again.state).not.toHaveBeenCalled();
-  });
-
-  it('no answer: the next connection re-sends the SAME frame - one statement, however many copies', async () => {
-    const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
-    const first = await connect(phone, storage, 'Les ROOTz', { state: { kept: 'unanswered' } });
-    const minted = first.state.mock.calls[0][0];
-    expect(phone.get(GROUP_ID)!.nameSync?.statement).toEqual(minted);
-
-    vi.setSystemTime(T + 3_600_000);
-    const reopened = await restart(storage);
-    const second = await connect(reopened, storage, 'Les ROOTz', { serverNow: T + 3_600_000 });
-    expect(second.state).toHaveBeenCalledTimes(1);
-    expect(second.state.mock.calls[0][0]).toEqual(minted);
-    expect(reopened.get(GROUP_ID)).toMatchObject({ nameFromStatement: true });
-    expect(reopened.get(GROUP_ID)!.nameSync).toBeUndefined();
   });
 
   // Sealed names, step 3: a group this build created has NO name in the server's list. Its creation
@@ -643,16 +634,16 @@ describe('the one-time name statement of an undated group', () => {
 
   it('an undrained group is CHAINED on its first drain - never skipped to the next sweep, one chain at a time', async () => {
     const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
+    const phone = new Map([[GROUP_ID, ownRow('Les ROOTz')]]);
     let drainedNow = false;
     let drain!: () => void;
     const whenDrained = new Promise<void>((resolve) => (drain = resolve));
     const drained = () => drainedNow;
-    const first = await connect(phone, storage, 'Les ROOTz', { drained, whenDrained });
+    const first = await connect(phone, storage, '', { drained, whenDrained });
     expect(first.state).not.toHaveBeenCalled();
     expect(said(first.log)).toContain('waits for this link to drain');
     // A second sweep while the chain waits adds no chain and says nothing.
-    const second = await connect(phone, storage, 'Les ROOTz', { drained, whenDrained });
+    const second = await connect(phone, storage, '', { drained, whenDrained });
     expect(said(second.log)).not.toContain('waits for this link to drain');
     drainedNow = true;
     drain();
@@ -665,7 +656,7 @@ describe('the one-time name statement of an undated group', () => {
   it('a pull that ends incomplete DEFERS the chained statement to the next complete one, never drops it', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
+    const phone = new Map([[GROUP_ID, ownRow('Les ROOTz')]]);
     let drainedNow = false;
     let drain!: () => void;
     const waits = [
@@ -674,7 +665,7 @@ describe('the one-time name statement of an undated group', () => {
     ];
     waits[0].catch(() => {});
     let calls = 0;
-    const first = await connect(phone, storage, 'Les ROOTz', {
+    const first = await connect(phone, storage, '', {
       drained: () => drainedNow,
       whenDrained: () => waits[calls++],
     });
@@ -687,12 +678,17 @@ describe('the one-time name statement of an undated group', () => {
     expect(first.state).toHaveBeenCalledTimes(1);
   });
 
-  it("never states a name the server's list does not hold: a raw id never becomes the members' word", async () => {
+  // Sealed names, slice C: the list names no group, so nothing tells an undated name a member chose
+  // from a placeholder or a Welcome's guess - and a guess must never become the members' word. Only
+  // this device's own recorded statement is sent; a list still carrying a name (an older server)
+  // changes nothing.
+  it('never states an undated name it did not state itself, whatever the list says', async () => {
     const storage = await sqliteStore();
-    for (const held of [GROUP_ID, '']) {
+    for (const held of [GROUP_ID, '', 'Les ROOTz']) {
       const phone = new Map([[GROUP_ID, row({ name: held })]]);
-      const { state } = await connect(phone, storage, '');
+      const { state } = await connect(phone, storage, 'Les ROOTz');
       expect(state).not.toHaveBeenCalled();
+      expect(phone.get(GROUP_ID)!.nameAt).toBeUndefined();
     }
   });
 
@@ -712,31 +708,20 @@ describe('the one-time name statement of an undated group', () => {
   it("this device's clock outside the receivers' bound: nothing is stated, and it is said", async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
-    const { state } = await connect(phone, storage, 'Les ROOTz', {
+    const phone = new Map([[GROUP_ID, ownRow('Les ROOTz')]]);
+    const { state } = await connect(phone, storage, '', {
       serverNow: T + 2 * BUNDLE_SERVER_TIME_SKEW_MS,
     });
     expect(state).not.toHaveBeenCalled();
     expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('NOT sent this sweep');
   });
 
-  it("an older build's undated rename (the server's list only) still loses to the stated name", async () => {
-    const storage = await sqliteStore();
-    const phone = new Map([[GROUP_ID, row({ name: 'Les ROOTz' })]]);
-    await connect(phone, storage, 'Les ROOTz');
-    // An older build renames through the server's list alone - nothing a device of this build can
-    // date - and the dated name stands.
-    const { state } = await connect(phone, storage, 'Renamed by an old build');
-    expect(phone.get(GROUP_ID)!.name).toBe('Les ROOTz');
-    expect(state).not.toHaveBeenCalled();
-  });
-
   it("the server's clock is read ONCE per sweep, and a skewed device clock said once per sweep, not per group", async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const other = 'e4c1f0aa-0000-4000-8000-0000000000b2';
     const conversations = new Map<string, Conversation>([
-      [GROUP_ID, row({ name: 'A' })],
-      [other, row({ id: other, contactName: other, name: 'B' })],
+      [GROUP_ID, ownRow('A', 'created-a')],
+      [other, ownRow('B', 'created-b', { id: other, contactName: other })],
     ]);
     const meta = {
       name: 'x',

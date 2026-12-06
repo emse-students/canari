@@ -189,11 +189,11 @@ async function fetchCommunityInvitePreview(token: string): Promise<CanariLinkPre
 
 /**
  * The card of a group invite link. Its name is the link's fragment, written by the sharer's device
- * (sealed names, step 3); the server's name is read only for a link with no fragment (legacy).
+ * (sealed names, step 3); the server names no group (slice C), so a link with none names no group.
  */
 async function fetchGroupInvitePreview(token: string, href: string): Promise<CanariLinkPreview> {
   const preview = await getGroupInvitePreview(token);
-  const name = inviteCardName(readInviteNameFragment(fragmentOf(href)), preview.groupName);
+  const name = inviteCardName(readInviteNameFragment(fragmentOf(href)));
   return {
     kind: 'route',
     categoryLabel: m.link_label_group_invite(),

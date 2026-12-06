@@ -2096,10 +2096,12 @@ async function upsertConversation(
     return null;
   }
 
-  const groupName = gData?.name ?? senderNorm;
+  // The server's `name` is a DM's canonical `self::peer` key and nothing else: it names no group
+  // (sealed names, slice C). It is read only to find a DM's peer.
+  const directKey = gData?.name ?? senderNorm;
   const isGroupFromApi: boolean | null = typeof gData?.isGroup === 'boolean' ? gData.isGroup : null;
 
-  const peerFromName = parseDirectPeerFromName(groupName, userId);
+  const peerFromName = parseDirectPeerFromName(directKey, userId);
 
   let isDirect = false;
   let directPeerId = '';
@@ -2125,7 +2127,7 @@ async function upsertConversation(
       const fromRoster = await resolveDirectPeerId(
         deps.mlsService,
         joinedGroupId,
-        groupName,
+        directKey,
         userId,
         deps.log
       );
@@ -2177,7 +2179,17 @@ async function upsertConversation(
     matchedExisting = true;
   }
 
-  const displayName = isDirect ? directPeerId : groupName;
+  // A GROUP IS NEVER LABELLED BY THE SERVER OR THE SENDER: a row it already has keeps its name (a
+  // dated one is the members' word), and a new row is labelled by its id - the placeholder the list
+  // draws by the members' first names until the join push, the register answer or a frame names it.
+  // A sender's id written here sat in the list as that person's DM (the 2026-09-08 defect).
+  const groupLabel = conversations.get(newConvoKey)?.name ?? joinedGroupId;
+  if (!isDirect) {
+    deps.log(
+      `[WELCOME] group ${joinedGroupId.slice(0, 8)}… ${matchedExisting ? 'keeps its row name' : 'labelled by its id until a member names it'}`
+    );
+  }
+  const displayName = isDirect ? directPeerId : groupLabel;
 
   if (matchedExisting) {
     const existing = conversations.get(newConvoKey)!;
