@@ -25,8 +25,10 @@
   } from '$lib/utils/reactors';
   import {
     blocksKnown,
+    blocksReadFailed,
     ensureBlocksLoaded,
     isBlockedAccount,
+    retryBlocksRead,
   } from '$lib/follows/followState.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -59,6 +61,8 @@
   // Until the blocks are read nobody is listed: "is blocked" cannot be answered, and a blocked
   // person must never flash in a list.
   const known = $derived(blocksKnown());
+  // A failed read is its own state: nobody is listed either, and a tap asks again (never a timer).
+  const failed = $derived(blocksReadFailed());
   const tabs = $derived(
     known ? buildReactorTabs(groups, { currentUserId, isBlocked: isBlockedAccount }) : []
   );
@@ -112,8 +116,13 @@
 </script>
 
 <Modal {open} title={m.reactors_dialog_title()} {onClose} maxWidth="max-w-md">
-  {#if !known}
-    <p class="text-text-muted text-sm italic">{m.common_loading_label()}</p>
+  {#if failed}
+    <div class="flex flex-col items-start gap-2">
+      <p class="text-text-muted text-sm">{m.reactors_load_failed()}</p>
+      <Button variant="secondary" size="compact" onclick={retryBlocksRead}>
+        {m.reactors_retry()}
+      </Button>
+    </div>
   {:else if tabs[0]?.count}
     <div
       role="tablist"
@@ -189,6 +198,8 @@
         </Button>
       </div>
     {/if}
+  {:else if !known}
+    <p class="text-text-muted text-sm italic">{m.common_loading_label()}</p>
   {:else}
     <p class="text-text-muted text-sm italic">{m.reactors_empty()}</p>
   {/if}

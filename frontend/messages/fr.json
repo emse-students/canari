@@ -549,6 +549,8 @@
   "reactors_remove_aria": "Retirer ma réaction {emoji}",
   "reactors_show_more": "Voir plus",
   "reactors_empty": "Personne n'a encore réagi.",
+  "reactors_load_failed": "Impossible de charger la liste.",
+  "reactors_retry": "Réessayer",
   "reactors_and_others": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -2609,6 +2609,10 @@ of the 2026-10-09 measurement in [design-reference](../design-reference.md)).**
   reader blocked is never listed, in the dialog or the preview, and a tab it empties disappears; until
   the reader's blocks are read NOBODY is listed (`blocksKnown`), so a blocked person never flashes.
   The reader's own row is kept even if their id were in the set.
+  A FAILED read of the blocks is its own state (`blocksReadFailed`): the dialog says it could not
+  load and offers "Réessayer", a tap that reads the blocks again (`retryBlocksRead`, never a timer);
+  nobody is listed meanwhile. Closing the dialog puts the focus back on the badge that asked,
+  including after a click on the preview, and a pending preview close dies with the host.
 - **No API change, so no server pagination:** a post and a message already carry every reactor id, so
   the 30-row page only bounds the DOM. A server-paged list is a separate decision if a post ever
   carries thousands.

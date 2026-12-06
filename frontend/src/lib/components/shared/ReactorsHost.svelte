@@ -17,6 +17,7 @@
     ensureBlocksLoaded,
     isBlockedAccount,
   } from '$lib/follows/followState.svelte';
+  import { tick } from 'svelte';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -43,6 +44,12 @@
     graceTimer = null;
   }
 
+  // A host destroyed with a close pending (a message scrolled away) must not fire it afterwards.
+  $effect(() => cancelGrace);
+
+  /** The badge that asked: focus goes back to it when the dialog closes, whichever way it opened. */
+  let opener: HTMLElement | null = null;
+
   /** The panel id the badge names in `aria-describedby` while the preview is open. */
   export function describedBy(key: string): string | undefined {
     return previewKey === key ? id : undefined;
@@ -50,6 +57,7 @@
 
   export function show(key: string, badge: HTMLElement, source: ReactorsOpenSource) {
     Log.d('ReactorsHost.show', { key, source });
+    opener = badge;
     ensureBlocksLoaded();
     cancelGrace();
     if (source === 'hold') {
@@ -72,6 +80,20 @@
     cancelGrace();
     previewKey = null;
     anchor = null;
+  }
+
+  /**
+   * Closing returns the focus to the badge. The modal's own trap restores what was focused when it
+   * OPENED, which after a click on the preview is the preview, gone by then; so the host puts it
+   * back once the modal has torn down (a tick, not a clock).
+   */
+  function closeDialog() {
+    Log.d('ReactorsHost.closeDialog', { opener: Boolean(opener) });
+    dialogOpen = false;
+    const back = opener;
+    void tick().then(() => {
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    });
   }
 
   function openDialog() {
@@ -104,5 +126,5 @@
   initialKey={dialogKey}
   {currentUserId}
   {onRemove}
-  onClose={() => (dialogOpen = false)}
+  onClose={closeDialog}
 />

@@ -513,6 +513,8 @@
   "reactors_remove_aria": "Remove my {emoji} reaction",
   "reactors_show_more": "Show more",
   "reactors_empty": "Nobody has reacted yet.",
+  "reactors_load_failed": "Could not load the list.",
+  "reactors_retry": "Retry",
   "reactors_and_others": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

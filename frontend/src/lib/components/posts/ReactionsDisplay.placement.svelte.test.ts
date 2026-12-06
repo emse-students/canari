@@ -198,16 +198,19 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
   it('Shift+Enter on the badge opens the dialog: the preview is never the only way', async () => {
     const onReactionClick = vi.fn();
     const { badge } = await render(onReactionClick);
-    badge.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      })
-    );
+    const key = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    badge.dispatchEvent(key);
+    // A browser turns Enter on a button into a click unless the keydown was cancelled; happy-dom
+    // does not, so the click is modelled here. Without preventDefault the toggle WOULD fire.
+    if (!key.defaultPrevented) badge.click();
     await vi.advanceTimersByTimeAsync(10);
     flushSync();
+    expect(key.defaultPrevented).toBe(true);
     expect(dialog()).not.toBeNull();
     expect(onReactionClick).not.toHaveBeenCalled();
   });

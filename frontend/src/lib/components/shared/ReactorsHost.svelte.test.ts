@@ -71,3 +71,59 @@ describe('the hover preview', () => {
     expect(lines).toEqual(['Name of a', 'Name of b']);
   });
 });
+
+describe('the host closing and focus', () => {
+  it('clears its pending grace close when it is destroyed', async () => {
+    const { default: ReactorsHost } = await import('./ReactorsHost.svelte');
+    vi.useFakeTimers();
+    const base = vi.getTimerCount();
+    const host = mount(ReactorsHost, {
+      target: document.body,
+      props: { groups: [{ key: 'k', emoji: '👍', userIds: ['a'] }] },
+    }) as { show: (k: string, b: HTMLElement, s: 'rest') => void; hidePreview: () => void };
+    flushSync();
+    host.show('k', document.createElement('button'), 'rest');
+    host.hidePreview();
+    expect(vi.getTimerCount()).toBe(base + 1);
+    unmount(host, { outro: false });
+    expect(vi.getTimerCount()).toBe(base);
+  });
+
+  it('puts the focus back on the badge when a dialog opened from the preview closes', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(MessageReactions, {
+      target,
+      props: { groupedReactions: { '👍': ['a', 'b'] }, currentUserId: 'me' },
+    });
+    mounted.push(() => unmount(app, { outro: false }));
+    flushSync();
+    const badge = target.querySelector('button')!;
+    badge.getBoundingClientRect = () =>
+      ({ left: 40, right: 80, top: 300, bottom: 328, width: 40, height: 28 }) as DOMRect;
+    vi.useFakeTimers();
+    badge.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }));
+    await vi.advanceTimersByTimeAsync(HOVER_INTENT_MS + 50);
+    for (let i = 0; i < 4; i++) {
+      await Promise.resolve();
+      await tick();
+    }
+    flushSync();
+    const preview = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+    preview.click();
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
+    const dialog = document.body.querySelector('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(document.activeElement).not.toBe(badge);
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    for (let i = 0; i < 4; i++) {
+      await Promise.resolve();
+      await tick();
+    }
+    flushSync();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(badge);
+  });
+});
