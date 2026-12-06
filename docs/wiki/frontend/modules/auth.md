@@ -217,8 +217,20 @@ issued lists anyway (and discharges once handled, `dischargeRefusedBacklog`). No
   evidence is the refusal sequence (`refusedBacklogMark`) taken when the hold was armed, so a
   refusal left by an earlier client of the same session is not mistaken for one;
 - a sign-out drops the unacknowledged-frame tally and work list (`resetUnackedFrames`): they belonged
-  to the leaving account, and the next one's seeding and gap healer read them. A lost session keeps
-  them - its next client is the same account's.
+  to the leaving account, and the next one's seeding and gap healer read them. FIRST in
+  `endSessionImpl`, so every sign-out drops them - one with no live session too (behind the PIN gate,
+  after an expiry, during a login) - and in `tearDownLiveSession('revoked')`, since a revoked
+  device's wipe may run with no live session. A lost session keeps them - its next client is the
+  same account's. Behaviour in `signOutDropsUnackedFrames.test.ts`.
+
+**If the boot pull fails** (a transport error, a 401, a listing that ends incomplete), there is no
+longer a per-group second attempt queued right behind it. Recovery is the ordinary one of any pull:
+the failed pull re-arms what it was to deliver (`rearmRefusedBacklog`, from the marks it did not
+discharge), the failure leaves `pullIncompleteOwed` set so the next live frame pulls again, and
+otherwise the next event (a conversation becoming available, a held replay), a barrier finding the
+mailbox unlisted, or the reconnect pull delivers it. The dropped
+re-fetch would have been an owed pull behind the same failing transport, so it bought nothing that
+path does not.
 
 **No new wait**: the change removes a pull and adds a log line; the hold's termination (the seeding,
 `endRowSeedingHold`, `destroy`) is untouched. On a healthy boot the log carries no

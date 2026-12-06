@@ -31,15 +31,4 @@ describe('sign-out forgets the account that left', () => {
     const logout = sessionAuth.slice(sessionAuth.indexOf('export function endSessionImpl'));
     expect(logout).toContain('guideEngine.reset();');
   });
-
-  it('drops the frames left unacknowledged, so the next account never re-fetches for the leaving one', () => {
-    // A SIGN-OUT ONLY: a lost session keeps them, its next client being the same account's.
-    const logout = sessionAuth.slice(
-      sessionAuth.indexOf('export function endSessionImpl'),
-      sessionAuth.indexOf('export function endLostSessionImpl')
-    );
-    const lost = sessionAuth.slice(sessionAuth.indexOf('export function endLostSessionImpl'));
-    expect(logout).toContain('resetUnackedFrames();');
-    expect(lost.slice(0, lost.indexOf('\n}\n'))).not.toContain('resetUnackedFrames();');
-  });
 });

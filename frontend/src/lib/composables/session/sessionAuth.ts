@@ -4604,6 +4604,10 @@ export function tearDownLiveSession(
   clearParkedAsks();
   ctx.getCallService()?.setChatNotifier(null);
   resetSiblingCallWarning();
+  // A REVOKED DEVICE'S WORK LIST OF UNACKNOWLEDGED FRAMES leaves with it, as a sign-out's does
+  // (`endSessionImpl`): the wipe may run with no live session, and the next account in this tab must
+  // not re-fetch for the revoked one's groups. A lost session keeps it - the same account comes back.
+  if (reason === 'revoked') resetUnackedFrames();
   return finalWrite;
 }
 
@@ -4631,6 +4635,13 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
   forgetHeldResealKey('the session ended');
   // A keypad held over a session opened for a call ends with the session, whichever path ended it.
   releaseAppLockHold('the session ended', cb.log);
+  // The frames left unacknowledged, and the work list of what to re-fetch for them, are the leaving
+  // account's: kept, the next account's first pulls asked again for groups it does not hold, and its
+  // gap healer read another account's refused backlog. FIRST, so every sign-out drops them - one
+  // during a login, behind the PIN gate, after an expiry - not only the live session's. A revoked
+  // device drops them in its teardown; a lost session keeps them, its next client being the same
+  // account's (`BaseMlsService.destroy`).
+  resetUnackedFrames();
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its
@@ -4689,11 +4700,6 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
   // this the next account signing in in the same tab was never asked on its own behalf (the store's
   // `checked` latch stayed set) and could be shown the previous account's.
   resetAnnouncementState();
-  // The frames left unacknowledged, and the work list of what to re-fetch for them, are the leaving
-  // account's: kept, the next account's first pulls asked again for groups it does not hold, and its
-  // gap healer read another account's refused backlog. Only a sign-out drops them - a lost session
-  // keeps them, its next client being the same account's (`BaseMlsService.destroy`).
-  resetUnackedFrames();
   // The first-time helps the leaving account has seen, and its tour on screen or suspended: the next
   // account is read on its own behalf, and never handed the previous one's half-walked run.
   resetSeenHelps();

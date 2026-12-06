@@ -334,8 +334,10 @@ describe('the boot drain and the restore that seeds the conversation rows', () =
     expect(onCaughtUp).toHaveBeenCalledTimes(1);
   });
 
-  it('handles a frame of a stored conversation arriving during the boot ONCE, with its row, and pulls once', async () => {
-    // The handler's own refusal, read the way `handleKnownGroup` reads it: no row, the frame is
+  it('REGRESSION GUARD of the hold (#3073): a frame of a stored conversation arriving during the boot is handled ONCE, with its row', async () => {
+    // What the HOLD guarantees, not what the seeding's re-fetch decides: the frame is held, never
+    // refused, so the work list is empty and the re-fetch question never arises - the next case is
+    // the one that bites on it. The handler's own refusal, read the way `handleKnownGroup` reads it: no row, the frame is
     // noted `absent-conversation` and left unacknowledged; a row, it is handled (and acknowledged).
     const conversations = new SvelteMap<string, Conversation>();
     const { svc, seen } = makeService(conversations);

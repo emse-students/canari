@@ -17,7 +17,7 @@ asked only by a restore that released no hold (mid-session), a refusal made INSI
 accused at `error`, and a sign-out drops the leaving account's work list. Pinned in
 `BaseMlsService.bootDrainAfterSeeding.test.ts` (a frame of a stored conversation arriving during the
 boot is handled once, with its row, one pull, nothing left on the work list; mutation-checked) and
-`logoutResetsAccountState.test.ts`.
+`signOutDropsUnackedFrames.test.ts` (every sign-out and a revoked device drop the work list, a lost session keeps it; mutation-checked).
 
 **Readings owed (the lead's, the day the `1.9.0` alpha is installed)**: one cold start with a backlog
 waiting, on the Mi 9T and on the web - count, in the boot log, `Message for absent conversation`
