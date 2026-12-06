@@ -1,5 +1,4 @@
 import { ConversationRefusedError, isRowRefusal, RowRefusedError } from './rowWriteFailure';
-import { deleteConversationOwningWriters } from './conversationDeletion';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -1144,19 +1143,16 @@ export class IndexedDbStorage implements IStorage {
 
   /** Delete the conversation row and cascade-delete all associated messages via the byConversation index. */
   async deleteConversation(id: string): Promise<void> {
-    // The deletion owns the writers still holding its rows (`conversationDeletion.ts`).
-    return deleteConversationOwningWriters(id, () =>
-      this.transact(
-        ['conversations', 'messages', PENDING_MUTATIONS, STORE_META],
-        'readwrite',
-        (tx, resolve, reject) => {
-          tx.objectStore('conversations').delete(id);
-          tx.objectStore(STORE_META).put({ key: DELETED_CONVERSATION_PREFIX + id, value: true });
-          this.deleteMessagesInTransaction(tx, id);
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => reject(tx.error);
-        }
-      )
+    return this.transact(
+      ['conversations', 'messages', PENDING_MUTATIONS, STORE_META],
+      'readwrite',
+      (tx, resolve, reject) => {
+        tx.objectStore('conversations').delete(id);
+        tx.objectStore(STORE_META).put({ key: DELETED_CONVERSATION_PREFIX + id, value: true });
+        this.deleteMessagesInTransaction(tx, id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }
     );
   }
 

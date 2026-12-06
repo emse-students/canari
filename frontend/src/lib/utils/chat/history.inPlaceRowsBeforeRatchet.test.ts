@@ -652,7 +652,8 @@ describe('a deletion of the conversation interleaved with the walk write', () =>
   });
 
   it('refuses a write that starts during the deletion, and drops its rows once it committed', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     const commit = deferred<void>();
     let deletedHere = false;
     const w = startWalk({
@@ -672,6 +673,11 @@ describe('a deletion of the conversation interleaved with the walk write', () =>
     });
     await expect(w.checkpoint()).rejects.toBeInstanceOf(RowHoldRefusedError);
     expect(w.rows.has('m-new')).toBe(false);
+    // An ordinary deletion is no store failure: said at INFO, never in the ERROR episode.
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('waits for the deletion'));
+    expect(
+      error.mock.calls.filter((call) => String(call[0]).includes('could not be written'))
+    ).toHaveLength(0);
 
     commit.resolve();
     await deletion;
@@ -681,5 +687,53 @@ describe('a deletion of the conversation interleaved with the walk write', () =>
 
     expect(w.rows.has('m-new')).toBe(false);
     expect(w.buffers).toHaveLength(0);
+  });
+});
+
+describe('what names the walk to a deletion, and a stale checkpoint snapshot', () => {
+  it('a deletion named by the conversation KEY, not the group id, still waits for the write', async () => {
+    const check = deferred<boolean>();
+    const deleted = new Set<string>();
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-new')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    w.storage.wasConversationDeleted.mockImplementationOnce(() => check.promise);
+    w.storage.wasConversationDeleted.mockImplementation(async (key: string) => deleted.has(key));
+    w.nextPage.resolve({ rows: [] });
+    await vi.waitFor(() => expect(w.storage.wasConversationDeleted).toHaveBeenCalled());
+
+    // Callers delete by the map key ('peer'); the walk writes under GROUP.
+    const deletion = deleteConversationOwningWriters('peer', async () => {
+      w.rows.clear();
+      deleted.add('peer');
+    });
+    check.resolve(false);
+    await deletion;
+    await w.walk;
+
+    expect(w.rows.has('m-new')).toBe(false);
+  });
+
+  it('a buffer released is a no-op when a checkpoint snapshot still calls it', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-new')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    await vi.waitFor(() => expect(w.buffers).toHaveLength(1));
+    const stale = w.buffers[0];
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    expect(w.buffers).toHaveLength(0);
+
+    w.storage.getMessagesByIds.mockClear();
+    w.storage.wasConversationDeleted.mockClear();
+    await stale();
+    expect(w.storage.getMessagesByIds).not.toHaveBeenCalled();
+    expect(w.storage.wasConversationDeleted).not.toHaveBeenCalled();
   });
 });

@@ -963,6 +963,12 @@ export async function replayConversationHistory(params: {
    * while the walk may still write, ended once it ended and holds nothing more.
    */
   let unregisterWriter: (() => void) | null = null;
+  /**
+   * The ids a deletion of this conversation may name: the store deletes by the conversation's map KEY
+   * (`useConversations`, `sessionAuth`, `sessionConnection`), the walk writes under its group id, and
+   * the two may differ - so the walk registers, and checks the mark and the record, under both.
+   */
+  const walkKeys = [...new Set([id, contactName])];
   const endWriterIfDone = (): void => {
     if (!walkEnded || unregisterRows !== null) return;
     unregisterWriter?.();
@@ -986,6 +992,16 @@ export async function replayConversationHistory(params: {
     try {
       await writeWalkRows();
     } catch (e) {
+      if (e instanceof ConversationBeingDeletedError) {
+        // An ordinary deletion, not a store failure: said at INFO, outside the failure episode.
+        console.info(
+          `[HISTORY] ${id.slice(0, 8)}... the walk's write waits for the deletion of its conversation - retried once it committed, which drops the rows`
+        );
+        throw new RowHoldRefusedError(
+          `the archive walk of ${id.slice(0, 8)}... waits for its conversation's deletion`,
+          e
+        );
+      }
       if (!walkWriteFailing) {
         walkWriteFailing = true;
         console.error(
@@ -1009,10 +1025,19 @@ export async function replayConversationHistory(params: {
    * unregisters them.
    */
   const registerRowBuffer = (): void => {
-    unregisterRows ??= mlsService.addRowBuffer(async () => {
+    if (unregisterRows) return;
+    // A checkpoint iterates a SNAPSHOT of the buffers, so it may call this one after its release:
+    // released, it returns at once.
+    let released = false;
+    const unregister = mlsService.addRowBuffer(async () => {
+      if (released) return;
       await writeWalkRowsSaid();
       if (walkEnded) releaseRowBuffer();
     });
+    unregisterRows = () => {
+      released = true;
+      unregister();
+    };
   };
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
@@ -1221,7 +1246,9 @@ export async function replayConversationHistory(params: {
     const conversationRemoved = async (): Promise<boolean> => {
       // A deletion in progress owns this conversation's writers (`conversationDeletion.ts`): a
       // write that starts now refuses itself, transient, and finds the record once it committed.
-      if (isConversationBeingDeleted(id)) throw new ConversationBeingDeletedError(id);
+      for (const key of walkKeys) {
+        if (isConversationBeingDeleted(key)) throw new ConversationBeingDeletedError(key);
+      }
       if (getConversation(contactName) === undefined) {
         const moved = movedKeyOf(contactName);
         if (moved !== null) {
@@ -1235,7 +1262,10 @@ export async function replayConversationHistory(params: {
         }
       }
       // Read whether or not memory still shows it: a purge may delete the row before the map entry.
-      return (await storage?.wasConversationDeleted?.(id)) === true;
+      for (const key of walkKeys) {
+        if ((await storage?.wasConversationDeleted?.(key)) === true) return true;
+      }
+      return false;
     };
     /**
      * ONE WRITE OF WHAT THE WALK HOLDS AND HAS NOT WRITTEN: the queued rows, the conversation-level
@@ -1433,7 +1463,10 @@ export async function replayConversationHistory(params: {
     };
     // Serialised: the walk's end and a checkpoint's hold never write the same rows at once.
     let writing: Promise<void> = Promise.resolve();
-    unregisterWriter = registerConversationWriter(id, () => writing);
+    const unregisterEach = walkKeys.map((key) => registerConversationWriter(key, () => writing));
+    unregisterWriter = () => {
+      for (const unregister of unregisterEach) unregister();
+    };
     writeWalkRows = () => {
       const next = writing.then(writeWalkRowsOnce);
       writing = next.catch(() => undefined);

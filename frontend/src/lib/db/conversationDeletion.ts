@@ -14,7 +14,9 @@
  * - and only then commits. A write therefore starts either before the mark - and is over before the
  *   deletion deletes - or after it, and writes nothing. No clock, no retry loop.
  *
- * Both stores route `deleteConversation` through {@link deleteConversationOwningWriters}.
+ * The store gate (`gateStorage`, the one handle every caller holds) routes `deleteConversation`
+ * through {@link deleteConversationOwningWriters}, the wait OUTSIDE the gate and only the commit
+ * inside: a writer's next store call may wait behind a key change, which drains only what is inside.
  */
 import { appendLog } from '$lib/utils/sessionLog';
 

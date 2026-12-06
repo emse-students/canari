@@ -47,6 +47,7 @@
  * Methods are bound to the real store, so a store's own internal calls never re-enter the gate.
  */
 import type { IStorage } from './types';
+import { deleteConversationOwningWriters } from './conversationDeletion';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 /** The channel a key change is announced on, to the other realms of this origin. */
@@ -457,6 +458,22 @@ export function gateStorage(storage: IStorage, userId: string): IStorage {
       const value: unknown = Reflect.get(target, prop, target);
       if (typeof value !== 'function') return value;
       const method = value as (...args: unknown[]) => Promise<unknown>;
+      if (prop === 'deleteConversation') {
+        // The deletion owns the writers still holding its rows (`conversationDeletion.ts`), and it
+        // waits for them OUTSIDE the gate: a writer's next store call may itself wait here behind a
+        // key change, and a key change drains only what is inside. Waited for inside, the three
+        // formed a cycle - the key change on the deletion, the deletion on the writer, the writer
+        // on the key change (third review of #4505). Only the commit goes through the gate.
+        return (id: string) =>
+          deleteConversationOwningWriters(id, async () => {
+            await enter(hold);
+            try {
+              await method.apply(target, [forward(id)]);
+            } finally {
+              leave();
+            }
+          });
+      }
       return async (...args: unknown[]) => {
         // A refusal (`StaleDeviceKeyError`) was logged once, when this realm went stale.
         await enter(hold);

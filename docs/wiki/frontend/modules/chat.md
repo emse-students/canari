@@ -5134,15 +5134,23 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   removed.
 - **The deletion owns the walk's writes - the check and the write cannot be split by it** (third
   review of #4505). Checked against the record alone, a deletion committed between the walk's check
-  and its write brought the rows back under a deleted conversation. Both stores now run
-  `deleteConversation` through `deleteConversationOwningWriters` (`db/conversationDeletion.ts`): it
+  and its write brought the rows back under a deleted conversation. The store gate (`gateStorage`, the
+  one handle every caller holds) now runs `deleteConversation` through
+  `deleteConversationOwningWriters` (`db/conversationDeletion.ts`) - the wait OUTSIDE the gate and
+  only the commit inside: waited for inside, a key change (which drains what is inside) waited on the
+  deletion, the deletion on the writer, and the writer's next store call on the key change. It
   marks the conversation synchronously, waits for every write already started by a registered writer
   (the walk registers `() => writing`, its serialised write chain, for as long as it may write), and
   only then commits. A walk write that starts after the mark refuses itself with
   `ConversationBeingDeletedError` (transient by type, so the buffer is kept), and its retry after the
   commit finds the record and drops the rows. So every write either ends before the deletion deletes
   or writes nothing: a proof, no clock. The record is read whether or not memory still shows the
-  conversation, since a purge may delete the row before the map entry.
+  conversation, since a purge may delete the row before the map entry. Callers delete by the map
+  KEY and the walk writes under its group id, so the walk registers, and checks the mark and the
+  record, under both. A checkpoint iterates a snapshot of the buffers, so a released buffer returns
+  at once when a stale snapshot still calls it. A write refused for a deletion is said at INFO
+  ("waits for the deletion"), outside the failure episode: an ordinary deletion is not a store
+  failure.
 - **The post-save pass records as stored only a row the merge read** (merged, or dropped as poison:
   `mergeMessagesIsolated` answers both). A target with no row yet is merged again at the next write.
   A refused conversation row is reported to `reportRowHealth` as `conversation:<refusal>`.
@@ -5168,14 +5176,17 @@ as every row hold does.
   once and its end in one line; a buffer is dropped, not written back, once this device recorded the conversation deleted, and
   written when its DM moved onto the joined group mid-walk or when the conversation is merely absent;
   a deletion landing between the walk's check and its write waits for that write and deletes its rows,
-  and a write starting during a deletion is refused, then dropped once the deletion committed;
+  and a write starting during a deletion is refused (at INFO), then dropped once the deletion
+  committed; a deletion named by the conversation key still waits for the write; a released buffer
+  called from a stale snapshot does nothing;
   a read receipt is stored by a checkpoint taken while a notice hangs; the post-save pass does not
   re-merge an unchanged row. Each case was mutation-checked against the line it pins.
 - `rowWriteFailure.test.ts`: `mergeMessagesIsolated` drops a poison row and rethrows a transient
   failure; IndexedDB types a refused conversation row as `ConversationRefusedError`.
 - `conversationDeletion.test.ts`: the deletion marks at once, waits for the write in flight, then
-  commits, and lifts the mark on a failed commit; SQLite and IndexedDB both wait for a registered
-  writer before they delete.
+  commits, and lifts the mark on a failed commit; through the gate it waits for a registered writer
+  before it records the deletion; a deletion waiting on a writer, a key change queued, then the
+  writer's next store call: all three settle.
 - `sqliteRowRefusal.test.ts`: the result code, not the prose, decides; `saveMessagesIfAbsent`,
   `mergeMessages` and `saveConversation` raise the typed refusal, and a busy store stays transient.
 - `BaseMlsService.rowsBeforeRatchet.test.ts`, "addRowBuffer": stored after the owed rows and before
