@@ -122,32 +122,20 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
     ...over,
   });
 
-  it('relabels a PLACEHOLDER group row the server names, and persists it', async () => {
-    // A placeholder holds its id (`placeholderIdentityForPushEntry`). Since sealed names step 3 a
-    // name a member chose is never relabelled from the list (below), which no build writes any more.
-    const conversations = new Map([[GROUP_ID, row({ name: GROUP_ID, contactName: GROUP_ID })]]);
-    const saveConversation = vi.fn().mockResolvedValue(undefined);
-    const d = deps(conversations, saveConversation);
+  // Sealed names, slice C: the server names no group, so a list still carrying a name (an older
+  // server) is never read for one - a placeholder and a chosen name alike stay, and nothing is said.
+  it('relabels no group row from the list - a PLACEHOLDER included - and says nothing', async () => {
+    for (const held of [row({ name: GROUP_ID, contactName: GROUP_ID }), row()]) {
+      const conversations = new Map([[GROUP_ID, held]]);
+      const saveConversation = vi.fn();
+      const d = deps(conversations, saveConversation);
 
-    expect(await ensureConversationForServerGroup(group(), d)).toBe('existed');
+      expect(await ensureConversationForServerGroup(group(), d)).toBe('existed');
 
-    expect(conversations.get(GROUP_ID)?.name).toBe('N17B-mtsi0qrfu86');
-    expect(conversations.get(GROUP_ID)?.contactName).toBe('N17B-mtsi0qrfu86');
-    expect(saveConversation).toHaveBeenCalledWith(GROUP_ID);
-    // A label changing under someone who is looking at it is not allowed to be silent.
-    expect(d.log.mock.calls.map((c) => String(c[0])).join('\n')).toContain('relabelled');
-  });
-
-  it('keeps an undated name a member chose over the stale list, and says so', async () => {
-    const conversations = new Map([[GROUP_ID, row()]]);
-    const saveConversation = vi.fn();
-    const d = deps(conversations, saveConversation);
-
-    expect(await ensureConversationForServerGroup(group(), d)).toBe('existed');
-
-    expect(conversations.get(GROUP_ID)?.name).toBe('Canari Test Beta');
-    expect(saveConversation).not.toHaveBeenCalled();
-    expect(d.log.mock.calls.map((c) => String(c[0])).join(' ')).toContain('names it differently');
+      expect(conversations.get(GROUP_ID)?.name).toBe(held.name);
+      expect(saveConversation).not.toHaveBeenCalled();
+      expect(d.log).not.toHaveBeenCalled();
+    }
   });
 
   it('writes nothing when the two names already agree', async () => {
@@ -198,10 +186,10 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
 
   /**
    * The row for a DM is keyed by the PEER'S user id, not by the group id - the reason the lookup
-   * scans values rather than asking `conversations.has`. The repair has to write back under that
-   * same key, so a group row keyed by anything else must still be found and still be repaired.
+   * scans values rather than asking `conversations.has`. A group row keyed by anything else must
+   * still be found, so no second row is created for it.
    */
-  it('repairs a row held under a key that is not the group id', async () => {
+  it('finds a row held under a key that is not the group id, and creates no second one', async () => {
     const conversations = new Map([
       ['some-other-key', row({ name: GROUP_ID, contactName: GROUP_ID })],
     ]);
@@ -211,8 +199,7 @@ describe('ensureConversationForServerGroup - the label of a row that already exi
       await ensureConversationForServerGroup(group(), deps(conversations, saveConversation))
     ).toBe('existed');
 
-    expect(conversations.get('some-other-key')?.name).toBe('N17B-mtsi0qrfu86');
+    expect(conversations.get('some-other-key')?.name).toBe(GROUP_ID);
     expect(conversations.has(GROUP_ID)).toBe(false);
-    expect(saveConversation).toHaveBeenCalledWith('some-other-key');
   });
 });

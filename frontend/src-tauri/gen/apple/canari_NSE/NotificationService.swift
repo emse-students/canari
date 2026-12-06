@@ -353,16 +353,19 @@ class NotificationService: UNNotificationServiceExtension {
     // A new person asks to join a conversation the reader is in: the person names the title, the
     // conversation's name is the body (a fixed phrase when it has none).
     // With no name to show (the lookup failed server-side) the title says "someone": an id never
-    // reaches a lock screen.
+    // reaches a lock screen. THE DEVICE NAMES THE CONVERSATION (sealed names, slice C): the server
+    // knows no group's name, so the body is the name this phone holds for `groupId`; a name the push
+    // still carries (a server before slice C) comes next. Android twin: `heldGroupName`.
     case "chat_join_ask":
-      if actor.isEmpty {
-        composed = (
-          Self.localized("notif.social.join_ask_anon.title", locale: locale),
-          arg.isEmpty ? Self.localized("notif.social.join_ask.body", locale: locale) : arg
-        )
-      } else {
-        composed = actorTitled("join_ask")
-      }
+      let body =
+        heldGroupName(Self.string(userInfo["groupId"]) ?? "")
+        ?? (arg.isEmpty ? Self.localized("notif.social.join_ask.body", locale: locale) : arg)
+      composed = (
+        actor.isEmpty
+          ? Self.localized("notif.social.join_ask_anon.title", locale: locale)
+          : Self.localizedFormat("notif.social.join_ask.title", actor, locale: locale),
+        body
+      )
     // The bookings' notices (WP-N): who acted names the title, the place (or the organiser's
     // word) is the body, a fixed sentence on a link-only space (Q-R5).
     case "social_booking_cancelled": composed = actorTitled("booking_cancelled")
@@ -1390,6 +1393,45 @@ class NotificationService: UNNotificationServiceExtension {
       level: Self.levelDecision(
         level: notifLevel, mentioned: decrypted?.mentionedUserIds, myUserId: ctx.userId,
         groupId: groupId))
+  }
+
+  /// The name this phone holds for the group `groupId` (`group_names.json` in the App Group, sealed,
+  /// written by the app), or nil when it holds none - for a server push that names a conversation
+  /// the server cannot name (sealed names, slice C: the join-request push). The same Rust rule as
+  /// `groupTitle`, asked with no members: only its `"source": "sealed"` answer is a name. Every
+  /// reason there is none is said here. Android twin: `CanariFirebaseMessagingService.heldGroupName`.
+  private func heldGroupName(_ groupId: String) -> String? {
+    if groupId.isEmpty {
+      NseLog.log.notice("[CanariNSE] [JOIN_ASK] the push names no group - the fixed body")
+      return nil
+    }
+    guard let ctx = loadPushContext() else {
+      NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no push context - the fixed body")
+      return nil
+    }
+    guard let dir = Self.appGroupDir() else {
+      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR no App Group container - the fixed body")
+      return nil
+    }
+    guard
+      let raw = canari_native_unnamed_group_title(
+        dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())
+    else {
+      NseLog.log.error("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) ERROR the name call returned nothing - the fixed body")
+      return nil
+    }
+    let json = String(cString: raw)
+    canari_free_string(raw)
+    let answer = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+    if let label = (answer["label"] as? String).flatMap({ $0.isEmpty ? nil : $0 }),
+      answer["source"] as? String == "sealed"
+    {
+      NseLog.log.debug("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) named by the name the device holds (chars=\(label.count, privacy: .public))")
+      return label
+    }
+    let nameReason = answer["nameReason"] as? String ?? ""
+    NseLog.log.notice("[CanariNSE] [JOIN_ASK] group=\(groupId.prefix(8), privacy: .public) no name held (\(nameReason, privacy: .public)) - the fixed body") // log-safe: nameReason is a fixed Rust token saying why the device copy is absent, never a name
+    return nil
   }
 
   /// The title of a push for a GROUP, or nil when the banner keeps "Conversation de groupe": the

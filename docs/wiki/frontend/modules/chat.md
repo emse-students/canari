@@ -8884,8 +8884,8 @@ reached the ones already stored.
 - **Discovery** (`ensureConversationForServerGroup`, the one pass that reaches every listed group on
   every connection): a known row typed `direct` whose server row says `isGroup: true` (and not
   `kind: 'self'`) is re-typed (`isGroupHeldAsDirect`, `retypedAsGroup`) - its peer dropped, its name
-  set to the group id, everything else kept - and saved, BEFORE the label repair, which then gives it
-  the server's name if an older build named it. An unnamed group is drawn by its members' first names
+  set to the group id, everything else kept - and saved. The list names no group since sealed names
+  slice C, so its name comes from a frame, the join push or the register answer. An unnamed group is drawn by its members' first names
   on a group tile (the section above); the header and the group panel follow the type. The stored
   name is now the id, which never parses as a 1:1, so the next boot reads a group.
 - **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates

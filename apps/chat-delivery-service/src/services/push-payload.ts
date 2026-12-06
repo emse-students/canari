@@ -24,7 +24,10 @@ export interface PushMessageInput {
    */
   senderName: string;
   /**
-   * Resolved group name for group chats (empty for DMs, and for a group nobody named).
+   * ALWAYS EMPTY since sealed names slice C: the server knows no group's name, and a device titles a
+   * group push from its own copy (`group_names.json`). The key stays in the payload, empty, because
+   * the native readers of every build since `1.8.6` read it as their last resort before the members'
+   * first names, and an empty value is the shape they already read as "no name".
    *
    * Travels only on a VISIBLE frame, with {@link PushMessageInput.senderName}.
    */

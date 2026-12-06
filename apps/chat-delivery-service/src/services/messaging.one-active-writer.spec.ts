@@ -850,7 +850,8 @@ describe('the CREATE_GROUP door', () => {
     delete: jest.fn().mockResolvedValue({ affected: 1 }),
   };
 
-  const BODY = { name: 'Amis', createdBy: 'u1', creatorDeviceId: 'd1' };
+  // No name: the server refuses a group's (sealed names, slice C).
+  const BODY = { createdBy: 'u1', creatorDeviceId: 'd1' };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -966,7 +967,7 @@ describe('the CREATE_GROUP door', () => {
   it('creates a memberless group without asking anything, when no creator device is given', async () => {
     // Not an error: the creator reaches it through the ordinary invitation path, and there is no
     // membership to gate.
-    await controller.createGroup({ name: 'Amis', createdBy: 'u1' });
+    await controller.createGroup({ createdBy: 'u1' });
 
     expect(groupRepo.save).toHaveBeenCalled();
     expect(messaging.deviceAddressability).not.toHaveBeenCalled();

@@ -4,7 +4,11 @@
   import { Log } from '$lib/utils/Log';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { getGroupInvitePreview, acceptGroupInvite } from '$lib/mls/groupInvites';
+  import {
+    getGroupInvitePreview,
+    acceptGroupInvite,
+    type GroupInvitePreview,
+  } from '$lib/mls/groupInvites';
   import { inviteCardName, readInviteNameFragment } from '$lib/mls/groupInviteName';
   import { describeApiRefusal, refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
@@ -19,13 +23,11 @@
   let joining = $state(false);
   let joined = $state(false);
   let error = $state('');
-  let preview = $state<{ valid: boolean; groupId: string | null; groupName: string | null } | null>(
-    null
-  );
+  let preview = $state<GroupInvitePreview | null>(null);
   // THE NAME IS READ FROM THE LINK'S FRAGMENT, which no request carries (sealed names, step 3): the
-  // sharer's device wrote it there. The server's name is read only for a link with no fragment.
+  // sharer's device wrote it there. The server names no group (slice C).
   const fragmentName = $derived(readInviteNameFragment(page.url.hash));
-  const groupName = $derived(inviteCardName(fragmentName, preview?.groupName ?? null));
+  const groupName = $derived(inviteCardName(fragmentName));
 
   onMount(async () => {
     if (!currentUserId()) {
@@ -46,12 +48,9 @@
         Log.d('GROUP_INVITE', 'the link carries a name past the bound - only its start is shown');
       }
       if ('absent' in fragmentName) {
-        // [LEGACY] a link minted before the name moved to the fragment, or for an unnamed group
-        // (docs/wiki/legacy-compatibility.md). The shape only, never the name.
-        Log.d(
-          'LEGACY',
-          `group invite link carries no name (${fragmentName.absent}) server-named=${!!preview.groupName?.trim()}`
-        );
+        // A link minted before the name moved to the fragment (`1.7.3`), or for a group no frame has
+        // named yet: the card names no group (docs/wiki/legacy-compatibility.md). The shape only.
+        Log.d('GROUP_INVITE', `the link carries no name (${fragmentName.absent}) - "a group"`);
       }
     } catch (e) {
       Log.d('group invite preview failed', e);

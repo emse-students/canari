@@ -113,20 +113,19 @@ describe('the group start reaches a row that already exists', () => {
     expect(saveConversation).not.toHaveBeenCalled();
   });
 
-  it('does not undo the RELABEL that runs just before it', async () => {
-    // TWO REPAIRS OVER ONE ROW. The relabel replaces the row; a second repair spreading the copy it
-    // held from the top of the pass would put the old name straight back, and the group would be
-    // renamed and un-renamed on every connection for ever. Both must survive one pass.
+  it('writes it onto a placeholder row, which the list never relabels (sealed names, slice C)', async () => {
+    // The list may still carry a name (an older server); it is not read for a group, so the row
+    // keeps its id and only the start is written.
     const conversations = held({ name: GROUP_ID, contactName: GROUP_ID });
     await sweep(conversations, serverRow({ name: 'Nouveau nom' }));
 
     const row = conversations.get(GROUP_ID);
-    expect(row?.name).toBe('Nouveau nom');
+    expect(row?.name).toBe(GROUP_ID);
     expect(row?.startedAt).toBe(CREATED_MS);
   });
 });
 
-describe('the id placeholder a label repair replaces', () => {
+describe('an id placeholder stays one: the list names no group (sealed names, slice C)', () => {
   const log = vi.fn();
   const deps = (conversations: Map<string, Conversation>) => ({
     mlsService: { getLocalGroups: () => [GROUP_ID] } as unknown as IMlsService,
@@ -136,31 +135,15 @@ describe('the id placeholder a label repair replaces', () => {
     log,
   });
 
-  // Sealed names, step 3: a group push's placeholder IS its id, so replacing it is the expected path
-  // - said in the sweep's log, never a warning.
-  it('says it in the log, never as a warning, when the server holds a name and the row is its id', async () => {
-    const rowName = GROUP_ID;
+  it.each([
+    ['the row is its id', held({ name: GROUP_ID, contactName: GROUP_ID }), GROUP_ID],
+    ['the row holds a readable name', held(), held().get(GROUP_ID)!.name],
+    ['the row is unnamed (empty)', held({ name: '', contactName: '' }), ''],
+  ])('keeps the row name and warns nothing when %s', async (_label, conversations, kept) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const conversations = held({ name: rowName, contactName: rowName });
     await ensureConversationForServerGroup(serverRow({ name: 'Equipe' }), deps(conversations));
     expect(warn).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('[GROUP_LABEL]'));
-    expect(conversations.get(GROUP_ID)!.name).toBe('Equipe');
-    warn.mockRestore();
-  });
-
-  it.each([
-    ['a readable name is renamed', held(), 'Equipe'],
-    ['the server holds no name', held({ name: '' }), ''],
-    [
-      'the row is unnamed (empty) and the server names it',
-      held({ name: '', contactName: '' }),
-      'Equipe',
-    ],
-  ])('stays silent when %s', async (_label, conversations, serverName) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await ensureConversationForServerGroup(serverRow({ name: serverName }), deps(conversations));
-    expect(warn).not.toHaveBeenCalled();
+    expect(conversations.get(GROUP_ID)!.name).toBe(kept);
     warn.mockRestore();
   });
 });

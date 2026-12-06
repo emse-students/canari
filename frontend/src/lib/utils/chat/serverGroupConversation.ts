@@ -4,7 +4,6 @@ import {
   buildConversationRow,
   findDirectConversationByPeer,
   isGroupHeldAsDirect,
-  isRawId,
   resolveDirectPeerId,
   retaggedAsSelf,
   retypedAsGroup,
@@ -177,109 +176,6 @@ export type EnsureConversationOutcome =
   | 'exit-owed'
   | 'in-creation';
 
-/** The (group, server name) pairs already reported by {@link noteServerNameDisagreement}. */
-const reportedServerNames = new Set<string>();
-
-/**
- * Says, ONCE per group and server name for the life of the page, that the server's list names a
- * group differently from the name this device holds - dated by an MLS frame (`nameAt`), or an
- * undated name a member chose (`null`). A line repeated by every sweep
- * is one its reader learns to skip; a new server name is a new fact and is said again.
- */
-function noteServerNameDisagreement(
-  groupId: string,
-  serverName: string,
-  nameAt: number | null,
-  log: (msg: string) => void
-): void {
-  const key = `${groupId}|${serverName}`;
-  if (reportedServerNames.has(key)) return;
-  reportedServerNames.add(key);
-  const held =
-    nameAt === null
-      ? 'the undated name this device holds'
-      : `the name a frame dated ${new Date(nameAt).toISOString()}`;
-  log(
-    `[DISCOVERY] ${groupIdShort(groupId)} - the server's list names it differently (${serverName.length} chars) from ${held}; the device's name stands until a later frame`
-  );
-}
-
-/**
- * Replaces a KNOWN group row's PLACEHOLDER label - nothing, or a raw id - with the name the
- * server's list still holds for it. A name an MLS frame dated (`Conversation.nameAt`, `groupName.ts`)
- * is the members' word and the list never overrides it; since sealed names step 3, neither does it
- * override an undated name a member chose, because no build above the floor writes the list any more
- * and it goes stale at the first rename. The list names only groups an older build named.
- *
- * **THIS SEAM WAS THE ONLY ONE THAT COULD, AND IT WAS THE ONE THAT RETURNED EARLY.** A group's name
- * reaches a device by exactly two routes: the `groupRenamed` system message, which a device offline
- * at the time never sees, and this list. Everything else that writes a conversation row either
- * creates it or repairs a DM's peer. So a row that acquired a wrong label - a push placeholder named
- * after its sender, a rename missed while the app was closed - kept it for the life of the install,
- * and a two-person group ended up sitting in the sidebar under the other member's name, directly
- * above the real DM with that same person and indistinguishable from it (measured 2026-09-08).
- *
- * **GROUPS ONLY, AND THAT IS NOT CAUTION - IT IS WHAT `isGroup` MEANS.** For a DM the server's name
- * is the canonical `self::peer` KEY and the row's name is the peer's resolved display name: they are
- * two different facts and overwriting one with the other would put a uuid pair in the sidebar. The
- * server's name is the group's name only when the server says the row is a group.
- *
- * Silent when there is nothing to do, loud when there is: a label changing under a user who is
- * looking at it is exactly the kind of thing a reader must be able to find afterwards.
- */
-async function repairGroupLabel(
-  key: string,
-  convo: Conversation,
-  group: ServerGroupRow,
-  conversations: Map<string, Conversation>,
-  saveConversation: ((key: string) => Promise<void>) | undefined,
-  log: (msg: string) => void
-): Promise<void> {
-  if (!group.isGroup) return;
-  const serverName = (group.name ?? '').trim();
-  if (!serverName || serverName === convo.name) return;
-  if (convo.nameAt !== undefined) {
-    // A NAME AN MLS FRAME DATED IS THE MEMBERS' WORD, AND THE SERVER'S LIST NO LONGER OVERRIDES IT
-    // (`groupName.ts`): the list carries no date, so it cannot say it is newer. A disagreement is a
-    // rename whose frame this device has not read yet - or one an older build sent without one - and
-    // it is said once per name, never on every sweep.
-    noteServerNameDisagreement(group.groupId, serverName, convo.nameAt, log);
-    return;
-  }
-  const shown = convo.name.trim();
-  if (shown !== '' && !isRawId(shown)) {
-    // AN UNDATED NAME A MEMBER CHOSE IS NOT CORRECTED BY THE LIST EITHER (sealed names, step 3).
-    // No build above the floor writes a group's name to the server any more, so the list is the
-    // name an OLDER build last wrote, and goes stale at the first rename made since; an undated
-    // row holding a real name is this device's own rename answered with no server time, or a
-    // statement the server took without one. Only a PLACEHOLDER - nothing, or a raw id - is
-    // replaced, below. Said once per name, never on every sweep.
-    noteServerNameDisagreement(group.groupId, serverName, null, log);
-    return;
-  }
-  if (isRawId(shown)) {
-    // The row carried a RAW ID as its name while the server holds a real one: the list drew this
-    // group by its members' first names (`resolveConversationListPresentation`). Since sealed names
-    // step 3 a group push's placeholder IS its id (`placeholderIdentityForPushEntry`), so this is
-    // the expected path of a group an older build named, never an accusation; said once, by length.
-    log(
-      `[GROUP_LABEL] ${groupIdShort(group.groupId)} is named server-side (${serverName.length} chars) and its row held its id placeholder - drawn by its members until this repair`
-    );
-  }
-  conversations.set(key, { ...convo, name: serverName, contactName: serverName });
-  log(
-    `[DISCOVERY] ${groupIdShort(group.groupId)} relabelled (${convo.name.length} -> ${serverName.length} chars) from the server's list (no frame has dated this name, so the list still corrects it) - a name is said by its length, never its text`
-  );
-  // AWAITED, NOT FIRE-AND-FORGET. The block this replaced in `discoverMissingGroups` awaited its
-  // save, and a repair whose write may not have landed re-runs on the next sweep and logs again -
-  // a line that repeats is a line its reader learns to skip.
-  await saveConversation?.(key).catch((e: unknown) =>
-    console.warn(
-      `[GROUP_LABEL] ${groupIdShort(group.groupId)} relabel not persisted - the next sweep repairs it again: ${String(e).slice(0, 160)}`
-    )
-  );
-}
-
 /**
  * Writes the group's creation instant onto a row that does not carry one yet, and moves the row's
  * `serverLastMessageAt` forward to what the server's list says now (2026-11-24, see below).
@@ -294,11 +190,10 @@ async function repairGroupLabel(
  * that already carries one is left alone and nothing is logged - a line that fires on every group
  * on every connection is a line its reader learns to skip.
  *
- * IT READS THE ROW OUT OF THE MAP RATHER THAN BEING HANDED ONE. {@link repairGroupLabel} runs first
- * and REPLACES the row when the server renamed the group; a second repair spreading the copy it was
- * given at the top of the pass would put the old name straight back. Two repairs over one row is a
- * shape, not an accident - the next one added would meet the same trap - so the row is fetched at
- * the moment it is written.
+ * IT READS THE ROW OUT OF THE MAP RATHER THAN BEING HANDED ONE. The name settlement runs first and
+ * may REPLACE the row; a repair spreading the copy it was given at the top of the pass would put the
+ * older row straight back. Two writers over one row is a shape, not an accident - the next one added
+ * would meet the same trap - so the row is fetched at the moment it is written.
  */
 async function recordGroupStart(
   key: string,
@@ -519,12 +414,15 @@ export const RENAME_RESEND_MARGIN_MS = 10 * 60_000;
 const clocklessFramesSaid = new Set<string>();
 
 /**
- * THE ONE-TIME RESTATEMENT OF A GROUP'S NAME (sealed-names.md, step 2). A group that existed before
- * names were dated holds an undated name on every device, and step 3 takes the server's copy away:
- * so one member device states the name it holds, once, as a SILENT `groupNamed` frame, and every
- * member dates the name by it. Any member device of this build may be that one - the first to sweep
- * the group after the update. Two that cross are two statements of the same rank, settled by the
- * tie rule; a rename crossing one beats it whatever the dates (`groupNameSupersedes`).
+ * THIS DEVICE'S OWN NAME STATEMENT, SENT UNTIL IT IS ANSWERED (sealed-names.md, steps 2 and 3). A
+ * group this device created records its silent `groupNamed` statement on the row before its first
+ * save; one that got no answer is re-sent here, as the same frame, or minted afresh once the
+ * recorded one is past the receivers' bound. Two that cross are two statements of the same rank,
+ * settled by the tie rule; a rename crossing one beats it whatever the dates (`groupNameSupersedes`).
+ *
+ * The step-2 RESTATEMENT of a group that existed before names were dated read the server's list to
+ * tell a name a member chose from a placeholder; the list names no group since slice C, so it is
+ * over: one member device per group sufficed, and any device on `1.7.2` or later ran it.
  *
  * ONCE, BY STORED STATE, NEVER BY A CLOCK OR A SESSION (`nameStatementDue`): a row a statement or a
  * rename dated is never stated again - the date on the row is the proof, and it is persisted with the
@@ -551,7 +449,7 @@ async function stateGroupNameOnce(
   if (!group.isGroup) return;
   const start = conversations.get(key);
   if (!start) return;
-  const due = nameStatementDue(start, group.name ?? '');
+  const due = nameStatementDue(start);
   // Every `not` is the ordinary state of some row on every sweep - a dated group above all - so none
   // is a line.
   if ('not' in due) return;
@@ -607,21 +505,15 @@ async function stateGroupNameOnce(
   try {
     // RE-READ UNDER THE CLAIM: `due` was read before the clock's round trip and the drain, and the
     // creation's own send may have gone, been answered and released meanwhile (review of #4369).
-    // Only the verdict read now, of the same kind and the same frame, is acted on.
+    // Only the verdict read now, for the same frame, is acted on.
     const held = conversations.get(key);
     if (!held) return;
-    const now = nameStatementDue(held, group.name ?? '');
-    if (
-      'not' in now ||
-      now.due !== due.due ||
-      (now.due === 'resend' &&
-        due.due === 'resend' &&
-        now.statement.messageId !== due.statement.messageId)
-    ) {
+    const now = nameStatementDue(held);
+    if ('not' in now || now.statement.messageId !== due.statement.messageId) {
       log(`[GROUP_NAME] ${short} name statement settled while the clock was read - nothing sent`);
       return;
     }
-    if (now.due === 'resend' && inBound(now.statement.sentAt)) {
+    if (inBound(now.statement.sentAt)) {
       minted = {
         name: now.statement.name,
         messageId: now.statement.messageId,
@@ -943,9 +835,9 @@ export async function ensureConversationForServerGroup(
         log
       );
     }
-    const row = conversations.get(known[0]) ?? known[1];
-    await repairGroupLabel(known[0], row, group, conversations, saveConversation, log);
-    // AFTER the label repair: what is restated is the name the row and the list now agree on.
+    // NO LABEL IS TAKEN FROM THE LIST (sealed names, slice C): the server names no group, so a
+    // group's name reaches this device only in its members' frames, the join push or the register
+    // answer. A placeholder row is drawn by its members until one of them names it.
     if (deps.nameSync) {
       await stateGroupNameOnce(
         known[0],
@@ -1041,7 +933,10 @@ export async function ensureConversationForServerGroup(
     log(`[DISCOVERY] DM "${groupIdShort(groupId)}" peer unresolved - skip (retry next sync)`);
     return 'peer-unresolved';
   }
-  const displayName = directPeer || group.name || groupId;
+  // A GROUP IS LABELLED BY ITS ID, never by the list (sealed names, slice C: the server names no
+  // group): the id is the placeholder the list draws by the members' first names, until a frame,
+  // the join push or the register answer names it.
+  const displayName = directPeer || groupId;
 
   // Local dedup: if a direct conv with this same peer already exists under a different groupId
   // (server-side duplicate), do not create a second placeholder.
