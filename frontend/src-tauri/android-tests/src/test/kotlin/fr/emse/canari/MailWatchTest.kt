@@ -7,6 +7,7 @@ import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.logName
 import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.NativeHand
 import fr.emse.canari.mail.decideHandToNative
@@ -59,18 +60,68 @@ class MailWatchTest {
     @Test
     fun `a page that lets the watch go ends no native run`() {
         val gone = MailWatchCommand.PageGone
-        assertTrue(decideMailWatch(native, gone, armed = true) is MailWatchEffect.Ignore)
-        assertTrue(decideMailWatch(native, gone, armed = false) is MailWatchEffect.Ignore)
-        assertTrue(decideMailWatch(off, gone, armed = true) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, gone, armed = true, suspended = false, currentRun = 1) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, gone, armed = false, suspended = false, currentRun = 1) is MailWatchEffect.Ignore)
+        // OFF in a process that held the watch and left it (a run was started here): its own late
+        // command, never a resume.
+        assertTrue(decideMailWatch(off, gone, armed = true, suspended = false, currentRun = 2) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, gone, armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
+    }
+
+    @Test
+    fun `a swipe from Recents that kills the process resumes the armed watch in the restarted one`() {
+        // 1.9.0-alpha.4, Mi 9T (MIUI): the swipe killed the process; the restarted sticky service got
+        // the dead process's pending PageGone instead of its null intent, in OFF, and ignored it -
+        // nothing watched although a copy was sealed. A process that never started a run (0) and
+        // finds a copy sealed resumes it, as the null intent would have.
+        assertEquals(MailWatchEffect.ResumeLost, decideMailWatch(off, MailWatchCommand.PageGone, armed = true, suspended = false, currentRun = 0))
+        assertEquals(MailWatchEffect.ResumeLost, decideMailWatch(off, MailWatchCommand.Redraw(spec), armed = true, suspended = false, currentRun = 0))
+        // The null intent of the same restart, when nothing was pending, resumes it the same way.
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true, suspended = false, currentRun = 0))
+        // Nothing sealed: nothing to resume.
+        assertTrue(decideMailWatch(off, MailWatchCommand.PageGone, armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Redraw(spec), armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
+        // A run's end or a forget pending at the death ends the watch: never a resume.
+        assertTrue(decideMailWatch(off, MailWatchCommand.NativeEnded("unavailable", run = 1), armed = true, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Forgotten, armed = true, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
+    }
+
+    @Test
+    fun `a suspended copy is never resumed - not by a restart, a boot, nor a dead process's command`() {
+        // Review of #4507, F1: a run that ended unavailable or crashed writes the suspension mark BEFORE
+        // its NativeEnded; a swipe that kills the process in that window must not resume the copy, and
+        // nor may the null intent of the restart, a boot or an update. The page's next arm clears it.
+        val suspended = true
+        assertTrue(decideMailWatch(off, MailWatchCommand.PageGone, armed = true, suspended = suspended, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Redraw(spec), armed = true, suspended = suspended, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true, suspended = suspended, currentRun = 0) is MailWatchEffect.Ignore)
+        // NATIVE whose run ended (its NativeEnded still pending) and a page gone: no new run on it - leave.
+        assertTrue(decideMailWatch(native, MailWatchCommand.PageGone, armed = true, suspended = suspended, currentRun = 1, nativeAlive = false) is MailWatchEffect.Leave)
+    }
+
+    @Test
+    fun `the service logs commands and effects by fixed names, never by renamed class names`() {
+        // 1.9.0-alpha.4 logged `n in OFF (armed=true) -> t`: R8 renames these classes in a release build.
+        assertEquals("PageGone", MailWatchCommand.PageGone.logName)
+        assertEquals("Resume", MailWatchCommand.Resume(spec).logName)
+        assertEquals("Redraw", MailWatchCommand.Redraw(spec).logName)
+        assertEquals("NativeEnded", MailWatchCommand.NativeEnded("x", 1).logName)
+        assertEquals("Forgotten", MailWatchCommand.Forgotten.logName)
+        assertEquals("EnterForeground", MailWatchEffect.EnterForeground(spec).logName)
+        assertEquals("Refresh", MailWatchEffect.Refresh(spec).logName)
+        assertEquals("HandToNative", MailWatchEffect.HandToNative.logName)
+        assertEquals("ResumeLost", MailWatchEffect.ResumeLost.logName)
+        assertEquals("Leave", MailWatchEffect.Leave("x").logName)
+        assertEquals("Ignore", MailWatchEffect.Ignore("x").logName)
     }
 
     @Test
     fun `boot, an update, a restart or the page's hand-over resumes native only when armed and idle`() {
         val resume = MailWatchCommand.Resume(spec)
-        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, resume, armed = true))
-        assertTrue(decideMailWatch(off, resume, armed = false) is MailWatchEffect.Ignore)
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, resume, armed = true, suspended = false, currentRun = 0))
+        assertTrue(decideMailWatch(off, resume, armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
         // A second hand-over while the native watcher runs: one watcher, nothing started twice.
-        assertTrue(decideMailWatch(native, resume, armed = true) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, resume, armed = true, suspended = false, currentRun = 1) is MailWatchEffect.Ignore)
     }
 
     @Test
@@ -88,7 +139,7 @@ class MailWatchTest {
         // the page; the next onResume finds the copy sealed and nobody watching, and resumes.
         assertEquals(NativeHand.DEFERRED_OFF_SCREEN, decideHandToNative(off, armed = true, appOnScreen = false))
         assertTrue(resumeOnScreen(off, armed = true, pageHolds = false, suspended = false))
-        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true))
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true, suspended = false, currentRun = 0))
     }
 
     @Test
@@ -139,22 +190,27 @@ class MailWatchTest {
     @Test
     fun `a redraw refreshes the held native notification, and nothing when none is held`() {
         val redraw = MailWatchCommand.Redraw(spec)
-        assertEquals(MailWatchEffect.Refresh(spec), decideMailWatch(native, redraw, armed = true))
-        assertTrue(decideMailWatch(off, redraw, armed = true) is MailWatchEffect.Ignore)
+        assertEquals(MailWatchEffect.Refresh(spec), decideMailWatch(native, redraw, armed = true, suspended = false, currentRun = 1))
+        assertTrue(decideMailWatch(off, redraw, armed = true, suspended = false, currentRun = 5) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, redraw, armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
     }
 
     @Test
     fun `a native run that ends by itself ends the native watch only`() {
         val ended = MailWatchCommand.NativeEnded("the password was refused", run = 3)
-        assertTrue(decideMailWatch(native, ended, armed = false, currentRun = 3) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(off, ended, armed = false, currentRun = 3) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, ended, armed = false, suspended = false, currentRun = 3) is MailWatchEffect.Leave)
+        assertTrue(decideMailWatch(off, ended, armed = false, suspended = false, currentRun = 3) is MailWatchEffect.Ignore)
     }
 
     @Test
     fun `the end of an earlier native run does not end the run started after it`() {
         // Review minor 2: run 3 ended, run 4 started before the end reached the service.
         val late = MailWatchCommand.NativeEnded("the sealed copy was erased", run = 3)
-        assertTrue(decideMailWatch(native, late, armed = true, currentRun = 4) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, late, armed = true, suspended = false, currentRun = 4) is MailWatchEffect.Ignore)
+        // Review of #4507: run ids are persisted, so a dead process's last run (7) delivered to the
+        // restarted service never carries the id of the run the new process started (8).
+        val dead = MailWatchCommand.NativeEnded("unavailable", run = 7)
+        assertTrue(decideMailWatch(native, dead, armed = true, suspended = true, currentRun = 8) is MailWatchEffect.Ignore)
     }
 
     @Test
@@ -162,9 +218,9 @@ class MailWatchTest {
         // Second round, 3: a reload handed the watch to native, a new page claimed it (the run is
         // joined), its start was refused off screen, then the activity went - NATIVE with no run.
         val gone = MailWatchCommand.PageGone
-        assertEquals(MailWatchEffect.HandToNative, decideMailWatch(native, gone, armed = true, nativeAlive = false))
-        assertTrue(decideMailWatch(native, gone, armed = false, nativeAlive = false) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(native, gone, armed = true, nativeAlive = true) is MailWatchEffect.Ignore)
+        assertEquals(MailWatchEffect.HandToNative, decideMailWatch(native, gone, armed = true, suspended = false, currentRun = 1, nativeAlive = false))
+        assertTrue(decideMailWatch(native, gone, armed = false, suspended = false, currentRun = 1, nativeAlive = false) is MailWatchEffect.Leave)
+        assertTrue(decideMailWatch(native, gone, armed = true, suspended = false, currentRun = 1, nativeAlive = true) is MailWatchEffect.Ignore)
     }
 
     @Test
@@ -223,8 +279,8 @@ class MailWatchTest {
     @Test
     fun `a forget ends a native watch`() {
         // Review B1: erase while NATIVE - the service leaves.
-        assertTrue(decideMailWatch(native, MailWatchCommand.Forgotten, armed = false) is MailWatchEffect.Leave)
-        assertTrue(decideMailWatch(off, MailWatchCommand.Forgotten, armed = false) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(native, MailWatchCommand.Forgotten, armed = false, suspended = false, currentRun = 1) is MailWatchEffect.Leave)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Forgotten, armed = false, suspended = false, currentRun = 0) is MailWatchEffect.Ignore)
     }
 
     @Test
