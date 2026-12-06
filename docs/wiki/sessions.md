@@ -108,8 +108,11 @@ mid-write joins the refresh in flight. Published first, a request could prove a 
 process death during the write then undoes; and a write that throws now leaves no access token
 published, so the next refresh presents the stored token, is answered from the grace, and writes
 again - it converges. **A native client older than this release** published the access token BEFORE
-its awaited write, so on those builds a receipt can precede durability - which is why they do not
-declare the receipt and are judged by the 60 s clock until they update (below).
+its awaited write, so on those builds a receipt can precede durability. Until 2026-12-06 that was why
+they were judged by the bare 60 s clock; since then they are judged by the same rule as every client
+([one rule](#one-rule-for-every-client-the-declaration-is-a-label-2026-12-06)), and the one case the
+order still costs them - a receipt recorded, then the write lost - is a replay under either rule, fixed
+only by updating.
 
 **Why not the refresh token's own next presentation as the proof.** Presenting the current token
 ROTATES it, so "previous answerable until the current is presented" collapses into "one generation
@@ -120,9 +123,8 @@ rotate, made by whoever actually received the answer.
 
 **Threat model.**
 
-- **A copy of the previous token used AFTER the receipt** is a replay at once - not after 60 s. The
-  receipt arrives within one round trip of a live client's rotation, so for a live client this is
-  strictly tighter than the clock.
+- **A copy of the previous token used AFTER the receipt** is a replay once the 60 s floor has
+  passed - never before, the floor holds whatever the receipt.
 - **A copy used BEFORE the receipt** (the gap between the rotation and the legitimate client's first
   use of its answer) is answered with the current token. Inside the gap the two holders are
   indistinguishable - exactly as they were inside the 60 s - and the gap is now as long as the
@@ -264,6 +266,17 @@ presents the previous token after a receipt, past 60 s a replay under either rul
 tell that from a fork without giving up fork detection; that build is fixed by updating. Such a line
 reads `protocol=clock currentReceivedAgo=<s>` - a number, not `never`.
 
+**The one outcome that changes for an old build** (security review of #4504). A thief holding a
+copy of an old build's token T0 rotates first, to T1, and has not used T1's access token yet; the
+old-build owner then presents T0. Until 2026-12-06 that was a replay at once past 60 s, revoking the
+session for both. Now the owner is reissued T1 - the same token the thief holds - and the fork is caught
+at the next rotation, about one access-token lifetime later: the first use of T1's access token by
+EITHER holder records the receipt, and the other holder's next presentation of a spent token is a
+replay that revokes the session. The thief gains nothing meanwhile: it already holds T1 and its access,
+and its first request records the receipt that ends the grace. This is the trade-off already accepted
+for declaring clients ([threat model](#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)),
+which any thief could already choose by sending `receipt=1`.
+
 **Which arm answered is in the line** (dev reading of 2026-12-04: one line for both claimed "never used"
 eleven seconds after the receipt was recorded). Not received: `Refresh answered from the previous token
 sid=... protocol=<label> rotatedAgo=<s>` at `log` - the measured line. Received, inside the floor:
@@ -349,12 +362,13 @@ release, and an idle one at its next rotation.
 from the previous token sid=... protocol=<label> rotatedAgo=<s>` - each line with `rotatedAgo` over 60 s
 is a sign-out the clock would have caused. A replay line now carries `currentReceivedAgo=<s>|never`, which separates a fork after receipt
 from an `older` token. The reading after the stable: two days of `grep -c 'presented=previous'`
-against the nine above, the count of `answered from the previous token` lines with `rotatedAgo`
-over 60 s, and the `presented=previous protocol=receipt` replay lines with a SMALL `currentReceivedAgo`
-(seconds): a client that used the new token and then presented the previous one moments later - a
-request it had abandoned at its deadline arriving after the re-send rotated and was used (the
-accepted case of [the re-send](#every-first-party-request-has-a-deadline-the-refresh-and-the-sign-out-included-2026-10-16)) -
-which the rule now revokes where the clock answered it. `protocol=clock` lines are old bundles and
+against the nine above, and the count of `answered from the previous token` lines FILTERED to
+`rotatedAgo` over 60 s - since 2026-12-06 an old-bundle sibling race inside 60 s with the current token
+unused also logs that line at `log`, so an unfiltered count measures races, not lost answers. A
+deadline-abandoned refresh arriving seconds after its re-send rotated and was used is ANSWERED by the
+60 s floor (`Concurrent refresh accepted ... (60 s floor)`); only one arriving past 60 s is a
+`presented=previous` replay with a `currentReceivedAgo` close to its `rotatedAgo` - the accepted case
+of [the re-send](#every-first-party-request-has-a-deadline-the-refresh-and-the-sign-out-included-2026-10-16). `protocol=clock` lines are old bundles and
 old native builds, judged by the same rule since 2026-12-06 and labelled only.
 
 ## Every first-party request has a deadline, the refresh and the sign-out included (2026-10-16)
@@ -384,8 +398,9 @@ answer. Never a double rotation. `REFRESH_DEADLINE_MS` is the read class's 20 s,
 labelled `read`, because what the policy needs is a call that may be re-sent once without a second
 effect - what a GET is, and what this POST is while its answer is unreceived. The re-send is kept
 since the receipt rule: it is what spares a merely slow link a trip to the login screen. **One case
-is accepted:** an abandoned original delivered to the server AFTER the re-send rotated AND the client
-used that answer reads as a second holder and revokes the session; any retry of a rotating request
+is accepted:** an abandoned original delivered to the server more than 60 s AFTER the re-send rotated,
+the client having used that answer, reads as a second holder and revokes the session (inside 60 s the
+floor answers it); any retry of a rotating request
 has that case, and no deadline removes it. A second deadline rejects as a `RequestDeadlineError`, and
 a 401 on the re-send is the dead session it always was.
 

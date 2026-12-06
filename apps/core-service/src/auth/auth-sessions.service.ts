@@ -40,6 +40,8 @@ export function sessionTtlSeconds(visitor: boolean): number {
  *   the receipt.
  * - `clock`: a client that does not declare it - a web tab still running a bundle loaded before
  *   1.8.7, or a native build older than it. Named after the 60 s clock it was once judged by alone.
+ *   For such a build a use of the access token proves RECEIPT, not durability: it published the token
+ *   before its awaited write, so a receipt followed by a lost write is a replay past the floor.
  */
 export type RefreshProtocol = 'receipt' | 'clock';
 

@@ -655,8 +655,8 @@ describe('AuthSessionsService', () => {
 
     // THE ROLLOUT RACE (review of #4394): a tab still on the bundle loaded before the deploy refreshes
     // without the lock, beside a new tab that already rotated and USED its token. Under the receipt
-    // rule alone that is a replay revoking every tab of the browser; the old tab does not declare the
-    // receipt, so it is judged by the clock it was built against.
+    // rule alone that is a replay revoking every tab of the browser; the 60 s floor of the one rule
+    // answers it, as every release did, and a replay after.
     it('an old tab without the declaration racing a new tab that proved receipt: answered inside 60 s, a replay after', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
