@@ -28,6 +28,7 @@ import {
 } from '../moderation/moderation-journal';
 import { ERASURE_STATEMENTS, erasureParams } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
@@ -265,6 +266,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     // The moderation journal (migration 195), and the bio erasures it adopts (core-service 035):
     // every act below journals itself, and the journal's scope is proven on this very fixture.
     await createModerationJournal(client);
+    // The notice of a moderation act is written only while the person's category is on.
+    await createNotificationPreferenceTable((sql) => client.query(sql));
     await client.query(
       readFileSync(
         join(
@@ -1959,6 +1962,141 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         }
       }
       // No notice for an unmask, an unmute, nor a place owner's or an author's silent hide of a comment.
+    });
+
+    it('a mute tells the person once: a retry or a second moderator muting the already muted adds a journal row and no second notice', async () => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS user_moderation (
+           "userId" text PRIMARY KEY, "isMuted" boolean NOT NULL DEFAULT false,
+           "mutedBy" text, "mutedAt" timestamptz, "mutedReason" text)`
+      );
+      const manager = {
+        query: db.query,
+        transaction: async (fn: (m: typeof db) => Promise<unknown>) => {
+          await client.query('BEGIN');
+          try {
+            const out = await fn(db);
+            await client.query('COMMIT');
+            return out;
+          } catch (e) {
+            await client.query('ROLLBACK');
+            throw e;
+          }
+        },
+      };
+      const svc = new ModerationService(
+        {} as never,
+        { manager, create: (r: unknown) => r } as never,
+        {} as never
+      );
+      const told = async () =>
+        (
+          await client.query(
+            `SELECT count(*)::int AS n FROM post_notifications
+              WHERE "recipientId" = 'seStudent' AND meta->>'action' = 'muted'`
+          )
+        ).rows[0].n as number;
+      const journaled = async () =>
+        (
+          await client.query(
+            `SELECT count(*)::int AS n FROM moderation_journal
+              WHERE act = 'user_muted' AND "targetId" = 'seStudent'`
+          )
+        ).rows[0].n as number;
+      try {
+        await svc.muteUser('seStudent', 'seMod', 'spam', false);
+        expect([await told(), await journaled()]).toEqual([1, 1]);
+        await svc.muteUser('seStudent', 'seMod', 'spam', false);
+        await svc.muteUser('seStudent', 'instMod', 'harassment', false);
+        // The journal keeps every act (decision 13); the person was told when the mute began.
+        expect([await told(), await journaled()]).toEqual([1, 3]);
+        // Unmuted, then muted again: a mute that starts anew is told anew.
+        await client.query(
+          `UPDATE user_moderation SET "isMuted" = false WHERE "userId" = 'seStudent'`
+        );
+        await svc.muteUser('seStudent', 'seMod', undefined, false);
+        expect(await told()).toBe(2);
+      } finally {
+        await client.query(`DELETE FROM user_moderation WHERE "userId" = 'seStudent'`);
+        await client.query(
+          `DELETE FROM post_notifications WHERE "recipientId" = 'seStudent' AND meta->>'action' = 'muted'`
+        );
+        await client.query(
+          `DELETE FROM moderation_journal WHERE act = 'user_muted' AND "targetId" = 'seStudent'`
+        );
+      }
+    });
+
+    it('a person who switched the "moderation" category off is not told: the act and its journal row stand (principle 3)', async () => {
+      await client.query(
+        `INSERT INTO notification_preference ("userId", "disabledCategories")
+         VALUES ('seStudent', '["moderation"]'::jsonb)
+         ON CONFLICT ("userId") DO UPDATE SET "disabledCategories" = '["moderation"]'::jsonb`
+      );
+      const count = async (table: string) =>
+        (await client.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n as number;
+      const [notices, journal] = [
+        await count('post_notifications'),
+        await count('moderation_journal'),
+      ];
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'post', id: P.seStudentPost },
+        });
+        expect(await count('moderation_journal')).toBe(journal + 1);
+        expect(await count('post_notifications')).toBe(notices);
+      } finally {
+        await client.query('ROLLBACK');
+        await client.query(`DELETE FROM notification_preference WHERE "userId" = 'seStudent'`);
+      }
+    });
+
+    it('a moderator row whose place cannot be resolved is told under the neutral kind, never a BDE that did not act', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          // Holds no MODERATE membership anywhere: nothing names a place.
+          actorId: 'seStudent',
+          target: { kind: 'post', id: P.gaStudentPost },
+        });
+        const row = (
+          await client.query(
+            `SELECT meta FROM post_notifications
+              WHERE "recipientId" = 'gaStudent' AND "postId" = $1 AND meta->>'action' = 'hidden'`,
+            [P.gaStudentPost]
+          )
+        ).rows[0];
+        expect(row.meta).toMatchObject({ placeKind: 'moderation', placeName: null });
+        expect(String(error.mock.calls)).toContain('no acting place resolved');
+      } finally {
+        await client.query('ROLLBACK');
+        error.mockRestore();
+      }
+    });
+
+    it('an act that fails after its notice was written leaves no notice and no journal row (one transaction)', async () => {
+      const count = async () =>
+        (await client.query(`SELECT count(*)::int AS n FROM post_notifications`)).rows[0]
+          .n as number;
+      const before = await count();
+      await client.query('BEGIN');
+      await journalModerationAct(db, {
+        act: 'post_hidden',
+        capacity: 'moderator',
+        actorId: 'seMod',
+        target: { kind: 'post', id: P.seStudentPost },
+      });
+      // The notice exists inside the transaction; the act then fails and rolls back.
+      expect(await count()).toBe(before + 1);
+      await client.query('ROLLBACK');
+      expect(await count()).toBe(before);
     });
 
     it("a moderator's removal of a comment tells the comment's WRITER, never the post's author, and never the actor (decision 14)", async () => {

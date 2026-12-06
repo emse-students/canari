@@ -28,7 +28,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Client } from 'pg';
 import type { EntityManager } from 'typeorm';
-import { readPostOpenVerdict, type OpenablePost } from './post-openable';
+import { READ_ONLY_CAPABILITIES, readPostOpenVerdict, type OpenablePost } from './post-openable';
 import { PostNotificationsService } from './post-notifications.service';
 import { PostsService } from './posts.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -774,7 +774,8 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
       expect(await service.getById(P_HIDDEN, { viewerId: 'author' })).toEqual({
         id: P_HIDDEN,
         hiddenReadOnly: true,
-        canParticipate: false,
+        ...READ_ONLY_CAPABILITIES,
+        canSeeComments: false,
       });
       // Not hidden: served as always, with no mark.
       expect(await service.getById(P_PERSONAL, { viewerId: 'author' })).toEqual({ id: P_PERSONAL });

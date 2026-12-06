@@ -58,7 +58,15 @@ describe('notification categories, as social-service reads them', () => {
     (type, category) => {
       const key = [`social_${type}`, type].find((k) => CHAT_CATEGORY_OF_KEY.has(k));
       // The legacy form reminder is filed by its `type` field (`categoryOfDataPush`), not a key.
-      const filed = type === 'form_reminder' ? 'forms' : key ? CHAT_CATEGORY_OF_KEY.get(key) : null;
+      // The moderation notice has no push (in-app only): its category is a switch, not a push key.
+      const filed =
+        type === 'form_reminder'
+          ? 'forms'
+          : type === 'moderation_notice'
+            ? 'moderation'
+            : key
+              ? CHAT_CATEGORY_OF_KEY.get(key)
+              : null;
       expect([type, category]).toEqual([type, filed]);
     }
   );
@@ -88,12 +96,18 @@ describe('notification categories, as social-service reads them', () => {
     );
   });
 
-  it('withholds in the bell ONLY suggestion and engagement content (review of #3329, P2)', () => {
+  it('withholds in the bell ONLY suggestion and engagement content, and the notice of a moderation act the person switched off (review of #3329, P2; principle 3)', () => {
     const gated = Object.entries(BELL_ROW_GATE)
       .filter(([, category]) => category !== null)
       .map(([type]) => type)
       .sort();
-    expect(gated).toEqual(['birthday', 'campus_trend', 'friend_comment', 'friend_reaction']);
+    expect(gated).toEqual([
+      'birthday',
+      'campus_trend',
+      'friend_comment',
+      'friend_reaction',
+      'moderation_notice',
+    ]);
     // Each gated type is gated by the very category its push files under.
     for (const type of gated) {
       expect([type, BELL_ROW_GATE[type as keyof typeof BELL_ROW_GATE]]).toEqual([

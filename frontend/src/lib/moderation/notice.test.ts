@@ -28,6 +28,9 @@ describe('the notice of a moderation act (decision 14)', () => {
     expect(moderationPlaceLabel(unnamed)).toBe(m.notif_moderation_place_bde());
     const inst = readModerationNoticeMeta(meta({ placeKind: 'institution', placeName: null }))!;
     expect(moderationPlaceLabel(inst)).toBe(m.notif_moderation_place_institution());
+    // No place resolved (a server gap, logged as an error there): the neutral kind, never a BDE.
+    const neutral = readModerationNoticeMeta(meta({ placeKind: 'moderation', placeName: null }))!;
+    expect(moderationPlaceLabel(neutral)).toBe(m.notif_moderation_place_moderation());
     const platform = readModerationNoticeMeta(meta({ placeKind: 'platform', placeName: null }))!;
     expect(moderationNoticeSentence(platform)).toContain(m.notif_moderation_place_platform());
   });

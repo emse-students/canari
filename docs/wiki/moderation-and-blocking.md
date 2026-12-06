@@ -289,7 +289,7 @@ failed or refused act writes none, and a journal write that fails takes the act 
   unless they took the act: `journalVisibleSql` drops a row whose target is their account or whose
   place author is them (their post, their live, their game score). A COMMENT's author is not stored -
   the place is the post - so a comment's writer who is also a peer of the post's place reads the act on
-  it; the privacy policy says so. it. The notice is [built on top of the row](#the-notice-of-a-moderation-act-decision-14-built-2026-12-06).
+  it; the privacy policy says so. The notice is [built on top of the row](#the-notice-of-a-moderation-act-decision-14-built-2026-12-06).
 - **Where the place comes from, once the content is gone**: a report reviewed after the queue deleted
   its post or comment takes the place of the deletion journaled moments before (the journal's latest
   row on the same content); a purged live's, from its cut, then from its kept reported lines (the
@@ -320,7 +320,7 @@ failed or refused act writes none, and a journal write that fails takes the act 
 
 The person whose post, CanaReel, replay or comment staff hid or deleted - or who was muted - is told
 **which place acted and the reason when one was given, never who**
-([charter](../principes.md): 1, the person's content is theirs; 3, nothing here pushes). There is no
+([charter](../principes.md): 1, the person's content is theirs; 3, nothing here pushes and the notice is switched off in one gesture; 6, moderation stays human). There is no
 appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md);
 **no migration**: the row is a `post_notifications` row of a new type, `moderation_notice`, whose
 `meta` carries the facts.
@@ -343,8 +343,11 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   that let the act through - the institution whose place or publisher it is, else the BDE governing the
   place's association (`governingBdeJoinSql`), else, for a person's content or a person, the BDE of a
   space that person belongs to. The notice carries the BDE's or institution's NAME and its kind; the
-  actor's id is read only inside that query and never stored. When the reading finds no place it warns
-  and the notice names the kind alone.
+  actor's id is read only inside that query and never stored. **When the reading finds no place it logs
+  an ERROR (a gap, never a path) and the notice says "moderation" (`placeKind: 'moderation'`), never a
+  BDE that did not act.** **A place with a single moderator names that person in effect** (the person
+  hidden from the notice is the actor's id, not the fact that only one member holds the right there):
+  decision 14 accepts it, the notice names a place and not a person.
 - **The stored row** (the red line, asserted on the stored fields): `actorId` and `actorName` are `''`
   (as the strike ladder's notices), `text` is the reason code, and `meta` is `{ action, subject,
   placeKind, placeName, reason, note, openable }`. `reason` is the code of the one reason list
@@ -352,24 +355,40 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   reason (`splitReason`: `harassment: said more`). **Today only a mute carries a reason**: the hide and
   delete routes take none, so those notices name the place alone - [a reason on the hide and delete
   routes](backlog.d/p2-a-moderation-act-carries-its-reason-to-the-notice.md) is its own entry.
-- **Settings (the lead's reading, reversible).** It is a bell row and **never a push**, so nothing
-  interrupts; it is filed under no notification category (`NOTIFICATION_TYPE_CATEGORY` `null`,
-  `BELL_ROW_GATE` `null`, like every notice about the person's own account: `live_cut`, the profile
-  correction answers). A switch that silenced the one place the person learns what staff did to their
-  content would hide a decision about them, which the charter's first principle refuses. The bell serves
-  it from build `1.9.0` (`MODERATION_NOTICE_MIN_CLIENT_VERSION`); older builds are never sent a type they
-  cannot draw.
+  **A mute is told once**: the notice is written only when the call STARTS the mute (the row was not
+  already muted). A retry, or a second moderator muting the already muted, adds its journal row
+  (decision 13: the journal keeps every act, and the row's last writer changes) and no second notice.
+- **Settings (decision of the 2026-12-06 review, principles 3 and 6).** It is a bell row and **never a
+  push**, so nothing interrupts, and it has **its own notification category, `moderation`, ON by
+  default** ("Avis de modération" in the settings, chat-delivery's `NOTIFICATION_CATEGORIES`, floor
+  `1.9.0`). Principle 3 asks that each type of notification be switched off in one gesture, and the
+  first reading ("no switch, a decision about the person must not be hidden") broke it. Switched off,
+  `noticeFromJournal` writes no notice for that account (`inAppCategoryOffSql`, in the act's
+  transaction); **the act and its journal row stand either way**, so the person loses only the telling
+  (principle 1 is theirs to waive). Kindness (6): moderation stays a human act, and the notice names a
+  place and a reason, not a machine verdict. The bell serves the type from build `1.9.0`
+  (`MODERATION_NOTICE_MIN_CLIENT_VERSION`); older builds are never sent a type they cannot draw.
 - **Reading one's own hidden content, read-only.** `readPostOpenVerdict` takes `readOwnHidden`, set by
   the two PURE reads only - a post by id (`PostsService.getById`) and a replay's page
   (`LivesService.replay`). A post `hiddenByModeration` then opens to its author, or - for content in an
   association's name, a replay included - to any holder of `POST_AS_ASSO` there; the verdict says
-  `readOnly`, the served post carries `hiddenReadOnly: true` and `canParticipate: false`, and the post
-  page draws a banner, no share button and no control. Every write route, a vote, a reaction, a comment
-  and the comment page ask the gate without it and keep the 403; every other reader keeps it too. The
-  notice opens the post only for a HIDDEN post (`meta.openable`).
+  `readOnly`. **The served post then carries `hiddenReadOnly: true` and EVERY write capability cleared**
+  (`READ_ONLY_CAPABILITIES`: no bin, pencil, pin, flag, reaction, vote, republication, repost; the
+  repost consent and count removed) **and no thread** (`withholdCommentsAndPeople`: `canSeeComments`
+  false, so the card offers no comment control and no 403 is reachable from the page). The post page draws
+  a banner and no share button. **The server agrees with the card**: `PATCH` of the text answers a typed
+  403 `POST_HIDDEN_READ_ONLY` even to the author (`assertMayEdit`), and every other write route, a vote,
+  a reaction, a comment and the comment page ask the gate without `readOwnHidden` and keep the 403.
+  Every other reader keeps it too. The notice opens the post only for a hidden POST (`meta.openable`);
+  other readers' sentence is truthful for an association's post (holders of the right still read it):
+  "other readers no longer see it".
+- **A hidden CanaReel's notice outlives the reel.** A reel past its month is deleted with its
+  `post_notifications` (`reel-retention.scheduler.ts`), except the `moderation_notice` rows: the notice
+  is what the person was told, so it stays as text after the reel is gone, and it is never `openable` for
+  a reel, so it never leads to a dead link.
 - **Proof**: `bde-moderation.integration.spec.ts` ("THE MODERATION JOURNAL") - one notice per notifying
   act naming the BDE, the institution or the platform, none for the others, no actor id anywhere in the
-  stored row, a comment's writer told and the post's author not, rollback-safe;
+  stored row, a comment's writer told and the post's author not, a mute told once, the neutral place, a rollback that leaves no notice;
   `post-openable.integration.spec.ts` - the author and an association holder read their hidden post
   read-only, a plain member and every other reader are refused, and every write path keeps the 403;
   `notice.test.ts`, `NotificationRow.svelte.test.ts` and `notificationTarget.test.ts` - the row draws the

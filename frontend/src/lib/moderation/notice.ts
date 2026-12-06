@@ -13,7 +13,7 @@ import type { ReportReason } from './reasons';
 
 type ModerationNoticeAction = 'hidden' | 'deleted' | 'muted';
 type ModerationNoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
-type ModerationNoticePlaceKind = 'platform' | 'bde' | 'institution';
+type ModerationNoticePlaceKind = 'platform' | 'bde' | 'institution' | 'moderation';
 
 /** The facts a `moderation_notice` row stores in `meta`. */
 export interface ModerationNoticeMeta {
@@ -28,7 +28,7 @@ export interface ModerationNoticeMeta {
 
 const ACTIONS: readonly string[] = ['hidden', 'deleted', 'muted'];
 const SUBJECTS: readonly string[] = ['post', 'reel', 'replay', 'comment', 'account'];
-const PLACES: readonly string[] = ['platform', 'bde', 'institution'];
+const PLACES: readonly string[] = ['platform', 'bde', 'institution', 'moderation'];
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
 
@@ -66,9 +66,9 @@ export function readModerationNoticeMeta(
 export function moderationPlaceLabel(n: ModerationNoticeMeta): string {
   if (n.placeKind === 'platform') return m.notif_moderation_place_platform();
   if (n.placeName) return n.placeName;
-  return n.placeKind === 'bde'
-    ? m.notif_moderation_place_bde()
-    : m.notif_moderation_place_institution();
+  if (n.placeKind === 'bde') return m.notif_moderation_place_bde();
+  if (n.placeKind === 'institution') return m.notif_moderation_place_institution();
+  return m.notif_moderation_place_moderation();
 }
 
 const SENTENCES: Readonly<

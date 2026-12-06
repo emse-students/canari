@@ -4,6 +4,7 @@ import { AssociationPermissionFlag } from '../associations/entities/association-
 import { governingBdeJoinSql, governorIsAnAssociationSql } from '../spaces/bde';
 import { asUuidOrNullSql } from '../spaces/bde-moderation';
 import { isReaderSpaceSql } from '../spaces/reader-spaces';
+import { MODERATION_CATEGORY, inAppCategoryOffSql } from '../push/notification-category';
 
 /**
  * THE NOTICE OF A MODERATION ACT (owner, 2026-11-15, decision 14, "Savoir seulement"): the person whose
@@ -38,7 +39,11 @@ export type NoticeAction = 'hidden' | 'deleted' | 'muted';
 export type NoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
 
 /** The kind of place that acted. No actor, whatever the kind. */
-export type NoticePlaceKind = 'platform' | 'bde' | 'institution';
+/**
+ * `moderation` is the NEUTRAL kind: no place resolved for a moderator's row (a gap in the backwards
+ * reading, logged as an error). The notice then says "moderation", never a BDE that did not act.
+ */
+export type NoticePlaceKind = 'platform' | 'bde' | 'institution' | 'moderation';
 
 /**
  * The stored facts of the notice, read by the client. `placeName` is the BDE's or the institution's
@@ -142,11 +147,12 @@ async function actingPlace(
     return { kind: found.type === 'institution' ? 'institution' : 'bde', name: found.name };
   }
   // The actor's authority was read by the act's own predicate a moment ago, so this is a gap in the
-  // backwards reading, not a path: the notice still goes out, naming the kind and no name.
-  logger.warn(
+  // backwards reading, not a path: it is reported as an ERROR and the notice still goes out under the
+  // neutral kind - it never invents a BDE.
+  logger.error(
     `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: no acting place resolved for a moderator row - the notice names no place`
   );
-  return { kind: 'bde', name: null };
+  return { kind: 'moderation', name: null };
 }
 
 /** The subject of a post-kind target: its post kind, read while the row still stands. */
@@ -178,10 +184,23 @@ export async function noticeFromJournal(
   const action = NOTICE_ACTIONS[row.act];
   if (!action) return 0;
   if (row.actedAs !== 'platform' && row.actedAs !== 'moderator') return 0;
-  const recipients = [...new Set(told.filter((id): id is string => !!id && id !== row.actorId))];
+  const candidates = [...new Set(told.filter((id): id is string => !!id && id !== row.actorId))];
+  // THE SWITCH OF THE PERSON TOLD (charter, principle 3: each type of notification is switched off in
+  // one gesture): a notice is written only for an account whose "Modération" category is on. The act
+  // itself and its journal row stand either way - only the telling is theirs to refuse.
+  const recipients =
+    candidates.length === 0
+      ? []
+      : (
+          (await db.query(
+            `SELECT u.id FROM unnest($1::text[]) AS u(id)
+              WHERE NOT ${inAppCategoryOffSql('u.id', `'${MODERATION_CATEGORY}'`)}`,
+            [candidates]
+          )) as { id: string }[]
+        ).map((r) => r.id);
   if (recipients.length === 0) {
     logger.debug(
-      `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: nobody to tell`
+      `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: nobody to tell (${candidates.length} candidate(s), category off or none)`
     );
     return 0;
   }
@@ -195,7 +214,8 @@ export async function noticeFromJournal(
     placeName: place.name,
     reason: code,
     note,
-    openable: action === 'hidden' && (subject === 'post' || subject === 'reel'),
+    // A reel is gone within a month, and its notice outlives it: no link that would go dead.
+    openable: action === 'hidden' && subject === 'post',
   };
   // `postId` is the post the notice is about (a hidden post's own id; the post a comment sat under;
   // the muted account's id): the bell row opens it only while `meta.openable`.

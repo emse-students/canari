@@ -1128,6 +1128,13 @@ export class ModerationService {
     // of the record to go stale, and two first mutes cannot both insert. A mute row keeps only its
     // last writer; the journal keeps every one (decision 13).
     const record = await this.muteRepo.manager.transaction(async (m) => {
+      // Whether this call STARTS the mute: only then is the person told (a retry, or a second
+      // moderator muting the already muted, changes the row's writer and says nothing new to them).
+      const before = (await m.query(
+        `SELECT "isMuted" FROM user_moderation WHERE "userId" = $1 FOR UPDATE`,
+        [userId]
+      )) as { isMuted: boolean }[];
+      const startsTheMute = before[0]?.isMuted !== true;
       const rows = (await m.query(
         `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")
          VALUES ($1, true, $2, $3, $4)
@@ -1147,6 +1154,7 @@ export class ModerationService {
         actorId: mutedBy,
         target: { kind: 'user', id: userId },
         reason,
+        ...(startsTheMute ? {} : { told: [] }),
       });
       return row;
     });

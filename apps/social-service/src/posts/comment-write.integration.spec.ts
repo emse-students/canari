@@ -24,6 +24,7 @@ import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture'
 import { hiddenCommentTextWithheldSql } from './post-notifications.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { createNotificationPreferenceTable } from './post-notifications.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -114,6 +115,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     `);
     // A moderation delete journals itself in its transaction (migration 195).
     await createModerationJournal(ds);
+    await createNotificationPreferenceTable((sql) => ds.query(sql));
     const notifications = {
       createNotification: jest.fn(() => Promise.resolve()),
       renderMentionsForPush: jest.fn((t: string) => Promise.resolve(t)),

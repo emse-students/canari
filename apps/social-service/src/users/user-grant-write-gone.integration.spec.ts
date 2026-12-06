@@ -33,6 +33,7 @@ import type { AssociationMember } from '../associations/entities/association-mem
 import type { Association } from '../associations/entities/association.entity';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -146,6 +147,7 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     await ds.initialize();
     await ds.synchronize();
     await createModerationJournal(ds);
+    await createNotificationPreferenceTable((sql) => ds.query(sql));
     // A mute is told to the muted account (`moderation_notice`, decision 14).
     await ds.query(
       `CREATE TABLE IF NOT EXISTS post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,

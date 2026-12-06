@@ -105,7 +105,8 @@ maybe('reel worker against PostgreSQL (migration 069 included)', () => {
       markdown text NOT NULL DEFAULT '', images jsonb NOT NULL DEFAULT '[]',
       comments jsonb NOT NULL DEFAULT '[]', "createdAt" timestamptz NOT NULL DEFAULT now())`);
     await client.query(
-      `CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL)`
+      `CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
+         type varchar NOT NULL DEFAULT '')`
     );
     // A row that predates the migration: it must come out of it a plain post.
     await client.query(

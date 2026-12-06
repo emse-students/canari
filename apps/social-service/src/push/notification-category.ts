@@ -53,6 +53,13 @@ export function pushCategoryOffSql(user: string, category: string): string {
                           WHERE nc_e."userId" = ${user} AND nc_e."enabledCategories" ? ${category})))`;
 }
 
+/**
+ * THE CATEGORY OF THE NOTICE OF A MODERATION ACT (charter, principles 1, 3 and 6): on by default, its
+ * own switch in the settings, NO PUSH - the notice is in the bell and nowhere else. Switched off, no
+ * notice is written; the act and its journal row are unaffected (moderation-and-blocking.md).
+ */
+export const MODERATION_CATEGORY = 'moderation';
+
 /** A SQL boolean: the account `user` has "Suggestions dans l'app" on (the default). */
 export function suggestionsOnSql(user: string): string {
   return `NOT ${inAppCategoryOffSql(user, `'${SUGGESTIONS_CATEGORY}'`)}`;
@@ -116,7 +123,7 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   live_suspended: null,
   live_withdrawn: null,
   live_reinstated: null,
-  moderation_notice: null,
+  moderation_notice: MODERATION_CATEGORY,
   form_paid_over_capacity: 'forms',
   // No push at all (`cash-reminder.ts`): nothing chat-delivery files, so no category governs it.
   form_cash_expiring: null,
@@ -176,6 +183,9 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   friend_reaction: 'posts',
   friend_comment: 'posts',
   birthday: 'birthdays',
+  // The one notice ABOUT the reader that a switch withholds: principle 3 (one gesture) and 6. Written by
+  // `noticeFromJournal`, which asks `inAppCategoryOffSql` itself - the act's own transaction.
+  moderation_notice: MODERATION_CATEGORY,
   // Everything else is always written.
   comment: null,
   reply: null,
@@ -205,7 +215,6 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   live_suspended: null,
   live_withdrawn: null,
   live_reinstated: null,
-  moderation_notice: null,
   form_paid_over_capacity: null,
   form_cash_expiring: null,
   form_waitlist_promoted: null,

@@ -280,6 +280,21 @@ describe('PostsService post management rights', () => {
       });
     });
 
+    it("refuses its author's edit of a post moderation hid, with the typed read-only 403", async () => {
+      const { service, postRepo } = makeService(
+        { ...personalPost, hiddenByModeration: true } as never,
+        {}
+      );
+      const refusal = await service
+        .updatePost('p2', 'someone', { markdown: 'corrected' })
+        .catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+        code: 'POST_HIDDEN_READ_ONLY',
+      });
+      expect(postRepo.save).not.toHaveBeenCalled();
+    });
+
     it('has its delete accepted and its edit REFUSED with the typed 403', async () => {
       const { service, postRepo } = makeService(assoPost, {}, ['bde']);
       const refusal = await service

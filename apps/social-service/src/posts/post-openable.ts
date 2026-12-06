@@ -261,3 +261,26 @@ async function removedFromReplayLive(
   );
   return rows.length > 0;
 }
+
+/**
+ * EVERY WRITE CAPABILITY A READ-ONLY POST CLEARS (decision 14): the own hidden post is served to be
+ * read, so the card draws no bin, pencil, pin, flag, reaction, vote, republication or repost, whatever
+ * the reader's rights would be on a visible post. One list beside the verdict that raises
+ * `readOnly`, so a capability added later is cleared here or fails the spec that reads the keys.
+ */
+export const READ_ONLY_CAPABILITIES = {
+  canManage: false,
+  canEdit: false,
+  canPin: false,
+  pinSpaces: [] as never[],
+  canReport: false,
+  canParticipate: false,
+  canUnmaskAnonymous: false,
+  canRepublish: false,
+  canProposeRepublication: false,
+  canUnrepublishAs: [] as string[],
+  canRequestRepublication: false,
+  canVote: false,
+  canLikeComments: false,
+  canRepost: false,
+} as const;

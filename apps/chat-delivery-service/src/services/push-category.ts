@@ -51,6 +51,13 @@ export const NOTIFICATION_CATEGORIES = [
    * sent a trend at all (social-service's client floor).
    */
   'suggestions',
+  /**
+   * THE NOTICE OF A MODERATION ACT (owner, 2026-11-15, decision 14; charter principles 3 and 6): which
+   * place hid or deleted the reader's content or muted them. ON by default, switched off in one
+   * gesture, and it has NO PUSH - nothing here files a content key under it: social-service writes
+   * the bell row only while the switch is on (`MODERATION_CATEGORY`, `noticeFromJournal`).
+   */
+  'moderation',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -130,6 +137,7 @@ export const CATEGORY_MIN_CLIENT: Readonly<Record<NotificationCategory, string |
   bookings: '1.5.1',
   birthdays: '1.6.9',
   suggestions: '1.6.10',
+  moderation: '1.9.0',
 };
 
 /** The categories a caller running `clientVersion` can name (undefined = a build up to 1.6.9). */
