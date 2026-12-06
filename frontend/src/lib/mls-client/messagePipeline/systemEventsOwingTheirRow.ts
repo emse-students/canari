@@ -9,14 +9,16 @@
  * for a request first: while a mark stands, every checkpoint waits, and a checkpoint's closed gate
  * holds every inbound decrypt behind it.
  *
- * THE ARCHIVE WALK READS THE SAME LIST (2026-12-06): an event on it is applied while the page's row
- * mark stands, every other one after the mark settled (`replayConversationHistory`), so the two
- * paths draw the line at the same events for the same reason.
+ * THE ARCHIVE WALK STARTS FROM THIS LIST AND GOES FURTHER (2026-12-06, `REPLAY_EVENTS_UNDER_THE_MARK`
+ * in `history.ts`): its replay of a notice, a nickname, an invitation and a bundle awaits no request
+ * (names drawn from what is held, the bundle's windows read before the page's mark), so every event
+ * it handles is applied while the page's row mark stands. The live handler's notices still resolve
+ * names over the network, and `memberRemoved` and `groupDeleted` await a checkpoint here.
  *
  * `history_bundle` IS NOT ON IT (second review of #3851): its messages are written only after HTTP
- * lookups (`dropOwnExcludedMessages` reads the group's withheld windows and exclusions, an author
- * proof may be checked against the server), so a hung request would have held every checkpoint and
- * every decrypt. Its mark settles before the dispatch; what a kill between an export and its rows'
+ * lookups (`dropOwnExcludedMessages` reads the group's withheld windows and exclusions over HTTP;
+ * the author proofs are checked against local keys only), so a hung request would have held every
+ * checkpoint and every decrypt. Its mark settles before the dispatch; what a kill between an export and its rows'
  * write costs is said in docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-and-the-ack-2026-11-19.
  */
 export const SYSTEM_EVENTS_OWING_THEIR_ROW: ReadonlySet<string> = new Set([

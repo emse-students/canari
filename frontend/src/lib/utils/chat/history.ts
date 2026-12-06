@@ -18,7 +18,8 @@ import {
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
-import { dropOwnExcludedMessages } from './historyEntitlement';
+import { keepOutsideOwnWindows, readOwnWithheldWindows } from './historyEntitlement';
+import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
 import type { MlsDecryptSession } from '$lib/mls-client/mlsDecryptSession';
 import { RowHoldRefusedError, type RowOwed } from '$lib/mls-client/rowsOwed';
@@ -799,16 +800,27 @@ export function shouldFlagStaleEpochGap(
 }
 
 /**
- * THE REPLAYED SYSTEM EVENTS APPLIED UNDER A PAGE'S ROW MARK (rows before ratchet, review of #4505):
- * the live handler's list (`SYSTEM_EVENTS_OWING_THEIR_ROW`) and the events whose replay is purely
- * local - a read mark or receipt and a pin fold into the walk's buffers, the negotiation events are
- * ignored - read in `applyReplaySystemEvent` 2026-12-06: none awaits the network or a checkpoint.
- * AN ALLOWLIST: every other event (a notice resolves display names, a bundle reads the group's
- * exclusions, a nickname reads the roster) is applied after the mark settled, and an event added
- * later is safe by default. What that leaves is filed:
- * docs/wiki/backlog.d/p2-rows-before-ratchet-walk-events-that-fetch.md.
+ * THE REPLAYED SYSTEM EVENTS APPLIED UNDER A PAGE'S ROW MARK (rows before ratchet, reviews of #4505):
+ * every event `applyReplaySystemEvent` handles, read 2026-12-06 - none awaits the network or a
+ * checkpoint, so its row is in the walk's buffers before any checkpoint may export the frame's
+ * advance:
+ *
+ * - the live handler's list (`SYSTEM_EVENTS_OWING_THEIR_ROW`), and the purely local events - a read
+ *   mark or receipt and a pin fold into the walk's buffers, the negotiation events are ignored;
+ * - the NOTICES draw their names from what this device holds (`visibleNoticeContentKnown`), a name not
+ *   held stays an id that the hex-id pass names once the row is stored (`retroactivelyResolveHexIds`)
+ *   and the renderer names from the ids the notice carries;
+ * - `nickname` reads the roster from the local tree (`getGroupMemberIdentities`: WASM, or one Rust
+ *   call under the manager mutex, which no checkpoint holds while it waits for its rows);
+ * - `channel_invitation` builds its card locally;
+ * - `history_bundle` is vetted against local keys only (the tree and the pins), and filtered on our
+ *   own windows read BEFORE the page's mark ({@link readOwnWithheldWindows}, once per walk).
+ *
+ * AN ALLOWLIST, KEPT: an event not on it is applied after the mark settled, so an event added to the
+ * replay later is safe by default. Adding one here means reading its whole path for a request and a
+ * checkpoint first.
  */
-const REPLAY_EVENTS_UNDER_THE_MARK: ReadonlySet<string> = new Set([
+export const REPLAY_EVENTS_UNDER_THE_MARK: ReadonlySet<string> = new Set([
   ...SYSTEM_EVENTS_OWING_THEIR_ROW,
   'read_watermark',
   'read_receipt',
@@ -816,6 +828,17 @@ const REPLAY_EVENTS_UNDER_THE_MARK: ReadonlySet<string> = new Set([
   'unpin',
   'history_digest',
   'history_pull',
+  'groupRenamed',
+  'groupNamed',
+  'memberAdded',
+  'memberRemoved',
+  'memberLeft',
+  'groupImageChanged',
+  'historyGranted',
+  'groupDeleted',
+  'nickname',
+  'channel_invitation',
+  'history_bundle',
 ]);
 
 /** What the post-save pass folds onto one stored row - compared by reference to tell a change. */
@@ -1486,8 +1509,51 @@ export async function replayConversationHistory(params: {
       return opened;
     };
 
-    /** Applies one replayed system event to the walk's buffers (`applyReplaySystemEvent`). */
-    const replaySystemEvent = (event: DeferredReplayEvent): Promise<void> =>
+    /**
+     * OUR OWN WITHHELD WINDOWS, read ONCE per walk decrypting in place, BEFORE its first page's mark
+     * (rows before ratchet, review of #4505): a replayed bundle is filtered on them under the mark,
+     * which never spans a request. `undefined` until read; a walk whose session decrypts in a worker
+     * (no mark) reads them where a bundle needs them, as the live handler does. `null` inside = they
+     * could not be read, and a bundle keeps none of its messages (said by the read).
+     */
+    let ownWindows: { windows: readonly ExclusionWindow[] | null } | undefined;
+    const readOwnWindows = async (): Promise<readonly ExclusionWindow[] | null> => {
+      ownWindows ??= {
+        windows: await readOwnWithheldWindows(
+          id,
+          userId,
+          { mlsService, log },
+          undefined,
+          'a replayed history bundle of this walk, if one shows up, keeps none of its messages'
+        ),
+      };
+      return ownWindows.windows;
+    };
+
+    /**
+     * Applies one replayed system event to the walk's buffers (`applyReplaySystemEvent`). A bundle
+     * may rewrite queued rows IN PLACE, a row a checkpoint already wrote included: the ones it
+     * changed are written again ({@link rowsToRewrite}).
+     */
+    const replaySystemEvent = async (event: DeferredReplayEvent): Promise<void> => {
+      const before =
+        event.parsed.system?.event === 'history_bundle'
+          ? pendingMessages.map((pm) => [pm, { ...pm }] as const)
+          : [];
+      try {
+        await applySystemEvent(event);
+      } finally {
+        // In a `finally`: a rewrite made before a throw is still owed to the store.
+        for (const [pm, was] of before) {
+          const keys = new Set([...Object.keys(pm), ...Object.keys(was)]) as Set<
+            keyof PendingHistoryMessage
+          >;
+          const changed = [...keys].some((key) => pm[key] !== was[key]);
+          if (changed) rowsToRewrite.add(pm);
+        }
+      }
+    };
+    const applySystemEvent = (event: DeferredReplayEvent): Promise<void> =>
       applyReplaySystemEvent({
         parsed: event.parsed,
         msg: event.msg,
@@ -1511,8 +1577,11 @@ export async function replayConversationHistory(params: {
         pushPendingMessage,
         keepPending: (entry) =>
           walked.push({ entry, frameAt: parseServerTimestampMs(event.msg.timestamp) }),
-        dropOwnExcluded: (messages) =>
-          dropOwnExcludedMessages(id, userId, messages, { mlsService, log }),
+        dropOwnExcluded: async (messages) => {
+          if (messages.length === 0) return [];
+          const windows = await readOwnWindows();
+          return windows === null ? null : keepOutsideOwnWindows(id, messages, windows, log);
+        },
       });
 
     // Batch login may have prefetched with a cursor we just invalidated (DB wipe).
@@ -1696,14 +1765,19 @@ export async function replayConversationHistory(params: {
        * the web fallback) advances the LIVE ratchet at `decryptPage`, so the page is a live decrypt:
        * marked owed immediately before it, with nothing awaited between the two, and settled once
        * every frame of it has left its local effect in the walk's buffers - which every checkpoint
-       * stores before it exports (`openSession`). The system events that may await the network or a
-       * checkpoint are applied AFTER the settle (`deferredEvents`), the line the live handler draws
-       * at the same events (`SYSTEM_EVENTS_OWING_THEIR_ROW`): a mark never spans a request.
+       * stores before it exports (`openSession`). A mark never spans a request: the one request a
+       * replayed event needs (a bundle's windows) is made before it, and every event the replay
+       * handles is applied under it ({@link REPLAY_EVENTS_UNDER_THE_MARK}); one off that list is
+       * applied AFTER the settle (`deferredEvents`).
        */
       const deferredEvents: DeferredReplayEvent[] = [];
       if (pageDecryptWork.length > 0) {
         session ??= await openSession();
-        if (session.advancesLiveState) settlePage = await mlsService.oweRow();
+        if (session.advancesLiveState) {
+          // The one request a replayed event may need, made BEFORE the mark: a mark never spans one.
+          await readOwnWindows();
+          settlePage = await mlsService.oweRow();
+        }
         batchResults = await session.decryptPage(pageDecryptWork.map((w) => w.bytes));
       }
 
@@ -2009,22 +2083,10 @@ export async function replayConversationHistory(params: {
       settlePage();
       settlePage = () => {};
       for (const event of deferredEvents) {
-        // A bundle may rewrite queued rows in place: the ones it changed are written again.
-        const before =
-          event.parsed.system?.event === 'history_bundle'
-            ? pendingMessages.map((pm) => [pm, { ...pm }] as const)
-            : [];
         try {
           await replaySystemEvent(event);
         } catch (err) {
           console.warn(`History msg error: ${err}`);
-        }
-        for (const [pm, was] of before) {
-          const keys = new Set([...Object.keys(pm), ...Object.keys(was)]) as Set<
-            keyof PendingHistoryMessage
-          >;
-          const changed = [...keys].some((key) => pm[key] !== was[key]);
-          if (changed) rowsToRewrite.add(pm);
         }
       }
 

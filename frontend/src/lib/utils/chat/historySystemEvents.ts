@@ -6,13 +6,13 @@ import type {
   MessageReaction,
   ReadWatermarks,
 } from '$lib/types';
-import { resolveDisplayNames } from '$lib/utils/users/displayName';
+import { knownDisplayNameOrId } from '$lib/utils/users/displayName';
 import {
-  memberLeftContent,
+  memberLeftContentKnown,
   ownRenameSettledByRelay,
   nameChangeNoticeDue,
   receivedNoticeTime,
-  visibleNoticeContent,
+  visibleNoticeContentKnown,
 } from '$lib/utils/chat/visibleNotices';
 import { appMessageSentAtMs } from '$lib/utils/chat/messageUtils';
 import { applyPin, mergePinEntries } from '$lib/stores/pinStore.svelte';
@@ -177,6 +177,8 @@ export interface ReplaySystemEventCtx {
    * The receiver's hygiene filter of a bundle (a Remove holds against a later re-add, user
    * 2026-10-14): the messages it may keep, or `null` when its windows cannot be read and it keeps
    * none. The same filter the live `history_bundle` handler applies - see `historyEntitlement.ts`.
+   * The archive walk decrypting in place answers it from the windows it read BEFORE the page's row
+   * mark (`readOwnWithheldWindows`), so no request is made under it.
    */
   dropOwnExcluded: <M extends { id: string; serverTimestamp?: number; timestamp: number | Date }>(
     messages: M[]
@@ -231,7 +233,12 @@ export function replayMutationIsAuthorised(
  * Interprets a decoded MLS `system` event during history replay and routes its effect to the
  * accumulators in {@link ReplaySystemEventCtx}. Behaviour mirrors the live
  * {@link handleSystemEvent} but defers all writes to the page batch. Malformed control
- * payloads are swallowed so a single bad event never aborts the replay.
+ * payloads are skipped, and said, so a single bad event never aborts the replay.
+ *
+ * AWAITS NO REQUEST (rows before ratchet, review of #4505): the walk applies it under its page's row
+ * mark, which a checkpoint waits for. A notice names its people from what this device holds
+ * (`visibleNoticeContentKnown`), the roster and the author keys are local, and the one request a
+ * bundle needs is `ctx.dropOwnExcluded`, which the walk answers from windows read before the mark.
  */
 export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise<void> {
   const {
@@ -317,7 +324,7 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
           `[GROUP_NAME] replayed rename in ${conversationId.slice(0, 8)}… NOT applied: ${GROUP_NAME_SKIP_TEXT[outcome.skipped]}`
         );
       }
-      systemContent = await visibleNoticeContent('groupRenamed', data, senderNorm);
+      systemContent = visibleNoticeContentKnown('groupRenamed', data, senderNorm);
     } else if (parsed.system.event === 'groupNamed') {
       // The live handler's rule for a silent name statement (`applyNameStatement`), dated by the
       // archive row's server time: a rename outranks it whatever the order read, and a notice is drawn
@@ -339,7 +346,7 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
       if (outcome && 'row' in outcome) {
         setConversation(contactName, outcome.row);
         if (convo && nameChangeNoticeDue(convo, outcome.row)) {
-          systemContent = await visibleNoticeContent(
+          systemContent = visibleNoticeContentKnown(
             'groupRenamed',
             { newName: outcome.row.name },
             senderNorm
@@ -364,26 +371,26 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
         reportOutrankedStatement(convo, data.name, 'replayed name statement');
       }
     } else if (parsed.system.event === 'memberRemoved' && data.targetUser) {
-      systemContent = await visibleNoticeContent('memberRemoved', data, senderNorm);
+      systemContent = visibleNoticeContentKnown('memberRemoved', data, senderNorm);
     } else if (parsed.system.event === 'groupImageChanged') {
       // The notice only, which the replay never drew while the live path always did - so a device
       // that met this frame only in the archive held one row fewer than every other member. The
       // photo itself is the group metadata's, read fresh from the server, never from an old frame.
-      systemContent = await visibleNoticeContent('groupImageChanged', data, senderNorm);
+      systemContent = visibleNoticeContentKnown('groupImageChanged', data, senderNorm);
     } else if (parsed.system.event === 'memberLeft' && data.userId) {
       // The same cross-check the live handler makes, for the same reason and with the same verdict:
       // the id is a self-asserted payload field, the stream row's sender is the identity MLS
       // authenticated, and only the party that left may say so. Rendering nothing is what an
       // unusable payload already gets here.
       if (canonicalUserId(String(data.userId)) === senderNorm) {
-        systemContent = await memberLeftContent(String(data.userId));
+        systemContent = memberLeftContentKnown(String(data.userId));
       }
     } else if (parsed.system.event === 'memberAdded') {
-      systemContent = await visibleNoticeContent('memberAdded', data, senderNorm);
+      systemContent = visibleNoticeContentKnown('memberAdded', data, senderNorm);
     } else if (parsed.system.event === 'historyGranted') {
       // The notice only, as live (`historyGrant.ts`): a replayed grant is never ASKED from - it was
       // live once, and the newcomer's devices that read it then asked.
-      systemContent = await visibleNoticeContent('historyGranted', data, senderNorm);
+      systemContent = visibleNoticeContentKnown('historyGranted', data, senderNorm);
     } else if (parsed.system.event === 'channel_invitation' && data.channelId) {
       // Mirrors the live handler: both sides render the same card, the inviter's copy without a
       // Join button (`invitedName` is the discriminator). Replayed rather than ignored because an
@@ -415,8 +422,9 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
             )
       );
     } else if (parsed.system.event === 'groupDeleted') {
-      const getName = await resolveDisplayNames([senderNorm]);
-      systemContent = chat_system_conversation_deleted({ sender: getName(senderNorm) });
+      systemContent = chat_system_conversation_deleted({
+        sender: knownDisplayNameOrId(senderNorm),
+      });
     } else if (parsed.system.event === 'read_watermark') {
       // Bounded by the server's own time for this frame, the history row's (readState.ts).
       const received = receivedReadWatermarkMark(data, parseServerTimestampMs(msg.timestamp));
@@ -928,8 +936,12 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
         if (healed) setConversation(contactName, healed);
       }
     }
-  } catch {
-    // Keep history replay robust even if a control payload is malformed.
+  } catch (e) {
+    // Keep history replay robust even if a control payload is malformed - and say which frame was
+    // skipped: a swallowed branch logs, or a lost event leaves nothing behind.
+    console.warn(
+      `[HISTORY_REPLAY] System event '${parsed.system.event}' in ${conversationId.slice(0, 8)}… could not be applied - skipped: ${String(e).slice(0, 160)}`
+    );
   }
 
   if (systemContent) {

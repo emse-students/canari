@@ -1,6 +1,7 @@
 // Resolve names offline: identity function so the handler runs without the user store / network.
 vi.mock('$lib/utils/users/displayName', () => ({
   resolveDisplayNames: vi.fn(async () => (id: string) => id),
+  knownDisplayNameOrId: vi.fn((id: string) => id),
 }));
 
 import { handleSystemEvent } from './systemMessageHandler';
