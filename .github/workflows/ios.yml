@@ -813,6 +813,30 @@ jobs:
           name: ios-release
           path: ${{ steps.outputs.outputs.ipa }}
 
+      # IDEMPOTENT ON THE BUILD NUMBER (2026-12-06). A late failure of this job (the release-asset
+      # upload, a 5xx) makes the re-run upload the same build number again. The `ITMS-4238` arm of
+      # the upload step already recovers that; this question is a faster, belt-and-braces path that
+      # does not depend on altool's wording. The build number is read off the archive; Apple is ASKED whether it already holds it, by status and
+      # field (`.github/scripts/testflight-build-present.mjs`, self-test in `make test-ci-scripts`).
+      # An API that cannot be reached FAILS this step: skipping or uploading on "unknown" would each
+      # be a silent wrong answer.
+      - name: Ask App Store Connect whether this build is already uploaded
+        id: asc_build
+        if: inputs.publish
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APP_BUNDLE_ID: fr.emse.canari
+          BUILD_NUMBER: ${{ steps.outputs.outputs.build_number }}
+        run: |
+          # Same skip as the upload step when the key secrets are absent: nothing to ask, nothing to upload.
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_API_KEY_P8" ]; then
+            echo "::warning::App Store Connect API key secrets not set; not asking about the build"
+            exit 0
+          fi
+          bun .github/scripts/testflight-build-present.mjs
+
       - name: Upload to TestFlight / App Store Connect
         id: testflight
         if: inputs.publish
@@ -832,6 +856,8 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
           IPA_PATH: ${{ steps.outputs.outputs.ipa }}
+          BUILD_NUMBER: ${{ steps.outputs.outputs.build_number }}
+          BUILD_PRESENT: ${{ steps.asc_build.outputs.present }}
         run: |
           # Pushes the App-Store-signed .ipa to App Store Connect (lands in TestFlight).
           # A raw .ipa cannot be sideloaded from a GitHub Release on iOS, so this is the
@@ -841,6 +867,12 @@ jobs:
           if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_API_KEY_P8" ]; then
             echo "::warning::App Store Connect API key secrets not set; skipping TestFlight upload"
             echo "uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Apple already holds this build number (asked in the step above): nothing to upload.
+          if [ "$BUILD_PRESENT" = "true" ]; then
+            echo "::notice::build ${BUILD_NUMBER} is already in App Store Connect - skipping the upload"
+            echo "uploaded=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # altool auto-discovers the key at ~/.appstoreconnect/private_keys/AuthKey_<KEYID>.p8
