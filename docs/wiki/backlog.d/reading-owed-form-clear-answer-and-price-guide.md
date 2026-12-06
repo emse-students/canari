@@ -10,3 +10,5 @@ Taken on the next alpha, on dev web and one phone, the day it is installed:
 2. The clear link is absent on a required question.
 3. "Ajouter un prix à une option" turns payment on and reveals the supplement column.
 4. The "Prix pour ces choix" preview total equals what the respondent page charges for the same choices.
+
+**Read 2026-12-06, `1.9.0-alpha.5`, dev web: items 1 to 4 PASS.** The phone half (the same four items on one phone) is still owed.

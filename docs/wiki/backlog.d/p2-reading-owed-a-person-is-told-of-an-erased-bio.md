@@ -19,3 +19,5 @@ day it is installed:
    the dev row is still closed.
 
 Delete this file on PASS.
+
+**Read 2026-12-06, `1.9.0-alpha.5`, web: item 1 PASSES.** The notice is shown with the reason about a second after the erasure; a self-erasure tells nobody, by design. **Still owed:** the phone view of item 1, item 2 (a BDE moderator) and item 4 (the category off). The bench limit: no phone account can be erased by a different admin.

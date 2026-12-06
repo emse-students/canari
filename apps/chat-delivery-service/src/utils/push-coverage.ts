@@ -235,7 +235,9 @@ export async function reportPushCoverage(
   }
   for (const r of rows) {
     if ((r.permissionOff ?? 0) > 0) {
-      logger.warn(
+      // A LOG line, not a WARN: a person switching notifications off is their right (charter, principle
+      // 3), not a defect of ours - the count above carries the total, and this names where they sit.
+      logger.log(
         `[PUSH_PERMISSION_OFF] os=${r.os} build=${r.build} off=${r.permissionOff}/${r.devices} - ` +
           `these devices hold a push registration and state that the OS will not show it: the ` +
           `server delivers and the phone stays silent (permission, app switch or channel)`
