@@ -63,6 +63,19 @@ measured backfill.
 - **Measured by.** Nothing needed; the floor is enforced by the update gate. Optionally the
   `[PUSH_UNREGISTER]` line count, which falls to zero as clients update.
 
+### Removal once `minClientVersion` passes `1.9.0` - the journal's string `reason` (2026-12-06, dated 2027-01-15)
+
+- **What.** `GET /api/moderation/journal` (`readJournal`, `moderation-journal.ts`) answers each row with
+  the stored `reason` STRING and, beside it, `reasonParts: { code, note }` (built once by `splitReason`).
+  Builds before `1.9.0` draw `reason` as text (`ModerationJournalList`), so the string stays for them;
+  the `1.9.0` list draws `reasonParts` through the reason labels, as the notice does. Replacing the
+  field by the object broke every store build into "Motif : [object Object]".
+- **Removal condition.** `minClientVersion` >= `1.9.0` on both estates, and no sooner than 2027-01-15
+  (the date the stable of `1.9.x` is expected to be served by both stores). Then drop `reason` from
+  `JournalRow` and from the client type, and the assertion that carries both
+  (`bde-moderation.integration.spec.ts`, "names the actor"). Nothing at rest depends on it.
+- **Measured by.** Nothing needed; the floor is enforced by the update gate.
+
 ### The revoked-leaves read by `POST` (2026-11-30)
 
 - **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) answers the group's own

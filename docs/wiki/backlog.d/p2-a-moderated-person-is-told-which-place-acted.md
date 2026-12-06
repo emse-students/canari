@@ -2,7 +2,7 @@
 
 target: 1.9.0
 
-_2026-12-06: the rest of this entry shipped (a hidden or deleted post, CanaReel, replay and comment, and a mute, are told by a `moderation_notice` bell row written from the journal row; one's own hidden post and replay open read-only) - [the mechanism](../moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06). What is left is the bio erasure, and [the reason on a hide and a delete](p2-a-moderation-act-carries-its-reason-to-the-notice.md)._
+_2026-12-06: the rest of this entry shipped (a hidden or deleted post, CanaReel, replay and comment, and a mute, are told by a `moderation_notice` bell row written from the journal row; one's own hidden post and replay open read-only) - [the mechanism](../moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06). What is left is the bio erasure; the reason on a hide and a delete shipped the same day._
 
 **Owner, 2026-11-15** ([moderation-authority](../moderation-authority.md#the-journal-and-the-notice),
 decision 14, *"Savoir seulement"*): the person whose content was hidden or deleted sees WHICH PLACE

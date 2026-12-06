@@ -3,6 +3,7 @@
   import { m } from '$lib/paraglide/messages';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import { moderationReasonParts } from '$lib/moderation/notice';
   import type {
     ModerationJournalAct,
     ModerationJournalActedAs,
@@ -110,9 +111,11 @@
               })}
             </p>
           {/if}
-          {#if row.reason}
+          {#if row.reasonParts && moderationReasonParts(row.reasonParts.code, row.reasonParts.note)}
             <p class="text-text-muted text-xs" data-moderation-journal-reason>
-              {m.moderation_journal_reason({ reason: row.reason })}
+              {m.moderation_journal_reason({
+                reason: moderationReasonParts(row.reasonParts.code, row.reasonParts.note) ?? '',
+              })}
             </p>
           {/if}
           <p class="text-text-muted text-2xs">

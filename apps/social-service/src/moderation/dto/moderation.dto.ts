@@ -1,5 +1,6 @@
 import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { LIVE_CHAT_REPORT_TEXT_MAX_BYTES } from '../../lives/live.constants';
+import { REASON_CODES } from '../moderation-notice';
 import { REPORT_CONTENT_TYPES, type ReportContentType } from '../entities/content-report.entity';
 
 /** DTO for reporting a piece of content. */
@@ -45,10 +46,32 @@ export class ReviewReportDto {
   action: 'reviewed' | 'dismissed';
 }
 
+/**
+ * The optional reason of a hide, a delete or a comment delete (decision 14): a code of the one reason
+ * list and the moderator's words, validated as the mute's reason is (a string, 500 characters).
+ * Neither is ever required: an urgent removal is not blocked on a form.
+ */
+export class ModerationActReasonDto {
+  @IsIn([...REASON_CODES])
+  @IsOptional()
+  reason?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  note?: string;
+}
+
 /** DTO for muting a user. */
 export class MuteUserDto {
+  /** The free-text message the muted person reads in the app (unchanged for older clients). */
   @IsString()
   @IsOptional()
   @MaxLength(500)
   reason?: string;
+
+  /** A code of the one reason list, so the mute notice translates it for its reader like the other acts. */
+  @IsIn([...REASON_CODES])
+  @IsOptional()
+  reasonCode?: string;
 }
