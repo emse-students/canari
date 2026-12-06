@@ -7,14 +7,23 @@
   import { useMyProfile } from '$lib/profile/myProfileModel.svelte';
   import { profileHubRows } from '$lib/profile/profileSections';
   import { m } from '$lib/paraglide/messages';
-  import { openProfilePhotoPage } from '$lib/utils/profilePhotoLink';
+  import AvatarChoiceModal from '$lib/components/profile/AvatarChoiceModal.svelte';
+  import { forgetUserAvatar } from '$lib/utils/userAvatarCache';
 
   // The identity block plus one row per section (`/profile/me/<section>`). The layout has loaded the
   // profile before this page renders, and owns the loading, error and sign-in handling.
   const model = useMyProfile();
   const profile = $derived(model.profile);
 
-  const changeProfilePhoto = () => openProfilePhotoPage();
+  // The camera opens Canari's own chooser (owner, 2026-12-06), which links on to MiGallery.
+  let choosingPhoto = $state(false);
+  // Re-keys the header so its face is drawn again from what the server now answers.
+  let avatarEpoch = $state(0);
+  const changeProfilePhoto = () => (choosingPhoto = true);
+  function photoChanged() {
+    if (profile) forgetUserAvatar(profile.id);
+    avatarEpoch += 1;
+  }
 
   // Fallback display name when displayName is empty.
   const displayFallbackName = $derived(profile?.displayName || m.profile_default_name());
@@ -36,26 +45,33 @@
     the list below (owner, 2026-11-14), so the header carries no action. The centred stacked column on a phone is the owner's
     (2026-09-14: *"tu pourrais centrer la photo, la formation et le nom"*).
   -->
-  <ProfileHeader userId={profile.id} name={displayFallbackName}>
-    {#snippet avatarBadge()}
-      <button
-        type="button"
-        onclick={changeProfilePhoto}
-        title={m.profile_photo_change_label()}
-        aria-label={m.profile_photo_change_label()}
-        class="tap-target bg-accent hover:bg-accent-hover text-on-accent shadow-accent/30 absolute right-0 bottom-0 z-10 flex h-8
+  {#key avatarEpoch}
+    <ProfileHeader userId={profile.id} name={displayFallbackName}>
+      {#snippet avatarBadge()}
+        <button
+          type="button"
+          onclick={changeProfilePhoto}
+          title={m.profile_photo_change_label()}
+          aria-label={m.profile_photo_change_label()}
+          class="tap-target bg-accent hover:bg-accent-hover text-on-accent shadow-accent/30 absolute right-0 bottom-0 z-10 flex h-8
  w-8 items-center justify-center
  rounded-full shadow-md ring-2 ring-white transition-all
  active:scale-95 dark:ring-(--cn-bg)"
-      >
-        <Camera size={15} strokeWidth={2.5} />
-      </button>
-    {/snippet}
-    {#snippet details()}
-      <ProfileSummaryLine userId={profile!.id} {profile} self />
-      <ProfileMinesweeperBadge userId={profile!.id} />
-    {/snippet}
-  </ProfileHeader>
+        >
+          <Camera size={15} strokeWidth={2.5} />
+        </button>
+      {/snippet}
+      {#snippet details()}
+        <ProfileSummaryLine userId={profile!.id} {profile} self />
+        <ProfileMinesweeperBadge userId={profile!.id} />
+      {/snippet}
+    </ProfileHeader>
+  {/key}
+  <AvatarChoiceModal
+    open={choosingPhoto}
+    onClose={() => (choosingPhoto = false)}
+    onChanged={photoChanged}
+  />
 
   <SectionHub {rows} label={m.profile_hub_label()} />
 {/if}

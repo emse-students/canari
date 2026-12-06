@@ -107,6 +107,7 @@ skip apps/core-service/src/migrations/039_auth_session_token_received_backfill.s
 replay apps/core-service/src/migrations/040_users_school_mail_digest.sql SET timeout, ADD COLUMN IF NOT EXISTS, CREATE INDEX
 skip apps/core-service/src/migrations/041_platform_config_call_answer_unlock_mode.sql ALTER TABLE platform_config is not schema-only
 skip apps/core-service/src/migrations/042_bio_erasures_told_at.sql UPDATE bio_erasures SET is not schema-only
+replay apps/core-service/src/migrations/043_avatar_choices.sql transaction wrapper, SET timeout, CREATE TABLE
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 replay apps/media-service/src/migrations/002_media_upload_ledger.sql SET timeout, CREATE SEQUENCE, CREATE TABLE, CREATE INDEX
 replay apps/media-service/src/migrations/003_media_upload_sessions.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS

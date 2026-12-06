@@ -88,6 +88,8 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     label: 'user_blocks',
     sql: `DELETE FROM user_blocks WHERE "blockerId" = $1 OR "blockedId" = $1`,
   },
+  // The member's own profile-photo choice (migration 043): a reference to a MiGallery photo and a square.
+  { label: 'avatar_choices', sql: `DELETE FROM avatar_choices WHERE "userId" = $1` },
   { label: 'profile_changes', sql: `DELETE FROM profile_changes WHERE "userId" = $1` },
   {
     label: 'profile_changes_actor',

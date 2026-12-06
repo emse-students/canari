@@ -303,6 +303,39 @@ be a REGRESSION**: twenty images in one JSON answer means base64 and one cache e
 ids that almost no two renders share, where twenty stable URLs are twenty entries every render hits.
 "Twenty requests" was a proxy for "twenty round trips", and the rule cut the thing it stood for.
 
+#### The avatar choice (owner, 2026-12-06)
+
+**A member CHOOSES their Canari photo among the MiGallery photos where they are recognised, cuts a square
+of it, or chooses none.** Until then the photo was MiGallery's automatic pick, and a member whose only
+match was unflattering could not change it. Charter principle 1 (the member's data is theirs: the member
+decides what shows of them) and principle 7 (simplicity: nothing new to moderate).
+
+| Question | Decision |
+| --- | --- |
+| Where do the pixels come from | ALWAYS MiGallery, already moderated. A member never uploads an image to Canari, so nothing new needs moderating. |
+| What Canari stores | `avatar_choices` (migration 043): a REFERENCE per member - `photo` (the MiGallery asset id and a square as three integers) or `none`. No copy of any image. Erased with the account (`avatar_choices` in `erasure-policy.ts`). |
+| What no row means | The member chose nothing: **the automatic pick stays** (reversible decision, 2026-12-06: so nobody's photo changes overnight; flipping it is one line in `AvatarService.fetchUserAvatar`). |
+| "Aucune photo" | Stored as `mode = none`: initials, and **the automatic pick never comes back** for that member (the gallery is not even asked). The profile-photo prompt does not invite them either (`ownProfilePhoto.settled`). "Photo automatique" deletes the row. |
+| Who may be offered | The member's own face-matched photos, as MiGallery lists them (its `avatar-candidates` routes, called with Canari's server key for the signed-in member's id only). MiGallery applies its own rule: only VISIBLE matches (not rejected, not still waiting for the member's answer, not given to someone else), and a withdrawal deletes the matches, so face consent withdrawn means no candidates. **No face matching for that person: no candidates, the initials remain.** |
+| Who sees the list | The member alone. Every route is `me/...` and takes the member from the authenticated header; no route names another member, and a spec fails if one appears. |
+| The crop | A square chosen on the client, sent as three per-mille integers (`x`, `y` of the top-left corner, `s` of the shorter side). MiGallery cuts it (320 px WebP) and **refuses a square that leaves the photo or does not hold the member's whole face** (422), so a crop can never be aimed at bystanders. The client applies the same rule before sending (`avatarChoice/crop.ts`). |
+| Saving | The server asks MiGallery for that very square first (`probeSquare`); only a 200 is stored. 404 = not one of their photos (`AVATAR_PHOTO_GONE`), 422 = the square misses the face (`AVATAR_SQUARE_INVALID`), nobody answered = 503 (`AVATAR_PROVIDER_UNAVAILABLE`), nothing stored. |
+| The photo disappears (deleted, hidden, consent withdrawn) | The avatar route draws initials, **logs ONE info line** (`[AVATAR_CHOICE] ... the chosen photo is gone`, written when `lapsedAt` is first set, never per request) and **never picks another photo**. The chooser tells the member. A gallery outage is NOT a lapse: it stays a 502. |
+| Cache | The proxy reads the choice (one primary-key read) BEFORE any cache, and a chosen square's cache key carries the square, so a changed choice is never answered from the old photo, by this process or a sibling replica. The presence list is corrected the same way: `none` and a lapsed photo leave it, a chosen photo joins it. An absence stays cacheable ten minutes at the edge, so `none` back to a photo can take that long to show for others. |
+
+Routes (`avatar-choice.controller.ts`, all behind the nginx guard): `GET /users/me/avatar-choice`,
+`GET /users/me/avatar-candidates`, `GET /users/me/avatar-candidates/:assetId/image?size=thumbnail|preview`,
+`PUT /users/me/avatar-choice` (`{ mode: 'none' }` or `{ mode: 'photo', assetId, crop: { x, y, s } }`),
+`DELETE /users/me/avatar-choice`. The MiGallery half is its `avatar-candidates` and `avatar-crop`
+routes ([face-matching-option-c](https://github.com/emse-students/MiGallery/blob/main/docs/wiki/face-matching-option-c.md)),
+a read key being what Canari already holds. The screen is `AvatarChoiceModal.svelte`, opened by the camera
+on the own profile; it links on to MiGallery ("Choisir sur MiGallery") so the chooser is also where a member
+learns that MiGallery is where their photos are.
+
+Privacy: the register ([C1](../compliance/register-of-processing.md#2-canari)) states
+what is stored, and the [MiGallery DPIA](../compliance/dpia-migallery-faces.md) the read path (no new reader of
+a member's photos: a key of any scope could already read them; the new routes return strictly less).
+
 ##### One lifetime, and the server states it (2026-08-17)
 
 **The `max-age` above is honoured by the browser's HTTP cache and by nothing else.** The client used
