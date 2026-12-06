@@ -284,8 +284,16 @@ export const MEMBER_UPLOAD_OVER_BUDGET = 'member-upload-over-budget';
  */
 export const OWNER_ERASED = 'OWNER_ERASED';
 
+/**
+ * The `code` of media-service's 409 that says ANOTHER replica is completing the upload session now.
+ * The session is intact and the completion will end by itself: the upload is retried later with the
+ * session kept, never re-read in a loop and never reported as a lost session. The server's copy is
+ * `UPLOAD_COMPLETING` in `apps/media-service/src/media/upload-session.ts`.
+ */
+export const UPLOAD_COMPLETING = 'upload-completing';
+
 /** The `code` an application JSON body carries, or `null`: a body that is not JSON carries none. */
-function refusalCodeOf(text: string): string | null {
+export function refusalCodeOf(text: string): string | null {
   try {
     const body: unknown = JSON.parse(text);
     if (typeof body !== 'object' || body === null) return null;

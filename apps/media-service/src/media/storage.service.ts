@@ -21,6 +21,7 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import * as Minio from 'minio';
 import * as fs from 'fs';
 import { Readable } from 'stream';
+import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 
 /** One object as the store describes it. The service never learns anything else about it. */
 export interface StoredObject {
@@ -50,6 +51,26 @@ function assertBackedUpKey(objectId: string): void {
       `${objectId} is a live segment key: it belongs to the live segment store, never to the backed-up object store`
     );
   }
+}
+
+/**
+ * How long a concatenation may go with NO progress at all (no byte read from a staged part, no
+ * pull by the uploader) before it is ended with an error. Not a deadline on the work: the clock is
+ * re-armed by every chunk, so a slow transfer never trips it.
+ *
+ * WHY A TIMER AT ALL. TCP keepalive (which neither minio-js nor Node's default agent enables) would
+ * catch a peer whose HOST is gone - the kernel's probes go unanswered and the socket errors - but not
+ * a peer that is alive and simply stops reading or answering: its kernel keeps acknowledging probes
+ * while the request sits for ever, and neither the client library nor Node ends it, so the
+ * `complete` would hold its claim for ever. Progress is the one signal that separates a slow
+ * transfer from a stuck one, hence a progress watchdog rather than a deadline.
+ *
+ * minio-js 8 offers no abort signal, so on a stall the failure is raised by this service itself
+ * (`putConcatenated` races the PUT against the watchdog): the abandoned request is left to die with
+ * its socket, and the incomplete multipart upload is removed.
+ */
+export function storeStallMs(): number {
+  return Number.parseInt(process.env.MEDIA_STORE_STALL_MS ?? '', 10) || 60_000;
 }
 
 /** S3 multipart part size; 5 MiB is the smallest minio-js accepts (the S3 minimum too). */
@@ -137,6 +158,117 @@ export class StorageService implements OnModuleInit {
         this.logger.error(`Incomplete upload of ${objectId} not removed: ${String(abortErr)}`);
       }
       throw err;
+    }
+  }
+
+  /**
+   * Stores one staged PART of an upload session (slice 3) under its attempt key
+   * (`upload-staging/<session>/<index>-<attempt>`). A PUT of an object is atomic: the key holds the
+   * whole part or nothing, so no torn part is ever recorded.
+   */
+  async putStagedPart(key: string, data: Buffer): Promise<void> {
+    if (!key.startsWith(UPLOAD_STAGING_PREFIX)) {
+      throw new Error(`${key} is not a staging key`);
+    }
+    await this.client.putObject(this.bucket, key, data, data.length, {
+      'Content-Type': 'application/octet-stream',
+    });
+  }
+
+  /**
+   * Stores `objectId` as the concatenation of the staged parts `keys`, in order, streamed (one 5 MiB
+   * part of the destination in memory at a time): what an upload session's `complete` stores, read
+   * back from the store rather than from a replica's disk, so any replica can run it. On failure the
+   * read is ended and the incomplete multipart upload removed, as {@link putFileStream} does.
+   */
+  async putConcatenated(objectId: string, keys: readonly string[], size: number): Promise<void> {
+    assertBackedUpKey(objectId);
+    const parts = this.client;
+    const bucket = this.bucket;
+    // The staged parts being read right now: destroyed with the source when the store fails, so no
+    // download is left open on a dead concatenation.
+    const stallMs = storeStallMs();
+    const reading = new Set<Readable>();
+    let stalled: NodeJS.Timeout | undefined;
+    // Rejected by the watchdog: a PUT stuck mid-request pulls nothing and may never reject once the
+    // source is destroyed, so the failure cannot rely on the client noticing.
+    let tripped!: (err: Error) => void;
+    const stall = new Promise<never>((_resolve, reject) => (tripped = reject));
+    stall.catch(() => undefined);
+    const progress = () => {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => {
+        this.logger.error(
+          `Concatenated store of ${objectId} made no progress for ${stallMs} ms, ending it`
+        );
+        const err = new Error(`concatenation of ${objectId} stalled`);
+        source.destroy(err);
+        for (const part of reading) part.destroy(err);
+        tripped(err);
+      }, stallMs);
+      stalled.unref();
+    };
+    const source: Readable = Readable.from(
+      (async function* () {
+        try {
+          progress();
+          for (const key of keys) {
+            const part = (await parts.getObject(bucket, key)) as Readable;
+            reading.add(part);
+            try {
+              for await (const chunk of part as AsyncIterable<Buffer>) {
+                progress();
+                yield chunk;
+                // Pulled again: the uploader is alive.
+                progress();
+              }
+            } finally {
+              reading.delete(part);
+            }
+          }
+        } finally {
+          clearTimeout(stalled);
+        }
+      })()
+    );
+    try {
+      await Promise.race([
+        this.streamClient.putObject(this.bucket, objectId, source, size, {
+          'Content-Type': 'application/octet-stream',
+          'x-amz-meta-encrypted': 'true',
+        }),
+        stall,
+      ]);
+      clearTimeout(stalled);
+    } catch (err) {
+      this.logger.error(`Concatenated store of ${objectId} failed, aborting it: ${String(err)}`);
+      clearTimeout(stalled);
+      source.destroy();
+      for (const part of reading) part.destroy();
+      try {
+        await this.streamClient.removeIncompleteUpload(this.bucket, objectId);
+      } catch (abortErr) {
+        this.logger.error(`Incomplete upload of ${objectId} not removed: ${String(abortErr)}`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Deletes the staged objects `keys` (one request). Throws when the store refused any of them,
+   * naming how many: the caller logs it, and the staging sweep deletes what a gone session left.
+   */
+  async deleteStaged(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    for (const key of keys) {
+      if (!key.startsWith(UPLOAD_STAGING_PREFIX)) throw new Error(`${key} is not a staging key`);
+    }
+    const answers = await this.client.removeObjects(this.bucket, [...keys]);
+    const refused = (answers ?? []).filter((a) => a && a.Error);
+    if (refused.length > 0) {
+      throw new Error(
+        `${refused.length} of ${keys.length} staged object(s) not deleted (first: ${refused[0]?.Error?.Code ?? 'unknown'})`
+      );
     }
   }
 

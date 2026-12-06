@@ -23,6 +23,7 @@ import {
   type UnstampedFile,
   LivenessLostError,
 } from './media-index';
+import { MemoryUploadSessionStore } from './upload-session-store';
 
 /** One stored row: its value (NULL a removal), its seq, and when it was last written (ms). */
 interface StoredRow<V> {
@@ -46,6 +47,8 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
   readonly ledger = new Map<string, LedgerRow>();
   /** The boots whose liveness lock is held: Postgres's `pg_locks`, here. */
   readonly liveBoots = new Set<number>();
+  /** The upload sessions' rows (slice 3): a claim of a boot not in {@link liveBoots} is free. */
+  readonly sessions = new MemoryUploadSessionStore((bootId) => this.liveBoots.has(bootId));
   private lastBoot = 0;
   /** The store's clock, in ms: a spec moves it to age the rows. */
   now: () => number = () => Date.now();
@@ -150,7 +153,8 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
   async releaseBoot(bootId: number): Promise<number> {
     let released = 0;
     for (const [id, row] of this.ledger) {
-      if (row.bootId !== bootId) continue;
+      // A session's reservation is the session's: it outlives the boot that wrote it.
+      if (row.bootId !== bootId || row.sessionId !== null) continue;
       this.ledger.delete(id);
       released += 1;
     }
@@ -198,12 +202,15 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     for (const [key, row] of this.entries) if (wanted(row)) items.push([key, row.value]);
     for (const [key, row] of this.erased) if (wanted(row)) erasedOwners.push([key, row.value]);
     const watermark = Math.max(since, this.maxSeq());
-    // The rows of a boot whose lock is free are deleted by this section (with its commit, as the
-    // Postgres DELETE is), and never handed to the body.
-    const reclaimed =
-      ledgerOf === null
-        ? []
-        : [...this.ledger.values()].filter((row) => !this.liveBoots.has(row.bootId));
+    // The rows of a boot whose lock is free, and of a session that is gone or completed, are deleted
+    // by this section (with its commit, as the Postgres DELETE is), and never handed to the body.
+    const all = ledgerOf === null ? [] : [...this.ledger.values()];
+    const reclaimed = all.filter(
+      (row) => row.sessionId === null && !this.liveBoots.has(row.bootId)
+    );
+    const ended = all.filter(
+      (row) => row.sessionId !== null && !this.sessions.isOpen(row.sessionId)
+    );
     const writes = body({
       items,
       erasedOwners,
@@ -211,12 +218,13 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       ledger:
         ledgerOf === null
           ? null
-          : [...this.ledger.values()]
-              .filter((row) => this.liveBoots.has(row.bootId))
+          : all
+              .filter((row) => !reclaimed.includes(row) && !ended.includes(row))
               .map((row) => ({ ...row })),
       reclaimed,
+      ended,
     });
-    for (const row of reclaimed) this.ledger.delete(row.id);
+    for (const row of [...reclaimed, ...ended]) this.ledger.delete(row.id);
     for (const id of writes.ledger.deletes) this.ledger.delete(id);
     for (const row of writes.ledger.inserts) this.ledger.set(row.id, { ...row });
     if (writes.items.length + writes.erasedOwners.length === 0) return watermark;

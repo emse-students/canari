@@ -217,14 +217,36 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
     expect((await memberReserved(internals)).size).toBe(0);
   });
 
-  it('puts back a reservation granted before a restart without judging it again', async () => {
-    const { service, internals } = serviceWith({ a: stored('member', 2 * GB, 'ephemeral') });
+  it("a session's reservation is the SESSION's: held while it is open, through its boot's death, released by its end", async () => {
+    const { service, internals } = serviceWith({});
+    const store = stores.get(internals.meta) as MemoryIndexBackend<Entry>;
+    const sessionId = '0b5a7c1e-2f4d-4a8b-9c3d-5e6f7a8b9c0d';
+    const now = Date.now();
+    await store.sessions.insertUnderCaps(
+      {
+        id: sessionId,
+        ownerId: 'member',
+        totalBytes: MB,
+        partBytes: MB,
+        createdAt: now,
+        expiresAt: now + DAY,
+        touched: false,
+        completingBoot: null,
+        budgetPending: false,
+      },
+      { maxOpenPerOwner: 4, maxStagedBytes: GB, maxOwnerStagedBytes: GB, emptyTtlMs: DAY, now }
+    );
 
-    const release = await service.reserveUploadBudget('ephemeral', 'member', MB, true);
-
+    await service.reserveUploadBudget('ephemeral', 'member', MB, sessionId);
+    // The boot that wrote it dies: the row stays, the session still being open.
+    store.kill(internals.meta.liveBootId);
+    const other = memoryIndex<Entry>({}, {}, store);
+    await other.section(() => undefined, { ledger: true });
     expect((await memberReserved(internals)).get(erasedOwnerKey('member'))).toBe(MB);
-    release();
-    release();
+
+    // The session ends (any replica): the next ledger section deletes the reservation.
+    await store.sessions.remove(sessionId);
+    await other.section(() => undefined, { ledger: true });
     expect((await memberReserved(internals)).size).toBe(0);
   });
 });
