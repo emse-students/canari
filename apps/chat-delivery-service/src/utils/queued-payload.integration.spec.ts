@@ -41,6 +41,7 @@ import { MessagingService } from '../services/messaging.service';
 import { AppController } from '../app.controller';
 import { tombstoneGroups } from './group-purge';
 import { PAYLOAD_RELATION, materializeDeliveries } from './queued-payload';
+import { isolatedSource, dropIsolatedDatabase } from '../testing/isolatedDatabase';
 import { mlsFrame } from '../testing/mlsFrameFixture';
 import { PENDING_FETCH_CHUNK_ROWS, RETENTION_WINDOW_MS } from '../retention.constants';
 
@@ -116,49 +117,9 @@ const ENTITIES = [
   GroupLastMessage,
 ];
 
-/** The test URL pointed at another database of the same server. */
-function urlForDatabase(database: string): string {
-  const u = new globalThis.URL(URL as string);
-  u.pathname = `/${database}`;
-  return u.toString();
-}
-
-/**
- * A throwaway DATABASE (named `name`) holding a schema of the same name, dropped afterwards by
- * `dropIsolatedDatabase`. A database of its own, and not only a schema, because migration 034's
- * `CREATE INDEX CONCURRENTLY` waits for EVERY older transaction of the WHOLE database, whichever
- * schema it works in: on a cold server, the other spec files' slow first `synchronize`
- * transactions (parallel jest workers) held it past the migration's 5 s `lock_timeout` and
- * cancelled it. Nothing but this suite runs in its database, so there is nothing to wait for.
- */
-async function schemaSource(name: string, synchronize: boolean): Promise<DataSource> {
-  const admin = new DataSource({ type: 'postgres', url: URL });
-  await admin.initialize();
-  await admin.query(`CREATE DATABASE ${name}`);
-  await admin.destroy();
-  const own = urlForDatabase(name);
-  const setup = new DataSource({ type: 'postgres', url: own });
-  await setup.initialize();
-  await setup.query(`CREATE SCHEMA ${name}`);
-  await setup.destroy();
-  const ds = new DataSource({
-    type: 'postgres',
-    url: own,
-    entities: synchronize ? ENTITIES : [],
-    synchronize,
-    extra: { options: `-c search_path=${name}` },
-  });
-  await ds.initialize();
-  return ds;
-}
-
-/** Drops the database `schemaSource` created, once its own connection is closed. */
-async function dropIsolatedDatabase(name: string): Promise<void> {
-  const admin = new DataSource({ type: 'postgres', url: URL });
-  await admin.initialize();
-  await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  await admin.destroy();
-}
+/** A throwaway database and schema of their own, `synchronize`d when `synchronize` is set. */
+const schemaSource = (name: string, synchronize: boolean) =>
+  isolatedSource(URL as string, name, synchronize ? ENTITIES : undefined);
 
 maybe('migration 034 (queued_payload) against PostgreSQL', () => {
   const schema = `payload_mig_it_${Date.now()}`;
@@ -197,7 +158,7 @@ maybe('migration 034 (queued_payload) against PostgreSQL', () => {
   afterAll(async () => {
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
-    await dropIsolatedDatabase(schema);
+    await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
   it('leaves the existing rows exactly as they were: inline proto, no payload', async () => {
@@ -345,7 +306,7 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     jest.restoreAllMocks();
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
-    await dropIsolatedDatabase(schema);
+    await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
   beforeEach(async () => {
