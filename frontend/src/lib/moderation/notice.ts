@@ -11,7 +11,7 @@ import type { ReportReason } from './reasons';
  * bell's `moderation_notice`, in-app only.
  */
 
-type ModerationNoticeAction = 'hidden' | 'deleted' | 'muted';
+type ModerationNoticeAction = 'hidden' | 'deleted' | 'muted' | 'erased';
 type ModerationNoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
 type ModerationNoticePlaceKind = 'platform' | 'bde' | 'institution' | 'moderation';
 
@@ -26,7 +26,7 @@ export interface ModerationNoticeMeta {
   openable: boolean;
 }
 
-const ACTIONS: readonly string[] = ['hidden', 'deleted', 'muted'];
+const ACTIONS: readonly string[] = ['hidden', 'deleted', 'muted', 'erased'];
 const SUBJECTS: readonly string[] = ['post', 'reel', 'replay', 'comment', 'account'];
 const PLACES: readonly string[] = ['platform', 'bde', 'institution', 'moderation'];
 
@@ -86,6 +86,8 @@ const SENTENCES: Readonly<
     comment: m.notif_moderation_deleted_comment,
   },
   muted: { account: m.notif_moderation_muted_account },
+  // A moderator erased the person's bio (decision 16): the subject is the account, the text the bio.
+  erased: { account: m.notif_moderation_erased_bio },
 };
 
 /** The whole sentence of a notice: what was done, and by which place. Null for a pair no act produces. */
