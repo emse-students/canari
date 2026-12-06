@@ -24,10 +24,12 @@ import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
 import { PostsService } from './posts.service';
 import { claimUnclaimedComments } from './comment-client-id';
+import { ReelRetentionScheduler } from './reel-retention.scheduler';
 import {
   CANDIDATE_POSTS_SQL,
   ERASURE_CLAIM_STATEMENTS,
   ERASURE_POST_LOCK_SQL,
+  ERASURE_ROW_STATEMENTS,
   WRITE_SCRUBBED_POST_SQL,
   eraseSocialRows,
   type ErasureDb,
@@ -127,7 +129,8 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
         "firstName" varchar, "lastName" varchar);
       CREATE TABLE ${schema}.lives (id uuid PRIMARY KEY, "broadcasterId" varchar);
       CREATE TABLE ${schema}.post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
-        "commentId" varchar(255), text varchar NOT NULL);
+        "commentId" varchar(255), text varchar NOT NULL,
+        "actorId" varchar, "recipientId" varchar, meta jsonb);
     `);
     // The claim tables of queued comments and edits: the SHIPPED migration, so the DDL is proven too.
     await client.query(MIGRATION_199);
@@ -890,17 +893,21 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
      */
     const eraseWith = async (
       afterClaims: () => Promise<void>,
-      afterPostLock: () => Promise<void> = async () => undefined
+      afterPostLock: () => Promise<void> = async () => undefined,
+      erasedId: string = ERASED
     ) => {
-      const conn = new Client({ connectionString: URL });
+      const conn = new Client({ connectionString: URL, application_name: schema });
       await conn.connect();
       try {
         await conn.query(`SET search_path TO ${schema}, public`);
         await conn.query('BEGIN');
         const claimSql = new Set(ERASURE_CLAIM_STATEMENTS.map((s) => s.sql));
+        // The notifications the erasure deletes: a post's purge deletes the same rows.
+        const noticeSql = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'post_notifications')!.sql;
         const db: ErasureDb = {
           write: async (sql, params) => {
-            if (!claimSql.has(sql) && sql !== WRITE_SCRUBBED_POST_SQL) return 0;
+            if (!claimSql.has(sql) && sql !== WRITE_SCRUBBED_POST_SQL && sql !== noticeSql)
+              return 0;
             const n = (await conn.query(sql, params)).rowCount ?? 0;
             if (claimSql.has(sql)) await afterClaims();
             return n;
@@ -914,7 +921,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
             return sql === CANDIDATE_POSTS_SQL ? ((await conn.query(sql, params)).rows as T[]) : [];
           },
         };
-        await eraseSocialRows(db, ERASED);
+        await eraseSocialRows(db, erasedId);
         await conn.query('COMMIT');
       } catch (e) {
         await conn.query('ROLLBACK');
@@ -982,6 +989,72 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       expect((await claimOf(commentId))?.userId ?? null).toBeNull();
     });
 
+    it('a reel purge queued behind the erasure meets no deadlock: the post first, then its notices', async () => {
+      const reel = EP('20');
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, kind, "expiresAt", reactions) VALUES ($1, 'author', '', 'reel', now() - interval '1 hour', $2)`,
+        [reel, JSON.stringify({ [ERASED]: 'like' })]
+      );
+      await client.query(
+        `INSERT INTO post_notifications ("postId", text, "actorId", "recipientId") VALUES ($1, 'liked', $2, 'author')`,
+        [reel, ERASED]
+      );
+      const scheduler = new ReelRetentionScheduler(
+        ds.getRepository(Post),
+        { purgeReelBlobs: jest.fn(() => Promise.resolve({})) } as never,
+        {} as never
+      );
+      const report = { due: 1, deleted: 0, failed: 0, blobs: {} };
+      let purge!: Promise<boolean>;
+      await eraseWith(
+        async () => undefined,
+        async () => {
+          // The erasure holds the post. The purge must WAIT on it BEFORE touching the notices: taking
+          // the notices first, it would hold them while the erasure deletes them (40P01).
+          purge = (
+            scheduler as unknown as {
+              purgeReel(row: unknown, report: unknown): Promise<boolean>;
+            }
+          ).purgeReel({ id: reel, authorId: 'author', images: [], comments: [] }, report);
+          await queuedOnLock(1);
+        }
+      );
+      expect(await purge).toBe(true);
+      expect((await client.query(`SELECT 1 FROM posts WHERE id = $1`, [reel])).rowCount).toBe(0);
+      expect(
+        (await client.query(`SELECT 1 FROM post_notifications WHERE "postId" = $1`, [reel]))
+          .rowCount
+      ).toBe(0);
+    });
+
+    it('two erasures over the same posts queue one behind the other: no deadlock, both finish', async () => {
+      const OTHER = 'erased-other';
+      const first = EP('21');
+      const second = EP('22');
+      for (const id of [first, second]) {
+        await client.query(
+          `INSERT INTO posts (id, "authorId", markdown, reactions) VALUES ($1, 'author', '', $2)`,
+          [id, JSON.stringify({ [ERASED]: 'like', [OTHER]: 'like' })]
+        );
+      }
+      let second_erasure!: Promise<void>;
+      await eraseWith(
+        async () => undefined,
+        async () => {
+          // A second account's erasure over the same two posts starts while the first holds them.
+          second_erasure = eraseWith(
+            async () => undefined,
+            async () => undefined,
+            OTHER
+          );
+          await queuedOnLock(1);
+        }
+      );
+      await second_erasure;
+      // Both finished: the first reached its post lock, the second queued on it (queuedOnLock above).
+      expect(second_erasure).toBeInstanceOf(Promise);
+    });
+
     it('every post the erasure will write is locked in id order BEFORE the first statement writes one', async () => {
       // Another person's posts the row statements would rewrite in scan order: a reaction, a
       // mention token, a mention column. All three are held at the point the lock read returns.
@@ -1012,8 +1085,14 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
           await queuedOnLock(3);
         }
       );
+      // The contenders waited (queuedOnLock above), and ran once the erasure committed.
       await Promise.all(contenders);
       expect(contenders).toHaveLength(3);
+      for (const id of [reacted, tokened, mentioned]) {
+        expect(
+          (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [id])).rows[0].markdown
+        ).toMatch(/.$/);
+      }
     });
   });
 

@@ -1176,7 +1176,7 @@ export const CANDIDATE_POSTS_SQL = `SELECT id, comments, polls FROM posts
      OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $3
                UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $3)
   ORDER BY id
-  FOR UPDATE`;
+  FOR NO KEY UPDATE`;
 
 /**
  * Writes one scrubbed post back: `$1` id, `$2` comments JSON, `$3` polls JSON - either NULL when that
@@ -1194,10 +1194,23 @@ export const WRITE_SCRUBBED_POST_SQL = `UPDATE posts
  * statements rewrite other people's posts in scan order (a mention, an `@[id]` token, a reaction,
  * a replay, a deleted author's post) and the scrub then locks the candidates in id order: two
  * erasures, or an erasure and a reel-retention pass, each holding a post the other still wanted
- * could wait in a circle (`40P01`). One id-ordered `FOR UPDATE` over the union of every predicate
+ * could wait in a circle (`40P01`). One id-ordered `FOR NO KEY UPDATE` over the union of every predicate
  * makes the order the same for everyone. `$1` is the account, `$2` {@link jsonStringLikePattern},
  * `$3` {@link mentionLikePattern}: the same predicates as the statements and
  * {@link CANDIDATE_POSTS_SQL}, which then re-locks what is already held.
+ *
+ * `FOR NO KEY UPDATE`, not `FOR UPDATE`: only the account's OWN posts are deleted, and `FOR UPDATE`
+ * would block every insert of a foreign-key child (`post_told`, `friend_activity`,
+ * `member_reposts`, `post_space_pins`, `post_republications`) on thousands of posts for the whole
+ * erasure; this mode still conflicts with every writer of the post row itself (an edit, a comment,
+ * a purge), which is the order that matters. The DELETE takes the stronger lock it needs when it runs.
+ *
+ * COST, written down: the predicate list has no index that serves it (a `lower()` of a comma list, a
+ * `position()` in the markdown, a jsonb key test, two `::text LIKE` scans), so this is ONE FULL SCAN
+ * of `posts` per erasure, the same scan the row statements and the candidate read already made one
+ * by one (now once). It then HOLDS the matching rows until the transaction ends: expected to be the
+ * account's own posts plus those naming it (tens, a few thousand for a heavy author), to be measured
+ * on dev with the prod copy. An erasure is rare; the hold is the price of the one lock order.
  */
 export const ERASURE_POST_LOCK_SQL = `SELECT id FROM posts
   WHERE "authorId" = $1
@@ -1209,7 +1222,7 @@ export const ERASURE_POST_LOCK_SQL = `SELECT id FROM posts
      OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $1
                UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $1)
   ORDER BY id
-  FOR UPDATE`;
+  FOR NO KEY UPDATE`;
 
 /** A stored comment. The column is `jsonb`, so the shape is open. */
 type StoredComment = Record<string, any> & {

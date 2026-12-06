@@ -218,6 +218,11 @@ export class ReelRetentionScheduler {
     }
 
     await this.postRepo.manager.transaction(async (tx) => {
+      // THE POST FIRST, then its notifications: the order every writer takes (an edit, a comment,
+      // the account erasure's `ERASURE_POST_LOCK_SQL`). Deleting the notifications first and the
+      // post second circled with an erasure holding the post and deleting the same notifications
+      // (`40P01`). A post already gone is skipped by the lock, and the delete below finds nothing.
+      await tx.query(`SELECT 1 FROM posts WHERE id = $1 FOR UPDATE`, [row.id]);
       await tx.query(`DELETE FROM post_notifications WHERE "postId" = $1`, [row.id]);
       await tx.query(
         `DELETE FROM posts WHERE id = $1 AND kind IN ('reel', 'replay') AND "expiresAt" <= NOW()`,
