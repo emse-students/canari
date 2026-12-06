@@ -25,6 +25,7 @@ import {
 } from './erased-owners';
 import { MediaIndex } from './media-index';
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
+import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs-extra';
 import * as path from 'path';
@@ -276,6 +277,13 @@ function msToDays(ms: number): number {
 export interface MediaStorageStats {
   totalBytes: number;
   objectCount: number;
+  /**
+   * Parts of upload sessions in progress (`upload-staging/`, slice 3): staged bytes, never an index
+   * entry, so counted apart from `untracked*` - which would otherwise read every upload in flight as
+   * an object the sweep cannot reach.
+   */
+  uploadStagingCount: number;
+  uploadStagingBytes: number;
   /** Bytes last written in each of the last four 7-day windows, index 0 being the most recent. */
   recentBytesByWeek: number[];
   /** Bytes last written before those four windows. */
@@ -745,7 +753,7 @@ export function isRetentionClass(value: unknown): value is RetentionClass {
   return typeof value === 'string' && RETENTION_CLASSES.has(value);
 }
 
-interface MediaMetaEntry {
+export interface MediaMetaEntry {
   createdAt: number;
   lastAccessAt: number;
   purgedAt?: number;
@@ -2588,7 +2596,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     retentionClass: RetentionClass | undefined,
     ownerId: string | undefined,
     incomingBytes: number,
-    restore = false
+    sessionId: string | null = null
   ): () => void {
     if (retentionClass !== 'chat-reel') return () => {};
     if (!ownerId) {
@@ -2607,10 +2615,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       const chat = holdsOf(entry)?.chat;
       if (chat && chat.heldAt >= since) used += entry.size ?? 0;
     }
-    // `restore`: a reservation granted before a restart is being put back, not requested - it was
-    // already within the cap when granted, and refusing it now would strand a session the member
-    // was told they had.
-    if (!restore && used + incomingBytes > CHAT_REEL_DAILY_BYTES) {
+    if (used + incomingBytes > CHAT_REEL_DAILY_BYTES) {
       this.logger.warn(
         `Chat-reel upload refused for ${ownerId}: ${used} bytes already today or in flight, ${incomingBytes} more over the ${CHAT_REEL_DAILY_BYTES} cap`
       );
@@ -2627,7 +2632,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         HttpStatus.TOO_MANY_REQUESTS
       );
     }
-    const reservation = this.meta.reserve('chat-reel', ownerKey, incomingBytes, null);
+    const reservation = this.meta.reserve('chat-reel', ownerKey, incomingBytes, null, sessionId);
     return () => reservation.release();
   }
 
@@ -2649,7 +2654,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   private reserveMemberUploadBudget(
     ownerId: string | undefined,
     incomingBytes: number,
-    restore: boolean
+    sessionId: string | null
   ): () => void {
     if (!ownerId) return () => {};
     const ownerKey = erasedOwnerKey(ownerId);
@@ -2662,7 +2667,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       uploads += 1;
       used += entry.size ?? 0;
     }
-    if (!restore && used + incomingBytes > MEMBER_DAILY_UPLOAD_BYTES) {
+    if (used + incomingBytes > MEMBER_DAILY_UPLOAD_BYTES) {
       // One line per refusal, with the member's day in it: the rate of this line over a week is
       // what says whether the bound is right.
       this.logger.warn(
@@ -2678,7 +2683,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         HttpStatus.UNPROCESSABLE_ENTITY
       );
     }
-    const reservation = this.meta.reserve('member-upload', ownerKey, incomingBytes, null);
+    const reservation = this.meta.reserve(
+      'member-upload',
+      ownerKey,
+      incomingBytes,
+      null,
+      sessionId
+    );
     return () => reservation.release();
   }
 
@@ -2694,12 +2705,17 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     retentionClass: RetentionClass | undefined,
     ownerId: string | undefined,
     incomingBytes: number,
-    restore = false
+    sessionId: string | null = null
   ): () => void {
-    const releaseMember = this.reserveMemberUploadBudget(ownerId, incomingBytes, restore);
+    const releaseMember = this.reserveMemberUploadBudget(ownerId, incomingBytes, sessionId);
     let releaseChatReel: () => void;
     try {
-      releaseChatReel = this.reserveChatReelBudget(retentionClass, ownerId, incomingBytes, restore);
+      releaseChatReel = this.reserveChatReelBudget(
+        retentionClass,
+        ownerId,
+        incomingBytes,
+        sessionId
+      );
     } catch (err) {
       releaseMember();
       throw err;
@@ -2711,20 +2727,21 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The daily budgets for the session routes, which reserve ONCE at init and release at
-   * complete, cancel or expiry. Same machinery as {@link upload}; see {@link reserveUploadBudgets}.
-   * `restore` puts back a reservation granted before a restart without re-judging it.
+   * The daily budgets for the session routes, which reserve ONCE at init. Same machinery as
+   * {@link upload}; see {@link reserveUploadBudgets}. The rows are the SESSION's (`sessionId`, slice
+   * 3): they live while the session is open, whichever replica serves it, and the ledger section
+   * that next reads them deletes them once the session is gone or completed - so nothing here
+   * returns a release, and no restart has to put a reservation back.
    */
-  reserveUploadBudget(
+  async reserveUploadBudget(
     retentionClass: RetentionClass | undefined,
     ownerId: string,
     bytes: number,
-    restore = false
-  ): Promise<() => void> {
-    return this.meta.section(
-      () => this.reserveUploadBudgets(retentionClass, ownerId, bytes, restore),
-      LEDGER
-    );
+    sessionId: string
+  ): Promise<void> {
+    await this.meta.section(() => {
+      this.reserveUploadBudgets(retentionClass, ownerId, bytes, sessionId);
+    }, LEDGER);
   }
 
   /**
@@ -3088,6 +3105,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     const stats: MediaStorageStats = {
       totalBytes: 0,
       objectCount: objects.length,
+      uploadStagingCount: 0,
+      uploadStagingBytes: 0,
       recentBytesByWeek: [0, 0, 0, 0],
       olderBytes: 0,
       undatedCount: 0,
@@ -3158,6 +3177,11 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      if (object.id.startsWith(UPLOAD_STAGING_PREFIX)) {
+        stats.uploadStagingCount += 1;
+        stats.uploadStagingBytes += object.size;
+        continue;
+      }
       const entry = this.meta.items[object.id];
       if (!entry) {
         stats.untrackedCount += 1;

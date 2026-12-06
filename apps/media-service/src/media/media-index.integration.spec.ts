@@ -27,7 +27,7 @@
 import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
 import { LivenessLostError, MediaIndex, baseFileOf } from './media-index';
@@ -101,7 +101,7 @@ maybe('the media index on PostgreSQL', () => {
   /** Empties the tables between cases: each case starts from an index nobody wrote. */
   async function truncate(): Promise<void> {
     await admin.query(
-      `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks, ${schema}.media_upload_ledger`
+      `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks, ${schema}.media_upload_ledger, ${schema}.media_upload_sessions CASCADE`
     );
   }
 
@@ -176,7 +176,7 @@ maybe('the media index on PostgreSQL', () => {
     const store = backend();
     // Absent: the boot refuses, naming the files that were not applied.
     await expect(store.prepareSchema({})).rejects.toThrow(
-      /001_media_index\.sql, .*002_media_upload_ledger\.sql not applied/
+      /001_media_index\.sql, .*002_media_upload_ledger\.sql, .*003_media_upload_sessions\.sql not applied/
     );
     // Applied twice, as the deploy ledger's replay and the local estate do.
     await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
@@ -191,6 +191,8 @@ maybe('the media index on PostgreSQL', () => {
       'media_index_entries',
       'media_index_marks',
       'media_upload_ledger',
+      'media_upload_session_parts',
+      'media_upload_sessions',
     ]);
   });
 
@@ -647,6 +649,37 @@ maybe('the media index on PostgreSQL', () => {
     return service;
   }
 
+  /** Opens an upload session row through `index`'s store (no caps in the way); its id. */
+  async function openSession(
+    index: MediaIndex<Entry>,
+    ownerId: string,
+    bytes: number
+  ): Promise<string> {
+    const id = randomUUID();
+    const now = Date.now();
+    const refused = await index.sessions.insertUnderCaps(
+      {
+        id,
+        ownerId,
+        totalBytes: bytes,
+        partBytes: 1024 * 1024,
+        createdAt: now,
+        expiresAt: now + 86_400_000,
+        touched: false,
+        completingBoot: null,
+      },
+      {
+        maxOpenPerOwner: 100,
+        maxStagedBytes: Number.MAX_SAFE_INTEGER,
+        maxOwnerStagedBytes: Number.MAX_SAFE_INTEGER,
+        emptyTtlMs: 86_400_000,
+        now,
+      }
+    );
+    expect(refused).toBeNull();
+    return id;
+  }
+
   /** The ledger rows as the database holds them. */
   async function ledgerRows(): Promise<Array<{ boot_id: number; kind: string; bytes: string }>> {
     const { rows } = await admin.query<{ boot_id: number; kind: string; bytes: string }>(
@@ -662,10 +695,15 @@ maybe('the media index on PostgreSQL', () => {
     const GB = 1024 * 1024 * 1024;
     // Both sections wait on the index lock a raw client holds, then race for it: the default bound
     // is 2 GB, so the two 1.5 GB reservations cannot both fit, whichever replica goes first.
+    // Each reservation is granted to a session of its own (slice 3), whose open row keeps it.
+    const sessionOf = new Map([
+      [one, await openSession(one, 'member', 1.5 * GB)],
+      [two, await openSession(two, 'member', 1.5 * GB)],
+    ]);
     const held = await holdTheLock();
     const racing = [one, two].map((index) =>
       serviceOver(index)
-        .reserveUploadBudget('ephemeral', 'member', 1.5 * GB)
+        .reserveUploadBudget('ephemeral', 'member', 1.5 * GB, sessionOf.get(index) as string)
         .then(
           () => 'granted',
           (err: { response?: { code?: string } }) => err.response?.code ?? String(err)
@@ -800,5 +838,140 @@ maybe('the media index on PostgreSQL', () => {
       { idle_session_timeout: '0' },
       { statement_timeout: '0' },
     ]);
+  });
+
+  // --- Slice 3: the upload sessions' rows (migration 003, upload-session-store-postgres.ts) ---
+
+  /** Frees a boot's liveness lock as its process's death would (the server ends that session). */
+  async function killBoot(index: MediaIndex<Entry>): Promise<void> {
+    const { rows } = await admin.query<{ ok: boolean }>(
+      `SELECT pg_terminate_backend(pid, 10000) AS ok FROM pg_locks
+       WHERE locktype = 'advisory' AND granted AND objsubid = 2
+         AND classid = $1::integer::oid AND objid = $2::integer::oid`,
+      [NS, index.liveBootId]
+    );
+    expect(rows).toEqual([{ ok: true }]);
+  }
+
+  it('two replicas opening sessions at once judge ONE set of caps: exactly four of six open', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const now = Date.now();
+    const caps = {
+      maxOpenPerOwner: 4,
+      maxStagedBytes: Number.MAX_SAFE_INTEGER,
+      maxOwnerStagedBytes: Number.MAX_SAFE_INTEGER,
+      emptyTtlMs: 86_400_000,
+      now,
+    };
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        (i % 2 ? two : one).sessions.insertUnderCaps(
+          {
+            id: randomUUID(),
+            ownerId: 'alice',
+            totalBytes: 1000,
+            partBytes: 1024,
+            createdAt: now,
+            expiresAt: now + 86_400_000,
+            touched: false,
+            completingBoot: null,
+          },
+          caps
+        )
+      )
+    );
+    expect(results.filter((r) => r === null)).toHaveLength(4);
+    expect(results.filter((r) => r?.cap === 'owner-open')).toHaveLength(2);
+  });
+
+  it("a live boot's claim refuses a part and a disposal; once that boot is dead both go through", async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const id = await openSession(one, 'alice', 2048);
+    expect(
+      await one.sessions.recordPart(id, { index: 0, key: 'upload-staging/x/0-a', headHex: 'ab' })
+    ).toEqual({
+      recorded: true,
+      replaced: null,
+    });
+    const claim = await one.sessions.claimCompletion(id, one.liveBootId);
+    expect(claim).toMatchObject({
+      claimed: true,
+      parts: [{ index: 0, key: 'upload-staging/x/0-a', headHex: 'ab' }],
+    });
+    // Claimed by a LIVE boot: the other replica can neither record nor remove, nor claim.
+    expect(
+      await two.sessions.recordPart(id, { index: 1, key: 'upload-staging/x/1-a', headHex: null })
+    ).toEqual({
+      recorded: false,
+      why: 'completing',
+    });
+    expect(await two.sessions.remove(id)).toEqual({ removed: false, why: 'completing' });
+    expect(await two.sessions.claimCompletion(id, two.liveBootId)).toMatchObject({
+      claimed: false,
+      why: 'completing',
+    });
+
+    // The claiming process dies: its lock is free, so its claim binds nobody.
+    await killBoot(one);
+    expect(
+      await two.sessions.recordPart(id, { index: 0, key: 'upload-staging/x/0-b', headHex: 'cd' })
+    ).toEqual({
+      recorded: true,
+      replaced: 'upload-staging/x/0-a',
+    });
+    const taken = await two.sessions.claimCompletion(id, two.liveBootId);
+    expect(taken).toMatchObject({ claimed: true, session: { completingBoot: two.liveBootId } });
+    await two.sessions.finishCompletion(id, D, 1, 2);
+    expect(await two.sessions.get(id)).toMatchObject({
+      session: { completed: { mediaId: D, at: 1 }, expiresAt: 2, completingBoot: null },
+      parts: [],
+    });
+    // A cancel never removes a completed session; an erasure does.
+    expect(await two.sessions.remove(id, { open: true })).toEqual({
+      removed: false,
+      why: 'completed',
+    });
+    expect(await two.sessions.remove(id)).toMatchObject({ removed: true });
+    expect(await two.sessions.existing([id])).toEqual(new Set());
+  });
+
+  it("a session's reservation outlives its boot and goes, silently, with the session", async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const id = await openSession(one, 'member', 1000);
+    await serviceOver(one).reserveUploadBudget('ephemeral', 'member', 1000, id);
+    await killBoot(one);
+    // The boot is dead, the session open: the reservation is kept, and no death is reported.
+    expect(
+      await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes), LEDGER)
+    ).toEqual([1000]);
+    expect(logged.warn.filter((w) => w.includes('[LEDGER]'))).toEqual([]);
+    // The session ends: the next ledger section deletes the reservation, as an ordinary release.
+    expect(await two.sessions.remove(id)).toMatchObject({ removed: true });
+    expect(await two.section(() => two.ledgerRows('member-upload'), LEDGER)).toEqual([]);
+    expect(await ledgerRows()).toEqual([]);
+    expect(logged.warn.filter((w) => w.includes('[LEDGER]'))).toEqual([]);
+    expect(logged.debug).toContainEqual(
+      expect.stringContaining('reservation(s) of ended upload session(s) released')
+    );
+    logged.error = [];
+  });
+
+  it("an orderly stop keeps the reservations of its sessions: they are the sessions', not the boot's", async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const id = await openSession(one, 'member', 1000);
+    await serviceOver(one).reserveUploadBudget('ephemeral', 'member', 1000, id);
+    await one.close();
+    expect(
+      await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes), LEDGER)
+    ).toEqual([1000]);
+    expect(await two.sessions.expiredIds(Date.now(), 86_400_000)).toEqual([]);
   });
 });

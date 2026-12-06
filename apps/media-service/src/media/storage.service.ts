@@ -21,6 +21,7 @@ import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import * as Minio from 'minio';
 import * as fs from 'fs';
 import { Readable } from 'stream';
+import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 
 /** One object as the store describes it. The service never learns anything else about it. */
 export interface StoredObject {
@@ -137,6 +138,73 @@ export class StorageService implements OnModuleInit {
         this.logger.error(`Incomplete upload of ${objectId} not removed: ${String(abortErr)}`);
       }
       throw err;
+    }
+  }
+
+  /**
+   * Stores one staged PART of an upload session (slice 3) under its attempt key
+   * (`upload-staging/<session>/<index>-<attempt>`). A PUT of an object is atomic: the key holds the
+   * whole part or nothing, so no torn part is ever recorded.
+   */
+  async putStagedPart(key: string, data: Buffer): Promise<void> {
+    if (!key.startsWith(UPLOAD_STAGING_PREFIX)) {
+      throw new Error(`${key} is not a staging key`);
+    }
+    await this.client.putObject(this.bucket, key, data, data.length, {
+      'Content-Type': 'application/octet-stream',
+    });
+  }
+
+  /**
+   * Stores `objectId` as the concatenation of the staged parts `keys`, in order, streamed (one 5 MiB
+   * part of the destination in memory at a time): what an upload session's `complete` stores, read
+   * back from the store rather than from a replica's disk, so any replica can run it. On failure the
+   * read is ended and the incomplete multipart upload removed, as {@link putFileStream} does.
+   */
+  async putConcatenated(objectId: string, keys: readonly string[], size: number): Promise<void> {
+    assertBackedUpKey(objectId);
+    const parts = this.client;
+    const bucket = this.bucket;
+    const source = Readable.from(
+      (async function* () {
+        for (const key of keys) {
+          const part = await parts.getObject(bucket, key);
+          for await (const chunk of part as AsyncIterable<Buffer>) yield chunk;
+        }
+      })()
+    );
+    try {
+      await this.streamClient.putObject(this.bucket, objectId, source, size, {
+        'Content-Type': 'application/octet-stream',
+        'x-amz-meta-encrypted': 'true',
+      });
+    } catch (err) {
+      this.logger.error(`Concatenated store of ${objectId} failed, aborting it: ${String(err)}`);
+      source.destroy();
+      try {
+        await this.streamClient.removeIncompleteUpload(this.bucket, objectId);
+      } catch (abortErr) {
+        this.logger.error(`Incomplete upload of ${objectId} not removed: ${String(abortErr)}`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Deletes the staged objects `keys` (one request). Throws when the store refused any of them,
+   * naming how many: the caller logs it, and the staging sweep deletes what a gone session left.
+   */
+  async deleteStaged(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    for (const key of keys) {
+      if (!key.startsWith(UPLOAD_STAGING_PREFIX)) throw new Error(`${key} is not a staging key`);
+    }
+    const answers = await this.client.removeObjects(this.bucket, [...keys]);
+    const refused = (answers ?? []).filter((a) => a && a.Error);
+    if (refused.length > 0) {
+      throw new Error(
+        `${refused.length} of ${keys.length} staged object(s) not deleted (first: ${refused[0]?.Error?.Code ?? 'unknown'})`
+      );
     }
   }
 

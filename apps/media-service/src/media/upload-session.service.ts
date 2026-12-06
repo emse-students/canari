@@ -7,17 +7,20 @@
  *    the `segmented-v1` blob - or, for a `single-block` blob (a post photo, which the link preview and
  *    every legacy reader read as ONE AES-GCM block), with no header at all - and reserves the daily
  *    budget ONCE;
- *  - each part is a raw request body PIPED to the staging file at `index * partBytes` - never a
- *    `Buffer` of the body, so memory is the stream's high-water mark, not the part (the chunk route
- *    holds a whole multer buffer), and a re-sent part rewrites the same bytes at the same offset
- *    (the chunk route APPENDS, so a retry after a lost answer corrupted the blob);
- *  - the server's own list of received indexes is the resume fact, kept in a sidecar next to the
- *    staging file so a process restart does not forget it;
- *  - `complete` demands every part and the exact size, and is idempotent through a memo written to the
- *    same sidecar, so a lost answer is answered again with the same `mediaId`.
+ *  - each part is the raw request body, held to its exact length, and stored as an object of its own
+ *    under a key minted for that ATTEMPT; a re-sent part writes a new object and switches its row to
+ *    it, so a retry after a lost answer never corrupts the blob (the chunk route APPENDS);
+ *  - the server's own list of received parts is the resume fact;
+ *  - `complete` demands every part and the exact size, and is idempotent through a memo, so a lost
+ *    answer is answered again with the same `mediaId`.
  *
- * The session directory is NOT the chunk directory: that one is swept by file age, which would take
- * a sidecar that has not changed in a day along with its data, and has no idea what a reservation is.
+ * NOTHING OF A SESSION LIVES IN THIS PROCESS (slice 3 of moving media-service's state to Postgres,
+ * docs/wiki/services/media-service.md, "Slice 3: the upload sessions"). The session and its parts are
+ * rows ({@link UploadSessionStore}, reached through the index's store), the staged bytes are objects
+ * under `upload-staging/`, and the reservation is a ledger row owned by the SESSION - so any replica
+ * takes the next part, answers the status or runs the `complete`, and a restart forgets nothing.
+ * Who may change a session is decided on its row: a `complete` claims it with this replica's boot,
+ * and that claim blocks parts and disposals exactly while the boot's liveness lock is held.
  */
 import {
   BadRequestException,
@@ -25,159 +28,72 @@ import {
   ForbiddenException,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  OnModuleInit,
   PayloadTooLargeException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import * as fs from 'fs-extra';
 import * as path from 'path';
-import { Readable, Transform, type TransformCallback } from 'stream';
+import { Readable, Transform, Writable, type TransformCallback } from 'stream';
 import { pipeline } from 'stream/promises';
 import { v4 as uuidv4 } from 'uuid';
-import { MediaService, RETENTION_CLASSES, type RetentionClass } from './media.service';
-import { StorageService } from './storage.service';
 import {
-  KeyedMutex,
+  MEDIA_INDEX,
+  MediaService,
+  type MediaMetaEntry,
+  type RetentionClass,
+} from './media.service';
+import { StorageService } from './storage.service';
+import type { MediaIndex } from './media-index';
+import {
   MAX_PARTS,
   PART_MAX_BYTES,
   PART_MIN_BYTES,
   SEGMENTED_HEADER_BYTES,
   SINGLE_BLOCK_ENCODING,
   declaredBlobShape,
+  effectiveSessionExpiry,
   expectedPartLength,
   partCount,
   uploadSessionTtlMs,
 } from './upload-session';
+import {
+  UPLOAD_STAGING_PREFIX,
+  sessionIdOfStagingKey,
+  stagingPartKey,
+  stagingPrefixOf,
+  type CapRefusal,
+  type PartOutcome,
+  type StoredSession,
+  type UploadSessionStore,
+} from './upload-session-store';
 import { OwnerErasedException } from './erased-owners';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
-/** Bytes per `fs.write`, so a part of any size costs this much heap. */
-const WRITE_BUFFER_BYTES = 64 * 1024;
+/** A sidecar or staging file of a build before slice 3, on the old per-replica volume. */
+const LEGACY_SESSION_FILE = /^[0-9a-f-]{36}\.(data|json|json\.tmp)$/i;
 
 function positiveIntEnv(name: string, fallback: number): number {
   const parsed = Number.parseInt(process.env[name] ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** What the sidecar persists: everything needed to answer `status` after a restart. */
-interface SessionRecord {
-  id: string;
-  ownerId: string;
-  retentionClass?: RetentionClass;
-  totalBytes: number;
-  partBytes: number;
-  /**
-   * The 20 public header bytes of a `segmented-v1` blob, checked again at `complete`. ABSENT exactly
-   * when {@link SessionRecord.encoding} is `single-block`: that blob has no public prefix to check.
-   */
-  headerHex?: string;
-  /**
-   * `single-block` for a blob sealed as ONE AES-GCM block; absent for `segmented-v1`, which is what
-   * every session opened before the field existed was (so an old sidecar reads unchanged).
-   */
-  encoding?: typeof SINGLE_BLOCK_ENCODING;
-  createdAt: number;
-  /** Absolute: the resume window runs from the opening, never extended by activity. */
-  expiresAt: number;
-  received: number[];
-  /**
-   * True once ANY part has landed, and never reset: a re-sent part leaves `received` while it is
-   * rewritten, and the session must not look untouched (and so expire in minutes) for that.
-   */
-  everReceived?: boolean;
-  /**
-   * The id `complete` will register, persisted BEFORE the store is written: a crash anywhere after
-   * that point retries into the same object key (the store overwrites it), so no orphan and no
-   * second id for one upload.
-   */
-  intendedMediaId?: string;
-  /** Set by `complete`; the memo that makes a repeated `complete` answer the same id. */
-  completed?: { mediaId: string; at: number };
-}
-
-interface Session extends SessionRecord {
-  received: number[];
-  receivedSet: Set<number>;
-  /** Gives the reserved bytes back; idempotent. */
-  release: () => void;
-  /** Aborts every in-flight PUT of this session (cancel, expiry). */
-  aborts: Set<AbortController>;
-  /** Settles when each in-flight PUT has finished unwinding. */
-  active: Set<Promise<unknown>>;
-  /** True from the moment `complete` starts reading the staging file; a PUT is then refused (409). Memory only. */
-  completing: boolean;
-}
-
-/** A sidecar that is unreadable as a session, as opposed to one the disk could not be read for. */
-class InvalidRecordError extends Error {}
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_REGEX.test(v);
-}
-
-function isFiniteNumber(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
+/** Why a session ended: written in its log line. */
+type EndCause = 'cancelled' | 'expired' | 'refused' | 'erased';
 
 /**
- * Validates a parsed sidecar field by field. Throws {@link InvalidRecordError} - and only that - so
- * `load` can tell a record that is WRONG (safe to delete) from a read that FAILED (never deleted).
+ * Counts bytes through the pipe, refuses the one past the declared length, and keeps the part -
+ * at most {@link PART_MAX_BYTES}, the object store's client would hold it whole to sign it anyway.
  */
-function validateRecord(raw: unknown, id: string): SessionRecord {
-  const bad = (why: string): never => {
-    throw new InvalidRecordError(why);
-  };
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad('not an object');
-  const r = raw as Record<string, unknown>;
-  if (r.id !== id) bad('id differs from the file name');
-  if (typeof r.ownerId !== 'string' || r.ownerId.length === 0) bad('ownerId');
-  if (!Number.isSafeInteger(r.totalBytes) || (r.totalBytes as number) <= 0) bad('totalBytes');
-  if (
-    !Number.isSafeInteger(r.partBytes) ||
-    (r.partBytes as number) < PART_MIN_BYTES ||
-    (r.partBytes as number) > PART_MAX_BYTES
-  ) {
-    bad('partBytes');
-  }
-  const parts = partCount(r.totalBytes as number, r.partBytes as number);
-  if (parts > MAX_PARTS) bad('too many parts');
-  if (r.encoding !== undefined && r.encoding !== SINGLE_BLOCK_ENCODING) bad('encoding');
-  if (r.encoding === SINGLE_BLOCK_ENCODING) {
-    if (r.headerHex !== undefined) bad('headerHex on a single-block session');
-  } else if (typeof r.headerHex !== 'string' || !/^[0-9a-f]{40}$/.test(r.headerHex)) {
-    bad('headerHex');
-  }
-  if (!isFiniteNumber(r.createdAt) || !isFiniteNumber(r.expiresAt)) bad('timestamps');
-  if (
-    r.retentionClass !== undefined &&
-    !(typeof r.retentionClass === 'string' && RETENTION_CLASSES.has(r.retentionClass))
-  ) {
-    bad('retentionClass');
-  }
-  if (
-    !Array.isArray(r.received) ||
-    !r.received.every((i) => Number.isInteger(i) && i >= 0 && i < parts)
-  ) {
-    bad('received');
-  }
-  if (r.everReceived !== undefined && typeof r.everReceived !== 'boolean') bad('everReceived');
-  if (r.intendedMediaId !== undefined && !isUuid(r.intendedMediaId)) bad('intendedMediaId');
-  if (r.completed !== undefined) {
-    const c = r.completed as Record<string, unknown> | null;
-    if (typeof c !== 'object' || c === null || !isUuid(c.mediaId) || !isFiniteNumber(c.at)) {
-      bad('completed');
-    }
-  }
-  return r as unknown as SessionRecord;
-}
-
-/** Counts bytes through the pipe and refuses the one past the declared length. */
 class PartGuard extends Transform {
   bytes = 0;
+  readonly chunks: Buffer[] = [];
   constructor(private readonly expected: number) {
     super();
   }
@@ -187,21 +103,26 @@ class PartGuard extends Transform {
       cb(new PayloadTooLargeException(`part body exceeds its declared ${this.expected} bytes`));
       return;
     }
-    cb(null, chunk);
+    this.chunks.push(chunk);
+    cb();
   }
 }
 
+/** A sink that drops nothing it is not given: the guard keeps the bytes, this ends the pipeline. */
+function endOfPipe(): Writable {
+  return new Writable({
+    write(_chunk, _enc, cb) {
+      cb();
+    },
+  });
+}
+
 @Injectable()
-export class UploadSessionService {
+export class UploadSessionService implements OnModuleInit {
   private readonly logger = new Logger(UploadSessionService.name);
-  private readonly sessions = new Map<string, Session>();
-  private readonly mutex = new KeyedMutex();
-  private readonly dir = process.env.MEDIA_UPLOAD_SESSION_DIR
-    ? path.resolve(process.env.MEDIA_UPLOAD_SESSION_DIR)
-    : path.join(process.cwd(), 'upload_sessions');
   private readonly ttlMs = uploadSessionTtlMs();
   private readonly maxOpenPerOwner = positiveIntEnv('MEDIA_UPLOAD_SESSION_MAX_OPEN', 4);
-  /** Disk the staging files may hold in total; a sparse file still reserves its declared size here. */
+  /** Bytes the open sessions may declare in total: what the staging prefix may hold at once. */
   private readonly maxStagedBytes = positiveIntEnv(
     'MEDIA_UPLOAD_SESSION_MAX_STAGED_BYTES',
     2 * 1024 * 1024 * 1024
@@ -212,24 +133,64 @@ export class UploadSessionService {
     256 * 1024 * 1024
   );
   /**
-   * A session that has received NOT ONE part is held this long, not 24 h: it costs a sparse file's
-   * declared size against the staging cap and a daily-budget reservation, and an opener who never
-   * sends anything must not hold either for a day.
+   * A session that NO part ever started to reach is held this long, not 24 h: it costs a
+   * daily-budget reservation and staging room, and an opener who never sends anything must not hold
+   * either for a day.
    */
   private readonly emptyTtlMs = positiveIntEnv('MEDIA_UPLOAD_SESSION_EMPTY_TTL_MS', 15 * 60 * 1000);
-  private loaded?: Promise<void>;
-  /** Sessions whose sidecar could not be READ (disk error): kept on disk, never swept as orphans. */
-  private readonly unreadable = new Set<string>();
+  /** The per-replica directory a build before slice 3 staged into; emptied once at boot. */
+  private readonly legacyDir = process.env.MEDIA_UPLOAD_SESSION_DIR
+    ? path.resolve(process.env.MEDIA_UPLOAD_SESSION_DIR)
+    : path.join(process.cwd(), 'upload_sessions');
 
   constructor(
     private readonly media: MediaService,
-    private readonly storage: StorageService
+    private readonly storage: StorageService,
+    @Inject(MEDIA_INDEX) private readonly meta: MediaIndex<MediaMetaEntry>
   ) {
     const sweepMs = positiveIntEnv('MEDIA_RETENTION_SWEEP_MS', HOUR_MS);
     const timer = setInterval(() => {
       void this.sweep().catch((err) => this.logger.error(`session sweep failed: ${String(err)}`));
     }, sweepMs);
     timer.unref();
+  }
+
+  private get store(): UploadSessionStore {
+    return this.meta.sessions;
+  }
+
+  /**
+   * Empties the per-replica staging directory a build before slice 3 wrote: its sessions are not in
+   * Postgres, no replica can serve them (their clients get a 404 and open a new session, the
+   * protocol's own path), and each sidecar names its owner - kept, it would outlive an erasure that
+   * no longer looks there. Every removal failure is a WARN naming the file.
+   */
+  async onModuleInit(): Promise<void> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.legacyDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      this.logger.warn(
+        `[SESSIONS] the legacy staging ${this.legacyDir} could not be listed: ${String(err)}`
+      );
+      return;
+    }
+    let removed = 0;
+    for (const name of names) {
+      if (!LEGACY_SESSION_FILE.test(name)) continue;
+      try {
+        await fs.remove(path.join(this.legacyDir, name));
+        removed += 1;
+      } catch (err) {
+        this.logger.warn(`[SESSIONS] legacy staging file ${name} not removed: ${String(err)}`);
+      }
+    }
+    if (removed > 0) {
+      this.logger.log(
+        `[SESSIONS] removed ${removed} file(s) of upload sessions a build before slice 3 staged on this replica's volume`
+      );
+    }
   }
 
   // --- routes' operations ---------------------------------------------------------------------
@@ -253,7 +214,6 @@ export class UploadSessionService {
     // Nothing staged, nothing reserved for an erased owner's old credential (`issuedAt`, the token's
     // mint): its `complete` would be refused anyway. A person who came back opens sessions as anyone.
     await this.media.assertOwnerNotErased(ownerId, issuedAt, 'upload session init');
-    await this.ensureLoaded();
     const { totalBytes, partBytes } = input;
     if (!Number.isSafeInteger(totalBytes) || (totalBytes as number) <= 0) {
       throw new BadRequestException('totalBytes must be a positive integer');
@@ -281,25 +241,13 @@ export class UploadSessionService {
     // header and is only held to its tag (`declaredBlobShape`).
     const shape = declaredBlobShape(input.encoding, input.header, total);
 
-    // Throws the 429 of the daily budget; nothing is staged yet when it does. Reserved FIRST because
-    // it is the one await (the index is read in a section): the open-session judgement below and the
-    // registration of this session then stay one synchronous run, so two concurrent inits from one
-    // member cannot both pass the cap. A refusal below gives the reservation back.
-    // Sessions past their window free their staging and reservation now, not at the next sweep -
-    // before the budget is judged, as they always were.
-    const expiring = this.disposeExpired();
-    const release = await this.media.reserveUploadBudget(input.retentionClass, ownerId, total);
-    try {
-      this.judgeOpenSessionCaps(ownerId, total, expiring);
-    } catch (err) {
-      release();
-      throw err;
-    }
-    const id = uuidv4();
+    // Sessions past their window are ended now, not at the next sweep; the caps below already count
+    // them for nothing, so this is not awaited.
+    void this.disposeExpired();
 
     const now = Date.now();
-    const session: Session = {
-      id,
+    const session: StoredSession = {
+      id: uuidv4(),
       ownerId,
       ...(input.retentionClass ? { retentionClass: input.retentionClass } : {}),
       totalBytes: total,
@@ -307,44 +255,81 @@ export class UploadSessionService {
       ...(shape.headerHex ? { headerHex: shape.headerHex } : { encoding: SINGLE_BLOCK_ENCODING }),
       createdAt: now,
       expiresAt: now + this.ttlMs,
-      received: [],
-      everReceived: false,
-      receivedSet: new Set(),
-      release,
-      aborts: new Set(),
-      active: new Set(),
-      completing: false,
+      touched: false,
+      completingBoot: null,
     };
-    // Registered BEFORE the awaits below: the open-session cap above was judged on this map, and two
-    // concurrent inits from one member must not both pass it. The client has no id until we answer.
-    this.sessions.set(id, session);
+    // The caps are judged and the row inserted under ONE lock, every replica's sessions counted.
+    let refused: CapRefusal;
     try {
-      await fs.ensureDir(this.dir);
-      const handle = await fs.promises.open(this.dataPath(id), 'w');
-      try {
-        await handle.truncate(total);
-      } finally {
-        await handle.close();
-      }
-      await this.persist(session);
+      refused = await this.store.insertUnderCaps(session, {
+        maxOpenPerOwner: this.maxOpenPerOwner,
+        maxStagedBytes: this.maxStagedBytes,
+        maxOwnerStagedBytes: this.maxOwnerStagedBytes,
+        emptyTtlMs: this.emptyTtlMs,
+        now,
+      });
     } catch (err) {
-      this.sessions.delete(id);
-      release();
-      await this.removeFiles(id);
-      this.logger.error(`Upload session ${id} could not be staged: ${String(err)}`);
-      throw new InternalServerErrorException('Could not stage the upload');
+      this.logger.error(`Upload session for ${ownerId} could not be opened: ${String(err)}`);
+      throw new InternalServerErrorException('Could not open the upload session');
+    }
+    if (refused) this.refuseOverCap(ownerId, total, refused);
+    // The budget AFTER the row: the reservation is the session's (`media_upload_ledger.session_id`),
+    // and a ledger section deletes a reservation whose session has no open row. Refused (the 429 or
+    // 422 of a daily budget), the row goes and the refusal is the answer.
+    try {
+      await this.media.reserveUploadBudget(input.retentionClass, ownerId, total, session.id);
+    } catch (err) {
+      await this.removeRow(session.id, 'its budget was refused');
+      throw err;
     }
     this.logger.log(
-      `Upload session ${id} opened by ${ownerId}: ${total} bytes in ${totalParts} part(s) of ${part} (class=${input.retentionClass ?? 'unclassified'}, ${shape.headerHex ? 'segmented-v1' : SINGLE_BLOCK_ENCODING})`
+      `Upload session ${session.id} opened by ${ownerId}: ${total} bytes in ${totalParts} part(s) of ${part} (class=${input.retentionClass ?? 'unclassified'}, ${shape.headerHex ? 'segmented-v1' : SINGLE_BLOCK_ENCODING})`
     );
-    return { uploadId: id, partBytes: part, totalParts, expiresAt: this.effectiveExpiry(session) };
+    return {
+      uploadId: session.id,
+      partBytes: part,
+      totalParts,
+      expiresAt: effectiveSessionExpiry(session, this.emptyTtlMs),
+    };
+  }
+
+  /** The 429 of an open-session cap, with the counts it was judged on. */
+  private refuseOverCap(
+    ownerId: string,
+    total: number,
+    refused: NonNullable<Awaited<ReturnType<UploadSessionStore['insertUnderCaps']>>>
+  ): never {
+    if (refused.cap === 'owner-bytes') {
+      this.logger.warn(
+        `Upload session refused for ${ownerId}: ${refused.ownerStaged} bytes already declared, ${total} more over ${this.maxOwnerStagedBytes}`
+      );
+      throw new HttpException(
+        'Too many bytes in open upload sessions, finish or cancel one first',
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    if (refused.cap === 'owner-open') {
+      this.logger.warn(
+        `Upload session refused for ${ownerId}: ${refused.open} sessions already open`
+      );
+      throw new HttpException(
+        `Too many open upload sessions (max ${this.maxOpenPerOwner})`,
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    this.logger.warn(`Upload session refused for ${ownerId}: staging budget exhausted`);
+    throw new HttpException(
+      'Upload staging is full, try again later',
+      HttpStatus.TOO_MANY_REQUESTS
+    );
   }
 
   /**
-   * Streams one part to its offset. `contentLength` is the REQUEST's declared length: it is required
-   * (411), may not exceed 8 MiB (413, before a byte is read) and must equal the part's exact length
-   * (400, or 413 when larger). A part is marked received only once every byte has landed, so an
-   * interrupted PUT leaves nothing the status route would report.
+   * Takes one part. `contentLength` is the REQUEST's declared length: it is required (411), may not
+   * exceed 8 MiB (413, before a byte is read) and must equal the part's exact length (400, or 413 when
+   * larger). The part is stored as a new object and recorded only once every byte has landed, so an
+   * interrupted PUT leaves nothing the status route would report - and a re-sent part leaves the
+   * received copy in place until the new one is whole.
    */
   async putPart(
     ownerId: string,
@@ -353,9 +338,8 @@ export class UploadSessionService {
     body: Readable,
     contentLength: number | undefined
   ): Promise<{ index: number; receivedCount: number }> {
-    await this.ensureLoaded();
-    const session = await this.requireOpen(ownerId, id);
-    if (session.completing) throw new ConflictException('Upload is being completed');
+    const { session } = await this.require(ownerId, id);
+    if (session.completed) throw new ConflictException('Upload already completed');
     const idx = Number(index);
     const parts = partCount(session.totalBytes, session.partBytes);
     if (!Number.isInteger(idx) || idx < 0 || idx >= parts) {
@@ -376,89 +360,75 @@ export class UploadSessionService {
       throw new BadRequestException(`part ${idx} is ${expected} bytes, not ${contentLength}`);
     }
 
-    const abort = new AbortController();
-    const task = this.mutex.run(`${id}:${idx}`, async () => {
-      // Re-checked under the lock: a cancel may have arrived while this waited behind a retry.
-      if (!this.sessions.has(id))
-        throw new NotFoundException('Upload session not found or expired');
-      if (session.completing || session.completed) {
-        throw new ConflictException('Upload is being completed');
+    // A part STARTED: the session is held for its whole window from now, even if this one fails.
+    await this.store.touch(id);
+    const guard = new PartGuard(expected);
+    try {
+      await pipeline(body, guard, endOfPipe());
+    } catch (err) {
+      if (err instanceof HttpException) {
+        this.logger.warn(`Part ${idx} of session ${id} refused: ${err.message}`);
+        throw err;
       }
-      // A re-sent part is REWRITTEN, and a rewrite interrupted midway leaves torn bytes at that
-      // offset. So the index stops counting as received - durably - BEFORE the first byte moves,
-      // and is added back only once the whole body has landed. Without this a crash or a dropped
-      // retry left a "received" part that was half old, half new, and `complete` stored it.
-      if (session.receivedSet.delete(idx)) {
-        session.received = [...session.receivedSet].sort((a, b) => a - b);
-        this.logger.log(`Part ${idx} of session ${id} re-sent: unmarked while it is rewritten`);
-        await this.mutex.run(`${id}:meta`, () => this.persist(session));
-      }
-      const guard = new PartGuard(expected);
-      const out = fs.createWriteStream(this.dataPath(id), {
-        flags: 'r+',
-        start: idx * session.partBytes,
-        highWaterMark: WRITE_BUFFER_BYTES,
-      });
-      try {
-        await pipeline(body, guard, out, { signal: abort.signal });
-      } catch (err) {
-        if (err instanceof HttpException) {
-          this.logger.warn(`Part ${idx} of session ${id} refused: ${err.message}`);
-          throw err;
-        }
-        if (abort.signal.aborted) {
-          throw new ConflictException('Upload session was closed');
-        }
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === 'ENOENT') {
-          // The staging file is gone: the session was closed (cancel, expiry) under this write.
-          this.logger.warn(`Part ${idx} of session ${id}: staging file gone, session closed`);
-          throw new ConflictException('Upload session was closed');
-        }
-        if (code === 'ENOSPC') {
-          this.logger.error(`Part ${idx} of session ${id}: the staging disk is full (ENOSPC)`);
-          throw new HttpException(
-            'Upload staging has no space left, try again later',
-            HttpStatus.INSUFFICIENT_STORAGE
-          );
-        }
-        if (code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ECONNRESET') {
-          this.logger.warn(`Part ${idx} of session ${id} interrupted after ${guard.bytes} bytes`);
-          // A 408, NOT a 400: the client reads a 400 from us as a refusal FOR GOOD and drops the
-          // file, while a broken connection is the most temporary failure there is. The client
-          // retries a 408 (`uploadRefusalCause`), and the part is re-sent whole.
-          throw new HttpException(
-            'Part body was interrupted; send it again',
-            HttpStatus.REQUEST_TIMEOUT
-          );
-        }
-        this.logger.error(`Part ${idx} of session ${id} could not be written: ${String(err)}`);
-        throw new InternalServerErrorException('Could not write the part');
-      }
-      if (guard.bytes !== expected) {
-        this.logger.warn(`Part ${idx} of session ${id}: ${guard.bytes} of ${expected} bytes`);
-        throw new BadRequestException(
-          `part ${idx} is ${expected} bytes, the body had ${guard.bytes}`
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ECONNRESET') {
+        this.logger.warn(`Part ${idx} of session ${id} interrupted after ${guard.bytes} bytes`);
+        // A 408, NOT a 400: the client reads a 400 from us as a refusal FOR GOOD and drops the
+        // file, while a broken connection is the most temporary failure there is. The client
+        // retries a 408 (`uploadRefusalCause`), and the part is re-sent whole.
+        throw new HttpException(
+          'Part body was interrupted; send it again',
+          HttpStatus.REQUEST_TIMEOUT
         );
       }
-      if (!this.sessions.has(id)) {
-        // Closed while the last bytes landed: the staging is gone or going, nothing to record.
+      this.logger.error(`Part ${idx} of session ${id} could not be read: ${String(err)}`);
+      throw new InternalServerErrorException('Could not read the part');
+    }
+    if (guard.bytes !== expected) {
+      this.logger.warn(`Part ${idx} of session ${id}: ${guard.bytes} of ${expected} bytes`);
+      throw new BadRequestException(
+        `part ${idx} is ${expected} bytes, the body had ${guard.bytes}`
+      );
+    }
+    const data = Buffer.concat(guard.chunks, guard.bytes);
+    const key = stagingPartKey(id, idx);
+    try {
+      await this.storage.putStagedPart(key, data);
+    } catch (err) {
+      this.logger.error(`Part ${idx} of session ${id} could not be stored: ${String(err)}`);
+      await this.deleteStagedQuietly([key], `the failed part ${idx} of session ${id}`);
+      throw new InternalServerErrorException('Could not store the part');
+    }
+    const headHex = idx === 0 ? data.subarray(0, SEGMENTED_HEADER_BYTES).toString('hex') : null;
+    let outcome: PartOutcome;
+    try {
+      outcome = await this.store.recordPart(id, { index: idx, key, headHex });
+    } catch (err) {
+      this.logger.error(`Part ${idx} of session ${id} could not be recorded: ${String(err)}`);
+      await this.deleteStagedQuietly([key], `the unrecorded part ${idx} of session ${id}`);
+      throw new InternalServerErrorException('Could not record the part');
+    }
+    if ('why' in outcome) {
+      // Closed while the bytes travelled: the object this PUT wrote is nobody's, deleted here.
+      await this.deleteStagedQuietly([key], `part ${idx} of the ${outcome.why} session ${id}`);
+      if (outcome.why === 'gone') {
+        this.logger.warn(`Part ${idx} of session ${id} arrived after the session ended`);
         throw new ConflictException('Upload session was closed');
       }
-      session.receivedSet.add(idx);
-      session.everReceived = true;
-      session.received = [...session.receivedSet].sort((a, b) => a - b);
-      await this.mutex.run(`${id}:meta`, () => this.persist(session));
-    });
-    session.aborts.add(abort);
-    session.active.add(task);
-    try {
-      await task;
-    } finally {
-      session.aborts.delete(abort);
-      session.active.delete(task);
+      this.logger.warn(`Part ${idx} of session ${id} refused: the session is ${outcome.why}`);
+      throw new ConflictException(
+        outcome.why === 'completed' ? 'Upload already completed' : 'Upload is being completed'
+      );
     }
-    return { index: idx, receivedCount: session.receivedSet.size };
+    if (outcome.replaced) {
+      this.logger.log(`Part ${idx} of session ${id} re-sent: the earlier copy is replaced`);
+      await this.deleteStagedQuietly(
+        [outcome.replaced],
+        `the replaced part ${idx} of session ${id}`
+      );
+    }
+    const now = await this.store.get(id);
+    return { index: idx, receivedCount: now?.parts.length ?? 0 };
   }
 
   /** The server's fact: which parts it holds. Also answers a completed session with its memo. */
@@ -473,22 +443,21 @@ export class UploadSessionService {
     expiresAt: number;
     mediaId?: string;
   }> {
-    await this.ensureLoaded();
-    const session = await this.require(ownerId, id);
+    const { session, parts } = await this.require(ownerId, id);
     return {
       totalBytes: session.totalBytes,
       partBytes: session.partBytes,
       totalParts: partCount(session.totalBytes, session.partBytes),
-      received: [...session.received],
-      expiresAt: this.effectiveExpiry(session),
+      received: parts.map((p) => p.index),
+      expiresAt: effectiveSessionExpiry(session, this.emptyTtlMs),
       ...(session.completed ? { mediaId: session.completed.mediaId } : {}),
     };
   }
 
   /**
    * Assembles and registers the blob. Every part present, size exact, header equal to the declared
-   * one (409 / 422 otherwise); a repeat returns the same `mediaId`. The reservation is released in
-   * the run that registers the entry, or when the session ends some other way - never twice.
+   * one (409 / 422 otherwise); a repeat returns the same `mediaId`. The session's reservation is
+   * released by the session's completion (a ledger row owned by the session).
    */
   async complete(ownerId: string, id: string, issuedAt?: number): Promise<{ mediaId: string }> {
     // Admitted in this synchronous run, before anything is awaited: refused at once for an erased
@@ -498,27 +467,23 @@ export class UploadSessionService {
         this.completeAdmitted(ownerId, id, issuedAt)
       );
     } catch (err) {
-      // Refused: the session goes - its parts, sidecar and reservation, and an object it stored under
-      // its `intendedMediaId` without registering it (a crash, a store error after writing): nobody
-      // can complete it any more, and the sidecar is the last pointer to that object.
+      // Refused: the session goes - its parts, its row and reservation, and an object it stored
+      // under its `intendedMediaId` without registering it: nobody can complete it any more, and the
+      // row is the last pointer to that object.
       if (err instanceof OwnerErasedException) await this.disposeRefused(ownerId, id);
       throw err;
     }
   }
 
   /**
-   * Ends the caller's own session after its `complete` was refused for an erased owner: staging,
-   * sidecar, reservation and any object it stored unregistered ({@link dispose}). Absent or another
-   * member's: nothing to do (the refusal is the answer).
+   * Ends the caller's own session after its `complete` was refused for an erased owner. Absent or
+   * another member's: nothing to do (the refusal is the answer).
    */
   private async disposeRefused(ownerId: string, id: string): Promise<void> {
     if (!UUID_REGEX.test(id)) return;
-    await this.ensureLoaded();
-    await this.mutex.run(`${id}:complete`, async () => {
-      const session = this.sessions.get(id);
-      if (!session || session.ownerId !== ownerId) return;
-      await this.dispose(session, 'refused');
-    });
+    const found = await this.store.get(id);
+    if (!found || found.session.ownerId !== ownerId) return;
+    await this.dispose(id, 'refused');
   }
 
   /** The body of {@link complete}, run as an admitted upload. */
@@ -527,193 +492,192 @@ export class UploadSessionService {
     id: string,
     issuedAt: number | undefined
   ): Promise<{ mediaId: string }> {
-    await this.ensureLoaded();
-    return this.mutex.run(`${id}:complete`, async () => {
-      const session = await this.require(ownerId, id);
-      // WHAT THIS UPLOAD DATES FROM: the token's mint AND the session's opening. A session opened
-      // before an erasure stays the erased owner's, whoever's fresh token completes it.
-      await this.media.assertOwnerNotErased(
-        ownerId,
-        issuedAt,
-        'upload session complete',
-        session.createdAt
-      );
-      if (session.completed) {
+    const { session: seen } = await this.require(ownerId, id);
+    // WHAT THIS UPLOAD DATES FROM: the token's mint AND the session's opening. A session opened
+    // before an erasure stays the erased owner's, whoever's fresh token completes it.
+    await this.media.assertOwnerNotErased(
+      ownerId,
+      issuedAt,
+      'upload session complete',
+      seen.createdAt
+    );
+    const bootId = this.meta.liveBootId;
+    const claim = await this.store.claimCompletion(id, bootId);
+    if ('why' in claim) {
+      if (claim.why === 'completed' && claim.session?.completed) {
         this.logger.log(
-          `Upload session ${id} completed again: same media ${session.completed.mediaId}`
+          `Upload session ${id} completed again: same media ${claim.session.completed.mediaId}`
         );
-        return { mediaId: session.completed.mediaId };
+        return { mediaId: claim.session.completed.mediaId };
       }
-      if (session.active.size > 0) {
-        throw new ConflictException('Parts are still being received');
-      }
-      // Set in the same synchronous run as the check above: a PUT arriving from here on is refused
-      // (409) instead of writing into, or racing the removal of, the file being stored.
-      session.completing = true;
-      try {
-        return await this.assemble(ownerId, session, issuedAt);
-      } finally {
-        session.completing = false;
-      }
-    });
-  }
-
-  /** The body of `complete`, run under its lock with `completing` set. */
-  private async assemble(
-    ownerId: string,
-    session: Session,
-    issuedAt: number | undefined
-  ): Promise<{ mediaId: string }> {
-    const id = session.id;
-    {
-      const parts = partCount(session.totalBytes, session.partBytes);
-      if (session.receivedSet.size !== parts) {
-        const missing = parts - session.receivedSet.size;
-        this.logger.warn(
-          `Upload session ${id} cannot complete: ${missing} of ${parts} part(s) missing`
-        );
-        throw new ConflictException(`${missing} of ${parts} part(s) are missing`);
-      }
-      const dataPath = this.dataPath(id);
-      const stat = await fs.stat(dataPath);
-      if (stat.size !== session.totalBytes) {
+      if (claim.why === 'gone') throw new NotFoundException('Upload session not found or expired');
+      this.logger.warn(`Upload session ${id}: complete refused, another replica is completing it`);
+      throw new ConflictException('Upload is being completed');
+    }
+    try {
+      return await this.assemble(ownerId, claim.session, claim.parts, issuedAt);
+    } finally {
+      // A no-op once the completion is written (the claim is cleared with it).
+      await this.store.releaseCompletion(id, bootId).catch((err) => {
         this.logger.error(
-          `Upload session ${id}: staged ${stat.size} bytes, declared ${session.totalBytes}`
+          `Upload session ${id}: its completion claim was not given back - it is free once this boot stops: ${String(err)}`
         );
-        throw new ConflictException('Staged size differs from the declared total');
-      }
-      // A single-block blob has no public prefix: nothing keyless is left to check but the size.
-      if (session.headerHex !== undefined) {
-        const first = Buffer.alloc(SEGMENTED_HEADER_BYTES);
-        const handle = await fs.promises.open(dataPath, 'r');
-        try {
-          await handle.read(first, 0, SEGMENTED_HEADER_BYTES, 0);
-        } finally {
-          await handle.close();
-        }
-        if (first.toString('hex') !== session.headerHex) {
-          this.logger.warn(`Upload session ${id}: staged header differs from the declared one`);
-          throw new UnprocessableEntityException('Staged header differs from the declared header');
-        }
-      }
-
-      // Durable BEFORE the store is touched, so a crash from here on retries into the same key.
-      if (!session.intendedMediaId) {
-        session.intendedMediaId = uuidv4();
-        await this.mutex.run(`${id}:meta`, () => this.persist(session));
-      }
-      const mediaId = session.intendedMediaId;
-      // The retention in force, read before the store is touched: an unreadable duration leaves the
-      // session open for a retried `complete`, never a file kept under a window nobody chose.
-      const stamp = this.media.retentionStampFor(session.retentionClass);
-      try {
-        await this.storage.putFileStream(mediaId, dataPath, session.totalBytes);
-      } catch (err) {
-        // The session stays open and keeps its reservation: `complete` may be retried.
-        this.logger.error(`Upload session ${id}: the store refused ${mediaId}: ${String(err)}`);
-        throw new InternalServerErrorException('Could not store the upload');
-      }
-      // Erased while the bytes were being stored: `registerUpload` deletes the object and throws
-      // OwnerErasedException, and `complete` ends the session.
-      await this.media.registerUpload(
-        mediaId,
-        ownerId,
-        session.retentionClass,
-        session.totalBytes,
-        session.release,
-        stamp,
-        issuedAt,
-        session.createdAt
-      );
-      session.release();
-      session.completed = { mediaId, at: Date.now() };
-      // The memo lives a full window from now, so a client whose answer was lost can still ask.
-      session.expiresAt = Math.max(session.expiresAt, session.completed.at + this.ttlMs);
-      try {
-        await this.mutex.run(`${id}:meta`, () => this.persist(session));
-      } catch (err) {
-        // The object is stored and registered: the member is told so. Only the memo is not durable,
-        // and the staging file is KEPT so a restart retries `complete` into the same media id.
-        this.logger.error(
-          `Upload session ${id}: media ${mediaId} registered but its memo was not persisted: ${String(err)}`
-        );
-        return { mediaId };
-      }
-      await fs.remove(dataPath).catch((err) => {
-        this.logger.warn(`Upload session ${id}: staged file not removed: ${String(err)}`);
       });
-      this.logger.log(`Upload session ${id} completed -> ${mediaId} (${session.totalBytes} bytes)`);
-      return { mediaId };
     }
   }
 
-  /** Cancels now: aborts in-flight parts, deletes the staging, releases the reservation. */
+  /** The body of `complete`, run with the session claimed by this boot. */
+  private async assemble(
+    ownerId: string,
+    session: StoredSession,
+    parts: ReadonlyArray<{ index: number; key: string; headHex: string | null }>,
+    issuedAt: number | undefined
+  ): Promise<{ mediaId: string }> {
+    const id = session.id;
+    const expectedParts = partCount(session.totalBytes, session.partBytes);
+    if (parts.length !== expectedParts) {
+      const missing = expectedParts - parts.length;
+      this.logger.warn(
+        `Upload session ${id} cannot complete: ${missing} of ${expectedParts} part(s) missing`
+      );
+      throw new ConflictException(`${missing} of ${expectedParts} part(s) are missing`);
+    }
+    // A single-block blob has no public prefix: nothing keyless is left to check but the size, which
+    // every part was held to when it was received.
+    if (session.headerHex !== undefined && parts[0].headHex !== session.headerHex) {
+      this.logger.warn(`Upload session ${id}: staged header differs from the declared one`);
+      throw new UnprocessableEntityException('Staged header differs from the declared header');
+    }
+    // Durable BEFORE the store is touched, so a retried `complete` writes into the same key.
+    let mediaId = session.intendedMediaId;
+    if (!mediaId) {
+      mediaId = uuidv4();
+      await this.store.setIntendedMediaId(id, mediaId);
+    }
+    // The retention in force, read before the store is touched: an unreadable duration leaves the
+    // session open for a retried `complete`, never a file kept under a window nobody chose.
+    const stamp = this.media.retentionStampFor(
+      session.retentionClass as RetentionClass | undefined
+    );
+    try {
+      await this.storage.putConcatenated(
+        mediaId,
+        parts.map((p) => p.key),
+        session.totalBytes
+      );
+    } catch (err) {
+      // The session stays open and keeps its reservation: `complete` may be retried.
+      this.logger.error(`Upload session ${id}: the store refused ${mediaId}: ${String(err)}`);
+      throw new InternalServerErrorException('Could not store the upload');
+    }
+    // Erased while the bytes were being stored: `registerUpload` deletes the object and throws
+    // OwnerErasedException, and `complete` ends the session.
+    await this.media.registerUpload(
+      mediaId,
+      ownerId,
+      session.retentionClass as RetentionClass | undefined,
+      session.totalBytes,
+      () => {},
+      stamp,
+      issuedAt,
+      session.createdAt
+    );
+    const at = Date.now();
+    try {
+      // The memo lives a full window from now, so a client whose answer was lost can still ask.
+      await this.store.finishCompletion(
+        id,
+        mediaId,
+        at,
+        Math.max(session.expiresAt, at + this.ttlMs)
+      );
+    } catch (err) {
+      // The object is stored and registered: the member is told so. Only the memo is not durable,
+      // and the parts are KEPT, so a retried `complete` stores again into the same media id.
+      this.logger.error(
+        `Upload session ${id}: media ${mediaId} registered but its memo was not written: ${String(err)}`
+      );
+      return { mediaId };
+    }
+    await this.deleteStagedQuietly(
+      parts.map((p) => p.key),
+      `the parts of the completed session ${id}`
+    );
+    this.logger.log(`Upload session ${id} completed -> ${mediaId} (${session.totalBytes} bytes)`);
+    return { mediaId };
+  }
+
+  /** Cancels now: the row, the staged parts and the reservation go. */
   async cancel(ownerId: string, id: string): Promise<void> {
-    await this.ensureLoaded();
-    const session = await this.require(ownerId, id);
-    // Under the same lock as `complete`: a staging file is never removed while the store reads it.
-    // Both facts are re-read INSIDE it: a `complete` that held the lock may have finished (a
-    // completed upload is not cancellable) and an expiry may have disposed the session meanwhile.
-    await this.mutex.run(`${id}:complete`, async () => {
-      if (session.completed) throw new ConflictException('Upload already completed');
-      if (!this.sessions.has(id)) {
-        throw new NotFoundException('Upload session not found or expired');
-      }
-      await this.dispose(session, 'cancelled');
-    });
+    const { session } = await this.require(ownerId, id);
+    if (session.completed) throw new ConflictException('Upload already completed');
+    const ended = await this.dispose(id, 'cancelled');
+    if (ended === 'completing') throw new ConflictException('Upload is being completed');
+    if (ended === 'completed') throw new ConflictException('Upload already completed');
+    if (ended === 'gone') throw new NotFoundException('Upload session not found or expired');
   }
 
   /**
    * THE ACCOUNT ERASURE ENDS THE OWNER'S SESSIONS (core-service's fan-out, `DELETE
    * /media/internal/users/:id`, after `MediaService.removeAllOwnedBy` recorded the erasure). A deleted
-   * member's device wipes its outbox and keeps no token, so no client can ever release what it had
-   * open: without this the staging, the slot and the reservation of each session would wait for the
-   * 24 h sweep. A COMPLETED session goes too: its memo answers a lost-answer retry nobody can make any
-   * more, and its sidecar names the owner for a day (its blob is the media erasure's). Each is ended
-   * under the same lock as `cancel`. Idempotent: a retry of the fan-out finds nothing left to end.
+   * member's device keeps no token, so no client can ever release what it had open. A COMPLETED
+   * session goes too: its memo serves nobody now, and its row names the owner. A session a live
+   * replica is completing is left to that `complete`, which the erasure already recorded refuses at
+   * its registration and ends as `refused`. Idempotent: a retry finds nothing left to end.
    *
    * @returns How many sessions were ended.
    */
   async cancelAllOwnedBy(ownerId: string): Promise<number> {
-    await this.ensureLoaded();
     let ended = 0;
-    for (const session of this.sessions.values()) {
-      if (session.ownerId !== ownerId) continue;
-      await this.mutex.run(`${session.id}:complete`, async () => {
-        if (!this.sessions.has(session.id)) return;
-        await this.dispose(session, 'erased');
-        ended += 1;
-      });
+    for (const id of await this.store.idsOwnedBy(ownerId)) {
+      const outcome = await this.dispose(id, 'erased');
+      if (outcome === 'ended') ended += 1;
+      if (outcome === 'completing') {
+        this.logger.log(
+          `Account erasure: upload session ${id} is being completed - its complete is refused at registration and ends it`
+        );
+      }
     }
-    if (ended > 0) this.logger.log(`Account erasure ended ${ended} open upload session(s)`);
+    if (ended > 0) this.logger.log(`Account erasure ended ${ended} upload session(s)`);
     return ended;
   }
 
-  /** Removes every expired session (and the memo of an expired completion). */
+  /**
+   * Ends every expired session (and the memo of an expired completion), then deletes the staged
+   * objects of sessions that no longer exist - a disposal whose delete failed, or a replica that
+   * died between storing a part and recording it. An object is judged by its SESSION's row, a fact:
+   * a session that exists is never swept, so a part in flight is never taken from under its PUT.
+   */
   async sweep(): Promise<number> {
-    await this.ensureLoaded();
-    const now = Date.now();
     let swept = 0;
-    for (const session of this.sessions.values()) {
-      if (this.effectiveExpiry(session) <= now) {
-        await this.expire(session);
-        swept += 1;
-      }
+    for (const id of await this.store.expiredIds(Date.now(), this.emptyTtlMs)) {
+      if ((await this.dispose(id, 'expired')) === 'ended') swept += 1;
     }
-    // Staging files no session claims (a sidecar lost, a crash between the two writes).
+    let objects;
     try {
-      for (const name of await fs.readdir(this.dir)) {
-        const id = name.replace(/\.(data|json\.tmp|json)$/, '');
-        if (!this.sessions.has(id) && !this.unreadable.has(id) && UUID_REGEX.test(id)) {
-          await this.removeFiles(id);
-          swept += 1;
-          this.logger.warn(`Upload staging for unknown session ${id} removed`);
-        }
-      }
+      objects = await this.storage.listObjects(UPLOAD_STAGING_PREFIX);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        this.logger.warn(`Upload session sweep could not list ${this.dir}: ${String(err)}`);
+      this.logger.warn(`Upload session sweep could not list the staging prefix: ${String(err)}`);
+      if (swept > 0) this.logger.log(`Upload session sweep removed ${swept} session(s)`);
+      return swept;
+    }
+    const bySession = new Map<string, string[]>();
+    for (const object of objects) {
+      const sessionId = sessionIdOfStagingKey(object.id);
+      if (!sessionId) {
+        this.logger.warn(`Upload staging object ${object.id} names no session, left as it is`);
+        continue;
       }
+      bySession.set(sessionId, [...(bySession.get(sessionId) ?? []), object.id]);
+    }
+    const alive = await this.store.existing([...bySession.keys()]);
+    for (const [sessionId, keys] of bySession) {
+      if (alive.has(sessionId)) continue;
+      await this.deleteStagedQuietly(keys, `the staging of unknown session ${sessionId}`);
+      this.logger.warn(
+        `Upload staging for unknown session ${sessionId} removed (${keys.length} object(s))`
+      );
+      swept += 1;
     }
     if (swept > 0) this.logger.log(`Upload session sweep removed ${swept} session(s)`);
     return swept;
@@ -721,271 +685,122 @@ export class UploadSessionService {
 
   // --- internals ------------------------------------------------------------------------------
 
-  /** Loads the sessions a previous process left, once; their reservations are put back, not re-judged. */
-  private ensureLoaded(): Promise<void> {
-    return (this.loaded ??= this.load().catch((err) => {
-      this.loaded = undefined;
-      this.logger.error(`Upload sessions could not be loaded: ${String(err)}`);
-      throw new InternalServerErrorException('Upload sessions unavailable');
-    }));
-  }
-
-  private async load(): Promise<void> {
-    await fs.ensureDir(this.dir);
-    let restored = 0;
-    for (const name of await fs.readdir(this.dir)) {
-      if (!name.endsWith('.json')) continue;
-      const id = name.slice(0, -'.json'.length);
-      if (!UUID_REGEX.test(id)) continue;
-      let record: SessionRecord;
-      try {
-        record = validateRecord(await fs.readJson(path.join(this.dir, name)), id);
-        if (!record.completed) {
-          const stat = await fs.stat(this.dataPath(id));
-          if (stat.size !== record.totalBytes) throw new InvalidRecordError('staging size differs');
-        }
-      } catch (err) {
-        const wrong =
-          err instanceof InvalidRecordError ||
-          err instanceof SyntaxError ||
-          (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-        if (!wrong) {
-          // The DISK failed (EIO, EACCES, EMFILE...), not the record: deleting here would destroy a
-          // member's upload for a fault that may be gone in a minute. Keep it, shield it from the
-          // orphan sweep, and say so.
-          this.unreadable.add(id);
-          this.logger.error(`Upload session ${id} could not be read, kept on disk: ${String(err)}`);
-          continue;
-        }
-        this.logger.warn(`Upload session ${id} is not a valid session, removed: ${String(err)}`);
-        await this.removeFiles(id);
-        continue;
-      }
-      const set = new Set(record.received);
-      const session: Session = {
-        ...record,
-        // A sidecar written before the flag existed: the received list is then the only evidence.
-        everReceived: record.everReceived === true || set.size > 0,
-        received: [...set].sort((a, b) => a - b),
-        receivedSet: set,
-        release: () => {},
-        aborts: new Set(),
-        active: new Set(),
-        completing: false,
-      };
-      if (!session.completed) {
-        session.release = await this.media.reserveUploadBudget(
-          session.retentionClass,
-          session.ownerId,
-          session.totalBytes,
-          true
-        );
-      }
-      this.sessions.set(id, session);
-      restored += 1;
-    }
-    if (restored > 0) this.logger.log(`Restored ${restored} upload session(s) after a restart`);
-  }
-
   /** The session if the caller owns it; 404 when unknown or past its window, 403 for another member. */
-  private async require(ownerId: string, id: string): Promise<Session> {
+  private async require(
+    ownerId: string,
+    id: string
+  ): Promise<{
+    session: StoredSession;
+    parts: Array<{ index: number; key: string; headHex: string | null }>;
+  }> {
     if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
-    const session = this.sessions.get(id);
-    if (!session) throw new NotFoundException('Upload session not found or expired');
-    if (session.ownerId !== ownerId) {
+    const found = await this.store.get(id);
+    if (!found) throw new NotFoundException('Upload session not found or expired');
+    if (found.session.ownerId !== ownerId) {
       this.logger.warn(`Upload session ${id} addressed by another member than its opener`);
       throw new ForbiddenException('Not your upload session');
     }
-    if (this.effectiveExpiry(session) <= Date.now()) {
-      // Not awaited: this may be running inside the lock the disposal needs.
-      void this.expire(session).catch((err) =>
+    if (effectiveSessionExpiry(found.session, this.emptyTtlMs) <= Date.now()) {
+      // Not awaited: the member's answer does not wait on the disposal.
+      void this.dispose(id, 'expired').catch((err) =>
         this.logger.error(`Expiry of session ${id} failed: ${String(err)}`)
       );
       throw new NotFoundException('Upload session not found or expired');
     }
-    return session;
+    return found;
   }
 
-  /**
-   * When the session stops being served: the 24 h window, or the short one while it is UNTOUCHED -
-   * no part ever received (durable flag) and none in flight. A first part still arriving, or a
-   * received one being re-sent, is activity: the short window must not abort that write.
-   */
-  private effectiveExpiry(session: Session): number {
-    if (
-      session.completed ||
-      session.everReceived ||
-      session.receivedSet.size > 0 ||
-      session.active.size > 0
-    ) {
-      return session.expiresAt;
+  /** Ends every session past its window, each logged on failure. */
+  private async disposeExpired(): Promise<void> {
+    let ids: string[];
+    try {
+      ids = await this.store.expiredIds(Date.now(), this.emptyTtlMs);
+    } catch (err) {
+      this.logger.error(`Expired upload sessions could not be listed: ${String(err)}`);
+      return;
     }
-    return Math.min(session.expiresAt, session.createdAt + this.emptyTtlMs);
-  }
-
-  private expire(session: Session): Promise<void> {
-    return this.mutex.run(`${session.id}:complete`, async () => {
-      // Re-judged under the lock: a `complete` that held it may have finished (memo, longer window)
-      // or the session may be gone, and this call waited behind it with a stale verdict.
-      if (this.sessions.get(session.id) !== session) return;
-      if (this.effectiveExpiry(session) > Date.now()) {
-        this.logger.log(`Upload session ${session.id} no longer expired once the lock was taken`);
-        return;
-      }
-      await this.dispose(session, 'expired');
-    });
-  }
-
-  /**
-   * The open-session caps of {@link init}, judged on this process's sessions (synchronous: the
-   * caller registers the session in the same run). `expiring`: the sessions being disposed, which
-   * count for nothing.
-   *
-   * @throws HttpException 429 when the member or the staging area is over a cap
-   */
-  private judgeOpenSessionCaps(ownerId: string, total: number, expiring: Set<Session>): void {
-    let open = 0;
-    let staged = 0;
-    let ownerStaged = 0;
-    for (const s of this.sessions.values()) {
-      if (s.completed || expiring.has(s)) continue;
-      staged += s.totalBytes;
-      if (s.ownerId === ownerId) {
-        open += 1;
-        ownerStaged += s.totalBytes;
-      }
-    }
-    if (ownerStaged + total > this.maxOwnerStagedBytes) {
-      this.logger.warn(
-        `Upload session refused for ${ownerId}: ${ownerStaged} bytes already declared, ${total} more over ${this.maxOwnerStagedBytes}`
-      );
-      throw new HttpException(
-        'Too many bytes in open upload sessions, finish or cancel one first',
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-    if (open >= this.maxOpenPerOwner) {
-      this.logger.warn(`Upload session refused for ${ownerId}: ${open} sessions already open`);
-      throw new HttpException(
-        `Too many open upload sessions (max ${this.maxOpenPerOwner})`,
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-    if (staged + total > this.maxStagedBytes) {
-      this.logger.warn(`Upload session refused for ${ownerId}: staging budget exhausted`);
-      throw new HttpException(
-        'Upload staging is full, try again later',
-        HttpStatus.TOO_MANY_REQUESTS
+    for (const id of ids) {
+      await this.dispose(id, 'expired').catch((err) =>
+        this.logger.error(`Expiry of session ${id} failed: ${String(err)}`)
       );
     }
   }
 
   /**
-   * Starts the disposal of every expired session WITHOUT waiting: one behind a long `complete` must
-   * not hold every other member's `init`. Returns the sessions it is disposing, so the caller does
-   * not count them against its caps.
-   */
-  private disposeExpired(): Set<Session> {
-    const now = Date.now();
-    const going = new Set<Session>();
-    for (const session of this.sessions.values()) {
-      if (this.effectiveExpiry(session) > now) continue;
-      going.add(session);
-      void this.expire(session).catch((err) =>
-        this.logger.error(`Expiry of session ${session.id} failed: ${String(err)}`)
-      );
-    }
-    return going;
-  }
-
-  private async requireOpen(ownerId: string, id: string): Promise<Session> {
-    const session = await this.require(ownerId, id);
-    if (session.completed) throw new ConflictException('Upload already completed');
-    return session;
-  }
-
-  /**
-   * Ends a session: in-flight parts aborted and awaited, reservation released, files removed.
+   * Ends a session: its row (and with it its reservation: the next ledger section deletes a
+   * reservation whose session is gone), then its staged objects. `expired` re-judges the window on
+   * the row it removes: a session a `complete` just gave a fresh window is not ended.
    *
    * For an ERASED owner's session (`erased`, `refused`), the object it may have stored under its
-   * `intendedMediaId` and never registered goes too: the sidecar removed here is the last thing that
+   * `intendedMediaId` and never registered goes too: the row removed here is the last thing that
    * names it, and with no index entry neither the erasure nor any sweep would ever find it. A
    * registered one (an entry exists, live or tombstone) is the index's to end.
    */
   private async dispose(
-    session: Session,
-    why: 'cancelled' | 'expired' | 'refused' | 'erased'
-  ): Promise<void> {
-    this.sessions.delete(session.id);
-    try {
-      for (const abort of session.aborts) abort.abort();
-      await Promise.allSettled(session.active);
-    } finally {
-      session.release();
-      await this.removeFiles(session.id);
+    id: string,
+    why: EndCause
+  ): Promise<'ended' | 'gone' | 'completing' | 'completed' | 'not-expired'> {
+    const removed = await this.store.remove(
+      id,
+      why === 'cancelled'
+        ? { open: true }
+        : why === 'expired'
+          ? { expiredAt: { now: Date.now(), emptyTtlMs: this.emptyTtlMs } }
+          : {}
+    );
+    if ('why' in removed) {
+      if (removed.why === 'not-expired') {
+        this.logger.log(`Upload session ${id} is no longer expired once its row was locked`);
+      }
+      return removed.why;
     }
-    const stored = session.intendedMediaId;
+    await this.deleteStagedPrefix(id);
+    const stored = removed.session.intendedMediaId;
     if (
       (why === 'erased' || why === 'refused') &&
       stored &&
+      !removed.session.completed &&
       !(await this.media.hasIndexEntry(stored))
     ) {
-      await this.media.discardRefusedObject(stored, `upload session ${session.id} ${why}`);
+      await this.media.discardRefusedObject(stored, `upload session ${id} ${why}`);
     }
-    this.logger.log(`Upload session ${session.id} ${why}`);
+    this.logger.log(`Upload session ${id} ${why}`);
+    return 'ended';
+  }
+
+  /** Removes a row the caller just inserted (a refused budget); a failure is logged. */
+  private async removeRow(id: string, why: string): Promise<void> {
+    try {
+      await this.store.remove(id);
+    } catch (err) {
+      this.logger.error(
+        `Upload session ${id} could not be removed after ${why} - its short window ends it: ${String(err)}`
+      );
+    }
   }
 
   /**
-   * Removes a session's files. A failure is a WARN naming the errno, not a throw: what is left is
-   * staging no session claims, which the hourly sweep removes ({@link sweep}) - an end by a fact, the
-   * session being gone. No retry loop here: on the Linux hosts an unlink is not refused by an open
-   * handle, so a failure is a real fault (EACCES, EIO) that retrying in-line would not mend.
+   * Deletes every staged object of a session that has ended, listed by its prefix - so a part a
+   * re-send replaced and whose delete failed goes too. A failure is a WARN: what is left belongs to
+   * a session that no longer exists, which the sweep removes ({@link sweep}).
    */
-  private async removeFiles(id: string): Promise<void> {
-    for (const file of [this.dataPath(id), this.metaPath(id), `${this.metaPath(id)}.tmp`]) {
-      await fs.remove(file).catch((err) => {
-        this.logger.warn(`Upload staging ${file} not removed: ${String(err)}`);
-      });
+  private async deleteStagedPrefix(id: string): Promise<void> {
+    try {
+      const objects = await this.storage.listObjects(stagingPrefixOf(id));
+      await this.storage.deleteStaged(objects.map((o) => o.id));
+    } catch (err) {
+      this.logger.warn(
+        `Upload staging of session ${id} not removed - the sweep removes it: ${String(err)}`
+      );
     }
   }
 
-  /** Atomic: written beside, then renamed over, so a crash never leaves half a sidecar. */
-  private async persist(session: Session): Promise<void> {
-    const record: SessionRecord = {
-      id: session.id,
-      ownerId: session.ownerId,
-      ...(session.retentionClass ? { retentionClass: session.retentionClass } : {}),
-      totalBytes: session.totalBytes,
-      partBytes: session.partBytes,
-      ...(session.headerHex !== undefined ? { headerHex: session.headerHex } : {}),
-      ...(session.encoding ? { encoding: session.encoding } : {}),
-      createdAt: session.createdAt,
-      expiresAt: session.expiresAt,
-      received: session.received,
-      everReceived: session.everReceived === true || session.received.length > 0,
-      ...(session.intendedMediaId ? { intendedMediaId: session.intendedMediaId } : {}),
-      ...(session.completed ? { completed: session.completed } : {}),
-    };
-    const tmp = `${this.metaPath(session.id)}.tmp`;
-    await fs.writeJson(tmp, record);
-    await fs.move(tmp, this.metaPath(session.id), { overwrite: true });
-  }
-
-  private dataPath(id: string): string {
-    return this.confined(`${id}.data`, id);
-  }
-
-  private metaPath(id: string): string {
-    return this.confined(`${id}.json`, id);
-  }
-
-  /** Confines a path under the session directory (the id is a UUID, checked, and the result resolved). */
-  private confined(file: string, id: string): string {
-    if (!UUID_REGEX.test(id)) throw new BadRequestException('Invalid uploadId');
-    const resolved = path.resolve(this.dir, file);
-    if (!resolved.startsWith(path.resolve(this.dir) + path.sep)) {
-      throw new BadRequestException('Invalid upload path');
+  /** Deletes staged objects; a failure is a WARN naming them (the sweep or the disposal finishes). */
+  private async deleteStagedQuietly(keys: string[], what: string): Promise<void> {
+    try {
+      await this.storage.deleteStaged(keys);
+    } catch (err) {
+      this.logger.warn(`Upload staging: ${what} not removed: ${String(err)}`);
     }
-    return resolved;
   }
 }

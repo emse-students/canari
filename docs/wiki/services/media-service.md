@@ -1123,7 +1123,8 @@ last one lands.
 | The erased-owner record (`erasedOwners`) | Postgres since slice 1 (was in the same JSON) | every registering path | **yes, since slice 1** |
 | The daily budgets' reservations (bytes reserved, not yet registered) | Postgres since slice 2 (`media_upload_ledger`; was process memory) | every upload's admission | **yes, since slice 2** |
 | The uploads in flight (keep an erased-owner record past its window) | Postgres since slice 2 (`media_upload_ledger`; was process memory) | the sweep's trim of the records | **yes, since slice 2** |
-| Upload sessions (WP-S1): sidecars, staged parts, the open-session ledger | the `media_upload_sessions` volume + process memory | the session routes, their sweep | no - a part sent to the other replica finds no session |
+| Upload sessions (WP-S1): the session, its received parts, the open-session caps | Postgres since slice 3 (`media_upload_sessions`, `media_upload_session_parts`; was a sidecar per session on the `media_upload_sessions` volume + process memory) | the session routes, their sweep | **yes, since slice 3** |
+| The staged bytes of those sessions | the object store since slice 3, one object per part attempt under `upload-staging/` (was a sparse file on the same volume) | `complete`, the disposal, the staging sweep | **yes, since slice 3** |
 | Legacy chunk uploads: `chunks_temp/`, `chunkOwners`, the `.done` memos | the container's filesystem + process memory | the chunk routes, the erasure | no |
 | Live segments | the `live_segments` volume | the live routes, social-service's live sweep | no |
 | The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
@@ -1409,9 +1410,8 @@ with no such ERROR is a process that was KILLED. Why this fact, checked against 
 `upload-in-flight` row in the section that judges the erased-owner record and releases it in its
 `finally`; `forgetLapsedErasedOwners` reads the `upload-in-flight` rows of every replica. Every caller
 of a release function (uploads, chat holds, chunked sessions, upload sessions and their restore at
-boot) is unchanged. The upload sessions themselves are still per replica until slice 3: a session
-restored at boot puts its reservation back as a row of the NEW boot, and the old boot's rows are
-released by the fact above.
+boot) is unchanged. The upload sessions' own reservations are the SESSION's since slice 3 (below), so
+no restart puts one back.
 
 **Tests.** `media-index.spec.ts` (the ledger refused outside a section, in a section that did not
 load it, and under a non-pseudonym key; only a ledger section - or one with releases pending - reading
@@ -1436,6 +1436,107 @@ the STORE's ledger once every queued section committed (and that the replica's v
 `media.service.erased-owner.spec.ts` (a record kept while an upload admitted by
 ANOTHER replica runs, dropped once that process is gone); the boot spec round-trips a ledger row.
 
+### Slice 3: the upload sessions (built 2026-12-06)
+
+**What moved.** A resumable session (WP-S1, [media-streaming-upload](media-streaming-upload.md)) was a
+sidecar JSON and a sparse staging file on the `media_upload_sessions` volume, plus a map of open
+sessions, an in-flight set and a per-part mutex in the process: a part sent to the other replica found
+no session, and two replicas each judged the open-session caps on their own map. Now (migration
+`003_media_upload_sessions.sql`, additive):
+
+- **the session is a row** of `media_upload_sessions` (opener, declared size, part size, header or
+  encoding, the two windows' clocks, `touched`, the intended media id, the completion memo,
+  `completing_boot`), and **each received part a row** of `media_upload_session_parts` naming the
+  object its bytes are in and, for part 0, its first 20 bytes;
+- **the staged bytes are objects**, one per part ATTEMPT, `upload-staging/<session>/<index>-<uuid>`
+  (`upload-session-store.ts`). A re-sent part writes a NEW object and switches its row to it in one
+  statement, then deletes the object it replaced: a part is never rewritten in place, so a retry cut
+  midway leaves the received copy intact (the old design had to unmark the part while it was
+  rewritten, the torn-bytes window), and the object a `complete` reads is never changed under it;
+- **`complete` concatenates** the parts, read back from the store in order, into the media object
+  through the 5 MiB streaming client (`StorageService.putConcatenated`), checks the header against
+  part 0's recorded head, registers, writes the memo and deletes the parts;
+- **the reservation is the SESSION's.** `media_upload_ledger.session_id` (the same migration): the
+  daily-budget rows `init` reserves carry the session, and the ledger rule of slice 2 gains its second
+  fact - a row with a session is deleted by the next ledger section once that session is gone or
+  completed (`readLedger`, its `ended` rows, a DEBUG line: the ordinary release), whatever became of
+  the boot that wrote it; a row without one is still judged by its boot's liveness lock. An orderly
+  stop (`releaseBoot`) leaves session rows alone. So the restart's "put the reservation back" (the
+  `restore` flag of `reserveUploadBudget`) is gone: nothing is lost by a restart.
+
+**Who may change a session is decided on its row, under its row lock** (`SELECT ... FOR UPDATE`,
+`upload-session-store-postgres.ts`), each call one transaction:
+
+- `init` judges the open-session caps (four per member, the member's declared bytes, the staging
+  total) and inserts the row under ONE advisory lock (`MEDIA_UPLOAD_SESSIONS_LOCK`), every replica's
+  sessions counted - then reserves the budget, which refused deletes the row again. The row comes
+  first so the session-owned reservation is never read by a ledger section before its session exists;
+- `complete` CLAIMS the session: `completing_boot` = this replica's boot (slice 2's liveness lock).
+  While that boot's lock is granted, a part is refused (409, its object deleted by the PUT that wrote
+  it), a disposal is refused (`cancel` 409, the sweep and an expiry leave it), and a second `complete`
+  is 409. Once the lock is free the process that claimed it is gone, so the next caller takes the
+  claim over - a FACT, never a timer. A `complete` that fails gives its claim back in a `finally`.
+  **Changed contract, named:** two `complete`s of one session at once no longer wait for each other
+  (one process could chain them on a mutex; two replicas cannot): the second is a 409, which the client
+  already answers by re-reading the session (`resumableUpload.ts`), and a later `complete` gets the memo;
+- a part STARTED (`touched`, written before the body is read) holds the session for its whole window:
+  the short window of an untouched session no longer needs the process's in-flight set to see a first
+  part still arriving;
+- every disposal (cancel, expiry, erasure, refusal) deletes the row, then every object under the
+  session's prefix (so a replaced part whose delete failed goes too). `cancel` requires the session
+  not completed and an expiry requires it still expired, both judged on the locked row (`RemoveGuard`),
+  so a `complete` that renewed the window between a read and the delete is never undone.
+
+**Nothing staged outlives its session, by fact.** The PUT whose session ended while its bytes
+travelled deletes its own object; a disposal deletes the prefix; and the hourly sweep lists
+`upload-staging/`, groups the objects by session id and deletes those of sessions that have no row.
+A live session's objects are never judged by age, so a part in flight is never taken from under its
+PUT. The admin panel counts `upload-staging/` apart (`uploadStagingCount`/`Bytes`), never as
+untracked objects.
+
+**What a part costs now.** The S3 client holds a part whole to sign it (a part is at most 8 MiB, the
+WAF invariant), where the old design streamed it through 64 KiB buffers into a file. Bounded by the
+part, not the file; the 50 MiB streaming test of the old design is gone with the file it measured.
+
+**The volume.** Nothing writes `media_upload_sessions` any more. At boot the service removes the
+session files a build before this slice left there (`UploadSessionService.onModuleInit`): their
+sessions are not in Postgres, no replica can serve them (their clients get a 404 and open a new
+session, the protocol's own path), and each sidecar names its owner where the erasure no longer looks.
+The mount itself goes with slice 5, with the other two. A rollback to slice 2 loses the sessions open
+at that moment the same way (their clients reopen), and is otherwise unaffected: it ignores the new
+tables and the new column.
+
+**Backup.** Staged parts are objects, so they enter the object backup (a restic copy of Garage's data
+volume) like the media they become; the old volume was deliberately left out. They are ciphertext the
+service cannot read, deleted at the session's end, and age out of the backup with its retention - no
+principle is at stake (the encrypted media itself is backed up). **Named for slice 4:** that backup
+copies the raw `garage_data` volume, where objects are content-addressed blocks, so it can exclude no
+key prefix; "a `live/` prefix the object backup excludes" needs a mechanism this backup does not have
+(a second Garage instance on its own volume, or keeping the live segments out of Garage), to be decided
+with slice 4.
+
+**Not measured yet:** the concatenation against Garage itself (the specs stub the store; the
+`StorageService` calls were run once against an S3 server on 2026-12-06 - parts of 6 MiB, 1 MiB and
+3000 bytes concatenated byte for byte, a missing part refused - but not Garage). That is the dev
+reading below.
+
+**Tests.** `upload-session.service.spec.ts`, rewritten over the memory store (two services over one
+`MemoryIndexBackend` are two replicas; a killed boot is a dead process): the caps judged across two
+replicas, any replica taking the next part and completing, a re-sent part (sequential and concurrent)
+leaving the blob identical and no copy behind, a re-sent part cut midway leaving the received copy, a
+live claim refusing a part and a cancel, a dead boot's claim taken over by the other replica's part
+and `complete`, a part landing after a cancel deleted, the reservation surviving its boot's death and
+going with the session, the expiry never ending a session a live `complete` holds, the staging sweep
+deleting a gone session's objects and never a live one's, the legacy volume emptied at boot, the
+erasure cases of before (the claim makes the interleaved erasure end as `refused`), the crash windows
+(the intended id written before the store, a lost memo answering the same id). `media.service.member-budget.spec.ts`
+(a session's reservation through its boot's death and its end). `media-index.integration.spec.ts`
+against a real PostgreSQL: migration 003 applied twice; six inits racing on two pools, exactly four
+open; a live claim refusing another replica's part, removal and claim, then the claiming boot's
+session terminated and the claim taken over, the completion memo, a cancel refused on a completed
+session; a session's reservation kept through its boot's death with no `[LEDGER]` WARN and released
+at DEBUG once the session ends; an orderly stop keeping its sessions' reservations.
+
 ### The slices after it, in order
 
 Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
@@ -1445,18 +1546,23 @@ service stays `exclusive` until slice 5.
 2. **The process-local ledgers** - built above (2026-12-06): the two daily budgets' reservations and
    the uploads in flight are ledger rows written in the section of the check, released by the
    liveness lock of the boot that wrote them when its process dies.
-3. **The upload sessions** - the sidecar becomes a row (owner, size, parts received, state), the
-   open-session ledger a query on it, and the staged parts move to the object store as multipart
-   parts (Garage speaks S3 multipart), so any replica can take the next part and the
-   `media_upload_sessions` volume goes. The legacy chunk route (`chunks_temp`, `chunkOwners`) is
-   either moved the same way or retired if no client still uses it (measured first: its route logs).
+3. **The upload sessions** - built above (2026-12-06). Not as S3 multipart parts, as first written
+   here: S3 refuses a multipart part under 5 MiB except the last, and a chat reel's parts are 1 MiB
+   (`REEL_UPLOAD_PART_BYTES`); one object per part attempt has no such floor and makes a re-sent part
+   a switch of rows instead of a rewrite.
+   - **3b. The legacy chunk route** (`chunks_temp`, `chunkOwners`, the `.done` memos) - still its own
+     slice. Measured 2026-12-06 in the client rather than in the logs: it cannot be retired, because
+     the CURRENT client still calls it - `encryptAndUpload` (`frontend/src/lib/media.ts`) sends every
+     blob over the 8 MiB request budget through `upload/chunk/*`. So it moves: most simply onto the
+     session store (a chunk session is a session whose parts arrive in order), or the client moves to
+     the session route and the chunk route drains behind a floor ([legacy-compatibility](../legacy-compatibility.md)).
 4. **The live segments** - to the object store, under a `live/` prefix the object backup excludes
    (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md) item 11). Not Postgres:
    bytes in `auth_db` would enter `pg_dump`, and D2 says replays are NEVER backed up
    ([live-replays](../live-replays.md)); not a volume both replicas mount. The replay purge already
    deletes by prefix, and the backup's exclusion is asserted the way `backup-sources.test.sh` asserts the
    volume's today.
-5. **The flip** - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
+5. **The flip** (after 3b and 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
    longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
    shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
    `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and (per slice 4) `live_segments`

@@ -44,6 +44,8 @@ import {
   type UnstampedFile,
 } from './media-index';
 import { typeormSynchronize } from '../typeorm-synchronize';
+import { PostgresUploadSessionStore } from './upload-session-store-postgres';
+import type { UploadSessionStore } from './upload-session-store';
 
 /**
  * The advisory lock every section takes: one fixed 64-bit key, `canari/media/index` folded to a
@@ -72,6 +74,8 @@ const RELATIONS: ReadonlyArray<readonly [name: string, file: string]> = [
   ['media_index_marks', '001_media_index.sql'],
   ['media_upload_ledger', '002_media_upload_ledger.sql'],
   ['media_replica_boot_seq', '002_media_upload_ledger.sql'],
+  ['media_upload_sessions', '003_media_upload_sessions.sql'],
+  ['media_upload_session_parts', '003_media_upload_sessions.sql'],
 ];
 
 /** What the replica does when its liveness lock is lost, and the lock space (a spec isolates its own). */
@@ -125,8 +129,9 @@ export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: Pool
     user: env.DB_USERNAME,
     password: env.DB_PASSWORD,
     database: env.DB_DATABASE,
-    // Sections run one at a time per process; the second connection serves the boot's checks.
-    max: 2,
+    // Sections run one at a time per process; the upload sessions' transactions (slice 3) run beside
+    // them - a part recorded while a section holds its connection - and the boot's checks need one.
+    max: 4,
     // TCP keepalive: a half-open connection (a host gone without a FIN) fails a section instead of
     // stalling it until the kernel gives up on its own.
     keepAlive: true,
@@ -177,6 +182,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   private livenessLost = false;
   /** Set when the liveness connection has ended: {@link close} must not wait on it again. */
   private livenessEnded = false;
+  /** The upload sessions' rows (slice 3), on the same pool and liveness namespace. */
+  readonly sessions: UploadSessionStore;
 
   constructor(
     private readonly pool: Pool,
@@ -184,6 +191,7 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   ) {
     this.lockNamespace = options.lockNamespace ?? MEDIA_LIVENESS_LOCK_NAMESPACE;
     this.onLivenessLost = options.onLivenessLost ?? (() => process.exit(1));
+    this.sessions = new PostgresUploadSessionStore(pool, this.lockNamespace);
   }
 
   /**
@@ -256,7 +264,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
 
   async releaseBoot(bootId: number): Promise<number> {
     const { rowCount } = await this.pool.query(
-      'DELETE FROM media_upload_ledger WHERE boot_id = $1::integer',
+      // A session's reservation is the session's, not this boot's: it outlives the process.
+      'DELETE FROM media_upload_ledger WHERE boot_id = $1::integer AND session_id IS NULL',
       [bootId]
     );
     return rowCount ?? 0;
@@ -316,12 +325,14 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
 
   /**
    * Under the index lock: DELETES the ledger rows of every boot whose liveness lock no session holds,
-   * and reads the rest - one statement, so what is handed to the section is exactly what survived.
+   * and the rows of upload sessions that are gone or completed (slice 3: a session's reservation
+   * belongs to the session, whatever boot wrote it), and reads the rest - one statement, so what is
+   * handed to the section is exactly what survived.
    */
   private async readLedger(
     client: PoolClient,
     bootId: number
-  ): Promise<{ ledger: LedgerRow[]; reclaimed: LedgerRow[] }> {
+  ): Promise<{ ledger: LedgerRow[]; reclaimed: LedgerRow[]; ended: LedgerRow[] }> {
     // THIS replica's own lock first: a FACT read at every section that writes the ledger for a
     // reason of its own, not a late event. Free, every other replica reads this boot as dead - the
     // section refuses (its transaction rolls back) and the owner is told.
@@ -339,30 +350,39 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       throw err;
     }
     const { rows } = await client.query<{
-      fate: 'dead' | 'live';
+      fate: 'dead' | 'ended' | 'live';
       id: string;
       boot_id: number;
       kind: LedgerKind;
       owner_key: string;
       bytes: string;
       issued_at: string | null;
+      session_id: string | null;
     }>(
-      `WITH dead AS (
+      `WITH gone AS (
          DELETE FROM media_upload_ledger r
-         WHERE NOT EXISTS (
-           SELECT 1 FROM pg_locks l
-           WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
-             AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-             AND l.classid = $1::integer::oid AND l.objid = r.boot_id::oid)
-         RETURNING id, boot_id, kind, owner_key, bytes, issued_at)
-       SELECT 'dead' AS fate, id, boot_id, kind, owner_key, bytes, issued_at FROM dead
+         WHERE CASE WHEN r.session_id IS NULL
+           THEN NOT EXISTS (
+             SELECT 1 FROM pg_locks l
+             WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
+               AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+               AND l.classid = $1::integer::oid AND l.objid = r.boot_id::oid)
+           ELSE NOT EXISTS (
+             SELECT 1 FROM media_upload_sessions s
+             WHERE s.id = r.session_id AND s.completed_media_id IS NULL)
+         END
+         RETURNING id, boot_id, kind, owner_key, bytes, issued_at, session_id)
+       SELECT CASE WHEN session_id IS NULL THEN 'dead' ELSE 'ended' END AS fate,
+              id, boot_id, kind, owner_key, bytes, issued_at, session_id FROM gone
        UNION ALL
-       SELECT 'live', id, boot_id, kind, owner_key, bytes, issued_at FROM media_upload_ledger
-       WHERE id NOT IN (SELECT id FROM dead)`,
+       SELECT 'live', id, boot_id, kind, owner_key, bytes, issued_at, session_id
+       FROM media_upload_ledger
+       WHERE id NOT IN (SELECT id FROM gone)`,
       [this.lockNamespace]
     );
     const ledger: LedgerRow[] = [];
     const reclaimed: LedgerRow[] = [];
+    const ended: LedgerRow[] = [];
     for (const r of rows) {
       const row: LedgerRow = {
         id: r.id,
@@ -371,10 +391,11 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         ownerKey: r.owner_key,
         bytes: seqOf(r.bytes),
         issuedAt: r.issued_at === null ? null : seqOf(r.issued_at),
+        sessionId: r.session_id,
       };
-      (r.fate === 'dead' ? reclaimed : ledger).push(row);
+      (r.fate === 'dead' ? reclaimed : r.fate === 'ended' ? ended : ledger).push(row);
     }
-    return { ledger, reclaimed };
+    return { ledger, reclaimed, ended };
   }
 
   /** Runs `fn` in one transaction holding the index lock; rolls back on any throw. */
@@ -697,12 +718,12 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         return [r.owner_key, r.erased_at === null ? null : seqOf(r.erased_at)];
       });
 
-      const { ledger, reclaimed } =
+      const { ledger, reclaimed, ended } =
         ledgerOf === null
-          ? { ledger: null, reclaimed: [] }
+          ? { ledger: null, reclaimed: [], ended: [] }
           : await this.readLedger(client, ledgerOf);
 
-      const writes = body({ items, erasedOwners, whole, ledger, reclaimed });
+      const writes = body({ items, erasedOwners, whole, ledger, reclaimed, ended });
       if (writes.ledger.deletes.length > 0) {
         await client.query('DELETE FROM media_upload_ledger WHERE id = ANY($1::uuid[])', [
           writes.ledger.deletes,
@@ -710,10 +731,11 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       }
       if (writes.ledger.inserts.length > 0) {
         await client.query(
-          `INSERT INTO media_upload_ledger (id, boot_id, kind, owner_key, bytes, issued_at)
-           SELECT r.id, r."bootId", r.kind, r."ownerKey", r.bytes, r."issuedAt"
+          `INSERT INTO media_upload_ledger (id, boot_id, kind, owner_key, bytes, issued_at, session_id)
+           SELECT r.id, r."bootId", r.kind, r."ownerKey", r.bytes, r."issuedAt", r."sessionId"
            FROM jsonb_to_recordset($1::jsonb)
-             AS r(id uuid, "bootId" integer, kind text, "ownerKey" text, bytes bigint, "issuedAt" bigint)`,
+             AS r(id uuid, "bootId" integer, kind text, "ownerKey" text, bytes bigint,
+                  "issuedAt" bigint, "sessionId" uuid)`,
           [JSON.stringify(writes.ledger.inserts)]
         );
       }
