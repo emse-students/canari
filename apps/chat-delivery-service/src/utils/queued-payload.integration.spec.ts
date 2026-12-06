@@ -3,7 +3,7 @@
  * purge, the retention and the collector, through the service's own methods and SQL.
  *
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL`, which CI's `test-chat-delivery-integration` job sets (and which
- * refuses a skip); without it the file reports as skipped rather than passing. It builds its own throwaway schema (the
+ * refuses a skip); without it the file reports as skipped rather than passing. It builds its own throwaway database and schema (the
  * entities through `synchronize`, and migration 034 against a pre-034 table), so it needs nothing
  * else and touches nothing else. Redis is a stub: every device is OFFLINE, so every record is kept
  * for the pull, and Firebase is not initialised, so nothing is pushed.
@@ -116,21 +116,48 @@ const ENTITIES = [
   GroupLastMessage,
 ];
 
-/** A throwaway schema on the test database, dropped afterwards. */
-async function schemaSource(schema: string, synchronize: boolean): Promise<DataSource> {
+/** The test URL pointed at another database of the same server. */
+function urlForDatabase(database: string): string {
+  const u = new globalThis.URL(URL as string);
+  u.pathname = `/${database}`;
+  return u.toString();
+}
+
+/**
+ * A throwaway DATABASE (named `name`) holding a schema of the same name, dropped afterwards by
+ * `dropIsolatedDatabase`. A database of its own, and not only a schema, because migration 034's
+ * `CREATE INDEX CONCURRENTLY` waits for EVERY older transaction of the WHOLE database, whichever
+ * schema it works in: on a cold server, the other spec files' slow first `synchronize`
+ * transactions (parallel jest workers) held it past the migration's 5 s `lock_timeout` and
+ * cancelled it. Nothing but this suite runs in its database, so there is nothing to wait for.
+ */
+async function schemaSource(name: string, synchronize: boolean): Promise<DataSource> {
   const admin = new DataSource({ type: 'postgres', url: URL });
   await admin.initialize();
-  await admin.query(`CREATE SCHEMA ${schema}`);
+  await admin.query(`CREATE DATABASE ${name}`);
   await admin.destroy();
+  const own = urlForDatabase(name);
+  const setup = new DataSource({ type: 'postgres', url: own });
+  await setup.initialize();
+  await setup.query(`CREATE SCHEMA ${name}`);
+  await setup.destroy();
   const ds = new DataSource({
     type: 'postgres',
-    url: URL,
+    url: own,
     entities: synchronize ? ENTITIES : [],
     synchronize,
-    extra: { options: `-c search_path=${schema}` },
+    extra: { options: `-c search_path=${name}` },
   });
   await ds.initialize();
   return ds;
+}
+
+/** Drops the database `schemaSource` created, once its own connection is closed. */
+async function dropIsolatedDatabase(name: string): Promise<void> {
+  const admin = new DataSource({ type: 'postgres', url: URL });
+  await admin.initialize();
+  await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  await admin.destroy();
 }
 
 maybe('migration 034 (queued_payload) against PostgreSQL', () => {
@@ -170,6 +197,7 @@ maybe('migration 034 (queued_payload) against PostgreSQL', () => {
   afterAll(async () => {
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
+    await dropIsolatedDatabase(schema);
   }, 60_000);
 
   it('leaves the existing rows exactly as they were: inline proto, no payload', async () => {
@@ -317,6 +345,7 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     jest.restoreAllMocks();
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
+    await dropIsolatedDatabase(schema);
   }, 60_000);
 
   beforeEach(async () => {
