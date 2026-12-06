@@ -14,7 +14,7 @@ jest.mock('axios');
 describe('AvatarService - a known outage is asked by spaced probes', () => {
   const config = {
     get: (name: string, fallback?: string) =>
-      name === 'MIGALLERY_API_KEY' ? 'k' : (fallback ?? ''),
+      name === 'MIGALLERY_AVATAR_API_KEY' ? 'k' : (fallback ?? ''),
   } as unknown as ConfigService;
   const id = (n: number) => `user-${n}`;
   const failure = (status?: number, code?: string) =>

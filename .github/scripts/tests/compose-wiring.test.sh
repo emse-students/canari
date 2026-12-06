@@ -461,7 +461,8 @@ DEV_ABSENT_KEYS="
   call-service:CLOUDFLARE_TURN_TTL_SECONDS
   chat-delivery-service:TURN_URL chat-delivery-service:TURN_USERNAME
   chat-delivery-service:TURN_CREDENTIAL
-  chat-delivery-service:MIGALLERY_API_KEY chat-delivery-service:MIGALLERY_API_URL
+  chat-delivery-service:MIGALLERY_API_KEY chat-delivery-service:MIGALLERY_PREVIEW_API_KEY
+  chat-delivery-service:MIGALLERY_API_URL
 "
 
 printf '\nthe dev estate forwards what production forwards:\n'
