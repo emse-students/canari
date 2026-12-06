@@ -252,7 +252,7 @@ async function claimDestination(
 }
 
 /** Push notification token management and Firebase Cloud Messaging dispatch. */
-@RouteParams({ targetUserId: 'opaque', mediaId: 'opaque', deviceId: 'opaque' })
+@RouteParams({ targetUserId: 'opaque', mediaId: 'opaque' })
 @Controller()
 export class PushController {
   private readonly logger = new Logger(PushController.name);
