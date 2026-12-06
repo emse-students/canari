@@ -2593,11 +2593,21 @@ export class IndexedDbStorage implements IStorage {
   }
 
   /** See {@link IStorage.settleOwedRekey}. */
-  async settleOwedRekey(fromId: string): Promise<void> {
-    return this.transact<void>(STORE_META, 'readwrite', (tx, resolve, reject) => {
-      tx.objectStore(STORE_META).delete(OWED_REKEY_PREFIX + fromId);
-      tx.oncomplete = () => resolve();
+  async settleOwedRekey(fromId: string, toId: string): Promise<boolean> {
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<boolean>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      let deleted = false;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId?: string } | undefined;
+        if (held?.toId !== toId) return;
+        store.delete(key);
+        deleted = true;
+      };
+      tx.oncomplete = () => resolve(deleted);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
   }
 

@@ -1626,12 +1626,16 @@ ordering above is what holds there.
   "deleted here" mark (`wasConversationDeleted`), and the decisions that read feeds are followed by
   the `inFlight` claim with no await in between. An entry that is gone, or no longer addressed to the
   lane's group, is skipped and logged; one id is never on the wire from two lanes. Only the LEADER
-  tab moves rows (below), and the leader's own move cannot race its own lane either: the group is in
-  `moving` from before the storage write until everything after it landed, the lane reads the entry's
-  group LAST and checks `moving` synchronously before it claims (a read older than the commit is
-  answered `moved`, not sent), and a moved entry a lane had ALREADY claimed is detected after the
-  write (`already in flight for the old group`, WARN): the re-key then stays owed and the old group
-  is kept (`follow-failed`) until that send settles, carried across redo passes. An entry whose store row now names ANOTHER group answers `moved` (not `gone`): it is not settled,
+  tab moves rows (below), and the leader's own move cannot race its own lane either, by a proof rather than an
+  ordering argument: `performRekey` bumps a per-group GENERATION in the continuation of its write,
+  before any other await; the lane reads the generation before its store reads and compares it after
+  them, synchronously, before it claims, and a change answers `moved`. After a commit one of two
+  continuations runs first: the move's (the generation changed, the lane refuses) or the lane's (it
+  claims, and the move's own check right after finds the id in `inFlight`, WARNs `already in flight
+  for the old group` and keeps the re-key owed and the old group, `follow-failed`, until that send
+  settles - carried across redo passes). A read that preceded the commit cannot dodge both. `moving`
+  (a per-group COUNT: two moves of one group really overlap, and the first to finish must not clear
+  the mark) additionally refuses a claim for the whole duration of a move. An entry whose store row now names ANOTHER group answers `moved` (not `gone`): it is not settled,
   its waiters stay, and the lane of the group it belongs to settles it (a notification reply is told
   the truth, not "failed").
   - **a DM re-key moves the entries, in the leader only, from a durable record.**
@@ -1645,7 +1649,11 @@ ordering above is what holds there.
     both per account and wiped with it). Per-key records, not one JSON blob, because a read-modify-write
     of one object from several tabs loses updates and a WebView flushes `localStorage` lazily. The
     record is resolved to its FINAL target through the records already owed (A -> B then B -> C owes
-    C for A; `finalRekeyTarget`), at record time and again at redo. A follower tab then asks the leader
+    C for A; `finalRekeyTarget`), at record time and again at redo, and THE NEWEST RE-KEY WINS
+    (`planRekeyRecord`): recording X -> Y re-points every owed record whose chain ended at X, or
+    drops it when it would loop back (A -> B owed, then B -> A: only B -> A stays), so the iteration
+    order of a redo can never let the older move undo the newer. The settle is a COMPARE-AND-DELETE
+    on the target the pass was given, so a pass that finished A -> B never erases a newer A -> C. A follower tab then asks the leader
     for a flush and answers `forwarded`; the leader calls `IStorage.moveOutboxEntries(from, to)` - ONE
     statement (SQLite, `UPDATE ... RETURNING`, so the ids are exactly the rows moved) or ONE readwrite
     transaction (IndexedDB), rewriting `conversationId` and clearing the held clock (`nextAttemptAt:

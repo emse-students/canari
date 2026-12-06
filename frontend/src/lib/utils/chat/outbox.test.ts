@@ -266,8 +266,10 @@ function makeStorage(seed: OutboxEntry[] = []) {
       owed.set(from, { ...held, attempts: held.attempts + 1 });
       return held.attempts + 1;
     }),
-    settleOwedRekey: vi.fn(async (from: string) => {
+    settleOwedRekey: vi.fn(async (from: string, to: string) => {
+      if (owed.get(from)?.toId !== to) return false;
       owed.delete(from);
+      return true;
     }),
     // The durable "deleted here" mark (SQLite): only what a test marks.
     _deleted: deleted,
@@ -7254,7 +7256,7 @@ describe('outbox - entries follow their conversation', () => {
     await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
     await moveDirectConversationRows('g2', 'g3', rowsStorage(storage), 'device-key');
     restore();
-    expect(owedOf(storage)).toEqual({ g1: 'g2', g2: 'g3' });
+    expect(owedOf(storage)).toEqual({ g1: 'g3', g2: 'g3' });
 
     await outbox.flush();
     await outboxIdle();
@@ -7286,6 +7288,112 @@ describe('outbox - entries follow their conversation', () => {
     await outbox.flush();
     expect(storage._map.get('m1')!.conversationId).toBe('g1');
     expect(owedOf(storage)).toEqual({ g1: 'g2' });
+  });
+
+  it('two moves of one group overlap: the first to finish does not clear the mark while the second still runs', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    sendable.add('g1');
+    sendable.add('g2');
+    const gates: Array<() => void> = [];
+    const realMove = storage.moveOutboxEntries;
+    let calls = 0;
+    storage.moveOutboxEntries = vi.fn(async (from: string, to: string) => {
+      const n = calls++;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      // The first move finds nothing to do; the second is the one still in flight.
+      return n === 0 ? [] : realMove(from, to);
+    }) as any;
+    const first = moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    const second = moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+
+    gates[0]();
+    await first;
+    // Move 2 still runs: a lane of g1 must not claim the entry it still finds there.
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.filter((c: unknown[]) => c[0] === 'g1')).toEqual([]);
+
+    gates[1]();
+    await second;
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g2', 'm1'],
+    ]);
+  });
+
+  it('a stale read answered AFTER the move finished is refused by the generation, not by the mark', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    sendable.add('g1');
+    // g2 is not sendable: no lane of g2 claims the entry meanwhile, so only the generation can stop g1.
+    let answerStale!: (group: string | null) => void;
+    const staleRead = new Promise<string | null>((resolve) => {
+      answerStale = resolve;
+    });
+    // Every read of the group hangs until released: the lane's read is the one waiting.
+    const realRead = storage.getOutboxEntryGroup;
+    let released = false;
+    storage.getOutboxEntryGroup = vi.fn((id: string) =>
+      released ? realRead(id) : staleRead
+    ) as any;
+    void outbox.flush();
+    await outboxIdle();
+
+    // The whole move completes, `moving` is empty again, and only THEN does the stale read answer.
+    const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    expect(moved.outbox).toBe('followed');
+    // Quiet: every pass the move raised (the flush's redo) has finished, so `moving` is empty too.
+    await vi.waitFor(() => expect(owedOf(storage)).toEqual({}));
+    await outboxIdle();
+    released = true;
+    answerStale('g1');
+    await outboxIdle();
+
+    expect(mlsService.sendMessage.mock.calls.filter((c: unknown[]) => c[0] === 'g1')).toEqual([]);
+  });
+
+  it('a pass that finished g1 -> g2 does not erase a newer g1 -> g9 recorded while it ran: the redo honours it', async () => {
+    const { storage, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    const realMove = storage.moveOutboxEntries;
+    let recordedNewer = false;
+    storage.moveOutboxEntries = vi.fn(async (from: string, to: string) => {
+      const ids = await realMove(from, to);
+      if (!recordedNewer) {
+        recordedNewer = true;
+        await storage.recordOwedRekey('g1', 'g9');
+      }
+      return ids;
+    }) as any;
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await outboxIdle();
+    // The first pass's settle (g1 -> g2) found a different stored target and deleted nothing: with an
+    // unconditional delete the newer re-key would have been erased with it.
+    const settles = (storage.settleOwedRekey as ReturnType<typeof vi.fn>).mock;
+    expect(settles.calls[0]).toEqual(['g1', 'g2']);
+    await expect(settles.results[0].value).resolves.toBe(false);
+    outbox.dispose();
+  });
+
+  it('the newest re-key wins: g1 -> g2 owed, then g2 -> g1, never leaves the older one to undo it', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([
+      textEntry('mA', 'g1', 100),
+      textEntry('mB', 'g2', 101),
+    ]);
+    sendable.add('g1');
+    const restore = asFollowerTab();
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await moveDirectConversationRows('g2', 'g1', rowsStorage(storage), 'device-key');
+    restore();
+    expect(owedOf(storage)).toEqual({ g2: 'g1' });
+
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]]).sort()).toEqual([
+      ['g1', 'mA'],
+      ['g1', 'mB'],
+    ]);
+    expect(owedOf(storage)).toEqual({});
   });
 
   it('a reel take whose sends move names the joined group for them, in the live take and in a sent record', async () => {

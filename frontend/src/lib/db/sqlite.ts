@@ -2297,8 +2297,12 @@ export class SqliteStorage implements IStorage {
   }
 
   /** See {@link IStorage.settleOwedRekey}. */
-  async settleOwedRekey(fromId: string): Promise<void> {
-    await this.db.execute('DELETE FROM owed_rekeys WHERE from_id = $1', [fromId]);
+  async settleOwedRekey(fromId: string, toId: string): Promise<boolean> {
+    const rows: any[] = await this.db.select(
+      'DELETE FROM owed_rekeys WHERE from_id = $1 AND to_id = $2 RETURNING from_id',
+      [fromId, toId]
+    );
+    return rows.length > 0;
   }
 
   /**

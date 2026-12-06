@@ -79,7 +79,7 @@ import {
 } from '$lib/utils/chat/outboxMirror';
 import { onConversationStored } from '$lib/db/conversationStored';
 import { registerGroupFollower, type RekeyOutcome } from './groupFollowers';
-import { finalRekeyTarget } from './owedRekeys';
+import { finalRekeyTarget, planRekeyRecord } from './owedRekeys';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -1127,7 +1127,17 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
    * write until everything after it landed). A lane that read its entry under such a group does not
    * claim it - read synchronously, with no await before the claim, so it needs no lock and no wait.
    */
-  const moving = new Set<string>();
+  const moving = new Map<string, number>();
+  /**
+   * Per old group: how many times a move's write has COMMITTED here, bumped by `performRekey` in the
+   * continuation of that write, before any other await. A lane reads it before its store reads and
+   * compares it after, synchronously, before `inFlight.add` (`flushOne`): a change means a move
+   * committed in between, whatever order the store answered in. The proof, by cases on which
+   * continuation runs first after the commit: the move's (the counter is bumped, the lane sees it and
+   * answers `moved`) or the lane's (it claims, and the move's own check right after finds the id in
+   * `inFlight` and keeps the re-key owed). A read that preceded the commit cannot dodge both.
+   */
+  const rekeyGeneration = new Map<string, number>();
   /**
    * Per old group: the moved entries a lane had ALREADY claimed (on the wire for the old group) when the
    * move committed. Carried to the redo, which must not close the re-key while any is still in flight.
@@ -3536,6 +3546,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       // in between, so what this lane sends is an entry that stood in THIS group when it looked.
       let storedGroup: string | null = null;
       let deletedHere = false;
+      // Read BEFORE the store reads below and compared after them (see `rekeyGeneration`).
+      const generationBefore = rekeyGeneration.get(terminalId) ?? 0;
       if (storage) {
         try {
           // THE GROUP IS READ LAST: the claim below follows this read with no await, and a move that
@@ -3567,7 +3579,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         // (the store answered before the write landed), so it cannot be trusted to say the entry still
         // stands in this group. Checked synchronously and answered `moved` - not settled, and the next
         // flush sends whatever the move left (a failed move leaves its owed record for that flush).
-        if (moving.has(terminalId)) {
+        if (moving.has(terminalId) || (rekeyGeneration.get(terminalId) ?? 0) !== generationBefore) {
           log(
             `[OUTBOX] ${entry.id.slice(0, 8)}... its group ${terminalId.slice(0, 8)}... is being re-keyed right now - not sent from it`
           );
@@ -4387,12 +4399,16 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     let target = toId;
     let recorded = true;
     try {
-      const owed = await storage.getOwedRekeys();
-      target = finalRekeyTarget([...owed, { fromId, toId, attempts: 0 }], fromId);
-      if (target === fromId) {
+      const plan = planRekeyRecord(await storage.getOwedRekeys(), fromId, toId);
+      if (plan.target === null) {
         log(`${tag}: the owed re-keys loop back onto the old group - nothing to move`);
         return 'followed';
       }
+      target = plan.target;
+      // THE NEWEST RE-KEY WINS: a record whose chain ended at this old group is rewritten to the new
+      // target, or dropped when it would loop back (A -> B owed, then B -> A: A's entries stay on A).
+      for (const r of plan.rewrite) await storage.recordOwedRekey(r.fromId, r.toId);
+      for (const r of plan.drop) await storage.settleOwedRekey(r.fromId, r.toId);
       await storage.recordOwedRekey(fromId, target);
     } catch (e) {
       recorded = false;
@@ -4405,7 +4421,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       requestLeaderOutboxFlush();
       return 'forwarded';
     }
-    return performRekey(fromId, target, tag);
+    return performRekey(fromId, target, target, tag);
   }
 
   /**
@@ -4420,11 +4436,15 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
   async function performRekey(
     fromId: string,
     toId: string,
+    recordedTo: string,
     tag: string,
     redo = false
   ): Promise<RekeyOutcome> {
     if (!storage || disposed) return 'unfollowed';
-    moving.add(fromId);
+    // A COUNT, not a mark: two moves of one group really overlap (concurrent flushes each redo the
+    // owed re-keys, a boot merge can land during a redo), and the first to finish must not clear the
+    // mark while the second still runs.
+    moving.set(fromId, (moving.get(fromId) ?? 0) + 1);
     try {
       let movedIds: string[];
       try {
@@ -4435,6 +4455,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         );
         return 'storage-failed';
       }
+      // THE COMMIT, observed: bumped first, before any other await (see `rekeyGeneration`).
+      rekeyGeneration.set(fromId, (rekeyGeneration.get(fromId) ?? 0) + 1);
       // An entry a lane had already claimed is on the wire for the old group: it cannot be called
       // back. The record and the old group are KEPT (follow-failed) until that send settles - the
       // next flush finds nothing left to move and finishes - and the line accuses it.
@@ -4449,14 +4471,18 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       }
       const followed = await followMoved(fromId, toId, movedIds, tag, redo);
       if (!followed || racing.length > 0) return 'follow-failed';
-      await storage.settleOwedRekey(fromId).catch((e: unknown) => {
+      // COMPARE-AND-DELETE on the target this pass was given: a newer record for the same group
+      // (recorded while this ran) is not erased.
+      await storage.settleOwedRekey(fromId, recordedTo).catch((e: unknown) => {
         log(
           `${tag}: the owed record could not be dropped (the next flush redoes a no-op): ${String(e)}`
         );
       });
       return 'followed';
     } finally {
-      moving.delete(fromId);
+      const left = (moving.get(fromId) ?? 1) - 1;
+      if (left > 0) moving.set(fromId, left);
+      else moving.delete(fromId);
     }
   }
 
@@ -4481,10 +4507,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       const tag = `[OUTBOX] owed re-key ${record.fromId.slice(0, 8)}... -> ${target.slice(0, 8)}...`;
       try {
         if (target === record.fromId) {
-          await storage.settleOwedRekey(record.fromId);
+          await storage.settleOwedRekey(record.fromId, record.toId);
           continue;
         }
-        const outcome = await performRekey(record.fromId, target, tag, true);
+        const outcome = await performRekey(record.fromId, target, record.toId, tag, true);
         log(`${tag}: redone by the flush - ${outcome}`);
         if (outcome === 'followed') continue;
         const attempts = await storage.bumpOwedRekeyAttempts(record.fromId);

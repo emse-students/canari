@@ -183,9 +183,19 @@ describe.each([
     const storage = await open();
     await storage.recordOwedRekey('g1', 'g2');
     await storage.recordOwedRekey('g3', 'g4');
-    await storage.settleOwedRekey('g1');
+    expect(await storage.settleOwedRekey('g1', 'g2')).toBe(true);
     expect((await storage.getOwedRekeys()).map((r) => r.fromId)).toEqual(['g3']);
     await storage.clear();
+    expect(await storage.getOwedRekeys()).toEqual([]);
+  });
+
+  it('settles by compare-and-delete: a stale target leaves a newer record for the same group', async () => {
+    const storage = await open();
+    await storage.recordOwedRekey('g1', 'g2');
+    await storage.recordOwedRekey('g1', 'g9');
+    expect(await storage.settleOwedRekey('g1', 'g2')).toBe(false);
+    expect(await storage.getOwedRekeys()).toEqual([{ fromId: 'g1', toId: 'g9', attempts: 0 }]);
+    expect(await storage.settleOwedRekey('g1', 'g9')).toBe(true);
     expect(await storage.getOwedRekeys()).toEqual([]);
   });
 

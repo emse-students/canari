@@ -1289,8 +1289,12 @@ export interface IStorage {
   getOwedRekeys(): Promise<OwedRekey[]>;
   /** Counts one redo pass that did not finish `fromId`'s re-key; returns the new count (0 if no record). */
   bumpOwedRekeyAttempts(fromId: string): Promise<number>;
-  /** Drops the owed re-key of `fromId`: its entries moved and everything that follows landed. */
-  settleOwedRekey(fromId: string): Promise<void>;
+  /**
+   * Drops the owed re-key of `fromId` - COMPARE-AND-DELETE: only where the stored target is still
+   * `toId`, so a pass that finished `A -> B` never erases a newer `A -> C` recorded meanwhile. Resolves
+   * whether it deleted.
+   */
+  settleOwedRekey(fromId: string, toId: string): Promise<boolean>;
   /** Remove a queued entry (after a confirmed send or a permanent failure). */
   deleteOutboxEntry(id: string): Promise<void>;
 
