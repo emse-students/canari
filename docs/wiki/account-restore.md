@@ -94,7 +94,7 @@ thief later. Two rules close it:
   equal the row's `tokenId` (`isLiveSessionOf(..., tokenId)`), the value `rotate` moves at every
   refresh - or be the one the last rotation replaced, for as long as a refresh still answers it
   (until the current one is proven received, `isPreviousTokenAnswerable`, one predicate for both,
-  judged by the receipt rule here since a refresh that declares it already hands that holder the current token;
+  the one rule a refresh applies, so the registration grants that holder nothing a refresh does not;
   [sessions](sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)). The grace token is accepted because a
   start runs its refresh and this registration side by side, and a refresh already hands that
   token's holder the current one: the window grants nothing the refresh does not. A copy the

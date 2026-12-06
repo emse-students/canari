@@ -94,8 +94,8 @@ import {
 
 /**
  * The query parameter by which this refresh declares the receipt protocol; its twin is
- * `REFRESH_RECEIPT_PARAM` in `apps/core-service/src/auth/refresh-transport.ts`, which reads anything
- * but this exact value as the 60 s clock.
+ * `REFRESH_RECEIPT_PARAM` in `apps/core-service/src/auth/refresh-transport.ts`, which labels anything
+ * but this exact value `clock` on its log lines - a label since 2026-12-06, never a rule.
  */
 export const REFRESH_RECEIPT_PARAM = 'receipt';
 /** The declaring value - see {@link REFRESH_RECEIPT_PARAM}. */
@@ -1579,10 +1579,11 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   //
   // `receipt=1` DECLARES that this code takes part in the receipt protocol - it publishes the access
   // token only after the rotated refresh token is durable, and a web tab refreshes under the
-  // cross-tab lock (`withRefreshLock`) - so the server may answer the previous token until the current
-  // one is used. A tab still running a bundle older than this one sends nothing and is judged by the
-  // 60 s clock it was built against (docs/wiki/sessions.md). The declaration and the behaviour ship in
-  // one bundle, which is why it is this code that says it and not a version the server compares.
+  // cross-tab lock (`withRefreshLock`) - which is what makes the server's proof of receipt mean
+  // "durable". Since 2026-12-06 the server judges every client by that one rule and only LABELS its
+  // lines with the declaration (`protocol=`), so a replay line says which builds it came from
+  // (docs/wiki/sessions.md). The declaration and the behaviour ship in one bundle, which is why it is
+  // this code that says it and not a version the server compares.
   const endpoint =
     `${coreUrl()}/api/auth/refresh` +
     `?clientVersion=${encodeURIComponent(getClientAppVersion())}` +

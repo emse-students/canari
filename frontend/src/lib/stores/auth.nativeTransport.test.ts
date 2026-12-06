@@ -35,7 +35,7 @@ vi.mock('$lib/stores/user', () => ({
   clearUserLocally: vi.fn(),
 }));
 
-const { refresh, setToken, getToken } = await import('$lib/stores/auth');
+const { refresh, setToken, getToken, SessionExpiredError } = await import('$lib/stores/auth');
 
 function jwtWith(exp: number): string {
   return 'h.' + btoa(JSON.stringify({ sub: 'user-1', exp })) + '.s';
@@ -170,9 +170,9 @@ describe('the refresh credential a native runtime carries itself', () => {
     expect(url).toMatch(/[?&]clientVersion=[^&\s]+/);
   });
 
-  it('declares the receipt protocol on every refresh, so the server answers by the receipt and not the clock', async () => {
-    // Without it the server judges the previous token by the 60 s clock kept for bundles older than
-    // this one - a lost rotation answer older than that would sign this client out again.
+  it('declares the receipt protocol on every refresh, so the server labels its lines by the build', async () => {
+    // A label since 2026-12-06 (one rule judges every client): it is what tells a replay line from an
+    // old build apart from one from this code, so a refresh that stops sending it blinds the reading.
     usesBodyRefreshTransport.mockReturnValue(false);
     fetchMock.mockResolvedValue(rotation(true));
 
@@ -180,6 +180,36 @@ describe('the refresh credential a native runtime carries itself', () => {
 
     const [url] = fetchMock.mock.calls[0] as [string];
     expect(url).toMatch(/[?&]receipt=1(&|$)/);
+  });
+
+  // THE LOST ANSWER (production, 2026-12-02 and 2026-12-05): iOS freezes the app with the rotation in
+  // flight and the connection dies, so the server rotated and the answer never arrived. The client's
+  // half of the protocol is to KEEP the credential it sent and present it again: the server answers
+  // that previous token with the current one until the current one is proven received - and the
+  // proof is the use of an access token this client never published.
+  it('keeps the credential it sent when the rotation answer is lost, publishes nothing, and presents it again', async () => {
+    fetchMock.mockImplementationOnce(async () => {
+      events.push('request');
+      throw new TypeError('Load failed');
+    });
+
+    const lost = refresh();
+    await expect(lost).rejects.toBeDefined();
+    await expect(lost).rejects.not.toBeInstanceOf(SessionExpiredError);
+    expect(writeNativeRefreshToken).not.toHaveBeenCalled();
+
+    // Hours later: the server answers the previous token from the grace with the CURRENT one.
+    fetchMock.mockImplementation(async () => {
+      events.push('request');
+      return rotation(true);
+    });
+    await expect(refresh()).resolves.toContain('.');
+
+    const headers = fetchMock.mock.calls.map(
+      ([, init]) => (init?.headers as Record<string, string> | undefined)?.['X-Canari-Refresh']
+    );
+    expect(new Set(headers)).toEqual(new Set(['stored-credential']));
+    expect(events.at(-1)).toBe('write:rotated-credential');
   });
 
   it('survives a server that sends no credential back, and does not pretend it stored one', async () => {

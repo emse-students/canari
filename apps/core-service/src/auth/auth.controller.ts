@@ -1029,9 +1029,9 @@ export class AuthController {
       throw new UnauthorizedException('Session revoked or expired - please log in again');
     }
 
-    // WHICH RULE ANSWERS THE PREVIOUS TOKEN is what the client's own code declares, never a version
-    // guessed from `clientVersion`: an old web tab (never reloaded on a deploy) and an old native
-    // build keep the 60 s clock they were built against (`RefreshProtocol`).
+    // WHAT THE CLIENT DECLARES is a label on the answer and replay lines, never a rule: since
+    // 2026-12-06 one rule judges the previous token for every client (`RefreshProtocol`), and the
+    // label says whether a line came from an old web tab or an old native build.
     const protocol = refreshProtocolOf(receipt);
     const result = await this.authSessions.rotate(sessionId, payload.jti, protocol, client);
     if (result.status === 'device-revoked') {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
-  import { Plus, X } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import { Euro, Plus, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
 
@@ -20,9 +21,26 @@
      * an input that changes no price is worse than no input.
      */
     pricedByGrid?: boolean;
+    /**
+     * Switches the form's payment on - the SAME state the payment switch sets, never a second path.
+     * Given only where payment may be switched on (not an anonymous form, not an association kind
+     * that sells nothing): when absent, no "add a price" offer is drawn.
+     */
+    onEnablePayment?: () => void;
   }
 
-  let { item, showPriceModifier = false, pricedByGrid = false }: Props = $props();
+  let { item, showPriceModifier = false, pricedByGrid = false, onEnablePayment }: Props = $props();
+
+  /** The offer: payment is off, and nothing else says why no option can carry a price. */
+  const offersPrice = $derived(!showPriceModifier && !pricedByGrid && !!onEnablePayment);
+
+  function enablePayment() {
+    Log.d(
+      'ChoiceOptionsEditor',
+      `payment switched on from the options of ${item.id ?? 'a question'}`
+    );
+    onEnablePayment?.();
+  }
 
   const priced = $derived(showPriceModifier && !pricedByGrid);
 
@@ -59,6 +77,15 @@
     <p class="border-accent/40 bg-accent/5 text-text-muted rounded-xl border px-3 py-2 text-xs">
       {m.form_builder_priced_by_grid()}
     </p>
+  {/if}
+
+  {#if offersPrice}
+    <div class="text-xs" data-testid="option-price-offer">
+      <Button variant="link" onclick={enablePayment}>
+        <Euro size={14} class="mr-1 inline align-text-bottom" />{m.form_builder_option_add_price()}
+      </Button>
+      <p class="text-text-muted mt-0.5">{m.form_builder_option_add_price_hint()}</p>
+    </div>
   {/if}
 
   <div class="space-y-2 sm:space-y-2.5">

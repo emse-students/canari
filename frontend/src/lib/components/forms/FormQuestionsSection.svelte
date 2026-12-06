@@ -3,6 +3,7 @@
   import FormBuilder from './FormBuilder.svelte';
   import FormSection from './FormSection.svelte';
   import AddQuestionWizard from './AddQuestionWizard.svelte';
+  import PriceChoicePreview from './PriceChoicePreview.svelte';
   import type { MembershipTier } from '$lib/associations/api';
   import type { FormationOption } from '$lib/pricing/criteriaOptions';
   import { AUTHORABLE_QUESTION_TYPES } from '$lib/forms/questionTypes';
@@ -29,7 +30,10 @@
   interface Props {
     /** The questions, mutated in place. */
     items: any[];
-    /** Whether questions may carry a price supplement. */
+    /**
+     * Whether questions may carry a price supplement. Bound: the options editor's "add a price to
+     * an option" offer turns it on (see `canEnablePayment`), the payment switch's own state.
+     */
     requiresPayment: boolean;
     /**
      * Ids of the questions the pricing grid discriminates on. Their per-option supplements are
@@ -37,6 +41,16 @@
      * charge it twice.
      */
     gridQuestionIds?: string[];
+    /**
+     * Whether the payment switch itself may be turned on (`paymentMayBeEnabled`): only then does a
+     * choice question offer "add a price to an option". False (the default) draws no offer.
+     */
+    canEnablePayment?: boolean;
+    /**
+     * The form's single price in euros, which turns on the "price for these choices" preview under
+     * the list. Null (the default) for a form priced by a grid or not paid: no preview.
+     */
+    previewBasePrice?: number | null;
     /** Cotisation tiers of the beneficiary association, for a question's audience condition. */
     tiers?: MembershipTier[];
     /** Formation values in use, for a question's audience condition. */
@@ -94,8 +108,10 @@
 
   let {
     items = $bindable(),
-    requiresPayment,
+    requiresPayment = $bindable(),
     gridQuestionIds = [],
+    canEnablePayment = false,
+    previewBasePrice = null,
     tiers = [],
     formations = [],
     imageUploadFn,
@@ -199,6 +215,12 @@
     items = copy;
   }
 
+  /** The offer's gesture: the very state the payment switch sets, written once for both pages. */
+  function enablePayment() {
+    Log.d('FormQuestionsSection', 'payment switched on from the options of a question');
+    requiresPayment = true;
+  }
+
   function handleDragOver(e: DragEvent, index: number) {
     e.preventDefault();
     dropIndex = index;
@@ -243,6 +265,7 @@
           onRemove={() => removeItem(i)}
           showPriceModifier={requiresPayment}
           pricedByGrid={gridQuestionIds.includes(items[i]?.id)}
+          onEnablePayment={canEnablePayment ? enablePayment : undefined}
           {offerChoiceNotes}
           questionIndex={numbers.get(_item.id) ?? i + 1}
           onMoveUp={() => moveItem(i, 'up')}
@@ -311,3 +334,7 @@
     onAdd={addQuestion}
   />
 </FormSection>
+
+{#if previewBasePrice !== null && requiresPayment}
+  <PriceChoicePreview {items} basePrice={previewBasePrice} />
+{/if}
