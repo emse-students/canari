@@ -12,10 +12,47 @@
  * Bumped whenever a message below changes shape. Two builds never share a worker (its URL is
  * content-hashed per build), so a mismatch is a defect and is accused, never negotiated.
  */
-export const MLS_HOST_PROTOCOL = 1;
+export const MLS_HOST_PROTOCOL = 2;
 
-/** The `SharedWorker` name. One per origin today; the account binding is slice 2 (wiki). */
-export const MLS_HOST_WORKER_NAME = 'canari-mls';
+/** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
+export const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
+
+/**
+ * The `SharedWorker` name of one account: one worker per account, so a tab of account B never
+ * attaches to account A's worker (a worker's identity is its URL AND its name). The worker reads its
+ * account back from this name ({@link accountKeyOfWorkerName}).
+ */
+export function mlsHostWorkerName(accountKey: string): string {
+  return `${MLS_HOST_WORKER_NAME_PREFIX}${accountKey}`;
+}
+
+/** The account a worker was named for, or `null` for a name this module did not build. */
+export function accountKeyOfWorkerName(name: string): string | null {
+  if (!name.startsWith(MLS_HOST_WORKER_NAME_PREFIX)) return null;
+  const key = name.slice(MLS_HOST_WORKER_NAME_PREFIX.length);
+  return key.length > 0 ? key : null;
+}
+
+/** The channel the workers of every build of this origin use to order a deploy window (wiki). */
+export const MLS_HOST_CHANNEL = 'canari-mls-host';
+
+/**
+ * What crosses {@link MLS_HOST_CHANNEL}. Only workers post here, and only an OWNER answers:
+ * - `successor-waiting`: a worker queued behind the owner locks, naming its build;
+ * - `owner`: a worker just became owner - every waiter announces itself again in answer;
+ * - `superseded`: the owner, whose build the server serves, tells the waiter `to` it is not; the
+ *   waiter stands down only if its own read of the served build agrees.
+ */
+export type HostChannelMessage =
+  | { kind: 'successor-waiting'; workerId: string; build: string }
+  | { kind: 'owner'; workerId: string; build: string }
+  | { kind: 'superseded'; to: string; workerId: string; build: string };
+
+/** The slice of `BroadcastChannel` the worker uses (it never delivers to its own poster). */
+export interface HostChannel {
+  postMessage(message: HostChannelMessage): void;
+  addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+}
 
 /**
  * The lock that makes ONE writer of the MLS state: the same name the leader tab takes
@@ -46,8 +83,21 @@ export const MLS_HOST_TAB_LOCK_PREFIX = 'canari-mls-tab-alive:';
  * - `owner`: BOTH locks are held; only now may state be loaded or written.
  * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Terminal:
  *   nothing is written again by this worker.
+ * - `retiring`: the owner heard a waiter of the build the server serves, its own build not being
+ *   it; nothing new starts, in-flight work settles
+ *   (slice 3), then both locks go.
+ * - `retired`: the locks are released to the served build. Terminal; its tabs reload into it.
+ * - `superseded`: the server serves another build than this worker's, so it never owns (it does
+ *   not even queue).
+ *   Terminal; its tabs reload.
  */
-export type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost';
+export type MlsHostPhase =
+  | 'waiting-for-lock'
+  | 'owner'
+  | 'lost'
+  | 'retiring'
+  | 'retired'
+  | 'superseded';
 
 /** What a tab draws from. Grows with the slices (groups, readiness, unlock); versioned as a whole. */
 export interface MlsHostSnapshot {
@@ -76,7 +126,19 @@ export const VIEW_BOUND_OPS: ReadonlySet<MlsHostOp> = new Set<MlsHostOp>();
 export type MlsHostRefusal = 'stale-view' | 'unknown-op' | 'worker-gone' | 'failed';
 
 export type TabToHost =
-  | { protocol: number; kind: 'hello'; tabId: string; build: string; tabLock: string }
+  | {
+      protocol: number;
+      kind: 'hello';
+      tabId: string;
+      /**
+       * The build this tab runs: SvelteKit's `version` (`$app/env`), the name `/_app/version.json`
+       * carries, so it compares with the served build. The worker's build is its first hello's.
+       */
+      build: string;
+      tabLock: string;
+      /** The account this tab is signed in as; a worker of another account refuses it. */
+      accountKey: string;
+    }
   | { protocol: number; kind: 'snapshot-request' }
   | {
       protocol: number;
@@ -109,8 +171,16 @@ export type HostToTab =
         | { ok: false; refusal: MlsHostRefusal; detail: string };
     }
   | { protocol: number; kind: 'protocol-mismatch'; expected: number; got: number }
-  /** The worker cannot serve (its alive lock was refused: its death would be unprovable). */
-  | { protocol: number; kind: 'unavailable'; reason: string };
+  /**
+   * The worker cannot serve this tab: its alive lock was refused (its death would be unprovable), or
+   * the tab is of another account (the worker name was built wrong), or the scope cannot host one
+   * (no Web Locks, or a worker not named for an account).
+   */
+  | {
+      protocol: number;
+      kind: 'unavailable';
+      reason: 'alive-lock-refused' | 'other-account' | 'not-hostable';
+    };
 
 /**
  * The slice of `LockManager` the host and its tabs use, so tests drive both over one lock model

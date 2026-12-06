@@ -111,12 +111,36 @@ is a defect, accused at `error`, and never a quiet switch to the tab model.
   BOTH; a steal that lands anyway (its thief took the serving lock first) rejects the worker's lock
   request, and the worker goes `lost` for good - it writes nothing again and lets the serving lock
   go (first adversarial review of slice 1).
-- **Between two builds that both have the worker, the deploy window ends by an ORDER** (slice 2). A
-  waiting worker announces its build (`appVersion`) on the `canari-mls-host` channel; a holder whose
-  build is OLDER drains (its in-flight work settles, its final checkpoint lands), releases the locks
-  and tells its tabs to reload into the served build. A holder whose build is NEWER tells the waiter's
-  tabs to reload instead. Versions are totally ordered, so the hand-over cannot ping-pong; equal
-  versions (a local dev build) never displace each other.
+- **Between two builds that both have the worker, the build the server serves NOW decides the deploy
+  window, never an order of versions** (slice 2, `mlsHostCore.ts`). The first draft ordered builds
+  by `compareSemver`, and its adversarial review broke it twice: production may be ROLLED BACK to an
+  older release (the newest build is then the stale one, and its tabs would reload for ever), and
+  the lock queue grants in ARRIVAL order, so retiring "to the newer build" handed the lock to
+  whoever queued first - possibly an older one. The fact used instead is the one the stale-build
+  recovery already reads: `/_app/version.json` (`staleBuild.ts`, `readServedVersion`), compared with
+  the build a worker runs (SvelteKit's `version`, named by its first tab's `hello`). Read at each
+  decision, never remembered:
+  - **a worker whose build is not served never QUEUES** for the locks: it goes `superseded` at once
+    and its tabs reload into the served build. Only a served build can ever be granted the locks,
+    so the arrival order of the queue cannot hand them to a stale one;
+  - a queued worker announces `successor-waiting { workerId, build }` on `canari-mls-host`; one that
+    becomes OWNER announces `owner`, and every waiter answers it by announcing itself again - so a
+    waiter that spoke before anyone owned is heard by the next owner, by an event, never a retry;
+  - the OWNER answers an announcement from its own read of the served build: the waiter's build is
+    served and its own is not - it goes `retiring` (slice 3 drains here), releases both locks and
+    goes `retired`, terminal; its own build is served and the waiter's is not - it posts
+    `superseded { to }`; anything else (the same build, or two stale ones) - neither displaces;
+  - a waiter told `superseded` stands down only if ITS OWN read says its build is no longer served:
+    a word from an owner that has since died, or that read a server since redeployed, is not a fact;
+  - only a QUEUED worker listens or speaks: one that never queued (a stale build, a refused alive
+    lock, no hello yet) has nothing to offer, and an owner must never retire to it;
+  - **the served build unreadable decides nothing**: offline or a transport failure is evidence
+    about the network, never about the build. A starting worker then queues as the build its tab was
+    just served (that page IS the evidence), and an owner keeps what it has.
+    The channel carries no account, on purpose: a stale owner of ANY account retires to a waiter of the
+    served build, since the build is a fact about the origin. The reload of `retired` and
+    `superseded` tabs is slice 3's, through the stale-build recovery's once-per-build record (so a
+    shell the server keeps serving old cannot loop); slice 2 publishes the phase.
 - **The FIRST deploy (an old build with no worker) has no such order**, and its cost is stated
   rather than hidden. An old leader tab hears nothing on `canari-mls-host`, so the new worker waits
   until that tab closes or reloads. Meanwhile (slice 3): a new-build tab whose worker is
@@ -135,8 +159,11 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   saying hello and holds while attached (`canari-mls-tab-alive:<tabId>`). The worker queues on it:
   the grant means the tab closed, crashed or was discarded, and its port leaves the broadcast - a
   fact, never a goodbye a dying tab cannot send. Answered by **`welcome`**: the worker's id, its alive
-  lock's name, and the SNAPSHOT `{ version, phase, ... }`; or by **`unavailable`** when the worker
-  could not take its own alive lock (its death would be unprovable, so it serves nobody). The tab
+  lock's name, and the SNAPSHOT `{ version, phase, ... }`; or by **`unavailable`** with a typed
+  reason: `alive-lock-refused` (its death would be unprovable, so it serves nobody),
+  `other-account` (the hello names another account than the worker's), or `not-hostable` (a scope
+  without Web Locks, or a worker not named for an account - the entry builds its core at the first
+  `connect`, never at load, and answers every hello rather than leave a tab waiting). The tab
   takes the snapshot in the very handler of the welcome, so an update queued right behind it finds
   the snapshot it follows (a defect the tests caught in review, 2026-12-06). A call made before the
   welcome is refused `not-open`: a tab that has drawn nothing has no view to act on.
@@ -226,11 +253,18 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    yet, so the worker is not even bundled): with the switch on, the worker would take the leader
    lock from every tab's election, so the switch's revival condition is slice 3. The boot only logs
    the capability, the population reading for the rollout.
-2. **The deploy-window order** above, and the account binding (one worker per account: the worker's
-   `name` carries the account key). The owner locks stay origin-wide names (`canari-tab-leader`,
-   `canari-tab-serving`), as the leader-tab model has them today, so a second account's worker
-   WAITS behind the first account's; slice 2 decides whether the lock names take the account key
-   (two accounts open at once) or that wait is kept and shown.
+2. **The deploy-window order** above, and the account binding. **One worker per account**: the
+   worker's `name` is `canari-mls:<accountKey>` (`mlsHostWorkerName`), so a tab of account B never
+   attaches to account A's worker and can never be served A's state; the `hello` carries the
+   account key too and a worker refuses a tab of another account (`unavailable`, `other-account`),
+   the defect that would mean the name was built wrong. The key is never logged. **The owner locks
+   stay origin-wide** (`canari-tab-leader`, `canari-tab-serving`) - the recommended, reversible
+   option, decided 2026-12-06 under the owner's absence rule and written here: it keeps the first
+   deploy's exclusion with an old leader tab, which knows only those names, and it is what the
+   leader-tab model does today (a second account's tab cannot lead either). So a second account's
+   worker of the same build WAITS while the first account has a tab open (a STALE owner of either
+   account retires to a served one: the build is a fact about the origin); two accounts served at
+   once would need the lock names to take the account key once no build without the worker can still be open.
 3. **The MLS client moves into the worker**, the three page workers inline, the socket, the persister,
    the outbox; tabs call it. The switch goes on for dev here.
    **Slice 3 cannot ship until "a worker killed before its welcome" is answered** (the open question

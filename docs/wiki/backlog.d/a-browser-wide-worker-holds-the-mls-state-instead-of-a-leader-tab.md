@@ -9,7 +9,8 @@ browser-wide unlock** ([decisions](../decisions/owner-decisions-of-2026-12-06.md
 charter principle 1 cited there). **The feasibility is measured and the design is written:
 [mls-shared-worker](../frontend/mls-shared-worker.md) is the reference from now on; where this entry
 and that page disagree, the page wins.** Slice 1 (the shell, the locks, the versioned snapshot, the
-death proof, `SHARED_WORKER_MLS_COMPILED = false`) is built; slices 2 to 5 remain
+death proof, `SHARED_WORKER_MLS_COMPILED = false`) and slice 2 (the deploy window decided by the served build,
+one worker per account, the owner locks kept origin-wide) are built; slices 3 to 5 remain
 ([the slices](../frontend/mls-shared-worker.md#the-slices)).
 
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with

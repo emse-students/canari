@@ -10,18 +10,28 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { actAs, fakeLockManager, settle } from '../tabLeaderDocuments.test-helper';
+import {
+  FakeBroadcastChannel,
+  actAs,
+  deliverBroadcasts,
+  fakeLockManager,
+  settle,
+} from '../tabLeaderDocuments.test-helper';
 import { chooseMlsHostCapability } from './mlsHostCapability';
-import { MlsHostConnection } from './mlsHostConnection';
+import { MlsHostConnection, MlsHostUnavailableError } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
 import { startMlsHost } from './mlsHostStart';
 import {
   MLS_HOST_ALIVE_LOCK_PREFIX,
+  MLS_HOST_CHANNEL,
   MLS_HOST_PROTOCOL,
   MLS_HOST_TAB_LOCK_PREFIX,
   MLS_STATE_OWNER_LOCK,
   MLS_STATE_SERVING_LOCK,
   VIEW_BOUND_OPS,
+  accountKeyOfWorkerName,
+  mlsHostWorkerName,
+  type HostChannel,
   type HostLocks,
   type HostPort,
   type MlsHostOp,
@@ -58,12 +68,28 @@ function portPair(hostDoc: number, tabDoc: number) {
   return { tabEnd: ends.tab, hostEnd: ends.host, drop };
 }
 
+/** The account every test tab and worker is of, unless a case says otherwise. */
+const ACCOUNT = 'account-1';
+
+/**
+ * What `/_app/version.json` answers right now, shared by every worker of a case: a deploy or a
+ * rollback is a test assigning `build`; `null` is a server the worker cannot read.
+ */
+type Server = { build: string | null };
+
 function startWorker(
   browser: Browser,
   doc: number,
-  options: { build?: string; locks?: HostLocks; start?: boolean } = {}
+  options: {
+    build?: string;
+    locks?: HostLocks;
+    start?: boolean;
+    server?: Server;
+    accountKey?: string;
+  } = {}
 ): { core: MlsHostCore; logs: string[] } {
   const logs: string[] = [];
+  const server = options.server ?? { build: null };
   const core = actAs(
     doc,
     () =>
@@ -71,14 +97,23 @@ function startWorker(
         locks: options.locks ?? browser.locks,
         log: (line) => logs.push(line),
         workerId: `worker-${doc}`,
-        build: options.build ?? '1.9.1',
+        accountKey: options.accountKey ?? ACCOUNT,
+        // The shared model of the browser's channel: delivered on a TASK, closed by `kill`.
+        channel: new FakeBroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
+        readServedBuild: async () => server.build,
       })
   );
-  if (options.start !== false) void actAs(doc, () => core.start());
+  if (options.start !== false) void actAs(doc, () => core.start(options.build ?? '1.9.1'));
   return { core, logs };
 }
 
-async function openTab(browser: Browser, core: MlsHostCore, workerDoc: number, tabDoc: number) {
+async function openTab(
+  browser: Browser,
+  core: MlsHostCore,
+  workerDoc: number,
+  tabDoc: number,
+  build = '1.9.1'
+) {
   const { tabEnd, hostEnd, drop } = portPair(workerDoc, tabDoc);
   actAs(workerDoc, () => core.connect(hostEnd));
   const logs: string[] = [];
@@ -91,7 +126,8 @@ async function openTab(browser: Browser, core: MlsHostCore, workerDoc: number, t
         locks: browser.locks,
         log: (line) => logs.push(line),
         tabId: `tab-${tabDoc}`,
-        build: '1.9.1',
+        build,
+        accountKey: ACCOUNT,
         onWorkerGone: () => {
           gone += 1;
         },
@@ -115,6 +151,7 @@ function holdUntilDeath(browser: Browser, doc: number, name: string): void {
 
 afterEach(() => {
   (VIEW_BOUND_OPS as Set<MlsHostOp>).clear();
+  FakeBroadcastChannel.reset();
 });
 
 describe('one owner, proved by locks taken before any state', () => {
@@ -256,7 +293,7 @@ describe('deaths are proved by locks, never by silence', () => {
     };
     const { core } = startWorker(browser, WORKER, { locks: refusing });
     const a = await openTab(browser, core, WORKER, TAB_A);
-    await expect(a.opened).rejects.toThrow('unavailable');
+    await expect(a.opened).rejects.toMatchObject({ reason: 'alive-lock-refused' });
     expect(browser.isHeld()).toBe(false);
   });
 
@@ -338,6 +375,7 @@ describe('a tab is a versioned view', () => {
       log: () => undefined,
       tabId: 't',
       build: '1.9.1',
+      accountKey: ACCOUNT,
     });
     expect(await connection.call('describe')).toMatchObject({ ok: false, refusal: 'not-open' });
   });
@@ -373,6 +411,7 @@ describe('a tab is a versioned view', () => {
       log: (line) => logs.push(line),
       tabId: 't',
       build: '1.9.1',
+      accountKey: ACCOUNT,
     });
     const opened = connection.open();
     await settle();
@@ -416,6 +455,7 @@ describe('a tab is a versioned view', () => {
       log: (line) => logs.push(line),
       tabId: 't',
       build: '1.9.1',
+      accountKey: ACCOUNT,
     });
     const opened = connection.open();
     await settle();
@@ -454,6 +494,7 @@ describe('a tab is a versioned view', () => {
           log: (line) => logs.push(line),
           tabId: 't',
           build: '1.9.1',
+          accountKey: ACCOUNT,
         })
     );
     const opened = actAs(TAB_A, () => connection.open());
@@ -511,12 +552,12 @@ describe('a tab is a versioned view', () => {
     };
 
     const started = actAs(TAB_A, () =>
-      startMlsHost('t', '1.9.1', {
+      startMlsHost('t', '1.9.1', ACCOUNT, {
         createWorker: () => ({ port: tabEnd, addEventListener: () => undefined }),
         locks: browser.locks,
       })
     );
-    await expect(started).rejects.toThrow('unavailable');
+    await expect(started).rejects.toMatchObject({ reason: 'alive-lock-refused' });
     await settle();
     expect(portClosed).toBe(true);
     // The tab lock is free again: nothing of the refused start is held.
@@ -553,6 +594,258 @@ describe('a tab is a versioned view', () => {
       },
     ]);
     expect(logs.some((line) => line.includes('ERROR protocol mismatch'))).toBe(true);
+  });
+});
+
+describe('a deploy window ends on the build the server serves now, never on an order of versions', () => {
+  const THIRD_WORKER = 902;
+  /** Channel messages are tasks and lock grants microtasks: run both until nothing moves. */
+  async function settleAll(): Promise<void> {
+    for (let i = 0; i < 6; i++) {
+      await deliverBroadcasts();
+      await drain();
+    }
+  }
+
+  it('a worker whose build is not served never queues for the locks', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b2' };
+    const owner = startWorker(browser, WORKER, { build: 'b2', server });
+    await settleAll();
+    const stale = startWorker(browser, OTHER_WORKER, { build: 'b1', server });
+    const tab = await openTab(browser, stale.core, OTHER_WORKER, TAB_B, 'b1');
+    await settleAll();
+    expect(stale.core.currentSnapshot().phase).toBe('superseded');
+    expect(tab.connection.snapshot()?.phase).toBe('superseded');
+    expect(owner.core.currentSnapshot().phase).toBe('owner');
+    expect(browser.queued()).toBe(0);
+    expect(browser.grants()).toBe(1);
+  });
+
+  it('a stale worker alone never takes the free locks: nobody owns rather than a stale build', async () => {
+    const browser = fakeLockManager();
+    const stale = startWorker(browser, WORKER, { build: 'b1', server: { build: 'b2' } });
+    await settleAll();
+    expect(stale.core.currentSnapshot().phase).toBe('superseded');
+    expect(browser.isHeld()).toBe(false);
+    expect(browser.grants()).toBe(0);
+  });
+
+  it('a served waiter that spoke before anyone owned is heard by the first owner, through its answer', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    // An old build's leader tab: holds both locks and hears nothing on the channel.
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_OWNER_LOCK);
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_SERVING_LOCK);
+    const early = startWorker(browser, WORKER, { build: 'b1', server, accountKey: 'account-2' });
+    await settleAll();
+    // Deploy b2: its worker queues behind `early` and announces to a channel where nobody owns.
+    server.build = 'b2';
+    const fresh = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(early.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    expect(fresh.core.currentSnapshot().phase).toBe('waiting-for-lock');
+
+    // The old tab closes: `early` (queued first) owns, announces it, `fresh` answers, `early` retires.
+    browser.kill({ id: OLD_LEADER_TAB });
+    await settleAll();
+    expect(early.core.currentSnapshot().phase).toBe('retired');
+    expect(fresh.core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('after a deploy, the owner of the old build retires to a waiter of the served one', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    const old = startWorker(browser, WORKER, { build: 'b1', server });
+    const tab = await openTab(browser, old.core, WORKER, TAB_A, 'b1');
+    await settleAll();
+    expect(tab.connection.snapshot()?.phase).toBe('owner');
+
+    server.build = 'b2';
+    const fresh = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(old.core.currentSnapshot().phase).toBe('retired');
+    expect(tab.connection.snapshot()).toEqual({ version: 3, phase: 'retired' });
+    expect(fresh.core.currentSnapshot().phase).toBe('owner');
+    expect(browser.serving()).toBe(true);
+  });
+
+  it('after a ROLLBACK, the owner of the newer build retires to the older served one', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b2' };
+    const newer = startWorker(browser, WORKER, { build: 'b2', server });
+    await settleAll();
+    server.build = 'b1';
+    const rolledBack = startWorker(browser, OTHER_WORKER, { build: 'b1', server });
+    await settleAll();
+    expect(newer.core.currentSnapshot().phase).toBe('retired');
+    expect(rolledBack.core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('a stale waiter queued ahead of the served one never owns: the lock reaches the served build', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    const owner = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    // Queued while b1 is still served: a second worker of the same build (another account).
+    const twin = startWorker(browser, OTHER_WORKER, {
+      build: 'b1',
+      server,
+      accountKey: 'account-2',
+    });
+    await settleAll();
+    expect(twin.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    // Deploy b2; its worker queues behind the twin, which the FIFO queue serves first.
+    server.build = 'b2';
+    const fresh = startWorker(browser, THIRD_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('retired');
+    // The twin got the lock first, owned, and retired to b2 the moment b2 answered its announcement.
+    expect(twin.core.currentSnapshot().phase).toBe('retired');
+    expect(fresh.core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('the same served build never displaces the owner, whatever the account', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    const owner = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    const other = startWorker(browser, OTHER_WORKER, {
+      build: 'b1',
+      server,
+      accountKey: 'account-2',
+    });
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('owner');
+    expect(other.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    expect(owner.logs.some((line) => line.includes('neither displaces'))).toBe(true);
+  });
+
+  it('a waiter told it is superseded checks the served build itself: a dead or stale word does not move it', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_OWNER_LOCK);
+    const waiter = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    const liar = actAs(OLD_FOLLOWER_TAB, () => new FakeBroadcastChannel(MLS_HOST_CHANNEL));
+    const superseded = { kind: 'superseded', to: `worker-${WORKER}`, workerId: 'x', build: 'b0' };
+    actAs(OLD_FOLLOWER_TAB, () => liar.postMessage(superseded));
+    await settleAll();
+    expect(waiter.core.currentSnapshot().phase).toBe('waiting-for-lock');
+
+    server.build = 'b2';
+    actAs(OLD_FOLLOWER_TAB, () => liar.postMessage(superseded));
+    await settleAll();
+    expect(waiter.core.currentSnapshot().phase).toBe('superseded');
+    expect(browser.queued()).toBe(0);
+  });
+
+  it('a worker that never queued says nothing on the channel, so no owner can retire to it', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_OWNER_LOCK);
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_SERVING_LOCK);
+    const refusing: HostLocks = {
+      request: (name, options, callback) =>
+        name.startsWith(MLS_HOST_ALIVE_LOCK_PREFIX)
+          ? Promise.reject(new Error('refused'))
+          : browser.locks.request(name, options, callback),
+    };
+    const broken = startWorker(browser, OTHER_WORKER, { build: 'b2', server, locks: refusing });
+    const listener = actAs(THIRD_WORKER, () => new FakeBroadcastChannel(MLS_HOST_CHANNEL));
+    const heard: unknown[] = [];
+    listener.addEventListener('message', (event) => heard.push(event.data));
+    const owner = startWorker(browser, WORKER, { build: 'b1', server });
+    browser.kill({ id: OLD_LEADER_TAB });
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('owner');
+    expect(broken.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    expect(
+      heard.filter((m) => (m as { workerId: string }).workerId === `worker-${OTHER_WORKER}`)
+    ).toEqual([]);
+  });
+
+  it('the served build unreadable decides nothing: a starting worker queues, an owner keeps the lead', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: null };
+    const owner = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    const other = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('owner');
+    expect(other.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    expect(owner.logs.some((line) => line.includes('served build unreadable, kept'))).toBe(true);
+  });
+
+  it('a new owner that dies mid hand-over leaves the lock to the next served worker, not to the retired one', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    const old = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    server.build = 'b2';
+    startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(old.core.currentSnapshot().phase).toBe('retired');
+    browser.kill({ id: OTHER_WORKER });
+    await settleAll();
+    expect(browser.isHeld()).toBe(false);
+    // The next tab of the served build starts a fresh worker, which owns.
+    const next = startWorker(browser, THIRD_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(next.core.currentSnapshot().phase).toBe('owner');
+    expect(old.core.currentSnapshot().phase).toBe('retired');
+  });
+
+  it('an old election tab queued at a retire takes the lead first: the served worker waits behind it (the first deploy)', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: 'b1' };
+    const old = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_OWNER_LOCK);
+    server.build = 'b2';
+    const fresh = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    expect(old.core.currentSnapshot().phase).toBe('retired');
+    expect(fresh.core.currentSnapshot().phase).toBe('waiting-for-lock');
+    browser.kill({ id: OLD_LEADER_TAB });
+    await settleAll();
+    expect(fresh.core.currentSnapshot().phase).toBe('owner');
+  });
+});
+
+describe('one worker per account', () => {
+  it('the worker name carries the account, and reads back to it', () => {
+    expect(mlsHostWorkerName('account-7')).toBe('canari-mls:account-7');
+    expect(accountKeyOfWorkerName(mlsHostWorkerName('account-7'))).toBe('account-7');
+    expect(accountKeyOfWorkerName('canari-mls')).toBeNull();
+    expect(accountKeyOfWorkerName('canari-mls:')).toBeNull();
+  });
+
+  it('a tab of another account is refused, and never welcomed with this account state', async () => {
+    const browser = fakeLockManager();
+    const { core, logs } = startWorker(browser, WORKER);
+    const { tabEnd, hostEnd } = portPair(WORKER, TAB_A);
+    actAs(WORKER, () => core.connect(hostEnd));
+    const stranger = actAs(
+      TAB_A,
+      () =>
+        new MlsHostConnection({
+          port: tabEnd,
+          locks: browser.locks,
+          log: () => undefined,
+          tabId: 'stranger',
+          build: '1.9.1',
+          accountKey: 'account-2',
+        })
+    );
+    const refused = await actAs(TAB_A, () => stranger.open()).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MlsHostUnavailableError);
+    expect((refused as MlsHostUnavailableError).reason).toBe('other-account');
+    expect(stranger.snapshot()).toBeNull();
+    expect(
+      logs.some((line) => line.includes('ERROR hello tab=stranger is of another account'))
+    ).toBe(true);
+    expect(logs.some((line) => line.includes('account-2'))).toBe(false);
   });
 });
 

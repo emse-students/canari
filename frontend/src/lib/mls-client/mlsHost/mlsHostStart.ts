@@ -1,7 +1,7 @@
 import MlsHostWorker from '$lib/workers/mlsHost.sharedworker?sharedworker';
 import { appendLog } from '$lib/utils/sessionLog';
 import { MlsHostConnection } from './mlsHostConnection';
-import { MLS_HOST_WORKER_NAME, type HostLocks, type HostPort } from './mlsHostProtocol';
+import { mlsHostWorkerName, type HostLocks, type HostPort } from './mlsHostProtocol';
 
 /** The slice of a `SharedWorker` the start needs: its port, and its load-failure event. */
 export interface MlsHostWorkerHandle {
@@ -11,12 +11,14 @@ export interface MlsHostWorkerHandle {
 
 /** What the start reaches in the browser; injected by tests, the browser's own by default. */
 export interface MlsHostStartDeps {
-  createWorker: () => MlsHostWorkerHandle;
+  /** Starts (or attaches to) the worker of one account: its `name` is the account binding. */
+  createWorker: (accountKey: string) => MlsHostWorkerHandle;
   locks: HostLocks;
 }
 
 const browserDeps = (): MlsHostStartDeps => ({
-  createWorker: () => new MlsHostWorker({ name: MLS_HOST_WORKER_NAME }) as MlsHostWorkerHandle,
+  createWorker: (accountKey) =>
+    new MlsHostWorker({ name: mlsHostWorkerName(accountKey) }) as MlsHostWorkerHandle,
   locks: navigator.locks as unknown as HostLocks,
 });
 
@@ -35,10 +37,11 @@ const browserDeps = (): MlsHostStartDeps => ({
 export async function startMlsHost(
   tabId: string,
   build: string,
+  accountKey: string,
   deps: MlsHostStartDeps = browserDeps()
 ): Promise<MlsHostConnection> {
   appendLog(`[MLS-HOST] starting the worker for tab ${tabId}`);
-  const worker = deps.createWorker();
+  const worker = deps.createWorker(accountKey);
   worker.addEventListener('error', (event) => {
     appendLog(
       `[MLS-HOST] ERROR the worker failed to start: ${String((event as ErrorEvent).message ?? event.type)}`
@@ -50,6 +53,7 @@ export async function startMlsHost(
     log: appendLog,
     tabId,
     build,
+    accountKey,
   });
   try {
     await connection.open();
