@@ -12,6 +12,7 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
 import {
@@ -526,12 +527,44 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Sets or clears the admin flag on a user: ONE `UPDATE` of that column and nothing else, so no
-   * other write can carry a stale copy of it back, and a row that is gone answers 404.
+   * Sets or clears the admin flag on a user: ONE `UPDATE` of that column and the journal row that
+   * says who did it, in ONE transaction - so a row of the journal exists exactly when the flag
+   * changed, and a row that is gone answers 404 and journals nothing.
+   *
+   * No other write can carry a stale copy of the column back (a column `UPDATE`, never a `save`).
+   * The journal is owner decision 3 of 2026-12-06 (docs/wiki/decisions/owner-decisions-of-2026-12-06-admin-people.md);
+   * `actorId` is the admin the route authenticated.
    */
-  async setAdmin(targetId: string, admin: boolean): Promise<void> {
-    this.logger.log(`[ADMIN] user=${targetId.slice(0, 8)} admin=${admin}`);
-    await updateUserColumns(this.userRepository, targetId, { admin }, 'admin.set', this.logger);
+  async setAdmin(targetId: string, admin: boolean, actorId: string): Promise<void> {
+    this.logger.log(
+      `[ADMIN] user=${targetId.slice(0, 8)} admin=${admin} by=${actorId.slice(0, 8)}`
+    );
+    await this.dataSource.transaction(async (manager) => {
+      await updateUserColumns(
+        manager.getRepository(User),
+        targetId,
+        { admin },
+        'admin.set',
+        this.logger
+      );
+      await manager.insert(AdminFlagChange, {
+        actorId,
+        targetId,
+        action: admin ? 'granted' : 'removed',
+      });
+    });
+  }
+
+  /**
+   * The journal of platform-admin grants and removals, newest first, `limit` rows (default 50, at
+   * most 200). Global admin only at the route; ids only, the page resolves the names.
+   */
+  async listAdminFlagChanges(limit = 50): Promise<AdminFlagChange[]> {
+    const take = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200);
+    this.logger.debug(`[ADMIN] flag journal read take=${take}`);
+    return this.dataSource
+      .getRepository(AdminFlagChange)
+      .find({ order: { at: 'DESC', id: 'DESC' }, take });
   }
 
   /**
