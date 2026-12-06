@@ -135,8 +135,9 @@ function isClosedConnectionThrow(e: unknown): boolean {
  *
  * Never hands out a connection known closed: the cache is dropped on `close`, on `versionchange`
  * (when answered `close`) and on a classified closed throw. {@link transaction} is the entry point
- * every store should use; {@link open} is for a caller that must hold the handle across its own
- * synchronous code (a migration of a store that cannot be rewritten in one change).
+ * EVERY store uses (the web message store too, since 2026-12-06); {@link open} hands out the raw
+ * handle for a caller that needs the database itself rather than a transaction (a test, a version
+ * probe) and cannot retry anything.
  */
 export class IdbConnection {
   private pending: Promise<IDBDatabase> | null = null;
@@ -319,9 +320,9 @@ export class IdbConnection {
   /**
    * `db.transaction()` on a handle the caller already holds, its closed-connection refusal
    * classified at the throw: the cache is dropped and `closed` is thrown, so the NEXT call reopens.
-   * Public for a caller that cannot go through {@link transaction} (the web message store's sites).
+   * {@link transaction} calls it for each attempt; private: a caller begins through {@link transaction}.
    */
-  begin(
+  private begin(
     db: IDBDatabase,
     stores: string | string[],
     mode: IDBTransactionMode,
