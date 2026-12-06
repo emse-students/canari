@@ -2017,7 +2017,9 @@ export interface IMlsService {
    *
    * AND IT RELEASES THE COLD START'S HOLD ({@link holdInboundUntilRowsSeeded}): the held socket
    * frames are replayed and the boot pull is issued here, so at a cold start nothing was refused
-   * for lack of a row in the first place.
+   * for lack of a row in the first place. That whole-mailbox pull is then the only re-fetch: a
+   * per-group one for what was left behind is asked only by a restore that released no hold (a
+   * mid-session one), and a refusal made INSIDE the hold is accused at `error`.
    */
   notifyConversationRowsSeeded(): void;
 
