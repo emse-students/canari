@@ -77,7 +77,8 @@ import {
   type MirrorClaims,
 } from '$lib/utils/chat/outboxMirror';
 import { onConversationStored } from '$lib/db/conversationStored';
-import { registerGroupFollower } from './groupFollowers';
+import { registerGroupFollower, type RekeyOutcome } from './groupFollowers';
+import { readOwedRekeys, recordOwedRekey, settleOwedRekey } from './owedRekeys';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -896,7 +897,12 @@ export type ReelTakeAdoption = 'adopted' | 'declined' | 'forwarded';
  * Result of attempting to flush a single entry. `uploading`: an attachment whose UPLOAD is running
  * or owed (WP-OFF-9) - it holds back only what depends on it, never the rest of its conversation.
  */
-type FlushOutcome = 'sent' | 'retry' | 'error' | 'skip' | 'gone' | 'parked' | 'uploading';
+/**
+ * `moved` is an entry the store now addresses to ANOTHER group (its DM was re-keyed): not sent from
+ * this lane, and NOT settled - the message is still on its way, so its waiters stay for the lane of
+ * the group it now belongs to. `gone` is the entry withdrawn for good.
+ */
+type FlushOutcome = 'sent' | 'retry' | 'error' | 'skip' | 'gone' | 'moved' | 'parked' | 'uploading';
 
 /** What a finished upload left the flusher: the server ref to send, or the failure to classify. */
 type SettledUpload =
@@ -1110,6 +1116,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
    * start pass ({@link claimAtStart}) reads it back and holds it before the first flush.
    */
   const unclaimed = new Set<string>();
+  /** The moved entries of a re-key held in `unclaimed` until a mirror write that holds them lands. */
+  const rekeyHeld = new Set<string>();
   /** The claims the mirror adoption keeps here ({@link adoptOrphanedMirrorEntries}). */
   const claims: MirrorClaims = {
     hold: (id) => unclaimed.add(id),
@@ -2314,7 +2322,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         // A take wakes every lane waiting on it, and the flush that classifies its failure (no lane
         // holds a take): `runFlush` does both, waking a lane that runs and starting one that does not.
         if (isTake) void runFlush();
-        else wakeLane(entry.conversationId);
+        else for (const id of task.conversationIds) wakeLane(id);
       });
   }
 
@@ -3518,10 +3526,13 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           storedGroup = await storage.getOutboxEntryGroup(entry.id);
           deletedHere = (await storage.wasConversationDeleted?.(terminalId)) === true;
         } catch (err) {
-          log(
-            `[OUTBOX] ${entry.id.slice(0, 8)}... its row could not be re-read before the send (${String(err).slice(0, 80)}) - retrying`
+          // A read failure is a retry like any other: the backoff is written, never a hot loop.
+          return holdForRetry(
+            entry,
+            (attempts) =>
+              `[OUTBOX] ${entry.id.slice(0, 8)}... its row could not be re-read before the send (${String(err).slice(0, 80)}) - retry ${attempts} later`,
+            {}
           );
-          return 'retry';
         }
         if (storedGroup === null) {
           log(
@@ -3533,7 +3544,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           log(
             `[OUTBOX] ${entry.id.slice(0, 8)}... now queued for ${storedGroup.slice(0, 8)}... (its conversation was re-keyed) - not sent from ${terminalId.slice(0, 8)}..., that group's lane sends it`
           );
-          return 'gone';
+          return 'moved';
         }
         if (deletedHere && !isServerFailureTerminal(entry)) {
           await withdraw(entry.id, 'removed');
@@ -4084,6 +4095,9 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       });
       return;
     }
+    // THE RE-KEYS STILL OWED are redone first, by the leader alone (a storage error, a follower's
+    // hand-off, a kill in between): the queue below is then read under the groups it belongs to.
+    await redoOwedRekeys();
     // THE TAKE RECORDS ARE THE LEADER'S, kept once per page life at its first flush (L2, L3).
     if (!takeRecordsMaintained) {
       takeRecordsMaintained = true;
@@ -4219,13 +4233,14 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           continue;
         }
         const outcome = await withSendSlot(() => flushOne(entry, heldBack));
-        settle(entry.id, settlementOf(outcome));
+        // A MOVED entry is still on its way, from another group's lane: its waiters are kept for it.
+        if (outcome !== 'moved') settle(entry.id, settlementOf(outcome));
         // An attachment whose upload runs or is owed is unsent like a parked one: a reply quoting it
         // waits, an independent text goes (WP-OFF-9).
         if (outcome === 'parked' || outcome === 'uploading') heldBack.add(entry.id);
         if (outcome === 'sent') anySent = true;
         // Withdrawn or permanently failed: the entry is out of the queue, so what follows it may go.
-        else if (outcome === 'gone' || outcome === 'error') continue;
+        else if (outcome === 'gone' || outcome === 'error' || outcome === 'moved') continue;
         // Parked for the member (blocked, failed): waiting on a human, not on the network, so what
         // was written after it must not wait too. Only an entry that RETRIES holds its successors.
         else if (outcome === 'parked') continue;
@@ -4325,59 +4340,134 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
   }
 
   /**
-   * A DM RE-KEYED ONTO ANOTHER GROUP, THE PAGE'S HALF. The durable half - every queued entry
-   * re-addressed to the joined group with its held clock cleared - is the storage's own atomic move
-   * (`IStorage.moveOutboxEntries`), made by the writer of the re-key before it announces, in whichever
-   * tab ran it. What only this page keeps follows here: a reel take's `sends[].conversationId`
-   * (rewritten under the take's lock, so the readers of a take - "Supprimer partout", the failure
-   * notice, the bubble statuses - address the new group), the in-memory holds of the moved entries,
-   * and the native mirror, which still names them under the old group.
-   *
-   * **NOTHING HERE WAITS ON A LANE, AND THAT IS THE DESIGN.** The re-key runs inside the inbound drain
-   * (a Welcome) or the restore, and a lane's first step waits for the incoming queue to be idle: a
-   * claim on the lane from here was a deadlock of all inbound traffic. And a tab that is not the
-   * leader has no lane to claim. The race a claim would have closed is closed at the other end: a lane
-   * re-reads its entry from the store, with no await between that read's check and the `inFlight`
-   * claim (`flushOne`), and skips one that is gone or no longer addressed to its group.
-   *
-   * THE MIRROR IS REWRITTEN BEFORE THE MOVED ENTRIES ARE SENT: they are held `unclaimed` until a
-   * mirror write that holds them lands, so the Android background drain can never send the stale line
-   * under the old group (the hand-off does not rewrite the mirror). A write that fails leaves them held
-   * - shown failed with their Retry - until any later write lands.
+   * A DM RE-KEYED ONTO ANOTHER GROUP, ANNOUNCED BY ITS WRITER. ONLY THE LEADER TAB MOVES OUTBOX ROWS
+   * AND REWRITES TAKE SENDS: the lane re-reads its entry and claims it with no await between
+   * (`flushOne`), and a move by another tab would interleave with that claim - the leader could send
+   * once on the old group, which the merge then deletes (the sender's own message vanishing from the
+   * thread), and a follower's take rewrite could overwrite a `sent` mark the leader just wrote (the
+   * take settling as "none went" while a send left). So the re-key is first WRITTEN as a durable owed
+   * record (`owedRekeys.ts`, shared by the tabs); a follower then asks the leader for a flush and
+   * answers `forwarded`, the leader moves at once ({@link performRekey}) and the flush's start redoes
+   * any record still owed ({@link redoOwedRekeys}). No Web Lock, no wait on a lane.
+   */
+  async function followRekey(fromId: string, toId: string): Promise<RekeyOutcome> {
+    if (disposed || fromId === toId) return 'followed';
+    if (!storage) return 'unfollowed';
+    const tag = `[OUTBOX] re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
+    recordOwedRekey(deps.userId, fromId, toId);
+    if (!(await writesTakesHere())) {
+      log(`${tag}: this tab does not lead - owed, the leader tab moves the entries`);
+      requestLeaderOutboxFlush();
+      return 'forwarded';
+    }
+    return performRekey(fromId, toId, tag);
+  }
+
+  /**
+   * The LEADER's move: one atomic storage move of the group's entries (`IStorage.moveOutboxEntries`,
+   * idempotent, so a redo finds nothing left), then {@link followMoved}. The owed record is dropped
+   * only when both landed; a storage failure and a failed follow-up are told apart in the outcome
+   * (`storage-failed`: the entries did NOT move; `follow-failed`: they DID).
+   */
+  async function performRekey(
+    fromId: string,
+    toId: string,
+    tag: string,
+    redo = false
+  ): Promise<RekeyOutcome> {
+    if (!storage || disposed) return 'unfollowed';
+    let movedIds: string[];
+    try {
+      movedIds = await storage.moveOutboxEntries(fromId, toId);
+    } catch (e) {
+      console.error(
+        `${tag}: the queued entries were NOT moved (the storage refused) - they stay under the old group, owed: ${String(e)}`
+      );
+      return 'storage-failed';
+    }
+    // An entry a lane claimed from a read that predates this move is on the wire for the old group:
+    // it cannot be called back, so it is accused rather than left silent.
+    const racing = movedIds.filter((id) => inFlight.has(id));
+    if (racing.length > 0) {
+      console.warn(
+        `${tag}: ${racing.length} moved entr${racing.length === 1 ? 'y was' : 'ies were'} already in flight for the old group - that send went there`
+      );
+    }
+    const followed = await followMoved(fromId, toId, movedIds, tag, redo);
+    if (!followed) return 'follow-failed';
+    settleOwedRekey(deps.userId, fromId);
+    return 'followed';
+  }
+
+  /**
+   * Every re-key still owed, redone by the leader at the start of a flush: a storage error, a
+   * follower's hand-off and a kill all leave the record, and this is the one place that reads it.
+   * Never throws into the flush.
+   */
+  async function redoOwedRekeys(): Promise<void> {
+    const owed = Object.entries(readOwedRekeys(deps.userId));
+    for (const [fromId, toId] of owed) {
+      const tag = `[OUTBOX] owed re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
+      try {
+        const outcome = await performRekey(fromId, toId, tag, true);
+        log(`${tag}: redone by the flush - ${outcome}`);
+      } catch (e) {
+        log(`${tag}: redo failed - stays owed: ${String(e)}`);
+      }
+    }
+  }
+
+  /**
+   * What only this page keeps for the moved entries: a reel take's `sends[].conversationId` (under
+   * the take's lock, so the readers of a take - "Supprimer partout", the failure notice, the bubble
+   * statuses - address the new group), an upload task's lane list (so a finished upload wakes the
+   * group the entry is NOW queued for), the in-memory holds, and the native mirror, rewritten BEFORE
+   * the moved entries are sent: they are held `unclaimed` until a mirror write that holds them lands,
+   * so the Android background drain can never send the stale line under the old group. A write that
+   * fails leaves them held - shown failed with their Retry - and answers `false` (owed, redone).
    *
    * @returns whether everything this page keeps for the group followed
    */
-  async function followRekey(
+  async function followMoved(
     fromId: string,
     toId: string,
-    movedIds: readonly string[]
+    movedIds: readonly string[],
+    tag: string,
+    redo: boolean
   ): Promise<boolean> {
-    if (!storage || disposed || fromId === toId) return true;
-    const tag = `[OUTBOX] re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
     const takesFollowed = await rewriteTakeSends(fromId, toId, tag);
     for (const [sendId, conversationId] of sendConversation) {
       if (conversationId === fromId) sendConversation.set(sendId, toId);
     }
-    if (movedIds.length === 0) return takesFollowed;
+    for (const task of uploadTasks.values()) {
+      if (task.conversationIds.includes(fromId)) {
+        task.conversationIds = task.conversationIds.map((id) => (id === fromId ? toId : id));
+      }
+    }
+    if (movedIds.length === 0 && !redo) return takesFollowed;
     for (const id of movedIds) {
       repairHeld.delete(id);
       resuming.add(id);
       unclaimed.add(id);
+      rekeyHeld.add(id);
     }
+    if (movedIds.length === 0 && rekeyHeld.size === 0) return takesFollowed;
     const landed = await refreshMirror();
     if (landed) {
       // Claimed by the write itself when it still holds them; one sent or withdrawn meanwhile is not.
-      for (const id of movedIds) unclaimed.delete(id);
+      for (const id of rekeyHeld) unclaimed.delete(id);
+      rekeyHeld.clear();
       log(
         `${tag}: ${movedIds.length} queued entr${movedIds.length === 1 ? 'y' : 'ies'} followed the conversation, the mirror rewritten`
       );
-      runFlush();
+      // Called from a flush's own start (`redo`), the flush that is running sends them.
+      if (!redo) runFlush();
     } else {
       const line = `${tag}: ${movedIds.length} queued entr${movedIds.length === 1 ? 'y' : 'ies'} followed the conversation but the MIRROR WRITE FAILED - held, shown failed with their Retry, until a mirror write lands (a background drain could send the stale line)`;
       console.warn(line);
       log(line);
     }
-    return takesFollowed;
+    return takesFollowed && landed;
   }
 
   /**
@@ -4448,9 +4538,9 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
   /**
    * The lane pass's own read of the durable removal fact: this device DELETED `conversationId` and has
    * not been in it since (`wasConversationDeleted`, cleared by any row written for the group while it
-   * is not `removed`). Withdraws the group's entries that are not already parked failed for the member
-   * - a failed reply shown on the `removed` stub keeps its bubble and its Delete - and answers whether
-   * it did, so the lane stops. A store without the mark (IndexedDB) answers `false`: it proves nothing.
+   * is not `removed`). Withdraws the group's entries - except, while a `removed` stub row stays, those
+   * already parked failed for the member, whose bubble and Delete it shows - and answers whether it
+   * did, so the lane stops. A store that cannot say (a test double) answers `false`.
    */
   async function withdrawForRemovedConversation(
     conversationId: string,
@@ -4467,11 +4557,23 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       return false;
     }
     if (!deleted) return false;
+    // A failed reply is KEPT only where a row really stays to show it: the `removed` stub the mirror
+    // recreates for a reply to a deleted conversation (the mark outlives the stub). With no row at
+    // all, nothing shows it - it is withdrawn like the rest.
+    let rowStays = false;
+    try {
+      rowStays = (await storage.getConversation(conversationId)) !== null;
+    } catch (e) {
+      rowStays = true;
+      log(
+        `[OUTBOX] lane ${conversationId.slice(0, 8)}... row unreadable (${String(e).slice(0, 80)}) - failed entries kept`
+      );
+    }
     const { left, kinds } = await withdrawGroupForExit(
       conversationId,
       queue,
       'removed',
-      isServerFailureTerminal
+      rowStays ? isServerFailureTerminal : undefined
     );
     if (left.length === 0) return false;
     const line = `[OUTBOX] lane ${conversationId.slice(0, 8)}...: this device deleted the conversation - ${left.length} queued entr${left.length === 1 ? 'y' : 'ies'} withdrawn, never sent (${kinds})`;

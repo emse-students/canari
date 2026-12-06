@@ -1,4 +1,13 @@
 import { mergeDirectConversationDuplicates } from './conversations';
+import { registerFollowingOutbox } from '../../../test/groupFollowerFakes';
+// The outbox is the one follower of a re-key (`groupFollowers.ts`); with none registered the merge
+// keeps every duplicate it could not move queued entries off.
+let unregisterOutbox: () => void = () => undefined;
+beforeEach(() => {
+  unregisterOutbox = registerFollowingOutbox();
+});
+afterEach(() => unregisterOutbox());
+
 import type { ConversationMeta } from '$lib/db/types';
 import type { IStorage } from '$lib/db/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
@@ -30,7 +39,6 @@ function makeStorage(): IStorage {
     getMessages: vi.fn().mockResolvedValue([]),
     moveMessages: vi.fn().mockResolvedValue({ moved: [], alreadyThere: [], kept: [] }),
     countMessages: vi.fn().mockResolvedValue(0),
-    moveOutboxEntries: vi.fn().mockResolvedValue([]),
     getMessagesPage: vi.fn().mockResolvedValue([]),
     deleteOldMessages: vi.fn().mockResolvedValue(0),
   } as unknown as IStorage;

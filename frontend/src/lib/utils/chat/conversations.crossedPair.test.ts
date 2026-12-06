@@ -18,6 +18,14 @@ import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { GroupExitRefusedError } from '$lib/mls-client/mlsDeliveryApi';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { mergeDirectConversationDuplicates } from './conversations';
+import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
+// The outbox is the one follower of a re-key (`groupFollowers.ts`); with none registered the merge
+// keeps every duplicate it could not move queued entries off.
+let unregisterOutbox: () => void = () => undefined;
+beforeEach(() => {
+  unregisterOutbox = registerFollowingOutbox();
+});
+afterEach(() => unregisterOutbox());
 
 const ALICE = 'a11ce000-0000-4000-8000-000000000000';
 const BOB = 'b0b00000-0000-4000-8000-000000000000';
@@ -106,7 +114,6 @@ function storageOf(device: Device): IStorage {
       sync();
       return { moved, alreadyThere: [] as string[], kept: [] as string[] };
     }),
-    moveOutboxEntries: vi.fn(async () => [] as string[]),
     countMessages: vi.fn(
       async (conv: string) => [...messages.values()].filter((m) => m.conversationId === conv).length
     ),
@@ -471,18 +478,23 @@ describe('a crossed DM pair - queued outbox messages follow the fold', () => {
     const lines: string[] = [];
     const storage = storageOf(device) as unknown as Record<string, unknown>;
     storage.moveOutboxEntries = vi.fn(moveOutbox);
-    await mergeDirectConversationDuplicates(
-      metasOf(device),
-      device.userId,
-      'key',
-      storage as unknown as IStorage,
-      (l) => lines.push(l),
-      {
-        getUserGroups: async () =>
-          device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
-        deleteGroupOnServer: async (id: string) => void server.deleted.push(id),
-      } as unknown as IMlsService
-    );
+    const unregister = registerMovingOutbox(storage as never);
+    try {
+      await mergeDirectConversationDuplicates(
+        metasOf(device),
+        device.userId,
+        'key',
+        storage as unknown as IStorage,
+        (l) => lines.push(l),
+        {
+          getUserGroups: async () =>
+            device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
+          deleteGroupOnServer: async (id: string) => void server.deleted.push(id),
+        } as unknown as IMlsService
+      );
+    } finally {
+      unregister();
+    }
     return lines;
   }
 

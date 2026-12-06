@@ -5,29 +5,42 @@
  *
  * Two facts, each announced by the ONE place every writer of it passes through:
  *  - **re-keyed** (`moveDirectConversationRows`: a Welcome folding a DM onto the group it joined, and
- *    the boot merge of a crossed pair): the thread continues under another group id. The durable half
- *    - the queued entries' group column - is the storage's own atomic move
- *    (`IStorage.moveOutboxEntries`), made by the writer before it announces; the announce carries the
- *    in-process half (a reel take's sends, the native mirror, the flush);
+ *    the boot merge of a crossed pair): the thread continues under another group id. The follower
+ *    MOVES the queued entries itself (`IStorage.moveOutboxEntries`, one atomic step) because only the
+ *    outbox's LEADER tab may: its lane re-reads an entry and claims it with no await between, and a
+ *    move by another tab would interleave with that claim. A follower tab hands the move to the
+ *    leader through the durable owed-re-key record (`owedRekeys.ts`) and answers `forwarded`;
  *  - **removed** (`purgeConversation` and `purgeLocalConversationRecord`: every path that deletes a
  *    conversation row outright): the group id is gone for good.
  *
  * A listener is registered by the outbox, which `conversations.ts` cannot import (the outbox imports
  * it), the same shape as `onConversationStored`. The announce is AWAITED, and NEVER WAITS ON A LANE:
  * a writer can run inside the inbound drain, whose end a lane's first step waits for, so a follower
- * that waited on the lane would deadlock the pipeline. A listener that throws costs only itself, says
- * so, and a re-key announce then answers `false` - the writer must not delete what it could not move.
+ * that waited on the lane would deadlock the pipeline. A listener that throws costs only itself and
+ * says so.
  */
 import { appendLog } from '$lib/utils/sessionLog';
 
+/**
+ * How a re-key announce ended, and the writer must read the cause, never a boolean:
+ *  - `followed`: the entries are under the new group and everything the page keeps for them followed;
+ *  - `forwarded`: this tab does not lead the outbox; the owed record is written and the leader moves;
+ *  - `storage-failed`: `moveOutboxEntries` threw - the entries are STILL under the old group;
+ *  - `follow-failed`: the entries moved but a take's sends or the mirror did not follow;
+ *  - `unfollowed`: no follower is registered (no outbox in this page): nothing was moved.
+ * Only `followed` lets a caller delete the old group.
+ */
+export type RekeyOutcome =
+  | 'followed'
+  | 'forwarded'
+  | 'storage-failed'
+  | 'follow-failed'
+  | 'unfollowed';
+
 /** What a store keyed by group id does when the group's identity changes. */
 export interface GroupFollower {
-  /**
-   * The thread of `fromId` continues under `toId`; `movedIds` are the entries the storage re-addressed.
-   * Resolves `true` when everything this follower keeps for the group followed, `false` when
-   * something did not (and says so itself).
-   */
-  rekeyed: (fromId: string, toId: string, movedIds: readonly string[]) => Promise<boolean>;
+  /** The thread of `fromId` continues under `toId`. */
+  rekeyed: (fromId: string, toId: string) => Promise<RekeyOutcome>;
   /** The group `groupId` is removed from this device for good. */
   removed: (groupId: string) => Promise<void>;
 }
@@ -40,27 +53,33 @@ export function registerGroupFollower(follower: GroupFollower): () => void {
   return () => void followers.delete(follower);
 }
 
+const OUTCOME_RANK: Record<RekeyOutcome, number> = {
+  followed: 0,
+  forwarded: 1,
+  'follow-failed': 2,
+  'storage-failed': 3,
+  unfollowed: 4,
+};
+
 /**
- * Tells every follower that the thread of `fromId` now lives under `toId`; resolves `true` only when
- * every follower reported it followed.
+ * Tells every follower that the thread of `fromId` now lives under `toId`; resolves the WORST outcome
+ * (a thrown follower counts as `follow-failed`), `unfollowed` when nobody is registered.
  */
-export async function announceGroupRekeyed(
-  fromId: string,
-  toId: string,
-  movedIds: readonly string[]
-): Promise<boolean> {
-  let allFollowed = true;
+export async function announceGroupRekeyed(fromId: string, toId: string): Promise<RekeyOutcome> {
+  let worst: RekeyOutcome = followers.size === 0 ? 'unfollowed' : 'followed';
   for (const follower of followers) {
+    let outcome: RekeyOutcome;
     try {
-      if (!(await follower.rekeyed(fromId, toId, movedIds))) allFollowed = false;
+      outcome = await follower.rekeyed(fromId, toId);
     } catch (e) {
-      allFollowed = false;
+      outcome = 'follow-failed';
       appendLog(
         `[GROUP] a follower of the re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}... threw - what it holds may stay under the old group: ${String(e)}`
       );
     }
+    if (OUTCOME_RANK[outcome] > OUTCOME_RANK[worst]) worst = outcome;
   }
-  return allFollowed;
+  return worst;
 }
 
 /** Tells every follower that `groupId` is removed; resolves when all acted. */

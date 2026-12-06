@@ -46,7 +46,7 @@ import { classifyExitFailure, logBestEffortGroupDeleteFailure } from './pendingG
 import { PENDING_MUTATION_LIMITS } from './pendingMutations';
 import { settlePendingFor } from './pendingMutationStore';
 import { conversationRowWritesSettled } from './conversationRowWrites';
-import { announceGroupRekeyed, announceGroupRemoved } from './groupFollowers';
+import { announceGroupRekeyed, announceGroupRemoved, type RekeyOutcome } from './groupFollowers';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 /** Why a restore stopped asking the server part-way: the connectivity store saw the link drop. */
@@ -965,26 +965,27 @@ export function resolveConversationListPresentation(
  * watermarks stay with it. Both callers run it while `fromId` is out of the reactive map, so no shown
  * path writes to it.
  *
- * THE OUTBOX ENTRIES QUEUED FOR `fromId` MOVE TOO, durably and atomically
- * ({@link IStorage.moveOutboxEntries}: `conversationId` rewritten, the held clock cleared, order kept),
- * then announced to the in-process outbox ({@link announceGroupRekeyed}: a reel take's sends, the
- * native mirror, the flush). NOTHING HERE WAITS ON A SEND LANE - this runs inside the inbound drain
- * (the Welcome) and at the restore, which a lane's first step waits for, and the lane re-validates
- * its entry against the store before it sends, so a send already decided never races the move.
- * Redone from durable state at every call: a second run finds nothing left to move, and a move that
- * failed is reported in `outboxLeft`, never swallowed.
+ * THE OUTBOX ENTRIES QUEUED FOR `fromId` MOVE TOO, but not here: this announces the re-key
+ * ({@link announceGroupRekeyed}) and the outbox, whose LEADER tab alone may move entries, makes the
+ * atomic storage move ({@link IStorage.moveOutboxEntries}: `conversationId` rewritten, the held clock
+ * cleared, order kept) and what follows it (a reel take's sends, the native mirror, the flush); a
+ * follower tab records the owed re-key and hands the move to the leader. NOTHING HERE WAITS ON A SEND
+ * LANE - this runs inside the inbound drain (the Welcome) and at the restore, which a lane's first
+ * step waits for, and the lane re-validates its entry against the store before it sends.
+ * Redone from durable state: the owed re-key (`owedRekeys.ts`) outlives a failure, and the next flush
+ * of the leader repeats the move.
  *
  * @returns the ids of the rows now under `toId` (moved, or already held there), how many rows stayed
  *   under `fromId` because they did not open, the message ids of the waiting mutations carried to
- *   `toId`, and `outboxLeft`: `false` when every queued entry followed, `true` when some may still be
- *   addressed to `fromId` - a caller about to DELETE `fromId` must keep it then
+ *   `toId`, and `outbox`: how the entries' move ended ({@link RekeyOutcome}) - a caller about to
+ *   DELETE `fromId` must keep it unless it is `followed`
  */
 export async function moveDirectConversationRows(
   fromId: string,
   toId: string,
   storage: IStorage,
   deviceKeyB64: string
-): Promise<{ moved: string[]; left: number; carried: string[]; outboxLeft: boolean }> {
+): Promise<{ moved: string[]; left: number; carried: string[]; outbox: RekeyOutcome }> {
   // Only the rows this device opens move: one it cannot open stays, counted in `left`.
   const source = await storage.getMessages(fromId, deviceKeyB64);
   const move = await storage.moveMessages(
@@ -995,42 +996,27 @@ export async function moveDirectConversationRows(
   );
   const left = await storage.countMessages(fromId);
   const carried = await carryPendingMutations(fromId, toId, storage, deviceKeyB64);
-  const outboxLeft = await moveQueuedEntries(fromId, toId, storage);
-  return { moved: [...move.moved, ...move.alreadyThere], left, carried, outboxLeft };
+  const outbox = await announceGroupRekeyed(fromId, toId);
+  logRekeyOutcome(fromId, toId, outbox);
+  return { moved: [...move.moved, ...move.alreadyThere], left, carried, outbox };
 }
 
-/**
- * THE QUEUED OUTBOX ENTRIES OF `fromId` FOLLOW ITS ROWS: re-addressed by the storage in one atomic
- * step, then announced to the outbox for what only the page holds. They are addressed to a group
- * whose tree this device lost (that is why a re-key happens), and left there they would ask for its
- * re-add while the thread lives on under `toId`. Returns whether some may still be under `fromId`.
- */
-async function moveQueuedEntries(
-  fromId: string,
-  toId: string,
-  storage: IStorage
-): Promise<boolean> {
-  const from = fromId.slice(0, 8);
-  const to = toId.slice(0, 8);
-  let ids: string[];
-  try {
-    ids = await storage.moveOutboxEntries(fromId, toId);
-  } catch (e) {
-    console.error(
-      `[DM_MOVE] the queued outbox entries of ${from}... were NOT moved to ${to}... - they stay there, and ${from}... must not be deleted: ${String(e)}`
-    );
-    return true;
-  }
-  if (ids.length > 0) {
-    console.log(`[DM_MOVE] ${ids.length} queued outbox entr(ies) of ${from}... moved to ${to}...`);
-  }
-  const followed = await announceGroupRekeyed(fromId, toId, ids);
-  if (!followed) {
-    console.error(
-      `[DM_MOVE] the outbox did not finish following ${from}... onto ${to}... (a reel take's sends or the mirror) - ${from}... is kept for the next run`
-    );
-  }
-  return !followed;
+/** One line saying, truthfully, how the queued entries' follow of a re-key ended. */
+function logRekeyOutcome(fromId: string, toId: string, outcome: RekeyOutcome): void {
+  if (outcome === 'followed') return;
+  const pair = `${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
+  const says: Record<Exclude<RekeyOutcome, 'followed'>, string> = {
+    forwarded:
+      'this tab does not lead the outbox - the leader tab moves the entries (owed, durable)',
+    'storage-failed':
+      'the queued entries were NOT moved (the storage refused) - they stay under the old group, owed for the next flush',
+    'follow-failed':
+      "the queued entries MOVED but a take's sends or the mirror did not follow - owed for the next flush",
+    unfollowed: 'no outbox is registered in this page - the queued entries were not moved',
+  };
+  const line = `[DM_MOVE] ${pair}: ${says[outcome]}`;
+  if (outcome === 'forwarded') console.log(line);
+  else console.error(line);
 }
 
 /**
@@ -1240,7 +1226,7 @@ export async function mergeDirectConversationDuplicates(
         // loser's group, finds no row there, is kept under the loser, and `deleteConversation`
         // below removes it; this boot-time merge runs once per loser, before its conversation is
         // shown.
-        const { moved, left, carried, outboxLeft } = await moveDirectConversationRows(
+        const { moved, left, carried, outbox } = await moveDirectConversationRows(
           loser.id,
           survivor.id,
           storage,
@@ -1270,9 +1256,9 @@ export async function mergeDirectConversationDuplicates(
         // THE LOSER IS NEVER DELETED WHILE ENTRIES MAY STILL BE QUEUED FOR IT: the server delete and
         // the row's removal end its group for good, and a message the member wrote there would be lost
         // with it. The rows and entries that did move stay moved; the next boot redoes the rest.
-        if (outboxLeft) {
+        if (outbox !== 'followed') {
           log(
-            `[DM_MERGE] ${pair} ${moved.length} row(s) moved, the duplicate KEPT: queued messages may still be addressed to it - the next boot retries`
+            `[DM_MERGE] ${pair} ${moved.length} row(s) moved, the duplicate KEPT: its queued messages are not all moved (${outbox}) - the next boot retries`
           );
           continue;
         }

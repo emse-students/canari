@@ -103,6 +103,12 @@ const IDB_SCHEMA_VERSION = 16;
 
 /** The key/value store the message store's incarnation lives in (v16, `storeIncarnation.ts`). */
 const STORE_META = 'storeMeta';
+/**
+ * The `storeMeta` key prefix of a conversation this device DELETED (`wasConversationDeleted`): the
+ * durable "deleted here" fact the outbox's lane pass reads. A record, not a store, so no schema
+ * upgrade: `storeMeta` already exists on every database since v16.
+ */
+const DELETED_CONVERSATION_PREFIX = 'deleted-conversation:';
 
 /**
  * THE `messages` STORE IS KEYED BY ITS CONVERSATION (v15): a stored message is the pair
@@ -964,8 +970,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Upsert a conversation metadata row (uses IndexedDB put, which overwrites existing keys). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
-    return this.transact('conversations', 'readwrite', (tx, resolve, reject) => {
+    return this.transact(['conversations', STORE_META], 'readwrite', (tx, resolve, reject) => {
       const store = tx.objectStore('conversations');
+      this.clearDeletedMarkInTransaction(tx, conv);
       if (typeof conv.localReadSeed === 'number') {
         store.put(conv);
       } else {
@@ -1095,13 +1102,32 @@ export class IndexedDbStorage implements IStorage {
     });
   }
 
+  /**
+   * A row written for a conversation that is not `removed` ends its "deleted here" mark: the member
+   * is in it again. The `removed` stub keeps it, as in the SQLite store.
+   */
+  private clearDeletedMarkInTransaction(tx: IDBTransaction, conv: ConversationMeta): void {
+    if (conv.lifecycle === 'removed') return;
+    tx.objectStore(STORE_META).delete(DELETED_CONVERSATION_PREFIX + conv.id);
+  }
+
+  /** See {@link IStorage.wasConversationDeleted}. */
+  async wasConversationDeleted(id: string): Promise<boolean> {
+    return this.transact<boolean>(STORE_META, 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore(STORE_META).get(DELETED_CONVERSATION_PREFIX + id);
+      req.onsuccess = () => resolve(req.result !== undefined);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
   /** Delete the conversation row and cascade-delete all associated messages via the byConversation index. */
   async deleteConversation(id: string): Promise<void> {
     return this.transact(
-      ['conversations', 'messages', PENDING_MUTATIONS],
+      ['conversations', 'messages', PENDING_MUTATIONS, STORE_META],
       'readwrite',
       (tx, resolve, reject) => {
         tx.objectStore('conversations').delete(id);
+        tx.objectStore(STORE_META).put({ key: DELETED_CONVERSATION_PREFIX + id, value: true });
         this.deleteMessagesInTransaction(tx, id);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
@@ -2127,10 +2153,13 @@ export class IndexedDbStorage implements IStorage {
 
   /** Non-destructive insert: write the conversation only if no row with this id already exists. */
   async mergeConversation(conv: ConversationMeta): Promise<void> {
-    return this.transact('conversations', 'readwrite', (tx, resolve, reject) => {
+    return this.transact(['conversations', STORE_META], 'readwrite', (tx, resolve, reject) => {
       // `add` throws ConstraintError when the key already exists; `put` would overwrite.
       const req = tx.objectStore('conversations').add(conv);
-      req.onsuccess = () => resolve();
+      req.onsuccess = () => {
+        this.clearDeletedMarkInTransaction(tx, conv);
+        resolve();
+      };
       req.onerror = (e) => {
         const err = (e.target as IDBRequest).error;
         if (err?.name === 'ConstraintError') {
@@ -2490,7 +2519,9 @@ export class IndexedDbStorage implements IStorage {
       };
       tx.oncomplete = () =>
         resolve(
-          moved.sort((a, b) => a.sentAt - b.sentAt || a.id.localeCompare(b.id)).map((m) => m.id)
+          moved
+            .sort((a, b) => a.sentAt - b.sentAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .map((m) => m.id)
         );
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
@@ -2958,11 +2989,17 @@ export class IndexedDbStorage implements IStorage {
         'distributionGroups',
         'feedPages',
         PENDING_MUTATIONS,
+        STORE_META,
       ],
       'readwrite'
     );
     const done = idbCommitted(tx);
     try {
+      // The conversations this account deleted go with it (see the SQLite twin); the rest of
+      // `storeMeta` (the messages incarnation) stays.
+      tx.objectStore(STORE_META).delete(
+        IDBKeyRange.bound(DELETED_CONVERSATION_PREFIX, `${DELETED_CONVERSATION_PREFIX}\uffff`)
+      );
       tx.objectStore('conversations').clear();
       tx.objectStore('messages').clear();
       tx.objectStore('outbox').clear();

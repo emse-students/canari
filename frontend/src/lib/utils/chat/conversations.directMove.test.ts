@@ -1,6 +1,15 @@
 /** The one move of a duplicate 1:1's rows (review of #3406). Group ids are fixed fakes. */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mergeDirectConversationDuplicates, moveDirectConversationRows } from './conversations';
+import { registerFollowingOutbox } from '../../../test/groupFollowerFakes';
+// The outbox is the one follower of a re-key (`groupFollowers.ts`); with none registered the merge
+// keeps every duplicate it could not move queued entries off.
+let unregisterOutbox: () => void = () => undefined;
+beforeEach(() => {
+  unregisterOutbox = registerFollowingOutbox();
+});
+afterEach(() => unregisterOutbox());
+
 import type { IStorage } from '$lib/db';
 import {
   messageRowStore,
@@ -45,7 +54,7 @@ describe('moveDirectConversationRows', () => {
   it('writes nothing when the source holds nothing', async () => {
     const store = messageRowStore([storedRow('own', JOINED)]);
     const result = await moveDirectConversationRows(OLD, JOINED, store as unknown as IStorage, 'k');
-    expect(result).toEqual({ moved: [], left: 0, carried: [], outboxLeft: false });
+    expect(result).toEqual({ moved: [], left: 0, carried: [], outbox: 'followed' });
     expect(store.saveMessages).not.toHaveBeenCalled();
   });
 

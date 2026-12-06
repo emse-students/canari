@@ -889,8 +889,9 @@ export interface IStorage {
   /**
    * Whether this device deleted `id` and has not been in it since - the durable fact that tells a
    * native mirror line naming a conversation the member REMOVED from one naming a conversation not
-   * stored YET (a Welcome in flight). Optional: only the SQLite store, the one the native mirror runs
-   * beside, keeps it; absent reads as "not deleted".
+   * stored YET (a Welcome in flight), and that lets the outbox withdraw a deleted conversation's queued
+   * entries. Kept by both stores (IndexedDB as a `storeMeta` record); optional only for test doubles,
+   * where absent reads as "not deleted".
    */
   wasConversationDeleted?(id: string): Promise<boolean>;
   /** Delete all messages (and the mutations awaiting them) for a conversation, keeping its metadata row. */

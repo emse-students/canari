@@ -2241,19 +2241,22 @@ export class SqliteStorage implements IStorage {
     return rows.length > 0 ? String(rows[0].conversation_id) : null;
   }
 
-  /** See {@link IStorage.moveOutboxEntries}: ONE UPDATE, so the move is all-or-nothing. */
+  /**
+   * See {@link IStorage.moveOutboxEntries}: ONE `UPDATE ... RETURNING`, so the move is all-or-nothing
+   * and the ids returned are exactly the rows THIS statement re-addressed (a row enqueued or moved
+   * by another writer between a read and a write cannot be named wrongly). Ordered after, by
+   * `(sent_at, id)`, which the statement does not promise.
+   */
   async moveOutboxEntries(fromId: string, toId: string): Promise<string[]> {
     if (fromId === toId) return [];
     const rows: any[] = await this.db.select(
-      'SELECT id FROM outbox WHERE conversation_id = $1 ORDER BY sent_at, id',
-      [fromId]
-    );
-    if (rows.length === 0) return [];
-    await this.db.execute(
-      'UPDATE outbox SET conversation_id = $2, next_attempt_at = 0 WHERE conversation_id = $1',
+      'UPDATE outbox SET conversation_id = $2, next_attempt_at = 0 WHERE conversation_id = $1 RETURNING id, sent_at',
       [fromId, toId]
     );
-    return rows.map((r) => String(r.id));
+    return rows
+      .map((r) => ({ id: String(r.id), sentAt: Number(r.sent_at) }))
+      .sort((a, b) => a.sentAt - b.sentAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((r) => r.id);
   }
 
   /**
