@@ -45,6 +45,7 @@ describe('the notice of a moderation act (decision 14)', () => {
       ['deleted', 'replay'],
       ['deleted', 'comment'],
       ['muted', 'account'],
+      ['erased', 'account'],
     ]) {
       const n = readModerationNoticeMeta(meta({ action, subject }))!;
       expect(moderationNoticeSentence(n), `${action}/${subject}`).toBeTruthy();

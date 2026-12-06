@@ -128,7 +128,7 @@ is marked (never refused, since ranked is playable offline) and shown to moderat
 
 ### Fixed - redis moves to 8.12 in CI and both compose files together, postgres majors are held, a carousel test adopts the animation shim
 
-`redis` 8.10 -> 8.12 moves the CI services and production's pin in one change (a lone compose bump fails the "bump them together" self-test), `postgres` majors are ignored by Dependabot until the owned upgrade ([backlog](docs/wiki/backlog.d/postgresql-19-moves-by-hand-with-a-dump-and-restore.md)), and `SuggestionCarousel`'s test adopts `adoptTransitionAnimations` like its siblings ([cicd](docs/wiki/cicd.md)).
+`redis` 8.10 -> 8.12 moves the CI services and production's pin in one change (a lone compose bump fails the "bump them together" self-test), `postgres` majors are ignored by Dependabot until the owned upgrade, and `SuggestionCarousel`'s test adopts `adoptTransitionAnimations` like its siblings ([cicd](docs/wiki/cicd.md)).
 
 ### Added - the scheduled monitor now watches Le Cercle (health, schema and latency)
 
@@ -923,7 +923,7 @@ one Rust rule shared with the app by a contract file; nothing about it rides the
 
 ### Fixed - a salon `@tous` the server did not vouch for is drawn as plain text, not as a call
 
-The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured ([backlog](docs/wiki/backlog.d/p3-small-nits-from-the-1-8-2-reviews.md)).
+The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured ([backlog](docs/wiki/backlog.d/jump-outline-follows-the-bubble-reading.md)).
 
 ### Changed - /admin/usage gets the line charts back, and day, week and month figures with their last complete period
 

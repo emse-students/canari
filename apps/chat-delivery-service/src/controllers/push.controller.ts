@@ -252,7 +252,7 @@ async function claimDestination(
 }
 
 /** Push notification token management and Firebase Cloud Messaging dispatch. */
-@RouteParams({ targetUserId: 'opaque', mediaId: 'opaque', deviceId: 'opaque' })
+@RouteParams({ targetUserId: 'opaque', mediaId: 'opaque' })
 @Controller()
 export class PushController {
   private readonly logger = new Logger(PushController.name);
@@ -1032,23 +1032,6 @@ export class PushController {
         );
       }
     }
-  }
-
-  /**
-   * Unregister the push token of a specific device (e.g. on logout).
-   */
-  @UseGuards(HeaderAuthGuard)
-  @Delete('mls/push/unregister/:deviceId')
-  async unregisterPushToken(
-    @Param('deviceId') deviceIdRaw: string,
-    @Headers('x-user-id') userIdRaw: string
-  ) {
-    const userId = sanitizeQueryValue(userIdRaw, 'userId');
-    const deviceId = sanitizeQueryValue(deviceIdRaw, 'deviceId');
-
-    await this.pushTokenRepo.delete({ userId, deviceId });
-    this.logger.log(`[PUSH_UNREGISTER] user=${userId} device=${deviceId}`);
-    return { status: 'unregistered' };
   }
 
   /**
