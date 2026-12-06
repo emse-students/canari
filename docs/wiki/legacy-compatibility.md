@@ -20,10 +20,7 @@ It replaces every per-entry "the user's gesture, when the time comes": a removal
 the version the floor must pass, and this rule is what moves the floor there. The raise is a production
 setting, so it is done by the owner or with the owner's go, and written into the entry it unblocks.
 
-**The floor is `1.8.3` on both estates.** Raised 2026-11-29 on the owner's go, once Play production and
-the App Store served `1.8.3`; `GET /api/version` read `minClientVersion: "1.8.3"` on production AND on
-dev before the pull request that carries this line was opened. So this line states a read, not an
-intention. Before it, both estates read `1.7.0` (raised 2026-11-20 on the owner's decision of
+**The floor is `1.8.6` on both estates.** Raised 2026-12-06 (owner's yes for production), once Play production and the App Store served `1.8.7`; `GET /api/version` read `minClientVersion: "1.8.6"` on production AND on dev. So this line states a read, not an intention. Before it, both estates read `1.8.3` (raised 2026-11-29, once both stores served `1.8.3`), and before that `1.7.0` (raised 2026-11-20 on the owner's decision of
 2026-11-18; the entries that raise retired are the `1.7.0` table below). An older figure on this page
 is the floor at the date its entry names.
 
@@ -51,17 +48,9 @@ measured backfill.
 | The `X-Canari-Client-Version` floor of `/api/lives`, the `join-ask-1` gate, the send ledger's no-epoch parse, the plaintext native cache reader, the device-notice marker, the `klipy_cid` drop | floor (older state on a device) | **KEPT**: they touch MLS state, native code, the lives rig or data at rest on a device, which a floor does not retire; each stays regardless, as the `1.6.6` pass already ruled |
 | A group invite link with no name in its fragment, the carte directory line with no roster, a `notepad` row, live segments, the historical Lydia account, the old-format salon rows | step 3 of sealed names, a roster backfill, a drain count, rows | **KEPT**: conditions beyond the floor, or a shape at rest |
 
-### Removal once `minClientVersion` passes `1.8.4` - `DELETE /api/mls/push/unregister/:deviceId` (2026-11-29)
+### The push-unregister route, REMOVED (2026-12-06)
 
-- **What.** The route (`unregisterPushToken` in `push.controller.ts`) deletes one device's push row.
-  A client from `1.8.3` or before sent it at every sign-out, with the access token its session was
-  opened with - stale past 15 minutes, so it answered `HTTP 401` on most sign-outs. From `1.8.4` the
-  client sends nothing: the revocation ends the device's push rows on the server (`SessionPushEndService`,
-  [sessions](sessions.md)). The route stays, harmless and idempotent, for builds that still call it.
-- **Removal condition.** The floor alone: `minClientVersion` >= `1.8.4` on both estates. Then delete the
-  route, its spec, and the `api-surface.md` line. Nothing at rest depends on it.
-- **Measured by.** Nothing needed; the floor is enforced by the update gate. Optionally the
-  `[PUSH_UNREGISTER]` line count, which falls to zero as clients update.
+`DELETE /api/mls/push/unregister/:deviceId` (`unregisterPushToken`) existed for builds up to `1.8.3`, which sent it at every sign-out. Its condition was the floor alone (`1.8.4`); the floor reads `1.8.6` since 2026-12-06, so the route and its `api` table line are gone (a revocation ends the device's push rows server-side, [sessions](sessions.md)). Nothing at rest depended on it.
 
 ### Removal once `minClientVersion` passes `1.9.0` - the journal's string `reason` (2026-12-06, dated 2027-01-15)
 
