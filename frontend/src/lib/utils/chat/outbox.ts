@@ -4400,10 +4400,6 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     let recorded = true;
     try {
       const plan = planRekeyRecord(await storage.getOwedRekeys(), fromId, toId);
-      if (plan.target === null) {
-        log(`${tag}: the owed re-keys loop back onto the old group - nothing to move`);
-        return 'followed';
-      }
       target = plan.target;
       // THE NEWEST RE-KEY WINS: a record whose chain ended at this old group is rewritten to the new
       // target, or dropped when it would loop back (A -> B owed, then B -> A: A's entries stay on A).
@@ -4455,8 +4451,13 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         );
         return 'storage-failed';
       }
-      // THE COMMIT, observed: bumped first, before any other await (see `rekeyGeneration`).
-      rekeyGeneration.set(fromId, (rekeyGeneration.get(fromId) ?? 0) + 1);
+      // THE COMMIT, observed: bumped first, before any other await (see `rekeyGeneration`) - and only
+      // when the move changed something: a commit that moved nothing (a redo finding the group already
+      // empty) leaves every entry where a lane read it, so refusing that lane would accuse a move that
+      // did not touch it.
+      if (movedIds.length > 0) {
+        rekeyGeneration.set(fromId, (rekeyGeneration.get(fromId) ?? 0) + 1);
+      }
       // An entry a lane had already claimed is on the wire for the old group: it cannot be called
       // back. The record and the old group are KEPT (follow-failed) until that send settles - the
       // next flush finds nothing left to move and finishes - and the line accuses it.

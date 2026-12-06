@@ -30,19 +30,21 @@ export function finalRekeyTarget(owed: readonly OwedRekey[], fromId: string): st
 
 /** What recording one re-key does to the records already owed (`planRekeyRecord`). */
 export interface RekeyRecordPlan {
-  /** The final target to record for `fromId`, or `null` when the owed re-keys loop back onto it. */
-  target: string | null;
-  /** Owed records whose chain ended at `fromId`, rewritten to the new target. */
+  /** The group the entries of `fromId` are owed to: always the writer's own `toId`. */
+  target: string;
+  /** Owed records whose chain ended at `fromId`, re-pointed at `toId`. */
   rewrite: Array<{ fromId: string; toId: string }>;
-  /** Owed records that would loop back onto their own group once rewritten, dropped (by their stored target). */
+  /** Owed records FROM `toId`, dropped (by their stored target): the writer says `toId` is live. */
   drop: Array<{ fromId: string; toId: string }>;
 }
 
 /**
- * THE NEWEST RE-KEY WINS. Recording `fromId -> toId` resolves its target through the records already
- * owed, and every OTHER record whose chain ends at `fromId` is re-pointed at that target - or dropped
- * if it would then point at its own group. Without it, `A -> B` owed followed by `B -> A` is a cycle
- * the iteration order of the redo would resolve either way (the older move undoing the newer).
+ * THE NEWEST RE-KEY WINS, and a re-key onto `toId` is its writer's decision that `toId` is LIVE.
+ * Recording `fromId -> toId`: the target is `toId`; any owed record FROM `toId` is dropped (a thread
+ * that has just been moved onto `toId` is not leaving it by an older record); and every other record
+ * whose chain ended at `fromId` is re-pointed at `toId`. Without it a 3-cycle (A -> B, B -> C owed,
+ * then C -> A) is resolved by the iteration order of the redo, and the entries go to a group the
+ * thread no longer lives in.
  */
 export function planRekeyRecord(
   owed: readonly OwedRekey[],
@@ -50,14 +52,14 @@ export function planRekeyRecord(
   toId: string
 ): RekeyRecordPlan {
   const others = owed.filter((r) => r.fromId !== fromId);
-  const target = finalRekeyTarget([...others, { fromId, toId, attempts: 0 }], fromId);
-  if (target === fromId) return { target: null, rewrite: [], drop: [] };
   const rewrite: RekeyRecordPlan['rewrite'] = [];
   const drop: RekeyRecordPlan['drop'] = [];
   for (const r of others) {
-    if (finalRekeyTarget(others, r.fromId) !== fromId) continue;
-    if (r.fromId === target) drop.push({ fromId: r.fromId, toId: r.toId });
-    else if (r.toId !== target) rewrite.push({ fromId: r.fromId, toId: target });
+    if (r.fromId === toId) {
+      drop.push({ fromId: r.fromId, toId: r.toId });
+    } else if (r.toId !== toId && finalRekeyTarget(others, r.fromId) === fromId) {
+      rewrite.push({ fromId: r.fromId, toId });
+    }
   }
-  return { target, rewrite, drop };
+  return { target: toId, rewrite, drop };
 }

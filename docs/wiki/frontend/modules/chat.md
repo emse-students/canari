@@ -1628,7 +1628,8 @@ ordering above is what holds there.
   lane's group, is skipped and logged; one id is never on the wire from two lanes. Only the LEADER
   tab moves rows (below), and the leader's own move cannot race its own lane either, by a proof rather than an
   ordering argument: `performRekey` bumps a per-group GENERATION in the continuation of its write,
-  before any other await; the lane reads the generation before its store reads and compares it after
+  before any other await, when the move actually moved entries (a commit that moved nothing changed
+  no lane's entry); the lane reads the generation before its store reads and compares it after
   them, synchronously, before it claims, and a change answers `moved`. After a commit one of two
   continuations runs first: the move's (the generation changed, the lane refuses) or the lane's (it
   claims, and the move's own check right after finds the id in `inFlight`, WARNs `already in flight
@@ -1650,9 +1651,10 @@ ordering above is what holds there.
     of one object from several tabs loses updates and a WebView flushes `localStorage` lazily. The
     record is resolved to its FINAL target through the records already owed (A -> B then B -> C owes
     C for A; `finalRekeyTarget`), at record time and again at redo, and THE NEWEST RE-KEY WINS
-    (`planRekeyRecord`): recording X -> Y re-points every owed record whose chain ended at X, or
-    drops it when it would loop back (A -> B owed, then B -> A: only B -> A stays), so the iteration
-    order of a redo can never let the older move undo the newer. The settle is a COMPARE-AND-DELETE
+    (`planRekeyRecord`): a re-key onto Y is its writer's decision that Y is live, so the target is Y,
+    any owed record FROM Y is dropped and every record whose chain ended at X is re-pointed at Y
+    (A -> B owed, then B -> A: only B -> A stays; A -> B, B -> C owed, then C -> A: B -> A and C -> A),
+    so the iteration order of a redo can never let an older move undo the newer. The settle is a COMPARE-AND-DELETE
     on the target the pass was given, so a pass that finished A -> B never erases a newer A -> C. A follower tab then asks the leader
     for a flush and answers `forwarded`; the leader calls `IStorage.moveOutboxEntries(from, to)` - ONE
     statement (SQLite, `UPDATE ... RETURNING`, so the ids are exactly the rows moved) or ONE readwrite

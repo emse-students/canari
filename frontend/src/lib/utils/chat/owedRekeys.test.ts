@@ -32,9 +32,19 @@ describe('planRekeyRecord - the newest re-key wins', () => {
     });
   });
 
-  it('a re-key resolves through what is owed, and one that loops onto itself has no target', () => {
-    expect(planRekeyRecord([rec('B', 'C')], 'A', 'B').target).toBe('C');
-    expect(planRekeyRecord([rec('B', 'A')], 'A', 'B').target).toBe('B');
-    expect(planRekeyRecord([], 'A', 'A').target).toBeNull();
+  it('a re-key onto toId is the writer decision that toId is live: the target is toId, whatever was owed', () => {
+    expect(planRekeyRecord([rec('B', 'C')], 'A', 'B')).toEqual({
+      target: 'B',
+      rewrite: [],
+      drop: [{ fromId: 'B', toId: 'C' }],
+    });
+  });
+
+  it('a 3-cycle: A -> B and B -> C owed, then C -> A, leaves B -> A and C -> A (the thread lives on A)', () => {
+    expect(planRekeyRecord([rec('A', 'B'), rec('B', 'C')], 'C', 'A')).toEqual({
+      target: 'A',
+      rewrite: [{ fromId: 'B', toId: 'A' }],
+      drop: [{ fromId: 'A', toId: 'B' }],
+    });
   });
 });

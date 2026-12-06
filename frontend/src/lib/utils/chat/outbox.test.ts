@@ -7353,6 +7353,34 @@ describe('outbox - entries follow their conversation', () => {
     expect(mlsService.sendMessage.mock.calls.filter((c: unknown[]) => c[0] === 'g1')).toEqual([]);
   });
 
+  it('a move that commits but moves nothing does not refuse a lane that read its entry meanwhile', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    sendable.add('g1');
+    let answer!: (group: string | null) => void;
+    const read = new Promise<string | null>((resolve) => {
+      answer = resolve;
+    });
+    const realRead = storage.getOutboxEntryGroup;
+    let released = false;
+    storage.getOutboxEntryGroup = vi.fn((id: string) => (released ? realRead(id) : read)) as any;
+    // The move of g1 finds nothing to move (a redo over an already empty group): it commits, no entry changed.
+    storage.moveOutboxEntries = vi.fn(async () => []) as any;
+    void outbox.flush();
+    await outboxIdle();
+
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await vi.waitFor(() => expect(owedOf(storage)).toEqual({}));
+    await outboxIdle();
+    released = true;
+    answer('g1');
+    await outboxIdle();
+
+    // The entry stood in g1 the whole time, so g1 sends it: no spurious `moved`.
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g1', 'm1'],
+    ]);
+  });
+
   it('a pass that finished g1 -> g2 does not erase a newer g1 -> g9 recorded while it ran: the redo honours it', async () => {
     const { storage, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
     const realMove = storage.moveOutboxEntries;
