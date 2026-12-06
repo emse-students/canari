@@ -163,6 +163,8 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
   it('a mute keeps its free-text message as the muted person reads it and journals the code beside it', async () => {
     await moderation.muteUser('muted-1', 'admin', 'please calm down', true, 'harassment');
     await moderation.muteUser('muted-2', 'admin', 'old client text', true);
+    // Free text typed like a code stays byte for byte what the client sent.
+    await moderation.muteUser('muted-3', 'admin', 'spam', true);
     const rows = (
       await client.query(
         `SELECT "targetId", reason FROM moderation_journal WHERE act = 'user_muted'`
@@ -171,6 +173,7 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
     expect(Object.fromEntries(rows.map((r) => [r.targetId, r.reason]))).toEqual({
       'muted-1': 'harassment: please calm down',
       'muted-2': 'old client text',
+      'muted-3': 'spam',
     });
     // What the muted person reads is the free text alone, as before.
     expect((await moderation.getUserMuteStatus('muted-1')).mutedReason).toBe('please calm down');

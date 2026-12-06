@@ -604,12 +604,16 @@ export interface UpdatePostPayload {
  * The code used to be dropped here (`null`, whatever the body said), so a screen mapping a social
  * refusal by its code - `PROPOSAL_SENDER_GONE`, `FOLLOW_BLOCKED` - could never see it.
  */
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  opts: { strictOrigin?: boolean } = {}
+): Promise<T> {
   const res = await apiFetch(`${socialUrl()}${path}`, init as any);
 
   if (!res.ok) {
     // A typed refusal: a screen reads the status and the code, never this sentence.
-    throw await refusalFromResponse(res, `post-service ${path.split('?')[0]}`);
+    throw await refusalFromResponse(res, `post-service ${path.split('?')[0]}`, opts);
   }
   // A 2xx that is not JSON is not the app's answer - a captive portal's page, an edge's: typed here,
   // at the throw, as the edge's, rather than left to the SyntaxError of `json()`.
@@ -720,10 +724,13 @@ export async function deletePost(
   postId: string,
   why?: ModerationActReason
 ): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(`/api/posts/${postId}`, {
-    method: 'DELETE',
-    body: actReasonBody(why),
-  });
+  // `strictOrigin`: the moderation page takes a 404 here as "already gone", so WHO answered is read
+  // from the body too - a proxy or firewall page never counts as the post being gone.
+  return request<{ ok: boolean }>(
+    `/api/posts/${postId}`,
+    { method: 'DELETE', body: actReasonBody(why) },
+    { strictOrigin: true }
+  );
 }
 
 /**

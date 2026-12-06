@@ -1169,7 +1169,9 @@ export class ModerationService {
         capacity: staffCapacity(isGlobalAdmin),
         actorId: mutedBy,
         target: { kind: 'user', id: userId },
-        reason: composeActReason(reasonCode, reason),
+        // A mute with no code journals the free text byte for byte, as before: builds before 1.9.0
+        // draw the raw string.
+        reason: reasonCode ? composeActReason(reasonCode, reason) : reason,
         ...(startsTheMute ? {} : { told: [] }),
       });
       return row;

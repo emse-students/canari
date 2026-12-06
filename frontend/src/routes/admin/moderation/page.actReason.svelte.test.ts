@@ -54,12 +54,14 @@ const api = vi.hoisted(() => ({
   listHiddenPosts: vi.fn(),
   hidePost: vi.fn(),
   deletePost: vi.fn(),
+  deleteReportedComment: vi.fn(),
 }));
 vi.mock('$lib/moderation/api', async (orig) => ({
   ...(await orig<typeof import('$lib/moderation/api')>()),
   listReports: api.listReports,
   reviewReport: api.reviewReport,
   muteUser: api.muteUser,
+  deleteReportedComment: api.deleteReportedComment,
 }));
 vi.mock('$lib/posts/api', async (orig) => ({
   ...(await orig<typeof import('$lib/posts/api')>()),
@@ -242,5 +244,38 @@ describe('the reason dialog of a delete from the hidden tab', () => {
     expect(api.deletePost).toHaveBeenCalledTimes(2);
     expect(api.deletePost).toHaveBeenLastCalledWith('post-1', { reason: 'spam', note: 'ads' });
     expect(dialog()).toBeNull();
+  });
+});
+
+describe('the reason dialog of a comment delete', () => {
+  const commentReport = (): ContentReport => ({
+    ...report(),
+    contentType: 'comment',
+    contentId: 'comment-1',
+    postId: 'post-1',
+    contentPreview: 'A reported comment body',
+  });
+
+  it('a 404 from the edge is no answer from the app: the dialog stays with its error', async () => {
+    api.listReports.mockResolvedValue([commentReport()]);
+    api.deleteReportedComment.mockRejectedValue(
+      new ApiRefusalError(404, null, 'edge page', { origin: 'edge' })
+    );
+    await open('reports', 'A reported comment body');
+    button(m.moderation_supprimer_commentaire())!.click();
+    await confirm();
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent?.trim()).not.toBe('');
+    expect(api.reviewReport).not.toHaveBeenCalled();
+  });
+
+  it("the app's own 404 means the comment is already gone: the dialog closes and the report is reviewed", async () => {
+    api.listReports.mockResolvedValue([commentReport()]);
+    api.deleteReportedComment.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
+    await open('reports', 'A reported comment body');
+    button(m.moderation_supprimer_commentaire())!.click();
+    await confirm();
+    expect(dialog()).toBeNull();
+    expect(api.reviewReport).toHaveBeenCalled();
   });
 });

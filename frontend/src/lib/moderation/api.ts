@@ -1,5 +1,6 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
 import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
@@ -23,9 +24,10 @@ export class ModerationApiError extends ApiRefusalError {
     status: number,
     /** The server's `code` field when it sent one, e.g. `ALREADY_REPORTED`. Null otherwise. */
     code: string | null,
-    message: string
+    message: string,
+    origin?: ResponseOrigin
   ) {
-    super(status, code, message);
+    super(status, code, message, { origin });
     this.name = 'ModerationApiError';
   }
 
@@ -67,6 +69,8 @@ export class ModerationApiError extends ApiRefusalError {
 /** Throws the typed {@link ModerationApiError} of a refused response; returns on an ok one. */
 async function throwIfRefused(res: Response): Promise<void> {
   if (res.ok) return;
+  // Read BEFORE the body is consumed below (it works from a clone).
+  const origin = await refusalOrigin(res);
   const details = await res.text().catch(() => '');
   let code: string | null = null;
   try {
@@ -76,10 +80,13 @@ async function throwIfRefused(res: Response): Promise<void> {
     // status still classifies, so this is a missing discriminator, not a failure to report.
     code = null;
   }
+  // WHO refused is read from the body too (`refusalOrigin`): the page takes a 404 on a comment delete
+  // as "already gone", which a proxy's or a firewall's page (even served as JSON) must never be.
   throw new ModerationApiError(
     res.status,
     code,
-    `moderation ${res.status}: ${details || res.statusText}`
+    `moderation ${res.status}: ${details || res.statusText}`,
+    origin
   );
 }
 

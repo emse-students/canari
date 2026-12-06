@@ -1,7 +1,7 @@
 // THE CLASS ALONE, with no Paraglide import: `apiRefusal.ts` pulls the whole message catalogue
 // (thousands of generated modules), and a data-layer module that only needs to EXTEND the type
 // (`SocialApiError`) must not pay that on every import - its tests re-import it per case.
-import { responseOrigin, type ResponseOrigin } from './apiJson';
+import { refusalOrigin, responseOrigin, type ResponseOrigin } from './apiJson';
 
 /**
  * A REFUSAL THE SERVER ANSWERED, carrying the STATUS instead of spelling it into a sentence.
@@ -75,10 +75,14 @@ export class ApiRefusalError extends Error {
  *
  * @param res The refused response.
  * @param message What was being attempted, for the log; the status is appended.
+ * @param opts `strictOrigin`: read WHO refused from the body too (`refusalOrigin`), for a reading
+ *   that ACTS on the refusal (a 404 taken as done) - the Content-Type header alone cannot tell a
+ *   firewall page served as JSON from the gateway.
  */
 export async function refusalFromResponse(
   res: Response,
-  message: string
+  message: string,
+  opts: { strictOrigin?: boolean } = {}
 ): Promise<ApiRefusalError> {
   let code: string | null = null;
   let reason: string | null = null;
@@ -99,6 +103,6 @@ export async function refusalFromResponse(
   return new ApiRefusalError(res.status, code, `${message} (${res.status})`, {
     reason,
     retryAfterMs,
-    origin: responseOrigin(res),
+    origin: opts.strictOrigin ? await refusalOrigin(res) : responseOrigin(res),
   });
 }
