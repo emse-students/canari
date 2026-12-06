@@ -656,11 +656,17 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     await seed(postId, []);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const claimed = new Promise<void>((resolve) => (entered = resolve));
     const patch = ds.manager.transaction(async (m) => {
       expect(await enterEdit(m, editId, postId, 'u1')).toBe('apply');
+      entered();
       await gate;
       await markEditApplied(m, editId);
     });
+    // The withdrawal starts once the edit HOLDS its claim: "in flight" is a fact here, not a race
+    // between two transactions that both start at once.
+    await claimed;
     const withdraw = ds.manager.transaction((m) => retireEdit(m, editId, postId, 'u1'));
     // The withdrawal is seen QUEUED on the edit's row, asked of PostgreSQL, never a clock.
     await queuedOnLock(1);
