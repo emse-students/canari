@@ -1293,12 +1293,19 @@ export interface IStorage {
    * nothing written. It is what makes an outbound index handed out once whatever two documents
    * believe about who leads: a reservation resumed after another writer advanced (or removed) the
    * row cannot write its older count back (channel-encryption, WP-30: the orderings of `reserveOutboundSlot`).
+   *
+   * `floorWas`, when given (and `sentCountWas` is not), is the same compare-and-swap on a RECEIVED
+   * session's floor: it lands only while the stored row still exists, carries no `sentCount`, and
+   * still has exactly that `firstIndex` (the floor the caller read); otherwise
+   * {@link StoreWriteRefusedError}, nothing written. It is what keeps a late copy of a seed from
+   * putting back a floor another writer lowered since its read (`storeIncomingSeed`).
    */
   saveGraineSession(
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    floorWas?: number
   ): Promise<void>;
   /**
    * Every session held for one channel, newest first. Undecryptable rows are skipped and reported

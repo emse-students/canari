@@ -94,6 +94,52 @@ describe('Graine sessions in IndexedDB', () => {
     error.mockRestore();
   });
 
+  it('a floor compare-and-swap lands only on a received row still at the floor it was read at', async () => {
+    const storage = await freshStorage();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+
+    // Read at 50, the row says 10: another writer lowered it since. Refused, nothing written.
+    const late = storage.saveGraineSession(
+      session({ firstIndex: 40 }),
+      KEY,
+      undefined,
+      undefined,
+      50
+    );
+    await expect(late).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('moved from 50 to 10'));
+
+    // A row this device minted is never overwritten by a copy, whatever its floor.
+    await storage.saveGraineSession(session({ sessionId: 'sess-own', sentCount: 3 }), KEY);
+    const own = storage.saveGraineSession(
+      session({ sessionId: 'sess-own' }),
+      KEY,
+      undefined,
+      undefined,
+      0
+    );
+    await expect(own).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-own', KEY))?.sentCount).toBe(3);
+
+    // A row gone since the read is not brought back.
+    const gone = storage.saveGraineSession(
+      session({ sessionId: 'sess-2' }),
+      KEY,
+      undefined,
+      undefined,
+      0
+    );
+    await expect(gone).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect(await storage.getGraineSession('sess-2', KEY)).toBeNull();
+
+    // Read at the floor the row still carries: written.
+    await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, 10);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(0);
+    info.mockRestore();
+  });
+
   it('round-trips the distribution frame a sender keeps with its session', async () => {
     const storage = await freshStorage();
     const s = session({

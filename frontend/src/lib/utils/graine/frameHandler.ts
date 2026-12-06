@@ -1,6 +1,6 @@
 import type { DistributionFrame } from '$lib/mls-client/IMlsService';
 import { UnhandleableFrameError } from '$lib/mls-client/keptKeyGroupFrames';
-import type { IStorage, StoredGraineSession } from '$lib/db/types';
+import { StoreWriteRefusedError, type IStorage, type StoredGraineSession } from '$lib/db/types';
 import type { canari } from '$lib/proto/canari';
 import { canari as canariRuntime } from '$lib/proto/canari';
 import { decodeAppMessage, encodeAppMessage, mkGraineBundle } from '$lib/proto/codec';
@@ -14,6 +14,7 @@ import {
   announceGraineRepair,
   cacheGraineSession,
   cachedGraineSession,
+  forgetGraineSeedCache,
   awaitSalonListing,
   isCommunityListed,
   isGraineReady,
@@ -204,7 +205,35 @@ export async function storeIncomingSeed(
   // the key read below, so no switch can land in between; and again after the write, since the
   // seed cache and the native mirror belong to whichever session is wired.
   assertGraineRuntimeUnchanged(storingFor, `cannot store seed ${seed.sessionId}`);
-  await storage.saveGraineSession(session, deviceKey());
+  if (existing) {
+    // THE FLOOR IS WRITTEN BY COMPARE-AND-SWAP on the floor it was read at, checked in the write's
+    // own transaction: between that read (or the cache's, older still) and this write, another
+    // document may have lowered the floor with a copy of its own, and writing this higher one over
+    // it would put back history the repair then asks for again. A refused write wrote nothing; the
+    // row is re-read FROM THE STORE and the copy judged again against what it holds now.
+    try {
+      await storage.saveGraineSession(
+        session,
+        deviceKey(),
+        undefined,
+        undefined,
+        existing.firstIndex
+      );
+    } catch (err) {
+      if (!(err instanceof StoreWriteRefusedError)) throw err;
+      // Terminates: a refusal means another writer COMMITTED a change to this row after this
+      // call's read, and the re-run reads after it. Each such change is a write of its own (a
+      // lower floor, an admission, a purge), so a re-run is refused only once per write that
+      // landed in between, never by itself.
+      forgetGraineSeedCache([seed.sessionId]);
+      console.info(
+        `[GRAINE] seed ${seed.sessionId}: its row changed in the store since it was read, re-judging the copy at ${seed.firstIndex}`
+      );
+      return storeIncomingSeed(workspaceId, senderId, seed, keyGroupId, scope);
+    }
+  } else {
+    await storage.saveGraineSession(session, deviceKey());
+  }
   assertGraineRuntimeUnchanged(storingFor, `cannot cache seed ${seed.sessionId} once stored`);
   cacheGraineSession(session);
   // Mirrored so a push arriving with the app killed can still be opened. Not awaited for

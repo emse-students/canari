@@ -74,3 +74,37 @@ describe('Graine sessions in SQLite - the outbound count is written by compare-a
     error.mockRestore();
   });
 });
+
+describe('Graine sessions in SQLite - a received floor is written by compare-and-swap', () => {
+  it('lands only on a received row still at the floor it was read at', async () => {
+    const storage = await sqlite();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+
+    // Read at 50, the row says 10: another writer lowered it since. Refused, nothing written.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, 50)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('moved from 50 to 10'));
+
+    // A row this device minted is never overwritten by a copy, whatever its floor.
+    await storage.saveGraineSession(session({ sessionId: 'sess-own', sentCount: 3 }), KEY);
+    await expect(
+      storage.saveGraineSession(session({ sessionId: 'sess-own' }), KEY, undefined, undefined, 0)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-own', KEY))?.sentCount).toBe(3);
+
+    // A row gone since the read is not brought back.
+    await expect(
+      storage.saveGraineSession(session({ sessionId: 'sess-2' }), KEY, undefined, undefined, 0)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect(await storage.getGraineSession('sess-2', KEY)).toBeNull();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('the row is gone'));
+
+    // Read at the floor the row still carries: written, the seed still opening.
+    await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, 10);
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 0 }));
+    info.mockRestore();
+  });
+});

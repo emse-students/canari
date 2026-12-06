@@ -69,6 +69,7 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
+  floorSwapRefusal,
   graineClearColumns,
   toEncryptedGraineRow,
   type GraineClearColumns,
@@ -2662,7 +2663,8 @@ export class IndexedDbStorage implements IStorage {
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    floorWas?: number
   ): Promise<void> {
     const db = await this.ensureDb();
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
@@ -2679,7 +2681,7 @@ export class IndexedDbStorage implements IStorage {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(refused ?? tx.error);
-      if (sentCountWas === undefined) {
+      if (sentCountWas === undefined && floorWas === undefined) {
         store.put(row);
         return;
       }
@@ -2687,7 +2689,23 @@ export class IndexedDbStorage implements IStorage {
       // document's transaction on this store is ordered entirely before or after it.
       const current = store.get(session.sessionId);
       current.onsuccess = () => {
-        const stored = (current.result as { sentCount?: number } | undefined)?.sentCount;
+        const held = current.result as { sentCount?: number; firstIndex?: number } | undefined;
+        if (sentCountWas === undefined && floorWas !== undefined) {
+          // The floor's swap (`floorWas`): lands only on a RECEIVED row still at the floor it
+          // was read at - see `floorSwapRefusal`.
+          const why = floorSwapRefusal(floorWas, held);
+          if (why === null) {
+            store.put(row);
+            return;
+          }
+          // Not an accusation: another copy of the same seed lowered the floor first, which is
+          // what two documents receiving one repair do. The caller re-reads and judges again.
+          console.info(`[GRAINE] floor of session ${session.sessionId} not written: ${why}`);
+          refused = new StoreWriteRefusedError(`the Graine session ${session.sessionId}`);
+          tx.abort();
+          return;
+        }
+        const stored = held?.sentCount;
         if (stored === sentCountWas) {
           store.put(row);
           return;

@@ -2690,6 +2690,32 @@ route every COMM-8 pass in the ledger has taken (`seedAfterTheGrant: repaired`, 
 grant/revoke cycles read green on. COMM-8 asserts the seed was STORED (`distributed` or `repaired`), not which route brought it, and
 it was re-run on dev on 2026-11-15: every assertion held, `repaired`. A grant that left a member unable to read would still fail the row. Charter ([principes](../../principes.md)): principle 1 holds because the ask and its answer travel as ciphertext between members and the server learns nothing new; principle 2 holds because the row still fails if the member cannot read what was said. Reverting means restoring the `distributed` expectation in `archive/comm8.mjs` and the grant's seed frame, which section 19 already describes.
 
+### A floor written over one a repair lowered - FIXED 2026-12-06
+
+`storeIncomingSeed` moves a held received session's floor by a read-modify-write: it reads the row
+(or its seed cache, older still) and writes `{ ...existing, firstIndex }`. Two documents of one
+origin share the store, and a copy written after another document lowered the floor since that read
+put the higher floor back. It cost history, never a key (the write carries no `sentCount`, so no
+index can be handed out twice - that door is the count's own compare-and-swap, WP-30 above), and the
+missing-seed repair then asked again for what had been held: a race that healed, so a defect.
+
+**The floor is written by compare-and-swap, the same shape as the count.**
+`saveGraineSession(..., floorWas)` lands only while the stored row still exists, carries no
+`sentCount`, and has exactly the `firstIndex` the caller read - judged by ONE predicate both
+backends share (`floorSwapRefusal`, `graineCodec.ts`), inside the write's own IndexedDB transaction
+and as ONE `UPDATE ... WHERE sent_count IS NULL AND first_index = $n` on SQLite. A refusal writes
+nothing and is logged `[GRAINE] floor of session ... not written: <why>` at `info`: not an
+accusation, two documents receiving one repair is the ordinary case. The caller evicts its cached
+seed and judges the copy again against the stored row, so a copy above the new floor is
+`already-held` and one below it lands. That re-run terminates: a refusal means another writer
+COMMITTED a change to this row after this call's read, and each re-run is refused only once per such
+write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same way, which the
+plain put never noticed. Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one
+IndexedDB, the write held between its read and its put) and by the SQLite half in
+`graineStoreSqlite.test.ts`. The FIRST write of a session (`admitNewSession`) is still a plain put,
+deliberately out of this fix's scope: two documents admitting one session at two floors can still
+leave the higher one.
+
 ### The creator prepared nothing, so the first message in a new community was refused - FIXED 2026-08-20
 
 Creating a community selects its default salon and leaves the composer ready. A public salon seals

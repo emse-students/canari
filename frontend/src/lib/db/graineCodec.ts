@@ -49,6 +49,27 @@ export function graineClearColumns(session: StoredGraineSession): GraineClearCol
   };
 }
 
+/**
+ * Why a floor write read at `floorWas` may NOT land on the row the store holds now, or null when it
+ * may - the one judgement both backends make inside the write's own transaction.
+ *
+ * A received session's floor is moved by a read-modify-write (`storeIncomingSeed`): a copy written
+ * after another writer lowered the floor since the read would put the higher floor back. So it lands
+ * only while the row is still there, still RECEIVED (no `sentCount`: a row this device mints is
+ * never overwritten by a copy), and still at the floor it was read at. `held` is the row's clear
+ * columns as the backend returned them, coerced here so the two backends cannot disagree.
+ */
+export function floorSwapRefusal(
+  floorWas: number,
+  held: { firstIndex?: unknown; sentCount?: unknown } | undefined
+): string | null {
+  if (held === undefined) return 'the row is gone since it was read';
+  if (held.sentCount != null) return `the row now carries a sent count (${held.sentCount})`;
+  const floor = Number(held.firstIndex);
+  if (floor !== floorWas) return `its floor moved from ${floorWas} to ${floor} since it was read`;
+  return null;
+}
+
 /** The payload that gets encrypted: the seed, the distribution frame when this device minted it, and v2's half. */
 export function encodeGraineSensitive(session: StoredGraineSession): Record<string, unknown> {
   return {

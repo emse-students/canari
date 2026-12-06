@@ -73,6 +73,7 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
+  floorSwapRefusal,
   graineClearColumns,
   toEncryptedGraineRow,
 } from './graineCodec';
@@ -2362,7 +2363,8 @@ export class SqliteStorage implements IStorage {
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    floorWas?: number
   ): Promise<void> {
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     if (onlyWhile && !onlyWhile()) {
@@ -2371,6 +2373,10 @@ export class SqliteStorage implements IStorage {
     const c = graineClearColumns(session);
     if (sentCountWas !== undefined) {
       await this.swapGraineSession(c, encrypted, sentCountWas);
+      return;
+    }
+    if (floorWas !== undefined) {
+      await this.swapGraineFloor(c, encrypted, floorWas);
       return;
     }
     await this.db.execute(
@@ -2428,6 +2434,51 @@ export class SqliteStorage implements IStorage {
     // read and its write. Refused, so no index is handed out a second time.
     console.error(
       `[GRAINE] session ${c.sessionId} not written: its count moved from ${sentCountWas} to ${rows[0]?.sent_count ?? 'none'} since it was read - another writer reserved on it`
+    );
+    throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`);
+  }
+
+  /**
+   * The floor's compare-and-swap half of {@link saveGraineSession}: ONE statement, so it lands only
+   * while the row is still a RECEIVED one (no `sent_count`) at the floor it was read at; a missing
+   * row, a minted one or a moved floor is refused, nothing written (see `floorSwapRefusal`, the
+   * judgement IndexedDB makes in its transaction).
+   */
+  private async swapGraineFloor(
+    c: GraineClearColumns,
+    encrypted: { iv: Uint8Array; cipherText: Uint8Array },
+    floorWas: number
+  ): Promise<void> {
+    const result = await this.db.execute(
+      `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
+         created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10
+       WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
+      [
+        c.sessionId,
+        c.workspaceId,
+        c.channelId,
+        c.senderId,
+        c.firstIndex,
+        c.createdAt,
+        c.sentCount ?? null,
+        c.distributionEpoch ?? null,
+        uint8ToBase64(encrypted.iv),
+        uint8ToBase64(encrypted.cipherText),
+        floorWas,
+      ]
+    );
+    if ((result?.rowsAffected ?? 0) > 0) return;
+    const rows: any[] = await this.db.select(
+      'SELECT first_index, sent_count FROM graine WHERE session_id = $1',
+      [c.sessionId]
+    );
+    const held = rows[0]
+      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count }
+      : undefined;
+    // Not an accusation: another copy of the same seed lowered the floor first. The caller
+    // re-reads and judges again.
+    console.info(
+      `[GRAINE] floor of session ${c.sessionId} not written: ${floorSwapRefusal(floorWas, held) ?? 'the row changed under the write'}`
     );
     throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`);
   }
