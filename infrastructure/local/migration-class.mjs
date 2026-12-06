@@ -9,7 +9,7 @@
 //
 // ALLOWED statements (conservative: when unsure, OTHER - a skipped file is reported, a destroyed row is not):
 //   CREATE TABLE IF NOT EXISTS (not `AS SELECT`), CREATE [UNIQUE] INDEX IF NOT EXISTS,
-//   CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
+//   CREATE SEQUENCE IF NOT EXISTS, CREATE EXTENSION IF NOT EXISTS, COMMENT ON, SET lock_timeout /
 //   statement_timeout, BEGIN/COMMIT around them, ALTER TABLE ... ADD COLUMN IF NOT EXISTS (nothing else in the statement),
 //   and ALTER TABLE <t> DROP CONSTRAINT IF EXISTS <one identifier> ending the statement (a bare or a
 //   double-quoted name, so neither `,DROP "a"` nor a glued `CASCADE` can ride along).
@@ -86,6 +86,8 @@ export function statements(sql) {
 const ALLOWED = [
   [/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE', (s) => !/\bAS SELECT\b/i.test(s)],
   [/^CREATE (UNIQUE )?INDEX (CONCURRENTLY )?IF NOT EXISTS /i, 'CREATE INDEX'],
+  // A new sequence holds no row of anyone's; IF NOT EXISTS leaves an existing one (and its value) as it is.
+  [/^CREATE SEQUENCE IF NOT EXISTS /i, 'CREATE SEQUENCE'],
   [/^CREATE EXTENSION IF NOT EXISTS /i, 'CREATE EXTENSION'],
   [/^COMMENT ON /i, 'COMMENT'],
   // A transaction wrapper changes no data; what is inside it is judged statement by statement.

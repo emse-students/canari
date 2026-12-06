@@ -63,6 +63,25 @@ describe('the real AppModule boots', () => {
         index.items[probe] = { probe: true };
       });
       expect(await index.section(() => index.items[probe])).toEqual({ probe: true });
+      // And the upload ledger (migration 002): a row written by one section, read back by the next
+      // under this boot's liveness lock, released by a third.
+      const owner = 'a'.repeat(64);
+      const ledger = { ledger: true } as const;
+      const held = await index.section(
+        () => index.reserve('upload-in-flight', owner, 0, null),
+        ledger
+      );
+      expect(
+        await index.section(
+          () => index.ledgerRows('upload-in-flight', owner).map((r) => r.id),
+          ledger
+        )
+      ).toEqual([held.id]);
+      held.release();
+      await index.flushSnapshots();
+      expect(
+        await index.section(() => index.ledgerRows('upload-in-flight', owner), ledger)
+      ).toEqual([]);
     } finally {
       // Closing matters as much as opening: it is what proves the module's own shutdown hooks run,
       // and a leaked handle here is a leaked handle in production.

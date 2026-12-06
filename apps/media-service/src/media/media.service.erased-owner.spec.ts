@@ -23,7 +23,7 @@ import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import { Logger } from '@nestjs/common';
-import { MediaService, REMOVAL_ROW_KEPT_MS } from './media.service';
+import { MediaService, REMOVAL_ROW_KEPT_MS, bootMediaIndex } from './media.service';
 import { OWNER_ERASED, erasedOwnerKey, erasedOwnerKeptMs } from './erased-owners';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import { MediaIndex } from './media-index';
@@ -78,17 +78,21 @@ function build() {
    */
   const index = { refusingOwedDeletes: false, refusingAll: false };
   const transact = backend.transact.bind(backend);
-  backend.transact = (since, body) =>
-    transact(since, (changes) => {
-      const writes = body(changes);
-      if (index.refusingOwedDeletes && writes.items.some(([, entry]) => entry?.deletePending)) {
-        throw new Error('database unreachable');
-      }
-      if (index.refusingAll && writes.items.length + writes.erasedOwners.length > 0) {
-        throw new Error('database unreachable');
-      }
-      return writes;
-    });
+  backend.transact = (since, body, ledgerOf) =>
+    transact(
+      since,
+      (changes) => {
+        const writes = body(changes);
+        if (index.refusingOwedDeletes && writes.items.some(([, entry]) => entry?.deletePending)) {
+          throw new Error('database unreachable');
+        }
+        if (index.refusingAll && writes.items.length + writes.erasedOwners.length > 0) {
+          throw new Error('database unreachable');
+        }
+        return writes;
+      },
+      ledgerOf
+    );
   internals.meta = memoryIndex(Object.create(null) as Record<string, Entry>, {}, backend);
   internals.storage = {
     put: (id: string) => write(id),
@@ -109,7 +113,7 @@ function build() {
     Object.values(internals.meta.committedCopy().items).filter((e) => e.ownerId === owner);
   /** The sweep's trim of the records, in the section the sweep runs it in. */
   const forget = (now: number) =>
-    internals.meta.section(() => internals.forgetLapsedErasedOwners(now));
+    internals.meta.section(() => internals.forgetLapsedErasedOwners(now), { ledger: true });
   /** Holds the next store write until `release` is called; resolves `reached` when it starts. */
   const holdStore = () => {
     let release!: () => void;
@@ -384,6 +388,31 @@ describe('the record', () => {
     expect(internals.meta.committedCopy().erasedOwners[key]).toBeUndefined();
   });
 
+  it('is kept while an upload admitted by ANOTHER replica runs, and dropped once that process is gone', async () => {
+    const first = build();
+    const store = first.holdStore();
+    const uploading = first.service.upload(Buffer.alloc(10), 'alice');
+    await store.reached;
+    await first.service.removeAllOwnedBy('alice');
+    const key = erasedOwnerKey('alice');
+    const lapsed =
+      (first.internals.meta.committedCopy().erasedOwners[key] ?? 0) + erasedOwnerKeptMs();
+    // A second replica over the same rows sweeps: the upload in flight is a ledger row it reads.
+    const second = build();
+    const replicaTwo = new MediaIndex<Entry>(first.backend, null);
+    await replicaTwo.boot();
+    second.internals.meta = replicaTwo;
+    await expect(second.forget(lapsed)).resolves.toBe(0);
+
+    // The first process dies (its liveness lock free): what it counted as running died with it.
+    first.backend.kill(first.internals.meta.liveBootId);
+    await expect(second.forget(lapsed)).resolves.toBe(1);
+    expect(indexWarned).toContainEqual(expect.stringContaining('ledger row(s) of boot(s)'));
+    store.release();
+    // In an estate that process has exited; here its upload only has to settle.
+    await uploading.catch(() => undefined);
+  });
+
   it('is NOT held past its window by an upload of a person who came back', async () => {
     const { service, internals, holdStore, forget } = build();
     await service.removeAllOwnedBy('alice');
@@ -533,5 +562,17 @@ describe('at boot, every erasure holds again', () => {
     warned.length = 0;
     await internals.reapplyErasures();
     expect(warned).toEqual([]);
+  });
+});
+
+describe('the boot', () => {
+  it('refuses to start without JWT_SECRET, before any connection: every ledger row is keyed with it', async () => {
+    const previous = process.env.JWT_SECRET;
+    delete process.env.JWT_SECRET;
+    try {
+      await expect(bootMediaIndex()).rejects.toThrow('JWT_SECRET is unset');
+    } finally {
+      process.env.JWT_SECRET = previous;
+    }
   });
 });

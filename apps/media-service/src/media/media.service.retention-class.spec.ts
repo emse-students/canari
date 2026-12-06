@@ -256,15 +256,19 @@ describe('account deletion is retried until it is complete', () => {
     const backend = new MemoryIndexBackend<Entry>();
     const transact = backend.transact.bind(backend);
     let refuseTombstone = true;
-    backend.transact = (since, body) =>
-      transact(since, (changes) => {
-        const writes = body(changes);
-        if (refuseTombstone && writes.items.some(([, entry]) => entry?.purgedAt)) {
-          refuseTombstone = false;
-          throw new Error('database unreachable');
-        }
-        return writes;
-      });
+    backend.transact = (since, body, ledgerOf) =>
+      transact(
+        since,
+        (changes) => {
+          const writes = body(changes);
+          if (refuseTombstone && writes.items.some(([, entry]) => entry?.purgedAt)) {
+            refuseTombstone = false;
+            throw new Error('database unreachable');
+          }
+          return writes;
+        },
+        ledgerOf
+      );
     internals.meta = memoryIndex(items, {}, backend);
 
     // The blob is gone, the index write failed: the call fails and the queue retries.
