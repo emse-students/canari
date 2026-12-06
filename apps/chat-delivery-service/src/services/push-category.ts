@@ -137,6 +137,12 @@ export const CATEGORY_MIN_CLIENT: Readonly<Record<NotificationCategory, string |
   bookings: '1.5.1',
   birthdays: '1.6.9',
   suggestions: '1.6.10',
+  // `1.9.0` and not an alpha: `appVersionAtLeast` ignores a pre-release suffix BY DESIGN (a `1.6.10-alpha.1`
+  // build names suggestions, because that alpha drew the switch - pinned by the controller spec), so
+  // no floor can separate `1.9.0-alpha.3` from `1.9.0`. The closest deterministic answer: the floor is
+  // the release's core version. The three earlier 1.9.0 alphas (testers' dev track) draw no switch, and
+  // a save from one of them keeps the stored choice only until its next write; from the first alpha
+  // that draws it (the one that ships this change) every build names the category.
   moderation: '1.9.0',
 };
 

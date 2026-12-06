@@ -981,7 +981,10 @@ export class PostsService {
       (viewer.participableIds === null || (!!post.id && viewer.participableIds.has(post.id)));
     return {
       canManage: isModeratorTier || isPublisher,
-      canEdit: isPublisher,
+      // Never on a post moderation hid: the route refuses it (`POST_HIDDEN_READ_ONLY`, `assertMayEdit`),
+      // so the pencil is not drawn for anyone - a moderator who wrote it included (they get the
+      // moderation read, not the read-only one, and would otherwise be offered a 403).
+      canEdit: isPublisher && !(post as { hiddenByModeration?: boolean }).hiddenByModeration,
       canPin: pinSpaces.length > 0,
       pinSpaces,
       pinned: !!post.id && viewer.pinnedIds.has(post.id),

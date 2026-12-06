@@ -92,6 +92,7 @@ import { acceptedFollowSql } from '../follows/follow-status';
 import { sharesActivitySql, TREND_LIKES_SQL } from './engagement-sql';
 import { recipientsWithCategoryOn } from '../push/notification-category';
 import { readPostOpenVerdict, type OpenablePost } from './post-openable';
+import { MODERATION_NOTICE_TYPE } from '../moderation/moderation-notice';
 import { birthdayDateVisibleToSql } from '../birthdays/birthday-sql';
 import { BIRTHDAY_NOTIFICATION } from '../birthdays/birthday-notification';
 import {
@@ -1336,6 +1337,7 @@ export class PostNotificationsService {
     await this.resolveTrendLikedBy(rows);
     await this.serveReplacedPartyNotices(rows);
     await this.withholdHiddenCommentText(rows);
+    await this.serveModerationNoticeOpenable(rows);
     const proposed = rows.filter((r) => r.type === 'repost_proposed' && r.text);
     if (proposed.length === 0) return rows;
     // A repost proposal's preview is re-asked here, at the read (`repostProposalTextWithheldSql`).
@@ -1351,6 +1353,30 @@ export class PostNotificationsService {
     );
     for (const row of rows) if (ids.has(row.id)) row.text = '';
     return rows;
+  }
+
+  /**
+   * A MODERATION NOTICE LINKS TO ITS POST ONLY WHILE THE POST STILL EXISTS AND IS HIDDEN. `meta.openable`
+   * is written with the act, but the post is deleted by its author, restored by a moderator or purged
+   * later: a link that was true at the write is judged again where the row is SERVED, so the bell never
+   * draws a dead link. The row stays and keeps its sentence (it is what the person was told); only
+   * `openable` turns false. A pure function of durable state, so no line per read (the bell is polled).
+   */
+  private async serveModerationNoticeOpenable(rows: PostNotification[]): Promise<void> {
+    const linked = rows.filter(
+      (r) => r.type === MODERATION_NOTICE_TYPE && r.meta?.openable === true
+    );
+    if (linked.length === 0) return;
+    const live: { id: string }[] = await this.notifRepo.manager.query(
+      `SELECT n.id FROM post_notifications n
+         JOIN posts p ON p.id::text = n."postId"
+        WHERE n.id = ANY($1::uuid[]) AND p."hiddenByModeration" = true`,
+      [linked.map((r) => r.id)]
+    );
+    const stillOpen = new Set(live.map((r) => r.id));
+    for (const row of linked) {
+      if (!stillOpen.has(row.id)) row.meta = { ...row.meta, openable: false };
+    }
   }
 
   /**

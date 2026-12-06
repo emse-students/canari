@@ -348,6 +348,18 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   BDE that did not act.** **A place with a single moderator names that person in effect** (the person
   hidden from the notice is the actor's id, not the fact that only one member holds the right there):
   decision 14 accepts it, the notice names a place and not a person.
+- **Round 2 (2026-12-06).** (1) A mute is told once: `muteUser` decides `startsTheMute` under
+  `pg_advisory_xact_lock` on the user, a lock that exists even with no `user_moderation` row (a
+  `FOR UPDATE` on an absent row locks nothing, so two concurrent first mutes both told); the journal
+  keeps every act, only the notice is told once. (2) **The author of a hidden post KEEPS the delete**
+  (lead, principle 1 and GDPR Art. 17): the read-only view clears every write capability but
+  `canManage` (the bin); `canEdit` is false for a hidden post whoever reads it, a moderator author
+  included, and the server (`assertMayEdit`) and the client agree. (3) **`openable` is judged where the
+  notice is SERVED** (`serveModerationNoticeOpenable`): the link stays only while the post exists and is
+  still hidden; the row and its sentence stay, silently (the bell is polled). (4) The `moderation`
+  push/in-app floor is `1.9.0`: the shared comparator ignores a prerelease suffix by design, so
+  `1.9.0-alpha.1..3` count although they draw no switch - the closest deterministic answer. (5) Switching
+  the category off keeps the notices already shown (the privacy page says so).
 - **The stored row** (the red line, asserted on the stored fields): `actorId` and `actorName` are `''`
   (as the strike ladder's notices), `text` is the reason code, and `meta` is `{ action, subject,
   placeKind, placeName, reason, note, openable }`. `reason` is the code of the one reason list

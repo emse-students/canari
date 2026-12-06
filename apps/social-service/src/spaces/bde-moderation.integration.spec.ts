@@ -32,6 +32,7 @@ import { createNotificationPreferenceTable } from '../posts/post-notifications.i
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
+import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
 import { BELL_ROW_GATE, type BellRowRefs } from '../posts/bell-row-gates';
 import { memberCanModerateSql } from '../channels/moderation-grant';
 import { LEGACY_PERMISSION_MAPPING, roleGrantsModeration } from '../channels/permissions';
@@ -52,6 +53,15 @@ import {
 } from './bde-moderation';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
+
+/**
+ * THE SESSION SETTINGS OF EVERY `DataSource` OF THIS SPEC. `jit=off` is the service's own (`AppModule`): on
+ * the statements of the admin queues JIT costs seconds a call and, on a loaded machine, tens of them -
+ * the report-queue test crossed jest's 60 s with every session of it JIT-compiling (measured
+ * 2026-12-06). `lock_timeout` turns a lock nobody releases into a named failure after 20 s instead of
+ * a bare "Exceeded timeout"; the only wait this spec stages on purpose lasts a few round trips.
+ */
+const SPEC_SESSION = `${PG_SESSION_OPTIONS} -c lock_timeout=20000`;
 const maybe = URL ? describe : describe.skip;
 
 const migration = (name: string) => readFileSync(join(__dirname, '..', 'migrations', name), 'utf8');
@@ -226,7 +236,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       .sort();
 
   beforeAll(async () => {
-    client = new Client({ connectionString: URL });
+    client = new Client({ connectionString: URL, options: PG_SESSION_OPTIONS });
     await client.connect();
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);
@@ -594,7 +604,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `-c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     try {
@@ -655,12 +665,16 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     // Migration 192: which items each staff member has already seen (the navigation bar's dot).
     await client.query(migration('192_admin_queue_seen.sql'));
     await client.query(migration('193_admin_queue_seen_triggers.sql'));
+    // Named, so the wait below is about THIS pool's sessions and no other suite's.
+    const markingApp = `bdemod_${schema}`.slice(0, 60);
     const ds = new DataSource({
       type: 'postgres',
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `-c search_path=${schema},public` },
+      extra: {
+        options: `${SPEC_SESSION} -c search_path=${schema},public -c application_name=${markingApp}`,
+      },
     });
     await ds.initialize();
     try {
@@ -810,17 +824,22 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           racing,
         ]);
         marking = queues.markSeen('seMod', false, 'moderation', [racing]);
-        // Wait until the marking is blocked on the row, never on a clock.
-        let blocked = 0;
-        for (let tries = 0; tries < 200 && blocked === 0; tries++) {
-          blocked = (
-            await ds.query(
-              `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO admin_queue_seen%'`
-            )
-          ).length;
-          if (blocked === 0) await new Promise((r) => setTimeout(r, 50));
-        }
-        expect(blocked).toBeGreaterThan(0);
+        // Wait until the marking is blocked on the row, read from the server for THIS pool's sessions
+        // only, ending in a named failure (never a clock, never the whole database).
+        const waited = await untilWaiting({
+          what: 'the marking of a report being handled',
+          waiting: async () =>
+            (
+              await client.query(
+                `SELECT count(*)::int AS n FROM pg_stat_activity
+                  WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+                [markingApp]
+              )
+            ).rows[0].n as number,
+          settled: settledFlag(marking),
+          dump: async () => (await client.query(ACTIVITY_DUMP_SQL)).rows,
+        });
+        expect(waited.outcome).toBe('waiting');
       } finally {
         await client.query('COMMIT');
       }
@@ -847,7 +866,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       synchronize: false,
       // The service's own session settings, as `AppModule` opens its pool: with JIT on, this
       // one statement compiles for ~2 s whatever it reads (measured 2026-11-18).
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const sent: { type: string; data: unknown; userIds: string[] }[] = [];
@@ -925,7 +944,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const toldTo: Record<string, string[]> = {};
@@ -1095,7 +1114,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const toldTo: Record<
@@ -1507,7 +1526,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         url: URL,
         entities: [ContentReport],
         synchronize: false,
-        extra: { options: `-c search_path=${schema},public` },
+        extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
       });
       await ds.initialize();
       try {
@@ -1801,7 +1820,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         url: URL,
         entities: [ContentReport],
         synchronize: false,
-        extra: { options: `-c search_path=${schema},public` },
+        extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
       });
       await ds.initialize();
       try {

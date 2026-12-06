@@ -1130,10 +1130,13 @@ export class ModerationService {
     const record = await this.muteRepo.manager.transaction(async (m) => {
       // Whether this call STARTS the mute: only then is the person told (a retry, or a second
       // moderator muting the already muted, changes the row's writer and says nothing new to them).
-      const before = (await m.query(
-        `SELECT "isMuted" FROM user_moderation WHERE "userId" = $1 FOR UPDATE`,
-        [userId]
-      )) as { isMuted: boolean }[];
+      // Decided under a lock that ALWAYS exists: a user with no record yet has no row to `FOR UPDATE`,
+      // so two first mutes would both read "not muted" and tell the person twice. The advisory lock
+      // is taken on the user, held to the end of this transaction, and serialises the two calls.
+      await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`mute:${userId}`]);
+      const before = (await m.query(`SELECT "isMuted" FROM user_moderation WHERE "userId" = $1`, [
+        userId,
+      ])) as { isMuted: boolean }[];
       const startsTheMute = before[0]?.isMuted !== true;
       const rows = (await m.query(
         `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")

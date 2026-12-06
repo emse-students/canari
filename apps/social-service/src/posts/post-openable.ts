@@ -263,13 +263,17 @@ async function removedFromReplayLive(
 }
 
 /**
- * EVERY WRITE CAPABILITY A READ-ONLY POST CLEARS (decision 14): the own hidden post is served to be
- * read, so the card draws no bin, pencil, pin, flag, reaction, vote, republication or repost, whatever
- * the reader's rights would be on a visible post. One list beside the verdict that raises
+ * EVERY WRITE CAPABILITY A READ-ONLY POST CLEARS BUT ONE (decision 14): the own hidden post is served to
+ * be read, so the card draws no pencil, pin, flag, reaction, vote, republication or repost, whatever
+ * the reader's rights would be on a visible post. **THE ONE KEPT IS THE DELETE** (`canManage`, the bin):
+ * the author keeps the right to take down their own content (charter principle 1, GDPR Art. 17), and
+ * `deletePost` already lets a publisher delete a hidden post. The reader of a read-only post is always
+ * its publisher (author, or a `POST_AS_ASSO` holder), so `canManage` is true here, never granted to a
+ * moderator. One list beside the verdict that raises
  * `readOnly`, so a capability added later is cleared here or fails the spec that reads the keys.
  */
 export const READ_ONLY_CAPABILITIES = {
-  canManage: false,
+  canManage: true,
   canEdit: false,
   canPin: false,
   pinSpaces: [] as never[],

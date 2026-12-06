@@ -265,6 +265,25 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     });
   });
 
+  it('two CONCURRENT first mutes of one user tell them exactly once and journal both', async () => {
+    const userId = crypto.randomUUID();
+    const told = async () =>
+      (
+        await ds.query(
+          `SELECT count(*)::int AS n FROM post_notifications
+            WHERE "recipientId" = $1 AND type = 'moderation_notice'`,
+          [userId]
+        )
+      )[0].n as number;
+    await Promise.all([
+      moderation.muteUser(userId, 'one', 'first', true),
+      moderation.muteUser(userId, 'two', 'second', true),
+    ]);
+    expect(await told()).toBe(1);
+    expect(await journaled(userId)).toHaveLength(2);
+    expect(await mutes.count({ where: { userId } })).toBe(1);
+  });
+
   const report = (): Promise<ContentReport> =>
     reports.save(
       reports.create({

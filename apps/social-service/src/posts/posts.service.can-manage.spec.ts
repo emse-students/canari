@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { PIN_SPACES_FOR_VIEWER_SQL } from './space-pins';
 import { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { READ_ONLY_CAPABILITIES } from './post-openable';
 import { Post } from './entities/post.entity';
 import { RedisService } from '../common/redis/redis.service';
 import { FollowsService } from '../follows/follows.service';
@@ -278,6 +279,23 @@ describe('PostsService post management rights', () => {
         canEdit: false,
         canPin: true,
       });
+    });
+
+    it('keeps the author the DELETE of their own hidden post and no pencil (principle 1, Art. 17)', async () => {
+      const hidden = { ...personalPost, hiddenByModeration: true } as never;
+      const { service, postRepo } = makeService(hidden, {});
+      await expect(service.deletePost('p2', 'someone', false)).resolves.toEqual({ ok: true });
+      expect(postRepo.remove).toHaveBeenCalled();
+      // What the read-only view serves (its served shape is asserted on PostgreSQL in
+      // `post-openable.integration.spec.ts`): the bin stays, the pencil goes - client and server agree.
+      expect(READ_ONLY_CAPABILITIES).toMatchObject({ canManage: true, canEdit: false });
+    });
+
+    it('draws no pencil on a hidden post to a moderator who wrote it either (the route would answer 403)', async () => {
+      const own = { ...personalPost, authorId: 'bde', hiddenByModeration: true } as never;
+      const { service } = makeService(own, {}, ['bde']);
+      const served = await service.getById('p2', { viewerId: 'bde' });
+      expect(served).toMatchObject({ canManage: true, canEdit: false });
     });
 
     it("refuses its author's edit of a post moderation hid, with the typed read-only 403", async () => {

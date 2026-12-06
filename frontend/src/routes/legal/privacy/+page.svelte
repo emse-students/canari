@@ -697,8 +697,9 @@
           vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
           de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
           écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
-          les réglages de notifications (« Avis de modération ») et est conservée comme vos autres
-          notifications ; celle d'un CanaReel survit à la suppression du CanaReel.
+          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
+          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
+          la suppression du CanaReel.
         </dd>
       </div>
       <div>
