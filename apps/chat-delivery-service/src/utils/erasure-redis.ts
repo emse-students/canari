@@ -120,30 +120,81 @@ export async function purgeErasedDmKeys(redis: Redis, userId: string): Promise<n
   return dmIds.length;
 }
 
+/** The prefix of every routing set: `group:members:<groupId>`. */
+const ROUTES_PREFIX = 'group:members:';
+
 /**
- * Every route of `userId` - of its device `deviceId` alone, when given - still in a routing set
- * (`group:members:<g>`), by group - found with `SSCAN MATCH` on the account's prefix (or the
- * device's exact key), so no set is read whole.
+ * Every route of `userId` still in a routing set (`group:members:<g>`), by group - found with
+ * `SSCAN MATCH` on the account's prefix, so no set is read whole.
  *
  * Only FOUND here: whether a route may go depends on the seat behind it, which is the database's,
- * read under that group's seat lock (`MessagingService.removeUnseatedRoutes`,
- * `MessagingService.dropUnseatedRoutes`). Found off Redis and never off a row, so a retry after the
- * rows are gone still finds them.
+ * read under that group's seat lock (`MessagingService.removeUnseatedRoutes`).
  */
 export async function findRoutesOfUser(
   redis: Redis,
-  userId: string,
-  deviceId?: string
+  userId: string
 ): Promise<Map<string, string[]>> {
-  const prefix = 'group:members:';
-  const pattern =
-    deviceId === undefined
-      ? devicesOf(userId)
-      : `${escapeRedisGlob(userId)}:${escapeRedisGlob(deviceId)}`;
   const found = new Map<string, string[]>();
-  for (const key of await keysMatching(redis, `${prefix}*`)) {
-    const routes = await setMembersMatching(redis, key, pattern);
-    if (routes.length > 0) found.set(key.slice(prefix.length), routes);
+  for (const key of await keysMatching(redis, `${ROUTES_PREFIX}*`)) {
+    const routes = await setMembersMatching(redis, key, devicesOf(userId));
+    if (routes.length > 0) found.set(key.slice(ROUTES_PREFIX.length), routes);
+  }
+  return found;
+}
+
+/** Whose routes a lookup is for: an account's device, or (`deviceId` null) the whole account. */
+export interface RouteTarget {
+  userId: string;
+  deviceId: string | null;
+}
+
+/**
+ * The routes each of `targets` still holds, by target then by group - in ONE pass over the routing
+ * sets, whatever the number of targets.
+ *
+ * - `groupIds` given (the groups a purge's rows named, known to its caller): only those sets are
+ *   read - one `SSCAN` walk each, no keyspace scan.
+ * - Otherwise the routing sets are listed ONCE (`SCAN MATCH group:members:*`) and each is walked
+ *   once, every member matched against all the targets together: the hourly drain of a whole
+ *   table of owed routes costs one walk of the routing sets, not one per row.
+ *
+ * A member is `<userId>:<deviceId>`, and a user id holds no ':' (core-service `user-id.ts`), so the
+ * first ':' splits it. Only FOUND here: whether a route may go is decided under its group's seat
+ * lock (`MessagingService.settleOwedRoutes`).
+ */
+export async function findRoutesOfTargets(
+  redis: Redis,
+  targets: readonly RouteTarget[],
+  groupIds?: readonly string[]
+): Promise<Map<number, Map<string, string[]>>> {
+  const found = new Map<number, Map<string, string[]>>();
+  if (targets.length === 0) return found;
+  const accounts = new Map<string, number[]>();
+  const devices = new Map<string, number[]>();
+  targets.forEach((t, i) => {
+    const index = t.deviceId === null ? accounts : devices;
+    const key = t.deviceId === null ? t.userId : `${t.userId}:${t.deviceId}`;
+    index.set(key, [...(index.get(key) ?? []), i]);
+  });
+  const keys =
+    groupIds === undefined
+      ? await keysMatching(redis, `${ROUTES_PREFIX}*`)
+      : [...new Set(groupIds)].map((g) => `${ROUTES_PREFIX}${g}`);
+  for (const key of keys) {
+    const groupId = key.slice(ROUTES_PREFIX.length);
+    for (const member of await setMembersMatching(redis, key, '*')) {
+      const cut = member.indexOf(':');
+      if (cut < 0) continue;
+      const owners = [
+        ...(accounts.get(member.slice(0, cut)) ?? []),
+        ...(devices.get(member) ?? []),
+      ];
+      for (const i of owners) {
+        const byGroup = found.get(i) ?? new Map<string, string[]>();
+        found.set(i, byGroup);
+        byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), member]);
+      }
+    }
   }
   return found;
 }

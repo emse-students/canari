@@ -34,7 +34,7 @@ describe('InternalController - a passing-computer session ends its device', () =
   let controller: InternalController;
   let messaging: {
     purgeDeviceFootprintRows: jest.Mock;
-    dropUnseatedRoutes: jest.Mock;
+    settleOwedRoutes: jest.Mock;
     notifyDeviceRevoked: jest.Mock;
   };
   let revokedQuery: jest.Mock;
@@ -45,13 +45,16 @@ describe('InternalController - a passing-computer session ends its device', () =
     process.env.INTERNAL_SECRET = SECRET;
     messaging = {
       purgeDeviceFootprintRows: jest.fn().mockResolvedValue({
-        groupsCleaned: 3,
-        keyPackagesDeleted: 1,
-        oneTimeKeyPackagesDeleted: 50,
-        queuedMessagesDeleted: 120,
-        keyGroupsRecorded: 2,
+        purge: {
+          groupsCleaned: 3,
+          keyPackagesDeleted: 1,
+          oneTimeKeyPackagesDeleted: 50,
+          queuedMessagesDeleted: 120,
+          keyGroupsRecorded: 2,
+        },
+        owed: { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
       }),
-      dropUnseatedRoutes: jest.fn().mockResolvedValue(3),
+      settleOwedRoutes: jest.fn().mockResolvedValue({ settled: 1, stillOwed: 0 }),
       notifyDeviceRevoked: jest.fn().mockResolvedValue(false),
     };
     revokedQuery = jest.fn().mockResolvedValue([{ reason: 'retired' }]);
@@ -94,16 +97,19 @@ describe('InternalController - a passing-computer session ends its device', () =
     messaging.purgeDeviceFootprintRows.mockImplementation(async () => {
       order.push('purge');
       return {
-        groupsCleaned: 3,
-        keyPackagesDeleted: 1,
-        oneTimeKeyPackagesDeleted: 50,
-        queuedMessagesDeleted: 120,
-        keyGroupsRecorded: 2,
+        purge: {
+          groupsCleaned: 3,
+          keyPackagesDeleted: 1,
+          oneTimeKeyPackagesDeleted: 50,
+          queuedMessagesDeleted: 120,
+          keyGroupsRecorded: 2,
+        },
+        owed: { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
       };
     });
-    messaging.dropUnseatedRoutes.mockImplementation(async () => {
+    messaging.settleOwedRoutes.mockImplementation(async () => {
       order.push('routes');
-      return 3;
+      return { settled: 1, stillOwed: 0 };
     });
     revokedQuery.mockImplementation(async () => {
       order.push('ban');
@@ -124,8 +130,10 @@ describe('InternalController - a passing-computer session ends its device', () =
     expect(messaging.purgeDeviceFootprintRows).toHaveBeenCalledWith('user-1', 'web-visitor-1', {
       recordKeyGroupsHeld: true,
     });
-    // Found off Redis, not off the rows just deleted: a call asked again still finds them.
-    expect(messaging.dropUnseatedRoutes).toHaveBeenCalledWith('user-1', 'web-visitor-1');
+    // The row the purge wrote in its transaction, with the groups its rows named.
+    expect(messaging.settleOwedRoutes).toHaveBeenCalledWith([
+      { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
+    ]);
     const [sql, params] = revokedQuery.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('INSERT INTO revoked_device');
     expect(params.slice(1, 3)).toEqual(['user-1', 'web-visitor-1']);
@@ -144,39 +152,17 @@ describe('InternalController - a passing-computer session ends its device', () =
     expect(messaging.notifyDeviceRevoked).not.toHaveBeenCalled();
   });
 
-  it('a route drop that fails comes AFTER the ban: the device is banned, told, and the failure answered', async () => {
-    messaging.dropUnseatedRoutes.mockRejectedValue(new Error('redis down'));
+  it('a route drop that fails comes AFTER the ban: banned, told, answered - the routes owed, never a 5xx', async () => {
+    messaging.settleOwedRoutes.mockResolvedValue({ settled: 0, stillOwed: 1 });
 
-    await expect(controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1')).rejects.toThrow(
-      'redis down'
-    );
-    expect(revokedQuery).toHaveBeenCalledTimes(1);
-    // Banned whatever Redis did, so its live socket is told before the failure is thrown.
-    expect(messaging.notifyDeviceRevoked).toHaveBeenCalledWith('user-1', 'web-visitor-1');
-  });
-
-  it('asked again after a failed route drop, it drops the routes again - and bans nothing new', async () => {
-    messaging.dropUnseatedRoutes.mockRejectedValueOnce(new Error('redis down'));
-    await expect(controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1')).rejects.toThrow(
-      'redis down'
-    );
-    // The rows are gone: the retry's purge finds nothing, yet the drop still runs - off Redis.
-    messaging.purgeDeviceFootprintRows.mockResolvedValue({
-      groupsCleaned: 0,
-      keyPackagesDeleted: 0,
-      oneTimeKeyPackagesDeleted: 0,
-      queuedMessagesDeleted: 0,
-      keyGroupsRecorded: 0,
-    });
+    // Durable: the owed row stays for the hourly GC, so nothing rests on the outbox asking again.
     await expect(controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1')).resolves.toEqual({
       status: 'device_retired',
-      groupsCleaned: 0,
-      queuedMessagesDeleted: 0,
+      groupsCleaned: 3,
+      queuedMessagesDeleted: 120,
     });
-    expect(messaging.dropUnseatedRoutes.mock.calls).toEqual([
-      ['user-1', 'web-visitor-1'],
-      ['user-1', 'web-visitor-1'],
-    ]);
+    expect(revokedQuery).toHaveBeenCalledTimes(1);
+    expect(messaging.notifyDeviceRevoked).toHaveBeenCalledWith('user-1', 'web-visitor-1');
   });
 
   it('refuses a caller without the internal secret, and touches nothing', async () => {

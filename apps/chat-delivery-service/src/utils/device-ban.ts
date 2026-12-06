@@ -6,11 +6,13 @@ import type { RevocationReason } from '../entities/revoked-device.entity';
 
 /** What {@link banAndPurgeDevice} did, for the caller's one log line and answer. */
 export interface DeviceBanOutcome {
-  purge: Awaited<ReturnType<MessagingService['purgeDeviceFootprintRows']>>;
+  purge: Awaited<ReturnType<MessagingService['purgeDeviceFootprintRows']>>['purge'];
   /** The cause the ban row holds now: an owner's active ban is never downgraded. */
   recordedReason: RevocationReason;
   /** Whether a live socket of the device was told at once (`device_revoked`). */
   signalled: boolean;
+  /** Whether its routes are still owed - its `device_routes_owed` row kept for the drains. */
+  routesOwed: boolean;
 }
 
 /**
@@ -22,24 +24,25 @@ export interface DeviceBanOutcome {
  * In order, and the order is the mechanism:
  * 1. the per-device rows go in one transaction (memberships, key packages, one-time packages, queued
  *    rows), RECORDING the key groups the device held - its rows were the binding the revoked-leaves
- *    question reads, so the members' clients can still name its leaf to remove it;
+ *    question reads, so the members' clients can still name its leaf to remove it - and the
+ *    `device_routes_owed` row for its Redis routes is written in that same transaction;
  * 2. the id is banned (`revoked_device`), the cause merged in ONE statement ({@link upsertRevocation});
  *    an active ban is what the roster answers as `revoked`, and what `removeStrayLeaves` and the key
  *    groups' roster pass remove the leaf on - the tree half no server can do;
- * 3. its Redis routes go (`dropUnseatedRoutes`) - AFTER the ban, so a Redis that fails here can
- *    never leave the device unbanned: both durable halves are written before the one that can fail
- *    on another store. A failed drop is accused per group there;
- * 4. a live socket of the device is told (`device_revoked`) - EVEN WHEN 3 FAILED: the device is
- *    banned whatever Redis did, and only then is the drop's failure thrown, so the caller answers it.
+ * 3. its Redis routes go (`settleOwedRoutes`, in the groups the rows named) - AFTER the ban, so a
+ *    Redis that fails here can never leave the device unbanned. A failed drop KEEPS the owed row,
+ *    accused there, and the hourly GC drains it: nothing depends on this caller asking again, so
+ *    nothing is thrown (`routesOwed` says it) - a throw here skipped the owner's session end that
+ *    follows in the device delete, for a step a durable row already guarantees;
+ * 4. a live socket of the device is told (`device_revoked`), whatever Redis did.
  *
- * Idempotent: a second call purges nothing more, re-stamps the ban's date, and drops any route the
- * first left - found off Redis, not off the rows the first call deleted.
+ * Idempotent: a second call purges nothing more and re-stamps the ban's date.
  */
 export async function banAndPurgeDevice(
   deps: {
     messagingService: Pick<
       MessagingService,
-      'purgeDeviceFootprintRows' | 'dropUnseatedRoutes' | 'notifyDeviceRevoked'
+      'purgeDeviceFootprintRows' | 'settleOwedRoutes' | 'notifyDeviceRevoked'
     >;
     dataSource: Pick<DataSource, 'query'>;
   },
@@ -47,7 +50,7 @@ export async function banAndPurgeDevice(
   deviceId: string,
   reason: RevocationReason
 ): Promise<DeviceBanOutcome> {
-  const purge = await deps.messagingService.purgeDeviceFootprintRows(userId, deviceId, {
+  const { purge, owed } = await deps.messagingService.purgeDeviceFootprintRows(userId, deviceId, {
     recordKeyGroupsHeld: true,
   });
   const recordedReason = await upsertRevocation(
@@ -57,14 +60,8 @@ export async function banAndPurgeDevice(
     reason,
     crypto.randomUUID()
   );
-  let routeFailure: { error: unknown } | undefined;
-  try {
-    await deps.messagingService.dropUnseatedRoutes(userId, deviceId);
-  } catch (error) {
-    // Accused per group where it failed; held until the device is told, then thrown.
-    routeFailure = { error };
-  }
+  // Accused in `settleOwedRoutes` when it fails; the row stays owed for the drains.
+  const { stillOwed } = await deps.messagingService.settleOwedRoutes([owed]);
   const signalled = await deps.messagingService.notifyDeviceRevoked(userId, deviceId);
-  if (routeFailure) throw routeFailure.error;
-  return { purge, recordedReason, signalled };
+  return { purge, recordedReason, signalled, routesOwed: stillOwed > 0 };
 }

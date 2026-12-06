@@ -360,7 +360,7 @@ export class InternalController {
     this.assertInternalSecret(headerSecret);
     const userId = sanitizeQueryValue(userIdRaw, 'userId');
     const deviceId = sanitizeQueryValue(deviceIdRaw, 'deviceId');
-    const { purge, recordedReason, signalled } = await banAndPurgeDevice(
+    const { purge, recordedReason, signalled, routesOwed } = await banAndPurgeDevice(
       // The ban is one statement on `revoked_device`: this repository's manager runs it.
       { messagingService: this.messagingService, dataSource: this.revokedDeviceRepo.manager },
       userId,
@@ -372,7 +372,7 @@ export class InternalController {
         `groupsCleaned=${purge.groupsCleaned} keyPackagesDeleted=${purge.keyPackagesDeleted} ` +
         `oneTimeKeyPackagesDeleted=${purge.oneTimeKeyPackagesDeleted} ` +
         `queuedMessagesDeleted=${purge.queuedMessagesDeleted} keyGroupsRecorded=${purge.keyGroupsRecorded} ` +
-        `signalled=${signalled}`
+        `signalled=${signalled} routesOwed=${routesOwed}`
     );
     return {
       status: 'device_retired',
@@ -1213,6 +1213,9 @@ export class InternalController {
       this.pinVerifierRepo.delete({ userId }),
       // The fate of each PIN reset attempt it made (migration 060).
       manager.query(`DELETE FROM pin_reset_attempt WHERE "userId" = $1`, [userId]),
+      // The routes its purges still owed (migration 062): the erasure's own Redis sweep above
+      // removes every route of the account, found off the routing sets.
+      manager.query(`DELETE FROM device_routes_owed WHERE "userId" = $1`, [userId]),
       this.revokedDeviceRepo.delete({ userId }),
       manager.delete(DeviceSignatureKey, { userId }),
       manager.delete(NotificationPreference, { userId }),

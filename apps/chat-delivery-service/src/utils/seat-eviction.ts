@@ -49,7 +49,8 @@ import { KeyPackage } from '../entities/key-package.entity';
  * then `queued_message`, then `dm_device_group_memberships`, then `dm_seat_evictions` last. A
  * removal (`MembersController.removeGroupMember`), an eviction (`MessagingService.evictSeats`,
  * `eraseSeats`), a device purge (`MessagingService.purgeDeviceRows`: the PIN reset, a revocation,
- * the stale-device GC), one device's departure (`endDeviceMemberships`) and a group's end
+ * the stale-device GC, whose `device_routes_owed` insert is its transaction's last statement - a
+ * fresh row, locking nothing another writer waits on), one device's departure (`endDeviceMemberships`) and a group's end
  * (`GROUP_OWNED_TABLES`, which takes no seat lock; its callers write or lock the `dm_groups` row
  * first) all delete in it. Each eviction moves the group's generation FIRST, right after the lock:
  * that is its `dm_groups` row, second in the order.

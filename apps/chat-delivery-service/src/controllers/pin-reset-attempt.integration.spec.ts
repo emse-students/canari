@@ -27,8 +27,10 @@
  * - a seat admitted mid-purge into a group whose lock is held rolls the reset back: 409, nothing done;
  * - a device registering during the reset - `DevicesController.registerDevice` itself - waits on the
  *   account's enrolment lock for its commit and keeps its key package;
- * - a route drop failing after the commit answers 5xx, and the same attempt asked again drops the
- *   routes: they are found off Redis, the rows that named them being gone;
+ * - a route drop failing after the commit keeps the `device_routes_owed` row the purge wrote in the
+ *   reset's transaction and answers 5xx; the client's REAL next step - the fence, reading `applied`
+ *   - drains it, the routes then gone (migration 062);
+ * - a device ban whose route drop failed leaves its row owed, and the hourly GC's drain settles it;
  * - a metadata update is one `UPDATE ... RETURNING` that answers 404 once a purge took the row, and
  *   never writes it back;
  * - a body with no attempt (an older app) still resets unconditionally;
@@ -51,6 +53,7 @@ import { SecurityController } from './security.controller';
 import { DevicesController } from './devices.controller';
 import type { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
 import { memoryRedis } from '../testing/memoryRedis';
+import { banAndPurgeDevice } from '../utils/device-ban';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
@@ -63,6 +66,7 @@ import { Group } from '../entities/group.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
+import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import type Redis from 'ioredis';
 import { MessagingService, SeatLockBusy } from '../services/messaging.service';
 import { deletePinResetAttemptsPastRetention } from '../utils/pin-reset-attempts';
@@ -79,6 +83,10 @@ const MIGRATION_011 = readFileSync(
 );
 const MIGRATION_060 = readFileSync(
   join(__dirname, '..', 'migrations', '060_pin_reset_attempt.sql'),
+  'utf8'
+);
+const MIGRATION_062 = readFileSync(
+  join(__dirname, '..', 'migrations', '062_device_routes_owed.sql'),
   'utf8'
 );
 
@@ -278,6 +286,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         GroupMember,
         MlsCommitLog,
         MlsGroupInfo,
+        // What a ban records of the key groups the device held, in its purge's transaction.
+        RevokedDeviceGroup,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',
@@ -290,6 +300,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     await ds.synchronize();
     await q(MIGRATION_011);
     await q(MIGRATION_060);
+    // Like 060, the table every purge owes its routes in comes from the migration's own DDL.
+    await q(MIGRATION_062);
     messaging = new MessagingService(
       ds.getRepository(QueuedMessage),
       ds.getRepository(GroupMember),
@@ -458,6 +470,8 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       });
       // The asking device's seat was written again: its route is kept; the purged one's goes.
       expect(routesOf(group)).toEqual([`${user}:d-ask`]);
+      // Settled in the groups the rows named: nothing left owed.
+      expect(await countOf('device_routes_owed', user)).toBe(0);
       expect(await countOf('revoked_device', user)).toBe(1);
       expect(await verifierOf(user)).toBe(NEW_VERIFIER);
     }
@@ -643,13 +657,17 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     expect((await footprintOf(user)).keyPackages).toEqual(['d-registering']);
   });
 
+  /** The `device_routes_owed` rows of `userId`: what a purge still owes in Redis. */
+  const owedOf = async (userId: string) => countOf('device_routes_owed', userId);
+
   /**
-   * A ROUTE DROP THAT FAILED IS RETRIED BY THE SAME ATTEMPT ASKED AGAIN. After the commit the rows
-   * that named the device's groups are gone, so the drop finds the routes off Redis; the replay
-   * redoes nothing in the database and drops what the first left.
+   * A ROUTE DROP THAT FAILED IS SETTLED BY THE CLIENT'S REAL NEXT STEP. The reset owes the routes by
+   * a row written IN its transaction; a Redis failure after the commit keeps the row and answers
+   * 5xx. The client then does what `decideStagedReset` does - it never asks the reset again: it
+   * FENCES the attempt, reads `applied`, and commits. That fence drains the row.
    */
-  it('a route drop failing after the commit answers 5xx, and the same attempt asked again drops it', async () => {
-    const user = 'u-route-retry';
+  it('a route drop failing after the commit is drained by the fence the client asks next - never by a re-POST', async () => {
+    const user = 'u-route-fence';
     const salt = await withPin(user);
     const group = await newGroup();
     await enrol(user, 'd1', group);
@@ -659,19 +677,68 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     try {
       const attempt = attemptFor(salt);
       await expect(reset(user, attempt)).rejects.toBeInstanceOf(InternalServerErrorException);
-      // Committed: the rows are gone, the route left.
+      // Committed: the rows gone, the route left - and OWED, durably.
       expect(await footprintOf(user)).toEqual(NOTHING_LEFT);
       expect(new Set(routesOf(group))).toEqual(new Set([`${user}:d1`, 'someone-else:x1']));
+      expect(await owedOf(user)).toBe(1);
 
-      await expect(reset(user, attempt)).resolves.toEqual({
-        ok: true,
-        devicesPurged: 0,
-        outcome: 'applied',
-      });
+      // The client's settle: the fence, and nothing else.
+      await expect(fence(user, attempt)).resolves.toEqual({ state: 'applied' });
       expect(routesOf(group)).toEqual(['someone-else:x1']);
+      expect(await owedOf(user)).toBe(0);
     } finally {
       srem.mockRestore();
       error.mockRestore();
+    }
+  });
+
+  it('a reset whose drop succeeds owes nothing once it answers', async () => {
+    const user = 'u-route-ok';
+    const salt = await withPin(user);
+    const group = await newGroup();
+    await enrol(user, 'd1', group);
+    await redis.sadd(`group:members:${group}`, `${user}:d1`);
+
+    await expect(reset(user, attemptFor(salt))).resolves.toMatchObject({ outcome: 'applied' });
+    expect(routesOf(group)).toEqual([]);
+    expect(await owedOf(user)).toBe(0);
+  });
+
+  /**
+   * A BAN WHOSE DROP FAILED: banned, told, its row owed - and the hourly GC's drain, one walk of the
+   * routing sets for every row left, settles it. Nothing rests on the caller asking again.
+   */
+  it('a device ban whose route drop failed leaves its row owed, and the GC drain settles it', async () => {
+    const user = 'u-ban-owed';
+    const group = await newGroup();
+    await enrol(user, 'd-stolen', group);
+    await enrol(user, 'd-kept', await newGroup());
+    await redis.sadd(`group:members:${group}`, `${user}:d-stolen`, 'someone-else:x1');
+    const srem = jest.spyOn(redis, 'srem').mockRejectedValueOnce(new Error('redis down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const told = jest.spyOn(messaging, 'notifyDeviceRevoked').mockResolvedValue(true);
+    try {
+      await expect(
+        banAndPurgeDevice(
+          { messagingService: messaging, dataSource: ds },
+          user,
+          'd-stolen',
+          'retired'
+        )
+      ).resolves.toMatchObject({ recordedReason: 'retired', routesOwed: true, signalled: true });
+      expect(told).toHaveBeenCalledWith(user, 'd-stolen');
+      expect(await owedOf(user)).toBe(1);
+      expect(routesOf(group)).toContain(`${user}:d-stolen`);
+
+      await expect(messaging.drainOwedRoutes()).resolves.toMatchObject({ stillOwed: 0 });
+      expect(routesOf(group)).toEqual(['someone-else:x1']);
+      expect(await owedOf(user)).toBe(0);
+      // The other device was never touched.
+      expect((await footprintOf(user)).keyPackages).toEqual(['d-kept']);
+    } finally {
+      srem.mockRestore();
+      error.mockRestore();
+      told.mockRestore();
     }
   });
 

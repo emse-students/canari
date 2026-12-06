@@ -1407,15 +1407,30 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Full GC of stale devices: a device whose static KeyPackage predates the retention
-   * window AND has no active membership is considered permanently offline. Its entire
-   * server footprint (KeyPackage, one-time prekeys, push tokens, queued messages,
-   * device<->group memberships, Redis sets) is purged via the shared
-   * {@link MessagingService.purgeDeviceFootprint} helper - the same one used by manual
-   * device deletion. Aligned with the retention window so a recoverable device
-   * (visible in the list) is never purged prematurely.
+   * Full GC of stale devices, then the drain of every Redis route a purge still owes.
+   *
+   * A device whose static KeyPackage predates the retention window AND has no active membership is
+   * considered permanently offline. Its rows (KeyPackage, one-time prekeys, push tokens, queued
+   * messages, device<->group memberships) are purged via the shared
+   * {@link MessagingService.purgeDeviceFootprintRows} - the same one the device ban uses - which
+   * writes the device's `device_routes_owed` row in the same transaction. Aligned with the
+   * retention window so a recoverable device (visible in the list) is never purged prematurely.
+   *
+   * THEN, EVERY RUN, whatever the purge did: {@link MessagingService.drainOwedRoutes} settles every
+   * owed row left - this run's purges, and any a ban, a PIN reset or an earlier run could not settle
+   * - in ONE walk of the routing sets for all of them together. This is the drain that makes a
+   * route drop durable: nothing else is guaranteed to come back for a device whose rows are gone.
    */
   private async cleanupStaleDevices() {
+    try {
+      await this.purgeStaleDevices();
+    } finally {
+      await this.messagingService.drainOwedRoutes();
+    }
+  }
+
+  /** The purge half of {@link cleanupStaleDevices}: the stale devices' rows, one device per try. */
+  private async purgeStaleDevices() {
     const expiry = new Date(Date.now() - RETENTION_WINDOW_MS);
 
     const expiredPackages = await this.keyPackageRepo.find({
@@ -1476,45 +1491,41 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
 
     if (staleDevices.size === 0) return;
 
-    // One device per try, and the two halves told apart, because they are retried differently:
-    // - the ROWS (one transaction): a failure rolls them back, nothing done - the device is still
-    //   stale, so the next run finds it and purges it again;
-    // - the ROUTES (after that commit): the rows are gone, so the next run never lists the device
-    //   again, but the routes are found off Redis (`dropUnseatedRoutes`), so the next purge of that
-    //   device id or a PIN reset of the account drops them. Each group's failure is accused there.
-    // A failure never stops the devices after it.
+    // One device per try: a purge that fails rolls its rows back, nothing done - the device is
+    // still stale, so the next run finds it again - and never stops the devices after it. Its
+    // routes are not dropped here: its `device_routes_owed` row, written with the rows, is settled
+    // by the drain that follows this purge ({@link cleanupStaleDevices}), one walk for all.
     let failed = 0;
-    let routesLeft = 0;
     for (const { userId, deviceId } of staleDevices.values()) {
       let purged: DeviceFootprintPurge;
       try {
-        purged = await this.messagingService.purgeDeviceFootprintRows(userId, deviceId);
+        ({ purge: purged } = await this.messagingService.purgeDeviceFootprintRows(
+          userId,
+          deviceId
+        ));
       } catch (e) {
         failed++;
-        // A contended purge was accused where it was refused, with its group: not twice.
-        if (!(e instanceof SeatLockBusy)) {
+        if (e instanceof SeatLockBusy) {
+          // ACCUSED ONCE, where it was refused (with its group); said here only for the device.
+          this.logger.log(
+            `[CRON] cleanupStaleDevices: device=${userId}:${deviceId} contended (group=${e.groupId}), rolled back - the next run finds it again`
+          );
+        } else {
           this.logger.error(
             `[CRON] cleanupStaleDevices: device=${userId}:${deviceId} NOT purged, rolled back - the next run finds it again: ${String(e)}`
           );
         }
         continue;
       }
-      try {
-        await this.messagingService.dropUnseatedRoutes(userId, deviceId);
-      } catch {
-        // Accused per group in `dropUnseatedRoutes`; counted here for the run's line.
-        routesLeft++;
-      }
       this.logger.log(
-        `[CRON] cleanupStaleDevices: purged device=${userId}:${deviceId} ` +
-          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted}`
+        `[CRON] cleanupStaleDevices: rows purged device=${userId}:${deviceId} ` +
+          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted} - routes owed, drained below`
       );
     }
 
     this.logger.log(
       `[CRON] cleanupStaleDevices: purged ${staleDevices.size - failed} of ${staleDevices.size} stale device(s) ` +
-        `(${orphanRows.length} of them with no KeyPackage at all, ${failed} rolled back, ` +
-        `${routesLeft} with routes left in Redis)`
+        `(${orphanRows.length} of them with no KeyPackage at all, ${failed} rolled back)`
     );
   }
 

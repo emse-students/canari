@@ -387,32 +387,6 @@ export class DevicesController {
     const pushOutcome = parsePushOutcome(body.pushOutcome);
     const notification = parseNotificationState(body.notificationState);
 
-    // Enforce the per-user device limit (M5) against LIVE devices - see countLiveDevices for what
-    // that means and why the old row count was the wrong quantity. The device being registered is
-    // excluded: re-registering an id the account already holds adds nothing, and counting it
-    // refused exactly the devices that were already paid for.
-    const deviceCount = await this.countLiveDevices(userId, deviceId);
-    if (deviceCount >= MAX_DEVICES_PER_USER) {
-      // A REFUSAL NOBODY COULD SEE. Until 2026-08-28 this threw a bare sentence and logged nothing at
-      // all - it fires BEFORE the `[REGISTER_DEVICE] START` line below, so a full account produced a
-      // 400 with no server trace and a client console reading "welcome_request deferred to next
-      // connection". A device in that state holds a session, has no KeyPackage, is refused
-      // `[MEMBERSHIP_ACTIVE] reason=no_key_package` in every group, and can never heal. It cost a
-      // whole HEAL rung a night and was written up as a product defect that did not exist.
-      //
-      // THE CODE IS THE POINT, not the message: a 400 here is terminal (the account must lose a
-      // device first) while other 400s and every 5xx are retryable, and a client must not tell those
-      // apart by reading prose - `DEVICE_LIMIT_REACHED` is what `DeviceLimitReachedError` is thrown on.
-      this.logger.warn(
-        `[REGISTER_DEVICE] REFUSED device cap user=${userId} device=${deviceId} live=${deviceCount}/${MAX_DEVICES_PER_USER}`
-      );
-      throw new BadRequestException({
-        code: RefusalCode.DEVICE_LIMIT_REACHED,
-        message: `Maximum ${MAX_DEVICES_PER_USER} devices per user reached. Delete an unused device in Settings first.`,
-        max: MAX_DEVICES_PER_USER,
-      });
-    }
-
     const traceId = this.makeTraceId('reg-device');
     const selfConversationVersion = parseSelfConversationVersion(body.selfConversationVersion);
     if (notification.state === 'invalid') {
@@ -427,24 +401,6 @@ export class DevicesController {
       `[REGISTER_DEVICE][${traceId}] START user=${userId} device=${deviceId} kpLen=${keyPackagePayload.length}` +
         ` notAfter=${notAfter ? notAfter.toISOString() : 'unknown'} selfConversation=${selfConversationVersion}`
     );
-    // ONE OWNER PER DEVICE ID. The table is unique on the pair, yet memberships, commits and the
-    // fan-out name a device by its id, so an id held by two accounts would let one stand in for the
-    // other's. A client mints its id per account (`resolveDeviceId`), so only a forged registration
-    // lands here - 0 shared ids on production, 2026-10-22.
-    const heldElsewhere = await this.keyPackageRepo.findOne({
-      where: { deviceId, userId: Not(userId) },
-      select: { id: true },
-    });
-    if (heldElsewhere) {
-      this.logger.warn(
-        `[REGISTER_DEVICE] REFUSED device_id_taken user=${userId} device=${deviceId}`
-      );
-      throw new ConflictException({
-        error: 'device_id_taken',
-        message: 'this device id is registered to another account',
-      });
-    }
-    await this.deviceSignatureKeys.record(userId, deviceId, [keyPackagePayload], 'register-device');
     // ONE STATEMENT, NOT A READ THEN A WRITE: two registrations of one device in the same
     // millisecond both read "no row" and the second insert answered 500 on the unique pair
     // (production 2026-11-07). `upsertDeviceKeyPackage` keeps what each branch wrote - including
@@ -452,8 +408,62 @@ export class DevicesController {
     // UNDER THE ACCOUNT'S ENROLMENT LOCK (`takeEnrolmentLock`): a PIN reset of the account reads its
     // devices under the same lock, so this key package is either in that read or written after the
     // reset committed - never in between, where the reset would neither purge it nor know of it.
+    // THE READS THIS WRITE DEPENDS ON ARE TAKEN UNDER IT TOO (fifth review of #4486): the device cap
+    // and the one-owner check, read before the lock, decided on rows a reset committing in between
+    // had already purged. Read once the lock is held, they see every committed purge (the reset
+    // that held the lock committed before it was granted); a refusal rolls this transaction back,
+    // nothing written.
     const { inserted: isNew } = await this.dataSource.transaction(async (m) => {
       await takeEnrolmentLock(m, userId);
+      // Enforce the per-user device limit (M5) against LIVE devices - see countLiveDevices for what
+      // that means and why the old row count was the wrong quantity. The device being registered is
+      // excluded: re-registering an id the account already holds adds nothing, and counting it
+      // refused exactly the devices that were already paid for.
+      const deviceCount = await this.countLiveDevices(userId, deviceId);
+      if (deviceCount >= MAX_DEVICES_PER_USER) {
+        // A REFUSAL NOBODY COULD SEE. Until 2026-08-28 this threw a bare sentence and logged nothing at
+        // all - it fired BEFORE the `[REGISTER_DEVICE] START` line, so a full account produced a
+        // 400 with no server trace and a client console reading "welcome_request deferred to next
+        // connection". A device in that state holds a session, has no KeyPackage, is refused
+        // `[MEMBERSHIP_ACTIVE] reason=no_key_package` in every group, and can never heal. It cost a
+        // whole HEAL rung a night and was written up as a product defect that did not exist.
+        //
+        // THE CODE IS THE POINT, not the message: a 400 here is terminal (the account must lose a
+        // device first) while other 400s and every 5xx are retryable, and a client must not tell those
+        // apart by reading prose - `DEVICE_LIMIT_REACHED` is what `DeviceLimitReachedError` is thrown on.
+        this.logger.warn(
+          `[REGISTER_DEVICE] REFUSED device cap user=${userId} device=${deviceId} live=${deviceCount}/${MAX_DEVICES_PER_USER}`
+        );
+        throw new BadRequestException({
+          code: RefusalCode.DEVICE_LIMIT_REACHED,
+          message: `Maximum ${MAX_DEVICES_PER_USER} devices per user reached. Delete an unused device in Settings first.`,
+          max: MAX_DEVICES_PER_USER,
+        });
+      }
+
+      // ONE OWNER PER DEVICE ID. The table is unique on the pair, yet memberships, commits and the
+      // fan-out name a device by its id, so an id held by two accounts would let one stand in for the
+      // other's. A client mints its id per account (`resolveDeviceId`), so only a forged registration
+      // lands here - 0 shared ids on production, 2026-10-22.
+      const heldElsewhere = await this.keyPackageRepo.findOne({
+        where: { deviceId, userId: Not(userId) },
+        select: { id: true },
+      });
+      if (heldElsewhere) {
+        this.logger.warn(
+          `[REGISTER_DEVICE] REFUSED device_id_taken user=${userId} device=${deviceId}`
+        );
+        throw new ConflictException({
+          error: 'device_id_taken',
+          message: 'this device id is registered to another account',
+        });
+      }
+      await this.deviceSignatureKeys.record(
+        userId,
+        deviceId,
+        [keyPackagePayload],
+        'register-device'
+      );
       return upsertDeviceKeyPackage(
         m,
         {
@@ -1103,7 +1113,7 @@ export class DevicesController {
     //    stays the owner's whatever a later call says - in the one statement that writes it
     //    (`upsertRevocation`). The device is told BEFORE the sessions are ended, so a failure of that
     //    step below never skips it.
-    const { purge, recordedReason, signalled } = await banAndPurgeDevice(
+    const { purge, recordedReason, signalled, routesOwed } = await banAndPurgeDevice(
       { messagingService: this.messagingService, dataSource: this.dataSource },
       safeUserId,
       safeDeviceId,
@@ -1138,7 +1148,7 @@ export class DevicesController {
     }
 
     this.logger.log(
-      `[DELETE_DEVICE] user=${safeUserId} device=${safeDeviceId} reason=${recordedReason} sessionsEnded=${sessionsEnded} groupsCleaned=${purge.groupsCleaned} keyPackagesDeleted=${purge.keyPackagesDeleted} oneTimeKeyPackagesDeleted=${purge.oneTimeKeyPackagesDeleted} queuedMessagesDeleted=${purge.queuedMessagesDeleted} signalled=${signalled}`
+      `[DELETE_DEVICE] user=${safeUserId} device=${safeDeviceId} reason=${recordedReason} sessionsEnded=${sessionsEnded} groupsCleaned=${purge.groupsCleaned} keyPackagesDeleted=${purge.keyPackagesDeleted} oneTimeKeyPackagesDeleted=${purge.oneTimeKeyPackagesDeleted} queuedMessagesDeleted=${purge.queuedMessagesDeleted} signalled=${signalled} routesOwed=${routesOwed}`
     );
 
     return {

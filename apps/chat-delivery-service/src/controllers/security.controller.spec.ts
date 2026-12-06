@@ -496,14 +496,14 @@ describe('SecurityController - checkPinVerifier', () => {
  *
  * 2026-12-06: the revocations and every database row of the purge go IN THAT SAME TRANSACTION, so
  * a write the commit allowed (a device enrolled under the new PIN, under a new id or its own) is
- * never deleted by the reset; only the Redis routes follow the commit - found off Redis, account
- * wide, so a replay of the attempt is the retry of a drop that failed.
+ * never deleted by the reset; only the Redis routes follow the commit - OWED by the rows the purge
+ * wrote in the transaction, settled after it, and drained by the fence when that fails.
  */
 describe('SecurityController - resetPin', () => {
   let controller: SecurityController;
   const order: string[] = [];
   const purgeRows = jest.fn();
-  const dropRoutes = jest.fn();
+  const settleRoutes = jest.fn();
   const notify = jest.fn(async () => true);
   const verifierDelete = jest.fn();
   const revocationsDelete = jest.fn();
@@ -532,12 +532,17 @@ describe('SecurityController - resetPin', () => {
     purgeRows.mockReset();
     purgeRows.mockImplementation(async (_m: unknown, _u: string, devices: string[]) => {
       order.push(`purge ${devices.join(',')}`);
-      return new Map(devices.map((d) => [d, { groupIds: [`g-${d}`] }]));
+      return new Map(
+        devices.map((d) => [
+          d,
+          { groupIds: [`g-${d}`], owed: { id: `owed-${d}`, groupIds: [`g-${d}`] } },
+        ])
+      );
     });
-    dropRoutes.mockReset();
-    dropRoutes.mockImplementation(async (u: string) => {
-      order.push(`routes ${u}`);
-      return 1;
+    settleRoutes.mockReset();
+    settleRoutes.mockImplementation(async (owed: { id: string }[]) => {
+      order.push(`settle ${owed.map((o) => o.id).join(',')}`);
+      return { settled: owed.length, stillOwed: 0 };
     });
     notify.mockClear();
     const module: TestingModule = await Test.createTestingModule({
@@ -562,7 +567,7 @@ describe('SecurityController - resetPin', () => {
           provide: MessagingService,
           useValue: {
             purgeDeviceRows: purgeRows,
-            dropUnseatedRoutes: dropRoutes,
+            settleOwedRoutes: settleRoutes,
             notifyPinResetElsewhere: notify,
           },
         },
@@ -596,12 +601,19 @@ describe('SecurityController - resetPin', () => {
       // ALL the devices in one call: the purge takes its locks across them in the one order.
       'purge d1,d2',
       'commit',
-      // ONE drop, account wide, found off Redis: no device list or group list it would need.
-      'routes u1',
+      // The rows the purge owed IN the transaction, settled after it, with their groups.
+      'settle owed-d1,owed-d2',
     ]);
     // The rows are purged through the reset's own transaction, never another one.
     expect(purgeRows.mock.calls.every(([m]) => m === txManager)).toBe(true);
-    expect(dropRoutes.mock.calls).toEqual([['u1']]);
+    expect(settleRoutes.mock.calls).toEqual([
+      [
+        [
+          { id: 'owed-d1', groupIds: ['g-d1'] },
+          { id: 'owed-d2', groupIds: ['g-d2'] },
+        ],
+      ],
+    ]);
   });
 
   it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
@@ -643,12 +655,12 @@ describe('SecurityController - resetPin', () => {
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('rolled back, nothing done'));
     logged.mockRestore();
     expect(order).not.toContain('commit');
-    expect(dropRoutes).not.toHaveBeenCalled();
+    expect(settleRoutes).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
 
   it('a route drop that fails after the commit answers 5xx, every device still told, accused once', async () => {
-    dropRoutes.mockRejectedValue(new Error('redis down'));
+    settleRoutes.mockResolvedValue({ settled: 1, stillOwed: 1 });
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
       InternalServerErrorException
@@ -657,7 +669,7 @@ describe('SecurityController - resetPin', () => {
       ['u1', 'd1'],
       ['u1', 'd2'],
     ]);
-    // Accused per group inside `dropUnseatedRoutes`, never a second time by the reset.
+    // Accused inside `settleOwedRoutes`, its row kept; never a second time by the reset.
     expect(logged).not.toHaveBeenCalled();
     logged.mockRestore();
   });

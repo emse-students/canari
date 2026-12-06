@@ -217,7 +217,7 @@ else answers.
 - **The server's garbage collection is not a revocation.** `detectStaleDevices`
   (`app.controller.ts:402`) demotes an `active` row to `pending` once the device has published no
   KeyPackage for 90 days. `cleanupStaleDevices` (`:1142`) then purges its footprint
-  (`purgeDeviceFootprint` without `recordKeyGroupsHeld`, `messaging.service.ts:956`). Both act on
+  (`purgeDeviceFootprintRows` without `recordKeyGroupsHeld`). Both act on
   routing rows. A ratchet tree is not a routing row.
 - **A further device cannot remove its sibling's leaf itself.** An external commit may carry at most
   one Remove, and only of the joiner's own prior leaf (`messaging.rs:655`, `messaging.service.ts:3471`).
