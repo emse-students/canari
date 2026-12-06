@@ -9,6 +9,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ReelViewer from './ReelViewer.svelte';
+import { pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
 import type { PostEntity, PostMediaRef } from '$lib/posts/api';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 
@@ -31,6 +32,11 @@ vi.mock('$lib/reels/reelPosters.svelte', () => ({
 }));
 vi.mock('$lib/components/posts/PostMedia.svelte', async () => ({
   default: (await import('./PostMediaStub.test-helper.svelte')).default,
+}));
+const saveReel = vi.hoisted(() => vi.fn(async (_reel: unknown) => 'downloaded' as const));
+vi.mock('$lib/reels/saveReel', async (orig) => ({
+  ...(await orig<typeof import('$lib/reels/saveReel')>()),
+  saveReel,
 }));
 vi.mock('$lib/utils/historyOverlayStack', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/historyOverlayStack')>()),
@@ -393,5 +399,75 @@ describe('a carousel page in the reel viewer', () => {
     await settle();
     // The panel leaves with a transition, so the button's state is what says it is closed.
     expect(document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  describe('with the information panel open', () => {
+    const openPanel = async () => {
+      document.querySelector<HTMLButtonElement>('[data-reel-info]')!.click();
+      await settle();
+    };
+    const isOpen = () =>
+      document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded') === 'true';
+
+    it('Escape closes ONLY the panel, then the next Escape closes the viewer', async () => {
+      const { onClose, key } = await render();
+      await openPanel();
+      expect(isOpen()).toBe(true);
+      await key('Escape');
+      expect(isOpen(), 'the panel closed').toBe(false);
+      expect(onClose, 'the viewer stayed').not.toHaveBeenCalled();
+      await key('Escape');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('Back closes ONLY the panel: the newest history entry is the panel own', async () => {
+      const { onClose } = await render();
+      const before = vi.mocked(pushHistoryOverlay).mock.calls.length;
+      await openPanel();
+      const pushed = vi.mocked(pushHistoryOverlay).mock.calls.slice(before);
+      expect(pushed).toHaveLength(1);
+      (pushed[0][0] as () => void)();
+      await settle();
+      expect(isOpen()).toBe(false);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('the arrow keys never page the viewer under it', async () => {
+      const { key, current } = await render();
+      await openPanel();
+      await key('ArrowRight');
+      await key('ArrowDown');
+      expect(current(), 'no media step').toBe(0);
+      expect(document.querySelector('[data-reel-slide="car"]')).not.toBeNull();
+    });
+
+    it('a touch or a wheel on the panel is the panel own: the pager never hears it', async () => {
+      await render();
+      await openPanel();
+      const panel = document.querySelector('[data-media-info-panel]')!;
+      const heard = vi.fn();
+      document.querySelector('[data-reel-viewer]')!.addEventListener('wheel', heard);
+      document.querySelector('[data-reel-viewer]')!.addEventListener('touchstart', heard);
+      panel.dispatchEvent(new Event('wheel', { bubbles: true }));
+      panel.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      expect(heard).not.toHaveBeenCalled();
+    });
+  });
+
+  it("the rail's save on a picture saves THAT picture of the post", async () => {
+    saveReel.mockClear();
+    const { key } = await render();
+    document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
+    await settle();
+    expect(saveReel).toHaveBeenCalledTimes(1);
+    const saved = saveReel.mock.calls[0][0] as { id: string; mediaIndex: number };
+    expect(saved.id).toBe('car');
+    expect(saved.mediaIndex).toBe(0);
+    await key('ArrowRight');
+    await key('ArrowRight');
+    saveReel.mockClear();
+    document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
+    await settle();
+    expect((saveReel.mock.calls[0][0] as { mediaIndex: number }).mediaIndex).toBe(2);
   });
 });

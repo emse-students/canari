@@ -74,6 +74,7 @@
   import ReelSaveButton from './ReelSaveButton.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import MediaInfoPanel from '$lib/components/shared/MediaInfoPanel.svelte';
+  import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import type { MediaViewerInfo } from '$lib/utils/mediaViewerInfo';
   import { Info } from '@lucide/svelte';
@@ -147,6 +148,12 @@
     overlayHidden?: boolean;
     /** A single tap on the picture: the viewer hides or shows its overlay. Absent, a tap does nothing. */
     onToggleOverlay?: () => void;
+    /**
+     * The information panel is open on THIS slide, if it is on show. BINDABLE because the viewer
+     * must know: with the panel open the keyboard and the pager belong to it (Escape closes the
+     * panel, not the viewer), and a page change closes it.
+     */
+    infoOpen?: boolean;
   }
 
   let {
@@ -165,6 +172,7 @@
     onMediaStep,
     overlayHidden = false,
     onToggleOverlay,
+    infoOpen = $bindable(false),
   }: Props = $props();
 
   /**
@@ -211,18 +219,52 @@
   const overlayHideClass = $derived(
     `transition-[opacity,visibility] duration-150 motion-reduce:transition-none ${overlayHidden ? 'invisible opacity-0' : ''}`
   );
-  let infoOpen = $state(false);
+  /** The size measured on the element on show, which wins over the declared one (the lightbox's rule). */
+  let measuredSize = $state<{ width: number; height: number } | null>(null);
+  /** Reads the pixel size off the picture or video the slide shows; `null` before it has loaded. */
+  function measureShown(): { width: number; height: number } | null {
+    const scope = slideEl?.querySelector('[data-reel-media-active]') ?? slideEl;
+    const el = scope?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video');
+    if (el instanceof HTMLImageElement && el.naturalWidth > 0) {
+      return { width: el.naturalWidth, height: el.naturalHeight };
+    }
+    if (el instanceof HTMLVideoElement && el.videoWidth > 0) {
+      return { width: el.videoWidth, height: el.videoHeight };
+    }
+    return null;
+  }
   function openInfo() {
-    console.debug('[reel-slide] information panel opened', post.id);
+    measuredSize = measureShown();
+    console.debug('[reel-slide] information panel opened', post.id, measuredSize);
     infoOpen = true;
   }
+  /** The panel is THIS slide's only while the slide is on show (the flag is shared by the viewer's slides). */
+  const infoShown = $derived(infoOpen && active);
   /** Back closes the panel before the viewer, as it does the reaction drawer. */
   const infoOverlay = bindHistoryOverlay(
-    () => infoOpen,
+    () => infoShown,
     () => (infoOpen = false)
   );
+  /**
+   * THE PANEL IS AN OVERLAY LIKE THE REACTION DRAWER: registered with the overlay stack, so its place
+   * is its open order and the surfaces opened after it (the comments, the share sheet) sit above it.
+   */
+  const infoLayer = useOverlayLayer(() => infoShown, 'ReelInfoPanel');
+  /**
+   * ESCAPE PEELS THE PANEL FIRST, WHEREVER THE FOCUS IS: in the capture phase, so the viewer's own
+   * Escape (which closes the whole viewer) never sees the key. A reel has no zoom to peel; the order
+   * is the panel, then the viewer, as the lightbox's was the panel, the zoom, then the viewer.
+   */
+  function onInfoKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    infoOverlay.dismissFromUi();
+  }
   $effect(() => {
-    if (!active && infoOpen) infoOpen = false;
+    if (!infoShown) return;
+    window.addEventListener('keydown', onInfoKeydown, true);
+    return () => window.removeEventListener('keydown', onInfoKeydown, true);
   });
   /** The visible media is a video: the rail carries its sound (its save and information are every media's). */
   const visibleIsVideo = $derived(panes[visibleIndex]?.kind === 'video');
@@ -369,7 +411,7 @@
       class="ui-icon-button rounded-full text-white"
       aria-label={m.media_viewer_info()}
       title={m.media_viewer_info()}
-      aria-expanded={infoOpen}
+      aria-expanded={infoShown}
       onclick={openInfo}
       data-reel-info
     >
@@ -660,8 +702,15 @@
     {@render overlays()}
   {/if}
 
-  {#if infoOpen}
-    <MediaInfoPanel info={mediaInfo} onClose={() => infoOverlay.dismissFromUi()} />
+  {#if infoShown}
+    <MediaInfoPanel
+      info={mediaInfo}
+      measured={measuredSize}
+      column="overlay"
+      isolate
+      zIndex={infoLayer.z}
+      onClose={() => infoOverlay.dismissFromUi()}
+    />
   {/if}
 
   {#if page === 'carousel' && panes.length > 1}

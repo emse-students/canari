@@ -28,6 +28,8 @@
     title,
     measured = null,
     column = false,
+    isolate = false,
+    zIndex,
     onClose,
   }: {
     info?: MediaViewerInfo;
@@ -35,10 +37,38 @@
     title?: string;
     /** The pixel size read off the element on screen, which wins over the declared one. */
     measured?: { width: number; height: number } | null;
-    /** A right-hand column from `md` up, instead of the bottom sheet at every width. */
-    column?: boolean;
+    /**
+     * A right-hand column from `md` up, instead of the bottom sheet at every width: `true` is a flex
+     * sibling of the picture, which narrows beside it (the lightbox); `'overlay'` is the same column
+     * laid over the right edge, for a host that is not a flex row (a reel's slide).
+     */
+    column?: boolean | 'overlay';
+    /**
+     * The panel takes the touch, the pointer and the wheel for itself: nothing under it - a viewer's
+     * pager, a drag - sees them, so scrolling the panel never pages the viewer.
+     */
+    isolate?: boolean;
+    /** The overlay stack's place for it (`useOverlayLayer`); absent, the class's. */
+    zIndex?: number;
     onClose: () => void;
   } = $props();
+
+  let panelEl = $state<HTMLElement | null>(null);
+
+  /**
+   * NATIVE listeners, not `ontouchstart` attributes: Svelte delegates those to the document root, so
+   * a viewer listening on its own frame would hear the touch before the panel could stop it.
+   */
+  $effect(() => {
+    const el = panelEl;
+    if (!isolate || !el) return;
+    const stop = (e: Event) => e.stopPropagation();
+    const types = ['touchstart', 'touchmove', 'touchend', 'pointerdown', 'wheel'];
+    for (const type of types) el.addEventListener(type, stop, { passive: true });
+    return () => {
+      for (const type of types) el.removeEventListener(type, stop);
+    };
+  });
 
   const locale = $derived(getLocale());
   const fullDate = $derived(formatViewerFullDate(info?.sentAt, locale));
@@ -52,10 +82,16 @@
 
 <aside
   aria-label={m.media_viewer_info()}
-  class="absolute inset-x-0 bottom-0 z-30 max-h-[60%] overflow-y-auto rounded-t-2xl bg-neutral-900 text-white {column
-    ? 'md:relative md:inset-auto md:max-h-none md:w-80 md:shrink-0 md:rounded-none md:border-l md:border-white/10'
-    : ''}"
-  style="padding-bottom: max(1rem, var(--safe-area-inset-bottom, 1rem));"
+  class="absolute inset-x-0 bottom-0 z-30 max-h-[60%] overflow-y-auto rounded-t-2xl bg-neutral-900 text-white {column ===
+  'overlay'
+    ? 'md:inset-x-auto md:inset-y-0 md:right-0 md:max-h-none md:w-80 md:rounded-none md:border-l md:border-white/10'
+    : column
+      ? 'md:relative md:inset-auto md:max-h-none md:w-80 md:shrink-0 md:rounded-none md:border-l md:border-white/10'
+      : ''}"
+  style="padding-bottom: max(1rem, var(--safe-area-inset-bottom, 1rem));{zIndex === undefined
+    ? ''
+    : ` z-index: ${zIndex};`}"
+  bind:this={panelEl}
   transition:fly={{ y: 32, duration: 200 }}
   onclick={(e) => e.stopPropagation()}
   role="presentation"

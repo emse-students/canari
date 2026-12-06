@@ -1432,7 +1432,20 @@ longer a post viewer; it stays for a comment picture, the conversation and PDF s
   or `canari-photo-<day>-<id>-<place>.<ext>`; only a video has the phone's gallery path) - then an
   INFORMATION button (`data-reel-info`) opening `MediaInfoPanel`, the panel extracted from
   `MediaLightbox` so both viewers draw the same lines (publisher, date, name, size, pixels), as a
-  bottom sheet that Back closes first.
+  bottom sheet that Back closes first, and a right-hand column over the right edge from `md` up
+  (`column="overlay"`).
+  - **The panel owns the keyboard and the gestures while open**: Escape closes the panel (a capture
+    handler in the slide, as the reaction drawer's), then the next one the viewer - a reel has no
+    zoom to peel; the arrows never page the viewer (`ReelViewer`'s `infoOpen`, bound from the
+    slide); a touch, pointer or wheel on it never reaches the pager (native listeners, because
+    Svelte's delegated `ontouchstart` would run after the frame's). A page change closes it. It is
+    registered with the overlay stack (`useOverlayLayer`) and the history stack (Back).
+  - **Dimensions**: measured on the element on show first, the declared size otherwise.
+  - **Two deliberate differences from the lightbox.** The sender is the post's `postAuthorName`
+    (`senderName`), never an author id through `UserName`: a post may be anonymous, and an id would
+    name its author; the id path was a chat message's. And **swipe-up-for-info is dropped**: a
+    vertical drag is the viewer's paging between posts, so the same gesture cannot also open a
+    panel; the button is the one way in.
 - Pinned by `fullScreenPost.test.ts` (`viewerPostOf`), `PostContent.gallery.svelte.test.ts` and
   `PostContent.reel.svelte.test.ts` (a lone picture, a picture cell, the "+N" over twelve, a video
   beside a poll), `ReelViewer.carousel.svelte.test.ts` (the counter, the edge, a picture's save and information, the panel), `saveReel.test.ts` (a picture's save).
