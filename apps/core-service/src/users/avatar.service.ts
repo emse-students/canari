@@ -1,8 +1,9 @@
-import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { Injectable, HttpException, HttpStatus, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AvatarCache, isCacheableAbsence } from './avatar.cache';
 import { loadDevAvatars, type DevAvatar } from './dev-avatar-override';
+import { AvatarChoiceStore } from './avatar-choice.store';
 import { UpstreamHealth, classifyUpstreamFailure, type UpstreamAdmission } from './upstream-health';
 
 /**
@@ -109,7 +110,14 @@ export class AvatarService {
    */
   private readonly health = new UpstreamHealth();
 
-  constructor(private readonly configService: ConfigService) {
+  /**
+   * `choices` is optional only so the proxy's older specs, which never touch a choice, still build
+   * it bare; in the running app the module always provides it.
+   */
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional() private readonly choices?: AvatarChoiceStore
+  ) {
     this.avatarApiUrl = this.configService.get<string>(
       'MIGALLERY_API_URL',
       'https://gallery.mitv.fr'
@@ -175,7 +183,43 @@ export class AvatarService {
   async fetchAvatarPresence(userIds: readonly string[]): Promise<Set<string> | null> {
     const own = userIds.filter((id) => this.devAvatars.has(id));
     const upstream = await this.fetchGalleryPresence(userIds);
-    return upstream === null || own.length === 0 ? upstream : new Set([...upstream, ...own]);
+    if (upstream === null) return null;
+    const present = own.length === 0 ? upstream : new Set([...upstream, ...own]);
+    return this.withoutChosenNone(userIds, present);
+  }
+
+  /**
+   * "Aucune photo" is the member's own word: their id leaves the presence list, whatever the gallery
+   * holds. FAILS CLOSED: if the choices cannot be read nobody can say who has a photo, so the answer is
+   * `null` (clients ask each avatar, and the avatar route answers 502 for the same reason) - never a
+   * list that says "has a photo" for a member who chose none. Logged.
+   */
+  private async withoutChosenNone(
+    userIds: readonly string[],
+    present: Set<string>
+  ): Promise<Set<string> | null> {
+    if (!this.choices) return present;
+    try {
+      const none = await this.choices.noneAmong(userIds);
+      if (none.size === 0) return present;
+      return new Set([...present].filter((id) => !none.has(id)));
+    } catch (error) {
+      this.logger.warn(
+        `Avatar choices unreadable for ${userIds.length} id(s) - presence unanswered rather than wrong: ${String(error)}`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Drops the cached answer for one member, so the next request asks the gallery again. Called when
+   * the member returns from MiGallery's own picker: the 1 h image and the 10 min absence would
+   * otherwise hide the change from them. This process only; other viewers wait for the lifetimes in
+   * docs/wiki/services/core-service.md ("The avatar choice").
+   */
+  forgetCached(userId: string): void {
+    this.logger.log(`[AVATAR_CHOICE] ${userId.slice(0, 8)}: cached avatar dropped`);
+    this.cache.forget(userId);
   }
 
   /** The gallery's half of {@link fetchAvatarPresence}. */
@@ -249,6 +293,21 @@ export class AvatarService {
     // NOT `unavailable`: see the type's docblock. This cannot change while the process lives, so
     // answering "try again" to every render is a storm with no exit.
     if (!this.avatarApiKey) return { kind: 'disabled' };
+
+    // "AUCUNE PHOTO" COMES BEFORE ANY CACHE AND ANY ASK: the member's word, one primary-key read. A
+    // member who chose nothing has no row and is served as ever (the gallery's own choice or pick).
+    if (this.choices) {
+      let none = false;
+      try {
+        none = (await this.choices.noneAmong([userId])).has(userId);
+      } catch (error) {
+        // Not an answer about the avatar: a 502 is retried at once, where the gallery's photo would
+        // silently override a member's "no photo".
+        this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
+        return { kind: 'unavailable' };
+      }
+      if (none) return { kind: 'absent' };
+    }
 
     const cached = this.cache.lookup(userId);
     if (cached.state === 'fresh') return cached.answer;

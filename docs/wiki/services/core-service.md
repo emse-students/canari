@@ -309,6 +309,40 @@ be a REGRESSION**: twenty images in one JSON answer means base64 and one cache e
 ids that almost no two renders share, where twenty stable URLs are twenty entries every render hits.
 "Twenty requests" was a proxy for "twenty round trips", and the rule cut the thing it stood for.
 
+#### The avatar choice (owner, 2026-12-06)
+
+**A member's photo is chosen at MiGallery, with MiGallery's own picker; Canari adds one word, "Aucune photo".**
+Until then a member whose only match was unflattering seemed unable to change it. They could: MiGallery
+already has a picker (its lot A6: `PUT /api/users/me/profile-photo`, the member's own face-matched photos,
+a crop around their face), and its avatar route serves the choice, which Canari proxies unchanged. What
+nobody could do was show no photo, and nobody was told the picker existed.
+
+**Why Canari does not list the photos itself (owner, 2026-12-06, after review).** A first design had
+Canari's server key list a member's face-matched photos through new MiGallery routes. With that key the
+id could be changed, so Canari would have held a capability to list ANY member's face-matched photos: new
+biometric reach in a service that has none. **Only the member can list their own matches**, in MiGallery,
+under their own session. Charter principle 1 ([principes](../../principes.md): what is yours stays yours)
+decides it; no Canari route names a photo, a crop or another member, and a spec fails if one appears.
+
+| Question | Decision |
+| --- | --- |
+| Where the photo is chosen and cropped | MiGallery's own picker ("Mes photos"), opened by "Choisir sur MiGallery" (`openProfilePhotoPage`: a browser tab on the web, the system browser in the apps, signed in through the handoff). The pixels always come from MiGallery, already moderated: nothing a member uploads reaches Canari, nothing new to moderate. |
+| What Canari stores | `avatar_choices` (migration 044): a row means "none". The account id and a date; no photo id, no crop, no image. Erased with the account (`erasure-policy.ts`). |
+| "Aucune photo" | A row: initials, and **the gallery is not even asked**, so MiGallery's automatic pick never returns for that member. The proxy reads it before any cache; the presence list drops the id. "Reprendre la photo de MiGallery" deletes the row. A choice that cannot be read answers `502` (retried), never the gallery's photo overriding it. |
+| Members who chose nothing | No row: **MiGallery's own choice or automatic pick is served exactly as before** (reversible decision: nobody's photo changes overnight). |
+| No face matching for that person | MiGallery has no candidates for them and the initials remain. The nudge below says how to get a photo (enable recognition in MiGallery's settings), not a dead end. |
+| After picking at MiGallery | Canari's proxy keeps an image 1 h (then revalidates by ETag) and an absence 10 min, and the edge/browser an absence 10 min. **"Choisir sur MiGallery" arms a one-shot listener (`watchReturnFromGallery`): when the member comes back (the page visible again, or the window refocused - an event, not a timer) the client calls `POST /users/me/avatar-refresh`, which drops the member's entry in this process's cache, forgets its own copy, replaces the BROWSER's cached answer for the own avatar URL (`fetch` with `cache: 'reload'`, so a cached 404 cannot hide the photo for ten minutes) and redraws the own header.** Delay for OTHER viewers: up to 1 h for a photo they already hold in a replica's cache before it revalidates, and up to 10 min where an absence was cached. |
+| Cost of the choice read | Every avatar request reads `avatar_choices` by primary key before the cache: one indexed lookup of a table that holds only the members who chose none, cheap beside the gallery request it can spare. It is NOT memoised by time (a clock would decide whether a member's "none" holds); the edge revalidates avatars anyway, so core sees few. A presence list whose choices cannot be read is answered `null` (unanswered), never a list that says "has a photo" for a member who chose none. |
+| `avatar-refresh` has no throttle | It only drops the CALLER's own cache entry (nothing of anyone else), and the refetch it provokes is one gallery request bounded by `UpstreamHealth` (a known-down gallery is probed, not asked per call); a client calls it once per return event. A loop of calls costs the caller their own cache hits, nothing more. |
+| The nudge | The existing profile-photo prompt (`prompt-profile-photo`, then one reminder 30 days later, [guided-help](../frontend/guided-help.md)) is the nudge: shown to an account whose avatar is initials, **never once it was shown (its dismissal is the account's server-side `help_seen`), never once a photo exists, and never to a member who chose "Aucune photo"** (`ownProfilePhoto.settled`). One card on the engine's ordering and cap, no badge count, no streak, no third showing. Charter principle 3 ([principes](../../principes.md): your attention is not for sale). Its action is "Choisir sur MiGallery" and its body tells a member with no recognised photo to turn recognition on in MiGallery's settings. |
+
+Routes (`avatar-choice.controller.ts`, behind the nginx guard, all `me/...`): `GET`, `PUT` and `DELETE
+/users/me/avatar-choice` and `POST /users/me/avatar-refresh`. The screen is `AvatarChoiceModal.svelte`,
+opened by the camera on the own profile.
+
+Privacy: the register ([C1](../compliance/register-of-processing.md#2-canari)) states the one stored fact,
+and the privacy policy the choice. Canari reads no new data from MiGallery.
+
 ##### One lifetime, and the server states it (2026-08-17)
 
 **The `max-age` above is honoured by the browser's HTTP cache and by nothing else.** The client used
