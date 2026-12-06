@@ -1035,23 +1035,6 @@ export class PushController {
   }
 
   /**
-   * Unregister the push token of a specific device (e.g. on logout).
-   */
-  @UseGuards(HeaderAuthGuard)
-  @Delete('mls/push/unregister/:deviceId')
-  async unregisterPushToken(
-    @Param('deviceId') deviceIdRaw: string,
-    @Headers('x-user-id') userIdRaw: string
-  ) {
-    const userId = sanitizeQueryValue(userIdRaw, 'userId');
-    const deviceId = sanitizeQueryValue(deviceIdRaw, 'deviceId');
-
-    await this.pushTokenRepo.delete({ userId, deviceId });
-    this.logger.log(`[PUSH_UNREGISTER] user=${userId} device=${deviceId}`);
-    return { status: 'unregistered' };
-  }
-
-  /**
    * An iPhone stating whether it wants the periodic SILENT mail-check push (owner, 2026-11-29;
    * `MailCheckPushService`, docs/wiki/mail-client-transport.md "As built - lot 4c").
    *
