@@ -592,6 +592,20 @@ On save, the frontend also triggers `refreshAppVersionCheck()` to apply the new 
 > button that leads to a store still serving the old build. The safe sequence is: ship, wait for the
 > new version to be live on both stores, then raise the minimum.
 
+### Settings history
+
+Every change to a setting above leaves a durable row (migration 045, `platform_config_changes`: actor,
+field, old value, new value, time), one per field whose value really changed, written in the SAME
+transaction as the `platform_config` UPDATE (`PlatformService.updateConfig`); the "from" is read
+under a row lock inside it, and a PATCH that changes nothing writes nothing. The WARN lines stay, but
+they are lost at a deploy and this is not: it is how a flip such as `push_mode` `wake` -> `full` is
+dated and attributed afterwards. `GET /api/users/admin/platform/journal` (global admin) serves it
+newest first in keyset pages on `(at, id)` (`{ rows, next }`, the cursor of the admin-flag journal),
+and `/admin/platform` lists it at the bottom ("Historique des réglages": who, field, from, to, when;
+names resolved like the administrator-rights journal, an erased account reads "un compte supprimé").
+An account erasure blanks `actorId` to `[deleted]` and keeps the row
+([register C39](../../compliance/register-of-processing.md)).
+
 The destination of that block is resolved at runtime, not from configuration - see
 [mobile](../mobile.md#where-an-update-comes-from) for why a sideloaded Android install must never be
 sent to Google Play.

@@ -17,6 +17,8 @@
 import { Logger } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { PlatformConfig } from './entities/platform-config.entity';
+import { PlatformConfigChange } from './entities/platform-config-change.entity';
+import { CORE_ERASURE_STATEMENTS, DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { PlatformService } from './platform.service';
 
 const URL = process.env.CORE_IT_DATABASE_URL;
@@ -61,13 +63,13 @@ maybe('a platform config write against PostgreSQL', () => {
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [PlatformConfig],
+      entities: [PlatformConfig, PlatformConfigChange],
       synchronize: true,
       extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
     repo = ds.getRepository(PlatformConfig);
-    service = new PlatformService(repo);
+    service = new PlatformService(repo, ds);
     await service.onModuleInit();
   }, 60_000);
 
@@ -90,5 +92,72 @@ maybe('a platform config write against PostgreSQL', () => {
     expect(row.maintenanceEnabled).toBe(!before.maintenanceEnabled);
     // What the write answers is the row as stored, the other administrator's edit included.
     expect(answered.callsMode).toBe('audio');
+  });
+
+  describe('the journal of setting changes', () => {
+    const journal = () =>
+      ds.query(
+        `SELECT "actorId", field, "oldValue", "newValue" FROM platform_config_changes ORDER BY field`
+      ) as Promise<
+        { actorId: string; field: string; oldValue: string | null; newValue: string | null }[]
+      >;
+
+    beforeEach(async () => {
+      await ds.query('DELETE FROM platform_config_changes');
+      await repo.update({ id: 1 }, { callsMode: 'off', mailMode: 'off', pushMode: 'full' });
+    });
+
+    it('writes a row per changed field with the change, and serves it newest first', async () => {
+      await service.updateConfig({ pushMode: 'wake', mailMode: 'on' }, ADMIN_A);
+      expect(await journal()).toEqual([
+        { actorId: ADMIN_A, field: 'mailMode', oldValue: 'off', newValue: 'on' },
+        { actorId: ADMIN_A, field: 'pushMode', oldValue: 'full', newValue: 'wake' },
+      ]);
+      const page = await service.listConfigChanges({ limit: 1 });
+      expect(page.rows).toHaveLength(1);
+      expect(page.next).not.toBeNull();
+      const rest = await service.listConfigChanges({ limit: 1, cursor: page.next as string });
+      expect(rest.rows).toHaveLength(1);
+      expect(rest.rows[0].id).not.toBe(page.rows[0].id);
+      expect(rest.next).toBeNull();
+    });
+
+    it('a PATCH that changes nothing writes no row', async () => {
+      await service.updateConfig({ pushMode: 'full', mailMode: 'off' }, ADMIN_A);
+      expect(await journal()).toEqual([]);
+    });
+
+    it('rolls back with the change: a journal row that cannot be written leaves the setting alone', async () => {
+      await ds.query(`
+        CREATE FUNCTION journal_refuses() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'journal refused'; END $$ LANGUAGE plpgsql`);
+      await ds.query(`
+        CREATE TRIGGER journal_refuses BEFORE INSERT ON platform_config_changes
+        FOR EACH ROW EXECUTE FUNCTION journal_refuses()`);
+      try {
+        await expect(service.updateConfig({ callsMode: 'audio' }, ADMIN_A)).rejects.toThrow(
+          /journal refused/
+        );
+      } finally {
+        await ds.query('DROP TRIGGER journal_refuses ON platform_config_changes');
+        await ds.query('DROP FUNCTION journal_refuses()');
+      }
+      expect((await repo.findOneOrFail({ where: { id: 1 } })).callsMode).toBe('off');
+      expect(await journal()).toEqual([]);
+    });
+
+    it('an account erasure blanks the actor and keeps the row', async () => {
+      await service.updateConfig({ mailMode: 'on' }, ADMIN_A);
+      await service.updateConfig({ callsMode: 'audio' }, ADMIN_B);
+      const statement = CORE_ERASURE_STATEMENTS.find(
+        (s) => s.label === 'platform_config_changes_actor'
+      );
+      expect(statement).toBeDefined();
+      await ds.query(statement!.sql, [ADMIN_A, DELETED_ACCOUNT]);
+      expect(await journal()).toEqual([
+        { actorId: ADMIN_B, field: 'callsMode', oldValue: 'off', newValue: 'audio' },
+        { actorId: DELETED_ACCOUNT, field: 'mailMode', oldValue: 'off', newValue: 'on' },
+      ]);
+    });
   });
 });

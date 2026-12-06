@@ -23,6 +23,10 @@ describe('PlatformAdminController - release withheld products', () => {
     expect(guardsOn('updateConfig')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
   });
 
+  it('the setting journal is for a global admin, behind NginxAuthGuard', () => {
+    expect(guardsOn('getConfigJournal')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
+  });
+
   it('the retention-applied read and its "Renvoyer" are for a global admin, behind NginxAuthGuard', () => {
     expect(guardsOn('getRetentionApplied')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
     expect(guardsOn('resendRetentionNotice')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
