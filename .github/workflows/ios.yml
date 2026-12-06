@@ -814,9 +814,9 @@ jobs:
           path: ${{ steps.outputs.outputs.ipa }}
 
       # IDEMPOTENT ON THE BUILD NUMBER (2026-12-06). A late failure of this job (the release-asset
-      # upload, a 5xx) used to make the re-run upload again and die on Apple's refusal of a repeated
-      # build number, so the documented recovery was impossible exactly when needed. The build
-      # number is read off the archive; Apple is ASKED whether it already holds it, by status and
+      # upload, a 5xx) makes the re-run upload the same build number again. The `ITMS-4238` arm of
+      # the upload step already recovers that; this question is a faster, belt-and-braces path that
+      # does not depend on altool's wording. The build number is read off the archive; Apple is ASKED whether it already holds it, by status and
       # field (`.github/scripts/testflight-build-present.mjs`, self-test in `make test-ci-scripts`).
       # An API that cannot be reached FAILS this step: skipping or uploading on "unknown" would each
       # be a silent wrong answer.

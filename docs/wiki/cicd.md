@@ -1405,8 +1405,9 @@ interaction with the next stable and the tests are in
 ### The iOS upload asks Apple whether it already holds the build (2026-12-06)
 
 A late failure of the iOS job (found on `v1.8.2-alpha.2`: the release-asset upload died in a GitHub
-5xx after `altool` had succeeded) used to make the re-run upload again and die on Apple's refusal of
-a repeated build number, so the documented recovery was impossible exactly when needed. The build
+5xx after `altool` had succeeded) makes the re-run upload the same build number again. The
+`ITMS-4238` arm after `altool` already turns Apple's refusal into success, so this step is a faster,
+belt-and-braces path that does not depend on altool's wording, not the only recovery. The build
 number is read off the archive, and the step `Ask App Store Connect whether this build is already
 uploaded` asks `GET /v1/builds?filter[app]=..&filter[version]=..` through
 `.github/scripts/testflight-build-present.mjs` BEFORE `altool` runs: a listed build skips the upload

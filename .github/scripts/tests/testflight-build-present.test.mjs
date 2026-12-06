@@ -57,6 +57,7 @@ eq('build absent -> upload', (await run({ builds: { data: [] } })).action, 'uplo
 eq('unreachable API (status 0) -> fail', (await run({ buildsError: apiErr(0) })).action, 'fail');
 eq('503 -> fail, never upload', (await run({ buildsError: apiErr(503) })).action, 'fail');
 eq('401 -> fail', (await run({ buildsError: apiErr(401) })).action, 'fail');
+eq('a non-ApiError (parse error) -> fail', (await run({ buildsError: new SyntaxError('x') })).action, 'fail');
 eq('401 on the app lookup -> fail', (await run({ appsError: apiErr(401) })).action, 'fail');
 
 // Wiring: the question precedes altool, and the upload is gated on its answer.

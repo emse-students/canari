@@ -68,9 +68,9 @@ export async function checkBuild({ api, bundleId, buildNumber }) {
     );
     return decideUpload({ buildNumber, answer });
   } catch (e) {
-    if (e instanceof ApiError)
-      return { action: 'fail', why: `could not ask App Store Connect: ${e.message}` };
-    throw e;
+    // ANY error fails, an ApiError or not (a parse error, a bug): "unknown" is never skip or upload.
+    const kind = e instanceof ApiError ? 'could not ask App Store Connect' : 'unexpected error';
+    return { action: 'fail', why: `${kind}: ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 
