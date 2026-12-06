@@ -290,6 +290,19 @@ describe('directory page', () => {
     expect(document.querySelector('[data-directory-filters]')).toBeNull();
   });
 
+  it('draws the inline pickers at a fixed width, never full width (a clipped placeholder)', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    const triggers = document.querySelectorAll<HTMLElement>(
+      '[data-directory-inline] button[aria-haspopup]'
+    );
+    expect(triggers.length).toBeGreaterThanOrEqual(3);
+    for (const t of triggers) {
+      expect(t.className).not.toContain('w-full');
+      expect(t.className).toContain('w-40');
+    }
+  });
+
   it('draws only the campus control and a tray button on a phone, the tray holding the rest', async () => {
     setNarrow(true);
     search.mockResolvedValue({ users: [], total: 0 });
