@@ -1322,7 +1322,6 @@
   "admin_storage_media_week_current": "7 derniers jours",
   "admin_storage_not_measured": "non mesuré",
   "admin_storage_observatory_unavailable": "Non mesuré : ce serveur ne fournit pas encore ces agrégats.",
-  "admin_storage_total_label": "Stocké dans le bucket média",
   "admin_storage_kinds_title": "Octets par nature",
   "admin_storage_kinds_desc": "Ce que contient le bucket, selon ce pour quoi chaque objet est conservé. Les objets hors index sont listés plus bas.",
   "admin_storage_kind_ephemeral": "Pièces jointes de discussion (purgées si inactives)",

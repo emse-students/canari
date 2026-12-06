@@ -19,26 +19,26 @@ export type MediaKind =
   | 'other'
   | 'unclassified';
 
-export interface KindStat {
+interface KindStat {
   kind: MediaKind;
   count: number;
   bytes: number;
 }
 
-export interface OwnerPercentiles {
+interface OwnerPercentiles {
   p50: number;
   p90: number;
   p99: number;
   max: number;
 }
 
-export interface OwnerBucket {
+interface OwnerBucket {
   /** Exclusive upper bound in bytes; `null` for the open-ended last bucket. */
   upToBytes: number | null;
   owners: number;
 }
 
-export interface MonthStat {
+interface MonthStat {
   /** `YYYY-MM`, Europe/Paris. */
   month: string;
   count: number;
@@ -47,7 +47,7 @@ export interface MonthStat {
 
 export type ExpiryBucketId = 'overdue' | 'day1' | 'day3' | 'week1' | 'week2' | 'later' | 'unknown';
 
-export interface ExpiryStat {
+interface ExpiryStat {
   bucket: ExpiryBucketId;
   count: number;
   bytes: number;

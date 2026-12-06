@@ -1286,7 +1286,6 @@
   "admin_storage_media_week_current": "Last 7 days",
   "admin_storage_not_measured": "not measured",
   "admin_storage_observatory_unavailable": "Not measured: this server does not report these aggregates yet.",
-  "admin_storage_total_label": "Stored in the media bucket",
   "admin_storage_kinds_title": "Bytes by kind",
   "admin_storage_kinds_desc": "What the bucket holds, by what each object is kept for. Objects outside the index are listed below.",
   "admin_storage_kind_ephemeral": "Chat attachments (swept when idle)",
