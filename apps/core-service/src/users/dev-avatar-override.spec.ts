@@ -88,12 +88,12 @@ describe('the dev avatar override', () => {
 
     beforeEach(() => jest.restoreAllMocks());
 
-    it('serves a listed id its image even with MIGALLERY_API_KEY empty, without asking the gallery', async () => {
+    it('serves a listed id its image even with MIGALLERY_AVATAR_API_KEY empty, without asking the gallery', async () => {
       jest
         .spyOn(require('node:fs'), 'readFileSync')
         .mockImplementation(((p: string) => read(p)) as never);
       const get = jest.spyOn(axios, 'get');
-      const out = await dev({ MIGALLERY_API_KEY: '' }).fetchUserAvatar('user-a');
+      const out = await dev({ MIGALLERY_AVATAR_API_KEY: '' }).fetchUserAvatar('user-a');
       expect(out).toMatchObject({ kind: 'image', contentType: 'image/png' });
       expect(get).not.toHaveBeenCalled();
     });
@@ -102,7 +102,7 @@ describe('the dev avatar override', () => {
       jest
         .spyOn(require('node:fs'), 'readFileSync')
         .mockImplementation(((p: string) => read(p)) as never);
-      const svc = dev({ MIGALLERY_API_KEY: 'k' });
+      const svc = dev({ MIGALLERY_AVATAR_API_KEY: 'k' });
       const get = jest.spyOn(axios, 'get').mockResolvedValue({ data: { withPhoto: ['other'] } });
       expect(await svc.fetchAvatarPresence(['user-a', 'other', 'nobody'])).toEqual(
         new Set(['other', 'user-a'])

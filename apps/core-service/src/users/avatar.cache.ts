@@ -129,6 +129,11 @@ export class AvatarCache {
     return { state: 'miss' };
   }
 
+  /** Drops one user's entry, so the next lookup is a miss (the member just chose a photo at the gallery). */
+  forget(userId: string): void {
+    this.slots.delete(userId);
+  }
+
   /**
    * Store an answer, refreshing its position so eviction removes the least-recently-WRITTEN key
    * rather than the least-recently-read one.

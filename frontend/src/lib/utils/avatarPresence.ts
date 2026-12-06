@@ -65,6 +65,16 @@ export function knownAvatarPresence(userId: string): boolean | undefined {
 }
 
 /**
+ * Drops what this session remembers of `userId`'s photo, so the next ask goes to the server again.
+ * For the one reader who KNOWS it changed: the member who just chose their own photo.
+ */
+export function forgetAvatarPresence(userId: string): void {
+  Log.d('AvatarPresence', 'presence of the signed-in member forgotten after a change of photo');
+  known.delete(userId);
+  asking.delete(userId);
+}
+
+/**
  * Whether `userId` has a photo: `true`, `false`, or `null` when nobody could say.
  *
  * Every id asked in the same turn of the event loop travels in one request (the window

@@ -3042,8 +3042,8 @@ parity row.
 
 One rule, decided on 2026-08-17: **an image is public and needs no key, a metadata read does.**
 
-`fetchMiGalleryPreview` calls MiGallery's `GET /api/albums/:id/preview` with `MIGALLERY_API_KEY` (a
-READ-scoped key) - the only credentialed call to MiGallery in this service. That route answers the four
+`fetchMiGalleryPreview` calls MiGallery's `GET /api/albums/:id/preview` with `MIGALLERY_PREVIEW_API_KEY` (a
+`preview`-scoped key, one per purpose since 2026-12-06; the shared legacy `MIGALLERY_API_KEY` is read only while it is unset, WARN once, [legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06)) - the only credentialed call to MiGallery in this service. That route answers the four
 fields a card needs (name, date, location, visibility) for EVERY visibility, private included, and never
 an album's grant lists. Cover images are not credentialed: MiGallery serves `/cover` (square) and
 `/og-cover` (wide) publicly for every visibility, since an external site embeds one from an `<img>` tag,
@@ -3061,11 +3061,12 @@ accuses, at a level and with the status:
 
 | MiGallery answered | Logged |
 | --- | --- |
-| `401`/`403` | ERROR, `refused the album preview (<status>): MIGALLERY_API_KEY must hold the read scope` |
+| `401`/`403` | ERROR, `refused the album preview (<status>): MIGALLERY_PREVIEW_API_KEY must hold the preview scope` |
 | `404` carrying `code: album_not_found` | WARN, `MiGallery knows no such album` - never the id: for an unlisted album the id IS the link |
 | `404` without that code | WARN, `MiGallery has no preview route yet` - a MiGallery older than the route (it 404s the ROUTE, not the album; the code is the discriminator, never the message) |
 | any other status, a body with no name, or nothing at all | WARN, with the status or the transport cause |
-| no `MIGALLERY_API_KEY` in the environment | WARN, once per process |
+| no `MIGALLERY_PREVIEW_API_KEY` (and no legacy key) in the environment | WARN, once per process |
+| only the legacy `MIGALLERY_API_KEY` set | WARN once per process, then it is used |
 
 **Which cover a card draws (2026-11-26, widened 2026-11-27).** The tile takes the square (400x400, built from
 the URL alone). The hero banner, about 640 CSS px wide, takes the wide one (1200x630) from the payload's

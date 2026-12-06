@@ -534,6 +534,7 @@ services:
       # `https://gallery.mitv.fr`, which is the PRODUCTION MiGallery - a dev environment calling a
       # real service in another repository's estate. Empty means no MiGallery in dev.
       MIGALLERY_API_URL: ${MIGALLERY_API_URL:-}
+      MIGALLERY_AVATAR_API_KEY: ${MIGALLERY_AVATAR_API_KEY:-}
       MIGALLERY_API_KEY: ${MIGALLERY_API_KEY:-}
       # Explicit dev avatars (invented geometric portraits); the service refuses to boot with this set
       # on any estate whose FRONTEND_URL is not dev's. EXTRA is the private id=file list, rendered from the DEV_AVATAR_OVERRIDE_EXTRA GitHub secret.

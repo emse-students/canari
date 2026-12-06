@@ -76,6 +76,7 @@ const SUCCESSION = {
 const CORE_TABLES = [
   'users',
   'user_blocks',
+  'avatar_choices',
   'profile_changes',
   'admin_flag_changes',
   'bio_erasures',

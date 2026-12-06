@@ -1,7 +1,7 @@
 import { Log } from '$lib/utils/Log';
 import { BlobUrlPool } from '$lib/utils/blobUrlPool';
 import { mirrorAvatarToNative } from '$lib/utils/avatarMirror';
-import { avatarPhotoPresence } from '$lib/utils/avatarPresence';
+import { avatarPhotoPresence, forgetAvatarPresence } from '$lib/utils/avatarPresence';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { avatarUrl } from '$lib/utils/avatarUrl';
 
@@ -264,6 +264,19 @@ export async function resolveUserAvatarDisplay(userId: string | null): Promise<A
   const loaded = await pending;
   if (loaded.kind !== 'blob') return loaded;
   return { kind: 'blob', url: blobs.retain(id, loaded.url) };
+}
+
+/**
+ * Forgets everything this session holds of one face - the absence, the presence answer and the idle
+ * bytes - so the next mount asks the server. Called by the member who just changed their own photo;
+ * a face still mounted keeps its bytes until it remounts, which is why the caller re-keys it.
+ */
+export function forgetUserAvatar(userId: string): void {
+  Log.d('AvatarCache', 'the signed-in member changed their photo - the held face is forgotten');
+  absentUsers.delete(userId);
+  unavailableUsers.delete(userId);
+  forgetAvatarPresence(userId);
+  blobs.dropIdle(userId);
 }
 
 /** Decrements the ref count of one user's blob; the pool revokes it once its warm window has passed. */
