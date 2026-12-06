@@ -247,3 +247,48 @@ describe('extractPreviewUrls', () => {
     ]);
   });
 });
+
+describe('extractPreviewUrls - markdown links and prose punctuation (2026-12-06 post)', () => {
+  const KEYED = 'https://adventofcode.com/2026/leaderboard/private/view/4561917?view_key=4126f580';
+
+  it('reads the target of [text](url), not the text and not the glued pair', () => {
+    expect(
+      extractPreviewUrls('Site : [https://adventofcode.com](https://adventofcode.com)')
+    ).toEqual(['https://adventofcode.com']);
+    expect(extractPreviewUrls('see [the board](https://b.example/x) now')).toEqual([
+      'https://b.example/x',
+    ]);
+  });
+
+  it('previews only the target when the text is another URL', () => {
+    expect(extractPreviewUrls('[https://a.example](https://b.example)')).toEqual([
+      'https://b.example',
+    ]);
+  });
+
+  it('keeps the query string of the target, once, for the exact string of the report', () => {
+    expect(extractPreviewUrls(`Le classement : [${KEYED}](${KEYED})`)).toEqual([KEYED]);
+  });
+
+  it('cuts a bare URL at "](" when the markdown target does not match', () => {
+    expect(extractPreviewUrls('x https://a.example](oops')).toEqual(['https://a.example']);
+  });
+
+  it('keeps a balanced parenthesis inside a markdown target', () => {
+    expect(
+      extractPreviewUrls('[Signal](https://en.wikipedia.org/wiki/Signal_(application))')
+    ).toEqual(['https://en.wikipedia.org/wiki/Signal_(application)']);
+  });
+
+  it('stops a bare URL at trailing punctuation and an unbalanced bracket', () => {
+    expect(extractPreviewUrls('(https://a.example/p), puis https://b.example/q.')).toEqual([
+      'https://a.example/p',
+      'https://b.example/q',
+    ]);
+    expect(extractPreviewUrls('[voir https://a.example/p]')).toEqual(['https://a.example/p']);
+  });
+
+  it('deduplicates a link written as markdown and bare', () => {
+    expect(extractPreviewUrls(`[${KEYED}](${KEYED}) et ${KEYED} et ${KEYED}.`)).toEqual([KEYED]);
+  });
+});

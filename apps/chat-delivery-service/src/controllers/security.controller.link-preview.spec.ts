@@ -49,6 +49,7 @@ import {
   UpstreamUnreachableError,
 } from '../utils/url-guard';
 import { mintPreviewTicket } from '../utils/previewTicket';
+import { TtlCache } from '../utils/ttl-cache';
 
 const fetchMock = ssrfSafeFetch as jest.MockedFunction<typeof ssrfSafeFetch>;
 const guardMock = assertSafeExternalUrl as jest.MockedFunction<typeof assertSafeExternalUrl>;
@@ -152,6 +153,24 @@ describe('SecurityController - getLinkPreview classifies what it could not do', 
     // Asked once: the refusal is a fact about this URL and re-downloading the page to rediscover it
     // is what the cache exists to stop.
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores no query string: the cache keys are digests, and the fetch still carries the query', async () => {
+    const url = 'https://aoc.example/private/view/1?view_key=s3cret';
+    fetchMock.mockResolvedValue(htmlPage());
+    const set = jest.spyOn(TtlCache.prototype, 'set');
+    try {
+      await controller.getLinkPreview(url, makeRes() as never);
+      const keys = set.mock.calls.map((c) => String(c[0]));
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(key).not.toContain('s3cret');
+        expect(key).not.toContain('view_key');
+      }
+      expect(String(fetchMock.mock.calls[0][0])).toContain('view_key=s3cret');
+    } finally {
+      set.mockRestore();
+    }
   });
 
   /**

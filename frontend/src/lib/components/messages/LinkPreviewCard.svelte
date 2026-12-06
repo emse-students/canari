@@ -177,8 +177,7 @@
   const cardTitle = $derived(
     isInApp
       ? (canariPreview?.title ?? fallbackInAppLabel ?? 'Canari')
-      : externalPreview?.title ||
-          (coverCard ? coverCard.fallbackTitle() : parsed.path || parsed.href)
+      : externalPreview?.title || (coverCard ? coverCard.fallbackTitle() : parsed.host)
   );
 
   /**
@@ -199,7 +198,15 @@
       : (ecosystemSite?.label ?? parsed.host)
   );
 
-  const cardSubtitle = $derived(isInApp ? canariPreview?.subtitle : externalPreview?.description);
+  // A page that answers no metadata (a private one) is drawn as its host, with the path as the
+  // muted second line - never the query string, which may carry a credential (`parsed.path` is
+  // the pathname only).
+  const cardSubtitle = $derived(
+    isInApp
+      ? canariPreview?.subtitle
+      : externalPreview?.description ||
+          (externalPreview?.title || coverCard ? undefined : parsed.path || undefined)
+  );
 
   /** Resolves once we know whether `src` decodes as an image. Never rejects. */
   function loadsAsImage(src: string): Promise<boolean> {
