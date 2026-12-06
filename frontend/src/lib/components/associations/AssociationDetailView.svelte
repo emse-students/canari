@@ -36,7 +36,7 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { PAGE_WIDTHS, type PageWidth } from '$lib/components/layout/pageWidth';
   import PartnershipCardList from '$lib/components/shop/PartnershipCardList.svelte';
-  import { CARD_GRID } from '$lib/components/layout/cardGrid';
+  import { SHOP_CARD_GRID } from '$lib/components/layout/cardGrid';
   import { associationAccent } from '$lib/associations/accent';
   import { currentUserId, isGlobalAdmin } from '$lib/stores/user';
   import { resolveUserDisplayName, rosterDisplayName } from '$lib/utils/users/displayName';
@@ -675,7 +675,7 @@
           </a>
         </div>
         <!-- One membership card with the tiers inside, then one card per other product -->
-        <div class={CARD_GRID}>
+        <div class={SHOP_CARD_GRID}>
           {#if offeredTiers(products).length > 0 || cotisationDisabledForAssociation(products)}
             <MembershipCard
               tiers={offeredTiers(products)}
