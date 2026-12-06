@@ -76,6 +76,19 @@ export class PlatformConfig {
   checkpointSkipMode!: CheckpointSkipMode;
 
   /**
+   * Whether an answer on the native call ring may open the session with no app lock, the messages
+   * and the feed staying behind the keypad until it is passed (migration 041, owner decision of
+   * 2026-12-05). Read by no service: published by `GET /api/version` as `callAnswerUnlock.mode`.
+   */
+  @Column({
+    name: 'call_answer_unlock_mode',
+    type: 'varchar',
+    length: 16,
+    default: 'off',
+  })
+  callAnswerUnlockMode!: CallAnswerUnlockMode;
+
+  /**
    * Whether a live started now keeps a three-day replay (migration 021, WP-R1 of the live replays).
    * Read by social-service at a live's start and fixed on the live row; published by `GET /api/version`.
    */
@@ -209,6 +222,18 @@ export type CheckpointSkipMode = 'off' | 'on';
 
 /** Every {@link CheckpointSkipMode}, for the DTO's validation. */
 export const CHECKPOINT_SKIP_MODES: readonly CheckpointSkipMode[] = ['off', 'on'];
+
+/**
+ * Whether an estate's phone clients may join a call answered on the native ring before the app lock
+ * is passed (owner decision of 2026-12-05). `off` is today's behaviour (the answer waits for the PIN
+ * or the fingerprint); `on` opens the session for the call with the keypad held over everything else
+ * (`frontend/src/lib/stores/callAnswerUnlock.svelte.ts`, the same two values, held together by the
+ * column's CHECK constraint). Published to clients by `GET /api/version`; no service reads it.
+ */
+export type CallAnswerUnlockMode = 'off' | 'on';
+
+/** Every {@link CallAnswerUnlockMode}, for the DTO's validation. */
+export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
 
 /**
  * Whether a finished live is kept three days as a replay (docs/wiki/live-replays.md). `off` is today's
