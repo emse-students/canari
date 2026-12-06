@@ -35,6 +35,7 @@ import { hydrateStateLedgers, resetStateLedgersForTests } from '$lib/mls-client/
 import { toBase64 } from '$lib/utils/hex';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { replayConversationHistory, resetSeenCipherCacheForTests } from './history';
+import { forgetConversationMoves, recordConversationMove } from './conversationMoves';
 
 const USER = 'user-walk';
 const GROUP = 'group-walk';
@@ -108,6 +109,8 @@ function fakeStore() {
       }
     ),
     getPendingMutations: vi.fn().mockResolvedValue({ entries: [], removedUnreadable: 0 }),
+    /** This device's "deleted here" record: none unless a case writes one. */
+    wasConversationDeleted: vi.fn(async (_id: string) => false),
   };
   return { rows, storage };
 }
@@ -508,27 +511,65 @@ describe('a walk buffer kept for the checkpoints', () => {
     expect(walkLines()).toHaveLength(1);
   });
 
-  it('is dropped, not written back, once its conversation left memory', async () => {
+  /** A walk whose page write fails until the case lets it through, its conversation gone by then. */
+  async function walkKeptThenGone(gone: (w: ReturnType<typeof startWalk>) => void) {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const w = startWalk({
-      pageRows: [archiveRow(1)],
-      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      pageRows: [archiveRow(1), archiveRow(2)],
+      decryptPage: async () => [
+        text('m-new'),
+        systemFrame('delete_message', { messageId: 'm-0' }, 'del-1'),
+      ],
       advancesLiveState: true,
       shown: true,
     });
     const merge = w.storage.mergeMessages.getMockImplementation()!;
+    const save = w.storage.saveMessagesIfAbsent.getMockImplementation()!;
     w.storage.mergeMessages.mockRejectedValue(new Error('store busy'));
+    w.storage.saveMessagesIfAbsent.mockRejectedValue(new Error('store busy'));
     w.nextPage.resolve({ rows: [] });
     await w.walk;
     expect(w.buffers).toHaveLength(1);
 
-    w.forget();
+    gone(w);
     w.storage.mergeMessages.mockClear();
     w.storage.mergeMessages.mockImplementation(merge);
+    w.storage.saveMessagesIfAbsent.mockImplementation(save);
     await w.checkpoint();
+    return w;
+  }
+
+  it('is dropped, not written back, once this device recorded the conversation deleted', async () => {
+    const w = await walkKeptThenGone((walk) => {
+      walk.forget();
+      walk.storage.wasConversationDeleted.mockResolvedValue(true);
+    });
 
     expect(w.storage.mergeMessages).not.toHaveBeenCalled();
+    expect(w.rows.has('m-new')).toBe(false);
     expect(w.rows.get('m-0')?.isDeleted).toBeFalsy();
+    expect(w.buffers).toHaveLength(0);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('1 unwritten row(s)'));
+  });
+
+  it('writes its rows when its DM moved onto the joined group mid-walk - routed, never dropped', async () => {
+    const w = await walkKeptThenGone((walk) => {
+      walk.forget();
+      recordConversationMove('peer', 'joined-group');
+    });
+    forgetConversationMoves();
+
+    expect(w.rows.has('m-new')).toBe(true);
+    expect(w.rows.get('m-0')?.isDeleted).toBe(true);
+    expect(w.storage.wasConversationDeleted).not.toHaveBeenCalled();
+    expect(w.buffers).toHaveLength(0);
+  });
+
+  it('writes its rows when its conversation is merely absent from memory, no removal recorded', async () => {
+    const w = await walkKeptThenGone((walk) => walk.forget());
+
+    expect(w.rows.has('m-new')).toBe(true);
+    expect(w.rows.get('m-0')?.isDeleted).toBe(true);
     expect(w.buffers).toHaveLength(0);
   });
 });

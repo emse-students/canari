@@ -147,7 +147,7 @@ describe('mergeMessagesIsolated', () => {
       }),
     };
 
-    const merged = await mergeMessagesIsolated(
+    const { merged, dropped } = await mergeMessagesIsolated(
       storage,
       'c1',
       ['a', 'bad', 'b'],
@@ -157,6 +157,7 @@ describe('mergeMessagesIsolated', () => {
     );
 
     expect([...merged].sort()).toEqual(['a', 'b']);
+    expect([...dropped]).toEqual(['bad']);
     expect(error).toHaveBeenCalledWith(
       expect.stringContaining('POISON ROW bad'),
       expect.any(RowRefusedError)

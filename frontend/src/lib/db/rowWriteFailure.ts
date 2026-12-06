@@ -41,7 +41,13 @@ const POISON_NAMES: ReadonlySet<string> = new Set([
   'SQLITE_TOOBIG',
 ]);
 
-/** SQLite's primary result codes that refuse a row for what it is, by name. */
+/**
+ * SQLite's primary result codes that refuse a row for what it is, by name. CONSTRAINT is read as the
+ * row's own fault because this schema declares no FOREIGN KEY (`sqliteMigrations.ts` removed the last
+ * one): a future foreign key would raise the same primary code for a row written BEFORE its parent -
+ * an ordering a retry can pass - and be misclassified as poison here. Add one, and split
+ * `SQLITE_CONSTRAINT_FOREIGNKEY` (extended code 787) out of this map first.
+ */
 const SQLITE_ROW_REFUSALS: ReadonlyMap<number, string> = new Map([
   [18, 'SQLITE_TOOBIG'],
   [19, 'SQLITE_CONSTRAINT'],
@@ -59,6 +65,8 @@ const SQLITE_ROW_REFUSALS: ReadonlyMap<number, string> = new Map([
  * `null`: transient, so kept.
  */
 export function sqliteRefusalOf(e: unknown): string | null {
+  // The plugin's rendering of sqlx's `SqliteError`: `write!(f, "(code: {}) {}", self.code, ...)`
+  // in sqlx-sqlite's `error.rs`, the code being `sqlite3_extended_errcode`.
   const code = /\(code: (\d+)\)/.exec(String(e))?.[1];
   if (code === undefined) return null;
   return SQLITE_ROW_REFUSALS.get(Number(code) & 0xff) ?? null;
@@ -204,11 +212,20 @@ function sayPoisonRows(
     reportRowHealth({ kind: 'poison-row', count, errorName });
 }
 
+/** What {@link mergeMessagesIsolated} settled: the rows merged, and the poison rows dropped. */
+export interface IsolatedMerge {
+  /** The ids the store wrote (`mergeMessages`: a row absent or unreadable is not among them). */
+  merged: Set<string>;
+  /** The ids the store refused for what they are: said at ERROR, never merged at any retry. */
+  dropped: Set<string>;
+}
+
 /**
  * `mergeMessages` for a writer that keeps nothing itself, under the same rule as
  * {@link saveMessagesIfAbsentIsolated}: a merge refused for a row it holds is run again row by row,
  * the poison rows said at ERROR and left out, the rest merged. A transient failure is thrown - the
- * caller's own answer to it. Resolves the ids merged.
+ * caller's own answer to it. Resolves what was merged and what was dropped: a writer that tracks what
+ * it stored counts both as done, and an id in neither (no row to merge yet) as owed.
  */
 export async function mergeMessagesIsolated(
   storage: Pick<IStorage, 'mergeMessages'>,
@@ -217,9 +234,12 @@ export async function mergeMessagesIsolated(
   merge: StoredMessageMerge,
   deviceKeyB64: string,
   writer: string
-): Promise<Set<string>> {
+): Promise<IsolatedMerge> {
   try {
-    return await storage.mergeMessages(conversationId, ids, merge, deviceKeyB64);
+    return {
+      merged: await storage.mergeMessages(conversationId, ids, merge, deviceKeyB64),
+      dropped: new Set(),
+    };
   } catch (e) {
     if (classifyRowWriteFailure(e) !== 'poison') throw e;
     console.warn(
@@ -236,6 +256,6 @@ export async function mergeMessagesIsolated(
       writer
     );
     if (transient.length > 0) throw transient[0].cause;
-    return merged;
+    return { merged, dropped: new Set(poison.map(({ row }) => row)) };
   }
 }

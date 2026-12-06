@@ -8,6 +8,8 @@ import {
   mergeMessagesIsolated,
   saveMessagesIfAbsentIsolated,
 } from '$lib/db/rowWriteFailure';
+import { reportRowHealth } from '$lib/mls-client/rowHealthReport';
+import { movedKeyOf } from './conversationMoves';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
@@ -996,13 +998,6 @@ export async function replayConversationHistory(params: {
       if (walkEnded) releaseRowBuffer();
     });
   };
-  /**
-   * Whether the conversation was in memory when the walk began: one that has left it since was
-   * deleted, left or purged here, and the walk's unwritten rows are then DROPPED, never written back
-   * - a write after the removal would resurrect what the reader removed (`useMessaging` drops a kept
-   * write whose conversation is gone for the same reason).
-   */
-  const conversationAtStart = getConversation(contactName) !== undefined;
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
     // This avoids re-delivering messages whose ratchet keys have already been consumed
@@ -1192,8 +1187,34 @@ export async function replayConversationHistory(params: {
     const postSaveStored = new Map<string, PostSaveValues>();
     /** The conversation-level state merged into memory and not saved yet. */
     let conversationUnsaved = false;
-    /** Set once the conversation left memory: nothing more of this walk is written. */
+    /** Set once this device recorded the conversation's deletion: nothing more of this walk is written. */
     let walkDropped = false;
+    /** The move is said once per walk, not at every checkpoint's write. */
+    let moveSaid = false;
+    /**
+     * WHETHER THE WALK'S UNWRITTEN ROWS ARE DROPPED - only on a POSITIVE fact that the conversation
+     * was removed here (second review of #4505): an allowlist, never "absent from memory". Absent is
+     * also a thread MOVED under another key (a duplicate DM folded onto the group a Welcome joined,
+     * or the boot merge - {@link movedKeyOf}), whose rows are ROUTED, never dropped: they are written
+     * under their own group id, where the move's re-key and the next boot's merge fold them in. And
+     * absent is a conversation not in memory at all, whose rows are owed all the same - their
+     * ratchet advance is spent. What removes one is the store's "deleted here" record
+     * (`IStorage.wasConversationDeleted`, written by every deletion and purge); a write after it
+     * would resurrect what the reader removed.
+     */
+    const conversationRemoved = async (): Promise<boolean> => {
+      if (getConversation(contactName) !== undefined) return false;
+      const moved = movedKeyOf(contactName);
+      if (moved !== null) {
+        if (moveSaid) return false;
+        moveSaid = true;
+        log(
+          `[HISTORY] ${id.slice(0, 8)}... moved to "${moved}" during its archive walk - its rows are written under their group id, the re-key and the next boot's merge fold them in`
+        );
+        return false;
+      }
+      return (await storage?.wasConversationDeleted?.(id)) === true;
+    };
     /**
      * ONE WRITE OF WHAT THE WALK HOLDS AND HAS NOT WRITTEN: the queued rows, the conversation-level
      * state, the post-save mutation pass, then the deferred mutations. Idempotent - a row written
@@ -1209,10 +1230,11 @@ export async function replayConversationHistory(params: {
      */
     const writeWalkRowsOnce = async (): Promise<void> => {
       if (walkDropped) return;
-      if (conversationAtStart && getConversation(contactName) === undefined) {
+      if (await conversationRemoved()) {
         walkDropped = true;
-        log(
-          `[HISTORY] ${id.slice(0, 8)}... left memory during its archive walk (deleted, left or purged) - the walk's unwritten rows are dropped, never written back`
+        const unwritten = new Set([...rowsToRewrite, ...pendingMessages.slice(rowsWrittenUpTo)]);
+        console.error(
+          `[HISTORY] ${id.slice(0, 8)}... was deleted here during its archive walk - ${unwritten.size} unwritten row(s) and ${walked.length - walkedSettledUpTo} deferred mutation(s) dropped, never written back`
         );
         return;
       }
@@ -1315,6 +1337,11 @@ export async function replayConversationHistory(params: {
           await saveConversation(contactName);
         } catch (err) {
           if (!(err instanceof ConversationRefusedError)) throw err;
+          reportRowHealth({
+            kind: 'poison-row',
+            count: 1,
+            errorName: `conversation:${err.refusal}`,
+          });
           console.error(
             `[HISTORY] ${id.slice(0, 8)}... the conversation row was refused for what it is (${err.refusal}) - the replayed read state and floor are shown and NOT stored; dropped so they stop refusing checkpoints:`,
             err
@@ -1357,7 +1384,7 @@ export async function replayConversationHistory(params: {
           const taken = new Map(changed.map((rowId) => [rowId, valuesOf(rowId)]));
           // THROWN, NOT SWALLOWED: these mutations are the effect of frames whose advance the state
           // holds - a transient failure is kept for every checkpoint; a poison row is dropped.
-          await mergeMessagesIsolated(
+          const { merged, dropped } = await mergeMessagesIsolated(
             storage,
             id,
             changed,
@@ -1368,7 +1395,11 @@ export async function replayConversationHistory(params: {
             deviceKey(),
             'the archive replay (mutations)'
           );
-          for (const [rowId, values] of taken) postSaveStored.set(rowId, values);
+          // Done only for a row the merge read: merged, or dropped as poison. A target with no row
+          // yet (a later page's) is merged again at the next write, once its row stands.
+          for (const [rowId, values] of taken) {
+            if (merged.has(rowId) || dropped.has(rowId)) postSaveStored.set(rowId, values);
+          }
         }
       }
 

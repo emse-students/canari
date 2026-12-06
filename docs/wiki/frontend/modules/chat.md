@@ -5122,8 +5122,19 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   failure once (`walkWriteFailing`) and its end in one line (`... the walk's rows landed - checkpoints
   resume`). Each refusal reaches `holdRowsForExport` as a `RowHoldRefusedError`, logged there at
   debug, and still refuses the checkpoint at `rows`.
-- **A conversation that left memory takes its buffer with it** (deleted, left, purged): the next write
-  finds it gone, says so in the walk's log, drops the buffer and unregisters it, so no row is resurrected.
+- **A buffer is dropped only on a POSITIVE removal fact - an allowlist, never "absent from memory"**
+  (second review of #4505). Absent is also a thread MOVED under another key: a duplicate DM folded
+  onto the group a Welcome joined (`setupMessageHandler`, `recordConversationMove`) or the boot merge,
+  whose rows are routed, never dropped (`movedKeyOf`). Dropping them on absence lost rows whose
+  ratchet advance was already spent. So a moved walk writes its rows under their own group id, said
+  once, and the re-key and the next boot's merge fold them in; a conversation merely absent (not in
+  memory at all) writes them too. Only the store's "deleted here" record
+  (`IStorage.wasConversationDeleted`, written by every deletion and purge) drops the buffer, at ERROR
+  with the count of rows and mutations dropped - a write after it would resurrect what the reader
+  removed.
+- **The post-save pass records as stored only a row the merge read** (merged, or dropped as poison:
+  `mergeMessagesIsolated` answers both). A target with no row yet is merged again at the next write.
+  A refused conversation row is reported to `reportRowHealth` as `conversation:<refusal>`.
 - **The observer loops iterate a snapshot** (`holdRowsForExport`, `endBulkIngest`): a buffer unregisters
   itself from inside its own hold, and a splice during the loop would skip the observer after it.
 
@@ -5143,7 +5154,8 @@ as every row hold does.
   save that failed, stay registered until a checkpoint stores them; a worker walk whose write fails
   registers its buffers too; a poison row of the known-row merge or of the post-save merge, and a
   refused conversation row, are dropped and the checkpoints pass; a kept buffer's failure is said
-  once and its end in one line; a buffer whose conversation left memory is dropped, not written back;
+  once and its end in one line; a buffer is dropped, not written back, once this device recorded the conversation deleted, and
+  written when its DM moved onto the joined group mid-walk or when the conversation is merely absent;
   a read receipt is stored by a checkpoint taken while a notice hangs; the post-save pass does not
   re-merge an unchanged row. Each case was mutation-checked against the line it pins.
 - `rowWriteFailure.test.ts`: `mergeMessagesIsolated` drops a poison row and rethrows a transient
