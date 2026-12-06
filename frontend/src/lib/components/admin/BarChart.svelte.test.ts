@@ -104,3 +104,18 @@ it('exposes the table twin by role: the group is not an img and the table has no
     group!.querySelector('[data-testid="bar-chart-columns"]')!.closest('[aria-hidden="true"]')
   ).not.toBeNull();
 });
+
+it('lets a long column label wrap instead of truncating it', () => {
+  const target = render({
+    orientation: 'columns',
+    ariaLabel: 'x',
+    notMeasuredLabel: 'not measured',
+    emptyLabel: 'nothing',
+    columnLabels: labels,
+    bars: [{ key: 'a', label: 'a rather long column label', value: 1, valueLabel: '1 o' }],
+  });
+  const label = target.querySelector<HTMLElement>('[data-bar-label]')!;
+  expect(label.textContent?.trim()).toBe('a rather long column label');
+  expect(label.className).not.toContain('truncate');
+  expect(label.className).toContain('break-words');
+});

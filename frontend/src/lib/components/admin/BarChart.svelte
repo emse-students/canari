@@ -68,9 +68,12 @@
             </div>
           {/each}
         </div>
-        <div class="border-cn-border flex gap-1.5 border-t pt-1">
+        <div class="border-cn-border flex items-start gap-1.5 border-t pt-1">
           {#each bars as bar (bar.key)}
-            <span class="text-text-muted text-2xs min-w-0 flex-1 truncate text-center">
+            <span
+              class="text-text-muted text-2xs min-w-0 flex-1 text-center leading-tight break-words"
+              data-bar-label
+            >
               {bar.label}
             </span>
           {/each}
