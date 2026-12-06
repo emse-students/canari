@@ -124,3 +124,11 @@ apps/social-service/src/migrations/193_admin_queue_seen_triggers.sql dbb749c2b9a
 # (no must-fix). It runs on dev through the next pre-release, with its backup, before any stable.
 # Any edit holds it again.
 apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql 5dc7f060ea9b0651484d38400f3acf241002a78f56037098046ec1d3da858835
+# 2026-12-06, lead under the 2026-11-03 delegation: 199 creates comment_client_ids and queued_edit_ids
+# (#4484, an edit that adds media and a comment's picture go through the publish queue), an AFTER DELETE
+# trigger on posts that forgets their claims, and an idempotent backfill of one claim per existing
+# comment. CREATE TRIGGER holds SHARE ROW EXCLUSIVE on posts through the backfill, so every posts write
+# waits until COMMIT. Its adversarial Opus reviews of #4484 passed (rounds 4 to 6, no must-fix on 199).
+# It runs on dev through the next pre-release, with its backup, and its lock time and the boot backfill
+# are measured there before any stable. Any edit holds it again.
+apps/social-service/src/migrations/199_queued_write_ids.sql da23640389c3f3f51751098e5b17c96df5f3d6def290f01931e99f9b90e91ea8

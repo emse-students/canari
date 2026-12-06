@@ -147,6 +147,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The client ids its DELETED salon messages left (migration 090): what keeps a repeated send from
   // posting a removed message again. An erased account repeats no send, so they go with it.
   'channel_message_client_tombstones.authorId': { action: 'delete' },
+  // The claims of a queued comment's and edit's client id (migration 199): who wrote it. EMPTIED, not
+  // deleted - the row is what keeps the id unique across posts and retired, and with no writer
+  // left nobody can send it again (a replay needs the same writer).
+  'comment_client_ids.userId': { action: 'anonymise' },
+  'queued_edit_ids.userId': { action: 'anonymise' },
   // The outbox entry of a salon row (migration 093): its mentions are ids of OTHER accounts, but it
   // lives only until the broadcast and the push are handed off (seconds, or the next boot after a
   // crash), and it cascades with its message - an erased author's messages are deleted below.
@@ -1104,9 +1109,29 @@ export const ERASURE_LIVES_LOCK_SQL = `SELECT l.id FROM lives l WHERE l."broadca
   ORDER BY l.id
   FOR UPDATE OF l`;
 
+/**
+ * The claims of queued comments and edits (migration 199), anonymised AFTER the scrub: every other
+ * writer of a claim holds its POST first and the claim second (an edit, a withdrawal, a comment, the
+ * delete of a post through its trigger), so the erasure must hold the posts naming the account's
+ * claims before it touches a claim row ({@link CANDIDATE_POSTS_SQL} locks them with the posts it
+ * scrubs). Run first, these updates held claim X while waiting for post Q, the delete of Q holding Q
+ * while its trigger waited for X: a deadlock PostgreSQL ends by killing one of them.
+ */
+export const ERASURE_CLAIM_STATEMENTS: readonly ErasureStatement[] = [
+  {
+    label: 'comment_client_ids',
+    sql: `UPDATE comment_client_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+  {
+    label: 'queued_edit_ids',
+    sql: `UPDATE queued_edit_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+];
+
 /** Every statement, in the order {@link eraseSocialRows} runs them around the scrub. */
 export const ERASURE_STATEMENTS: readonly ErasureStatement[] = [
   ...ERASURE_ROW_STATEMENTS,
+  ...ERASURE_CLAIM_STATEMENTS,
   ...ERASURE_PROPOSAL_STATEMENTS,
 ];
 
@@ -1140,12 +1165,21 @@ export const KEPT_POST_MEDIA_SQL = `SELECT m->>'mediaId' AS "mediaId"
 // -- What the account left on OTHER people's posts, inside the JSONB columns ----------------------
 
 /**
- * The posts whose comments or polls may hold the account, read and LOCKED for the scrub. `$1` is
- * {@link jsonStringLikePattern} - a candidate filter only; the scrub functions decide.
+ * The posts whose comments or polls may hold the account, read and LOCKED for the scrub, in id order.
+ * `$1` is {@link jsonStringLikePattern} - a candidate filter only; the scrub functions decide. `$3`
+ * is the account itself: the posts naming one of ITS claims are locked too, though they have
+ * nothing to scrub (a comment it deleted), so every claim row the erasure then writes is under its
+ * post's lock ({@link ERASURE_CLAIM_STATEMENTS}).
+ *
+ * `FOR NO KEY UPDATE` is enough HERE: it only rewrites `comments` and `polls`, and every row it reads
+ * is already held `FOR UPDATE` by {@link ERASURE_POST_LOCK_SQL} (it is that statement's subset).
  */
 export const CANDIDATE_POSTS_SQL = `SELECT id, comments, polls FROM posts
   WHERE comments::text LIKE $1 OR polls::text LIKE $1 OR comments::text ILIKE $2
-  FOR UPDATE`;
+     OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $3
+               UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $3)
+  ORDER BY id
+  FOR NO KEY UPDATE`;
 
 /**
  * Writes one scrubbed post back: `$1` id, `$2` comments JSON, `$3` polls JSON - either NULL when that
@@ -1157,6 +1191,45 @@ export const WRITE_SCRUBBED_POST_SQL = `UPDATE posts
     SET comments = COALESCE(NULLIF($2::jsonb, 'null'::jsonb), comments),
         polls = COALESCE(NULLIF($3::jsonb, 'null'::jsonb), polls)
   WHERE id = $1`;
+
+/**
+ * EVERY post the erasure will write, locked in id order BEFORE any statement writes one. The row
+ * statements rewrite other people's posts in scan order (a mention, an `@[id]` token, a reaction,
+ * a replay, a deleted author's post) and the scrub then locks the candidates in id order: two
+ * erasures, or an erasure and a reel-retention pass, each holding a post the other still wanted
+ * could wait in a circle (`40P01`). One id-ordered `FOR UPDATE` over the union of every predicate
+ * makes the order the same for everyone. `$1` is the account, `$2` {@link jsonStringLikePattern},
+ * `$3` {@link mentionLikePattern}: the same predicates as the statements and
+ * {@link CANDIDATE_POSTS_SQL}, which then re-locks what is already held.
+ *
+ * `FOR UPDATE`, NOT `FOR NO KEY UPDATE`, for every post (lead's decision, round 6): the erasure also
+ * DELETEs the account's own posts later, and with the weaker lock a third transaction's `KEY SHARE`
+ * (the insert of a foreign-key child on an own post: `post_space_pins`, `post_engagement_notices`,
+ * `post_audiences`, `member_repost_notices`, `post_republications`) turns the row's xmax into a
+ * multixact, and the later DELETE then queues for its tuple lock behind a writer that waits for
+ * this very transaction: a `40P01` in theory. `FOR UPDATE` conflicts with `KEY SHARE` up front, so
+ * the DELETE needs no upgrade. THE PRICE: for the erasure's duration (one transaction) no foreign-key
+ * child can be inserted on those posts - the account's own posts and those naming it, to be
+ * measured on dev with the prod copy. Correctness over throughput: an erasure is rare.
+ *
+ * COST, written down: the predicate list has no index that serves it (a `lower()` of a comma list, a
+ * `position()` in the markdown, a jsonb key test, two `::text LIKE` scans), so this is ONE FULL SCAN
+ * of `posts` per erasure, the same scan the row statements and the candidate read already made one
+ * by one (now once). It then HOLDS the matching rows until the transaction ends: expected to be the
+ * account's own posts plus those naming it (tens, a few thousand for a heavy author), to be measured
+ * on dev with the prod copy. An erasure is rare; the hold is the price of the one lock order.
+ */
+export const ERASURE_POST_LOCK_SQL = `SELECT id FROM posts
+  WHERE "authorId" = $1
+     OR lower($1) = ANY(string_to_array(lower(mentions), ','))
+     OR position(lower('@[' || $1 || ']') in lower(markdown)) > 0
+     OR reactions ? $1
+     OR (kind = 'replay' AND "liveId" IN (SELECT id FROM lives WHERE "broadcasterId" = $1))
+     OR comments::text LIKE $2 OR polls::text LIKE $2 OR comments::text ILIKE $3
+     OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $1
+               UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $1)
+  ORDER BY id
+  FOR UPDATE`;
 
 /** A stored comment. The column is `jsonb`, so the shape is open. */
 type StoredComment = Record<string, any> & {
@@ -1616,6 +1689,12 @@ export async function eraseSocialRows(
   const cartesParams = [userId, jsonStringLikePattern(userId)];
   await db.read(ERASURE_CARTE_SPACES_LOCK_SQL, cartesParams);
   await db.read(ERASURE_CARTES_LOCK_SQL, cartesParams);
+  // Every post it will write, in id order, before the first statement writes one.
+  await db.read(ERASURE_POST_LOCK_SQL, [
+    userId,
+    jsonStringLikePattern(userId),
+    mentionLikePattern(userId),
+  ]);
   const pinsRemoved = await db.read<{ id: string; channelId: string }>(ERASED_PINS_SQL, [userId]);
   const liveCashiersErased = await db.read<{ associationId: string; vendorToken: string }>(
     LIVE_CASHIERS_SQL,
@@ -1638,7 +1717,7 @@ export async function eraseSocialRows(
   let postsScrubbed = 0;
   const candidates = await db.read<{ id: string; comments: unknown; polls: unknown }>(
     CANDIDATE_POSTS_SQL,
-    [jsonStringLikePattern(userId), mentionLikePattern(userId)]
+    [jsonStringLikePattern(userId), mentionLikePattern(userId), userId]
   );
   for (const post of candidates) {
     const params = scrubbedPostParams(post, userId);
@@ -1646,6 +1725,8 @@ export async function eraseSocialRows(
     await db.write(WRITE_SCRUBBED_POST_SQL, params);
     postsScrubbed += 1;
   }
+  // The claims of its queued comments and edits, under the post locks taken just above.
+  Object.assign(counts, await runErasureStatements(db, ERASURE_CLAIM_STATEMENTS, userId));
   // The maps naming the account: its cards and roster entries leave the published carte and the
   // layouts, its roster lines are re-derived, and EVERY legacy line of every map is
   // withheld (names, no ids: it cannot be scrubbed).

@@ -4,6 +4,7 @@ import { PublishScreenHold, publishHoldsTheScreen } from './publishScreenHold';
 
 const row = (phase: PublishView['phase']): PublishView => ({
   id: phase,
+  kind: 'post',
   phase,
   index: 0,
   count: 1,

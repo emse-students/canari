@@ -42,6 +42,7 @@ import {
   COMMENT_POST_NOT_PUBLISHED,
   COMMENT_REMOVED_BY_MODERATION,
 } from '$lib/posts/commentRemovedRefusal';
+import { POST_EDIT_STALE } from '$lib/posts/editStaleRefusal';
 import { MutedError } from '$lib/moderation/muteCheck';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { localizedMessage } from '$lib/utils/localizedError';
@@ -136,6 +137,10 @@ export function publishFailureMessage(
   // A comment on a post a reschedule moved back into the future after this copy was read.
   if (error instanceof ApiRefusalError && error.code === COMMENT_POST_NOT_PUBLISHED) {
     return m.post_comment_not_published_refusal();
+  }
+  // A queued edit written from a post that changed since (S1, review of #4484): nothing was overwritten.
+  if (error instanceof ApiRefusalError && error.code === POST_EDIT_STALE) {
+    return m.publish_queue_edit_stale();
   }
   const refusedPicture = imageNotCleanableMessage(error);
   if (refusedPicture) return refusedPicture;

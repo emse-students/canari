@@ -5,6 +5,7 @@
  */
 import type { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { withUpdateTransaction } from './update-transaction.it-fixture';
 import { publicationTime } from './publication-time';
 import type { Post } from './entities/post.entity';
 import type { RedisService } from '../common/redis/redis.service';
@@ -35,7 +36,7 @@ function makeService(existing?: Partial<Post>) {
     },
   };
   const service = new PostsService(
-    postRepo as unknown as Repository<Post>,
+    withUpdateTransaction(postRepo) as unknown as Repository<Post>,
     {
       setex: jest.fn(),
       get: jest.fn(),

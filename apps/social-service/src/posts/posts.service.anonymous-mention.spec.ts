@@ -1,5 +1,6 @@
 import { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { withUpdateTransaction } from './update-transaction.it-fixture';
 import { Post } from './entities/post.entity';
 import { RedisService } from '../common/redis/redis.service';
 import { FollowsService } from '../follows/follows.service';
@@ -49,7 +50,7 @@ describe('PostsService: a post write stores its mentions and tells nobody', () =
       createNotification: jest.fn(() => Promise.resolve()),
     };
     const service = new PostsService(
-      postRepo as unknown as Repository<Post>,
+      withUpdateTransaction(postRepo) as unknown as Repository<Post>,
       {
         del: jest.fn(),
         setex: jest.fn(),

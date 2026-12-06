@@ -16,6 +16,7 @@
  * and nothing sleeps: `vi.waitFor` polls an outcome.
  */
 import 'fake-indexeddb/auto';
+import type { PostComment } from '$lib/posts/api';
 import { SvelteMap } from 'svelte/reactivity';
 
 /** This tab's role, and the outbox event handlers each life registered (a channel's receivers). */
@@ -1258,7 +1259,12 @@ describe('one take, several conversations (RC-13)', () => {
         throw new ApiRefusalError(422, null, 'the post was refused');
       },
       withdrawPost: async () => ({ deleted: false }),
+      updatePost: async () => undefined,
+      addComment: async () => ({ comment: {} as PostComment }),
+      withdrawComment: async () => ({ deleted: false }),
+      withdrawEdit: async () => ({ landed: false, post: null }),
       serverReady: () => true,
+      serverWrites: () => true,
       assertAccount: async () => undefined,
       sessionEnded: () => false,
       assertNotMuted: async () => undefined,
@@ -1268,6 +1274,9 @@ describe('one take, several conversations (RC-13)', () => {
       sleep: async () => undefined,
       onViews: () => undefined,
       onPublished: () => undefined,
+      onEditLanded: () => undefined,
+      onQueuedWritesAbsent: () => undefined,
+      readPost: () => Promise.resolve(null),
       passEnded: () => undefined,
       log: () => undefined,
     });

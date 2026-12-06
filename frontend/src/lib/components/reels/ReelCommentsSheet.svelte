@@ -14,7 +14,8 @@
   import PostComments from '$lib/components/posts/PostComments.svelte';
   import CommentsDrawer from '$lib/components/shared/CommentsDrawer.svelte';
   import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';
-  import type { PostComment, PostEntity, PostMediaRef } from '$lib/posts/api';
+  import type { PostComment, PostEntity } from '$lib/posts/api';
+  import type { PreparedPicture } from '$lib/posts/commentPicture';
   import { PostCommentThread, type CommentOutcome } from '$lib/posts/postCommentThread.svelte';
   import type { CommentIdentity } from '$lib/posts/postIdentity';
   import { commentCountOf } from '$lib/posts/commentChange';
@@ -61,12 +62,12 @@
 
   async function handleAddComment(
     parentId?: string,
-    media?: PostMediaRef,
+    picture?: PreparedPicture,
     identity?: CommentIdentity
   ): Promise<CommentOutcome> {
     const text = commentText.trim();
     commentError = '';
-    const outcome = await thread.add(text, parentId, media, () => (commentText = ''), identity);
+    const outcome = await thread.send(text, parentId, picture, () => (commentText = ''), identity);
     // The box was emptied when the comment was shown; a failure puts the words back.
     if (outcome === 'failed' && !commentText) commentText = text;
     return outcome;

@@ -47,11 +47,16 @@ describe('PostsService - the form a post attaches', () => {
         if (sql.includes('SELECT status FROM forms')) return [{ status: 'published' }];
         return [];
       }),
-      getRepository: () => ({
-        findOne: async ({ where }: { where: { id: string } }) =>
-          FORMS[where.id] ? { ...FORMS[where.id], status: 'published' } : null,
-      }),
-      transaction: write,
+      // An edit runs in ONE transaction on this manager: the post is read and written through it,
+      // and a form is read through it too.
+      getRepository: (entity: unknown) =>
+        entity === Post
+          ? { findOne: async () => (opts.stored ? { ...opts.stored } : null), save: write }
+          : {
+              findOne: async ({ where }: { where: { id: string } }) =>
+                FORMS[where.id] ? { ...FORMS[where.id], status: 'published' } : null,
+            },
+      transaction: (work: (m: unknown) => unknown) => work(manager),
     };
     const postRepo = {
       manager,

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ArrowUpDown } from '@lucide/svelte';
   import { onMount, tick } from 'svelte';
-  import type { PostComment, PostMediaRef } from '$lib/posts/api';
+  import type { PostComment } from '$lib/posts/api';
+  import type { PreparedPicture } from '$lib/posts/commentPicture';
   import type { CommentIdentity } from '$lib/posts/postIdentity';
   import type { CommentOutcome } from '$lib/posts/postCommentThread.svelte';
   import { commentAuthorName, replyMentionPrefill } from '$lib/posts/commentAuthor';
@@ -40,13 +41,13 @@
     /** Called on each keystroke to sync the comment input value to the parent's state. */
     onCommentTextChange: (text: string) => Promise<void>;
     /**
-     * Called when the user submits a comment (or reply if parentId is provided). `media` is an
-     * optional encrypted GIF/image; `identity` is who it is written as. The outcome says whether
+     * Called when the user submits a comment (or reply if parentId is provided). `picture` is an
+     * optional picture (prepared, not yet uploaded: the publish queue sends it); `identity` is who it is written as. The outcome says whether
      * it went, so the composer keeps a chosen identity across a failed send.
      */
     onAddComment: (
       parentId?: string,
-      media?: PostMediaRef,
+      picture?: PreparedPicture,
       identity?: CommentIdentity
     ) => Promise<CommentOutcome>;
     /** Called when the user toggles a like on a comment. */
@@ -243,10 +244,10 @@
   /** Sends through the host, then leaves reply mode; the outcome goes back to the composer. */
   async function handleSend(send: {
     parentId?: string;
-    media?: PostMediaRef;
+    picture?: PreparedPicture;
     identity: CommentIdentity;
   }): Promise<CommentOutcome> {
-    const outcome = await onAddComment(send.parentId, send.media, send.identity);
+    const outcome = await onAddComment(send.parentId, send.picture, send.identity);
     cancelReply();
     return outcome;
   }

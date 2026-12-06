@@ -15,14 +15,30 @@
  */
 import { SvelteSet } from 'svelte/reactivity';
 import { m } from '$lib/paraglide/messages';
-import { createPost, getReelLimits, withdrawPost } from '$lib/posts/api';
+import {
+  addComment,
+  createPost,
+  withdrawEdit,
+  getPost,
+  getReelLimits,
+  updatePost,
+  withdrawComment,
+  withdrawPost,
+} from '$lib/posts/api';
+import { publishPostEdited } from '$lib/posts/postEdit';
+import { publishPostComments } from '$lib/posts/commentBus';
 import { reelRuleOf } from '$lib/reels/reelRule';
 import { MediaService } from '$lib/media';
 import { SEGMENTED_MEDIA_ENCODING, writesSegmented } from '$lib/mediaSegmented';
 import { assertNotMuted } from '$lib/moderation/muteCheck';
+import type { CommentChange } from '$lib/posts/commentChange';
 import { publishFailureMessage } from '$lib/posts/publishFailure';
 import { getToken, SessionExpiredError } from '$lib/stores/auth';
-import { serverPublishQueue } from '$lib/stores/appVersionCheck.svelte';
+import {
+  refreshAppVersionCheck,
+  serverPublishQueue,
+  serverQueuedWrites,
+} from '$lib/stores/appVersionCheck.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
@@ -47,6 +63,15 @@ import { reelSendHost } from '$lib/reels/reelSendBridge';
 import { screenAwakeHolder } from '$lib/mobile/screenAwake';
 import { PublishScreenHold } from './publishScreenHold';
 import { prepareForQueue } from './prepareForQueue';
+import { announcePublished } from './announcePublished';
+
+/** The `from` of the comments the queue lands: no thread is the author of them, every one takes them. */
+const QUEUE_ORIGIN = {};
+
+/** Whether an EDIT of `postId` is queued (any phase): a second one would be built on the stale post. */
+export function hasQueuedEdit(postId: string): boolean {
+  return publishQueueState.views.some((v) => v.kind === 'edit' && v.postId === postId);
+}
 
 class PublishQueueViews {
   /** One line per queued post, oldest first: what the progress line draws. */
@@ -134,6 +159,15 @@ export function startPublishQueue(userId: string): void {
   // sleep during a slow send stops the app, and with battery saver the stopped app loses the
   // network within seconds - the member who watched their publish never left the app.
   const screen = new PublishScreenHold(screenAwakeHolder('publish'), isAppOnScreen, appendLog);
+  /** Where an ended write is told, with the sentence an EDIT's notice carries. */
+  const announcerWith = (editText: string) => ({
+    toast: (text: string) => showToast(text, 'info'),
+    comment: (postId: string, change: CommentChange) =>
+      publishPostComments(postId, change, QUEUE_ORIGIN),
+    edited: publishPostEdited,
+    texts: { post: m.publish_queue_published(), edit: editText },
+    log: appendLog,
+  });
   const queue = new PublishQueue({
     store,
     prepare: (file, onProgress, signal, take) =>
@@ -165,18 +199,39 @@ export function startPublishQueue(userId: string): void {
     // The create and the withdrawal go through `apiFetch`, whose own guard refuses a token of
     // another account than the session's (`IdentitySplitError`, classified `halt`).
     createPost: (payload) => createPost(payload),
+    updatePost: (postId, payload) => updatePost(postId, payload),
+    addComment: (postId, payload) => addComment(postId, payload),
     withdrawPost: (postId, mediaIds) => withdrawPost(postId, mediaIds),
+    withdrawComment: (postId, commentId, mediaIds) => withdrawComment(postId, commentId, mediaIds),
+    withdrawEdit: (postId, editId, mediaIds) => withdrawEdit(postId, editId, mediaIds),
+    readPost: async (postId) => {
+      try {
+        return await getPost(postId);
+      } catch (error) {
+        // A post that is gone is an answer ("not on it"); anything else is retried by the pass.
+        if (error instanceof ApiRefusalError && error.status === 404) return null;
+        throw error;
+      }
+    },
     serverReady: serverPublishQueue,
+    serverWrites: serverQueuedWrites,
     assertNotMuted,
     inView: isAppInView,
     assertAccount: async () => {
       await token();
     },
     sessionEnded: (error) => error instanceof SessionExpiredError,
-    failureMessage: (error) =>
+    failureMessage: (error, post) =>
       error instanceof ApiRefusalError && error.status === 410
         ? m.publish_queue_gone()
-        : publishFailureMessage(error, m.post_create_publish_error()),
+        : publishFailureMessage(
+            error,
+            post.kind === 'edit'
+              ? m.post_edit_save_error()
+              : post.kind === 'comment'
+                ? m.post_unable_to_comment()
+                : m.post_create_publish_error()
+          ),
     lock: lockFor(userId),
     sleep,
     onViews: (views, fromRunner) => {
@@ -187,8 +242,14 @@ export function startPublishQueue(userId: string): void {
       // progress, and would overwrite the runner's in every tab that adopted them.
       if (fromRunner) channel?.postMessage({ type: 'views', views } satisfies ChannelMessage);
     },
-    onPublished: (post) => {
-      showToast(m.publish_queue_published(), 'info');
+    // The member deleted an edit that had already landed: the post as the server holds it, and the
+    // sentence that says it was already saved - never the one for a cancelled edit.
+    onEditLanded: (post, served) =>
+      announcePublished(post, served, announcerWith(m.publish_queue_edit_already_saved())),
+    // A rolled-back estate: the cached capability is asked again, so nothing else is sent to it.
+    onQueuedWritesAbsent: () => void refreshAppVersionCheck(),
+    onPublished: (post, result) => {
+      announcePublished(post, result, announcerWith(m.publish_queue_edit_saved()));
       for (const listener of publishedListeners) {
         try {
           listener(post);
@@ -242,15 +303,16 @@ export function startPublishQueue(userId: string): void {
   };
   // The estate's capability is read from `/api/version`, which may answer after the first pass:
   // that answer starts the pass the gate ended. Reactive, no timer, and only on a CHANGE.
-  running.unsubscribe.push(
-    whenBecomesTrue(
-      () => serverPublishQueue() === true,
-      () => {
+  // ONE WAKE PER CAPABILITY: an estate may say `publishQueue` before `queuedWrites`, and the post
+  // that waited for the first must not wait for the second.
+  for (const served of [() => serverPublishQueue() === true, () => serverQueuedWrites() === true]) {
+    running.unsubscribe.push(
+      whenBecomesTrue(served, () => {
         queue.wake('version answered');
         void queue.drain();
-      }
-    )
-  );
+      })
+    );
+  }
   appendLog(`[PUBLISH-QUEUE] started`);
   queue
     .refreshViews()

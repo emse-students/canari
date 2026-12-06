@@ -2,8 +2,9 @@
 /**
  * REPLYING WITH AN IMPORTED IMAGE (owner, 2026-11-09: "comme un gif, mais importe"). The image
  * button picks ONE image from the library and feeds the SAME staging path as a paste or a GIF:
- * compressed like a post photo, encrypted and uploaded BEFORE the comment can be sent, the ref
- * handed to `onSubmit`, a failure said with a retry that needs no second pick.
+ * compressed like a post photo and kept on the device - NOT uploaded here: the PREPARED file is handed
+ * to `onSubmit` and the publish queue sends it (`queueComment`) - a failure to prepare it said with
+ * a retry that needs no second pick, and a send that did not go keeps the picture.
  */
 import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -15,22 +16,17 @@ import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimatio
 afterAll(adoptTransitionAnimations());
 
 const env = vi.hoisted(() => ({
-  encryptAndUpload: vi.fn(),
   compressImage: vi.fn(),
   readImageDimensions: vi.fn(),
 }));
 
 vi.mock('$lib/media', () => ({
-  MediaService: class {
-    encryptAndUpload = env.encryptAndUpload;
-  },
   compressImage: env.compressImage,
   // The gate is the bytes, not the label: a test file counts as a picture by its declared type.
   looksLikeImage: async (f: File) => f.type.startsWith('image/'),
   readImageDimensions: env.readImageDimensions,
   IMAGE_COMPRESS_PRESETS: { comment: { maxWidth: 1280, maxHeight: 1280, quality: 0.9 } },
 }));
-vi.mock('$lib/stores/auth', () => ({ getToken: vi.fn(async () => 'fresh-token') }));
 vi.mock('$lib/stores/user', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/stores/user')>()),
   getSavedUserId: () => 'u1',
@@ -59,7 +55,6 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   URL.createObjectURL = vi.fn(() => 'blob:preview');
   URL.revokeObjectURL = vi.fn();
-  env.encryptAndUpload.mockReset();
   env.compressImage.mockReset();
   env.compressImage.mockImplementation(async (file: File) => ({ file, width: 800, height: 600 }));
 });
@@ -69,8 +64,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mountComposer() {
-  const onSubmit = vi.fn(async (_send: unknown) => 'sent' as CommentOutcome);
+function mountComposer(outcome: CommentOutcome = 'queued') {
+  const onSubmit = vi.fn(async (_send: unknown) => outcome);
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(CommentComposer, {
@@ -108,16 +103,6 @@ const pick = async (t: HTMLElement, file: File) => {
   await settle();
 };
 const photo = () => new File([new Uint8Array([1, 2, 3])], 'p.jpg', { type: 'image/jpeg' });
-const REF = {
-  type: 'image',
-  mediaId: 'm1',
-  key: 'k',
-  iv: 'i',
-  mimeType: 'image/jpeg',
-  size: 3,
-  width: 800,
-  height: 600,
-};
 
 describe('the image button', () => {
   it('sits beside the GIF button, labelled, and opens an image-only input', () => {
@@ -130,37 +115,21 @@ describe('the image button', () => {
     ).toBe('image/*');
   });
 
-  it('compresses, encrypts and uploads the pick, then sends its ref (without `type`) on submit', async () => {
-    env.encryptAndUpload.mockResolvedValue(REF);
+  it('compresses the pick and hands the PREPARED file to onSubmit, with nothing uploaded here', async () => {
     const { target, onSubmit } = mountComposer();
     expect(sendButton(target).disabled).toBe(true);
 
     await pick(target, photo());
 
     expect(env.compressImage).toHaveBeenCalledOnce();
-    expect(env.encryptAndUpload).toHaveBeenCalledWith(
-      expect.any(File),
-      'fresh-token',
-      { width: 800, height: 600 },
-      'archive'
-    );
     expect(sendButton(target).disabled).toBe(false);
     sendButton(target).click();
     await settle();
-    const sent = onSubmit.mock.calls[0][0] as { media?: Record<string, unknown> };
-    expect(sent.media).toMatchObject({ mediaId: 'm1', mimeType: 'image/jpeg' });
-    expect(sent.media).not.toHaveProperty('type');
-  });
-
-  it('cannot send while the upload is still going', async () => {
-    let finish!: (v: unknown) => void;
-    env.encryptAndUpload.mockReturnValue(new Promise((r) => (finish = r)));
-    const { target } = mountComposer();
-    await pick(target, photo());
-    expect(sendButton(target).disabled).toBe(true);
-    finish(REF);
-    await settle();
-    expect(sendButton(target).disabled).toBe(false);
+    const sent = onSubmit.mock.calls[0][0] as {
+      picture?: { file: File; dims?: { width: number; height: number } };
+    };
+    expect(sent.picture?.file.name).toBe('p.jpg');
+    expect(sent.picture?.dims).toEqual({ width: 800, height: 600 });
   });
 
   it('hands a GIF to the compressor like any picture, which keeps it as it is with its own size', async () => {
@@ -170,24 +139,26 @@ describe('the image button', () => {
       width: 480,
       height: 270,
     }));
-    env.encryptAndUpload.mockResolvedValue({ ...REF, mimeType: 'image/gif' });
-    const { target } = mountComposer();
+    const { target, onSubmit } = mountComposer();
     const gif = new File([new Uint8Array([1])], 'a.gif', { type: 'image/gif' });
     await pick(target, gif);
     expect(env.compressImage).toHaveBeenCalledOnce();
-    expect(env.encryptAndUpload.mock.calls[0][0]).toBe(gif);
-    expect(env.encryptAndUpload.mock.calls[0][2]).toEqual({ width: 480, height: 270 });
+    sendButton(target).click();
+    await settle();
+    const sent = onSubmit.mock.calls[0][0] as { picture?: { file: File; dims: unknown } };
+    expect(sent.picture?.file).toBe(gif);
+    expect(sent.picture?.dims).toEqual({ width: 480, height: 270 });
   });
 
-  it('refuses a file that is not an image, and uploads nothing', async () => {
+  it('refuses a file that is not an image, and stages nothing', async () => {
     const { target } = mountComposer();
     await pick(target, new File([new Uint8Array([1])], 'v.mp4', { type: 'video/mp4' }));
-    expect(env.encryptAndUpload).not.toHaveBeenCalled();
+    expect(env.compressImage).not.toHaveBeenCalled();
     expect(sendButton(target).disabled).toBe(true);
   });
 
-  it('says a failed upload with a retry that re-sends the SAME file, then attaches it', async () => {
-    env.encryptAndUpload.mockRejectedValueOnce(new TypeError('network')).mockResolvedValue(REF);
+  it('says a picture that could not be prepared, with a retry that re-prepares the SAME file', async () => {
+    env.compressImage.mockRejectedValueOnce(new Error('decode'));
     const { target } = mountComposer();
     await pick(target, photo());
 
@@ -197,8 +168,31 @@ describe('the image button', () => {
     target.querySelector<HTMLButtonElement>('[data-testid="comment-media-retry"]')!.click();
     await settle();
 
-    expect(env.encryptAndUpload).toHaveBeenCalledTimes(2);
+    expect(env.compressImage).toHaveBeenCalledTimes(2);
     expect(target.querySelector('[data-testid="comment-media-failed"]')).toBeNull();
     expect(sendButton(target).disabled).toBe(false);
+  });
+
+  it('a send that did not go KEEPS the picture: it was never uploaded, so nothing is lost', async () => {
+    const { target, onSubmit } = mountComposer('failed');
+    await pick(target, photo());
+    sendButton(target).click();
+    await settle();
+    expect(onSubmit).toHaveBeenCalledOnce();
+    // The picture is back, ready for another press.
+    expect(sendButton(target).disabled).toBe(false);
+    sendButton(target).click();
+    await settle();
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect((onSubmit.mock.calls[1][0] as { picture?: unknown }).picture).toBeDefined();
+  });
+
+  it('a queued comment clears the picture: the next press sends none', async () => {
+    const { target, onSubmit } = mountComposer('queued');
+    await pick(target, photo());
+    sendButton(target).click();
+    await settle();
+    expect(sendButton(target).disabled).toBe(true);
+    expect(onSubmit).toHaveBeenCalledOnce();
   });
 });

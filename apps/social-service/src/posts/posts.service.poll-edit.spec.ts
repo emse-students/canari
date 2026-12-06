@@ -1,5 +1,6 @@
 import { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { withUpdateTransaction } from './update-transaction.it-fixture';
 import { Post } from './entities/post.entity';
 import { RedisService } from '../common/redis/redis.service';
 import { FollowsService } from '../follows/follows.service';
@@ -41,7 +42,7 @@ describe('PostsService keeps poll votes across an edit', () => {
       manager: { query: () => Promise.resolve([]) },
     };
     const service = new PostsService(
-      postRepo as unknown as Repository<Post>,
+      withUpdateTransaction(postRepo) as unknown as Repository<Post>,
       {
         get: jest.fn(),
         setex: jest.fn(),

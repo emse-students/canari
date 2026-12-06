@@ -17,7 +17,7 @@
  *    post when a create may have landed - and a Delete during the create wins over it;
  *  - a Pause keeps the post and stops it; another tab sees the rows from the store.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PUBLISH_RETRY_LADDER_MS,
   PublishAccountMismatchError,
@@ -28,6 +28,7 @@ import {
   type PublishUploadArgs,
   type PublishView,
 } from './publishQueue';
+import type { ServedPostFacts } from './queuedWrite';
 import { MediaUploadError } from '$lib/utils/mediaErrors';
 import { TokenAccountChangedError } from '$lib/utils/renewOn401';
 import {
@@ -42,6 +43,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { UploadAbortedError } from '$lib/utils/uploadXhr';
 import type { MediaRef } from '$lib/media';
+import type { PostComment } from '$lib/posts/api';
 import { REEL_MEDIA_EXPIRED } from '$lib/reels/reelMediaExpired';
 import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { PublishScreenHold, publishHoldsTheScreen } from './publishScreenHold';
@@ -119,6 +121,8 @@ interface Rig {
   created: Array<{ id: string; media: MediaRef[] }>;
   released: string[];
   published: string[];
+  /** The server's answer handed to `onPublished`, per write. */
+  results: unknown[];
   /** Per-call behaviour of the upload: return a ref, or throw. */
   uploadPlan: Array<(a: PublishUploadArgs) => Promise<MediaRef>>;
   createPlan: Array<() => Promise<unknown>>;
@@ -129,10 +133,24 @@ interface Rig {
   withdrawPlan: Array<() => Promise<void>>;
   /** What `/api/version` says about the queue's routes. */
   serverReady: boolean | null;
+  /** What it says about the edit and comment routes (`queuedWrites`). */
+  serverWrites: boolean | null;
+  /** Every edit, comment, withdrawal of a comment and discard the server was asked, in order. */
+  sent: Array<Record<string, unknown>>;
   /** Every `onViews` call's `fromRunner`. */
   viewSources: boolean[];
   /** What the server's withdrawal answers: whether a post was there. */
   withdrawLanded: boolean;
+  /** Whether the server says the EDIT being deleted had landed (`withdrawEdit`), with the post it holds. */
+  editLanded: boolean;
+  /** What `onEditLanded` was handed: the served post of each landed edit that was deleted. */
+  landedEdits: unknown[];
+  /** When set, the withdrawal routes of an edit and a comment refuse with it. */
+  withdrawRefusal: ApiRefusalError | null;
+  /** What a re-read of the post answers (`readPost`): `null` is a post that is gone. */
+  servedPost: ServedPostFacts | null;
+  /** How often the queue asked the estate's capabilities again (`onQueuedWritesAbsent`). */
+  capabilityAsked: number;
   /** The account the session would carry the next request as. */
   sessionUser: string;
   /** Every create payload, whole: what the server was told the post IS. */
@@ -179,14 +197,22 @@ function rig(
     created: [] as Array<{ id: string; media: MediaRef[] }>,
     released: [] as string[],
     published: [] as string[],
+    results: [] as unknown[],
     uploadPlan: [] as Rig['uploadPlan'],
     createPlan: [] as Rig['createPlan'],
     withdrawals: [] as Rig['withdrawals'],
     withdrawn: [] as string[],
     withdrawPlan: [] as Rig['withdrawPlan'],
     serverReady: true,
+    serverWrites: true,
+    sent: [] as Rig['sent'],
     viewSources: [] as boolean[],
     withdrawLanded: false,
+    editLanded: false,
+    landedEdits: [] as unknown[],
+    withdrawRefusal: null as ApiRefusalError | null,
+    capabilityAsked: 0,
+    servedPost: null as ServedPostFacts | null,
     sessionUser: 'alice',
     payloads: [] as Array<Record<string, unknown>>,
     rule: { maxDurationMs: 90_000, maxAspectRatio: 0.8 },
@@ -278,7 +304,37 @@ function rig(
       r.withdrawn.push(id);
       return { deleted: r.withdrawLanded };
     },
+    updatePost: async (postId, payload) => {
+      r.calls.push(`update:${postId}`);
+      r.sent.push({ edit: postId, payload });
+      return { id: postId, markdown: payload.markdown };
+    },
+    addComment: async (postId, payload) => {
+      r.calls.push(`comment:${payload.id}`);
+      r.sent.push({ comment: postId, payload });
+      return { comment: { id: payload.id } as PostComment };
+    },
+    withdrawComment: async (postId, commentId, mediaIds) => {
+      r.calls.push(`withdraw-comment:${commentId}`);
+      r.sent.push({ withdrawComment: commentId, postId, mediaIds });
+      if (r.withdrawRefusal) throw r.withdrawRefusal;
+      return { deleted: r.withdrawLanded };
+    },
+    withdrawEdit: async (postId, editId, mediaIds) => {
+      r.calls.push(`withdraw-edit:${editId}`);
+      r.sent.push({ withdrawEdit: editId, postId, mediaIds });
+      if (r.withdrawRefusal) throw r.withdrawRefusal;
+      return {
+        landed: r.editLanded,
+        post: r.editLanded ? { id: postId, markdown: 'as the server holds it' } : null,
+      };
+    },
+    readPost: async (postId) => {
+      r.calls.push(`read-post:${postId}`);
+      return r.servedPost;
+    },
     serverReady: () => r.serverReady,
+    serverWrites: () => r.serverWrites,
     assertAccount: async () => {
       r.onCheckpoint?.();
       if (r.sessionUser !== 'alice') throw new PublishAccountMismatchError('alice');
@@ -306,7 +362,16 @@ function rig(
       r.viewSources.push(fromRunner);
       if (fromRunner) hooks.views?.(v);
     },
-    onPublished: (p) => r.published.push(p.id),
+    onPublished: (p, result) => {
+      r.published.push(p.id);
+      r.results.push(result);
+    },
+    onEditLanded: (_p, served) => {
+      r.landedEdits.push(served);
+    },
+    onQueuedWritesAbsent: () => {
+      r.capabilityAsked += 1;
+    },
     passEnded: () => {
       hooks.ended?.();
       r.passesEnded += 1;
@@ -480,6 +545,14 @@ describe('PublishQueue', () => {
     expect(retryCannotCure(new ApiRefusalError(503, 'institution_reach_required', 'x'))).toBe(
       false
     );
+  });
+
+  it('a STALE edit (409 POST_EDIT_STALE) is final too: the payload is what it was, a Retry is refused identically', async () => {
+    expect(retryCannotCure(new ApiRefusalError(409, 'POST_EDIT_STALE', 'changed since'))).toBe(
+      true
+    );
+    // Another 409 stays curable.
+    expect(retryCannotCure(new ApiRefusalError(409, null, 'conflict'))).toBe(false);
   });
 
   it('back on screen after a suspension: the transfer in flight is aborted and restarted at once', async () => {
@@ -1429,5 +1502,361 @@ describe('a preparation the app leaving the view stopped (iPhone 12, 1.8.1-alpha
     r.queue.backInView();
     await settle();
     expect(r.calls).toEqual(['prepare:p0.jpg']);
+  });
+});
+
+/** An EDIT of `postId` adding `n` media, as `queueEdit` records it. */
+function queueEditRecord(
+  store: ReturnType<typeof memoryStore>,
+  id: string,
+  n: number,
+  queuedAt = 1,
+  extra: Record<string, unknown> = {}
+) {
+  store.posts.set(id, {
+    kind: 'edit',
+    id,
+    queuedAt,
+    postId: 'post-9',
+    keep: [{ type: 'image', mediaId: 'old-1', key: 'k', iv: 'i', mimeType: 'image/webp', size: 5 }],
+    base: { markdown: 'text before', mediaIds: ['old-1'] },
+    payload: { markdown: 'edited text', ...extra },
+    media: Array.from({ length: n }, (_, i) => ({
+      name: `e${i}.jpg`,
+      type: 'image/jpeg',
+      size: 10,
+    })),
+    landing: null,
+  });
+  for (let i = 0; i < n; i++) {
+    store.files.set(`${id}/${i}`, {
+      bytes: new Uint8Array([i]).buffer,
+      name: `e${i}.jpg`,
+      type: 'image/jpeg',
+    });
+  }
+}
+
+/** A COMMENT with one picture ALREADY PREPARED by the composer, as `queueComment` records it. */
+function queueCommentRecord(store: ReturnType<typeof memoryStore>, id: string, queuedAt = 1) {
+  store.posts.set(id, {
+    kind: 'comment',
+    id,
+    queuedAt,
+    postId: 'post-9',
+    payload: { text: 'nice', parentId: 'parent-1', anonymous: true },
+    media: [
+      {
+        name: 'c.webp',
+        type: 'image/webp',
+        size: 3,
+        prepared: { name: 'c.webp', type: 'image/webp', size: 3, width: 40, height: 30 },
+      },
+    ],
+    landing: null,
+  });
+  store.files.set(`${id}/0`, {
+    bytes: new Uint8Array([1, 2, 3]).buffer,
+    name: 'c.webp',
+    type: 'image/webp',
+  });
+}
+
+describe('PublishQueue - an edit that adds media, and a comment with a picture (item 2)', () => {
+  it('an EDIT uploads its media one by one, then sends ONE update: the kept media first, the new after', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 2);
+    await r.queue.drain();
+    expect(r.calls).toEqual([
+      'prepare:e0.jpg',
+      'upload:e0.webp',
+      'prepare:e1.jpg',
+      'upload:e1.webp',
+      'update:post-9',
+    ]);
+    const sent = r.sent[0] as {
+      payload: { markdown: string; media: MediaRef[]; editId: string; base: unknown };
+    };
+    expect(sent.payload.markdown).toBe('edited text');
+    // The record's id is the edit's id, and the PATCH names what the edit started from (S1, M3).
+    expect(sent.payload.editId).toBe('edit-1');
+    expect(sent.payload.base).toEqual({ markdown: 'text before', mediaIds: ['old-1'] });
+    expect(sent.payload.media.map((m) => m.mediaId)).toEqual([
+      'old-1',
+      'm-e0.webp-1',
+      'm-e1.webp-2',
+    ]);
+    // Never created as a post, and the answer reaches onPublished.
+    expect(r.created).toHaveLength(0);
+    expect(r.published).toEqual(['edit-1']);
+    expect(r.results).toEqual([{ id: 'post-9', markdown: 'edited text' }]);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('an EDIT is no reel: no create, no reel declaration', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    await r.queue.drain();
+    expect(r.payloads).toHaveLength(0);
+    expect(r.logs.some((l) => l.includes('CanaReel'))).toBe(false);
+  });
+
+  it('a COMMENT sends its prepared picture without preparing it again, under its own client id', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    await r.queue.drain();
+    expect(r.calls).toEqual(['upload:c.webp', 'comment:comment-1']);
+    const sent = r.sent[0] as {
+      comment: string;
+      payload: { id: string; text: string; parentId: string; anonymous: boolean; media: MediaRef };
+    };
+    expect(sent.comment).toBe('post-9');
+    expect(sent.payload).toMatchObject({
+      id: 'comment-1',
+      text: 'nice',
+      parentId: 'parent-1',
+      anonymous: true,
+    });
+    // The comment route takes the picture's own fields, nothing a post's media adds.
+    expect(Object.keys(sent.payload.media).sort()).toEqual(
+      ['iv', 'key', 'mediaId', 'mimeType', 'size', 'type'].sort()
+    );
+    expect(r.results).toEqual([{ comment: { id: 'comment-1' } }]);
+  });
+
+  it('an edit or a comment WAITS for queuedWrites while a post goes on', async () => {
+    const r = rig();
+    r.serverWrites = false;
+    queueEditRecord(r.store, 'edit-1', 1, 1);
+    queuePost(r.store, 'post-1', 1, 2);
+    await r.queue.drain();
+    expect(r.created.map((c) => c.id)).toEqual(['post-1']);
+    expect(r.sent).toHaveLength(0);
+    expect(r.views.find((v) => v.id === 'edit-1')).toMatchObject({
+      kind: 'edit',
+      phase: 'waiting',
+      postId: 'post-9',
+    });
+    // The answer that says so lets it go.
+    r.serverWrites = true;
+    await r.queue.drain();
+    expect(r.calls).toContain('update:post-9');
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('nothing at all is sent while the queue itself is not served, whatever the kind', async () => {
+    const r = rig();
+    r.serverReady = null;
+    queueCommentRecord(r.store, 'comment-1');
+    queuePost(r.store, 'post-1', 1, 2);
+    await r.queue.drain();
+    expect(r.calls).toEqual([]);
+  });
+
+  it('Delete of an EDIT withdraws it by its own id with its media, and never touches the post', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    await r.queue.remove('edit-1');
+    await r.queue.drain();
+    expect(r.sent).toEqual([
+      { withdrawEdit: 'edit-1', postId: 'post-9', mediaIds: ['m-e0.webp-1'] },
+    ]);
+    expect(r.withdrawals).toHaveLength(0);
+    expect(r.store.posts.size).toBe(0);
+    // It had not landed: nothing is shown as saved.
+    expect(r.landedEdits).toEqual([]);
+    expect(r.published).toEqual([]);
+  });
+
+  /** An edit or a comment whose withdrawal route is missing (a bare 404), then Deleted. */
+  async function deleteWithMissingRoute(
+    record: (store: ReturnType<typeof memoryStore>) => void,
+    id: string,
+    served: ServedPostFacts | null,
+    refusal = new ApiRefusalError(404, null, 'Cannot POST')
+  ) {
+    const r = rig();
+    record(r.store);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.withdrawRefusal = refusal;
+    r.servedPost = served;
+    await r.queue.remove(id);
+    await r.queue.drain();
+    return r;
+  }
+
+  it('a bare 404 on an EDIT withdrawal is an UNKNOWN outcome, decided by re-reading the post: not on it', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const r = await deleteWithMissingRoute((store) => queueEditRecord(store, 'w-1', 1), 'w-1', {
+        markdown: 'text before',
+        media: [{ mediaId: 'old-1' }],
+      });
+      expect(r.calls).toContain('read-post:post-9');
+      expect(r.store.posts.size).toBe(0);
+      expect(r.landedEdits).toEqual([]);
+      expect(r.capabilityAsked).toBe(1);
+      expect(
+        accused.mock.calls.filter((c) => String(c[0]).includes('no longer serves queuedWrites'))
+      ).toHaveLength(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a bare 404 on an EDIT withdrawal, the older server having APPLIED it: decided landed, shown as saved, never cancelled', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const served = {
+        markdown: 'edited text',
+        media: [{ mediaId: 'old-1' }, { mediaId: 'm-e0.webp-1' }],
+      };
+      const r = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-1', 1),
+        'w-1',
+        served
+      );
+      expect(r.landedEdits).toEqual([served]);
+      expect(r.store.posts.size).toBe(0);
+      expect(r.capabilityAsked).toBe(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a bare 404 on an EDIT withdrawal: an edit that changed ONLY the reach is not landed while the reach is not there', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const reachOf = (pub: 'all' | 'students') => ({
+        spaces: [{ formation: 'ISMIN', campus: 'Gardanne' }],
+        public: pub,
+      });
+      const withReach = (reach: ReturnType<typeof reachOf>) => ({
+        markdown: 'edited text',
+        media: [{ mediaId: 'old-1' }, { mediaId: 'm-e0.webp-1' }],
+        reach,
+      });
+      const stale = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-4', 1, 1, { reach: reachOf('all') }),
+        'w-4',
+        withReach(reachOf('students'))
+      );
+      // Text and media are on the post, the reach is not: the edit did not land.
+      expect(stale.landedEdits).toEqual([]);
+      const applied = withReach(reachOf('all'));
+      const done = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-5', 1, 1, { reach: reachOf('all') }),
+        'w-5',
+        applied
+      );
+      expect(done.landedEdits).toEqual([applied]);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a bare 404 on a COMMENT withdrawal is accused and asked again; it cannot be decided, so it is read as not landed', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const r = await deleteWithMissingRoute(
+        (store) => queueCommentRecord(store, 'w-2'),
+        'w-2',
+        null
+      );
+      expect(r.store.posts.size).toBe(0);
+      expect(r.capabilityAsked).toBe(1);
+      expect(
+        accused.mock.calls.filter((c) => String(c[0]).includes('under another id'))
+      ).toHaveLength(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a 404 that CARRIES a refusal code is the server answering about its target, not a missing route: no accusation, no re-read', async () => {
+    const r = await deleteWithMissingRoute(
+      (store) => queueEditRecord(store, 'w-3', 1),
+      'w-3',
+      null,
+      new ApiRefusalError(404, 'POST_GONE', 'gone')
+    );
+    expect(r.capabilityAsked).toBe(0);
+    expect(r.calls).not.toContain('read-post:post-9');
+    // Not taken as gone: the pass failed the withdrawal and keeps the record.
+    expect(r.store.posts.size).toBe(1);
+  });
+
+  it('M3: Delete of an EDIT the server says LANDED shows the post as the server holds it, never "cancelled"', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.editLanded = true;
+    await r.queue.remove('edit-1');
+    await r.queue.drain();
+    expect(r.landedEdits).toEqual([{ id: 'post-9', markdown: 'as the server holds it' }]);
+    // Told as the landed notice, not as a fresh publish, and the line is gone.
+    expect(r.published).toEqual([]);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('M3: Delete of a COMMENT or a post that landed is not announced as an edit that landed', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.withdrawLanded = true;
+    await r.queue.remove('comment-1');
+    await r.queue.drain();
+    expect(r.landedEdits).toEqual([]);
+  });
+
+  it('Delete of a COMMENT withdraws it by its own id, with its media', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    await r.queue.remove('comment-1');
+    await r.queue.drain();
+    expect(r.sent).toEqual([
+      { withdrawComment: 'comment-1', postId: 'post-9', mediaIds: ['m-c.webp-1'] },
+    ]);
+    expect(r.withdrawals).toHaveLength(0);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('the line carries the kind and the post, so a surface can tell its post has an edit pending', async () => {
+    const r = rig();
+    r.serverWrites = false;
+    queueEditRecord(r.store, 'edit-1', 1);
+    queueCommentRecord(r.store, 'comment-1', 2);
+    await r.queue.drain();
+    expect(r.views.map((v) => [v.id, v.kind, v.postId])).toEqual([
+      ['edit-1', 'edit', 'post-9'],
+      ['comment-1', 'comment', 'post-9'],
+    ]);
   });
 });
