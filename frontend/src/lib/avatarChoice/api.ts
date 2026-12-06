@@ -2,6 +2,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { avatarUrl } from '$lib/utils/avatarUrl';
 
 /**
  * Where the member stands on "no photo": `none` when they chose to show none, `auto` otherwise (the
@@ -40,4 +41,24 @@ export async function refreshOwnAvatarOnServer(): Promise<void> {
   Log.d('AvatarChoice', 'asking the server to drop the cached photo');
   const res = await apiFetch(`${coreUrl()}${BASE}/avatar-refresh`, { method: 'POST' });
   if (!res.ok) throw await refusalFromResponse(res, 'avatar refresh failed');
+}
+
+/**
+ * Replaces the BROWSER's cached answer for the member's own avatar URL. The server says `max-age=600`
+ * on an absence, so a 404 cached before the member picked a photo would hide it for up to ten
+ * minutes; `cache: 'reload'` ignores the cached entry and stores the fresh answer, so the redraw that
+ * follows reads it. No timer and no version token: it runs on the return event only. A failure (an
+ * offline moment, a native origin that refuses `fetch`) is logged and the header keeps its old face.
+ */
+export async function reloadOwnAvatarInBrowser(userId: string): Promise<void> {
+  Log.d('AvatarChoice', 'reloading the own avatar past the browser cache');
+  try {
+    const res = await fetch(avatarUrl(userId), { cache: 'reload' });
+    // A 404 is an ANSWER (no photo); anything else not ok is worth a line.
+    if (!res.ok && res.status !== 404) {
+      Log.w('AvatarChoice', `the own avatar reload answered ${res.status}`);
+    }
+  } catch (e) {
+    Log.w('AvatarChoice', `the own avatar could not be reloaded past the cache: ${String(e)}`);
+  }
 }

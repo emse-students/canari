@@ -6,7 +6,7 @@ import { AvatarChoice } from './entities/avatar-choice.entity';
 /**
  * The one thing Canari remembers of a member's profile-photo choice: "show no photo". Any other
  * choice is made at MiGallery, which serves it through the avatar route Canari already proxies, so a
- * member with no row is served exactly as before. Rows: `avatar_choices` (migration 043).
+ * member with no row is served exactly as before. Rows: `avatar_choices` (migration 044).
  */
 @Injectable()
 export class AvatarChoiceStore {

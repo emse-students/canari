@@ -1,4 +1,4 @@
--- Migration 043: a member's "no profile photo" (owner, 2026-12-06;
+-- Migration 044: a member's "no profile photo" (owner, 2026-12-06;
 -- docs/wiki/services/core-service.md, "The avatar choice").
 --
 -- A member picks their photo at MiGallery, whose own picker (face-matched photos, a crop around the

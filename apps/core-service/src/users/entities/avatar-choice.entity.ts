@@ -2,7 +2,7 @@ import { Check, Column, Entity, PrimaryColumn } from 'typeorm';
 
 /**
  * A member who chose to show NO profile photo (owner, 2026-12-06; migration
- * `043_avatar_choices.sql`, docs/wiki/services/core-service.md "The avatar choice").
+ * `044_avatar_choices.sql`, docs/wiki/services/core-service.md "The avatar choice").
  *
  * A row means "none": initials, and the gallery is never asked. No row means the member chose
  * nothing here, and MiGallery's own choice or automatic pick is served as before. Choosing a photo

@@ -9,7 +9,7 @@
   import { m } from '$lib/paraglide/messages';
   import AvatarChoiceModal from '$lib/components/profile/AvatarChoiceModal.svelte';
   import { forgetUserAvatar } from '$lib/utils/userAvatarCache';
-  import { refreshOwnAvatarOnServer } from '$lib/avatarChoice/api';
+  import { refreshOwnAvatarOnServer, reloadOwnAvatarInBrowser } from '$lib/avatarChoice/api';
   import { watchReturnFromGallery } from '$lib/avatarChoice/galleryReturn';
   import { Log } from '$lib/utils/Log';
 
@@ -35,6 +35,8 @@
     } catch (e) {
       Log.w('ProfileMe', `the server kept its cached photo: ${String(e)}`);
     }
+    // The browser may hold a cached 404 for ten minutes: replace it before the redraw reads it.
+    if (profile) await reloadOwnAvatarInBrowser(profile.id);
     photoChanged();
   }
 

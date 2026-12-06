@@ -4,7 +4,7 @@ target: 1.9.1
 
 Built 2026-12-06 ([core-service](../services/core-service.md#the-avatar-choice-owner-2026-12-06)): the
 camera on the own profile opens "Choisir sur MiGallery" (MiGallery's own picker) and "Aucune photo".
-Migration 043 ships with it.
+Migration 044 ships with it.
 
 **What closes it**, on dev with a matched member and on the bench phone:
 1. tap the camera, "Choisir sur MiGallery": MiGallery opens on "Mes photos"; pick a photo there, come
