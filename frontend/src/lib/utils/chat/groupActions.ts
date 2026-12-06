@@ -1026,13 +1026,13 @@ export async function purgeLocalConversationRecord(params: {
   // recovery is owed for it. The in-memory cooldown (`lastReAddAt`) is a throttle, schedules
   // nothing, and stays.
   clearGroupNotReady(userId, groupId);
-  // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
-  // removing), as `purgeConversation`: a held entry would ask for a re-add of a row that is gone.
-  await announceGroupRemoved(groupId);
   // THE MAP FIRST, THEN THE WRITES IN FLIGHT, THEN THE STORE - as `purgeConversation`, for the
   // reason `conversationRowWrites.ts` gives: a batch write that asked the map before this removal
   // lands before the clear, and none starts after it.
   conversations.delete(contactKey);
+  // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
+  // removing), as `purgeConversation`: a held entry would ask for a re-add of a row that is gone.
+  await announceGroupRemoved(groupId);
   await conversationRowWritesSettled(contactKey);
   if (deleteConversation) {
     // Best-effort, never silent: a row left in the local store comes back at the next restore.

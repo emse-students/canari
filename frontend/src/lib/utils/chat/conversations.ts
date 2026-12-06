@@ -542,9 +542,6 @@ export async function purgeConversation(params: {
   if (groupId) {
     forgetGroupReconciliation(groupId);
     clearConversationControlRefusals(groupId);
-    // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
-    // removing): one left held would ask for a re-add of a row that is gone at every flush.
-    await announceGroupRemoved(groupId);
   }
   // THE MAP FIRST, THEN THE WRITES IN FLIGHT, THEN THE STORE (`conversationRowWrites.ts`). Cleared
   // first, the store was refilled by a batch write that had asked the map before this removal and
@@ -552,6 +549,10 @@ export async function purgeConversation(params: {
   // map first, no new write starts; the ones already registered land before the clear, which takes
   // them.
   const removed = conversations.delete(key);
+  // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
+  // removing): one left held would ask for a re-add of a row that is gone at every flush. AFTER the
+  // map delete (the removal is visible at once, which the writes' ordering relies on), before the wait.
+  if (groupId) await announceGroupRemoved(groupId);
   await conversationRowWritesSettled(key);
   await deleteStored?.(key).catch(() => {});
   return removed;
