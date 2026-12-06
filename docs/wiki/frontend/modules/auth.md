@@ -1269,13 +1269,14 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
      done, and the reset goes on to its commit (the old PIN opens nothing); `fenced` - a settle closed
      it, nothing done, rolled back and accused (only a settle fences).
      **The server's commit point is the salt** (`security.controller.ts` `resetPin`, round 10): it
-     deletes the `PinVerifier` (and the revocations) FIRST, then purges each device's footprint,
-     every purge in its own `try`; a failed purge answers a 5xx, which the page reads as no answer -
-     and the salt, already gone, says the PIN was reset. Round 9 purged first, so "same salt" did not
-     prove nothing was purged. **The revocations go only AFTER the verifier** (round 11): deleted
-     together, a failed verifier delete beside a committed revocations delete un-revoked a stolen
-     device while the PIN stayed; a revocations delete that fails after it keeps the devices revoked
-     and is accused like a failed purge.
+     deletes the `PinVerifier` FIRST. Round 9 purged first, so "same salt" did not prove nothing was
+     purged. **The revocations go only AFTER the verifier** (round 11): deleted separately, a failed
+     verifier delete beside a committed revocations delete un-revoked a stolen device while the PIN
+     stayed. **Since 2026-12-06 the revocations and every database row of the purge go IN the
+     verifier-delete transaction** ([the attempt fence](#the-attempt-fence-2026-12-02)): the salt is
+     gone exactly when they are, a failure anywhere rolls the whole reset back (5xx, nothing done),
+     and only the Redis routes follow the commit - a failed route drop answers a 5xx, which the page
+     reads as no answer, and the salt, already gone, says the PIN was reset.
      **"Same salt" proves only that nothing was done YET** (round 11): a proxy that answers 504 while
      the upstream still runs, or a request still queued, could reset the PIN AFTER the page read the
      salt and rolled back - accepted in round 11 as one request long. CLOSED 2026-12-02 by
@@ -1358,15 +1359,28 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   refused; a row gone when read is accused and answered 500), then lock the verifier row and delete
   it ONLY when its salt's fingerprint prefix is the attempt's - otherwise `superseded`, the attempt's
   row removed again. Both routes are throttled per user.
-- **The devices purged are read IN that transaction** (`devicesAtCommitPoint`, 2026-12-06), right
-  after the verifier delete, and the purge takes exactly that list; the legacy body (no attempt)
-  wraps its delete and the same read in one transaction too. Read after the commit, nothing ordered
-  the read against a device that chose the NEW PIN and published its key package meanwhile, and the
-  reset purged a device enrolled under the PIN chosen after it. A device enrols under a new PIN only
-  once the delete is committed, so its key package is never in a list read before the commit. The
-  purge itself still runs after the commit (it spans Redis and other tables). Held by
-  `pin-reset-attempt.integration.spec.ts` (a key package published between the delete and the
-  purge survives, with and without an attempt) and the order case in `security.controller.spec.ts`.
+- **Everything the reset deletes in the database is deleted IN that transaction**
+  (`purgeAtCommitPoint`, 2026-12-06), right after the verifier: the revocation markers, then, for
+  each device holding a key package, every row of its footprint (`MessagingService.purgeDeviceRows`:
+  key packages first, then seats with their queue, one-time prekeys, push tokens). The legacy body
+  (no attempt) wraps its delete and the same purge in one transaction too. A device enrols under a
+  new PIN only once that transaction committed, so nothing it writes is ever deleted by the reset
+  that preceded it - neither a NEW device nor the ASKING device set up again under its OWN id (its
+  request timed out on a slow purge, its fence read `applied`, it ran first setup). Run after the
+  commit, each delete raced those writes: a new device's key package was purged (found in the review
+  of #4373), and the re-enrolled asking device lost its key package and push token, left
+  un-invitable (`no_key_package`) and unpushed, silently (review of #4486). A revocation recorded
+  after the commit is never cleared either.
+- **Only the Redis routes follow the commit** (`MessagingService.dropDeviceRoutes`), one per group
+  the purged seats were in, each under the group's seat lock against a re-read: a seat found
+  `active` was written after the purge (the asking device seated again) and keeps its route; any
+  other route goes, and a seat written later routes itself after it (`routeActiveSeat`). A failed
+  route drop is accused and answered 5xx; the purge itself cannot fail after the commit any more.
+- Held by `pin-reset-attempt.integration.spec.ts`, against the REAL row purge: a device enrolled the
+  moment the reset transaction resolves - a new one and the asking one under its own id - keeps its
+  key package, one-time prekey, push token, seat and route, and a revocation recorded then stays,
+  with and without an attempt (both cases fail on a purge run after the commit). The order case in
+  `security.controller.spec.ts` pins every delete before the commit and the routes after it.
 - An attempt's row is pruned 90 days after it was made (`prunePinResetAttempts`, daily): past that
   window a pruned row decides nothing a client can meet (`deletePinResetAttemptsPastRetention`
   says why).

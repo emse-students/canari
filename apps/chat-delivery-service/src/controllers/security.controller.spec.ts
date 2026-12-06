@@ -493,11 +493,16 @@ describe('SecurityController - checkPinVerifier', () => {
  * ROUND 9 OF THE REVIEW OF #2919: the PIN reset's commit point is the deletion of the verifier, which
  * holds the salt. A client that lost the answer compares the salt with the one it had before asking,
  * so the salt must go BEFORE anything else is done - "same salt" then proves nothing was purged.
+ *
+ * 2026-12-06: the revocations and every database row of the purge go IN THAT SAME TRANSACTION, so
+ * a write the commit allowed (a device enrolled under the new PIN, under a new id or its own) is
+ * never deleted by the reset; only the Redis routes follow the commit.
  */
 describe('SecurityController - resetPin', () => {
   let controller: SecurityController;
   const order: string[] = [];
-  const purge = jest.fn();
+  const purgeRows = jest.fn();
+  const dropRoutes = jest.fn();
   const notify = jest.fn(async () => true);
   const verifierDelete = jest.fn();
   const revocationsDelete = jest.fn();
@@ -506,8 +511,11 @@ describe('SecurityController - resetPin', () => {
     return [{ deviceId: 'd1' }, { deviceId: 'd2' }, { deviceId: 'd1' }];
   });
   const txManager = {
-    getRepository: (entity: unknown) =>
-      entity === PinVerifier ? { delete: verifierDelete } : { find: findDevices },
+    getRepository: (entity: unknown) => {
+      if (entity === PinVerifier) return { delete: verifierDelete };
+      if (entity === RevokedDevice) return { delete: revocationsDelete };
+      return { find: findDevices };
+    },
   };
 
   beforeEach(async () => {
@@ -516,16 +524,23 @@ describe('SecurityController - resetPin', () => {
     verifierDelete.mockImplementation(async () => order.push('delete verifier'));
     revocationsDelete.mockReset();
     revocationsDelete.mockImplementation(async () => order.push('delete revocations'));
-    purge.mockReset();
-    purge.mockImplementation(async (_u: string, d: string) => {
+    purgeRows.mockReset();
+    purgeRows.mockImplementation(async (_m: unknown, _u: string, d: string) => {
       order.push(`purge ${d}`);
+      return { groupIds: [`g-${d}`] };
     });
+    dropRoutes.mockReset();
+    dropRoutes.mockImplementation(async (_u: string, d: string) => {
+      order.push(`routes ${d}`);
+      return 1;
+    });
+    notify.mockClear();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [SecurityController],
       providers: [
         {
-          // The legacy reset (no attempt) deletes the verifier and lists the devices in ONE
-          // transaction; `commit` marks where it ends, so the order shows the list read inside it.
+          // The legacy reset (no attempt) runs ONE transaction; `commit` marks where it ends, so the
+          // order shows what ran inside it and what after it.
           provide: getRepositoryToken(PinVerifier),
           useValue: {
             manager: {
@@ -537,13 +552,14 @@ describe('SecurityController - resetPin', () => {
             },
           },
         },
-        {
-          provide: getRepositoryToken(RevokedDevice),
-          useValue: { delete: revocationsDelete },
-        },
+        { provide: getRepositoryToken(RevokedDevice), useValue: {} },
         {
           provide: MessagingService,
-          useValue: { purgeDeviceFootprint: purge, notifyPinResetElsewhere: notify },
+          useValue: {
+            purgeDeviceRows: purgeRows,
+            dropDeviceRoutes: dropRoutes,
+            notifyPinResetElsewhere: notify,
+          },
         },
       ],
     })
@@ -559,29 +575,36 @@ describe('SecurityController - resetPin', () => {
     controller = module.get(SecurityController);
   });
 
-  it('deletes the verifier before it purges any device', async () => {
+  it('deletes the verifier, the revocations and every device row in ONE transaction, the routes after it', async () => {
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).resolves.toEqual({
       ok: true,
       devicesPurged: 2,
       outcome: 'applied',
     });
-    expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('purge d1'));
-    expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('find devices'));
-  });
-
-  it('lists the devices to purge INSIDE the verifier-delete transaction, never after its commit', async () => {
-    await controller.resetPin({ userId: 'u1' }, 'u1');
-    expect(order.slice(0, 3)).toEqual(['delete verifier', 'find devices', 'commit']);
+    expect(order).toEqual([
+      'delete verifier',
+      'delete revocations',
+      'find devices',
+      'purge d1',
+      'purge d2',
+      'commit',
+      'routes d1',
+      'routes d2',
+    ]);
+    // The rows are purged through the reset's own transaction, never another one.
+    expect(purgeRows.mock.calls.every(([m]) => m === txManager)).toBe(true);
+    expect(dropRoutes.mock.calls).toEqual([
+      ['u1', 'd1', ['g-d1']],
+      ['u1', 'd2', ['g-d2']],
+    ]);
   });
 
   it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
-    notify.mockClear();
     await controller.resetPin({ userId: 'u1', deviceId: 'd1' }, 'u1');
     expect(notify.mock.calls).toEqual([['u1', 'd2']]);
   });
 
   it('an older app naming no device: every purged device is told', async () => {
-    notify.mockClear();
     await controller.resetPin({ userId: 'u1' }, 'u1');
     expect(notify.mock.calls).toEqual([
       ['u1', 'd1'],
@@ -589,7 +612,6 @@ describe('SecurityController - resetPin', () => {
     ]);
   });
 
-  // Round 11 (N2): the revocations are cleared only AFTER the verifier, never beside it.
   it('an attempt that is not 64 hex is refused before anything is touched', async () => {
     await expect(controller.resetPin({ userId: 'u1', attempt: 'nope' }, 'u1')).rejects.toThrow(
       'attempt format invalid'
@@ -597,46 +619,43 @@ describe('SecurityController - resetPin', () => {
     expect(order).toEqual([]);
   });
 
+  // Round 11 (N2): the revocations are cleared only AFTER the verifier, never beside it.
   it('a verifier delete that fails clears no revocation - a revoked device stays revoked', async () => {
     verifierDelete.mockImplementation(async () => {
       throw new Error('db down');
     });
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toThrow('db down');
     expect(revocationsDelete).not.toHaveBeenCalled();
-    expect(purge).not.toHaveBeenCalled();
+    expect(purgeRows).not.toHaveBeenCalled();
   });
 
-  it('a revocations delete that fails after the verifier still purges, and answers 5xx', async () => {
-    revocationsDelete.mockImplementation(async () => {
-      order.push('delete revocations');
-      throw new Error('db down');
-    });
-    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
-      InternalServerErrorException
-    );
-    expect(order.slice(0, 4)).toEqual([
-      'delete verifier',
-      'find devices',
-      'commit',
-      'delete revocations',
-    ]);
-    expect(order).toContain('purge d1');
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('stay revoked'));
-    logged.mockRestore();
-  });
-
-  it('purges every device even when one fails, and answers 5xx after the commit point', async () => {
-    purge.mockImplementation(async (_u: string, d: string) => {
+  it('a purge that fails fails the whole reset - nothing committed, no route dropped, nobody told', async () => {
+    purgeRows.mockImplementation(async (_m: unknown, _u: string, d: string) => {
       order.push(`purge ${d}`);
+      if (d === 'd2') throw new Error('db down');
+      return { groupIds: [] };
+    });
+    await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toThrow('db down');
+    expect(order).not.toContain('commit');
+    expect(dropRoutes).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a route drop that fails after the commit still drops the others, and answers 5xx', async () => {
+    dropRoutes.mockImplementation(async (_u: string, d: string) => {
+      order.push(`routes ${d}`);
       if (d === 'd1') throw new Error('redis down');
+      return 1;
     });
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
       InternalServerErrorException
     );
-    expect(order).toContain('delete verifier');
-    expect(order).toContain('purge d2');
+    expect(order).toContain('routes d2');
+    expect(notify.mock.calls).toEqual([
+      ['u1', 'd1'],
+      ['u1', 'd2'],
+    ]);
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('device=d1'));
     logged.mockRestore();
   });

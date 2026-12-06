@@ -1162,6 +1162,27 @@ interface FanOutTally {
  */
 export type MissingCommitReason = 'pruned' | 'not-yet' | 'hole';
 
+/** What {@link MessagingService.purgeDeviceFootprint} deleted, for its callers' log lines. */
+export interface DeviceFootprintPurge {
+  groupsCleaned: number;
+  keyPackagesDeleted: number;
+  oneTimeKeyPackagesDeleted: number;
+  queuedMessagesDeleted: number;
+  keyGroupsRecorded: number;
+}
+
+/**
+ * What {@link MessagingService.purgeDeviceRows} deleted in its caller's transaction: the counts,
+ * and the groups whose seats went - the routes to drop once it commits.
+ */
+export interface DeviceRowsPurge {
+  groupIds: string[];
+  keyPackagesDeleted: number;
+  oneTimeKeyPackagesDeleted: number;
+  queuedMessagesDeleted: number;
+  keyGroupsRecorded: number;
+}
+
 @Injectable()
 export class MessagingService {
   private readonly logger = new Logger(MessagingService.name);
@@ -1268,7 +1289,9 @@ export class MessagingService {
    * Does NOT touch `dm_group_members` (user-level membership shared across the user's
    * devices) nor the `RevokedDevice` denylist (specific to explicit deletion, outside GC).
    * Shared between manual device deletion and the stale-device GC to avoid duplicated
-   * purge logic.
+   * purge logic. The rows go in ONE transaction ({@link purgeDeviceRows}), the routes after its
+   * commit ({@link dropDeviceRoutes}); the PIN reset runs the two halves itself, the rows inside
+   * the transaction that deletes the verifier.
    *
    * **A REVOCATION RECORDS THE KEY GROUPS THE DEVICE HELD** (`recordKeyGroupsHeld`, passed by the
    * device deletion alone): in a key group the device rows deleted here are the only thing binding
@@ -1281,63 +1304,123 @@ export class MessagingService {
     userId: string,
     deviceId: string,
     options: { recordKeyGroupsHeld?: boolean } = {}
-  ): Promise<{
-    groupsCleaned: number;
-    keyPackagesDeleted: number;
-    oneTimeKeyPackagesDeleted: number;
-    queuedMessagesDeleted: number;
-    keyGroupsRecorded: number;
-  }> {
-    const memberships = await this.deviceGroupRepo.find({
+  ): Promise<DeviceFootprintPurge> {
+    const rows = await this.deviceGroupRepo.manager.transaction((manager) =>
+      this.purgeDeviceRows(manager, userId, deviceId, options)
+    );
+    await this.dropDeviceRoutes(userId, deviceId, rows.groupIds);
+    return {
+      groupsCleaned: rows.groupIds.length,
+      keyPackagesDeleted: rows.keyPackagesDeleted,
+      oneTimeKeyPackagesDeleted: rows.oneTimeKeyPackagesDeleted,
+      queuedMessagesDeleted: rows.queuedMessagesDeleted,
+      keyGroupsRecorded: rows.keyGroupsRecorded,
+    };
+  }
+
+  /**
+   * Deletes every database row of one device's footprint through `manager`, which MUST be
+   * transactional: its key packages, the groups it held (read here, for the routes the caller
+   * drops after the commit), the key groups it held when `recordKeyGroupsHeld`, its device rows
+   * with everything queued for it ({@link endDeviceMemberships}), its one-time prekeys and its push
+   * tokens. Nothing in Redis - {@link dropDeviceRoutes} does that once the rows are committed.
+   *
+   * THE KEY PACKAGES GO FIRST. Every writer that admits a device into a group reads its key package
+   * `FOR SHARE` under the group's seat lock (`heldKeyPackages`), so this delete waits for an admit
+   * in flight, and the device rows read after it include the seat that admit wrote; deleted after
+   * them, an admit committing in between would have left a seat with no key package behind.
+   *
+   * WHY A CALLER'S TRANSACTION: the PIN reset purges inside the transaction that deletes the
+   * verifier, so a device that re-enrols under the new PIN - with the SAME device id, when it is the
+   * device that asked - publishes its rows only after the purge committed, and none of them is
+   * ever deleted by it.
+   */
+  async purgeDeviceRows(
+    manager: EntityManager,
+    userId: string,
+    deviceId: string,
+    options: { recordKeyGroupsHeld?: boolean } = {}
+  ): Promise<DeviceRowsPurge> {
+    const keyPackages = await manager.getRepository(KeyPackage).delete({ userId, deviceId });
+    const memberships = await manager.getRepository(DeviceGroupMembership).find({
       where: { userId, deviceId },
       select: { groupId: true },
     });
     const groupIds = [...new Set(memberships.map((m) => m.groupId))];
 
-    // The device rows and everything queued for the device - Welcomes included - go in ONE
-    // transaction ({@link endDeviceMemberships}), after the key groups they bind are recorded.
     let keyGroupsRecorded = 0;
-    const ended = await this.deviceGroupRepo.manager.transaction(async (manager) => {
-      if (options.recordKeyGroupsHeld) {
-        const recorded: unknown[] = await manager.query(
-          `INSERT INTO dm_revoked_device_groups ("groupId", "userId", "deviceId")
-           SELECT DISTINCT m."groupId", m."userId", m."deviceId"
-             FROM dm_device_group_memberships m
-             JOIN dm_groups g ON g.id = m."groupId"
-            WHERE m."userId" = $1 AND m."deviceId" = $2
-              AND (g."distributionWorkspaceId" IS NOT NULL OR g."distributionChannelId" IS NOT NULL)
-           ON CONFLICT DO NOTHING
-           RETURNING "groupId"`,
-          [userId, deviceId]
-        );
-        keyGroupsRecorded = recorded.length;
-      }
-      return endDeviceMemberships(manager, { userId, deviceId }, 'all');
-    });
     if (options.recordKeyGroupsHeld) {
+      const recorded: unknown[] = await manager.query(
+        `INSERT INTO dm_revoked_device_groups ("groupId", "userId", "deviceId")
+         SELECT DISTINCT m."groupId", m."userId", m."deviceId"
+           FROM dm_device_group_memberships m
+           JOIN dm_groups g ON g.id = m."groupId"
+          WHERE m."userId" = $1 AND m."deviceId" = $2
+            AND (g."distributionWorkspaceId" IS NOT NULL OR g."distributionChannelId" IS NOT NULL)
+         ON CONFLICT DO NOTHING
+         RETURNING "groupId"`,
+        [userId, deviceId]
+      );
+      keyGroupsRecorded = recorded.length;
       this.logger.log(
         `[PURGE_DEVICE] revoked device=${cutUserId(userId)}:${cutDeviceId(deviceId)} key groups recorded=${keyGroupsRecorded} of ${groupIds.length} group(s) held`
       );
     }
-
-    const memberKey = `${userId}:${deviceId}`;
-    for (const gid of groupIds) {
-      await this.redis.srem(`group:members:${gid}`, memberKey);
-    }
-
-    const [kpResult, otkpResult] = await Promise.all([
-      this.keyPackageRepo.delete({ userId, deviceId }),
-      this.oneTimeKeyPackageRepo.delete({ userId, deviceId }),
-      this.pushTokenRepo.delete({ userId, deviceId }),
-    ]);
-
+    // The device rows and everything queued for the device - Welcomes included - go together.
+    const ended = await endDeviceMemberships(manager, { userId, deviceId }, 'all');
+    const oneTimeKeyPackages = await manager
+      .getRepository(OneTimeKeyPackage)
+      .delete({ userId, deviceId });
+    await manager.getRepository(PushToken).delete({ userId, deviceId });
+    this.logger.debug(
+      `[PURGE_DEVICE] rows of device=${cutUserId(userId)}:${cutDeviceId(deviceId)} deleted: keyPackages=${keyPackages.affected ?? 0} groups=${groupIds.length} queued=${ended.queued}`
+    );
     return {
-      groupsCleaned: groupIds.length,
-      keyPackagesDeleted: kpResult.affected ?? 0,
-      oneTimeKeyPackagesDeleted: otkpResult.affected ?? 0,
+      groupIds,
+      keyPackagesDeleted: keyPackages.affected ?? 0,
+      oneTimeKeyPackagesDeleted: oneTimeKeyPackages.affected ?? 0,
       queuedMessagesDeleted: ended.queued,
       keyGroupsRecorded,
     };
+  }
+
+  /**
+   * Takes one device out of the routing set of each of `groupIds` - the groups whose seats
+   * {@link purgeDeviceRows} deleted - once those deletes are committed.
+   *
+   * EACH ROUTE GOES UNDER ITS GROUP'S SEAT LOCK, AGAINST A RE-READ: a route is written under the
+   * same lock, and only for an `active` seat ({@link routeActiveSeat}, {@link restoreRoutes}). A
+   * seat found active here was written after the purge - the device enrolled again under the same
+   * id (the device that asked for a PIN reset, set up again) - and the route is that seat's: kept.
+   * Otherwise the route goes, and a seat written later routes itself after this. Removed with no
+   * lock, the route of a seat written in between was lost.
+   *
+   * @returns how many routes were removed.
+   */
+  async dropDeviceRoutes(
+    userId: string,
+    deviceId: string,
+    groupIds: readonly string[]
+  ): Promise<number> {
+    const memberKey = `${userId}:${deviceId}`;
+    let dropped = 0;
+    for (const groupId of groupIds) {
+      await withSeatLock(this.deviceGroupRepo.manager, groupId, async (m) => {
+        const seat = await m.getRepository(DeviceGroupMembership).findOne({
+          where: { userId, deviceId, groupId, status: 'active' as const },
+          select: { deviceId: true },
+        });
+        if (seat) {
+          this.logger.log(
+            `[PURGE_DEVICE] route KEPT group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} - an active seat was written after the purge`
+          );
+          return;
+        }
+        await this.redis.srem(`group:members:${groupId}`, memberKey);
+        dropped++;
+      });
+    }
+    return dropped;
   }
 
   private makeTraceId(scope: string): string {

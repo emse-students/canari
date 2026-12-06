@@ -116,6 +116,12 @@ const PIN_RESET_ATTEMPT = /^[0-9a-f]{64}$/;
  */
 export type PinResetOutcome = 'applied' | 'superseded' | 'fenced';
 
+/** What a reset deleted in its commit transaction: each purged device, and the groups it held. */
+interface ResetPurge {
+  /** Device id -> the groups whose seats went with it: the routes to drop after the commit. */
+  groupsByDevice: Map<string, string[]>;
+}
+
 /**
  * The first 32 hex of SHA-256(salt): what a reset attempt names the salt it was asked against by.
  * The client computes the same (`pinSaltFingerprint` in `pinReset.ts`). A salt is not secret - the
@@ -517,15 +523,18 @@ export class SecurityController {
    * MLS material encrypted under the old PIN and start fresh under a new one.
    *
    * Scope (intentional):
-   *   - Purges the MLS footprint (KeyPackages, one-time prekeys, push tokens, queued messages,
-   *     Redis membership, per-device group memberships) of EXACTLY the devices that held a key
-   *     package at the commit point - read in the verifier-delete transaction
-   *     ({@link devicesAtCommitPoint}), so a device enrolled under the PIN chosen after the reset
-   *     is never purged by it.
    *   - Deletes the PinVerifier so the next login registers a brand-new PIN - ONLY when the salt is
    *     still the one the client's `attempt` was asked against, once per attempt
    *     ({@link applyResetAttempt}); a client older than the attempt resets unconditionally.
-   *   - Clears revocation markers so the same physical device can re-register.
+   *   - In THAT SAME TRANSACTION ({@link purgeAtCommitPoint}): clears the revocation markers, so the
+   *     same physical device can re-register, and deletes every database row of the MLS footprint
+   *     (KeyPackages, one-time prekeys, push tokens, queued messages, per-device group memberships)
+   *     of the devices that held a key package. A device enrols under the new PIN only once that
+   *     transaction committed, so nothing it writes - a new device, or the asking device set up
+   *     again under its OWN id - is ever deleted by the reset that preceded it.
+   *   - After the commit: drops the Redis routes of the groups those seats were in, each under the
+   *     group's seat lock against a re-read (`MessagingService.dropDeviceRoutes`), so a route of a
+   *     seat re-written since is kept.
    *   - KEEPS GroupMember rows: the user stays a member of their groups/DMs and is
    *     re-invited automatically (re-add flow) once a fresh device registers.
    *
@@ -553,75 +562,64 @@ export class SecurityController {
     // THE VERIFIER GOES FIRST, AND ITS DELETION IS THE RESET'S COMMIT POINT (round 9 of the review of
     // #2919). The client settles a reset whose answer it lost from the attempt's fate
     // (`pin-reset-fence`) and the account's salt: the salt lives in this row, so "same salt" must
-    // prove that NOTHING was done. Purging the devices first broke that - a reset cut after the purge
-    // left the salt in place, and the client restored a state whose device footprint was already
-    // gone. The purge spans Redis and other tables, so it cannot share a transaction with this
-    // delete; it runs after it, per device, each failure accused, and the answer is a 5xx when one
-    // failed - which the client reads by the attempt's fate, `applied`, as a reset that happened.
+    // prove that NOTHING was done. Purging the devices first, in a separate step, broke that - a
+    // reset cut after the purge left the salt in place, and the client restored a state whose device
+    // footprint was already gone.
     //
-    // THE REVOCATIONS ONLY AFTER IT, never beside it (round 11): deleted together, a failed verifier
-    // delete beside a committed revocations delete UN-REVOKED a stolen device while the PIN stayed.
-    // A verifier delete that fails stops here, with nothing done; a revocations delete that fails
-    // after it keeps the devices revoked - the safe side - and is accused like a failed purge.
-    //
-    // THE DEVICES PURGED ARE READ IN THE SAME TRANSACTION AS THE VERIFIER DELETE (2026-12-06): read
-    // after it, nothing ordered the read against a device that chose the NEW PIN and published its
-    // key package meanwhile, and the purge took that device too ({@link devicesAtCommitPoint}).
-    let deviceIds: string[];
+    // THE REVOCATIONS AND THE DEVICE ROWS GO IN THE SAME TRANSACTION (2026-12-06,
+    // {@link purgeAtCommitPoint}): the salt is gone exactly when they are. Run after the commit, they
+    // raced every write the commit allowed - a device enrolled under the new PIN (a new one, or the
+    // asking device set up again under its own id after its request timed out) had its key package
+    // and push token purged by the reset that preceded it, and a revocation recorded since was
+    // cleared. A failure anywhere in it rolls the whole reset back: nothing done, 5xx, and the
+    // attempt's fence then reads `fenced` with the same salt. Only the Redis routes follow the
+    // commit, each failure accused and answered 5xx - which the client reads by the attempt's fate,
+    // `applied`, as a reset that happened.
+    let purged: ResetPurge;
     if (attempt === undefined) {
       // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
       this.logger.log(
         `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
       );
-      deviceIds = await this.pinVerifierRepo.manager.transaction(async (manager) => {
+      purged = await this.pinVerifierRepo.manager.transaction(async (manager) => {
         await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
-        return this.devicesAtCommitPoint(manager, safeUserId);
+        return this.purgeAtCommitPoint(manager, safeUserId);
       });
     } else {
       const applied = await this.applyResetAttempt(safeUserId, attempt);
-      // A REPLAY IS ANSWERED BEFORE THE REVOCATIONS AND THE PURGE: they ran with the first
+      // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
       // application, and running them again would clear the revocations and purge the devices
       // registered SINCE - a new device enrolled under the PIN chosen after the reset.
       if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
       if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
-      deviceIds = applied.deviceIds;
-    }
-    let failures = 0;
-    try {
-      await this.revokedDeviceRepo.delete({ userId: safeUserId });
-    } catch (e) {
-      failures++;
-      this.logger.error(
-        `[PIN_RESET] user=${safeUserId}: the PIN is reset but its device revocations were not cleared - those devices stay revoked: ${String(e)}`
-      );
+      purged = applied.purged;
     }
 
-    let devicesPurged = 0;
-    let purgeFailures = 0;
-    for (const deviceId of deviceIds) {
+    let routeFailures = 0;
+    for (const [deviceId, groupIds] of purged.groupsByDevice) {
       try {
-        await this.messagingService.purgeDeviceFootprint(safeUserId, deviceId);
-        devicesPurged++;
-        if (deviceId !== askingDeviceId) {
-          // Best effort and logged inside. The durable half is the client's own check on its next
-          // reconnect (the account salt against the one its state is sealed under). Only devices
-          // holding a key package are listed here: one without is told by that check alone.
-          await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
-        }
+        await this.messagingService.dropDeviceRoutes(safeUserId, deviceId, groupIds);
       } catch (e) {
-        purgeFailures++;
+        routeFailures++;
         this.logger.error(
-          `[PIN_RESET] user=${safeUserId} device=${deviceId}: the PIN is reset but this device's footprint was not purged: ${String(e)}`
+          `[PIN_RESET] user=${safeUserId} device=${deviceId}: the PIN is reset and the device purged, but its routes were not dropped: ${String(e)}`
         );
       }
+      if (deviceId !== askingDeviceId) {
+        // Best effort and logged inside. The durable half is the client's own check on its next
+        // reconnect (the account salt against the one its state is sealed under). Only devices
+        // holding a key package are listed here: one without is told by that check alone.
+        await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
+      }
     }
+    const devicesPurged = purged.groupsByDevice.size;
 
     this.logger.log(
-      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} purgeFailures=${purgeFailures} (GroupMember rows kept for re-add)`
+      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routeFailures=${routeFailures} (GroupMember rows kept for re-add)`
     );
-    if (purgeFailures + failures > 0) {
+    if (routeFailures > 0) {
       throw new InternalServerErrorException(
-        `the PIN is reset; ${purgeFailures} device footprint(s) could not be purged, revocations ${failures > 0 ? 'not cleared' : 'cleared'}`
+        `the PIN is reset; ${routeFailures} device route set(s) could not be dropped`
       );
     }
 
@@ -642,14 +640,17 @@ export class SecurityController {
    * The primary key makes a concurrent `pin-reset-fence` of the same attempt wait for this
    * transaction, so the two can never both win.
    *
-   * An `applied` attempt also carries the devices to purge, read in this same transaction
-   * ({@link devicesAtCommitPoint}); every other fate carries none.
+   * An `applied` attempt also purged, in this same transaction ({@link purgeAtCommitPoint}), and
+   * carries what went; every other fate did nothing.
    */
   private async applyResetAttempt(
     userId: string,
     attempt: string
-  ): Promise<{ fate: PinResetOutcome | 'replayed'; deviceIds: string[] }> {
-    let deviceIds: string[] = [];
+  ): Promise<
+    | { fate: 'applied'; purged: ResetPurge }
+    | { fate: Exclude<PinResetOutcome, 'applied'> | 'replayed' }
+  > {
+    let purged: ResetPurge | undefined;
     const outcome = await this.pinVerifierRepo.manager.transaction(async (manager) => {
       const inserted: unknown[] = await manager.query(
         `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'applied')
@@ -677,7 +678,7 @@ export class SecurityController {
         return 'superseded' as const;
       }
       await pins.delete({ id: pin.id });
-      deviceIds = await this.devicesAtCommitPoint(manager, userId);
+      purged = await this.purgeAtCommitPoint(manager, userId);
       return 'applied' as const;
     });
     if (outcome === 'vanished') {
@@ -690,44 +691,59 @@ export class SecurityController {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} asked again after it applied - nothing redone`
       );
-      return { fate: 'replayed', deviceIds: [] };
+      return { fate: 'replayed' };
     }
     if (outcome === 'fenced') {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} arrived after its settle fenced it - nothing done`
       );
-    } else if (outcome === 'superseded') {
+      return { fate: 'fenced' };
+    }
+    if (outcome === 'superseded') {
       this.logger.log(
         `[PIN_RESET] attempt of ${userId} asked against a PIN already reset elsewhere - nothing done`
       );
-    } else {
-      this.logger.log(
-        `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${deviceIds.length} device(s) to purge`
-      );
+      return { fate: 'superseded' };
     }
-    return { fate: outcome, deviceIds };
+    if (!purged) {
+      // Unreachable: `applied` is returned only after the purge assigned it. A type guard, accused.
+      this.logger.error(`[PIN_RESET] attempt of ${userId} applied with no purge recorded`);
+      throw new InternalServerErrorException('pin reset applied with no purge');
+    }
+    this.logger.log(
+      `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${purged.groupsByDevice.size} device(s) purged with it`
+    );
+    return { fate: 'applied', purged };
   }
 
   /**
-   * The devices of `userId` holding a key package, read through `manager` - the transaction that
-   * deletes the verifier, and ONLY there.
+   * Everything a PIN reset deletes in the database, through `manager` - the transaction that deletes
+   * the verifier, and ONLY there: the account's revocation markers, then every database row of the
+   * footprint of each device holding a key package (`MessagingService.purgeDeviceRows`).
    *
-   * WHY INSIDE IT: the purge cannot share that transaction (it spans Redis and other tables), but
-   * the LIST it purges can. A device enrolls under a new PIN only once the verifier delete is
-   * committed (until then the old PIN still stands), so its key package is committed after this
-   * read ran and is never in the list. Read after the commit instead, nothing ordered the read
-   * against that enrolment, and a reset purged a device enrolled under the PIN chosen after it.
+   * WHY INSIDE IT. A device enrols under a new PIN only once the verifier delete is committed (until
+   * then the old PIN still stands), so every row it writes - its key packages, one-time prekeys,
+   * push token and seats, under a new device id or under the SAME id when it is the device that
+   * asked - is written after this transaction and never deleted by it; a revocation recorded after
+   * the commit is never cleared by it either. Run after the commit, each of those deletes raced
+   * those writes. Only the Redis routes cannot be in it: they follow, by group
+   * ({@link ResetPurge.groupsByDevice}).
    */
-  private async devicesAtCommitPoint(manager: EntityManager, userId: string): Promise<string[]> {
+  private async purgeAtCommitPoint(manager: EntityManager, userId: string): Promise<ResetPurge> {
+    await manager.getRepository(RevokedDevice).delete({ userId });
     const rows = await manager.getRepository(KeyPackage).find({
       where: { userId },
       select: { deviceId: true },
     });
-    const deviceIds = [...new Set(rows.map((d) => d.deviceId))];
+    const groupsByDevice = new Map<string, string[]>();
+    for (const deviceId of new Set(rows.map((d) => d.deviceId))) {
+      const deleted = await this.messagingService.purgeDeviceRows(manager, userId, deviceId);
+      groupsByDevice.set(deviceId, deleted.groupIds);
+    }
     this.logger.debug(
-      `[PIN_RESET] user=${userId}: ${deviceIds.length} device(s) held a key package at the commit point`
+      `[PIN_RESET] user=${userId}: revocations cleared and ${groupsByDevice.size} device(s) purged in the commit transaction`
     );
-    return deviceIds;
+    return { groupsByDevice };
   }
 
   /**

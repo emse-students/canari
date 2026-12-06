@@ -16,14 +16,20 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
 
 /**
  * A DEVICE THAT IS DELETED, REVOKED OR COLLECTED LEAVES EVERY GROUP WITH ITS QUEUE, IN ONE
- * TRANSACTION (`endDeviceMemberships`): its device rows and everything queued for it - Welcomes
- * included - go together, so no Welcome outlives the membership it was for.
+ * TRANSACTION (`purgeDeviceRows`): its key packages first, then its device rows and everything
+ * queued for it - Welcomes included - then its one-time prekeys and push tokens, so no Welcome
+ * outlives the membership it was for. Its routes go after the commit, each under the group's seat
+ * lock against a re-read (`dropDeviceRoutes`): a seat written since keeps its route.
  */
 describe('MessagingService - purgeDeviceFootprint', () => {
   let service: MessagingService;
   let txDeletes: Array<{ entity: unknown; where: unknown }>;
-  /** Every statement the transaction ran, in order: a recording INSERT, then the deletes. */
+  /** Every statement the row transaction ran, in order: a recording INSERT, then the deletes. */
   let txSteps: string[];
+  /** The groups whose seat lock a route drop took. */
+  let seatLocks: string[];
+  /** The active seats a route drop's re-read finds: `group:user:device`. */
+  let activeSeats: Set<string>;
   const transaction = jest.fn();
   const repo = () => ({
     find: jest.fn().mockResolvedValue([]),
@@ -39,9 +45,15 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     jest.clearAllMocks();
     txDeletes = [];
     txSteps = [];
+    seatLocks = [];
+    activeSeats = new Set();
     transaction.mockImplementation((cb: (m: unknown) => Promise<unknown>) =>
       cb({
-        query: (sql: string) => {
+        query: (sql: string, params: unknown[]) => {
+          if (sql.includes('pg_advisory_xact_lock')) {
+            seatLocks.push(String(params[0]));
+            return Promise.resolve([]);
+          }
           txSteps.push(sql.trim().split(/\s+/).slice(0, 3).join(' '));
           // The two key groups of the device's three groups.
           return Promise.resolve([{ groupId: 'kg-1' }, { groupId: 'kg-2' }]);
@@ -52,11 +64,17 @@ describe('MessagingService - purgeDeviceFootprint', () => {
             txSteps.push(`DELETE ${(entity as { name: string }).name}`);
             return Promise.resolve({ affected: entity === QueuedMessage ? 4 : 2 });
           },
+          find: () => Promise.resolve([{ groupId: 'g-1' }, { groupId: 'g-2' }]),
+          findOne: ({ where }: { where: { groupId: string; userId: string; deviceId: string } }) =>
+            Promise.resolve(
+              activeSeats.has(`${where.groupId}:${where.userId}:${where.deviceId}`)
+                ? { deviceId: where.deviceId }
+                : null
+            ),
         }),
       })
     );
     deviceGroupRepo = { ...repo(), manager: { transaction } };
-    deviceGroupRepo.find.mockResolvedValue([{ groupId: 'g-1' }, { groupId: 'g-2' }]);
     queuedRepo = repo();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -77,31 +95,49 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     service = module.get(MessagingService);
   });
 
-  it('deletes the device rows and the whole queue of that device in one transaction', async () => {
+  it('deletes every row of the device in one transaction, its key packages first', async () => {
     const purged = await service.purgeDeviceFootprint('bob', 'b1');
 
-    expect(transaction).toHaveBeenCalledTimes(1);
     expect(txDeletes).toEqual([
+      { entity: KeyPackage, where: { userId: 'bob', deviceId: 'b1' } },
       { entity: QueuedMessage, where: { recipientId: 'bob', deviceId: 'b1' } },
       { entity: DeviceGroupMembership, where: { userId: 'bob', deviceId: 'b1' } },
+      { entity: OneTimeKeyPackage, where: { userId: 'bob', deviceId: 'b1' } },
+      { entity: PushToken, where: { userId: 'bob', deviceId: 'b1' } },
     ]);
     // Never outside it, where a failure in between would leave one without the other.
     expect(deviceGroupRepo.delete).not.toHaveBeenCalled();
     expect(queuedRepo.delete).not.toHaveBeenCalled();
     expect(purged).toMatchObject({ groupsCleaned: 2, queuedMessagesDeleted: 4 });
+  });
+
+  it('drops each route after the commit, under the group seat lock', async () => {
+    await service.purgeDeviceFootprint('bob', 'b1');
+
+    // One transaction for the rows, then one per group for its route.
+    expect(transaction).toHaveBeenCalledTimes(3);
+    expect(seatLocks).toEqual(['seat:g-1', 'seat:g-2']);
     expect(redis.srem).toHaveBeenCalledWith('group:members:g-1', 'bob:b1');
     expect(redis.srem).toHaveBeenCalledWith('group:members:g-2', 'bob:b1');
+  });
+
+  it('keeps the route of a seat written after the purge - the same device id enrolled again', async () => {
+    activeSeats.add('g-2:bob:b1');
+    await expect(service.dropDeviceRoutes('bob', 'b1', ['g-1', 'g-2'])).resolves.toBe(1);
+    expect(redis.srem.mock.calls).toEqual([['group:members:g-1', 'bob:b1']]);
   });
 
   it('a revocation records the key groups the device held, in the SAME transaction, before its rows go', async () => {
     const purged = await service.purgeDeviceFootprint('bob', 'b1', { recordKeyGroupsHeld: true });
 
-    expect(transaction).toHaveBeenCalledTimes(1);
     // Read from the rows the transaction then deletes - a crash in between cannot lose the binding.
     expect(txSteps).toEqual([
+      'DELETE KeyPackage',
       'INSERT INTO dm_revoked_device_groups',
       'DELETE QueuedMessage',
       'DELETE DeviceGroupMembership',
+      'DELETE OneTimeKeyPackage',
+      'DELETE PushToken',
     ]);
     expect(purged.keyGroupsRecorded).toBe(2);
   });
@@ -109,7 +145,7 @@ describe('MessagingService - purgeDeviceFootprint', () => {
   it('the stale-device GC and the PIN reset record nothing: they do not revoke', async () => {
     const purged = await service.purgeDeviceFootprint('bob', 'b1');
 
-    expect(txSteps).toEqual(['DELETE QueuedMessage', 'DELETE DeviceGroupMembership']);
+    expect(txSteps).not.toContain('INSERT INTO dm_revoked_device_groups');
     expect(purged.keyGroupsRecorded).toBe(0);
   });
 });
