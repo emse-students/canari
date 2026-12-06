@@ -1,0 +1,21 @@
+## P2 - Reading owed - a person whose bio was erased reads the notice, on a phone
+
+target: 1.9.0
+
+Built 2026-12-06 ([the notice of an erased bio](../moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06)):
+core-service asks social-service, after an erasure commits, for a `moderation_notice` bell row naming the
+place that acted and the reason, never who; migrations core `042` and social `200`. The specs prove each side;
+the reading that closes this entry is the whole path on dev, once, on the first alpha carrying both, taken the
+day it is installed:
+
+1. As the platform admin, erase the bio of a test account (the erase dialog says the person is told the place
+   and this reason, never who), with a reason. On that account's phone, within a minute: a bell row saying the
+   bio was erased by the administration of Canari, the reason line, and the row is inert (no link, no avatar of
+   a person). No push.
+2. The same as a BDE moderator of one of that account's spaces: the row names the BDE, not the moderator.
+3. `bio_erasures."toldAt"` is set for both rows, and one bell row exists per erasure (no duplicate after the
+   hourly pass).
+4. With the "Moderation" notification category switched off on the test account, an erasure writes no row, and
+   the dev row is still closed.
+
+Delete this file on PASS.

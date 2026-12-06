@@ -7,7 +7,8 @@ import {
   BioErasureOutOfScopeError,
   BioErasureScopeUnavailableError,
 } from './bio-erasure.errors';
-import type { BioErasureActorRole } from './entities/bio-erasure.entity';
+import { BioErasureNoticeService } from './bio-erasure-notice.service';
+import type { BioErasureActorRole, BioErasurePlace } from './entities/bio-erasure.entity';
 import { UsersService } from './users.service';
 
 /** The internal route on social-service that answers whether a moderator moderates a person. */
@@ -21,6 +22,8 @@ export interface BioErasure {
   isGlobalAdmin: boolean;
   targetId: string;
   reason: string;
+  /** The dialog told the moderator the person reads the reason; false sends the notice without it. */
+  reasonShown: boolean;
 }
 
 /**
@@ -34,31 +37,63 @@ export interface BioErasure {
  *
  * RECORDED AND RECOVERABLE (lead, 2026-11-30): the erased text, the actor, their role and the reason are
  * written to `bio_erasures` in the same transaction as the erasure (`UsersService.eraseBio`).
+ *
+ * THE PERSON IS TOLD (decision 14): once committed, `BioErasureNoticeService` asks social-service to write
+ * the notice (the place and the reason, never the actor) and retries it from `toldAt`.
  */
 @Injectable()
 export class BioErasureService {
   private readonly logger = new Logger(BioErasureService.name);
 
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly notice: BioErasureNoticeService
+  ) {}
 
   /** Erases the bio of `erasure.targetId`, or throws a typed refusal; answers nothing on success. */
   async erase(erasure: BioErasure): Promise<void> {
-    const { isGlobalAdmin, reason } = erasure;
+    const { isGlobalAdmin, reason, reasonShown } = erasure;
     // Canonical spelling, as social-service compares and stores ids: an uppercase id is the same person.
     const actorId = erasure.actorId.trim().toLowerCase();
     const targetId = erasure.targetId.trim().toLowerCase();
     const actorRole: BioErasureActorRole = isGlobalAdmin ? 'platform-admin' : 'bde-moderator';
     this.logger.debug(`[BIO_ERASURE] asked actor=${actorId} role=${actorRole} target=${targetId}`);
-    if (!isGlobalAdmin) await this.assertModeratesUser(actorId, targetId);
-    const erased = await this.users.eraseBio(targetId, { actorId, actorRole, reason });
+    // The PLACE the actor acts from is captured NOW, with the act: the platform for an admin, else what
+    // social-service answered with its scope verdict.
+    const place: BioErasurePlace = isGlobalAdmin
+      ? { kind: 'platform', name: null }
+      : await this.assertModeratesUser(actorId, targetId);
+    const erased = await this.users.eraseBio(targetId, {
+      actorId,
+      actorRole,
+      reason,
+      place,
+      reasonShown,
+    });
     // Full ids and the role, NEVER the bio text: the text lives only in the `bio_erasures` row.
     this.logger.log(
       `[BIO_ERASURE] ${erased ? 'erased' : 'nothing to erase'} actor=${actorId} role=${actorRole} target=${targetId} reasonChars=${reason.length}`
     );
+    // The person is told AFTER the commit, from durable state (`bio_erasures.toldAt`), and never on the
+    // moderator's wait: a lost call stays owed for the hourly pass. `tellPending` logs its own failures.
+    if (erased) {
+      void this.notice.tellPending(targetId).catch((e: unknown) => {
+        this.logger.error(
+          `[BIO_ERASURE] notice pass failed: ${e instanceof Error ? e.message : String(e)}`
+        );
+      });
+    }
   }
 
-  /** Asks social-service; returns only on `200 { allowed: true }`, else throws the forwarded 403 or a 503. */
-  private async assertModeratesUser(moderatorId: string, targetId: string): Promise<void> {
+  /**
+   * Asks social-service; returns the place the moderator acts from only on `200 { allowed: true }`, else
+   * throws the forwarded 403 or a 503. A verdict with no readable place is still a permission (the
+   * notice then says "moderation"), logged at warn: it is contract drift, not a refusal.
+   */
+  private async assertModeratesUser(
+    moderatorId: string,
+    targetId: string
+  ): Promise<BioErasurePlace> {
     let status: number;
     let data: unknown;
     try {
@@ -96,7 +131,14 @@ export class BioErasureService {
       throw new BioErasureScopeUnavailableError(detail);
     }
     if (status === 200 && (data as { allowed?: unknown } | null | undefined)?.allowed === true) {
-      return;
+      const place = (data as { place?: { kind?: unknown; name?: unknown } | null }).place;
+      if (place && typeof place.kind === 'string') {
+        return { kind: place.kind, name: typeof place.name === 'string' ? place.name : null };
+      }
+      this.logger.warn(
+        `[BIO_ERASURE] scope verdict carried no place actor=${moderatorId} target=${targetId} (older social-service?)`
+      );
+      return null;
     }
     this.logger.error(
       `[BIO_ERASURE] scope answer is not a verdict status=${status} - refusing (contract drift between the two services?)`

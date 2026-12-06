@@ -44,7 +44,7 @@ your conversation without a member letting them in). Concretely, all of these ho
   `requestReAdd`, one case per seat reading that reaches the door (`unhonoured-seat`, `not-pending`,
   `no-device-row`), and in `mls-core` by the three legitimate producers of `admission_policy.rs`
   (each asserting today that the entrant's standing is `NoLeafOfUser`).
-- **The measurement** (read on production, read-only): once `minClientVersion` is the emission build
+- **The measurement** (read on production, read-only): once `minClientVersion` is the emission build (**the floor `1.8.6` was raised on 2026-12-06, so the 14 days run 2026-12-06 to 2026-12-20**)
   and that floor has served **14 days**, ALL THREE words are zero for a group conversation since the
   floor was raised:
 

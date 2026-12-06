@@ -22,5 +22,5 @@ through the existing rebuild path (`configuredIds` against `places`). **A persis
 answer corrects is an ACCUSATION, never the normal path**: it is logged at a level that accuses (the
 persisted fact was wrong, with both values), and its rate is measured against the cold starts before
 the hint is believed - a hint corrected on most launches is a defect of the hint, not a working one. Closed by the same reading as
-[the places-once fix](native-tab-bar-places-once-reading.md), plus no `apply tabs=4` while the
+the places-once fix (read PASS 2026-12-06), plus no `apply tabs=4` while the
 persisted mode is `on`.

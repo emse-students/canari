@@ -29,7 +29,7 @@ writer, and a moderation read (#3561) logs a line.
   draws it as a tab of the moderation page.
 - The actor IS named to peers (that is the point: peers see who did what); the target person is named
   only as the queue already names them. The notice to the person themselves never names the actor
-  ([its entry](p2-a-moderated-person-is-told-which-place-acted.md)).
+  ([the notice](../moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06)).
 - Retention (the lead's reading, reversible): the reports' policy (90 days after the act), by the same weekly cron, written on
   [moderation-and-blocking](../moderation-and-blocking.md#retention-one-policy-one-place) and in the
   GDPR register ([register-of-processing](../compliance/register-of-processing.md)) - a new
