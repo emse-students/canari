@@ -268,6 +268,20 @@ describe('editedAnswers', () => {
       meal: 'o-meal',
     });
   });
+
+  it('sends no key for a question the person cleared, which the server stores as no answer', () => {
+    // "Effacer ma reponse" leaves `''` (and the comment emptied): the edit simply omits the question.
+    const items = [
+      q({ id: 't' }),
+      q({
+        id: 'size',
+        type: 'single_choice',
+        allowComment: true,
+        options: [{ id: 's', label: 'S', priceModifier: 0 }],
+      }),
+    ];
+    expect(editedAnswers(items, { t: 'x', size: '', 'size#comment': '' }, [])).toEqual({ t: 'x' });
+  });
 });
 
 describe('selectionsFromAnswers', () => {
