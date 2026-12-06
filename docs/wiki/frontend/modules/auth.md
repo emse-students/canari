@@ -1439,9 +1439,10 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
      SREM left in a group the rows did not name, which no known-group drop could see. A group that
      fails keeps the row, accused with its device; a row another run already deleted is said so (the
      delete's `RETURNING` count), never "the row stays".
-- **What the passes cost in Redis (S1, sixth review of #4486).** A user's request reads only the
-  known sets (`SSCAN` of `group:members:<g>` for each group the row names) and never the keyspace -
-  a reset, its fence or a ban costs one walk per group the device held. The full walk lists
+- **What the passes cost in Redis (S1, sixth review of #4486).** A user's request asks only the
+  known sets, for the device's exact member (`SISMEMBER` on `group:members:<g>` for each group the
+  row names), never walking a set nor the keyspace - a reset, its fence or a ban costs one O(1) call
+  per group the device held (round 8 of #4486; an `SSCAN '*'` per group walked whole sets). The full walk lists
   `group:members:*` ONCE (`SCAN`, `findRoutesOfTargets`) and walks each set ONCE, matching every
   owed row together: one keyspace pass per hourly run, whatever the number of rows. With ~10^3
   groups that is a few dozen `SCAN` pages plus one `SSCAN` per set, once an hour, and nothing when

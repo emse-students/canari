@@ -229,10 +229,18 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
     // A group the rows did not name: a user's request never scans for it.
     await route('g-9', 'bob:b1');
     const scan = jest.spyOn(redis, 'scan');
+    const sscan = jest.spyOn(redis, 'sscan');
+    const sismember = jest.spyOn(redis, 'sismember');
     const { owed } = await service.purgeDeviceFootprintRows('bob', 'b1');
 
     await expect(service.dropOwedRoutes([owed])).resolves.toEqual({ failed: 0 });
+    // O(groups): the exact member asked of each known set, no set walked, no keyspace scanned.
     expect(scan).not.toHaveBeenCalled();
+    expect(sscan).not.toHaveBeenCalled();
+    expect(sismember.mock.calls).toEqual([
+      ['group:members:g-1', 'bob:b1'],
+      ['group:members:g-2', 'bob:b1'],
+    ]);
     // One transaction for the rows, then one per group holding a route of the device.
     expect(transaction).toHaveBeenCalledTimes(3);
     expect(seatLocks.slice(-2)).toEqual(['seat:g-1', 'seat:g-2']);

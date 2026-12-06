@@ -152,9 +152,9 @@ export interface RouteTarget {
  * The routes each of `targets` still holds, by target then by group - in ONE pass over the routing
  * sets, whatever the number of targets.
  *
- * - `groupIds` given (the groups a purge's rows named, kept on its owed row): only those sets are
- *   read - one `SSCAN` walk each, no keyspace scan. What a user's request (a PIN reset, its fence,
- *   a device delete) runs.
+ * - `groupIds` given (the groups a purge's rows named, kept on its owed row): each target's exact
+ *   member is asked of each of those sets (`SISMEMBER`) - O(groups x targets), no set walked and no
+ *   keyspace scan. What a user's request (a PIN reset, its fence, a device delete) runs.
  * - Otherwise the routing sets are listed ONCE (`SCAN MATCH group:members:*`) and each is walked
  *   once, every member matched against all the targets together: the hourly GC's walk of a whole
  *   table of owed rows costs one pass over the routing sets, not one per row.
@@ -174,18 +174,26 @@ export async function findRoutesOfTargets(
     const member = `${t.userId}:${t.deviceId}`;
     byMember.set(member, [...(byMember.get(member) ?? []), i]);
   });
-  const keys =
-    groupIds === undefined
-      ? await keysMatching(redis, `${ROUTES_PREFIX}*`)
-      : [...new Set(groupIds)].map((g) => `${ROUTES_PREFIX}${g}`);
-  for (const key of keys) {
+  const add = (i: number, groupId: string, member: string) => {
+    const byGroup = found.get(i) ?? new Map<string, string[]>();
+    found.set(i, byGroup);
+    byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), member]);
+  };
+  if (groupIds !== undefined) {
+    // The member is known exactly: asked, never searched for.
+    for (const groupId of new Set(groupIds)) {
+      for (const [member, indexes] of byMember) {
+        if ((await redis.sismember(`${ROUTES_PREFIX}${groupId}`, member)) === 1) {
+          indexes.forEach((i) => add(i, groupId, member));
+        }
+      }
+    }
+    return found;
+  }
+  for (const key of await keysMatching(redis, `${ROUTES_PREFIX}*`)) {
     const groupId = key.slice(ROUTES_PREFIX.length);
     for (const member of await setMembersMatching(redis, key, '*')) {
-      for (const i of byMember.get(member) ?? []) {
-        const byGroup = found.get(i) ?? new Map<string, string[]>();
-        found.set(i, byGroup);
-        byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), member]);
-      }
+      for (const i of byMember.get(member) ?? []) add(i, groupId, member);
     }
   }
   return found;
