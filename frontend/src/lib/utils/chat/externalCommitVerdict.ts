@@ -1,3 +1,5 @@
+import { mlsHostServiceOf } from '$lib/mls-client/mlsHost/mlsHostIdentity';
+
 /**
  * The window during which this device HOLDS a group it is not yet IN: an external commit built and
  * applied locally, submitted, and not yet answered by the commit gate.
@@ -38,7 +40,8 @@
  * only when a Welcome for a group lands inside this device's own external join of that group.
  *
  * Per service instance (a WeakMap), like `externalJoin`'s own flights: two devices in one test
- * process do not share windows.
+ * process do not share windows. The instance is resolved through `mlsHostServiceOf`: `externalJoin`
+ * opens a window as `this`, the inbound pipeline asks with the in-page host that wraps it.
  */
 
 const windows = new WeakMap<object, Map<string, Promise<void>>>();
@@ -50,8 +53,8 @@ const windows = new WeakMap<object, Map<string, Promise<void>>>();
  * @param owner the MLS service instance the commit is built on
  */
 export function openExternalCommitWindow(owner: object, groupId: string): () => void {
-  const byGroup = windows.get(owner) ?? new Map<string, Promise<void>>();
-  windows.set(owner, byGroup);
+  const byGroup = windows.get(mlsHostServiceOf(owner)) ?? new Map<string, Promise<void>>();
+  windows.set(mlsHostServiceOf(owner), byGroup);
   let close!: () => void;
   const settled = new Promise<void>((resolve) => {
     close = resolve;
@@ -79,7 +82,7 @@ export function openExternalCommitWindow(owner: object, groupId: string): () => 
 export async function awaitExternalCommitVerdict(owner: object, groupId: string): Promise<boolean> {
   let waited = false;
   for (;;) {
-    const pending = windows.get(owner)?.get(groupId);
+    const pending = windows.get(mlsHostServiceOf(owner))?.get(groupId);
     if (!pending) return waited;
     waited = true;
     await pending;
@@ -98,5 +101,5 @@ export async function awaitExternalCommitVerdict(owner: object, groupId: string)
  * attempts, so the loop ends.
  */
 export function externalCommitAwaitsVerdict(owner: object, groupId: string): boolean {
-  return windows.get(owner)?.has(groupId) ?? false;
+  return windows.get(mlsHostServiceOf(owner))?.has(groupId) ?? false;
 }
