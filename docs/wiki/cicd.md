@@ -3866,8 +3866,11 @@ database and `-wal` pair; fix only in libsqlite3-sys 0.39) turned the `cargo aud
 0.39 - so it was ignored there, time-boxed to 2027-01-31. **Lifted 2026-12-06** (#4503): sqlx 0.9.1
 accepts libsqlite3-sys `<0.41` and tauri-plugin-sql 2.7.0 is on it, so the app's own sqlx moved to 0.9
 with it (one sqlx in the lock, never two drivers on one file) and the lock took libsqlite3-sys 0.40.0
-(bundled SQLite 3.54.1, the same compile flags but the no-op `SQLITE_ENABLE_MEMORY_MANAGEMENT`). The
-same move retired `RUSTSEC-2023-0071` here: sqlx-mysql 0.9 reaches `rsa` only behind `mysql-rsa`,
+(bundled SQLite 3.54.1). The compile flags are 0.30's minus `SQLITE_ENABLE_MEMORY_MANAGEMENT`, which
+0.40 removed and which is a no-op in current SQLite. The one semantic change measured: since 3.53 a
+float converted to text keeps 17 significant digits (`SQLITE_DBCONFIG_FP_DIGITS`). It touches
+nothing here: the schema has only INTEGER, TEXT and BLOB columns, and nothing in `src/lib/db` casts a
+number to text. The same move retired `RUSTSEC-2023-0071` here: sqlx-mysql 0.9 reaches `rsa` only behind `mysql-rsa`,
 which nothing enables, so `rsa` left the lock and its ignore with it.
 
 ### A merged branch that is still there was pushed back, not left behind (measured 2026-09-22)
