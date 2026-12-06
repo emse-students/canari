@@ -113,7 +113,9 @@ async function sqliteRig(): Promise<Rig> {
 async function idbRig(): Promise<Rig> {
   const storage = new IndexedDbStorage(`pending-${Date.now()}-${n++}`);
   await storage.init();
-  const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
+  const db = await (
+    storage as unknown as { connection: { open(): Promise<IDBDatabase> } }
+  ).connection.open();
   const all = (store: string) =>
     new Promise<any[]>((resolve, reject) => {
       const req = db.transaction(store, 'readonly').objectStore(store).getAll();

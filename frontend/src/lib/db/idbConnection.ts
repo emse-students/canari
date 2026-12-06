@@ -319,7 +319,8 @@ export class IdbConnection {
   /**
    * `db.transaction()` on a handle the caller already holds, its closed-connection refusal
    * classified at the throw: the cache is dropped and `closed` is thrown, so the NEXT call reopens.
-   * Public for a caller that cannot go through {@link transaction} (the web message store's sites).
+   * {@link transaction} calls it for each attempt; public so a caller holding a handle across its own
+   * synchronous code can classify the same refusal.
    */
   begin(
     db: IDBDatabase,
