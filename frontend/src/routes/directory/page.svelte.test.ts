@@ -5,10 +5,12 @@
  * again; an older answer arriving late never replaces a newer one; "Voir plus" appends the next
  * page without duplicates.
  */
-import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 
 const search = vi.hoisted(() => vi.fn());
+const listDirectory = vi.hoisted(() => vi.fn());
+const listAll = vi.hoisted(() => vi.fn());
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
@@ -26,7 +28,8 @@ vi.mock('$lib/profile/api', async (importOriginal) => ({
 }));
 vi.mock('$lib/associations/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/associations/api')>()),
-  listAssociations: async () => [{ id: 'a1', name: 'BDE' }],
+  listAssociationDirectory: listDirectory,
+  listAssociations: listAll,
 }));
 // Rows draw an avatar and a follow control; neither is under test here.
 vi.mock('$lib/components/shared/Avatar.svelte', async () => ({
@@ -40,6 +43,10 @@ vi.mock('$lib/utils/users/displayName', () => ({
 }));
 
 import Page from './+page.svelte';
+import { m } from '$lib/paraglide/messages';
+import { adoptTransitionAnimations } from '../../test/adoptTransitionAnimations';
+
+afterAll(adoptTransitionAnimations());
 
 const row = (id: string, name: string) => ({
   id,
@@ -58,6 +65,15 @@ async function settle() {
     await tick();
     flushSync();
   }
+}
+/** Pretends the viewport is a phone (`true`) or a desktop (`false`) for the next render. */
+function setNarrow(narrow: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: narrow,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
 }
 async function render() {
   const app = mount(Page, { target: document.body });
@@ -82,7 +98,30 @@ const loadMoreButton = () =>
     /voir plus|show more/i.test(b.textContent ?? '')
   );
 
+/** Opens the picker whose trigger is named `label`, and chooses the option reading `option`. */
+async function choose(label: string, option: string) {
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup]')].find(
+    (b) => b.getAttribute('aria-label')?.startsWith(`${label} -`)
+  );
+  expect(trigger, `picker ${label}`).toBeDefined();
+  trigger!.click();
+  await settle();
+  const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    (b) => b.textContent?.trim() === option
+  );
+  expect(choice, `option ${option}`).toBeDefined();
+  choice!.click();
+  await settle();
+}
+const chipKeys = () =>
+  [...document.querySelectorAll('[data-directory-chip]')].map((c) =>
+    c.getAttribute('data-directory-chip')
+  );
+
 beforeEach(() => {
+  setNarrow(false);
+  listDirectory.mockReset().mockResolvedValue([{ id: 'a1', name: 'BDE' }]);
+  listAll.mockReset().mockResolvedValue([{ id: 'all1', name: 'Hidden' }]);
   search.mockReset();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
 });
@@ -187,5 +226,98 @@ describe('directory page', () => {
     expect(document.querySelector('[data-directory-cleared]')).toBeNull();
     await submitQuery('');
     expect(document.querySelector('[data-directory-cleared]')).not.toBeNull();
+  });
+
+  it('sends the closed formation value picked inline, and shows it as a chip', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    search.mockResolvedValue({ users: [row('u5', 'Eve')], total: 1 });
+    await choose(m.directory_label_formation(), 'ISMIN');
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ formation: 'ISMIN' }));
+    expect(chipKeys()).toEqual(['formation']);
+    expect(names()).toEqual(['Eve']);
+  });
+
+  it('has no free-text formation field', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    expect(document.querySelector('input[type="text"]')).toBeNull();
+  });
+
+  it('picks the campus inline: a tab searches, "Tous" removes it', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    const tab = (label: string) =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>('[data-directory-campus] [role="tab"]'),
+      ].find((b) => b.textContent?.trim() === label)!;
+    tab(m.profile_campus_gardanne()).click();
+    await settle();
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ campus: 'gardanne' }));
+    expect(chipKeys()).toEqual(['campus']);
+    tab(m.directory_filter_any()).click();
+    await settle();
+    expect(chipKeys()).toEqual([]);
+    expect(tab(m.directory_filter_any()).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('removes one filter with its chip and every filter with "clear", keeping the name', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    await typeQuery('zo');
+    await choose(m.directory_label_formation(), 'ICM');
+    await choose(m.directory_label_post(), m.profile_post_alumni());
+    expect(chipKeys()).toEqual(['formation', 'post']);
+    document.querySelector<HTMLButtonElement>('[data-directory-chip="formation"]')!.click();
+    await settle();
+    expect(chipKeys()).toEqual(['post']);
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'zo', formation: undefined, post: 'ALUMNI' })
+    );
+    document.querySelector<HTMLButtonElement>('[data-directory-clear]')!.click();
+    await settle();
+    expect(chipKeys()).toEqual([]);
+    expect(document.querySelector('[data-directory-clear]')).toBeNull();
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'zo', post: undefined, formation: undefined })
+    );
+  });
+
+  it('draws the filters inline on a wide screen and no tray button', async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    expect(document.querySelector('[data-directory-inline]')).not.toBeNull();
+    expect(document.querySelector('[data-directory-filters]')).toBeNull();
+  });
+
+  it('draws only the campus control and a tray button on a phone, the tray holding the rest', async () => {
+    setNarrow(true);
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    expect(document.querySelector('[data-directory-inline]')).toBeNull();
+    expect(document.querySelector('[data-directory-campus]')).not.toBeNull();
+    expect(document.querySelector('[data-directory-sheet]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-directory-filters]')!.click();
+    await settle();
+    expect(document.querySelector('[data-directory-sheet]')).not.toBeNull();
+    search.mockResolvedValue({ users: [], total: 0 });
+    await choose(m.directory_label_formation(), 'FISA');
+    const apply = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === m.directory_filters_apply()
+    )!;
+    apply.click();
+    await settle();
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ formation: 'FISA' }));
+    expect(chipKeys()).toEqual(['formation']);
+  });
+
+  it("lists the reader's directory of associations, never the whole catalogue", async () => {
+    search.mockResolvedValue({ users: [], total: 0 });
+    await render();
+    expect(listDirectory).toHaveBeenCalledTimes(1);
+    expect(listAll).not.toHaveBeenCalled();
+    await choose(m.directory_label_association(), 'BDE');
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ associationId: 'a1' }));
+    expect(chipKeys()).toEqual(['associationId']);
   });
 });
