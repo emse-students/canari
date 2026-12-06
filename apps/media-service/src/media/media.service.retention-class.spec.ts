@@ -436,10 +436,50 @@ describe('observatory aggregates read through the live index', () => {
     // The tombstone is in no aggregate; the three live objects are.
     expect(observatory.byKind.reduce((n, k) => n + k.count, 0)).toBe(3);
     expect(observatory.owners.count).toBe(1);
+    // One owner is below the minimum cohort: no percentile that would be that person's total.
+    expect(observatory.owners.percentiles).toBeNull();
     expect(observatory.owners.unattributedCount).toBe(1);
     // The ephemeral object is due a window after its last read, so it is in a future bucket.
     expect(observatory.expiry.find((e) => e.bucket === 'overdue')?.count).toBe(0);
     expect(observatory.expiry.reduce((n, e) => n + e.count, 0)).toBe(1);
     expect(JSON.stringify(observatory)).not.toContain('member-who-must-not-leak');
+  });
+});
+
+describe('observatory expiry reads the sweep own clock', () => {
+  type Due = {
+    isDue: (entry: Entry, now: number) => boolean;
+    dueAtOf: (e: Entry) => number | null;
+  };
+  const due = () => serviceWith({}).service as unknown as Due;
+  const NOW = 1_800_000_000_000;
+
+  it('a written chat hold due exactly now is NOT due: the comparison is strict', () => {
+    const entry = {
+      createdAt: NOW - 1000,
+      lastAccessAt: NOW - 1000,
+      retentionClass: 'reel',
+      holds: { post: false, chat: { heldAt: NOW - 1000, dueAt: NOW } },
+    } as unknown as Entry;
+    const service = due();
+    expect(service.dueAtOf(entry)).toBe(NOW);
+    expect(service.isDue(entry, NOW)).toBe(false);
+    expect(service.isDue(entry, NOW + 1)).toBe(true);
+  });
+
+  it('a sweepable entry with no timestamp has no due time (NaN) and is NOT due, as before', () => {
+    const entry = { retentionClass: 'ephemeral' } as unknown as Entry;
+    const service = due();
+    expect(Number.isNaN(service.dueAtOf(entry))).toBe(true);
+    expect(service.isDue(entry, NOW)).toBe(false);
+  });
+
+  it('counts it as unknown in the observatory, not as a far-off expiry', async () => {
+    const { service } = serviceWith({
+      [UUID_CHAT]: { retentionClass: 'ephemeral', ownerId: 'x' } as unknown as Entry,
+    });
+    const { observatory } = await service.getStorageStats([]);
+    expect(observatory.expiry.find((e) => e.bucket === 'unknown')?.count).toBe(1);
+    expect(observatory.expiry.find((e) => e.bucket === 'later')?.count).toBe(0);
   });
 });

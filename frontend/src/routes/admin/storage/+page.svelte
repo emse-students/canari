@@ -121,6 +121,7 @@
     week1: () => m.admin_storage_expiry_week1(),
     week2: () => m.admin_storage_expiry_week2(),
     later: () => m.admin_storage_expiry_later(),
+    unknown: () => m.admin_storage_expiry_unknown(),
   };
 
   /** Bytes by kind: a kind with no object is absent from the answer, so it is absent here. */
@@ -336,7 +337,11 @@
                 }}
               />
             {:else}
-              <p class="text-text-muted text-sm">{m.admin_storage_owners_none()}</p>
+              <p class="text-text-muted text-sm">
+                {observatory.owners.count === 0
+                  ? m.admin_storage_owners_none()
+                  : m.admin_storage_owners_too_few({ min: observatory.owners.minCohort })}
+              </p>
             {/if}
             {#if observatory.owners.unattributedCount > 0}
               <p class="text-text-muted text-sm">

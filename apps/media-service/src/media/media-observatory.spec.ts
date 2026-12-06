@@ -4,6 +4,7 @@ import {
   kindOfClass,
   parisMonthOf,
   percentileNearestRank,
+  MIN_OWNER_COHORT,
 } from './media-observatory';
 
 beforeAll(() => Logger.overrideLogger(false));
@@ -81,6 +82,32 @@ describe('ObservatoryAccumulator', () => {
     expect(owners.histogram[4].upToBytes).toBeNull();
   });
 
+  it('withholds percentiles below the minimum cohort: one account total is a person', () => {
+    for (const owners of [1, 2, MIN_OWNER_COHORT - 1]) {
+      const acc = new ObservatoryAccumulator();
+      for (let i = 0; i < owners; i += 1) acc.add(obj({ ownerId: `o${i}`, bytes: 123 + i }));
+      const out = acc.finish().owners;
+      expect(out.count).toBe(owners);
+      expect(out.percentiles).toBeNull();
+      expect(out.minCohort).toBe(MIN_OWNER_COHORT);
+    }
+    const acc = new ObservatoryAccumulator();
+    for (let i = 0; i < MIN_OWNER_COHORT; i += 1) acc.add(obj({ ownerId: `o${i}`, bytes: 10 }));
+    expect(acc.finish().owners.percentiles).not.toBeNull();
+  });
+
+  it('counts a sweepable object with no usable timestamp as unknown, never as later', () => {
+    const acc = new ObservatoryAccumulator();
+    acc.add(obj({ dueAt: Number.NaN, bytes: 9 }));
+    const { expiry } = acc.finish();
+    expect(expiry.find((e) => e.bucket === 'unknown')).toEqual({
+      bucket: 'unknown',
+      count: 1,
+      bytes: 9,
+    });
+    expect(expiry.find((e) => e.bucket === 'later')?.count).toBe(0);
+  });
+
   it('counts objects with no owner apart, and reports no percentile for no owner', () => {
     const acc = new ObservatoryAccumulator();
     acc.add(obj({ ownerId: undefined, bytes: 40 }));
@@ -142,7 +169,16 @@ describe('ObservatoryAccumulator', () => {
       ['week1', 8],
       ['week2', 16],
       ['later', 32],
+      ['unknown', 0],
     ]);
+  });
+
+  it('leaves an object with no creation date out of the months instead of throwing', () => {
+    const acc = new ObservatoryAccumulator();
+    acc.add(obj({ createdAt: Number.NaN, bytes: 5 }));
+    const out = acc.finish();
+    expect(out.monthly).toEqual([]);
+    expect(out.byKind[0].bytes).toBe(5);
   });
 
   it('splits bytes by kind, largest first', () => {

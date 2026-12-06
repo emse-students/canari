@@ -1280,6 +1280,8 @@
   ],
   "admin_storage_redis_label": "Cache (Redis)",
   "admin_storage_unavailable": "Measurement unavailable.",
+  "admin_storage_expiry_unknown": "date unknown (not measured)",
+  "admin_storage_owners_too_few": "Not measured (too few accounts): percentiles are shown from {min} accounts, below that they would be one person's total.",
   "admin_storage_media_week_range": "{from}-{to} d",
   "admin_storage_media_week_current": "Last 7 days",
   "admin_storage_not_measured": "not measured",

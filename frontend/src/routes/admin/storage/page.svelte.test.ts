@@ -55,6 +55,7 @@ const observatory = {
   ],
   owners: {
     count: 5,
+    minCohort: 5,
     percentiles: { p50: 1000, p90: 5000, p99: 9000, max: 9000 },
     histogram: [
       { upToBytes: 1048576, owners: 4 },
@@ -140,4 +141,17 @@ it('says percentiles are not measured when no object names an account', async ()
     })
   );
   expect(target.textContent).toContain(m.admin_storage_owners_none());
+});
+
+it('says too few accounts when percentiles are withheld below the cohort, not "no account"', async () => {
+  const target = await render(
+    media({
+      observatory: {
+        ...observatory,
+        owners: { ...observatory.owners, count: 2, percentiles: null },
+      },
+    })
+  );
+  expect(target.textContent).toContain(m.admin_storage_owners_too_few({ min: 5 }));
+  expect(target.textContent).not.toContain(m.admin_storage_owners_none());
 });

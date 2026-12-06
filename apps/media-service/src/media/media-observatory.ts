@@ -57,7 +57,7 @@ export function kindOfClass(retentionClass: string | undefined, isPublic: boolea
 }
 
 /** Where an object's removal falls, in the order the chart draws them. */
-export type ExpiryBucketId = 'overdue' | 'day1' | 'day3' | 'week1' | 'week2' | 'later';
+export type ExpiryBucketId = 'overdue' | 'day1' | 'day3' | 'week1' | 'week2' | 'later' | 'unknown';
 
 const EXPIRY_BUCKETS: ReadonlyArray<{ id: ExpiryBucketId; upToMs: number }> = [
   { id: 'overdue', upToMs: 0 },
@@ -66,7 +66,15 @@ const EXPIRY_BUCKETS: ReadonlyArray<{ id: ExpiryBucketId; upToMs: number }> = [
   { id: 'week1', upToMs: 7 * DAY_MS },
   { id: 'week2', upToMs: 14 * DAY_MS },
   { id: 'later', upToMs: Infinity },
+  // Sweepable, but no usable timestamp: not measured, never a far-off date.
+  { id: 'unknown', upToMs: NaN },
 ];
+
+/**
+ * The smallest number of owners for which percentiles are shown. Below it a percentile (and the
+ * maximum) IS one individual's exact total, which the observatory never shows (charter, principle 3).
+ */
+export const MIN_OWNER_COHORT = 5;
 
 /** Upper bounds (exclusive, in bytes) of the per-owner histogram; the last bucket is open-ended. */
 const OWNER_BOUNDS: readonly number[] = [MB, 10 * MB, 100 * MB, GB];
@@ -109,7 +117,9 @@ export interface MediaObservatory {
   owners: {
     /** Distinct owners holding at least one live object. */
     count: number;
-    /** `null` when no object names an owner: the distribution was not measured. */
+    /** The cohort size under which percentiles are withheld. */
+    minCohort: number;
+    /** `null` below {@link MIN_OWNER_COHORT} owners: the distribution was not measured. */
     percentiles: OwnerPercentiles | null;
     histogram: OwnerBucket[];
     /** Live objects that name no owner (stored before 2026-08-11), counted apart from the owners. */
@@ -192,16 +202,24 @@ export class ObservatoryAccumulator {
       this.unattributedBytes += object.bytes;
     }
 
-    const month = parisMonthOf(object.createdAt);
-    const monthStat = this.months.get(month) ?? { month, count: 0, bytes: 0 };
-    monthStat.count += 1;
-    monthStat.bytes += object.bytes;
-    this.months.set(month, monthStat);
+    // An entry with no creation date is in no month (not measured), and must not throw: one bad
+    // entry would otherwise take the whole storage answer down.
+    if (Number.isFinite(object.createdAt)) {
+      const month = parisMonthOf(object.createdAt);
+      const monthStat = this.months.get(month) ?? { month, count: 0, bytes: 0 };
+      monthStat.count += 1;
+      monthStat.bytes += object.bytes;
+      this.months.set(month, monthStat);
+    }
 
     if (object.dueAt !== null) {
       const left = object.dueAt - object.now;
-      const bucket = EXPIRY_BUCKETS.find((b) => (b.id === 'overdue' ? left < 0 : left < b.upToMs));
-      const id = bucket?.id ?? 'later';
+      const bucket = Number.isFinite(left)
+        ? EXPIRY_BUCKETS.find(
+            (b) => b.id !== 'unknown' && (b.id === 'overdue' ? left < 0 : left < b.upToMs)
+          )
+        : undefined;
+      const id: ExpiryBucketId = Number.isFinite(left) ? (bucket?.id ?? 'later') : 'unknown';
       const stat = this.expiry.get(id) ?? { bucket: id, count: 0, bytes: 0 };
       stat.count += 1;
       stat.bytes += object.bytes;
@@ -237,8 +255,9 @@ export class ObservatoryAccumulator {
       byKind: [...this.kinds.values()].sort((a, b) => b.bytes - a.bytes),
       owners: {
         count: perOwner.length,
+        minCohort: MIN_OWNER_COHORT,
         percentiles:
-          perOwner.length === 0
+          perOwner.length < MIN_OWNER_COHORT
             ? null
             : {
                 p50: percentileNearestRank(perOwner, 50) as number,

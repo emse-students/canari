@@ -45,7 +45,7 @@ export interface MonthStat {
   bytes: number;
 }
 
-export type ExpiryBucketId = 'overdue' | 'day1' | 'day3' | 'week1' | 'week2' | 'later';
+export type ExpiryBucketId = 'overdue' | 'day1' | 'day3' | 'week1' | 'week2' | 'later' | 'unknown';
 
 export interface ExpiryStat {
   bucket: ExpiryBucketId;
@@ -57,6 +57,8 @@ export interface MediaObservatory {
   byKind: KindStat[];
   owners: {
     count: number;
+    /** Percentiles are withheld below this many accounts (charter, principle 3). */
+    minCohort: number;
     percentiles: OwnerPercentiles | null;
     histogram: OwnerBucket[];
     unattributedCount: number;

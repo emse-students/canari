@@ -644,18 +644,17 @@ is fed once per live, indexed object in that same pass and returns `observatory`
 | Series | Meaning |
 | --- | --- |
 | `byKind` | count and bytes per kind: `ephemeral` (chat attachments), `reel` (reel, chat-reel, reel-pending), `archive`, `public`, `association`, `other` (forms, posters, calendars), `unclassified` |
-| `owners` | distinct holders, `percentiles` (nearest-rank over per-owner byte sums; `null` when no object names an owner), a 5-bucket histogram (1 MB, 10 MB, 100 MB, 1 GB bounds), and the objects naming no owner counted apart |
+| `owners` | distinct holders, `percentiles` (nearest-rank over per-owner byte sums; `null` below `minCohort` = 5 owners, because with fewer a percentile or the maximum IS one person's exact total - charter principle 3), a 5-bucket histogram (1 MB, 10 MB, 100 MB, 1 GB bounds), and the objects naming no owner counted apart |
 | `monthly` | bytes by Paris month of creation of objects STILL stored, quiet months as measured zeros |
-| `expiry` | bytes by time left before the sweep (overdue, 1 d, 3 d, 7 d, 14 d, later), from `dueAtOf`, the one place a class's clock is read - `isDue` now compares it to now, so the chart and the sweep cannot disagree |
+| `expiry` | bytes by time left before the sweep (overdue, 1 d, 3 d, 7 d, 14 d, later, and `unknown` for a sweepable entry with no usable timestamp - `dueAtOf` gives `NaN`, which `isDue` reads as not due, exactly as before), from `dueAtOf`, the one place a class's clock is read - `isDue` now compares it to now, so the chart and the sweep cannot disagree |
 
 Objects missing from the index (`untracked*`) and tombstones that left an object behind keep their
 own lines ("out of the sweep's reach"); they are in no kind. The sizes come from the bucket listing,
 which knows every object, so older entries without a recorded `size` are still measured.
 
 **Not measured is not zero.** A server without `observatory` renders a "not measured" card and no
-chart; no owner means no percentiles; `BarChart` draws a `null` bar as a dashed empty slot.
+chart; too few owners means no percentiles ("too few accounts"); `BarChart` draws a `null` bar as a dashed empty slot.
 
-**Charts** are `lib/components/admin/BarChart.svelte` (columns or rows, a `sr-only` table twin per
-chart) beside the existing `LineChart`; colours are the validated `--chart-series-N` tokens of
+**Charts** are `lib/components/admin/BarChart.svelte` (columns or rows; a `role="group"` wrapper, the drawn bars `aria-hidden`, and a real `sr-only` table twin exposed to assistive tech - not under `role="img"`, whose children are presentational) beside the existing `LineChart`; colours are the validated `--chart-series-N` tokens of
 `app.css` (light and dark), one hue per kind, assigned by entity and never by rank
 (`lib/admin/storageObservatory.ts`). No chart dependency was added.

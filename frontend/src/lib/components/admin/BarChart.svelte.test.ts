@@ -83,3 +83,24 @@ it('says so when there is nothing to draw', () => {
   });
   expect(target.textContent).toContain('nothing');
 });
+
+it('exposes the table twin by role: the group is not an img and the table has no hidden ancestor', () => {
+  const target = render({
+    orientation: 'columns',
+    ariaLabel: 'Bytes per month',
+    notMeasuredLabel: 'not measured',
+    emptyLabel: 'nothing',
+    columnLabels: labels,
+    bars: [{ key: 'a', label: 'A', value: 10, valueLabel: '10 o' }],
+  });
+  const group = target.querySelector('[role="group"][aria-label="Bytes per month"]');
+  expect(group).not.toBeNull();
+  expect(target.querySelector('[role="img"]')).toBeNull();
+  const table = group!.querySelector('table')!;
+  expect(table).not.toBeNull();
+  expect(table.closest('[aria-hidden="true"]')).toBeNull();
+  // The drawn bars are hidden from assistive tech, so nothing is announced twice.
+  expect(
+    group!.querySelector('[data-testid="bar-chart-columns"]')!.closest('[aria-hidden="true"]')
+  ).not.toBeNull();
+});

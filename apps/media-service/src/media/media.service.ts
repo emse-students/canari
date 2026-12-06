@@ -3741,11 +3741,22 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * WHEN the sweep takes a sweepable entry (ms), or `null` for one it never takes. The ONE place a
+   * WHEN the sweep takes a sweepable entry (ms), or `null` for one it never takes, `NaN` for one it would take but whose timestamps are missing. The ONE place a
    * class's clock is read: {@link isDue} compares it to now and the observatory's "what expires when"
    * buckets it, so the chart and the sweep cannot disagree.
    */
   private dueAtOf(entry: MediaMetaEntry): number | null {
+    const dueAt = this.rawDueAtOf(entry);
+    if (dueAt !== null && !Number.isFinite(dueAt)) {
+      // An entry with no usable timestamp has no due time: NaN, which `isDue` reads as not due (as
+      // it always did) and the observatory counts as "unknown" rather than as a far-off expiry.
+      return Number.NaN;
+    }
+    return dueAt;
+  }
+
+  /** {@link dueAtOf} before the finiteness guard: the arithmetic of each class's clock. */
+  private rawDueAtOf(entry: MediaMetaEntry): number | null {
     if (!this.isSweepable(entry)) return null;
     // A written chat hold carries its own due time, fixed when it was placed.
     if (entry.holds?.chat) return entry.holds.chat.dueAt;

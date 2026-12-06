@@ -42,59 +42,63 @@
 {#if bars.length === 0}
   <p class="text-text-muted text-sm">{emptyLabel}</p>
 {:else}
-  <div role="img" aria-label={ariaLabel}>
-    {#if orientation === 'columns'}
-      <div class="flex h-36 items-end gap-1.5" data-testid="bar-chart-columns">
-        {#each bars as bar, i (bar.key)}
-          <div
-            class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
-            title="{bar.label}: {bar.value === null ? notMeasuredLabel : bar.valueLabel}"
-          >
-            <span class="text-text-main text-2xs max-w-full truncate font-bold">
-              {bar.value === null ? notMeasuredLabel : bar.valueLabel}
-            </span>
-            {#if bar.value === null}
-              <div class="border-cn-border h-3 w-full rounded-t-lg border border-dashed"></div>
-            {:else}
-              <div
-                class="w-full rounded-t-lg"
-                style="height: {percents[i]}%; background-color: {bar.color ??
-                  'var(--chart-series-1)'}"
-              ></div>
-            {/if}
-          </div>
-        {/each}
-      </div>
-      <div class="border-cn-border flex gap-1.5 border-t pt-1">
-        {#each bars as bar (bar.key)}
-          <span class="text-text-muted text-2xs min-w-0 flex-1 truncate text-center">
-            {bar.label}
-          </span>
-        {/each}
-      </div>
-    {:else}
-      <ul class="space-y-2" data-testid="bar-chart-rows">
-        {#each bars as bar, i (bar.key)}
-          <li class="space-y-1">
-            <div class="flex items-baseline justify-between gap-3 text-sm">
-              <span class="text-text-main font-semibold">{bar.label}</span>
-              <span class="text-text-muted">
+  <!-- A group, not an img: an img has presentational children and would hide the table twin. The
+       drawn bars are aria-hidden; the table below carries the same figures to assistive tech. -->
+  <div role="group" aria-label={ariaLabel}>
+    <div aria-hidden="true">
+      {#if orientation === 'columns'}
+        <div class="flex h-36 items-end gap-1.5" data-testid="bar-chart-columns">
+          {#each bars as bar, i (bar.key)}
+            <div
+              class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+              title="{bar.label}: {bar.value === null ? notMeasuredLabel : bar.valueLabel}"
+            >
+              <span class="text-text-main text-2xs max-w-full truncate font-bold">
                 {bar.value === null ? notMeasuredLabel : bar.valueLabel}
               </span>
-            </div>
-            <div class="bg-cn-border/40 h-2 w-full rounded-full">
-              {#if bar.value !== null}
+              {#if bar.value === null}
+                <div class="border-cn-border h-3 w-full rounded-t-lg border border-dashed"></div>
+              {:else}
                 <div
-                  class="h-full rounded-full"
-                  style="width: {percents[i]}%; background-color: {bar.color ??
+                  class="w-full rounded-t-lg"
+                  style="height: {percents[i]}%; background-color: {bar.color ??
                     'var(--chart-series-1)'}"
                 ></div>
               {/if}
             </div>
-          </li>
-        {/each}
-      </ul>
-    {/if}
+          {/each}
+        </div>
+        <div class="border-cn-border flex gap-1.5 border-t pt-1">
+          {#each bars as bar (bar.key)}
+            <span class="text-text-muted text-2xs min-w-0 flex-1 truncate text-center">
+              {bar.label}
+            </span>
+          {/each}
+        </div>
+      {:else}
+        <ul class="space-y-2" data-testid="bar-chart-rows">
+          {#each bars as bar, i (bar.key)}
+            <li class="space-y-1">
+              <div class="flex items-baseline justify-between gap-3 text-sm">
+                <span class="text-text-main font-semibold">{bar.label}</span>
+                <span class="text-text-muted">
+                  {bar.value === null ? notMeasuredLabel : bar.valueLabel}
+                </span>
+              </div>
+              <div class="bg-cn-border/40 h-2 w-full rounded-full">
+                {#if bar.value !== null}
+                  <div
+                    class="h-full rounded-full"
+                    style="width: {percents[i]}%; background-color: {bar.color ??
+                      'var(--chart-series-1)'}"
+                  ></div>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
     <table class="sr-only">
       <thead>
         <tr><th>{columnLabels.name}</th><th>{columnLabels.value}</th></tr>
