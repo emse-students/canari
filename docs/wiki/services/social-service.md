@@ -1864,7 +1864,18 @@ client the routes exist.
   it claims for are locked `FOR KEY SHARE` in the same statement, so a post a delete takes meanwhile
   gets no claim. It logs `[COMMENT-CLAIM] boot backfill: N comment(s) had no claim` at WARN when N is
   not zero (that names comments an older server wrote), debug when zero, and ERROR if the statement
-  fails (the boot goes on; the hole stays until the next start). A cleaner shape would claim in the
+  fails (the boot goes on; the hole stays until the next start). **The limit, said exactly:** social
+  deploys OVERLAP (`canari.deploy.replace=overlap`, [cicd](../cicd.md)): the new replica boots - and
+  runs the backfill - while the old one still serves, and the old one is stopped only after the proxy
+  moved to the new one and nothing is queued on it. A comment the OLD replica writes after the new
+  one's backfill ran, in that window, stays unclaimed until the NEXT boot of any replica (the next
+  deploy or restart); the same holds for an older container started later (a rollback). It matters
+  only when the old replica does not claim at write time, i.e. the deploy that FIRST ships this code
+  (and a rollback to before it): from then on every replica claims every comment itself, so the
+  window cannot open again. What an unclaimed comment costs is the hole this closes, for that
+  comment alone and until the next boot: its public id could be claimed by a copy on another post,
+  never a lost or altered comment. The migration does not remove it either (it runs BEFORE the
+  swap). A cleaner shape would claim in the
   database at write time (a trigger on `posts.comments`), which would also cover an older server, but
   it would run a jsonb diff inside every comment write for a hole the boot already closes.
 - **A comment that went stays gone** (`deletedAt`). `writeComments` itself retires the claim of every
@@ -1931,15 +1942,20 @@ client the routes exist.
   written for a post that is gone. **The account erasure obeys the same order**: it anonymises the
   claims (`ERASURE_CLAIM_STATEMENTS`) AFTER the scrub, and `CANDIDATE_POSTS_SQL` locks, in id order,
   every post naming one of the account's claims, so each claim row it writes is under its post's
-  lock. Run first, those updates held a claim while waiting for its post, the delete of the post
+  lock. **Before ANY row statement, `ERASURE_POST_LOCK_SQL` locks every post the erasure will write**
+  (its own, the ones whose mention column, `@[id]` token or reactions name it, its replays, the
+  candidates and the claim-named ones) in ONE id-ordered `FOR UPDATE`: the statements rewrite other
+  people's posts in scan order, which could otherwise circle with a second erasure or a reel-retention
+  pass (`comment-write.integration.spec.ts`). Run first, those updates held a claim while waiting for its post, the delete of the post
   holding it while its trigger waited for the claim: a deadlock (proven in
   `comment-write.integration.spec.ts`, which fails with `deadlock detected` under the old order).
   **The migration is HELD for the owner** (`-- canari:hold-for-owner`: the trigger body deletes, and
   `CREATE TRIGGER` holds SHARE ROW EXCLUSIVE on `posts` until COMMIT - through the whole backfill,
   the trigger being created first so a post deleted in between leaves no orphan claim - so every
   write to `posts` waits for it). Its cost is to be measured on dev, on the prod copy, before any
-  stable. Its backfill gives the comments of erased writers a claim carrying the deleted-account
-  sentinel, not NULL. The privacy register's row C5 states this.
+  stable. Its backfill (and the boot one) gives the comments of erased writers a claim
+  with NO writer (NULL, as the erasure leaves a claim), mapping both `[deleted]` and
+  `[deleted]:<row id>`. The privacy register's row C5 states this.
 - **Capability `queuedWrites`** in core-service's `/api/version`, always `true` from this release:
   an older estate drops the ids and answers the routes `404`, so the client queues a comment or an edit
   only once it reads `true` (until then it uploads from the composer, as before).

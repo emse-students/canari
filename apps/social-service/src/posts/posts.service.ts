@@ -47,7 +47,13 @@ import { REEL_MEDIA_EXPIRED, type ReelPurgeReason } from '../internal/reel-media
 import { singleMediaModeOf, singleMediaSql, type SingleMediaMode } from './full-screen-post-sql';
 import { publicationTime } from './publication-time';
 import { clientIdVerdict } from './post-client-id';
-import { enterEdit, markEditApplied, retireEdit } from './queued-edit';
+import {
+  assertEditNotWithdrawn,
+  enterEdit,
+  markEditApplied,
+  POST_EDIT_STALE,
+  retireEdit,
+} from './queued-edit';
 import { assertEditBase, type PostUpdateData } from './post-edit-base';
 import { violatesUniqueColumns } from '../common/pg-errors';
 import {
@@ -3297,7 +3303,7 @@ export class PostsService {
     // association never change) and the ownership of the media the edit adds (an HTTP call to the
     // media service) run on the pool, so the post row is never held across another service's answer
     // and no request holds one pooled connection while asking for a second.
-    await this.assertEditProofs(postId, userId, data, isGlobalAdmin);
+    const proven = await this.assertEditProofs(postId, userId, data, isGlobalAdmin);
     // ONE TRANSACTION, ONE CONNECTION: the claim, the post row lock, the save and the claim's
     // `appliedAt` commit or roll back together, so a failure after the save never leaves an edit
     // landed with its id unclaimed (a resend would 409 and a delete would say `landed: false`).
@@ -3314,7 +3320,7 @@ export class PostsService {
       if (editId && (await enterEdit(m, editId, postId, userId)) === 'replay') {
         return { post: locked, applied: false };
       }
-      const post = await this.applyPostUpdate(m, locked, userId, data, isGlobalAdmin);
+      const post = await this.applyPostUpdate(m, locked, userId, data, isGlobalAdmin, proven);
       if (editId) await markEditApplied(m, editId);
       return { post, applied: true };
     });
@@ -3326,26 +3332,34 @@ export class PostsService {
   /**
    * The proofs an edit owes that need no lock, read from the post as it stands (unlocked): 404 for
    * a post that is not there, 403 `POST_EDIT_PUBLISHER_ONLY` (`assertMayEdit`), and for a post's own
-   * edit (a reel's is its caption alone) the media it ADDS are the editor's (`assertOwnMedia`). The
-   * media the post already cites need no proof, so a post that changed meanwhile only makes this
-   * stricter, never laxer; the row itself is re-read under the lock by `applyPostUpdate`.
+   * edit (a reel's is its caption alone) the media it ADDS are the editor's (`assertOwnMedia`). A
+   * withdrawn queued edit is a 410 before anything else (`assertEditNotWithdrawn`).
+   *
+   * @returns the media ids PROVEN here: the ones the unlocked post already cited plus the ones just
+   * checked. The post may change before the lock (a concurrent edit removes M, this one re-adds it),
+   * so `applyPostUpdate` re-derives what the LOCKED post lacks and refuses any id outside this set
+   * rather than asking the media service while it holds the row.
    */
   private async assertEditProofs(
     postId: string,
     userId: string,
     data: PostUpdateData,
     isGlobalAdmin: boolean
-  ): Promise<void> {
+  ): Promise<ReadonlySet<string>> {
+    if (data.editId)
+      await assertEditNotWithdrawn(this.postRepo.manager, data.editId, postId, userId);
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) throw new NotFoundException('Post not found');
     await this.assertMayEdit(post, userId, isGlobalAdmin);
-    if (post.kind === 'reel' || post.kind === 'replay') return;
+    const proven = new Set(postMediaIds(post));
+    if (post.kind === 'reel' || post.kind === 'replay') return proven;
     const nextMedia = data.media ?? data.images;
-    if (nextMedia === undefined) return;
+    if (nextMedia === undefined) return proven;
     assertWithinPostAttachmentCap(nextMedia.length);
-    const already = new Set(postMediaIds(post));
-    const added = postMediaIds({ media: nextMedia }).filter((id) => !already.has(id));
+    const added = postMediaIds({ media: nextMedia }).filter((id) => !proven.has(id));
     await this.mediaRetention.assertOwnMedia(userId, added, 'post');
+    for (const id of added) proven.add(id);
+    return proven;
   }
 
   /**
@@ -3391,7 +3405,8 @@ export class PostsService {
     post: Post,
     userId: string,
     data: PostUpdateData,
-    isGlobalAdmin: boolean
+    isGlobalAdmin: boolean,
+    proven: ReadonlySet<string>
   ): Promise<Post> {
     const repo = m.getRepository(Post);
     // The editor's right and the proof of the media were asked before the lock (`assertEditProofs`).
@@ -3414,6 +3429,20 @@ export class PostsService {
     const nextMedia = data.media ?? data.images;
     if (nextMedia !== undefined) {
       assertWithinPostAttachmentCap(nextMedia.length);
+      // What the LOCKED post lacks must have been proven before the lock; an id outside that set
+      // means the post changed in between (another edit dropped it): refuse, never skip the proof.
+      const unproven = postMediaIds({ media: nextMedia }).filter(
+        (id) => !postMediaIds(post).includes(id) && !proven.has(id)
+      );
+      if (unproven.length > 0) {
+        this.logger.warn(
+          `[EDIT-QUEUE] post ${post.id.slice(0, 8)} changed between the proofs and the lock: ${unproven.length} media not proven, edit refused`
+        );
+        throw new ConflictException({
+          code: POST_EDIT_STALE,
+          message: 'This post changed while the edit was sent',
+        });
+      }
       post.media = nextMedia;
     }
 

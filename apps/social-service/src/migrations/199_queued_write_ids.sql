@@ -30,7 +30,7 @@
 -- No content, no text: an id, the post it names, who wrote it and when. `userId` is emptied by the
 -- erasure of the account (the row stays while the post does, so an id stays unique and retired). The
 -- backfill below claims the comments of ERASED writers too: their stored `userId` is the
--- deleted-account sentinel, so the claim carries that sentinel, not NULL.
+-- deleted-account sentinel, which the backfill writes as NULL, as the erasure does on a claim.
 --
 -- canari:hold-for-owner: a trigger body that DELETEs, and a write lock on `posts` held for the whole
 -- backfill (see LOCKS). Held until the cost is measured on dev, on the prod copy, before any stable.
@@ -88,8 +88,12 @@ CREATE TRIGGER posts_forget_queued_write_ids
 
 -- The comments that exist now: one claim each, live, naming the post and its writer. A legacy id
 -- that is not a uuid cannot collide with a claim (the column is a uuid), so it is skipped.
+-- An erased writer's comment stores the deleted-account sentinel as its userId while the erasure
+-- writes NULL on a claim, so the sentinel (`[deleted]`, or `[deleted]:<row id>`) is claimed as NULL.
 INSERT INTO comment_client_ids (id, "postId", "userId")
-SELECT (c->>'id')::uuid, p.id, c->>'userId'
+SELECT (c->>'id')::uuid, p.id,
+       CASE WHEN c->>'userId' = '[deleted]' OR c->>'userId' LIKE '[deleted]:%'
+            THEN NULL ELSE c->>'userId' END
   FROM posts p
   CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(p.comments) = 'array' THEN p.comments ELSE '[]'::jsonb END

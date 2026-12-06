@@ -7,6 +7,7 @@
  * `docs/wiki/frontend/modules/posts.md#the-other-composers-on-the-same-queue`.
  */
 import type { CreatePostPayload, PostMediaRef } from '$lib/posts/api';
+import type { InstitutionReach } from '$lib/posts/institutionReach';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import type { PublishQueueDeps } from './publishQueue';
 import type { QueuedPost } from './publishQueueStore';
@@ -97,14 +98,66 @@ export interface ServedPostFacts {
   markdown?: string | null;
   media?: Array<{ mediaId: string }> | null;
   images?: Array<{ mediaId: string }> | null;
+  studentsOnly?: boolean | null;
+  reach?: InstitutionReach | null;
+  attachedFormId?: string | null;
+  linkedCalendarEventId?: string | null;
+  scheduledAt?: string | null;
+  polls?: Array<{ question: string; options: Array<{ label: string }> }> | null;
 }
 
-/** Whether `edit` (a queued edit) is on `served`: its text, and every media it uploaded. */
+/** The scalar fields an edit may carry besides its text, each compared as stored or as null. */
+const EDIT_SCALAR_FIELDS = ['studentsOnly', 'attachedFormId', 'linkedCalendarEventId'] as const;
+
+/** Two reaches as the same choice: the same public and the same spaces, in any order. */
+function sameReach(a: InstitutionReach | null, b: InstitutionReach | null): boolean {
+  if (!a || !b) return a === b;
+  const spaces = (r: InstitutionReach) => r.spaces.map((s) => `${s.formation}|${s.campus}`).sort();
+  return a.public === b.public && JSON.stringify(spaces(a)) === JSON.stringify(spaces(b));
+}
+
+/** Two instants as the same moment, whatever the notation each side used. */
+function sameInstant(a: string | null, b: string | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  const [x, y] = [Date.parse(a), Date.parse(b)];
+  return !Number.isNaN(x) && x === y;
+}
+
+/**
+ * Whether `edit` (a queued edit) is on `served`: EVERY field it carries - its text, its media (every
+ * one it uploaded), its reach, its audience, its form and event links, its schedule and its polls.
+ * A field the edit does not carry is not compared (absent leaves it as stored). An edit that only
+ * changed the reach is on the post only when the reach is there: comparing the text alone would call
+ * it landed and discard nothing while the change was lost.
+ */
 function editIsOn(edit: QueuedPost, served: ServedPostFacts, uploaded: string[]): boolean {
-  const payload = (edit as { payload?: { markdown?: string } }).payload;
-  if (!payload || (served.markdown ?? '') !== (payload.markdown ?? '')) return false;
+  const payload = (edit as { payload?: Record<string, unknown> }).payload;
+  if (!payload || (served.markdown ?? '') !== ((payload.markdown as string | undefined) ?? '')) {
+    return false;
+  }
   const held = new Set((served.media ?? served.images ?? []).map((r) => r.mediaId));
-  return uploaded.every((id) => held.has(id));
+  if (!uploaded.every((id) => held.has(id))) return false;
+  for (const field of EDIT_SCALAR_FIELDS) {
+    if (payload[field] === undefined) continue;
+    if ((served[field] ?? null) !== (payload[field] ?? null)) return false;
+  }
+  if (payload.reach !== undefined) {
+    if (!sameReach(served.reach ?? null, (payload.reach as InstitutionReach | null) ?? null)) {
+      return false;
+    }
+  }
+  if (payload.scheduledAt !== undefined) {
+    if (!sameInstant(served.scheduledAt ?? null, (payload.scheduledAt as string | null) ?? null)) {
+      return false;
+    }
+  }
+  if (Array.isArray(payload.polls)) {
+    const shape = (polls: Array<{ question: string; options: Array<{ label: string }> }>) =>
+      JSON.stringify(polls.map((p) => [p.question, p.options.map((o) => o.label)]));
+    if (shape(served.polls ?? []) !== shape(payload.polls as never)) return false;
+  }
+  return true;
 }
 
 /**

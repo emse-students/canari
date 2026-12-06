@@ -83,6 +83,34 @@ export async function enterEdit(
   return verdict;
 }
 
+/**
+ * Refuses, before any other proof is asked, the PATCH of an edit that was withdrawn: it must never
+ * land and it is a 410 whatever else is wrong with it. The withdrawal deleted the edit's media, so
+ * without this a late PATCH met the media-ownership check first and was refused (and logged) as an
+ * ownership failure it is not. An unlocked read: the claim is read again under its lock by
+ * {@link enterEdit}, which stays the arbiter; this only names the cause early and truthfully.
+ *
+ * @throws GoneException when the id is retired for this writer and post.
+ */
+export async function assertEditNotWithdrawn(
+  m: ClaimQuery,
+  editId: string,
+  postId: string,
+  userId: string
+): Promise<void> {
+  const rows = (await m.query(
+    `SELECT "postId", "userId", "appliedAt", "retiredAt" FROM queued_edit_ids WHERE id = $1`,
+    [editId]
+  )) as EditClaim[];
+  const claim = rows[0];
+  if (claim?.retiredAt && claim.postId === postId && claim.userId === userId) {
+    logger.log(
+      `[EDIT-QUEUE] edit ${editId.slice(0, 8)}: a PATCH arrived after its withdrawal - 410, nothing checked or applied`
+    );
+    throw new GoneException('This edit was withdrawn');
+  }
+}
+
 /** Marks the claim applied, in the transaction that saved the edit. */
 export async function markEditApplied(m: ClaimQuery, editId: string): Promise<void> {
   await m.query(`UPDATE queued_edit_ids SET "appliedAt" = now() WHERE id = $1`, [editId]);

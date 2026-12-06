@@ -1189,6 +1189,28 @@ export const WRITE_SCRUBBED_POST_SQL = `UPDATE posts
         polls = COALESCE(NULLIF($3::jsonb, 'null'::jsonb), polls)
   WHERE id = $1`;
 
+/**
+ * EVERY post the erasure will write, locked in id order BEFORE any statement writes one. The row
+ * statements rewrite other people's posts in scan order (a mention, an `@[id]` token, a reaction,
+ * a replay, a deleted author's post) and the scrub then locks the candidates in id order: two
+ * erasures, or an erasure and a reel-retention pass, each holding a post the other still wanted
+ * could wait in a circle (`40P01`). One id-ordered `FOR UPDATE` over the union of every predicate
+ * makes the order the same for everyone. `$1` is the account, `$2` {@link jsonStringLikePattern},
+ * `$3` {@link mentionLikePattern}: the same predicates as the statements and
+ * {@link CANDIDATE_POSTS_SQL}, which then re-locks what is already held.
+ */
+export const ERASURE_POST_LOCK_SQL = `SELECT id FROM posts
+  WHERE "authorId" = $1
+     OR lower($1) = ANY(string_to_array(lower(mentions), ','))
+     OR position(lower('@[' || $1 || ']') in lower(markdown)) > 0
+     OR reactions ? $1
+     OR (kind = 'replay' AND "liveId" IN (SELECT id FROM lives WHERE "broadcasterId" = $1))
+     OR comments::text LIKE $2 OR polls::text LIKE $2 OR comments::text ILIKE $3
+     OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $1
+               UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $1)
+  ORDER BY id
+  FOR UPDATE`;
+
 /** A stored comment. The column is `jsonb`, so the shape is open. */
 type StoredComment = Record<string, any> & {
   id: string;
@@ -1647,6 +1669,12 @@ export async function eraseSocialRows(
   const cartesParams = [userId, jsonStringLikePattern(userId)];
   await db.read(ERASURE_CARTE_SPACES_LOCK_SQL, cartesParams);
   await db.read(ERASURE_CARTES_LOCK_SQL, cartesParams);
+  // Every post it will write, in id order, before the first statement writes one.
+  await db.read(ERASURE_POST_LOCK_SQL, [
+    userId,
+    jsonStringLikePattern(userId),
+    mentionLikePattern(userId),
+  ]);
   const pinsRemoved = await db.read<{ id: string; channelId: string }>(ERASED_PINS_SQL, [userId]);
   const liveCashiersErased = await db.read<{ associationId: string; vendorToken: string }>(
     LIVE_CASHIERS_SQL,

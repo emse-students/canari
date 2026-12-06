@@ -27,6 +27,7 @@ import { claimUnclaimedComments } from './comment-client-id';
 import {
   CANDIDATE_POSTS_SQL,
   ERASURE_CLAIM_STATEMENTS,
+  ERASURE_POST_LOCK_SQL,
   WRITE_SCRUBBED_POST_SQL,
   eraseSocialRows,
   type ErasureDb,
@@ -124,6 +125,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     await client.query(`
       CREATE TABLE ${schema}.users (id varchar PRIMARY KEY, "displayName" varchar,
         "firstName" varchar, "lastName" varchar);
+      CREATE TABLE ${schema}.lives (id uuid PRIMARY KEY, "broadcasterId" varchar);
       CREATE TABLE ${schema}.post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
         "commentId" varchar(255), text varchar NOT NULL);
     `);
@@ -886,7 +888,10 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
      * `afterClaims` runs right after the claims' statements ran - the point where the old order held
      * the claim rows and had not locked the post yet.
      */
-    const eraseWith = async (afterClaims: () => Promise<void>) => {
+    const eraseWith = async (
+      afterClaims: () => Promise<void>,
+      afterPostLock: () => Promise<void> = async () => undefined
+    ) => {
       const conn = new Client({ connectionString: URL });
       await conn.connect();
       try {
@@ -900,8 +905,14 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
             if (claimSql.has(sql)) await afterClaims();
             return n;
           },
-          read: async <T>(sql: string, params: unknown[]) =>
-            sql === CANDIDATE_POSTS_SQL ? ((await conn.query(sql, params)).rows as T[]) : [],
+          read: async <T>(sql: string, params: unknown[]) => {
+            if (sql === ERASURE_POST_LOCK_SQL) {
+              const rows = (await conn.query(sql, params)).rows as T[];
+              await afterPostLock();
+              return rows;
+            }
+            return sql === CANDIDATE_POSTS_SQL ? ((await conn.query(sql, params)).rows as T[]) : [];
+          },
         };
         await eraseSocialRows(db, ERASED);
         await conn.query('COMMIT');
@@ -970,6 +981,40 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       await contender;
       expect((await claimOf(commentId))?.userId ?? null).toBeNull();
     });
+
+    it('every post the erasure will write is locked in id order BEFORE the first statement writes one', async () => {
+      // Another person's posts the row statements would rewrite in scan order: a reaction, a
+      // mention token, a mention column. All three are held at the point the lock read returns.
+      const reacted = EP('10');
+      const tokened = EP('11');
+      const mentioned = EP('12');
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, reactions) VALUES ($1, 'author', '', $2)`,
+        [reacted, JSON.stringify({ [ERASED]: 'like' })]
+      );
+      await client.query(`INSERT INTO posts (id, "authorId", markdown) VALUES ($1, 'author', $2)`, [
+        tokened,
+        `hi @[${ERASED}]`,
+      ]);
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, mentions) VALUES ($1, 'author', '', $2)`,
+        [mentioned, `other,${ERASED}`]
+      );
+      const contenders: Promise<unknown>[] = [];
+      await eraseWith(
+        async () => undefined,
+        async () => {
+          for (const id of [reacted, tokened, mentioned]) {
+            contenders.push(
+              ds.query(`UPDATE posts SET markdown = markdown || '.' WHERE id = $1`, [id])
+            );
+          }
+          await queuedOnLock(3);
+        }
+      );
+      await Promise.all(contenders);
+      expect(contenders).toHaveLength(3);
+    });
   });
 
   describe('the boot backfill claims what an older server wrote', () => {
@@ -991,6 +1036,27 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       await seed(b, [{ id, userId: 'u2', text: 'copy', parentId: null }]);
       await claimUnclaimedComments(ds.manager);
       expect([a, b]).toContain((await claimOf(id))!.postId);
+    });
+
+    it('an erased writer comment is claimed with no writer, as the erasure leaves a claim', async () => {
+      const postId = '40000000-0000-4000-8000-000000000305';
+      const plain = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5f05';
+      const rowForm = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5f06';
+      const migrated = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5f07';
+      await seed(postId, [
+        { id: plain, userId: '[deleted]', text: 'gone', parentId: null },
+        { id: rowForm, userId: '[deleted]:42', text: 'gone too', parentId: null },
+      ]);
+      await claimUnclaimedComments(ds.manager);
+      expect((await claimOf(plain))?.userId ?? null).toBeNull();
+      expect((await claimOf(rowForm))?.userId ?? null).toBeNull();
+      expect(await claimOf(plain)).toMatchObject({ postId });
+      // The migration's own backfill says the same.
+      await seed('40000000-0000-4000-8000-000000000306', [
+        { id: migrated, userId: '[deleted]', text: 'gone', parentId: null },
+      ]);
+      await client.query(MIGRATION_199);
+      expect(await claimOf(migrated)).toMatchObject({ userId: null });
     });
   });
 
@@ -1026,6 +1092,73 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       expect(
         (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [postId])).rows[0].markdown
       ).toBe('before');
+    });
+  });
+
+  describe('the proofs of an edit and the lock', () => {
+    const assertOwnMedia = jest.fn((_u: string, _ids: string[], _k: string) => Promise.resolve());
+    const build = () =>
+      new PostsService(
+        ds.getRepository(Post),
+        { setex: jest.fn(), get: jest.fn(), incr: jest.fn(), deleteByPattern: jest.fn() } as never,
+        {} as never,
+        {} as never,
+        { resolveMentionedUserIds: () => [] } as never,
+        {
+          assertOwnMedia,
+          deleteWithdrawnMedia: jest.fn(() =>
+            Promise.resolve({ deleted: 1, absent: 0, cited: 0, refused: 0, notTaken: [] })
+          ),
+        } as never
+      );
+    const media = (mediaId: string) => ({ mediaId, kind: 'image' });
+
+    it('a PATCH of a withdrawn edit is a 410 before the media proof, never an ownership refusal', async () => {
+      const posts = build();
+      const postId = '40000000-0000-4000-8000-000000000401';
+      const editId = '6b2f9c7e-4e8d-4a1b-8c23-7e8f90123c01';
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, comments) VALUES ($1, 'u1', 'before', '[]')`,
+        [postId]
+      );
+      await posts.withdrawEdit(postId, editId, 'u1', ['up-1']);
+      assertOwnMedia.mockClear();
+      // The withdrawal deleted the media: the ownership proof would now refuse.
+      assertOwnMedia.mockRejectedValueOnce(new Error('media not yours or gone'));
+      await expect(
+        posts.updatePost(postId, 'u1', {
+          markdown: 'after',
+          media: [media('up-1')],
+          editId,
+        } as never)
+      ).rejects.toBeInstanceOf(GoneException);
+      expect(assertOwnMedia).not.toHaveBeenCalled();
+      assertOwnMedia.mockReset();
+      assertOwnMedia.mockImplementation(() => Promise.resolve());
+    });
+
+    it('a media the post lost before the lock is proven again, never skipped', async () => {
+      const posts = build();
+      const postId = '40000000-0000-4000-8000-000000000402';
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, images, comments) VALUES ($1, 'u1', 'now', '[]', '[]')`,
+        [postId]
+      );
+      // The proofs ran against a post that still cited M; a concurrent edit removed it before the
+      // lock. This edit re-adds M, which nothing proved for the editor.
+      jest
+        .spyOn(posts as unknown as { assertEditProofs(): Promise<Set<string>> }, 'assertEditProofs')
+        .mockResolvedValueOnce(new Set<string>());
+      await expect(
+        posts.updatePost(postId, 'u1', { markdown: 'again', media: [media('m-1')] } as never)
+      ).rejects.toMatchObject({ response: { code: 'POST_EDIT_STALE' } });
+      takeLogged(
+        'warn',
+        /^\[EDIT-QUEUE\] post 40000000 changed between the proofs and the lock: 1 media not proven, edit refused$/
+      );
+      expect(
+        (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [postId])).rows[0].markdown
+      ).toBe('now');
     });
   });
 });

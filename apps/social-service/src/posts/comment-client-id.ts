@@ -167,7 +167,10 @@ export function isClaimableCommentId(id: string): boolean {
 export async function claimUnclaimedComments(m: ClaimQuery): Promise<number> {
   const rows = (await m.query(
     `WITH wanted AS (
-       SELECT (c->>'id')::uuid AS id, p.id AS post, c->>'userId' AS u
+       SELECT (c->>'id')::uuid AS id, p.id AS post,
+              -- An erased writer's comment carries the deleted-account sentinel; its claim, NULL.
+              CASE WHEN c->>'userId' = '[deleted]' OR c->>'userId' LIKE '[deleted]:%'
+                   THEN NULL ELSE c->>'userId' END AS u
          FROM posts p
          CROSS JOIN LATERAL jsonb_array_elements(
            CASE WHEN jsonb_typeof(p.comments) = 'array' THEN p.comments ELSE '[]'::jsonb END

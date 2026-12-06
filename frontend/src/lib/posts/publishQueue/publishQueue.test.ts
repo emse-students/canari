@@ -1510,7 +1510,8 @@ function queueEditRecord(
   store: ReturnType<typeof memoryStore>,
   id: string,
   n: number,
-  queuedAt = 1
+  queuedAt = 1,
+  extra: Record<string, unknown> = {}
 ) {
   store.posts.set(id, {
     kind: 'edit',
@@ -1519,7 +1520,7 @@ function queueEditRecord(
     postId: 'post-9',
     keep: [{ type: 'image', mediaId: 'old-1', key: 'k', iv: 'i', mimeType: 'image/webp', size: 5 }],
     base: { markdown: 'text before', mediaIds: ['old-1'] },
-    payload: { markdown: 'edited text' },
+    payload: { markdown: 'edited text', ...extra },
     media: Array.from({ length: n }, (_, i) => ({
       name: `e${i}.jpg`,
       type: 'image/jpeg',
@@ -1729,6 +1730,37 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
       expect(r.landedEdits).toEqual([served]);
       expect(r.store.posts.size).toBe(0);
       expect(r.capabilityAsked).toBe(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a bare 404 on an EDIT withdrawal: an edit that changed ONLY the reach is not landed while the reach is not there', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const reachOf = (pub: 'all' | 'students') => ({
+        spaces: [{ formation: 'ISMIN', campus: 'Gardanne' }],
+        public: pub,
+      });
+      const withReach = (reach: ReturnType<typeof reachOf>) => ({
+        markdown: 'edited text',
+        media: [{ mediaId: 'old-1' }, { mediaId: 'm-e0.webp-1' }],
+        reach,
+      });
+      const stale = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-4', 1, 1, { reach: reachOf('all') }),
+        'w-4',
+        withReach(reachOf('students'))
+      );
+      // Text and media are on the post, the reach is not: the edit did not land.
+      expect(stale.landedEdits).toEqual([]);
+      const applied = withReach(reachOf('all'));
+      const done = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-5', 1, 1, { reach: reachOf('all') }),
+        'w-5',
+        applied
+      );
+      expect(done.landedEdits).toEqual([applied]);
     } finally {
       accused.mockRestore();
     }
