@@ -51,28 +51,42 @@ export function graineClearColumns(session: StoredGraineSession): GraineClearCol
 }
 
 /**
+ * A stored floor as a number, whatever the backend handed back: SQLite may answer a string or a
+ * null, and `Number(null)` would be 0 by luck while `Number(undefined)` is NaN - a floor no
+ * comparison ever matches. ONE coercion, used by the decoder and the write's judgement alike, so the
+ * two cannot read one row as two floors.
+ */
+export function storedFirstIndex(value: unknown): number {
+  return Number(value) || 0;
+}
+
+/**
  * Why a write of a received session may NOT land on the row the store holds now, or null when it
  * may - the one judgement both backends make inside the write's own transaction
  * ({@link GraineWriteExpectation}).
  *
  * A received session is written by read-modify-writes (`storeIncomingSeed`): its first save after a
- * read that found nothing, and each lower floor after a read of the row. Another writer landing in
- * between would be overwritten - a higher floor put back over a lower one - so the write lands only
- * while the row is what the caller read. `held` is the row's clear columns as the backend returned
- * them (undefined: no row), coerced here so the two backends cannot disagree.
+ * read that found nothing, the replacement of a row it could not open, and each lower floor after a
+ * read of the row. Another writer landing in between would be overwritten - a higher floor put back
+ * over a lower one, or a purged row brought back - so the write lands only while the row is what the
+ * caller read. `held` is the row's clear columns and IV (base64) as the backend returned them
+ * (undefined: no row), coerced here so the two backends cannot disagree.
  */
 export function graineWriteRefusal(
   expect: GraineWriteExpectation,
-  held: { firstIndex?: unknown; sentCount?: unknown } | undefined
+  held: { firstIndex?: unknown; sentCount?: unknown; ivB64?: string } | undefined
 ): string | null {
   if (expect.kind === 'absent') {
     return held === undefined
       ? null
-      : `the session is already held (floor ${Number(held.firstIndex)}) - another writer stored it since it was read`;
+      : `the session is already held (floor ${storedFirstIndex(held.firstIndex)}) - another writer stored it since it was read`;
   }
   if (held === undefined) return 'the row is gone since it was read';
+  if (expect.kind === 'unreadable') {
+    return held.ivB64 === expect.ivWas ? null : 'the row was rewritten since it was read';
+  }
   if (held.sentCount != null) return `the row now carries a sent count (${held.sentCount})`;
-  const floor = Number(held.firstIndex);
+  const floor = storedFirstIndex(held.firstIndex);
   if (floor !== expect.floorWas) {
     return `its floor moved from ${expect.floorWas} to ${floor} since it was read`;
   }
@@ -165,7 +179,7 @@ export function decodeGraineSession(
     workspaceId: String(row.workspaceId),
     channelId: String(row.channelId),
     senderId: String(row.senderId),
-    firstIndex: Number(row.firstIndex) || 0,
+    firstIndex: storedFirstIndex(row.firstIndex),
     createdAt: Number(row.createdAt) || 0,
     sentCount: Number.isFinite(sentCount) ? sentCount : undefined,
     distributionEpoch: Number.isFinite(distributionEpoch) ? distributionEpoch : undefined,

@@ -128,6 +128,7 @@ export const NOT_A_MESSAGE_WRITE: readonly string[] = [
   'saveGraineSession',
   'getGraineSessions',
   'getGraineSession',
+  'readGraineSession',
   'getGraineSessionsForWorkspace',
   'countGraineSessionsForWorkspace',
   'deleteGraineSessionsForWorkspace',

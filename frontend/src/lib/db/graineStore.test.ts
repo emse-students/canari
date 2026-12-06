@@ -106,7 +106,7 @@ describe('Graine sessions in IndexedDB', () => {
     });
     await expect(late).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('moved from 50 to 10'));
+    expect(info).not.toHaveBeenCalled();
 
     // A row this device minted is never overwritten by a copy, whatever its floor.
     await storage.saveGraineSession(session({ sessionId: 'sess-own', sentCount: 3 }), KEY);
@@ -158,8 +158,56 @@ describe('Graine sessions in IndexedDB', () => {
     );
     await expect(second).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('already held (floor 10)'));
+    expect(info).not.toHaveBeenCalled();
     info.mockRestore();
+  });
+
+  it('carries the reason of a refusal on its type', async () => {
+    const storage = await freshStorage();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, {
+        kind: 'floor',
+        floorWas: 50,
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('moved from 50 to 10') });
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, {
+        kind: 'absent',
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('already held (floor 10)') });
+  });
+
+  it('tells a row it cannot open from no row, and replaces only that same seal', async () => {
+    const storage = await freshStorage();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+    await storage.saveGraineSession(session({ firstIndex: 50 }), OTHER_KEY);
+    const read = await storage.readGraineSession('sess-1', KEY);
+    if (read.kind !== 'unreadable') throw new Error(`expected an unreadable row, got ${read.kind}`);
+
+    const replace = { kind: 'unreadable', ivWas: read.ivB64 } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'held',
+      session: session({ firstIndex: 10 }),
+    });
+    // The seal it was read at is gone: a second replacement read at it is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    // A row purged since the read is not brought back.
+    await storage.deleteGraineSessions(['sess-1']);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('gone') });
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
   });
 
   it('round-trips the distribution frame a sender keeps with its session', async () => {

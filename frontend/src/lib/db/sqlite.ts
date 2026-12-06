@@ -11,6 +11,7 @@ import {
 import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readState';
 import { OutboxEntryWrittenAloneError } from '$lib/utils/chat/messageWrittenError';
 import type {
+  GraineSessionRead,
   GraineWriteExpectation,
   MessageMove,
   MessageRowStanding,
@@ -75,6 +76,7 @@ import {
   decodeGraineSession,
   encodeGraineSensitive,
   graineWriteRefusal,
+  storedFirstIndex,
   graineClearColumns,
   toEncryptedGraineRow,
 } from './graineCodec';
@@ -2325,7 +2327,7 @@ export class SqliteStorage implements IStorage {
       workspaceId: String(row.workspace_id),
       channelId: String(row.channel_id),
       senderId: String(row.sender_id),
-      firstIndex: Number(row.first_index) || 0,
+      firstIndex: storedFirstIndex(row.first_index),
       createdAt: rowTimestampMs(row.created_at),
       sentCount: row.sent_count ?? undefined,
       distributionEpoch: row.distribution_epoch ?? undefined,
@@ -2442,9 +2444,15 @@ export class SqliteStorage implements IStorage {
   /**
    * The received-session half of {@link saveGraineSession}: ONE statement, so it lands only while
    * the row is what the caller read - absent for a first save (`INSERT ... ON CONFLICT DO NOTHING`),
-   * a RECEIVED row (no `sent_count`) at the floor it was read at for a lower floor (`UPDATE ...
-   * WHERE`). Anything else is refused, nothing written, judged by `graineWriteRefusal` - the same
-   * judgement IndexedDB makes in its transaction.
+   * the same seal for the replacement of an unreadable row (`UPDATE ... WHERE iv = $n`), a RECEIVED
+   * row (no `sent_count`) at the floor it was read at for a lower floor (`UPDATE ... WHERE`).
+   * Anything else is refused, nothing written, judged by `graineWriteRefusal` - the same judgement
+   * IndexedDB makes in its transaction.
+   *
+   * The refusal is READ BACK, never assumed from `rowsAffected`: a row that still matches the
+   * expectation after a statement that changed nothing is a count the driver did not report (or a
+   * write that slipped between the statement and the read), and re-running on it could repeat for
+   * ever - so it is an error that ACCUSES, thrown as something no caller re-runs on.
    */
   private async writeReceivedGraineSession(
     c: GraineClearColumns,
@@ -2463,6 +2471,8 @@ export class SqliteStorage implements IStorage {
       uint8ToBase64(encrypted.iv),
       uint8ToBase64(encrypted.cipherText),
     ];
+    const update = `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
+         created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10`;
     const result =
       expect.kind === 'absent'
         ? await this.db.execute(
@@ -2472,26 +2482,35 @@ export class SqliteStorage implements IStorage {
              ON CONFLICT(session_id) DO NOTHING`,
             values
           )
-        : await this.db.execute(
-            `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
-               created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10
-             WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
-            [...values, expect.floorWas]
-          );
+        : expect.kind === 'unreadable'
+          ? await this.db.execute(`${update} WHERE session_id = $1 AND iv = $11`, [
+              ...values,
+              expect.ivWas,
+            ])
+          : await this.db.execute(
+              `${update} WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
+              [...values, expect.floorWas]
+            );
     if ((result?.rowsAffected ?? 0) > 0) return;
     const rows: any[] = await this.db.select(
-      'SELECT first_index, sent_count FROM graine WHERE session_id = $1',
+      'SELECT first_index, sent_count, iv FROM graine WHERE session_id = $1',
       [c.sessionId]
     );
     const held = rows[0]
-      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count }
+      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count, ivB64: rows[0].iv }
       : undefined;
-    // Not an accusation: another copy of the same seed was stored first. The caller re-reads and
-    // judges again.
-    console.info(
-      `[GRAINE] session ${c.sessionId} not written: ${graineWriteRefusal(expect, held) ?? 'the row changed under the write'}`
-    );
-    throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`);
+    const why = graineWriteRefusal(expect, held);
+    if (why === null) {
+      console.error(
+        `[GRAINE] session ${c.sessionId}: the write changed no row, yet the row still matches what it was written under (rowsAffected ${String(result?.rowsAffected)}) - the driver's count is not to be trusted here`
+      );
+      throw new Error(
+        `the Graine session ${c.sessionId}: a write the store neither made nor refused`
+      );
+    }
+    // Not logged here: another copy of the same seed was stored first. The reason rides on the
+    // type, and the caller says it once, with what it does next.
+    throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`, why);
   }
 
   /** Every session known for a channel, newest first. See {@link IStorage.getGraineSessions}. */
@@ -2513,6 +2532,25 @@ export class SqliteStorage implements IStorage {
     if (rows.length === 0) return null;
     const decoded = await this.decodeGraineRows(rows, deviceKeyB64);
     return decoded[0] ?? null;
+  }
+
+  /** One session by id, an unreadable row told from no row. See {@link IStorage.readGraineSession}. */
+  async readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead> {
+    const rows: any[] = await this.db.select('SELECT * FROM graine WHERE session_id = $1', [
+      sessionId,
+    ]);
+    const row = rows[0];
+    if (!row) return { kind: 'absent' };
+    try {
+      const payload = await decryptData(
+        base64ToUint8(row.cipher_text),
+        base64ToUint8(row.iv),
+        deviceKeyB64
+      );
+      return { kind: 'held', session: decodeGraineSession(this.graineRowColumns(row), payload) };
+    } catch {
+      return { kind: 'unreadable', ivB64: String(row.iv) };
+    }
   }
 
   /** Every session of a community, newest first. See {@link IStorage.getGraineSessionsForWorkspace}. */

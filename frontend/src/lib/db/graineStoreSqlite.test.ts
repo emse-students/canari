@@ -9,10 +9,14 @@ import { SqliteStorage } from './sqlite';
 import { StoreWriteRefusedError, type IStorage, type StoredGraineSession } from './types';
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+const OTHER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(8)));
 let n = 0;
 
 /** A real `node:sqlite` engine behind the plugin's `execute`/`select`. */
-async function sqlite(): Promise<IStorage> {
+async function sqlite(
+  /** A statement this driver claims to run but neither runs nor counts - a broken `rowsAffected`. */
+  skipped: (sql: string) => boolean = () => false
+): Promise<IStorage> {
   // Reached through `process.getBuiltinModule`, never an `import`: the test environment is a
   // browser one, and Vite refuses to bundle a Node built-in named in an import.
   const engine = new (process.getBuiltinModule('node:sqlite').DatabaseSync)(':memory:');
@@ -20,6 +24,7 @@ async function sqlite(): Promise<IStorage> {
   const positional = (sql: string) => sql.replace(/\$(\d+)/g, '?$1');
   const db = {
     execute: async (sql: string, params: unknown[] = []) => {
+      if (skipped(sql)) return {};
       const result = engine.prepare(positional(sql)).run(...(params as never[]));
       return { rowsAffected: Number(result.changes) };
     },
@@ -89,7 +94,7 @@ describe('Graine sessions in SQLite - a received floor is written by compare-and
       })
     ).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('moved from 50 to 10'));
+    expect(info).not.toHaveBeenCalled();
 
     // A row this device minted is never overwritten by a copy, whatever its floor.
     await storage.saveGraineSession(session({ sessionId: 'sess-own', sentCount: 3 }), KEY);
@@ -109,7 +114,6 @@ describe('Graine sessions in SQLite - a received floor is written by compare-and
       })
     ).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect(await storage.getGraineSession('sess-2', KEY)).toBeNull();
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('the row is gone'));
 
     // Read at the floor the row still carries: written, the seed still opening.
     await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, {
@@ -135,7 +139,78 @@ describe('Graine sessions in SQLite - a received session is first saved by inser
       storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, absent)
     ).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining('already held (floor 10)'));
+    expect(info).not.toHaveBeenCalled();
     info.mockRestore();
+  });
+});
+
+describe('Graine sessions in SQLite - what a received write was refused for, and a row it cannot open', () => {
+  it('carries the reason of a refusal on its type', async () => {
+    const storage = await sqlite();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, {
+        kind: 'floor',
+        floorWas: 50,
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('moved from 50 to 10') });
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, {
+        kind: 'absent',
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('already held (floor 10)') });
+  });
+
+  it('tells a row it cannot open from no row, and replaces only that same seal', async () => {
+    const storage = await sqlite();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+    await storage.saveGraineSession(session({ firstIndex: 50 }), OTHER_KEY);
+    const read = await storage.readGraineSession('sess-1', KEY);
+    if (read.kind !== 'unreadable') throw new Error(`expected an unreadable row, got ${read.kind}`);
+
+    const replace = { kind: 'unreadable', ivWas: read.ivB64 } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'held',
+      session: session({ firstIndex: 10 }),
+    });
+    // The seal it was read at is gone: a second replacement read at it is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    // A row purged since the read is not brought back.
+    await storage.deleteGraineSessions(['sess-1']);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('gone') });
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+  });
+
+  it('ACCUSES a write that changed nothing while the row still matches, rather than re-running on it', async () => {
+    const storage = await sqlite((sql) => sql.trimStart().startsWith('UPDATE graine'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await storage.saveGraineSession(session({ firstIndex: 50 }), KEY);
+
+    const write = storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      {
+        kind: 'floor',
+        floorWas: 50,
+      }
+    );
+    await expect(write).rejects.toThrow('neither made nor refused');
+    await expect(write).rejects.not.toBeInstanceOf(StoreWriteRefusedError);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('not to be trusted'));
+    error.mockRestore();
   });
 });

@@ -1,4 +1,5 @@
 import { RowRefusedError } from './rowWriteFailure';
+import { toBase64 } from '$lib/utils/hex';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -13,6 +14,7 @@ import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readSta
 import type {
   ConversationMeta,
   EncryptedGraineRow,
+  GraineSessionRead,
   GraineWriteExpectation,
   EncryptedMessageRow,
   IStorage,
@@ -564,6 +566,16 @@ export async function closeOpenIndexedDbStores(): Promise<number> {
   const held = [...openConnections];
   await Promise.all(held.map((s) => s.close()));
   return held.length;
+}
+
+/**
+ * A stored Graine row's IV as base64 - the identity of one seal, which is what a replacement of an
+ * unreadable row is compared on (`GraineWriteExpectation`'s `unreadable`). Bytes as this store
+ * writes them; a string as an imported row may carry them.
+ */
+function sealedIvB64(iv: unknown): string {
+  if (typeof iv === 'string') return iv;
+  return iv instanceof Uint8Array ? toBase64(iv) : toBase64(new Uint8Array(iv as ArrayBuffer));
 }
 
 export class IndexedDbStorage implements IStorage {
@@ -2623,19 +2635,22 @@ export class IndexedDbStorage implements IStorage {
       // document's transaction on this store is ordered entirely before or after it.
       const current = store.get(session.sessionId);
       current.onsuccess = () => {
-        const held = current.result as { sentCount?: number; firstIndex?: number } | undefined;
+        const held = current.result as
+          | { sentCount?: number; firstIndex?: number; iv?: unknown }
+          | undefined;
         if (sentCountWas === undefined && expect !== undefined) {
-          // A received session's write (`expect`): its first save lands only on no row, a lower
-          // floor only on the row still at the floor it was read at - see `graineWriteRefusal`.
-          const why = graineWriteRefusal(expect, held);
+          // A received session's write (`expect`): its first save lands only on no row, the
+          // replacement of an unreadable row only on that same row, a lower floor only on the row
+          // still at the floor it was read at - see `graineWriteRefusal`.
+          const why = graineWriteRefusal(expect, held && { ...held, ivB64: sealedIvB64(held.iv) });
           if (why === null) {
             store.put(row);
             return;
           }
-          // Not an accusation: another copy of the same seed was stored first, which is what two
-          // documents receiving one repair do. The caller re-reads and judges again.
-          console.info(`[GRAINE] session ${session.sessionId} not written: ${why}`);
-          refused = new StoreWriteRefusedError(`the Graine session ${session.sessionId}`);
+          // Not logged here: another copy of the same seed was stored first, which is what two
+          // documents receiving one repair do. The reason rides on the type, and the caller says it
+          // once, with what it does next.
+          refused = new StoreWriteRefusedError(`the Graine session ${session.sessionId}`, why);
           tx.abort();
           return;
         }
@@ -2677,6 +2692,21 @@ export class IndexedDbStorage implements IStorage {
     if (!row) return null;
     const decoded = await this.decodeGraineRows([row], deviceKeyB64);
     return decoded[0] ?? null;
+  }
+
+  async readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead> {
+    const row: any = await this.transact('graine', 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore('graine').get(sessionId);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (!row) return { kind: 'absent' };
+    try {
+      const payload = await decryptData(row.cipherText, row.iv, deviceKeyB64);
+      return { kind: 'held', session: decodeGraineSession(row as GraineClearColumns, payload) };
+    } catch {
+      return { kind: 'unreadable', ivB64: sealedIvB64(row.iv) };
+    }
   }
 
   async getGraineSessionsForWorkspace(

@@ -2702,36 +2702,49 @@ missing-seed repair then asked again for what had been held: a race that healed,
 The first save had the same hole: two documents that each read "not held" admitted one session
 at two floors, and whichever put landed last won, the higher floor included.
 
-**Both writes of a received session are compare-and-swaps, the same shape as the count.**
-`saveGraineSession(..., expect)` takes a `GraineWriteExpectation`, judged by ONE predicate both
-backends share (`graineWriteRefusal`, `graineCodec.ts`) inside the write's own IndexedDB
-transaction:
+**Every write of a received session is a compare-and-swap, the same shape as the count.**
+`storeIncomingSeed` reads the row through `readGraineSession`, which answers a TYPE
+(`GraineSessionRead`: `absent`, `held`, or `unreadable` - a row this device's key cannot open,
+with its IV), where `getGraineSession` folds "no row" and "cannot decrypt" into one null. The write
+then carries a `GraineWriteExpectation`, judged by ONE predicate both backends share
+(`graineWriteRefusal`, `graineCodec.ts`) inside the write's own IndexedDB transaction:
 
 - `absent` - the FIRST save, from `admitNewSession`: lands only while no row holds the session id
-  (`INSERT ... ON CONFLICT(session_id) DO NOTHING` on SQLite, the affected count read back);
+  (`INSERT ... ON CONFLICT(session_id) DO NOTHING` on SQLite);
+- `unreadable` - the replacement of a row sealed under a key this device no longer holds, by the
+  admitted copy: lands only while that SAME seal is still there (`ivWas`, its IV: a fresh random
+  one per seal, so a rewrite or a purge since the read changes or removes it; `UPDATE ... WHERE iv =
+  $n` on SQLite). Said at `warn` when chosen: an unreadable row is upstream of this;
 - `floor` - a lower floor on a held session: lands only while the row still exists, carries no
   `sentCount`, and has exactly the `firstIndex` the caller read (`UPDATE ... WHERE sent_count IS
   NULL AND first_index = $n` on SQLite).
 
-A refusal writes nothing, throws `StoreWriteRefusedError`, and is logged `[GRAINE] session ... not
-written: <why>` at `info`: not an accusation, two documents receiving one repair is the ordinary
-case. The caller evicts its cached seed, re-reads the row, and judges the copy again against it, so a
-copy above the stored floor is `already-held` and one below it goes through the floor swap: **the
-lower floor wins whichever document writes first.** The re-run terminates: a refusal means another
-writer COMMITTED a change to this row after this call's read, and each re-run is refused only once
-per such write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same way,
-which the plain put never noticed.
+The stored floor is coerced by ONE helper (`storedFirstIndex`) in the decoder and the judgement
+alike, so a null column cannot read as `NaN` in one and `0` in the other.
 
-**A row this device's key cannot open is replaced, never re-judged.** `getGraineSession` answers
-null for a row sealed under another key (`failed to decrypt session seed`), so such a row looks
-absent, the insert finds it, and re-judging it would read "absent" again for ever. When the re-read
-after an `absent` refusal still opens nothing, the copy in hand is written over it with a plain put,
-as every first save was before (logged at `warn`: an unreadable row is upstream of this).
+A refusal writes nothing and throws `StoreWriteRefusedError` carrying its reason (`why`); the store
+logs nothing, and the caller says ONE line at `info` (`[GRAINE] seed ... not written: <why> -
+judging the copy at <n> again`): not an accusation, two documents receiving one repair is the
+ordinary case. The caller evicts its cached seed and judges the copy again against what the store
+holds now, so a copy above the stored floor is `already-held` and one below it goes through the
+floor swap: **the lower floor wins whichever document writes first**, an unreadable row included.
+The re-run terminates: a refusal means another writer COMMITTED a change to this row after this
+call's read (an admission, a replacement, a lower floor, a purge), and each re-run is refused only
+once per such write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same
+way. **A row purged between the read and the write is never written back by that write**: the
+re-run finds no row, and the copy goes through the WHOLE admission again - scope
+(`seedOutsideScope`), endorsement (`checkSeedEndorsement`) - exactly as any new session does, so it
+is stored again only if it would have been stored had it arrived after the purge.
+
+On SQLite the refusal is READ BACK, never assumed from `rowsAffected`: a statement that changed
+nothing while the row still matches its expectation is a count the driver did not report, logged at
+`error` and thrown as a plain `Error` that nothing re-runs on, so a broken count cannot loop.
 
 Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one IndexedDB, the write held
 between its read and its put: a floor lowered meanwhile, a stale cache, one session admitted at 50
-and at 10 in both orders, an unreadable row) and by each backend's half in `graineStore.test.ts`
-and `graineStoreSqlite.test.ts`.
+and at 10 in both orders, one unreadable row replaced at 50 and at 10 in both orders, a purge between
+the read and the replacement) and by each backend's half in `graineStore.test.ts` and
+`graineStoreSqlite.test.ts` (the SQLite one with a driver that reports no count).
 
 ### The creator prepared nothing, so the first message in a new community was refused - FIXED 2026-08-20
 

@@ -1316,6 +1316,12 @@ export interface IStorage {
   /** One session by id, or null. The lookup a received message makes before it can be opened. */
   getGraineSession(sessionId: string, deviceKeyB64: string): Promise<StoredGraineSession | null>;
   /**
+   * One session by id, read for a WRITE: like {@link getGraineSession}, but an unreadable row is
+   * answered as such ({@link GraineSessionRead}) rather than as null, with what a write needs to
+   * replace exactly that row. Not logged here: the caller decides, and says what it decided.
+   */
+  readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead>;
+  /**
    * Every session held for one COMMUNITY, newest first - what a joiner's history bundle is built
    * from. Scoped to the community and not to a channel because one bundle answers for all of them:
    * a newcomer joins the community, not a salon at a time.
@@ -1430,8 +1436,25 @@ export class FeedPageUnreadableError extends Error {
  *   session each read "not held"; only the first insert lands, the second is judged again as a copy.
  * - `floor`: the row is still there, still received (no `sentCount`), still at `floorWas` - the floor
  *   the caller read before lowering it.
+ * - `unreadable`: the row this device's key could not open ({@link GraineSessionRead}) is still
+ *   there, sealed exactly as it was read (`ivWas`, its IV in base64: a fresh random one per seal,
+ *   so any rewrite or purge since the read changes or removes it). Only that row is replaced.
  */
-export type GraineWriteExpectation = { kind: 'absent' } | { kind: 'floor'; floorWas: number };
+export type GraineWriteExpectation =
+  | { kind: 'absent' }
+  | { kind: 'floor'; floorWas: number }
+  | { kind: 'unreadable'; ivWas: string };
+
+/**
+ * What the store holds under one session id, told apart where {@link IStorage.getGraineSession}
+ * folds two of them into null: no row at all, or a row this device's key cannot open (sealed under
+ * a retired key). A write must know which, because replacing an unreadable row is not inserting a
+ * new one ({@link GraineWriteExpectation}).
+ */
+export type GraineSessionRead =
+  | { kind: 'absent' }
+  | { kind: 'held'; session: StoredGraineSession }
+  | { kind: 'unreadable'; ivB64: string };
 
 /**
  * A write refused because the condition its caller wrote under no longer held at the write
@@ -1439,8 +1462,15 @@ export type GraineWriteExpectation = { kind: 'absent' } | { kind: 'floor'; floor
  * from a storage failure without reading a message.
  */
 export class StoreWriteRefusedError extends Error {
-  constructor(readonly what: string) {
-    super(`${what}: not written - the condition it was written under no longer holds`);
+  /**
+   * @param why What the store found instead of the condition, when it can say - carried on the
+   *   type so the caller's one line names it, rather than a second line from the store.
+   */
+  constructor(
+    readonly what: string,
+    readonly why?: string
+  ) {
+    super(`${what}: not written - ${why ?? 'the condition it was written under no longer holds'}`);
     this.name = 'StoreWriteRefusedError';
   }
 }

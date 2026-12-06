@@ -11,9 +11,8 @@ vi.mock('./graineMirror', () => ({ mirrorGraineSeed: vi.fn().mockResolvedValue(u
 // A NEW session is admitted only once its endorsement is verified (section 21), which needs the key
 // group's tree; that check has its own tests. Here every endorsement holds, so what is exercised is
 // what two documents do with one admitted session.
-vi.mock('./endorsement', () => ({
-  checkSeedEndorsement: vi.fn().mockResolvedValue({ kind: 'valid', source: 'tree' }),
-}));
+const checkSeedEndorsement = vi.hoisted(() => vi.fn());
+vi.mock('./endorsement', () => ({ checkSeedEndorsement }));
 
 /**
  * Two tabs, one session store: a late copy of a seed never raises a floor another tab lowered or
@@ -126,6 +125,8 @@ async function tab(dbName: string, gate?: WriteGate) {
 }
 
 beforeEach(() => {
+  checkSeedEndorsement.mockReset();
+  checkSeedEndorsement.mockResolvedValue({ kind: 'valid', source: 'tree' });
   vi.spyOn(console, 'info').mockImplementation(() => undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -226,6 +227,56 @@ describe('one NEW session admitted by two tabs at two floors', () => {
     const only = await tab(dbName);
     expect((await only.store(minted(20))).outcome).toBe('stored');
     expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(20);
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('cannot open'));
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('cannot be opened'));
+  });
+
+  it.each([
+    { lateFloor: 50, earlyFloor: 10 },
+    { lateFloor: 10, earlyFloor: 50 },
+  ])(
+    'two tabs replacing ONE unreadable row at $lateFloor (written last) and $earlyFloor end at the lower floor',
+    async ({ lateFloor, earlyFloor }) => {
+      const dbName = `graine-unreadable-two-tabs-${lateFloor}`;
+      const shared = await database(dbName, 70, OTHER_KEY);
+
+      // The late tab reads the row it cannot open, then freezes before replacing it.
+      const { gate, atWrite, resume } = heldWrite();
+      const late = await tab(dbName, gate);
+      const lateWrite = late.store(minted(lateFloor));
+      await atWrite;
+
+      // Meanwhile the other tab replaces it first.
+      const early = await tab(dbName);
+      expect((await early.store(minted(earlyFloor))).outcome).toBe('stored');
+
+      // The late replacement finds another seal than the one it read: refused, judged again as a
+      // copy of the readable row now held.
+      resume();
+      await lateWrite;
+      expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+      expect(console.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never brings back a row purged between its read and its replacement', async () => {
+    const dbName = 'graine-unreadable-purged';
+    const shared = await database(dbName, 70, OTHER_KEY);
+
+    const { gate, atWrite, resume } = heldWrite();
+    const late = await tab(dbName, gate);
+    const lateWrite = late.store(minted(20));
+    await atWrite;
+
+    // The session is purged (a retention sweep, a community left) while the write is held.
+    expect(await shared.deleteGraineSessions(['sess-1'])).toBe(1);
+    // Whatever comes back must earn it through the whole admission again - which, this time,
+    // the endorsement does not pass.
+    checkSeedEndorsement.mockResolvedValue({ kind: 'refused', why: 'not endorsed' });
+
+    resume();
+    expect((await lateWrite).outcome).toBe('declined');
+    expect(await shared.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+    // Admitted once before the purge, judged again after it: the replacement wrote nothing.
+    expect(checkSeedEndorsement).toHaveBeenCalledTimes(2);
   });
 });
