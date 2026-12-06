@@ -74,7 +74,7 @@ import {
   noteInboundMlsFrame,
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
-import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { RowHoldRefusedError, RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
 import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
@@ -6616,7 +6616,10 @@ export abstract class BaseMlsService implements IMlsService {
    * No timeout, deliberately - exporting past a row write that has not answered is the loss this
    * order exists to prevent; the hung store is the defect, and every write after it hangs too. A
    * store that keeps REFUSING the rows does the same - every checkpoint, commits and joins included,
-   * is refused until a write lands or the page reloads - and the observer names it once per page.
+   * is refused until a write lands, and the observer names it once per episode. A reload does NOT end
+   * it by itself: the frames are decrypted again and the same rows built again, so only a failure a
+   * retry can pass reaches here - a row the store refuses for what it is is dropped by its writer
+   * (`writeOrKeep`, `saveMessagesIfAbsentIsolated`, `mergeMessagesIsolated`).
    */
   private async holdRowsForExport(): Promise<() => void> {
     const releases: Array<() => void> = [];
@@ -6637,6 +6640,11 @@ export abstract class BaseMlsService implements IMlsService {
         releases.push(await observer.holdRowsForCheckpoint());
       } catch (e) {
         releaseAll();
+        if (e instanceof RowHoldRefusedError) {
+          // Said by its owner, once per episode: refused all the same, named here at debug only.
+          console.debug(`[MLS] checkpoint not written: ${e.message}`);
+          throw new MlsCheckpointNotWrittenError('rows', e);
+        }
         console.error(
           '[MLS] checkpoint not written: the rows of frames already applied could not be stored first - the state stays behind them; the next checkpoint retries the rows, and a reload reads them again from the server or the history archive:',
           e

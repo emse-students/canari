@@ -1,6 +1,7 @@
 import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
+import { ConversationRefusedError, RowRefusedError, sqliteRefusalOf } from './rowWriteFailure';
 import { readStoredTimestampMs, storedTimeInWindow } from '$lib/utils/dates';
 import { normalizeConversationLifecycle } from '$lib/utils/chat/groupLifecycle';
 import { deviceWindowMs, parseHistoryFloor } from '$lib/utils/chat/historyWindow';
@@ -251,6 +252,17 @@ const schemaRuns = new Map<string, Promise<void>>();
  * bug where BLOB values are read back as JSON arrays after an app restart.
  * Database file path: `<app-config-dir>/canari_<userId>.db` (the plugin resolves `app_config_dir()`).
  */
+/**
+ * A statement's failure as the writer must read it: a refusal of the row itself (a constraint, a
+ * type mismatch, a value too big - {@link sqliteRefusalOf}) becomes a {@link RowRefusedError}, typed
+ * HERE, at the throw, as IndexedDB types its own; anything else is rethrown as it came, transient.
+ * `rowId` names the row, or the batch when one statement wrote several.
+ */
+function rowRefusalOr(e: unknown, rowId: string): unknown {
+  const refusal = sqliteRefusalOf(e);
+  return refusal ? new RowRefusedError(rowId, e, refusal) : e;
+}
+
 export class SqliteStorage implements IStorage {
   private db: any = null;
   private readonly dbPath: string;
@@ -896,6 +908,20 @@ export class SqliteStorage implements IStorage {
 
   /** Upsert a conversation metadata row (INSERT OR REPLACE). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
+    try {
+      await this.writeConversationRow(conv);
+    } catch (e) {
+      // A row the schema refuses for what it is, typed at the throw (`sqliteRefusalOf`).
+      const refusal = sqliteRefusalOf(e);
+      throw refusal ? new ConversationRefusedError(conv.id, refusal, e) : e;
+    }
+    await this.clearDeletedMark(conv);
+    // What waits for this row acts now (a native mirror line naming it, `conversationStored.ts`).
+    announceConversationStored(conv.id);
+  }
+
+  /** The one statement that writes a conversation row ({@link saveConversation}). */
+  private async writeConversationRow(conv: ConversationMeta): Promise<void> {
     await this.db.execute(
       'INSERT OR REPLACE INTO conversations (id, name, lifecycle, updated_at, read_watermarks, history_floor, image_media_id, awaiting_admission, server_read_watermarks, started_at, local_read_seed, name_at, name_sync, name_from_statement, name_rename_at, name_renamed_by, kind, server_last_message_at, has_real_message) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ' +
         CONVERSATION_LOCAL_READ_SEED_VALUE +
@@ -922,9 +948,6 @@ export class SqliteStorage implements IStorage {
         conv.hasRealMessage === undefined ? null : conv.hasRealMessage ? 1 : 0,
       ]
     );
-    await this.clearDeletedMark(conv);
-    // What waits for this row acts now (a native mirror line naming it, `conversationStored.ts`).
-    announceConversationStored(conv.id);
   }
 
   /**
@@ -1064,18 +1087,27 @@ export class SqliteStorage implements IStorage {
       }))
     );
     for (const batch of chunk(sealed, MESSAGE_ROWS_PER_STATEMENT)) {
-      await this.db.execute(
-        messageInsertSql(batch.length, 'ignore'),
-        batch.flatMap((item) => [
-          item.msg.id,
-          item.msg.conversationId,
-          item.msg.timestamp,
-          uint8ToBase64(item.encrypted.iv),
-          uint8ToBase64(item.encrypted.cipherText),
-          storedOrderAt(item.msg),
-          null,
-        ])
-      );
+      try {
+        await this.db.execute(
+          messageInsertSql(batch.length, 'ignore'),
+          batch.flatMap((item) => [
+            item.msg.id,
+            item.msg.conversationId,
+            item.msg.timestamp,
+            uint8ToBase64(item.encrypted.iv),
+            uint8ToBase64(item.encrypted.cipherText),
+            storedOrderAt(item.msg),
+            null,
+          ])
+        );
+      } catch (e) {
+        // One statement for the batch, so the refusal names the batch; a writer that isolates its
+        // rows (`saveMessagesIfAbsentIsolated`) writes them one by one to find the row.
+        throw rowRefusalOr(
+          e,
+          batch.length === 1 ? batch[0].msg.id : `${batch[0].msg.id} (+${batch.length - 1})`
+        );
+      }
       // WHICH ROWS ARE OURS: every seal draws a fresh iv, so a row holding the iv this call sealed
       // is the one it wrote, and any other was there before. One read of clear columns, no decrypt.
       const ours = new Map(batch.map((item) => [item.msg.id, uint8ToBase64(item.encrypted.iv)]));
@@ -1247,21 +1279,26 @@ export class SqliteStorage implements IStorage {
         const written = new Set<string>();
         for (const { msg, rev, stamp } of writes) {
           const sealed = await encryptData(toMessagePayload(msg), deviceKeyB64);
-          const result = await this.db.execute(
-            `UPDATE messages SET timestamp = $1, iv = $2, cipher_text = $3, order_at = $4,
-               order_pending = NULL, rev = rev + 1
-             WHERE conversation_id = $7 AND id = $5 AND rev = $6 AND iv = $8`,
-            [
-              msg.timestamp,
-              uint8ToBase64(sealed.iv),
-              uint8ToBase64(sealed.cipherText),
-              storedOrderAt(msg),
-              msg.id,
-              rev,
-              conversationId,
-              stamp,
-            ]
-          );
+          let result: { rowsAffected?: number } | undefined;
+          try {
+            result = await this.db.execute(
+              `UPDATE messages SET timestamp = $1, iv = $2, cipher_text = $3, order_at = $4,
+                 order_pending = NULL, rev = rev + 1
+               WHERE conversation_id = $7 AND id = $5 AND rev = $6 AND iv = $8`,
+              [
+                msg.timestamp,
+                uint8ToBase64(sealed.iv),
+                uint8ToBase64(sealed.cipherText),
+                storedOrderAt(msg),
+                msg.id,
+                rev,
+                conversationId,
+                stamp,
+              ]
+            );
+          } catch (e) {
+            throw rowRefusalOr(e, msg.id);
+          }
           if ((result?.rowsAffected ?? 0) > 0) {
             written.add(msg.id);
             invalidateHistoryStateKey(msg.conversationId);

@@ -5079,17 +5079,23 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   row-holding observer with no window: `holdRowsForExport` stores it after the owed rows and before
   the export, and refuses the checkpoint at `rows` when it cannot). The write is `writeWalkRows`, the
   walk's end write factored out: the queued rows (written incrementally, by index), the
-  conversation-level state, the post-save mutation pass, then the deferred mutations (by index).
+  conversation-level state, the post-save mutation pass, then the deferred mutations - settled for the targets written so far, mid-walk
+  included; a later page's target stays parked until `settlePendingFor` writes it.
   Idempotent - a row written twice is merged onto itself - and serialised, so the walk's end and a
-  checkpoint never write at once. A replayed `history_bundle` may rewrite a queued row in place, so
-  it makes the next write rewrite every queued row.
+  checkpoint never write at once. The post-save pass is incremental too: a row is merged again
+  only when its mutation values changed since the last write (`postSaveStored`), and a replayed
+  `history_bundle` re-queues only the rows it actually rewrote (`rowsToRewrite`, a before/after
+  snapshot), never every queued row.
 - **A mark never spans a request.** That was the reason the session-long mark was refused, and it
-  holds per page too: a notice resolves display names, a bundle reads the group's exclusions. So a
-  system event OFF `SYSTEM_EVENTS_OWING_THEIR_ROW` (now in its own module,
-  `systemEventsOwingTheirRow.ts`, read by both paths) is applied AFTER the page's mark settled
-  (`deferredEvents`), the line the live handler draws at the same events for the same reason. What
-  that costs is what the live path already states for those events: a kill between a checkpoint and
-  the end write loses that notice or bundle row here, and the reconcile re-asks it. A notice keeps its
+  holds per page too: a notice resolves display names, a bundle reads the group's exclusions. So the
+  walk applies under the mark only the events on its allowlist, `REPLAY_EVENTS_UNDER_THE_MARK`:
+  `SYSTEM_EVENTS_OWING_THEIR_ROW` (now in its own module, `systemEventsOwingTheirRow.ts`, read by both
+  paths) plus the purely local ones (`read_watermark`, `read_receipt`, `pin`, `unpin`,
+  `history_digest`, `history_pull`). Everything else is applied AFTER the page's mark settled
+  (`deferredEvents`). `groupRenamed` stays off the list: its notice resolves names over the network.
+  What that costs: a kill between a checkpoint and the end write loses a deferred notice, nickname,
+  bundle or invitation here, and the reconcile re-asks it - the remaining hole, filed with its fix and
+  its test in [p2-rows-before-ratchet-walk-events-that-fetch](../../backlog.d/p2-rows-before-ratchet-walk-events-that-fetch.md). A notice keeps its
   server time, so its place among the page's rows does not move.
 - **A walk that throws after decrypting still writes its buffers** (`catch`, any session - a worker's
   advance is handed over at `finish`): the rows are written, the marks may follow, and the next replay
@@ -5102,14 +5108,30 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   THROWN, and the conversation save is tracked until it lands (`conversationUnsaved`: memory already
   holds the merge, so a retry has nothing left to merge and must still write it). Either failure
   fails the write, which the item above keeps for the checkpoints.
+- **Only a TRANSIENT failure is kept; a refusal of the row itself is dropped** (review of #4505,
+  [below](#a-poison-row-is-dropped-not-kept-2026-11-19)). A buffer kept for a row the store refuses for
+  what it is would refuse every checkpoint for good, and "until the page reloads" was false: the
+  buffer lives as long as the client, and a reload decrypts nothing again. So both merges go row by
+  row (`mergeMessagesIsolated`, beside `saveMessagesIfAbsentIsolated`): a poison row is said at ERROR,
+  reported (`reportRowHealth`) and dropped, the others written. The conversation row has its own type,
+  `ConversationRefusedError`, which the walk drops at ERROR. SQLite types both at the throw, as
+  IndexedDB does: the plugin's rendered error carries its result code, and `sqliteRefusalOf` reads a
+  CONSTRAINT, MISMATCH or TOOBIG primary code as a refusal of the row (never the prose); a busy store
+  or a full disk stays transient.
+- **One ERROR per failure episode.** A kept buffer is retried by every checkpoint; the walk says its
+  failure once (`walkWriteFailing`) and its end in one line (`... the walk's rows landed - checkpoints
+  resume`). Each refusal reaches `holdRowsForExport` as a `RowHoldRefusedError`, logged there at
+  debug, and still refuses the checkpoint at `rows`.
+- **A conversation that left memory takes its buffer with it** (deleted, left, purged): the next write
+  finds it gone, says so in the walk's log, drops the buffer and unregisters it, so no row is resurrected.
 - **The observer loops iterate a snapshot** (`holdRowsForExport`, `endBulkIngest`): a buffer unregisters
   itself from inside its own hold, and a splice during the loop would skip the observer after it.
 
 **What it costs.** On Tauri the live drain runs beside the walk (the sequential session takes no MLS
 lock), so a checkpoint asked during a page waits for that page's decrypt and local pass, and a decrypt
 asked during a checkpoint waits at the gate as for any checkpoint. A checkpoint mid-walk writes the
-rows the walk decrypted so far, which the walk's end then does not write again (the post-save maps
-are merged again, a no-op). No timeout anywhere: a row write that never settles holds the checkpoint,
+rows the walk decrypted so far, which the walk's end then does not write again (nor a post-save row
+whose values did not change). No timeout anywhere: a row write that never settles holds the checkpoint,
 as every row hold does.
 
 **Pinned by:**
@@ -5119,7 +5141,15 @@ as every row hold does.
   lookup hangs holds no checkpoint and still lands; a walk that throws writes what it decrypted; a
   worker session takes no mark and registers nothing; a failed post-save pass, and a conversation
   save that failed, stay registered until a checkpoint stores them; a worker walk whose write fails
-  registers its buffers too. Each case was mutation-checked against the line it pins.
+  registers its buffers too; a poison row of the known-row merge or of the post-save merge, and a
+  refused conversation row, are dropped and the checkpoints pass; a kept buffer's failure is said
+  once and its end in one line; a buffer whose conversation left memory is dropped, not written back;
+  a read receipt is stored by a checkpoint taken while a notice hangs; the post-save pass does not
+  re-merge an unchanged row. Each case was mutation-checked against the line it pins.
+- `rowWriteFailure.test.ts`: `mergeMessagesIsolated` drops a poison row and rethrows a transient
+  failure; IndexedDB types a refused conversation row as `ConversationRefusedError`.
+- `sqliteRowRefusal.test.ts`: the result code, not the prose, decides; `saveMessagesIfAbsent`,
+  `mergeMessages` and `saveConversation` raise the typed refusal, and a busy store stays transient.
 - `BaseMlsService.rowsBeforeRatchet.test.ts`, "addRowBuffer": stored after the owed rows and before
   the export; a failing buffer refuses at `rows`; a buffer that unregisters itself skips no observer.
 - `mlsDecryptSession.test.ts`: the sequential session says it advances the live state.

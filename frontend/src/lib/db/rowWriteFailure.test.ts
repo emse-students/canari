@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import {
   classifyRowWriteFailure,
+  ConversationRefusedError,
+  mergeMessagesIsolated,
   RowRefusedError,
   saveMessagesIfAbsentIsolated,
 } from './rowWriteFailure';
@@ -123,5 +125,75 @@ describe('saveMessagesIfAbsentIsolated', () => {
       saveMessagesIfAbsentIsolated(storage, [row('a'), row('b')], KEY, 'a test page')
     ).rejects.toBe(quota);
     expect(storage.saveMessagesIfAbsent).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * A MERGE LOSES ONE ROW, NEVER THE BATCH (review of #4505): the archive walk's known rows and its
+ * post-save mutations are merged as a batch, which a store refusing one row refused whole - and the
+ * walk kept that batch for every checkpoint, refusing each one for good.
+ */
+describe('mergeMessagesIsolated', () => {
+  const poisonOf = (rowId: string) =>
+    new RowRefusedError(rowId, Object.assign(new Error('refused'), { name: 'DataCloneError' }));
+
+  it('merges every row but the poison one, and says that one at ERROR', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const storage = {
+      mergeMessages: vi.fn(async (_c: string, ids: readonly string[]) => {
+        if (ids.includes('bad')) throw poisonOf('bad');
+        return new Set(ids);
+      }),
+    };
+
+    const merged = await mergeMessagesIsolated(
+      storage,
+      'c1',
+      ['a', 'bad', 'b'],
+      (row) => row,
+      KEY,
+      'a test merge'
+    );
+
+    expect([...merged].sort()).toEqual(['a', 'b']);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('POISON ROW bad'),
+      expect.any(RowRefusedError)
+    );
+    vi.restoreAllMocks();
+  });
+
+  it('a transient failure is thrown as it came, once', async () => {
+    const busy = new Error('busy');
+    const storage = { mergeMessages: vi.fn().mockRejectedValue(busy) };
+    await expect(
+      mergeMessagesIsolated(storage, 'c1', ['a', 'b'], (row) => row, KEY, 'a test merge')
+    ).rejects.toBe(busy);
+    expect(storage.mergeMessages).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('IndexedDbStorage.saveConversation types a value it cannot take', () => {
+  it('rejects with ConversationRefusedError(DataCloneError), never as a transient failure', async () => {
+    const storage = new IndexedDbStorage(`conversation-refused-${dbCounter++}`);
+    await storage.init();
+    // A function cannot be cloned: the `put` throws `DataCloneError` synchronously.
+    const conv = {
+      id: 'c1',
+      name: 'c',
+      lifecycle: 'ready',
+      updatedAt: 1,
+      localReadSeed: 0,
+      unclonable: () => undefined,
+    } as never;
+
+    const refused = await storage.saveConversation(conv).then(
+      () => null,
+      (e: unknown) => e
+    );
+
+    expect(refused).toBeInstanceOf(ConversationRefusedError);
+    expect((refused as ConversationRefusedError).refusal).toBe('DataCloneError');
   });
 });

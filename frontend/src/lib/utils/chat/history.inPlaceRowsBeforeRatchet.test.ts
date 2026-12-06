@@ -27,7 +27,8 @@ vi.mock('$lib/utils/chat/historyReconcile', () => ({
 import type { StoredMessage } from '$lib/db/types';
 import type { HistoryPage } from '$lib/mls-client/historyTypes';
 import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
-import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import { RowHoldRefusedError, RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import { ConversationRefusedError, RowRefusedError } from '$lib/db/rowWriteFailure';
 import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
 import { encodeAppMessage, mkSystem, mkText } from '$lib/proto/codec';
 import { hydrateStateLedgers, resetStateLedgersForTests } from '$lib/mls-client/stateLedgers';
@@ -197,6 +198,10 @@ function startWalk(opts: {
     }
   };
   return {
+    /** The conversation leaves memory - a deletion, a leave or a purge. */
+    forget: () => {
+      conversation = undefined;
+    },
     walk,
     nextPage,
     checkpoint,
@@ -397,6 +402,176 @@ describe('a walk whose mutations or conversation row could not be written', () =
     await w.walk;
 
     expect(w.buffers).toHaveLength(1);
-    await expect(w.checkpoint()).rejects.toThrow('store closed');
+    await expect(w.checkpoint()).rejects.toBeInstanceOf(RowHoldRefusedError);
+  });
+});
+
+/** A refusal of the row itself, as the store types it at the throw. */
+const poison = (rowId: string) =>
+  new RowRefusedError(rowId, Object.assign(new Error('refused'), { name: 'DataError' }));
+
+/**
+ * A DETERMINISTIC REFUSAL IS DROPPED, NEVER KEPT (review of #4505): kept, a row the store refuses for
+ * what it is refused every checkpoint for good - no commit, no join - and a reload built it again.
+ */
+describe('a walk whose write the store refuses for what it is', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('drops a poison row of the known-row merge, and the checkpoints pass', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-0')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    w.storage.mergeMessages.mockImplementation(async () => {
+      throw poison('m-0');
+    });
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.buffers).toHaveLength(0);
+    await expect(w.checkpoint()).resolves.toBeDefined();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('POISON ROW m-0'),
+      expect.anything()
+    );
+  });
+
+  it('drops a poison row of the post-save merge, and the checkpoints pass', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    w.storage.mergeMessages.mockImplementation(async () => {
+      throw poison('m-0');
+    });
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.buffers).toHaveLength(0);
+    await expect(w.checkpoint()).resolves.toBeDefined();
+  });
+
+  it('drops a conversation row the store refuses, and the checkpoints pass', async () => {
+    const saveConversation = vi.fn(async () => {
+      throw new ConversationRefusedError(GROUP, 'SQLITE_CONSTRAINT', new Error('refused'));
+    });
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')],
+      advancesLiveState: true,
+      shown: true,
+      saveConversation,
+    });
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(saveConversation).toHaveBeenCalledTimes(1);
+    expect(w.buffers).toHaveLength(0);
+  });
+});
+
+describe('a walk buffer kept for the checkpoints', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  it('says its failure ONCE for the episode, and its end in one line', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    const merge = w.storage.mergeMessages.getMockImplementation()!;
+    w.storage.mergeMessages.mockRejectedValue(new Error('store busy'));
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    await expect(w.checkpoint()).rejects.toBeInstanceOf(RowHoldRefusedError);
+    await expect(w.checkpoint()).rejects.toBeInstanceOf(RowHoldRefusedError);
+
+    const walkLines = () =>
+      error.mock.calls.filter((call) => String(call[0]).startsWith('[HISTORY]'));
+    expect(walkLines()).toHaveLength(1);
+
+    w.storage.mergeMessages.mockImplementation(merge);
+    await w.checkpoint();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('checkpoints resume'));
+    expect(walkLines()).toHaveLength(1);
+  });
+
+  it('is dropped, not written back, once its conversation left memory', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    const merge = w.storage.mergeMessages.getMockImplementation()!;
+    w.storage.mergeMessages.mockRejectedValue(new Error('store busy'));
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    expect(w.buffers).toHaveLength(1);
+
+    w.forget();
+    w.storage.mergeMessages.mockClear();
+    w.storage.mergeMessages.mockImplementation(merge);
+    await w.checkpoint();
+
+    expect(w.storage.mergeMessages).not.toHaveBeenCalled();
+    expect(w.rows.get('m-0')?.isDeleted).toBeFalsy();
+    expect(w.buffers).toHaveLength(0);
+  });
+});
+
+describe('what the page mark covers, and what a write repeats', () => {
+  it('a read receipt is applied under the mark: a checkpoint during a hanging notice stores it', async () => {
+    names.hang = true;
+    const saveConversation = vi.fn(async () => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1), archiveRow(2)],
+      decryptPage: async () => [
+        departure(),
+        systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1'),
+      ],
+      advancesLiveState: true,
+      shown: true,
+      saveConversation,
+    });
+    await vi.waitFor(() => expect(names.release).not.toBeNull());
+
+    await w.checkpoint();
+    expect(saveConversation).toHaveBeenCalledTimes(1);
+
+    names.release!();
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+  });
+
+  it('the post-save pass merges a row again only when its values changed', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    await settle();
+    await w.checkpoint();
+    expect(w.storage.mergeMessages).toHaveBeenCalledTimes(1);
+
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    expect(w.storage.mergeMessages).toHaveBeenCalledTimes(1);
+    expect(w.rows.get('m-0')?.isDeleted).toBe(true);
   });
 });
