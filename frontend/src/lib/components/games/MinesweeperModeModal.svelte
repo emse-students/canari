@@ -174,7 +174,7 @@
             aria-hidden="true"
           >
             {#if k.kind === 'learn'}
-              <MinerCap size={30} />
+              <MinerCap size={24} />
             {:else if k.kind === 'training'}
               <MinerLamp lit size={30} />
             {:else}
