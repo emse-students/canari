@@ -82,7 +82,7 @@ describe('isMediaHeldLocally', () => {
     mimeType: 'video/mp4',
     size: 1,
   } as MediaRef;
-  const withCached = (body: Uint8Array, length: string | null) => {
+  const withCached = (body: Uint8Array<ArrayBuffer>, length: string | null) => {
     const headers: Record<string, string> = length === null ? {} : { 'Content-Length': length };
     vi.stubGlobal('caches', {
       open: async () => ({ match: async () => new Response(body, { headers }) }),
