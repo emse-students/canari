@@ -21,6 +21,9 @@ const route = vi.hoisted(() => ({
   page: { params: { id: 'f1' }, url: new URL('https://canari.test/forms/f1/edit'), state: {} },
 }));
 vi.mock('$app/state', () => route);
+const native = vi.hoisted(() => ({ on: false, goto: vi.fn(async () => {}) }));
+vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => native.on }));
+vi.mock('$lib/navigation/gotoAppPath', () => ({ gotoAppPath: native.goto }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}), beforeNavigate: vi.fn() }));
 const api = vi.hoisted(() => ({
   status: 'draft' as 'draft' | 'published',
@@ -193,6 +196,26 @@ function type(input: HTMLInputElement, value: string) {
 }
 
 describe('the editor', () => {
+  it(
+    'in the native shell, "Voir le formulaire" navigates in place and opens no window',
+    async () => {
+      api.status = 'draft';
+      native.on = true;
+      const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+      try {
+        await open();
+        byTestId<HTMLAnchorElement>('form-view-link')!.click();
+        await vi.waitFor(() => expect(native.goto).toHaveBeenCalledWith('/forms/f1?preview=1'));
+        expect(opened).not.toHaveBeenCalled();
+      } finally {
+        native.on = false;
+        native.goto.mockClear();
+        opened.mockRestore();
+      }
+    },
+    MOUNT_BUDGET_MS
+  );
+
   it(
     'a closed form: an edit that leaves the closing date alone does not carry it, so a close made since is kept',
     async () => {

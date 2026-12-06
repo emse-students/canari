@@ -184,7 +184,15 @@ describe('the names the extension, the app and Android share', () => {
       ios.indexOf('static void CanariImportAppGroupShareIfUnlocked(')
     );
     expect(importBody).not.toContain('isProtectedDataAvailable');
-    expect(ios.match(/isProtectedDataAvailable/g)?.length).toBe(1);
+    // The call-only unlock's device-lock question (`CanariDeviceLockHandler`, 2026-12-05) asks it
+    // too, from a page message - so after launch, where the application object exists. Counted
+    // apart: the share path keeps its one read.
+    const lockStart = ios.indexOf('/// `canariDeviceLock`:');
+    const lockEnd = ios.indexOf('static void CanariObserveDeviceLock(void) {');
+    expect(lockStart).toBeGreaterThan(0);
+    expect(lockEnd).toBeGreaterThan(lockStart);
+    const outsideDeviceLock = ios.slice(0, lockStart) + ios.slice(lockEnd);
+    expect(outsideDeviceLock.match(/isProtectedDataAvailable/g)?.length).toBe(1);
     expect(ios).toContain('CanariImportAppGroupShareIfUnlocked(@"activation")');
     expect(ios).toContain('CanariImportAppGroupShareIfUnlocked(@"share ready")');
     // The unlock imports, and offers a share a locked drain left in the app data (no timer).

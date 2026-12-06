@@ -22,7 +22,8 @@
     onSubmit: (pin: string) => void;
     /**
      * Called when the user leaves the gate DELIBERATELY, which is now only the account-deletion
-     * link below - the modal itself is not dismissible, so nothing else calls this.
+     * link below - the modal itself is not dismissible, so nothing else calls this. Absent, the link
+     * is not drawn: over a session opened for a call the gate cannot be left but by passing it.
      */
     onClose?: () => void;
     /**
@@ -653,13 +654,15 @@
             )}
           {/if}
 
-          <a
-            href="/profile"
-            onclick={() => onClose?.()}
-            class="text-text-muted hover:text-text-main block w-full py-1.5 text-center text-xs font-medium transition-colors"
-          >
-            {m.auth_pin_delete_account_link()}
-          </a>
+          {#if onClose}
+            <a
+              href="/profile"
+              onclick={() => onClose?.()}
+              class="text-text-muted hover:text-text-main block w-full py-1.5 text-center text-xs font-medium transition-colors"
+            >
+              {m.auth_pin_delete_account_link()}
+            </a>
+          {/if}
         </div>
       {/if}
 

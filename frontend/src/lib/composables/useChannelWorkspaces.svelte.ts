@@ -1,3 +1,4 @@
+import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { slugify } from '$lib/utils/textFold';
@@ -1582,6 +1583,9 @@ export function useChannelWorkspaces() {
     if (catchUps > 0) log(`[CallAccept] signed out: ${catchUps} catch-up wait(s) abandoned`);
     // An answer from the ring the signed-out account left pending is not the next account's.
     clearPendingCallAccept('signed out');
+    // A lock held for a call belongs to the account that answered: a sign-out from its keypad ends
+    // it, so the next account's pages (and the login page) are drawn (`callAnswerUnlock.svelte.ts`).
+    releaseAppLockHold('signed out', log);
     // A gesture this tab handed to the main tab belongs to the session that just ended: never run
     // for the next one (`tabCommitDelegation.ts`).
     const handedOver = abandonDelegatedCommits('signed out');
