@@ -52,7 +52,7 @@ tauri-plugin-websocket = "=2.5.1"
 tauri-plugin-log = "2"
 tauri-plugin-store = "2.5"
 tauri-plugin-os = "2"
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite"] }
 base64 = "0.22"
 # Channel-message push decryption (AES-256-GCM): channel messages use the same AEAD as WebCrypto
 # (ciphertext||tag, 12-byte nonce); the native push service decrypts inline ciphertext locally.
