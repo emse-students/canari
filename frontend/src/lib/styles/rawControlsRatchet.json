@@ -1174,11 +1174,6 @@
     "select": 0,
     "input": 0
   },
-  "src/routes/directory/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
   "src/routes/documents/+page.svelte": {
     "button": 2,
     "select": 0,

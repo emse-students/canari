@@ -533,6 +533,7 @@ filters.
 - Frontend: the directory shows each cursus entry, the posts and the campus, and filters on campus
   and post (Paraglide keys `directory_label_campus`, `directory_label_post`, `profile_campus_*`,
   `profile_post_*`). The profile page (own and by id) shows them as ONE muted line since 2026-11-10 (`ProfileSummaryLine.svelte`, reading `cursus` only, so a person not yet backfilled shows no entry until the backfill or their next sign-in).
+- **The directory page's filters (owner, 2026-12-06, S3 of the admin/directory rework)**: `/directory` keeps compact rows, search on submit (no timer), "Dans ta promo" before any search and the server's accent/typo tolerance; the filters changed. The **formation is a closed picker over `FORMATIONS`** (the server still matches a substring, so a closed value works; the free-text field and its 120-character issue are gone). The **campus is an inline two-value toggle** above the results on every width (a second click clears it). The other filters (promo, formation, status, association) are **inline on a wide screen and in a "Filtres" tray on a phone** (`PHONE_VIEWPORT_QUERY`, the tray button carries the active count), after NN/g's mobile faceted search; a pick runs the search at once, with the name as typed. Every active filter is a removable chip, with one "Tout effacer" that keeps the name (MoJ, filter a list). **The association picker reads the reader's directory (`listAssociationDirectory`, D37), not `scope=all`**, so it never names an association the reader cannot see. No server change, and the member endpoint gains no admin field. Tests: `routes/directory/page.svelte.test.ts`, `lib/directory/filters.test.ts`.
 - **Not observed**: a real sign-in writing the columns on dev/prod.
 
 **WP4 - Editing from Canari (D9, D10).**
@@ -944,7 +945,7 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
 - **D44 - The link is due mid second year.** For promo P, if the account has no Alumni link:
   a skippable reminder from 1 September P+1, shown ONCE PER MiConnect SESSION (owner, 2026-11-24: a
   marker in the session, never a clock or an account attribute), and a blocking step from
-  1 February P+2, shown at every authorization. **Grace:**
+  1 February P+2, shown at every authorization. **The Canari prompt is offered ONLY to members with an ICM or ISMIN cursus** (owner, 2026-12-06): any one such cursus among several makes the member eligible and the earliest eligible promo dates it; FISA, PDIS, Autre, a post only and staff are never prompted. The rule is client-side in one place (`alumniLinkReminderDue`, read by the feed card, the settings row and the banner); no server endpoint decides eligibility. It gates the PROMPT only: linking stays open to anyone (nothing here makes it ICM/ISMIN-only), and MiConnect's own blocking stage is configured there, not in this repo. **Grace:**
   promos already past that date at launch are reminded only until 2027-02-01. Every student has an
   Alumnforce account from entry, so the blocking step has no "not yet" exit.
 - **D45 - Both ways in on the login page.** The Alumni source is promoted beside the CAS.

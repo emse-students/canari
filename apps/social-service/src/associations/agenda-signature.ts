@@ -202,7 +202,7 @@ export function verifiedAgendaSubscriptionId(token: string | undefined): string 
 export const AGENDA_SUBSCRIPTION_REFUSED_TAG = '[AGENDA_SUBSCRIPTION_REFUSED]';
 
 /**
- * The WARN tag of a legacy `sig` link seen: ONE line per distinct link per process per UTC day
+ * The LOG tag of a legacy `sig` link seen: ONE line per distinct link per process per UTC day
  * ({@link DailySightings}), the count its removal waits on.
  */
 export const AGENDA_LEGACY_LINK_TAG = '[AGENDA_LEGACY_LINK]';

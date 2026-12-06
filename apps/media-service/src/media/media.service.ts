@@ -24,6 +24,7 @@ import {
   erasedOwnerKeptMs,
 } from './erased-owners';
 import { MediaIndex } from './media-index';
+import { ObservatoryAccumulator, kindOfClass, type MediaObservatory } from './media-observatory';
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 import { v4 as uuidv4 } from 'uuid';
@@ -79,7 +80,13 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
   let index: MediaIndex<MediaMetaEntry> | undefined;
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool, {
     onLivenessLost: () => {
-      void (index?.snapshotBeforeExit() ?? Promise.resolve()).finally(() => process.exit(1));
+      void (async () => {
+        try {
+          await index?.snapshotBeforeExit();
+        } finally {
+          process.exit(1);
+        }
+      })();
     },
   });
   await backend.prepareSchema();
@@ -389,6 +396,8 @@ export interface MediaStorageStats {
   /** Echoed so the reader does not have to know the constants to interpret the numbers. */
   retentionMs: number;
   sweepIntervalMs: number;
+  /** Aggregates for the admin observatory: kinds, per-owner distribution, months, expiry. */
+  observatory: MediaObservatory;
 }
 
 /**
@@ -3118,7 +3127,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     const retentionCutoff = now - RETENTION_MS;
 
-    const stats: MediaStorageStats = {
+    const stats: Omit<MediaStorageStats, 'observatory'> = {
       totalBytes: 0,
       objectCount: objects.length,
       uploadStagingCount: 0,
@@ -3168,16 +3177,20 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     };
 
     // One section for the whole listing: every object is judged against one state of the index.
-    await this.meta.section(() => this.tallyObjects(objects, stats, now, retentionCutoff));
-    return stats;
+    const observatory = new ObservatoryAccumulator();
+    await this.meta.section(() =>
+      this.tallyObjects(objects, stats, now, retentionCutoff, observatory)
+    );
+    return { ...stats, observatory: observatory.finish() };
   }
 
   /** The body of {@link getStorageStats}: reads the index, so it runs inside a section. */
   private tallyObjects(
     objects: StoredObject[],
-    stats: MediaStorageStats,
+    stats: Omit<MediaStorageStats, 'observatory'>,
     now: number,
-    retentionCutoff: number
+    retentionCutoff: number,
+    observatory: ObservatoryAccumulator
   ): void {
     for (const object of objects) {
       stats.totalBytes += object.size;
@@ -3209,6 +3222,15 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         stats.tombstonedBytes += object.size;
         continue;
       }
+      // Every live, indexed object enters the observatory once, whichever class line it lands on.
+      observatory.add({
+        kind: kindOfClass(entry.retentionClass, this.isPublicAssetEntry(entry)),
+        bytes: object.size,
+        ownerId: entry.ownerId,
+        createdAt: entry.createdAt,
+        dueAt: this.dueAtOf(entry),
+        now,
+      });
       if (this.isPublicAssetEntry(entry)) {
         stats.publicAssetCount += 1;
         stats.publicAssetBytes += object.size;
@@ -3720,19 +3742,36 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * `overdue` figures, so the number stays a verdict on the sweep and not an estimate of it.
    */
   private isDue(entry: MediaMetaEntry, now: number): boolean {
-    if (!this.isSweepable(entry)) return false;
+    const dueAt = this.dueAtOf(entry);
+    return dueAt !== null && dueAt < now;
+  }
+
+  /**
+   * WHEN the sweep takes a sweepable entry (ms), or `null` for one it never takes, `NaN` for one it would take but whose timestamps are missing. The ONE place a
+   * class's clock is read: {@link isDue} compares it to now and the observatory's "what expires when"
+   * buckets it, so the chart and the sweep cannot disagree.
+   */
+  private dueAtOf(entry: MediaMetaEntry): number | null {
+    const dueAt = this.rawDueAtOf(entry);
+    if (dueAt !== null && !Number.isFinite(dueAt)) {
+      // An entry with no usable timestamp has no due time: NaN, which `isDue` reads as not due (as
+      // it always did) and the observatory counts as "unknown" rather than as a far-off expiry.
+      return Number.NaN;
+    }
+    return dueAt;
+  }
+
+  /** {@link dueAtOf} before the finiteness guard: the arithmetic of each class's clock. */
+  private rawDueAtOf(entry: MediaMetaEntry): number | null {
+    if (!this.isSweepable(entry)) return null;
     // A written chat hold carries its own due time, fixed when it was placed.
-    if (entry.holds?.chat) return entry.holds.chat.dueAt < now;
-    if (entry.retentionClass === 'chat-reel') {
-      return entry.createdAt + CHAT_REEL_RETENTION_MS < now;
-    }
-    if (entry.retentionClass === 'reel-pending') {
-      return entry.createdAt + PENDING_REEL_TTL_MS < now;
-    }
+    if (entry.holds?.chat) return entry.holds.chat.dueAt;
+    if (entry.retentionClass === 'chat-reel') return entry.createdAt + CHAT_REEL_RETENTION_MS;
+    if (entry.retentionClass === 'reel-pending') return entry.createdAt + PENDING_REEL_TTL_MS;
     if (PENDING_CLAIM_CLASSES.has(entry.retentionClass ?? '')) {
-      return entry.createdAt + POSTER_PENDING_TTL_MS < now;
+      return entry.createdAt + POSTER_PENDING_TTL_MS;
     }
-    return entry.lastAccessAt < now - (entry.idleRetentionMs ?? RETENTION_MS);
+    return entry.lastAccessAt + (entry.idleRetentionMs ?? RETENTION_MS);
   }
 
   /**

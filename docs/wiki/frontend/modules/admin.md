@@ -50,7 +50,7 @@ agenda route, so the shell refuses that account as well. `access.test.ts` pins t
 | `/admin/users` | People list (searched, "administrators only" filter), profile edit, the admin flag behind a confirmation, the journal of flag changes ([below](#user-management)); becomes `/admin/people` ([decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)) | Platform admin |
 | `/admin/status` | Presence and connections (the hub row `observatory`, a placeholder until the observatory page lands) | Platform admin |
 | `/admin/cercle` | Cercle top-up product | Platform admin |
-| `/admin/storage` | Storage usage | Platform admin |
+| `/admin/storage` | Storage observatory ([below](#the-observatory-adminstorage-owner-2026-12-06)) | Platform admin |
 
 **The way in is the dashboard's Administration row** (`lib/navigation/dashboardSections.ts`), shown on exactly the predicate the layout admits on, plus a
 direct link to `/admin/agenda` from the calendar for users who can validate events. Nothing else
@@ -642,3 +642,39 @@ locales.
 the foreground always reopens it and `adminQueuesChanged('socket-open')` asks; the visibility edge,
 firing a moment earlier, asked a second time. On a native shell that edge now asks nothing (a failed
 reopen is the link-back ask's); the web keeps it, its socket is not paused.
+
+## The observatory: `/admin/storage` (owner, 2026-12-06)
+
+The owner asked for `/admin/storage`, `/admin/usage` and `/admin/status` to become one observatory of
+global statistics and charts. **Slice 1 is `/admin/storage`**; the other two are in
+[the backlog entry](../../backlog.d/the-admin-observatory-usage-and-status-pages.md).
+
+**Charter principle 3** (*ton attention n'est pas a vendre*) decides the shape: the admin observes
+the SYSTEM, never an individual. Everything on screen is an aggregate; a per-account figure is a
+histogram plus percentiles (median, p90, p99, largest), never a list of people, and no response
+field carries an id, name or email.
+
+**One implementation, whichever index is live.** `MediaService.getStorageStats` already walks the
+bucket listing against the media index inside one `MediaIndex.section`; the JSON file and the
+Postgres tables both answer through that section. `media-observatory.ts` (`ObservatoryAccumulator`)
+is fed once per live, indexed object in that same pass and returns `observatory` on the existing
+`GET /media/internal/storage-stats` answer, which chat-delivery passes through at
+`GET /mls/admin/storage` (`media.observatory`). The client receives series only:
+
+| Series | Meaning |
+| --- | --- |
+| `byKind` | count and bytes per kind: `ephemeral` (chat attachments), `reel` (reel, chat-reel, reel-pending), `archive`, `public`, `association`, `other` (forms, posters, calendars), `unclassified` |
+| `owners` | distinct holders, `percentiles` (nearest-rank over per-owner byte sums; `null` below `minCohort` = 5 owners, because with fewer a percentile or the maximum IS one person's exact total - charter principle 3), a 5-bucket histogram (1 MB, 10 MB, 100 MB, 1 GB bounds), and the objects naming no owner counted apart |
+| `monthly` | bytes by Paris month of creation of objects STILL stored, quiet months as measured zeros |
+| `expiry` | bytes by time left before the sweep (overdue, 1 d, 3 d, 7 d, 14 d, later, and `unknown` for a sweepable entry with no usable timestamp - `dueAtOf` gives `NaN`, which `isDue` reads as not due, exactly as before), from `dueAtOf`, the one place a class's clock is read - `isDue` now compares it to now, so the chart and the sweep cannot disagree |
+
+Objects missing from the index (`untracked*`) and tombstones that left an object behind keep their
+own lines ("out of the sweep's reach"); they are in no kind. The sizes come from the bucket listing,
+which knows every object, so older entries without a recorded `size` are still measured.
+
+**Not measured is not zero.** A server without `observatory` renders a "not measured" card and no
+chart; too few owners means no percentiles ("too few accounts"); `BarChart` draws a `null` bar as a dashed empty slot.
+
+**Charts** are `lib/components/admin/BarChart.svelte` (columns or rows; a `role="group"` wrapper, the drawn bars `aria-hidden`, and a real `sr-only` table twin exposed to assistive tech - not under `role="img"`, whose children are presentational) beside the existing `LineChart`; colours are the validated `--chart-series-N` tokens of
+`app.css` (light and dark), one hue per kind, assigned by entity and never by rank
+(`lib/admin/storageObservatory.ts`). No chart dependency was added.

@@ -2,13 +2,18 @@
   /**
    * THE MEMBER DIRECTORY, OPEN TO EVERY SIGNED-IN MEMBER (owner, 2026-11-13).
    *
-   * One search field, the filters behind a "Filtres" sheet and echoed as removable chips, clean rows,
-   * and before any search the reader's own class (the same query anyone may make). The server's
-   * answer does not depend on who asks beyond the review-cohort rule it already applies; this page
-   * only draws it (docs/wiki/profiles-and-access.md, D18).
+   * One search field, compact rows, and before any search the reader's own class (the same query
+   * anyone may make). The server's answer does not depend on who asks beyond the review-cohort rule
+   * it already applies; this page only draws it (docs/wiki/profiles-and-access.md, D18).
    *
-   * NO TIMER DRIVES A SEARCH: it runs on submit (Enter, the phone's search key) and when the sheet
-   * applies, and a response that is not the LAST one asked for is dropped by a sequence number, so
+   * FILTERS (owner, 2026-12-06): the campus is an inline two-value control on every width; the other
+   * filters sit inline on a wide screen and in a "Filtres" tray on a phone (NN/g, mobile faceted
+   * search). The formation is a closed picker over `FORMATIONS`. Every active filter is a removable
+   * chip, with one "clear" action. The association picker lists the READER'S directory (D37), not
+   * the whole catalogue.
+   *
+   * NO TIMER DRIVES A SEARCH: it runs on submit (Enter, the phone's search key), when a filter is
+   * picked and when the tray applies, and a response that is not the LAST one asked for is dropped by a sequence number, so
    * the order the network answers in never decides what is shown.
    */
   import { resolve } from '$app/paths';
@@ -16,8 +21,10 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { Search, SlidersHorizontal, X } from '@lucide/svelte';
+  import { isPhoneViewport, onViewportChange, PHONE_VIEWPORT_QUERY } from '$lib/utils/viewport';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
+  import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
@@ -28,29 +35,37 @@
   import { refusalCode } from '$lib/utils/apiRefusal';
   import { describeRefusalCode } from '$lib/utils/refusalCodes';
   import { searchDirectory, type DirectoryUserRow } from '$lib/profile/api';
-  import { listAssociations, type Association } from '$lib/associations/api';
+  import { listAssociationDirectory, type Association } from '$lib/associations/api';
   import { currentUserId, fetchMyProfile } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
   import {
     CAMPUSES,
+    FORMATIONS,
     POSTS,
     campusLabel,
+    formationLabel,
     postLabel,
     type Campus,
     type Post,
   } from '$lib/profile/miconnectProfile';
   import {
     activeChips,
+    activeFilterCount,
     emptyFilters,
     filterIssues,
     hasCriteria,
     promoOf,
     withoutFilter,
+    withoutFilters,
     type DirectoryFilters,
     type FilterKey,
   } from '$lib/directory/filters';
 
   const PAGE_SIZE = 30;
+  const trayPickerClass =
+    'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm';
+  const inlinePickerClass =
+    'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm';
   const SUGGESTION_SIZE = 12;
 
   /**
@@ -60,7 +75,11 @@
    */
   let filters = $state<DirectoryFilters>(emptyFilters());
   let queryDraft = $state('');
-  /** The sheet's working copy, committed by "Afficher les résultats". */
+  /** The inline promo field; copied into the search by a submit, and reset to what ran by `runSearch`. */
+  let promoDraft = $state<number | string | null>('');
+  /** A phone-sized screen: the filters other than the campus go to the tray. */
+  let narrow = $state(false);
+  /** The tray's working copy, committed by "Afficher les résultats". */
   let draft = $state<DirectoryFilters>(emptyFilters());
   let sheetOpen = $state(false);
 
@@ -82,9 +101,15 @@
     { value: '', label: m.directory_filter_any() },
     ...associations.map((a) => ({ value: a.id, label: a.name })),
   ]);
-  const campusOptions = $derived<PickerOption[]>([
+  /** The campus control's "no campus" key: a tab set needs a key for every state. */
+  const ANY_CAMPUS = 'any';
+  const campusItems = $derived<{ key: string; label: string }[]>([
+    { key: ANY_CAMPUS, label: m.directory_filter_any() },
+    ...CAMPUSES.map((c) => ({ key: c, label: campusLabel(c) })),
+  ]);
+  const formationOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
-    ...CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) })),
+    ...FORMATIONS.map((f) => ({ value: f, label: formationLabel(f) })),
   ]);
   const postOptions = $derived<PickerOption[]>([
     { value: '', label: m.directory_filter_any() },
@@ -93,12 +118,27 @@
   const queryIssue = $derived(
     filterIssues({ ...emptyFilters(), query: queryDraft }).query === true
   );
+  const promoIssue = $derived(
+    filterIssues({ ...emptyFilters(), promo: promoDraft }).promo === true
+  );
+  const filterCount = $derived(activeFilterCount(filters));
   const draftIssues = $derived(filterIssues(draft));
   const chips = $derived(
     activeChips(filters, (id) => associations.find((a) => a.id === id)?.name ?? null)
   );
 
-  onMount(async () => {
+  onMount(() => {
+    narrow = isPhoneViewport();
+    const stop = onViewportChange(PHONE_VIEWPORT_QUERY, (isNarrow) => {
+      Log.d('directory', 'viewport changed', { narrow: isNarrow });
+      narrow = isNarrow;
+      if (!isNarrow) sheetOpen = false;
+    });
+    void start();
+    return stop;
+  });
+
+  async function start() {
     const me = currentUserId();
     if (!me) {
       await goto(resolve('/login?returnTo=/directory'), { replace: true });
@@ -112,11 +152,11 @@
       queryDraft = arrived;
       void runSearch({ ...filters, query: arrived });
     }
-  });
+  }
 
   async function loadAssociations() {
     try {
-      associations = await listAssociations();
+      associations = await listAssociationDirectory();
     } catch (err) {
       Log.d('directory', 'association list failed, the filter offers none', err);
     }
@@ -155,6 +195,7 @@
   /** Runs `next` as the current search, replacing the results. */
   async function runSearch(next: DirectoryFilters) {
     filters = next;
+    promoDraft = next.promo;
     const mine = ++seq;
     error = '';
     moreError = '';
@@ -210,8 +251,20 @@
 
   function submit(e: Event) {
     e.preventDefault();
-    if (queryIssue) return;
-    void runSearch({ ...filters, query: queryDraft });
+    if (queryIssue || promoIssue) return;
+    void runSearch({ ...filters, query: queryDraft, promo: promoDraft });
+  }
+
+  /** A filter picked inline: an explicit act, so it searches at once with the name as typed. */
+  function pick(patch: Partial<DirectoryFilters>) {
+    Log.d('directory', 'filter picked', Object.keys(patch));
+    if (queryIssue || promoIssue) return;
+    void runSearch({ ...filters, query: queryDraft, promo: promoDraft, ...patch });
+  }
+
+  function clearAll() {
+    Log.d('directory', 'filters cleared');
+    void runSearch(withoutFilters(filters));
   }
 
   function openSheet() {
@@ -221,6 +274,7 @@
 
   function applySheet() {
     if (Object.keys(draftIssues).length > 0 || queryIssue) return;
+    Log.d('directory', 'tray applied');
     sheetOpen = false;
     void runSearch({ ...draft, query: queryDraft });
   }
@@ -251,16 +305,67 @@
           class="[&_input]:pl-10"
         />
       </div>
-      <Button
-        icon
-        variant="secondary"
-        aria-label={m.directory_filters_btn()}
-        onclick={openSheet}
-        data-directory-filters
-      >
-        <SlidersHorizontal size={18} />
-      </Button>
+      {#if narrow}
+        <Button
+          icon
+          variant="secondary"
+          aria-label={filterCount > 0
+            ? m.directory_filters_btn_count({ count: filterCount })
+            : m.directory_filters_btn()}
+          onclick={openSheet}
+          data-directory-filters
+        >
+          <SlidersHorizontal size={18} />
+        </Button>
+      {/if}
     </form>
+
+    <div class="flex flex-wrap items-end gap-x-3 gap-y-2" data-directory-filterbar>
+      <div class="w-72 max-w-full" data-directory-campus>
+        <SegmentedControl
+          items={campusItems}
+          value={filters.campus || ANY_CAMPUS}
+          label={m.directory_label_campus()}
+          activation="manual"
+          onSelect={(key) => pick({ campus: key === ANY_CAMPUS ? '' : (key as Campus) })}
+        />
+      </div>
+      {#if !narrow}
+        <div class="flex flex-wrap items-end gap-3" data-directory-inline>
+          <div class="w-28">
+            <Input
+              type="number"
+              min="1816"
+              aria-label={m.directory_label_promo()}
+              placeholder={m.directory_label_promo()}
+              error={promoIssue ? m.directory_issue_promo() : undefined}
+              bind:value={promoDraft as string | number}
+            />
+          </div>
+          <Picker
+            value={filters.formation}
+            options={formationOptions}
+            label={m.directory_label_formation()}
+            triggerClass={inlinePickerClass}
+            onValueChange={(v) => pick({ formation: v })}
+          />
+          <Picker
+            value={filters.post}
+            options={postOptions}
+            label={m.directory_label_post()}
+            triggerClass={inlinePickerClass}
+            onValueChange={(v) => pick({ post: v as Post | '' })}
+          />
+          <Picker
+            value={filters.associationId}
+            options={associationOptions}
+            label={m.directory_label_association()}
+            triggerClass={inlinePickerClass}
+            onValueChange={(v) => pick({ associationId: v })}
+          />
+        </div>
+      {/if}
+    </div>
 
     {#if queryIssue}
       <p class="text-red-err text-xs" role="alert">{m.directory_issue_query()}</p>
@@ -270,18 +375,23 @@
       <ul class="flex flex-wrap gap-2" aria-label={m.directory_filters_title()}>
         {#each chips as chip (chip.key)}
           <li>
-            <button
-              type="button"
-              class="tap-target bg-cn-surface-alt text-text-main inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold"
+            <Button
+              variant="soft"
+              size="compact"
               aria-label={m.directory_chip_remove({ label: chip.label })}
               data-directory-chip={chip.key}
               onclick={() => removeChip(chip.key)}
             >
               {chip.label}
               <X size={14} />
-            </button>
+            </Button>
           </li>
         {/each}
+        <li>
+          <Button variant="link" size="compact" data-directory-clear onclick={clearAll}>
+            {m.directory_filters_clear()}
+          </Button>
+        </li>
       </ul>
     {/if}
 
@@ -357,27 +467,42 @@
 </PageContainer>
 
 <Modal
-  open={sheetOpen}
+  open={narrow && sheetOpen}
   title={m.directory_filters_title()}
   onClose={() => (sheetOpen = false)}
   footerEdge
 >
   <div class="space-y-4" data-directory-sheet>
-    <div class="grid grid-cols-2 gap-3">
-      <Input
-        type="number"
-        min="1816"
-        label={m.directory_label_promo()}
-        placeholder={m.directory_promo_placeholder()}
-        error={draftIssues.promo ? m.directory_issue_promo() : undefined}
-        bind:value={draft.promo as string | number}
-      />
-      <Input
-        type="text"
+    <Input
+      type="number"
+      min="1816"
+      label={m.directory_label_promo()}
+      placeholder={m.directory_promo_placeholder()}
+      error={draftIssues.promo ? m.directory_issue_promo() : undefined}
+      bind:value={draft.promo as string | number}
+    />
+    <div>
+      <span class="text-text-muted mb-1 block text-xs font-semibold"
+        >{m.directory_label_formation()}</span
+      >
+      <Picker
+        value={draft.formation}
+        options={formationOptions}
         label={m.directory_label_formation()}
-        placeholder={m.directory_formation_placeholder()}
-        error={draftIssues.formation ? m.directory_issue_formation() : undefined}
-        bind:value={draft.formation}
+        triggerClass={trayPickerClass}
+        onValueChange={(v) => (draft.formation = v)}
+      />
+    </div>
+    <div>
+      <span class="text-text-muted mb-1 block text-xs font-semibold"
+        >{m.directory_label_post()}</span
+      >
+      <Picker
+        value={draft.post}
+        options={postOptions}
+        label={m.directory_label_post()}
+        triggerClass={trayPickerClass}
+        onValueChange={(v) => (draft.post = v as Post | '')}
       />
     </div>
     <div>
@@ -388,39 +513,13 @@
         value={draft.associationId}
         options={associationOptions}
         label={m.directory_label_association()}
-        triggerClass="border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm"
+        triggerClass={trayPickerClass}
         onValueChange={(v) => (draft.associationId = v)}
       />
     </div>
-    <div class="grid grid-cols-2 gap-3">
-      <div>
-        <span class="text-text-muted mb-1 block text-xs font-semibold"
-          >{m.directory_label_campus()}</span
-        >
-        <Picker
-          value={draft.campus}
-          options={campusOptions}
-          label={m.directory_label_campus()}
-          triggerClass="border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm"
-          onValueChange={(v) => (draft.campus = v as Campus | '')}
-        />
-      </div>
-      <div>
-        <span class="text-text-muted mb-1 block text-xs font-semibold"
-          >{m.directory_label_post()}</span
-        >
-        <Picker
-          value={draft.post}
-          options={postOptions}
-          label={m.directory_label_post()}
-          triggerClass="border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm"
-          onValueChange={(v) => (draft.post = v as Post | '')}
-        />
-      </div>
-    </div>
   </div>
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (draft = { ...emptyFilters(), query: filters.query })}>
+    <Button variant="ghost" onclick={() => (draft = withoutFilters(filters))}>
       {m.directory_filters_reset()}
     </Button>
     <Button
