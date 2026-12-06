@@ -1439,6 +1439,8 @@ and white space only, and under a list item an indented block needs four columns
 content - four columns under "- item" continue the item, its URL a link. `extractPreviewUrls` also draws `https://x` and
 `https://x/` once (the first spelling kept).
 
+**A MARKDOWN LINK PREVIEWS ITS TARGET** (2026-12-06). The composer stores a pasted URL as a markdown link whose text is the URL itself; the bare-URL scan read the glued pair as one address and drew a card titled with it. `extractPreviewUrls` now matches a markdown link first (one level of balanced parentheses) and previews the target only, and a bare URL is cut at `](`. Only the preview path changed: the body renderer and `stripCardedUrls` (which takes bare URLs only) are untouched, pinned by a test. A card with no metadata is its host as the title and the PATH as the muted line, never the query string (`view_key` and the like are credentials: the click target and the server fetch keep them, nothing displays them, and the server's preview cache is keyed by a digest of the URL, `urlCacheKey`).
+
 **HERO: a lone attachment under a short caption is put forward** (owner, 2026-11-15). The rule,
 `planPostAttachments`: exactly ONE card, NO picture or video, NO poll, not a replay, and at most
 `HERO_TEXT_MAX` = 140 characters of PLAIN text (Markdown marks and the URL the card replaces not
