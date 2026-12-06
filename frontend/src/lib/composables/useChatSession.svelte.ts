@@ -41,6 +41,9 @@ import {
   endVisitorSessionImpl,
   nativeStorageLoginImpl,
   biometricLoginImpl,
+  callAnswerLoginImpl,
+  verifyPinForHeldLockImpl,
+  atRestKeyIsHardwareHeldImpl,
   resetDeviceAsFreshImpl,
   rollbackDeviceResetImpl,
   adoptUnsettledDeviceResetImpl,
@@ -606,6 +609,16 @@ export function useChatSession() {
       cb: import('./session/sessionTypes').ChatSessionCallbacks,
       opts?: { unattended?: boolean }
     ) => biometricLoginImpl(ctx, cb, opts),
+    /** The call-only unlock: the session opens for a call answered on the ring, the lock held. */
+    callAnswerLogin: (cb: import('./session/sessionTypes').ChatSessionCallbacks) =>
+      callAnswerLoginImpl(ctx, cb),
+    /** Proves a PIN typed over a session opened for a call; throws the unlock's typed refusal. */
+    verifyPinForHeldLock: (
+      cb: import('./session/sessionTypes').ChatSessionCallbacks,
+      pin: string
+    ) => verifyPinForHeldLockImpl(ctx, cb, pin),
+    /** Whether this account's at-rest key is hardware-held (the call-only unlock's precondition). */
+    atRestKeyIsHardwareHeld: (userId: string) => atRestKeyIsHardwareHeldImpl(userId),
     /** Saves the PIN to the hardware keystore and clears it from memory. */
     enrollBiometric: () => enrollBiometricImpl(),
     /** Removes the biometric keystore secret and restores the PIN to the session vault. */

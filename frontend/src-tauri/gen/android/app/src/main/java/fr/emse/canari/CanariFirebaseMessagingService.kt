@@ -3241,6 +3241,58 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
         }
 
+        /**
+         * Tells the server this user ANSWERED the ring of [callId] at the tap (`POST
+         * /api/mls/push/call-answered`, PushSecret - the app may still be killed, and is behind the
+         * phone's lock and the app's): the server then holds the call for this user while they
+         * unlock and the app opens, past the ring window, for a bound (`CALL_ANSWER_JOIN_SEC`) - the
+         * late-answer fix of 2026-12-05 (calls.md, "Answering without the app lock").
+         *
+         * NO RETRY AND NO QUEUE: the page still joins on the pending accept as before; without this
+         * the answer only loses its hold past the window, which is what a lost POST costs. Every
+         * refusal is the server's ANSWER (a 410 is a tap after the window) and is logged with it.
+         */
+        internal fun postCallAnswered(context: Context, groupId: String, callId: String): Boolean {
+            val ctx = MlsContextLoader.loadPushContext(context)
+            val secret = retrievePushSecret(context)
+            if (ctx == null || secret == null) {
+                Log.w(TAG, "postCallAnswered: no push context or secret - the answer of call=$callId reaches the server only when the app joins")
+                return false
+            }
+            return try {
+                val body = JSONObject().apply {
+                    put("userId", ctx.userId)
+                    put("deviceId", ctx.deviceId)
+                    put("groupId", groupId)
+                    put("callId", callId)
+                }.toString()
+                val conn = (URL("${ctx.baseUrl}/api/mls/push/call-answered").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout    = 10_000
+                    requestMethod  = "POST"
+                    doOutput       = true
+                    setRequestProperty("Authorization", "PushSecret $secret")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                try {
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    val code = conn.responseCode
+                    if (code == 200 || code == 201) {
+                        Log.i(TAG, "postCallAnswered: HTTP $code call=$callId - the server holds the answer")
+                        true
+                    } else {
+                        Log.w(TAG, "postCallAnswered: HTTP $code call=$callId - the server holds no answer")
+                        false
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "postCallAnswered: exception call=$callId: ${e.javaClass.simpleName}")
+                false
+            }
+        }
+
         /** Reads the cleartext outbox mirror written by the TS. Returns [] if absent/unreadable. */
         internal fun readOutboxMirror(context: Context): List<OutboxMirrorEntry> =
             readOutboxMirrorOrNull(context) ?: emptyList()
