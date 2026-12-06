@@ -283,6 +283,10 @@ function fakeStorage(seed: StoredGraineSession[] = []) {
     saved,
     storage: {
       getGraineSession: async (sessionId: string) => rows.get(sessionId) ?? null,
+      readGraineSession: async (sessionId: string) => {
+        const session = rows.get(sessionId);
+        return session ? { kind: 'held', session } : { kind: 'absent' };
+      },
       saveGraineSession: async (s: StoredGraineSession) => {
         rows.set(s.sessionId, s);
         saved.push(s);
@@ -1635,6 +1639,7 @@ describe('a history request from a joiner (WP-34)', () => {
     setGraineRuntime({
       storage: {
         getGraineSession: async () => null,
+        readGraineSession: async () => ({ kind: 'absent' }),
         saveGraineSession: async () => undefined,
         getGraineSessionsForWorkspace: async () => sessions,
         countGraineSessionsForWorkspace: async () => rows,
@@ -2009,6 +2014,10 @@ describe('a history request from a joiner (WP-34)', () => {
     setGraineRuntime({
       storage: {
         getGraineSession: async (id: string) => community.find((s) => s.sessionId === id) ?? null,
+        readGraineSession: async (id: string) => {
+          const session = community.find((s) => s.sessionId === id);
+          return session ? { kind: 'held', session } : { kind: 'absent' };
+        },
         saveGraineSession: async () => undefined,
         getGraineSessionsForWorkspace: async () => community,
         countGraineSessionsForWorkspace: async () => community.length,
@@ -2498,8 +2507,8 @@ describe('a bundle answering our own request (WP-33)', () => {
     it('while a seed is being admitted: rejects before the write, sealed under no key', async () => {
       const next = fakeStorage();
       const first = fakeStorage();
-      const readFirst = first.storage.getGraineSession.bind(first.storage);
-      first.storage.getGraineSession = async (id, key) => {
+      const readFirst = first.storage.readGraineSession.bind(first.storage);
+      first.storage.readGraineSession = async (id, key) => {
         const row = await readFirst(id, key);
         if (id === 's-1') wire(next.storage);
         return row;
@@ -2778,7 +2787,7 @@ describe('a seed this device already holds', () => {
     // A store phone read `graine` 358 times in its first 30 s: one row read and decrypted per
     // arriving copy of a seed it already held.
     const { storage } = fakeStorage([held(0)]);
-    const reads = vi.spyOn(storage, 'getGraineSession');
+    const reads = vi.spyOn(storage, 'readGraineSession');
     wire(storage);
     const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
 

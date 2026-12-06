@@ -94,6 +94,184 @@ describe('Graine sessions in IndexedDB', () => {
     error.mockRestore();
   });
 
+  it('a floor compare-and-swap lands only on a received row still at the floor it was read at', async () => {
+    const storage = await freshStorage();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+
+    // Read at 50, the row says 10: another writer lowered it since. Refused, nothing written.
+    const late = storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, {
+      kind: 'floor',
+      floorWas: 50,
+    });
+    await expect(late).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    expect(info).not.toHaveBeenCalled();
+
+    // A row this device minted is never overwritten by a copy, whatever its floor.
+    await storage.saveGraineSession(session({ sessionId: 'sess-own', sentCount: 3 }), KEY);
+    const own = storage.saveGraineSession(
+      session({ sessionId: 'sess-own' }),
+      KEY,
+      undefined,
+      undefined,
+      { kind: 'floor', floorWas: 0 }
+    );
+    await expect(own).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-own', KEY))?.sentCount).toBe(3);
+
+    // A row gone since the read is not brought back.
+    const gone = storage.saveGraineSession(
+      session({ sessionId: 'sess-2' }),
+      KEY,
+      undefined,
+      undefined,
+      { kind: 'floor', floorWas: 0 }
+    );
+    await expect(gone).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect(await storage.getGraineSession('sess-2', KEY)).toBeNull();
+
+    // Read at the floor the row still carries: written.
+    await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, {
+      kind: 'floor',
+      floorWas: 10,
+    });
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(0);
+    info.mockRestore();
+  });
+
+  it('a first save lands only while no row holds the session', async () => {
+    const storage = await freshStorage();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const absent = { kind: 'absent' } as const;
+
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, absent);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+
+    // Another writer admitted it first: refused, typed, nothing written over its floor.
+    const second = storage.saveGraineSession(
+      session({ firstIndex: 50 }),
+      KEY,
+      undefined,
+      undefined,
+      absent
+    );
+    await expect(second).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
+  });
+
+  it('carries the reason of a refusal on its type', async () => {
+    const storage = await freshStorage();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, {
+        kind: 'floor',
+        floorWas: 50,
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('moved from 50 to 10') });
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, {
+        kind: 'absent',
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('already held (floor 10)') });
+  });
+
+  it('tells a row it cannot open from no row, and replaces only that same seal', async () => {
+    const storage = await freshStorage();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+    await storage.saveGraineSession(session({ firstIndex: 50 }), OTHER_KEY);
+    const read = await storage.readGraineSession('sess-1', KEY);
+    if (read.kind !== 'unreadable') throw new Error(`expected an unreadable row, got ${read.kind}`);
+
+    const replace = { kind: 'unreadable', ivWas: read.ivB64 } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'held',
+      session: session({ firstIndex: 10 }),
+    });
+    // The seal it was read at is gone: a second replacement read at it is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    // A row purged since the read is not brought back.
+    await storage.deleteGraineSessions(['sess-1']);
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('gone') });
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
+  });
+
+  it('answers a failure that may pass as a failure, never as a row it may replace', async () => {
+    const storage = await freshStorage();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    // The engine fails for a reason that is not the tag: the row is readable, the read is not done.
+    const decrypt = vi
+      .spyOn(crypto.subtle, 'decrypt')
+      .mockRejectedValueOnce(new Error('the engine is busy'));
+    await expect(storage.readGraineSession('sess-1', KEY)).rejects.toThrow('the engine is busy');
+    decrypt.mockRestore();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'held',
+      session: session({ firstIndex: 10 }),
+    });
+  });
+
+  it('refuses to import a row with no IV, and replaces one only while it still has none', async () => {
+    const name = `graine-test-${dbCounter++}`;
+    const storage = new IndexedDbStorage(name);
+    await storage.init();
+    const bare = {
+      ...graineClearColumns(session()),
+      iv: new Uint8Array(0),
+      cipherText: new Uint8Array(8),
+    };
+    await expect(storage.importEncryptedGraineRow(bare)).rejects.toMatchObject({
+      why: 'it carries no IV',
+    });
+    // Corruption the store's own writes cannot make, put on the database itself.
+    const raw = await new Promise<IDBDatabase>((resolve, reject) => {
+      // The database the store opens for a user id (`IndexedDbStorage`'s constructor).
+      const open = indexedDB.open(`CanariDB_${name}`);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = raw.transaction('graine', 'readwrite');
+      tx.objectStore('graine').put(bare);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    raw.close();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'unreadable',
+      ivB64: null,
+    });
+
+    const replace = { kind: 'unreadable', ivWas: null } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 10 }));
+    // The first replacement gave it an IV: a second one read at "no IV" is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('rewritten') });
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+  });
+
   it('round-trips the distribution frame a sender keeps with its session', async () => {
     const storage = await freshStorage();
     const s = session({

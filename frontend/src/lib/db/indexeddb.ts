@@ -13,6 +13,8 @@ import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readSta
 import type {
   ConversationMeta,
   EncryptedGraineRow,
+  GraineSessionRead,
+  GraineWriteExpectation,
   EncryptedMessageRow,
   IStorage,
   MessageMove,
@@ -69,6 +71,8 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
+  graineWriteRefusal,
+  sealedIvB64,
   graineClearColumns,
   toEncryptedGraineRow,
   type GraineClearColumns,
@@ -2593,7 +2597,8 @@ export class IndexedDbStorage implements IStorage {
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
-    sentCountWas?: number
+    sentCountWas?: number,
+    expect?: GraineWriteExpectation
   ): Promise<void> {
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     const row = { ...graineClearColumns(session), ...encrypted };
@@ -2612,7 +2617,7 @@ export class IndexedDbStorage implements IStorage {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(refused ?? tx.error);
-      if (sentCountWas === undefined) {
+      if (sentCountWas === undefined && expect === undefined) {
         store.put(row);
         return;
       }
@@ -2620,7 +2625,26 @@ export class IndexedDbStorage implements IStorage {
       // document's transaction on this store is ordered entirely before or after it.
       const current = store.get(session.sessionId);
       current.onsuccess = () => {
-        const stored = (current.result as { sentCount?: number } | undefined)?.sentCount;
+        const held = current.result as
+          | { sentCount?: number; firstIndex?: number; iv?: unknown }
+          | undefined;
+        if (sentCountWas === undefined && expect !== undefined) {
+          // A received session's write (`expect`): its first save lands only on no row, the
+          // replacement of an unreadable row only on that same row, a lower floor only on the row
+          // still at the floor it was read at - see `graineWriteRefusal`.
+          const why = graineWriteRefusal(expect, held);
+          if (why === null) {
+            store.put(row);
+            return;
+          }
+          // Not logged here: another copy of the same seed was stored first, which is what two
+          // documents receiving one repair do. The reason rides on the type, and the caller says it
+          // once, with what it does next.
+          refused = new StoreWriteRefusedError(`the Graine session ${session.sessionId}`, why);
+          tx.abort();
+          return;
+        }
+        const stored = held?.sentCount;
         if (stored === sentCountWas) {
           store.put(row);
           return;
@@ -2658,6 +2682,28 @@ export class IndexedDbStorage implements IStorage {
     if (!row) return null;
     const decoded = await this.decodeGraineRows([row], deviceKeyB64);
     return decoded[0] ?? null;
+  }
+
+  async readGraineSession(sessionId: string, deviceKeyB64: string): Promise<GraineSessionRead> {
+    const row: any = await this.transact('graine', 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore('graine').get(sessionId);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (!row) return { kind: 'absent' };
+    const ivB64 = sealedIvB64(row.iv);
+    // No IV, nothing to decrypt: corrupt, and as unreadable as a tag that does not verify.
+    if (ivB64 === null) return { kind: 'unreadable', ivB64 };
+    let payload: unknown;
+    try {
+      payload = await decryptData(row.cipherText, row.iv, deviceKeyB64);
+    } catch (e) {
+      // ONLY the permanent answer: anything else may pass, and `unreadable` lets a write replace
+      // the row. Rethrown as it is.
+      if (e instanceof PayloadUnreadableError) return { kind: 'unreadable', ivB64 };
+      throw e;
+    }
+    return { kind: 'held', session: decodeGraineSession(row as GraineClearColumns, payload) };
   }
 
   async getGraineSessionsForWorkspace(
@@ -2730,6 +2776,10 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async importEncryptedGraineRow(row: EncryptedGraineRow): Promise<void> {
+    // A row with no IV is corruption, and is refused at the door rather than stored to be met later.
+    if (sealedIvB64(row.iv) === null) {
+      throw new StoreWriteRefusedError(`the Graine session ${row.sessionId}`, 'it carries no IV');
+    }
     return this.transact('graine', 'readwrite', (tx, resolve, reject) => {
       const store = tx.objectStore('graine');
       const existing = store.get(row.sessionId);
