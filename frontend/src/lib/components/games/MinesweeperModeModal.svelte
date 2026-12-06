@@ -6,11 +6,13 @@
     releaseHistoryOverlay,
   } from '$lib/utils/historyOverlayStack';
   import { fade, scale } from 'svelte/transition';
-  import { GraduationCap, Trophy, X } from '@lucide/svelte';
+  import { X } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
   import LePic from '$lib/components/games/LePic.svelte';
+  import MinerCap from '$lib/components/games/MinerCap.svelte';
   import MinerLamp from '$lib/components/games/MinerLamp.svelte';
+  import MinerTrophy from '$lib/components/games/MinerTrophy.svelte';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
   import { rovingTarget } from '$lib/components/ui/rovingFocus';
   import { LEVELS, type MinesweeperLevel, type PlayMode } from '$lib/minesweeper/levels';
@@ -164,13 +166,21 @@
             ? 'border-accent bg-accent/15'
             : 'border-(--ms-panel-edge) bg-(--ms-panel)'}"
         >
-          {#if k.kind === 'learn'}
-            <GraduationCap size={26} strokeWidth={2} class="text-accent-icon shrink-0" />
-          {:else if k.kind === 'training'}
-            <MinerLamp lit size={26} />
-          {:else}
-            <Trophy size={26} strokeWidth={2} class="text-accent-icon shrink-0" />
-          {/if}
+          <!-- ONE fixed box for the three icons (owner, 2026-12-06): the lamp is tall and narrow, the cap and the
+               trophy square, and without it the titles started at three different columns. -->
+          <span
+            class="flex size-8 shrink-0 items-center justify-center"
+            data-testid="mode-icon-box"
+            aria-hidden="true"
+          >
+            {#if k.kind === 'learn'}
+              <MinerCap size={30} />
+            {:else if k.kind === 'training'}
+              <MinerLamp lit size={30} />
+            {:else}
+              <MinerTrophy size={30} />
+            {/if}
+          </span>
           <span class="flex min-w-0 flex-col">
             <span class="font-display text-text-main text-base font-bold">{k.title()}</span>
             <span class="text-text-muted text-xs">{k.desc()}</span>

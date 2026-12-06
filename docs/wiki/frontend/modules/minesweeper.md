@@ -171,6 +171,11 @@ hands no mode to the caller (the tutorial used to be a link under the button; th
 "Entraînement" at 360, hence rows). The ranked grid line under "Classé" (*"18 × 32 · 150 mines · ..."*) is removed
 (owner, 2026-12-01: *"il ne sert à rien"*). Escape, the scrim and a cross leave without choosing.
 
+**The three icons are one family in one box** (owner, 2026-12-06, who liked the lamp: *"la lampe qui est super"*):
+`MinerCap.svelte` (Apprentissage) and `MinerTrophy.svelte` (Classé) are hand-drawn SVG in `MinerLamp`'s hand (flat
+`--color-pic-*` fills, one lit facet, brass details; no icon library), and the three sit in one fixed `size-8` box,
+centred, so the titles start at one column.
+
 **"Libre" is renamed "Entraînement" in every user-visible string** (the pastille reads "Entraînement · Débutant", the
 stats note says "mode Entraînement"; English: "Training"). The stored keys did not change.
 
