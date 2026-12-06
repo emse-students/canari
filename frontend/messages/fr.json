@@ -1120,7 +1120,6 @@
   "post_conversations_salon_title": "# {salon} · {community}",
   "post_conversations_salon_preview_unloaded": "Ouvrir pour lire les messages",
   "post_create_content_required": "Le contenu du post ou un média est requis.",
-  "post_create_image_token_error": "Impossible d'obtenir un jeton pour l'envoi de médias.",
   "post_create_poll_requires_options": "Un sondage nécessite une question et au moins deux options.",
   "post_create_form_required": "Veuillez sélectionner un formulaire.",
   "post_create_form_none_available": "Vous n'avez aucun formulaire à joindre. Créez-en un, ou retirez le formulaire du post.",

@@ -150,7 +150,7 @@ interface QueuedBase {
 }
 
 /** A new post waiting to be published. */
-export interface QueuedNewPost extends QueuedBase {
+interface QueuedNewPost extends QueuedBase {
   kind?: undefined;
   /** Everything the post carries but its media. */
   payload: Omit<CreatePostPayload, 'media' | 'images'>;
@@ -161,7 +161,7 @@ export interface QueuedNewPost extends QueuedBase {
  * whole edit with the media the post already held (`keep`, in order) followed by the new ones. A
  * `PATCH` of the same body is the same state, so a resend needs no id.
  */
-export interface QueuedEdit extends QueuedBase {
+interface QueuedEdit extends QueuedBase {
   kind: 'edit';
   /** The post being edited. */
   postId: string;
@@ -180,7 +180,7 @@ export interface QueuedCommentPayload {
 }
 
 /** A comment carrying one picture, sent under its own client id once the picture is up. */
-export interface QueuedComment extends QueuedBase {
+interface QueuedComment extends QueuedBase {
   kind: 'comment';
   /** The post commented on. */
   postId: string;
