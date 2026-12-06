@@ -1944,7 +1944,7 @@ client the routes exist.
   every post naming one of the account's claims, so each claim row it writes is under its post's
   lock. **Before ANY row statement, `ERASURE_POST_LOCK_SQL` locks every post the erasure will write**
   (its own, the ones whose mention column, `@[id]` token or reactions name it, its replays, the
-  candidates and the claim-named ones) in ONE id-ordered `FOR NO KEY UPDATE` (not `FOR UPDATE`, which would block every foreign-key child insert on those posts; one full scan of `posts`, cost to be measured on dev): the statements rewrite other
+  candidates and the claim-named ones) in ONE id-ordered `FOR UPDATE` (not `FOR NO KEY UPDATE`: with it a `KEY SHARE` of a child insert makes the row's xmax a multixact and the later own-post DELETE could deadlock behind a queued writer; the price is that no foreign-key child - `post_space_pins`, `post_engagement_notices`, `post_audiences`, `member_repost_notices`, `post_republications` - can be inserted on those posts for the erasure's duration, to be measured on dev with the prod copy; one full scan of `posts`): the statements rewrite other
   people's posts in scan order, which could otherwise circle with a second erasure or a reel-retention
   pass (`comment-write.integration.spec.ts`). The reel-retention purge takes the post `FOR UPDATE` BEFORE deleting its notifications, the order every writer uses; deleting the notifications first circled with an erasure holding the post (`40P01`, proven by the spec failing under the old order). Run first, those updates held a claim while waiting for its post, the delete of the post
   holding it while its trigger waited for the claim: a deadlock (proven in

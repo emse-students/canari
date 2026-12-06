@@ -906,12 +906,16 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
         await conn.query(`SET search_path TO ${schema}, public`);
         await conn.query('BEGIN');
         const claimSql = new Set(ERASURE_CLAIM_STATEMENTS.map((s) => s.sql));
-        // The notifications the erasure deletes: a post's purge deletes the same rows.
-        const noticeSql = ERASURE_ROW_STATEMENTS.find((s) => s.label === 'post_notifications')!.sql;
+        // The row statements that touch posts or their notices, sent to PostgreSQL for real: a
+        // purge deletes the same notices, the account's own posts are deleted, reactions removed.
+        const rowSql = new Set(
+          ERASURE_ROW_STATEMENTS.filter((s) =>
+            ['post_notifications', 'posts', 'reactions'].includes(s.label)
+          ).map((s) => s.sql)
+        );
         const db: ErasureDb = {
           write: async (sql, params) => {
-            if (!claimSql.has(sql) && sql !== WRITE_SCRUBBED_POST_SQL && sql !== noticeSql)
-              return 0;
+            if (!claimSql.has(sql) && sql !== WRITE_SCRUBBED_POST_SQL && !rowSql.has(sql)) return 0;
             const n = (await conn.query(sql, params)).rowCount ?? 0;
             if (claimSql.has(sql)) await afterClaims();
             return n;
@@ -1055,8 +1059,46 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
         }
       );
       await second_erasure;
-      // Both finished: the first reached its post lock, the second queued on it (queuedOnLock above).
-      expect(second_erasure).toBeInstanceOf(Promise);
+      // Both finished (the second queued on the first's lock, asserted above), and each removed its
+      // own key: nothing of either account is left on the two posts.
+      for (const id of [first, second]) {
+        expect(
+          (await client.query(`SELECT reactions FROM posts WHERE id = $1`, [id])).rows[0].reactions
+        ).toEqual({});
+      }
+    });
+
+    it('a foreign-key child insert in flight on an own post, and a writer queued behind it: the erasure waits its turn, no deadlock', async () => {
+      // THE THREE TRANSACTIONS: T1 inserts a child of the account's own post (a KEY SHARE on it,
+      // uncommitted), T2 is a writer queued behind T1 (FOR UPDATE), then the erasure arrives. With
+      // FOR UPDATE on the post lock the erasure queues up front and its later DELETE needs no
+      // upgrade; with a weaker lock it would proceed past T1 and queue its DELETE behind T2.
+      const own = EP('30');
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${schema}.post_child (id serial PRIMARY KEY,
+           "postId" uuid REFERENCES ${schema}.posts(id) ON DELETE CASCADE)`
+      );
+      await client.query(`INSERT INTO posts (id, "authorId", markdown) VALUES ($1, $2, 'mine')`, [
+        own,
+        ERASED,
+      ]);
+      const t1 = new Client({ connectionString: URL, application_name: schema });
+      await t1.connect();
+      try {
+        await t1.query(`SET search_path TO ${schema}, public`);
+        await t1.query('BEGIN');
+        await t1.query(`INSERT INTO post_child ("postId") VALUES ($1)`, [own]);
+        const writer = ds.query(`SELECT 1 FROM posts WHERE id = $1 FOR UPDATE`, [own]);
+        await queuedOnLock(1);
+        const erasure = eraseWith(async () => undefined);
+        await queuedOnLock(2);
+        await t1.query('COMMIT');
+        await Promise.all([writer, erasure]);
+      } finally {
+        await t1.end();
+      }
+      // The erasure deleted the own post (and the child with it); nothing deadlocked.
+      expect((await client.query(`SELECT 1 FROM posts WHERE id = $1`, [own])).rowCount).toBe(0);
     });
 
     it('every post the erasure will write is locked in id order BEFORE the first statement writes one', async () => {
@@ -1092,11 +1134,12 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       // The contenders waited (queuedOnLock above), and ran once the erasure committed.
       await Promise.all(contenders);
       expect(contenders).toHaveLength(3);
-      for (const id of [reacted, tokened, mentioned]) {
-        expect(
-          (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [id])).rows[0].markdown
-        ).toMatch(/.$/);
-      }
+      const markdownOf = async (id: string) =>
+        (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [id])).rows[0].markdown;
+      // Each contender wrote exactly its one dot, on what the post held.
+      expect(await markdownOf(reacted)).toBe('.');
+      expect(await markdownOf(tokened)).toBe(`hi @[${ERASED}].`);
+      expect(await markdownOf(mentioned)).toBe('.');
     });
   });
 

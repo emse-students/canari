@@ -1170,6 +1170,9 @@ export const KEPT_POST_MEDIA_SQL = `SELECT m->>'mediaId' AS "mediaId"
  * is the account itself: the posts naming one of ITS claims are locked too, though they have
  * nothing to scrub (a comment it deleted), so every claim row the erasure then writes is under its
  * post's lock ({@link ERASURE_CLAIM_STATEMENTS}).
+ *
+ * `FOR NO KEY UPDATE` is enough HERE: it only rewrites `comments` and `polls`, and every row it reads
+ * is already held `FOR UPDATE` by {@link ERASURE_POST_LOCK_SQL} (it is that statement's subset).
  */
 export const CANDIDATE_POSTS_SQL = `SELECT id, comments, polls FROM posts
   WHERE comments::text LIKE $1 OR polls::text LIKE $1 OR comments::text ILIKE $2
@@ -1194,16 +1197,20 @@ export const WRITE_SCRUBBED_POST_SQL = `UPDATE posts
  * statements rewrite other people's posts in scan order (a mention, an `@[id]` token, a reaction,
  * a replay, a deleted author's post) and the scrub then locks the candidates in id order: two
  * erasures, or an erasure and a reel-retention pass, each holding a post the other still wanted
- * could wait in a circle (`40P01`). One id-ordered `FOR NO KEY UPDATE` over the union of every predicate
+ * could wait in a circle (`40P01`). One id-ordered `FOR UPDATE` over the union of every predicate
  * makes the order the same for everyone. `$1` is the account, `$2` {@link jsonStringLikePattern},
  * `$3` {@link mentionLikePattern}: the same predicates as the statements and
  * {@link CANDIDATE_POSTS_SQL}, which then re-locks what is already held.
  *
- * `FOR NO KEY UPDATE`, not `FOR UPDATE`: only the account's OWN posts are deleted, and `FOR UPDATE`
- * would block every insert of a foreign-key child (`post_told`, `friend_activity`,
- * `member_reposts`, `post_space_pins`, `post_republications`) on thousands of posts for the whole
- * erasure; this mode still conflicts with every writer of the post row itself (an edit, a comment,
- * a purge), which is the order that matters. The DELETE takes the stronger lock it needs when it runs.
+ * `FOR UPDATE`, NOT `FOR NO KEY UPDATE`, for every post (lead's decision, round 6): the erasure also
+ * DELETEs the account's own posts later, and with the weaker lock a third transaction's `KEY SHARE`
+ * (the insert of a foreign-key child on an own post: `post_space_pins`, `post_engagement_notices`,
+ * `post_audiences`, `member_repost_notices`, `post_republications`) turns the row's xmax into a
+ * multixact, and the later DELETE then queues for its tuple lock behind a writer that waits for
+ * this very transaction: a `40P01` in theory. `FOR UPDATE` conflicts with `KEY SHARE` up front, so
+ * the DELETE needs no upgrade. THE PRICE: for the erasure's duration (one transaction) no foreign-key
+ * child can be inserted on those posts - the account's own posts and those naming it, to be
+ * measured on dev with the prod copy. Correctness over throughput: an erasure is rare.
  *
  * COST, written down: the predicate list has no index that serves it (a `lower()` of a comma list, a
  * `position()` in the markdown, a jsonb key test, two `::text LIKE` scans), so this is ONE FULL SCAN
@@ -1222,7 +1229,7 @@ export const ERASURE_POST_LOCK_SQL = `SELECT id FROM posts
      OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $1
                UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $1)
   ORDER BY id
-  FOR NO KEY UPDATE`;
+  FOR UPDATE`;
 
 /** A stored comment. The column is `jsonb`, so the shape is open. */
 type StoredComment = Record<string, any> & {
