@@ -179,7 +179,7 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
 
   // THE ROLLOUT RACE on the real row: a tab on the bundle loaded before the deploy (no declaration)
   // presents the previous token after a new tab rotated and used its answer.
-  it('answers an undeclared previous token inside 60 s despite a receipt, and reads it as a replay after', async () => {
+  it('answers an undeclared previous token inside 60 s despite a receipt, past it while unreceived, and reads it as a replay once received', async () => {
     const opened = await sessions.create('user-1');
     const fresh = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (fresh.status !== 'rotated') throw new Error('setup');
@@ -189,11 +189,18 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     const old = await sessions.rotate(opened.sessionId, opened.tokenId, 'clock');
     expect(old.status === 'reissued' && old.tokenId).toBe(fresh.tokenId);
 
+    // Past the window with the current token never used: a lost answer, answered for an undeclared
+    // client too since 2026-12-06 (one rule; the declaration is a label).
     await ds.query(
       `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds', "tokenReceivedAt" = NULL WHERE id = $1`,
       [opened.sessionId]
     );
-    // Past the window, and even with the current token never used: the clock, never wider.
+    const lost = await sessions.rotate(opened.sessionId, opened.tokenId, 'clock');
+    expect(lost.status === 'reissued' && lost.tokenId).toBe(fresh.tokenId);
+
+    // Past the window with the current token used: a second holder, a replay.
+    await sessions.isLive(opened.sessionId, 'user-1', new Date(), fresh.tokenId);
+    expect((await row(opened.sessionId))?.tokenReceivedAt).toBeInstanceOf(Date);
     expect((await sessions.rotate(opened.sessionId, opened.tokenId, 'clock')).status).toBe(
       'replayed'
     );

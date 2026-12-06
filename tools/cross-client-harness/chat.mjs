@@ -2541,9 +2541,10 @@ export { IS_MOVING_FN, activate, clickAtPoint, dragTo, evaluate, pressKey, realC
  * The page-side refresh every harness tool runs, as ONE source string: what the app's own web refresh
  * does (`frontend/src/lib/stores/auth.ts`), so a tool is a declaring client and not a stray one. Inside
  * the app's cross-tab lock (`REFRESH_LOCK_NAME`, `canari-refresh`), the token read before the lock is
- * released, and only then declaring `receipt=1` - the server's receipt rule assumes exactly that
- * (docs/wiki/sessions.md, "A client that does not declare the receipt keeps the 60 s clock"). A page
- * without `navigator.locks` takes no lock, so it sends no declaration and is judged by the clock.
+ * released, and only then declaring `receipt=1` - what the server's proof of receipt assumes. Since
+ * 2026-12-06 one rule judges every client and the declaration only labels the server's lines
+ * (docs/wiki/sessions.md, "One rule for every client"); a page without `navigator.locks` takes no
+ * lock, so it sends no declaration and its lines read `protocol=clock`.
  */
 export const PAGE_REFRESH_SOURCE = `
   async function pageRefresh(url) {
