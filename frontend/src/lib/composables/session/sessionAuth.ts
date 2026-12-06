@@ -5,6 +5,7 @@
  * Each function receives `ctx: SessionContext` instead of the closure,
  * and `cb: ChatSessionCallbacks` to interact with conversations / UI.
  */
+import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
@@ -3464,6 +3465,112 @@ async function stayingSignedInWithoutVault(
 }
 
 /**
+ * Whether this account's at-rest key is HARDWARE-HELD (`hardware` marker, settled): the one scheme
+ * with an unattended keystore copy a call-only unlock can read. False off the phones (the key derives
+ * from the PIN there) and for a scheme still `migrating`, `pin-derived` or `unreadable`.
+ */
+export async function atRestKeyIsHardwareHeldImpl(userId: string): Promise<boolean> {
+  if (!hardwareHeldKeyApplies()) return false;
+  return (await settledAtRestScheme(tauriHardwareKeyPort, userId)) === 'hardware';
+}
+
+/**
+ * THE CALL-ONLY UNLOCK (owner decision of 2026-12-05, `stores/callAnswerUnlock.svelte.ts`): opens the
+ * session for a call answered on the native ring, reading the hardware-held key UNATTENDED - the read
+ * "stay signed in" and the biometric window already make ({@link stayingSignedInWithoutVault}).
+ *
+ * THE CALLER HOLDS THE APP LOCK FIRST (`holdAppLockForCall`), and checked the scheme is `hardware`
+ * (`decideCallAnswerUnlock`). This function deliberately does NOT:
+ * - mark the unlock unattended (`noteUnlockUnattended`): that fact lets pages draw stored data before
+ *   the session, and nothing may be drawn until the lock is passed;
+ * - record a biometric proof (`recordPromptedBiometricUnlock`): nobody was prompted, so a call never
+ *   renews the 12 h window.
+ *
+ * @returns Whether the session is up.
+ */
+export async function callAnswerLoginImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks
+): Promise<boolean> {
+  cb.log(
+    '[CALL_UNLOCK] call-only login - the hardware-held key is read unattended, no prompt, no proof recorded'
+  );
+  ctx.setPin('');
+  ctx.setDeviceKey('');
+  await loginImpl(ctx, cb, { unattendedKeyRead: true });
+  return ctx.isLoggedIn();
+}
+
+/**
+ * Proves the PIN typed on the keypad of a session opened for a call (`appLockHeldForCall`) - the
+ * SAME server check every unlock makes (`unlockWithPin`: the salt, the verifier, `pin-check`, the
+ * revocation branch), with NOTHING installed: the session already holds its key, so an accepted PIN
+ * only releases the hold. A refusal throws the unlock's own typed `LoginFailure`; a PIN route that
+ * refuses the SESSION is settled as the login settles it (`answerPinSessionRefusal`: this device's
+ * removal or a sign-out, never a bare "unreachable").
+ */
+export async function verifyPinForHeldLockImpl(
+  ctx: SessionContext,
+  cb: ChatSessionCallbacks,
+  pin: string
+): Promise<void> {
+  const userId = ctx.getUserId();
+  cb.log('[CALL_UNLOCK] checking the PIN typed over a session opened for a call');
+  const token = await getToken();
+  let ownWipe = false;
+  const signedOut = (): boolean => !ctx.isLoggedIn() || ctx.getUserId() !== userId;
+  const settled = <T>(call: () => Promise<T>): Promise<T> =>
+    answerPinSessionRefusal(
+      ctx,
+      cb,
+      userId,
+      {
+        stopIfSignedOut: () => {
+          if (!ownWipe && signedOut()) throw new LoginStoppedBySignOutError('held-lock-pin-check');
+        },
+        startOwnWipe: () => {
+          ownWipe = true;
+          cb.log('[SECURITY] Revocation wipe started by the held-lock PIN check.');
+        },
+        stillListening: () => ownWipe || !signedOut(),
+        unreachable: m.auth_pin_check_unreachable(),
+      },
+      call
+    );
+  await settled(() =>
+    unlockWithPin({
+      intent: 'unlock',
+      saltAhead: takePinSaltAhead(userId),
+      fetchSalt: () => fetchPinSalt(ctx, userId, token),
+      computeVerifier: (salt) => computePinVerifier(userId, pin, salt),
+      // The session's key is already in hand: the PIN derives nothing here.
+      deriveDeviceKey: async () => '',
+      resolveDeviceId: () => ctx.ensureMls().resolveDeviceId(userId),
+      checkPin: async ({ verifier, deviceId, salt, intent }) => {
+        const res = await pinServerRequest({
+          baseUrl: ctx.getHistoryBaseUrl(),
+          route: 'pin-check',
+          init: {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ userId, verifier, deviceId, salt, intent }),
+          },
+          unreachable: m.auth_pin_check_unreachable(),
+        });
+        await throwIfPinThrottled(res, cb.log);
+        await throwIfPinSessionRefused(res, 'pin-check', m.auth_pin_check_unreachable());
+        if (!res.ok) throw new LocalizedError(m.auth_pin_check_unreachable());
+        return (await res.json()) as PinCheckAnswer;
+      },
+      wipeRevokedDevice: () => wipeRevokedDevice(ctx, cb),
+      installDeviceKey: () => notePinProven(localStorage, userId),
+      log: cb.log,
+    })
+  );
+  forgetPinSaltAhead('the held lock was passed with the PIN', cb.log);
+}
+
+/**
  * On Tauri (no biometrics), restores the device key from the vault and delegates to loginImpl().
  * Returns true if login succeeded, false if manual PIN entry is still needed.
  *
@@ -4521,6 +4628,8 @@ export function tearDownLiveSession(
 export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
   // No key outlives the session in memory, the re-seal's held one included.
   forgetHeldResealKey('the session ended');
+  // A keypad held over a session opened for a call ends with the session, whichever path ended it.
+  releaseAppLockHold('the session ended', cb.log);
   if (!ctx.isLoggedIn()) {
     // A LOGIN IN FLIGHT HOLDS A CLIENT THAT IS NOW THE SIGNED-OUT ACCOUNT'S. The holder lets go of it
     // now, so the next sign-in cannot be handed it (it waits for this retirement, then builds its

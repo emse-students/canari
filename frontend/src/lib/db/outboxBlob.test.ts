@@ -383,7 +383,9 @@ describe('IndexedDbStorage (web build): same contract', () => {
     expect(sameBytes((await storage.getOutboxEntry('m1', KEY))?.media?.fileBytes, bytes)).toBe(
       true
     );
-    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
+    const db = await (
+      storage as unknown as { connection: { open(): Promise<IDBDatabase> } }
+    ).connection.open();
     const row: any = await new Promise((resolve) => {
       const req = db.transaction('outbox').objectStore('outbox').get('m1');
       req.onsuccess = () => resolve(req.result);
@@ -603,7 +605,9 @@ describe('account reset: rows first, the blob store LAST, and a blob failure ski
     const storage = new IndexedDbStorage(uid());
     await storage.init();
     await storage.saveOutboxEntry(mediaEntry('m1', pattern(100)), KEY);
-    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
+    const db = await (
+      storage as unknown as { connection: { open(): Promise<IDBDatabase> } }
+    ).connection.open();
     const graineCount = () =>
       new Promise<number>((resolve, reject) => {
         const req = db.transaction('graine').objectStore('graine').count();

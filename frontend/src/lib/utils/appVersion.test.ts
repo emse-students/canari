@@ -87,6 +87,7 @@ describe('parseServerVersionInfo', () => {
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       oidcPkce: false,
       presencePost: false,
       publishQueue: false,
@@ -249,6 +250,30 @@ describe('parseServerVersionInfo', () => {
     ).toBe('off');
   });
 
+  it.each(['off', 'on'] as const)('reads the call-answer switch %s', (mode) => {
+    expect(
+      parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: { mode } })?.callAnswerUnlockMode
+    ).toBe(mode);
+  });
+
+  it.each([
+    ['absent (a server before the switch)', undefined],
+    ['not an object', 'on'],
+    ['an unknown value', { mode: 'ON' }],
+    ['a boolean', { mode: true }],
+  ])("reads the call-answer switch as OFF when the field is %s - today's lock", (_n, raw) => {
+    expect(
+      parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: raw })?.callAnswerUnlockMode
+    ).toBe('off');
+  });
+
+  it('survives the cache round trip with the call-answer switch on', () => {
+    const info = parseServerVersionInfo({ version: '1.2.3', callAnswerUnlock: { mode: 'on' } });
+    const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
+    expect(parseServerVersionInfo(cached)).toEqual(info);
+    expect(info?.callAnswerUnlockMode).toBe('on');
+  });
+
   it('survives the cache round trip with the checkpoint skip on', () => {
     const info = parseServerVersionInfo({ version: '1.2.3', checkpointSkip: { mode: 'on' } });
     const cached = JSON.parse(JSON.stringify(serverVersionInfoToWire(info!))) as unknown;
@@ -288,6 +313,7 @@ describe('buildAppVersionCheckResult', () => {
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       oidcPkce: true,
       presencePost: false,
       publishQueue: false,
@@ -321,6 +347,7 @@ describe('buildAppVersionCheckResult', () => {
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       oidcPkce: false,
       presencePost: false,
       publishQueue: false,
@@ -402,6 +429,7 @@ describe('fetchServerAppVersionReliable', () => {
       mailMode: 'off',
       pushMode: 'full',
       checkpointSkipMode: 'off',
+      callAnswerUnlockMode: 'off',
       oidcPkce: false,
       presencePost: false,
       publishQueue: false,

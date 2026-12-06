@@ -70,6 +70,23 @@ export type CheckpointSkipMode = 'off' | 'on';
 export const CHECKPOINT_SKIP_MODES: readonly CheckpointSkipMode[] = ['off', 'on'];
 
 /**
+ * The server's switch for answering a call without the app lock
+ * (`platform_config.call_answer_unlock_mode`, published by `/api/version`, owner decision of
+ * 2026-12-05): `off` - an answer on the native ring waits for the PIN or the fingerprint, as always;
+ * `on` - it opens the session for the call with the keypad held over everything else
+ * (`stores/callAnswerUnlock.svelte.ts`). Nothing on the server enforces it: the lock is this client's
+ * own screen, so the client is the only reader.
+ */
+export type CallAnswerUnlockMode = 'off' | 'on';
+
+/**
+ * Every value of {@link CallAnswerUnlockMode}. FOUR COPIES of these two strings exist (the SQL CHECK,
+ * core's entity, this, the admin page through this) and `callAnswerUnlockModesAgree.test.ts` fails
+ * the day one of them drifts.
+ */
+export const CALL_ANSWER_UNLOCK_MODES: readonly CallAnswerUnlockMode[] = ['off', 'on'];
+
+/**
  * The server's switch for live replays (`platform_config.live_replays_mode`, published by
  * `/api/version` as `liveReplays.mode`): `off` - a live is deleted at its end; `on` - a live started
  * now is kept three days as a replay. Enforced by social-service at the START of a live, which fixes
@@ -142,6 +159,7 @@ export type ServerVersionInfo = {
   /** What an MLS push tells Google and Apple (`push.mode`) - see {@link AppVersionCheckResult}. */
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
+  callAnswerUnlockMode: CallAnswerUnlockMode;
   /** Whether this core-service redeems a code with a PKCE verifier - see {@link AppVersionCheckResult}. */
   oidcPkce: boolean;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
@@ -194,6 +212,8 @@ export type AppVersionCheckResult = {
   pushMode: PushMode;
   /** Whether a receive-only drain may defer its MLS checkpoint; `off` until a server has said otherwise. */
   checkpointSkipMode: CheckpointSkipMode;
+  /** Whether a call answered on the native ring joins before the app lock; `off` until a server said otherwise. */
+  callAnswerUnlockMode: CallAnswerUnlockMode;
   /**
    * A CAPABILITY of the server, not a switch: core-service forwards a PKCE `code_verifier` to
    * MiConnect. `startOidcLogin` sends a `code_challenge` only when this is true, because an older
@@ -369,6 +389,16 @@ function normalizeCheckpointSkipMode(raw: unknown): CheckpointSkipMode {
   return CHECKPOINT_SKIP_MODES.find((known) => known === mode) ?? 'off';
 }
 
+/**
+ * The call-answer mode a `/api/version` body carries. ABSENT OR UNKNOWN READS AS `off`: `off` is the
+ * lock every client has always had, so a server that does not publish the switch - or a value this
+ * client does not know - can only ever mean that the answer waits for the unlock.
+ */
+function normalizeCallAnswerUnlockMode(raw: unknown): CallAnswerUnlockMode {
+  const mode = raw && typeof raw === 'object' ? (raw as { mode?: unknown }).mode : undefined;
+  return CALL_ANSWER_UNLOCK_MODES.find((known) => known === mode) ?? 'off';
+}
+
 /** Parses `/api/version` JSON into a normalized {@link ServerVersionInfo}. */
 export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null {
   if (!data || typeof data !== 'object') return null;
@@ -382,6 +412,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     push?: unknown;
     lives?: unknown;
     checkpointSkip?: unknown;
+    callAnswerUnlock?: unknown;
     oidcPkce?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;
@@ -409,6 +440,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     mailMode: normalizeMailMode(obj.mail),
     pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
+    callAnswerUnlockMode: normalizeCallAnswerUnlockMode(obj.callAnswerUnlock),
     oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
@@ -439,6 +471,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   mail: { mode: MailMode };
   push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
+  callAnswerUnlock: { mode: CallAnswerUnlockMode };
   oidcPkce: boolean;
   presencePost: boolean;
   publishQueue: boolean;
@@ -461,6 +494,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     mail: { mode: info.mailMode },
     push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
+    callAnswerUnlock: { mode: info.callAnswerUnlockMode },
     oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
@@ -536,21 +570,30 @@ export async function fetchServerAppVersion(
   }
 }
 
+/**
+ * ONE rung of the `/api/version` ladder: a single request bounded by the per-attempt deadline the
+ * ladder uses, `null` when it gave no parsable answer. The call-answer unlock confirms its switch
+ * with exactly this, never the whole ladder (`confirmCallAnswerUnlockLive`).
+ */
+export async function fetchServerAppVersionOnce(
+  fetchFn: typeof fetch = fetch
+): Promise<ServerVersionInfo | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), VERSION_FETCH_TIMEOUT_MS);
+  try {
+    return await fetchServerAppVersion(fetchFn, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Retries `/api/version` with per-attempt timeout (mobile cold start / slow networks). */
 export async function fetchServerAppVersionReliable(
   fetchFn: typeof fetch = fetch
 ): Promise<ServerVersionInfo | null> {
   for (let attempt = 0; attempt < VERSION_FETCH_RETRIES; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), VERSION_FETCH_TIMEOUT_MS);
-    try {
-      const info = await fetchServerAppVersion(fetchFn, controller.signal);
-      if (info) return info;
-    } catch {
-      /* timeout or network - retry */
-    } finally {
-      clearTimeout(timer);
-    }
+    const info = await fetchServerAppVersionOnce(fetchFn);
+    if (info) return info;
     if (attempt < VERSION_FETCH_RETRIES - 1) {
       await new Promise((resolve) => setTimeout(resolve, VERSION_RETRY_DELAY_MS));
     }
@@ -584,6 +627,7 @@ export function buildAppVersionCheckResult(
     mailMode: serverInfo?.mailMode ?? 'off',
     pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
+    callAnswerUnlockMode: serverInfo?.callAnswerUnlockMode ?? 'off',
     oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
