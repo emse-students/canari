@@ -12,9 +12,12 @@
  * erasure. An archived post photo goes with its uploader's account; a vault document does not,
  * because it belongs to the association.
  */
+import { Logger } from '@nestjs/common';
 import { MediaService, isRetentionClass } from './media.service';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
+
+beforeAll(() => Logger.overrideLogger(false));
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -410,5 +413,73 @@ describe('MediaService.setRetentionClass', () => {
 
     expect(await service.setRetentionClass(['__proto__', '../etc/passwd'], 'archive')).toBe(0);
     expect(Object.keys(items)).toEqual([]);
+  });
+});
+
+describe('observatory aggregates read through the live index', () => {
+  it('feeds the observatory from the same pass as the class lines, with no identity in it', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: {
+        createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
+        lastAccessAt: Date.now(),
+        retentionClass: 'ephemeral',
+        ownerId: 'member-who-must-not-leak',
+      },
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive', ownerId: 'member-who-must-not-leak' }),
+      [UUID_UNCLASSIFIED]: idle(),
+      [UUID_PURGED]: { createdAt: LONG_IDLE, lastAccessAt: LONG_IDLE, purgedAt: Date.now() },
+    };
+    const { service } = serviceWith(items);
+
+    const { observatory } = await service.getStorageStats([]);
+
+    // The tombstone is in no aggregate; the three live objects are.
+    expect(observatory.byKind.reduce((n, k) => n + k.count, 0)).toBe(3);
+    expect(observatory.owners.count).toBe(1);
+    // One owner is below the minimum cohort: no percentile that would be that person's total.
+    expect(observatory.owners.percentiles).toBeNull();
+    expect(observatory.owners.unattributedCount).toBe(1);
+    // The ephemeral object is due a window after its last read, so it is in a future bucket.
+    expect(observatory.expiry.find((e) => e.bucket === 'overdue')?.count).toBe(0);
+    expect(observatory.expiry.reduce((n, e) => n + e.count, 0)).toBe(1);
+    expect(JSON.stringify(observatory)).not.toContain('member-who-must-not-leak');
+  });
+});
+
+describe('observatory expiry reads the sweep own clock', () => {
+  type Due = {
+    isDue: (entry: Entry, now: number) => boolean;
+    dueAtOf: (e: Entry) => number | null;
+  };
+  const due = () => serviceWith({}).service as unknown as Due;
+  const NOW = 1_800_000_000_000;
+
+  it('a written chat hold due exactly now is NOT due: the comparison is strict', () => {
+    const entry = {
+      createdAt: NOW - 1000,
+      lastAccessAt: NOW - 1000,
+      retentionClass: 'reel',
+      holds: { post: false, chat: { heldAt: NOW - 1000, dueAt: NOW } },
+    } as unknown as Entry;
+    const service = due();
+    expect(service.dueAtOf(entry)).toBe(NOW);
+    expect(service.isDue(entry, NOW)).toBe(false);
+    expect(service.isDue(entry, NOW + 1)).toBe(true);
+  });
+
+  it('a sweepable entry with no timestamp has no due time (NaN) and is NOT due, as before', () => {
+    const entry = { retentionClass: 'ephemeral' } as unknown as Entry;
+    const service = due();
+    expect(Number.isNaN(service.dueAtOf(entry))).toBe(true);
+    expect(service.isDue(entry, NOW)).toBe(false);
+  });
+
+  it('counts it as unknown in the observatory, not as a far-off expiry', async () => {
+    const { service } = serviceWith({
+      [UUID_CHAT]: { retentionClass: 'ephemeral', ownerId: 'x' } as unknown as Entry,
+    });
+    const { observatory } = await service.getStorageStats([]);
+    expect(observatory.expiry.find((e) => e.bucket === 'unknown')?.count).toBe(1);
+    expect(observatory.expiry.find((e) => e.bucket === 'later')?.count).toBe(0);
   });
 });
