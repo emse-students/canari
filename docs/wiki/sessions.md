@@ -82,12 +82,12 @@ about 4 % of the iPhones on `1.8.3` in two days ([entry](backlog.d/p1-a-native-c
 iOS freezes the process with the request in flight; nothing on the client can guarantee a next
 refresh inside any fixed window.
 
-**The rule.** For a client that declares the receipt protocol (`receipt=1`, "A client that does not declare the receipt" below - every client from this release on), the replaced `jti` (`previousTokenId`) is answered with the current token, rotating
+**The rule.** For EVERY client (since 2026-12-06 - see [one rule for every client](#one-rule-for-every-client-the-declaration-is-a-label-2026-12-06)), the replaced `jti` (`previousTokenId`) is answered with the current token, rotating
 nothing, **until the current token has been proven RECEIVED, and never for less than the 60 s clock**;
-past both it is a replay, as before. A client that does not declare it keeps the 60 s clock, exactly.
-A token two or more rotations old (`older`) stays a replay unconditionally. One predicate,
-`isPreviousTokenAnswerable` (`apps/core-service/src/auth/auth-sessions.service.ts`), shared by the
-refresh and a restore-key registration racing it ([account-restore](account-restore.md)).
+past both it is a replay, as before. A token two or more rotations old (`older`) stays a replay
+unconditionally. One predicate, `isPreviousTokenAnswerable`
+(`apps/core-service/src/auth/auth-sessions.service.ts`), shared by the refresh and a restore-key
+registration racing it ([account-restore](account-restore.md)).
 
 **The proof is the first USE of the access token minted beside it.** A refresh answers ONE response
 carrying both tokens, and every access token now carries `rti` - the `jti` of the refresh token
@@ -190,8 +190,9 @@ per realm, for what it is: in a native shell (WebKitGTK on Linux lacks the API) 
 at `log`; on a web origin it is a real gap, said at `warn` - two tabs then keep the race, answered only
 while the winner has not used its token.
 
-**A client that does not declare the receipt keeps the 60 s clock - the old-bundle tab, closed by a
-declaration (review of #4394, 2026-12-04).** The receipt rule is safe only for a client that
+**HISTORY, 2026-12-04 to 2026-12-06 - a client that did not declare the receipt kept the 60 s clock (review
+of #4394). Superseded by [one rule for every client](#one-rule-for-every-client-the-declaration-is-a-label-2026-12-06),
+below; kept because it is the reasoning for the FLOOR.** The receipt rule is safe only for a client that
 publishes its access token after the durable write AND refreshes under the lock - and a tab still
 running the bundle loaded before the deploy does neither. **It is not reloaded on a version change**
 (read 2026-12-04): `pollInterval: 0` (`frontend/kit.config.js`) leaves only SvelteKit's check of
@@ -233,6 +234,58 @@ rig and the bench are declaring clients too:** `tools/cross-client-harness/chat.
 the same `canari-refresh` lock as the app's tabs, read the token before releasing it, and only then
 send `receipt=1`; a page without `navigator.locks` sends no declaration and is a clock client, so a
 rig replay line is read by its `protocol=` like any other.
+
+### One rule for every client: the declaration is a label (2026-12-06)
+
+**Measured (production `1.8.7`, the first 35 h, read-only, 2026-12-06):** six `Refresh token replay
+detected ... presented=previous` lines, every one `protocol=clock currentReceivedAgo=never`,
+`rotatedAgo` 1788 s to 56375 s, every session a native device (`PUSH_SESSION_END ... device=tauri-...
+cause=replay`); not one `protocol=receipt` replay and not one `Refresh answered from the previous token`
+line. That is exactly the lost answer this page fixes - the current token never used - arriving from
+native builds older than `1.8.7`, which do not declare the receipt and were therefore still judged by
+the bare clock. A phone updates when its owner lets the store update it, so the fix reached none of the
+phones it was built for until they did.
+
+**The declaration had stopped deciding anything worth deciding.** Once the receipt rule took the floor
+("never shorter than the clock", review of `e3affe0e2b`), it was the union of the two rules: answered
+inside 60 s whatever the receipt, answered past them while nothing used the current token. Against the
+clock it differs ONLY in that second arm, and that arm is (a) exactly the lost answer, and (b) already
+given to anyone who sends `receipt=1` - which a holder of a stolen token can. So applying it to an
+undeclared client buys a thief nothing and spares the owner the sign-out. What the declaration guarded
+when it was introduced - an old tab presenting the previous token after a new tab USED the current one -
+is the received case, where both rules give the same answer (the floor, then a replay). **So
+`isPreviousTokenAnswerable(row, presented, now)` takes no protocol**, and `protocol=` survives only as a
+LABEL on the answer and replay lines (`refreshProtocolOf`), saying which builds a line came from.
+
+**What an old build still loses, and why the server cannot save it.** A native build older than `1.8.7`
+published its access token BEFORE its awaited write, so on those builds a receipt can precede
+durability: answered, published, USED (receipt recorded), then killed before the write - its next refresh
+presents the previous token after a receipt, past 60 s a replay under either rule. The server cannot
+tell that from a fork without giving up fork detection; that build is fixed by updating. Such a line
+reads `protocol=clock currentReceivedAgo=<s>` - a number, not `never`.
+
+**Which arm answered is in the line** (dev reading of 2026-12-04: one line for both claimed "never used"
+eleven seconds after the receipt was recorded). Not received: `Refresh answered from the previous token
+sid=... protocol=<label> rotatedAgo=<s>` at `log` - the measured line. Received, inside the floor:
+`Concurrent refresh accepted ... protocol=clock (60 s floor)` at `debug` for an old tab without the
+lock, and `... protocol=receipt (60 s floor) ... currentReceivedAgo=<s>` at `log` for a declaring client
+- a race the lock did not cover (an old sibling tab, or a deadline-abandoned refresh arriving after its
+re-send), whose count says whether the floor still earns its keep.
+
+**The client's half, unchanged and pinned:** a rotation whose answer never arrives (`TypeError: Load
+failed` when iOS kills the connection of a frozen app) is a transport failure - never a sign-out - and
+touches neither the stored credential nor the published token, so the next refresh presents the SAME
+credential it sent and is answered from the grace (`auth.nativeTransport.test.ts`, "keeps the
+credential it sent when the rotation answer is lost").
+
+**Proven by** `auth-sessions.service.spec.ts` (the predicate for every client: the floor, the receipt
+past it, an unreceived rotation 237006 s old; an undeclared client that lost its answer 56375 s ago is
+answered, labelled `protocol=clock`; one that drops the declaration after a receipt is a replay; the
+floor's line names the floor) and `refresh-receipt.integration.spec.ts` on PostgreSQL 18 (an undeclared
+previous token past 60 s: answered while unreceived, a replay once received). A mutation restoring the
+protocol gate (the bare clock for `clock`) fails one test in each; one giving every client the bare
+clock fails five and three; a client that clears its stored credential on a lost answer fails the client
+test.
 
 **Native shells are a single realm**: Tauri runs one webview, and no worker, Rust or Swift/Kotlin
 path calls `/api/auth/refresh` (the paths cleared by reading on 2026-10-06, below) - the lock costs
@@ -293,8 +346,8 @@ route (`requireAccessToken`), so an active session is under the rule within one 
 release, and an idle one at its next rotation.
 
 **How it is measured.** A previous token answered past a race is said at `log`: `Refresh answered
-from the previous token sid=... rotatedAgo=<s>` - each line is a sign-out the clock would have
-caused. A replay line now carries `currentReceivedAgo=<s>|never`, which separates a fork after receipt
+from the previous token sid=... protocol=<label> rotatedAgo=<s>` - each line with `rotatedAgo` over 60 s
+is a sign-out the clock would have caused. A replay line now carries `currentReceivedAgo=<s>|never`, which separates a fork after receipt
 from an `older` token. The reading after the stable: two days of `grep -c 'presented=previous'`
 against the nine above, the count of `answered from the previous token` lines with `rotatedAgo`
 over 60 s, and the `presented=previous protocol=receipt` replay lines with a SMALL `currentReceivedAgo`
@@ -302,7 +355,7 @@ over 60 s, and the `presented=previous protocol=receipt` replay lines with a SMA
 request it had abandoned at its deadline arriving after the re-send rotated and was used (the
 accepted case of [the re-send](#every-first-party-request-has-a-deadline-the-refresh-and-the-sign-out-included-2026-10-16)) -
 which the rule now revokes where the clock answered it. `protocol=clock` lines are old bundles and
-old native builds, judged as before.
+old native builds, judged by the same rule since 2026-12-06 and labelled only.
 
 ## Every first-party request has a deadline, the refresh and the sign-out included (2026-10-16)
 

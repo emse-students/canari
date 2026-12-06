@@ -455,6 +455,36 @@ describe('AuthSessionsService', () => {
       log.mockRestore();
     });
 
+    // The dev reading of 2026-12-04: a previous token answered by the 60 s FLOOR, its current token
+    // already used, was logged as "the current one was never used" - a fact the row contradicted. The
+    // line names the arm that answered, and only the receipt arm's line is the measured one.
+    it('names the 60 s floor, not a lost answer, when the current token was already used', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      if (first.status !== 'rotated') throw new Error('setup');
+      await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+      repo.rows[0].rotatedAt = new Date(Date.now() - 12_000);
+      repo.rows[0].tokenReceivedAt = new Date(Date.now() - 11_000);
+      log.mockClear();
+
+      const raced = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+
+      expect(raced.status === 'reissued' && raced.tokenId).toBe(first.tokenId);
+      const lines = log.mock.calls.map((call) => String(call[0]));
+      expect(lines).toContainEqual(
+        expect.stringMatching(
+          /Concurrent refresh accepted .* protocol=receipt \(60 s floor\) rotatedAgo=12s currentReceivedAgo=11s/
+        )
+      );
+      expect(lines.some((line) => line.includes('never used'))).toBe(false);
+      expect(lines.some((line) => line.includes('Refresh answered from the previous token'))).toBe(
+        false
+      );
+      log.mockRestore();
+    });
+
     it('answers a repeated presentation of the previous token with the SAME current token, never a new one', async () => {
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
@@ -576,78 +606,51 @@ describe('AuthSessionsService', () => {
 
     it('answers the previous token only while no receipt names the current one', () => {
       expect(
-        isPreviousTokenAnswerable(
-          { previousTokenId: 'a', tokenReceivedAt: null },
-          'a',
-          'receipt',
-          new Date()
-        )
+        isPreviousTokenAnswerable({ previousTokenId: 'a', tokenReceivedAt: null }, 'a', new Date())
       ).toBe(true);
       expect(
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date() },
           'a',
-          'receipt',
           new Date()
         )
       ).toBe(false);
       expect(
-        isPreviousTokenAnswerable(
-          { previousTokenId: 'a', tokenReceivedAt: null },
-          'b',
-          'receipt',
-          new Date()
-        )
+        isPreviousTokenAnswerable({ previousTokenId: 'a', tokenReceivedAt: null }, 'b', new Date())
       ).toBe(false);
       expect(
-        isPreviousTokenAnswerable(
-          { previousTokenId: null, tokenReceivedAt: null },
-          'a',
-          'receipt',
-          new Date()
-        )
+        isPreviousTokenAnswerable({ previousTokenId: null, tokenReceivedAt: null }, 'a', new Date())
       ).toBe(false);
     });
 
-    // A CLIENT THAT DOES NOT DECLARE THE RECEIPT keeps the rule it was built against, EXACTLY: the
-    // previous token for 60 s after the rotation, whatever the receipt says, and never longer - so a
-    // holder of a stolen previous token gains nothing by dropping the declaration.
-    it('without the declaration, answers the previous token for exactly 60 s, whatever the receipt', () => {
+    // ONE RULE WHATEVER THE CLIENT DECLARES (2026-12-06): the receipt decides past the 60 s floor, and
+    // the floor holds whatever the receipt. Until then an undeclared client had the bare clock - and
+    // production's first 35 h on 1.8.7 signed out six old native builds whose answer was lost.
+    it('answers the previous token until the receipt, and never for less than 60 s, for every client', () => {
       const now = new Date();
       const ago = (s: number) => new Date(now.getTime() - s * 1000);
       expect(LEGACY_ROTATION_GRACE_SECONDS).toBe(60);
       const inside = { previousTokenId: 'a', rotatedAt: ago(59) };
       const outside = { previousTokenId: 'a', rotatedAt: ago(61) };
-      // A sibling tab's receipt does not close the window...
-      expect(
-        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', 'clock', now)
-      ).toBe(true);
-      // The receipt rule is never shorter than the clock: received, but inside 60 s, still answered.
-      expect(
-        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', 'receipt', now)
-      ).toBe(true);
-      expect(
-        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: ago(1) }, 'a', 'receipt', now)
-      ).toBe(false);
-      // ...and an unproven receipt does not open it past 60 s, as it does for a declaring client.
-      expect(
-        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', 'clock', now)
-      ).toBe(false);
-      expect(
-        isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', 'receipt', now)
-      ).toBe(true);
-      // No rotation time is no window, as before.
+      // The floor: received, but inside 60 s, still answered (a sibling tab may be the one that used it).
+      expect(isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: ago(1) }, 'a', now)).toBe(
+        true
+      );
+      // Past it, a receipt makes the previous token a replay...
+      expect(isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: ago(1) }, 'a', now)).toBe(
+        false
+      );
+      // ...and no receipt keeps it answered, however long ago the rotation was.
+      expect(isPreviousTokenAnswerable({ ...outside, tokenReceivedAt: null }, 'a', now)).toBe(true);
       expect(
         isPreviousTokenAnswerable(
-          { previousTokenId: 'a', rotatedAt: null, tokenReceivedAt: null },
+          { previousTokenId: 'a', rotatedAt: ago(237_006), tokenReceivedAt: null },
           'a',
-          'clock',
           now
         )
-      ).toBe(false);
-      expect(
-        isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: null }, 'b', 'clock', now)
-      ).toBe(false);
+      ).toBe(true);
+      // Only the token the last rotation replaced.
+      expect(isPreviousTokenAnswerable({ ...inside, tokenReceivedAt: null }, 'b', now)).toBe(false);
     });
 
     // THE ROLLOUT RACE (review of #4394): a tab still on the bundle loaded before the deploy refreshes
@@ -696,13 +699,37 @@ describe('AuthSessionsService', () => {
       expect(repo.rows).toHaveLength(0);
     });
 
-    it('a client that drops the declaration gets no more than the 60 s every release gave', async () => {
+    // THE PRODUCTION DEFECT ON 1.8.7 (2026-12-05, 35 h read-only): six sign-outs, every one
+    // `presented=previous protocol=clock currentReceivedAgo=never`, every one a native build older than
+    // the declaration whose rotation answer was lost, `rotatedAgo` 1788 s to 56375 s. The receipt rule
+    // answered declaring clients only; the declaration is now a label, and the old build is answered.
+    it('answers an undeclared client that lost its answer hours ago, and labels the line protocol=clock', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
       const { service, repo } = makeService();
       const opened = await service.create('user-1');
-      const lost = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      const lost = await service.rotate(opened.sessionId, opened.tokenId, 'clock');
       if (lost.status !== 'rotated') throw new Error('setup');
+      repo.rows[0].rotatedAt = new Date(Date.now() - 56_375 * 1000);
+      log.mockClear();
+
+      const back = await service.rotate(opened.sessionId, opened.tokenId, 'clock');
+
+      expect(back.status === 'reissued' && back.tokenId).toBe(lost.tokenId);
+      expect(repo.rows).toHaveLength(1);
+      expect(String(log.mock.calls.at(-1)?.[0])).toMatch(
+        /Refresh answered from the previous token .* protocol=clock rotatedAgo=56375s/
+      );
+      log.mockRestore();
+    });
+
+    it('a client that drops the declaration gets nothing a declaring one does not: a replay once the current token is used', async () => {
+      const { service, repo } = makeService();
+      const opened = await service.create('user-1');
+      const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+      if (first.status !== 'rotated') throw new Error('setup');
+      await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
       repo.rows[0].rotatedAt = new Date(Date.now() - 61_000);
-      // Never received, so a declaring client would be answered; the undeclared one is a replay.
+      repo.rows[0].tokenReceivedAt = new Date(Date.now() - 30_000);
       expect((await service.rotate(opened.sessionId, opened.tokenId, 'clock')).status).toBe(
         'replayed'
       );
@@ -719,7 +746,6 @@ describe('AuthSessionsService', () => {
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date(t - 1000), rotatedAt: new Date(t) },
           'a',
-          'receipt',
           new Date()
         )
       ).toBe(true);
@@ -727,7 +753,6 @@ describe('AuthSessionsService', () => {
         isPreviousTokenAnswerable(
           { previousTokenId: 'a', tokenReceivedAt: new Date(t), rotatedAt: new Date(t - 1000) },
           'a',
-          'receipt',
           new Date()
         )
       ).toBe(false);

@@ -4,6 +4,21 @@ target: 1.9.0
 
 _2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
+**2026-12-06: the rule now judges EVERY client; the declaration is a label.** Production's first 35 h on
+`1.8.7` (read-only): six `presented=previous` replays, every one `protocol=clock
+currentReceivedAgo=never` from a native device (`rotatedAgo` 1788 s to 56375 s), none `protocol=receipt`,
+no `answered from the previous token` line yet - the lost answer, from builds older than `1.8.7` that the
+declaration-gated rule never reached. With the 60 s floor, the receipt rule differs from the clock only
+by answering an UNRECEIVED previous token past 60 s, which anyone sending `receipt=1` already gets, so
+`isPreviousTokenAnswerable` no longer takes the protocol
+([sessions](../sessions.md#one-rule-for-every-client-the-declaration-is-a-label-2026-12-06)). The
+false P3 line below is fixed in the same change: each answering arm names itself. **Reading owed after
+the stable carrying it (production, read-only):** `grep 'replay detected.*presented=previous'` over two
+days - a `protocol=clock currentReceivedAgo=never` line there reopens this entry (it is exactly what
+this change answers); `protocol=clock currentReceivedAgo=<s>` lines are old builds whose receipt preceded
+their write, fixed only by updating; and the count of `Refresh answered from the previous token` lines
+with `rotatedAgo` over 60 s, split by `protocol=`.
+
 Built 2026-12-02 ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)):
 the previous `jti` is answered with the CURRENT token, rotating nothing, until the current one is
 proven RECEIVED - the first use of the access token minted beside it, which now carries `rti` (the
@@ -91,7 +106,7 @@ still owed after the stable).**
 - The previous token presented with `receipt=1` 70 s after the rotation, its token used: `Refresh token
   replay detected ... presented=previous protocol=receipt rotatedAgo=70s currentReceivedAgo=70s -
   session revoked`, 401.
-- **A false line, P3:** the `receipt=1` presentation answered by the floor logged `Refresh answered
+- **A false line, P3 (fixed 2026-12-06, see the top):** the `receipt=1` presentation answered by the floor logged `Refresh answered
   from the previous token ... rotatedAgo=12s - the current one was never used, so its answer was lost
   or is still in flight` ELEVEN seconds after core had logged the current token's receipt
   (`recorded=yes`). The branch in `auth-sessions.service.ts` (the `log` after the `protocol ===
