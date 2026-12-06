@@ -20,7 +20,11 @@ import {
   MailSenderVolume,
   MailSendersDailyCapException,
 } from './mail-sender-volume';
-import { BioErasure, type BioErasureActorRole } from './entities/bio-erasure.entity';
+import {
+  BioErasure,
+  type BioErasureActorRole,
+  type BioErasurePlace,
+} from './entities/bio-erasure.entity';
 import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import { erasureStateIn, lockSubject } from '../account-erasure/account-erasure.service';
 import {
@@ -198,7 +202,13 @@ export class UsersService implements OnModuleInit {
    */
   async eraseBio(
     id: string,
-    record: { actorId: string; actorRole: BioErasureActorRole; reason: string }
+    record: {
+      actorId: string;
+      actorRole: BioErasureActorRole;
+      reason: string;
+      place: BioErasurePlace;
+      reasonShown: boolean;
+    }
   ): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
       // The SAME per-subject lock `requestErasure` takes, before anything is read: an erasure of the
@@ -227,6 +237,9 @@ export class UsersService implements OnModuleInit {
           actorRole: record.actorRole,
           erasedBio: bio,
           reason: record.reason,
+          placeKind: record.place?.kind ?? null,
+          placeName: record.place?.name ?? null,
+          reasonShown: record.reasonShown,
         })
       );
       await updateUserColumns(

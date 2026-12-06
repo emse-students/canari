@@ -99,8 +99,8 @@ never passes one**, and the server's `verifySolve` builds its board with the def
 one the server replays: pinned by "an explicit ranked target and the default are the same board" and by the
 untouched fingerprints. The engine and its server copy changed together (the duplicate gate). A casual game
 is never submitted, so its target is the client's alone. A higher target costs more climbing on the main
-thread (bounded by the existing swap and node budgets; the worker stays the
-[backlog entry](../../backlog.d/p3-minesweeper-generation-off-the-main-thread.md)).
+thread (bounded by the existing swap and node budgets; a worker was judged not worth it (0.3 s, roadmap 2026-12-06) and stays
+unbuilt: reopen it if a phone reading shows a stall.)
 
 **The levels are three of the four modes of [the mode modal](#the-game-mode-modal-owner-2026-11-27)** (`levels.ts`:
 `PLAY_MODES`, `LEVEL_SPECS`). **The grid is the same at every level, so choosing one redraws nothing.** A ranked
@@ -762,7 +762,7 @@ needs replaying ([legacy-compatibility](../../legacy-compatibility.md#a-tolerate
 a worker would keep the interface alive for the ~0.3 s a phone spends, and is not built. The one board in 600 that
 stops short is unexplained beyond "the budget ended". The boards were rated on ONE phone, and the first
 Challenge-sized game of a player who has only met generator 1 is the real reading
-(written as a reading once generator 2 ships in a stable; [the worker](../../backlog.d/p3-minesweeper-generation-off-the-main-thread.md)).
+(written as a reading once generator 2 ships in a stable; a worker is not planned, roadmap 2026-12-06).
 
 ## One tile, one viewport, and a lesson that leads on (owner, 2026-12-01)
 

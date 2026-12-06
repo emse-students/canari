@@ -320,7 +320,13 @@ describe('UsersService.update', () => {
 });
 
 describe('UsersService.eraseBio', () => {
-  const record = { actorId: 'actor-1', actorRole: 'bde-moderator' as const, reason: 'insult' };
+  const record = {
+    actorId: 'actor-1',
+    actorRole: 'bde-moderator' as const,
+    reason: 'insult',
+    place: { kind: 'bde', name: 'BDE SE' },
+    reasonShown: true,
+  };
 
   /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
   function make(bio: string | null | undefined, affected = 1, pendingErasure = 0) {
@@ -366,6 +372,10 @@ describe('UsersService.eraseBio', () => {
         actorRole: 'bde-moderator',
         erasedBio: 'an offensive bio',
         reason: 'insult',
+        // The place the moderator acted from is kept WITH the act: the notice never re-resolves it.
+        placeKind: 'bde',
+        placeName: 'BDE SE',
+        reasonShown: true,
       })
     );
     expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });

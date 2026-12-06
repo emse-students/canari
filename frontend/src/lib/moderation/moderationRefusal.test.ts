@@ -118,7 +118,8 @@ describe('moderation refusal codes', () => {
     ];
     expect(url).toBe('https://core.test/api/users/u%201/bio/erase');
     expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body)).toEqual({ reason: 'insult' });
+    // The dialog says the person reads the reason: the server may put it in the notice.
+    expect(JSON.parse(init.body)).toEqual({ reason: 'insult', reasonShown: true });
     apiFetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ code: 'MODERATION_OUT_OF_SCOPE' }), { status: 403 })
     );

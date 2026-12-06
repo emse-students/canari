@@ -9,7 +9,7 @@ why they stay on campus.
    ([legacy-compatibility](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24)),
    applied to the next stable: read both stores with `bun tools/play-vitals/vitals.mjs` and the App
    Store state, never infer them, then read `GET /api/version` on production AND dev. The raise is
-   tracked as [its own entry](../backlog.d/raise-the-minimum-client-version-to-1-8-6-once-both-stores-serve-it.md).
+   tracked as its own entry, done on 2026-12-06 (the floor reads `1.8.6`).
 2. **Backups stay on campus.** No commercial or third-party cloud destination.
 3. **Immich photos are not added to the backup set**: the mirror is enough.
 4. **Backup passwords stay on the servers for now.** Revisited with the archive encryption of

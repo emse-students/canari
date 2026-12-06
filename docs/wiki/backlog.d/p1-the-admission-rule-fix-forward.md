@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-06: the floor items are met: `minClientVersion` reads `1.8.6` on dev and production; the 14-day measurement of [the emission side](p1-admission-fix-forward-the-emission-side.md) runs 2026-12-06 to 2026-12-20._
+
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
 _2026-12-03: moved to 1.8.6 when 1.8.5 shipped._

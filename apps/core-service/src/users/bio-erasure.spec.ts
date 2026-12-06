@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import type { AddressInfo } from 'node:net';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import type { ArgumentMetadata } from '@nestjs/common';
+import type { BioErasureNoticeService } from './bio-erasure-notice.service';
 import { BioErasureController } from './bio-erasure.controller';
 import { BioErasureService, internalMayModerateUserUrl } from './bio-erasure.service';
 import {
@@ -35,8 +36,21 @@ describe('a moderator erases a bio', () => {
   };
   const env = { ...process.env };
   const eraseBio = jest.fn();
-  const service = () => new BioErasureService({ eraseBio } as unknown as UsersService);
-  const asBde = { actorId: 'bde-actor-id', isGlobalAdmin: false, targetId: 'u1', reason: 'insult' };
+  const tellPending = jest.fn();
+  const service = () =>
+    new BioErasureService(
+      { eraseBio } as unknown as UsersService,
+      {
+        tellPending,
+      } as unknown as BioErasureNoticeService
+    );
+  const asBde = {
+    actorId: 'bde-actor-id',
+    isGlobalAdmin: false,
+    targetId: 'u1',
+    reason: 'insult',
+    reasonShown: true,
+  };
   let errorLog: jest.SpyInstance;
   let infoLog: jest.SpyInstance;
 
@@ -47,6 +61,7 @@ describe('a moderator erases a bio', () => {
   beforeEach(() => {
     process.env.INTERNAL_SECRET = 'shared-secret';
     eraseBio.mockReset().mockResolvedValue(true);
+    tellPending.mockReset().mockResolvedValue(1);
     axios.post = jest.fn();
     axios.isAxiosError = jest.fn(() => true);
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
@@ -64,12 +79,27 @@ describe('a moderator erases a bio', () => {
       actorId: 'admin-id',
       actorRole: 'platform-admin',
       reason: 'insult',
+      place: { kind: 'platform', name: null },
+      reasonShown: true,
     });
     expect(axios.post).not.toHaveBeenCalled();
   });
 
+  it('asks for the notice of the erased bio once, after the erasure, and none when nothing was erased', async () => {
+    await service().erase({ ...asBde, actorId: 'admin-id', isGlobalAdmin: true });
+    expect(tellPending).toHaveBeenCalledTimes(1);
+    expect(tellPending).toHaveBeenCalledWith('u1');
+    tellPending.mockClear();
+    eraseBio.mockResolvedValue(false);
+    await service().erase({ ...asBde, actorId: 'admin-id', isGlobalAdmin: true });
+    expect(tellPending).not.toHaveBeenCalled();
+  });
+
   it('asks social-service with the internal secret and erases ONLY on 200 { allowed: true }', async () => {
-    axios.post.mockResolvedValue({ status: 200, data: { allowed: true } });
+    axios.post.mockResolvedValue({
+      status: 200,
+      data: { allowed: true, place: { kind: 'bde', name: 'BDE SE' } },
+    });
     await service().erase(asBde);
     const [url, body, config] = axios.post.mock.calls[0] as [
       string,
@@ -84,7 +114,18 @@ describe('a moderator erases a bio', () => {
       actorId: 'bde-actor-id',
       actorRole: 'bde-moderator',
       reason: 'insult',
+      reasonShown: true,
+      // The place captured WITH the verdict, kept with the act.
+      place: { kind: 'bde', name: 'BDE SE' },
     });
+  });
+
+  it('a verdict with no readable place still permits, recording none, at warn', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    axios.post.mockResolvedValue({ status: 200, data: { allowed: true } });
+    await service().erase(asBde);
+    expect(eraseBio).toHaveBeenCalledWith('u1', expect.objectContaining({ place: null }));
+    expect(warn).toHaveBeenCalled();
   });
 
   it.each([
@@ -187,19 +228,33 @@ describe('a moderator erases a bio', () => {
       const erase = jest.fn().mockResolvedValue(undefined);
       const controller = new BioErasureController({ erase } as unknown as BioErasureService);
       await controller.erase('u1', 'bde', undefined, { reason: 'insult' });
-      await controller.erase('u2', 'admin', 'true', { reason: 'spam' });
+      await controller.erase('u2', 'admin', 'true', { reason: 'spam', reasonShown: true });
       expect(erase).toHaveBeenNthCalledWith(1, {
         actorId: 'bde',
         isGlobalAdmin: false,
         targetId: 'u1',
         reason: 'insult',
+        reasonShown: false,
       });
       expect(erase).toHaveBeenNthCalledWith(2, {
         actorId: 'admin',
         isGlobalAdmin: true,
         targetId: 'u2',
         reason: 'spam',
+        reasonShown: true,
       });
+    });
+
+    it('accepts reasonShown only as a boolean, and still refuses any other field', async () => {
+      await expect(
+        eraseBioPipe.transform({ reason: 'x', reasonShown: true }, meta)
+      ).resolves.toMatchObject({ reasonShown: true });
+      await expect(
+        eraseBioPipe.transform({ reason: 'x', reasonShown: 'yes' }, meta)
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        eraseBioPipe.transform({ reason: 'x', reasonShown: true, bio: 'b' }, meta)
+      ).rejects.toBeInstanceOf(BioErasureTakesNoTextError);
     });
 
     it('requires a reason: none, an empty or a blank one is a 400', async () => {
