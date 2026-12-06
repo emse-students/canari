@@ -79,6 +79,7 @@ const CORE_TABLES = [
   'avatar_choices',
   'profile_changes',
   'admin_flag_changes',
+  'platform_config_changes',
   'bio_erasures',
   'profile_correction_requests',
   'platform_announcement_seen',
@@ -218,6 +219,13 @@ maybe('account erasure queue against PostgreSQL', () => {
       [OTHER, SUBJECT]
     );
 
+    // The platform-setting journal (migration 045): a setting the erased admin moved stays as the
+    // platform's history, without the admin's id.
+    await ds.query(
+      `INSERT INTO platform_config_changes ("actorId", "field", "oldValue", "newValue") VALUES ($1, 'pushMode', 'full', 'wake'), ($2, 'mailMode', 'off', 'on')`,
+      [SUBJECT, OTHER]
+    );
+
     // Bios erased by a moderator (migration 035): the erased text goes with ITS person's account; where
     // the erased account was the moderator, the row is the other person's history without the actor's id.
     await ds.query(
@@ -246,6 +254,9 @@ maybe('account erasure queue against PostgreSQL', () => {
     expect(
       await count(`admin_flag_changes WHERE "targetId" = $1 AND "actorId" = '[deleted]'`, [OTHER])
     ).toBe(1);
+    expect(await count(`platform_config_changes WHERE "actorId" = $1`, [SUBJECT])).toBe(0);
+    expect(await count(`platform_config_changes WHERE "actorId" = '[deleted]'`)).toBe(1);
+    expect(await count(`platform_config_changes WHERE "actorId" = $1`, [OTHER])).toBe(1);
     expect(await count(`user_blocks`)).toBe(0);
     expect(await count(`bio_erasures WHERE "targetUserId" = $1`, [SUBJECT])).toBe(0);
     expect(
