@@ -1152,6 +1152,16 @@ export interface IMlsService {
    */
   oweRow(): Promise<RowOwed>;
   /**
+   * ROWS BEFORE RATCHET, THE WALK: registers rows held in memory for frames whose ratchet advance
+   * the LIVE state already holds - the archive walk of a session that decrypts in place, which
+   * writes its rows once, at its end. Every checkpoint calls `store` after the owed rows settled
+   * and before it exports (`holdRowsForExport`), as it asks the bulk-ingest observers for theirs; a
+   * `store` that throws refuses the checkpoint at `rows`, and the next one retries it. `store` must
+   * be idempotent and await the store only - never a checkpoint, never the network. Returns the
+   * unregister, called once the rows are written.
+   */
+  addRowBuffer(store: () => Promise<void>): () => void;
+  /**
    * Reloads the persisted MLS state from disk into the in-memory engine (C2). Android-only:
    * while the app is backgrounded, a native JNI engine (Welcome/send/worker) may advance
    * `mls.bin`; without reloading on resume the warm in-memory state is stale and its next save

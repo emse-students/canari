@@ -3,13 +3,26 @@ import { fromBase64 } from '$lib/utils/hex';
 import type { IStorage, StoredMessage } from '$lib/db';
 import type { StoredMessagePatch } from '$lib/db/types';
 import { mergeStoredMessage } from '$lib/db/messagePayload';
-import { saveMessagesIfAbsentIsolated } from '$lib/db/rowWriteFailure';
+import {
+  ConversationRefusedError,
+  mergeMessagesIsolated,
+  saveMessagesIfAbsentIsolated,
+} from '$lib/db/rowWriteFailure';
+import { reportRowHealth } from '$lib/mls-client/rowHealthReport';
+import { movedKeyOf } from './conversationMoves';
+import {
+  ConversationBeingDeletedError,
+  isConversationBeingDeleted,
+  registerConversationWriter,
+} from '$lib/db/conversationDeletion';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
 import { dropOwnExcludedMessages } from './historyEntitlement';
 import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
 import type { MlsDecryptSession } from '$lib/mls-client/mlsDecryptSession';
+import { RowHoldRefusedError, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { SYSTEM_EVENTS_OWING_THEIR_ROW } from '$lib/mls-client/messagePipeline/systemEventsOwingTheirRow';
 import {
   applyReplaySystemEvent,
   replayMutationIsAuthorised,
@@ -785,6 +798,36 @@ export function shouldFlagStaleEpochGap(
   return groupWasLocal && sawEpochGap && epochAfter === epochBefore;
 }
 
+/**
+ * THE REPLAYED SYSTEM EVENTS APPLIED UNDER A PAGE'S ROW MARK (rows before ratchet, review of #4505):
+ * the live handler's list (`SYSTEM_EVENTS_OWING_THEIR_ROW`) and the events whose replay is purely
+ * local - a read mark or receipt and a pin fold into the walk's buffers, the negotiation events are
+ * ignored - read in `applyReplaySystemEvent` 2026-12-06: none awaits the network or a checkpoint.
+ * AN ALLOWLIST: every other event (a notice resolves display names, a bundle reads the group's
+ * exclusions, a nickname reads the roster) is applied after the mark settled, and an event added
+ * later is safe by default. What that leaves is filed:
+ * docs/wiki/backlog.d/p2-rows-before-ratchet-walk-events-that-fetch.md.
+ */
+const REPLAY_EVENTS_UNDER_THE_MARK: ReadonlySet<string> = new Set([
+  ...SYSTEM_EVENTS_OWING_THEIR_ROW,
+  'read_watermark',
+  'read_receipt',
+  'pin',
+  'unpin',
+  'history_digest',
+  'history_pull',
+]);
+
+/** What the post-save pass folds onto one stored row - compared by reference to tell a change. */
+type PostSaveValues = Parameters<typeof replayedMutationsOnto>[1];
+
+/** A replayed system event, applied in the page loop or after the page's row mark settled. */
+type DeferredReplayEvent = {
+  parsed: NonNullable<ReturnType<typeof decodeAppMessage>>;
+  msg: HistoryPage['rows'][number];
+  authorship?: NonNullable<ReturnType<typeof recordAuthorship>>;
+};
+
 export async function replayConversationHistory(params: {
   mlsService: IMlsService;
   id: string;
@@ -896,6 +939,106 @@ export async function replayConversationHistory(params: {
   let cursorCommit: MlsReplayCommit | undefined;
   /** The session's install verdict, read in the `finally` (`MlsDecryptSession.finish`). */
   let walkInstalled = true;
+  /**
+   * The walk's buffered rows, registered with every checkpoint while its session decrypts IN PLACE
+   * (`IMlsService.addRowBuffer`) - `null` before such a session opened and once its rows are written.
+   */
+  let unregisterRows: (() => void) | null = null;
+  /** Set in the `finally`: a buffer still registered then unregisters itself at its next stored write. */
+  let walkEnded = false;
+  /**
+   * Writes what the walk holds in memory and has not written yet (`writeWalkRowsOnce`), one write at
+   * a time: the walk's end and a checkpoint asking mid-walk may both call it. Assigned once the
+   * walk's buffers exist; a checkpoint reaches it only through a session opened later still.
+   */
+  let writeWalkRows: () => Promise<void> = async () => {};
+  /**
+   * The row mark of the page being decrypted IN PLACE (`IMlsService.oweRow`), settled once its local
+   * effects are in the walk's buffers - and by the `catch` and the `finally` on every other way out.
+   */
+  let settlePage: RowOwed = () => {};
+  /** Unregisters the walk's row buffer, once its rows are written. */
+  /**
+   * The walk's registration with a deletion of its conversation (`registerConversationWriter`): held
+   * while the walk may still write, ended once it ended and holds nothing more.
+   */
+  let unregisterWriter: (() => void) | null = null;
+  /**
+   * The ids a deletion of this conversation may name: the store deletes by the conversation's map KEY
+   * (`useConversations`, `sessionAuth`, `sessionConnection`), the walk writes under its group id, and
+   * the two may differ - so the walk registers, and checks the mark and the record, under both.
+   */
+  const walkKeys = [...new Set([id, contactName])];
+  const endWriterIfDone = (): void => {
+    if (!walkEnded || unregisterRows !== null) return;
+    unregisterWriter?.();
+    unregisterWriter = null;
+  };
+  const releaseRowBuffer = (): void => {
+    unregisterRows?.();
+    unregisterRows = null;
+    endWriterIfDone();
+  };
+  /** Whether the walk's write is failing now: said once per episode, and its end once. */
+  let walkWriteFailing = false;
+  /**
+   * {@link writeWalkRows}, with its failure said ONCE PER EPISODE (review of #4505): every checkpoint
+   * retries a failed write, and a line per refusal repeated the cause at the rate checkpoints are
+   * asked. The first failure is said at ERROR with its cause, the write that lands ends the episode
+   * in one line, and every refusal in between is a {@link RowHoldRefusedError} the checkpoint names
+   * at debug only.
+   */
+  const writeWalkRowsSaid = async (): Promise<void> => {
+    try {
+      await writeWalkRows();
+    } catch (e) {
+      if (e instanceof ConversationBeingDeletedError) {
+        // An ordinary deletion, not a store failure: said at INFO, outside the failure episode.
+        console.info(
+          `[HISTORY] ${id.slice(0, 8)}... the walk's write waits for the deletion of its conversation - retried once it committed, which drops the rows`
+        );
+        throw new RowHoldRefusedError(
+          `the archive walk of ${id.slice(0, 8)}... waits for its conversation's deletion`,
+          e
+        );
+      }
+      if (!walkWriteFailing) {
+        walkWriteFailing = true;
+        console.error(
+          `[HISTORY] ${id.slice(0, 8)}... the walk's rows or mutations could not be written (a transient failure) - every checkpoint stores them first and is refused until they land (a commit, a join, a send):`,
+          e
+        );
+      }
+      throw new RowHoldRefusedError(
+        `the archive walk of ${id.slice(0, 8)}... has rows not stored yet`,
+        e
+      );
+    }
+    if (walkWriteFailing) {
+      walkWriteFailing = false;
+      console.info(`[HISTORY] ${id.slice(0, 8)}... the walk's rows landed - checkpoints resume`);
+    }
+  };
+  /**
+   * Registers the walk's buffers with every checkpoint (`IMlsService.addRowBuffer`), once: each
+   * checkpoint stores them before it exports, and the first that stores them after the walk ended
+   * unregisters them.
+   */
+  const registerRowBuffer = (): void => {
+    if (unregisterRows) return;
+    // A checkpoint iterates a SNAPSHOT of the buffers, so it may call this one after its release:
+    // released, it returns at once.
+    let released = false;
+    const unregister = mlsService.addRowBuffer(async () => {
+      if (released) return;
+      await writeWalkRowsSaid();
+      if (walkEnded) releaseRowBuffer();
+    });
+    unregisterRows = () => {
+      released = true;
+      unregister();
+    };
+  };
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
     // This avoids re-delivering messages whose ratchet keys have already been consumed
@@ -1071,6 +1214,306 @@ export async function replayConversationHistory(params: {
       });
       addedMsg++;
     };
+
+    /**
+     * How far each buffer has been written: the queued rows and the deferred mutations by index, the
+     * post-save pass by the values it last stored (a row is merged again only when one changed). A
+     * replayed `history_bundle` may rewrite a queued row IN PLACE (`applyReplaySystemEvent` upgrades
+     * `pendingById` entries): the rows it changed are written again ({@link rowsToRewrite}), never
+     * every queued row.
+     */
+    let rowsWrittenUpTo = 0;
+    let walkedSettledUpTo = 0;
+    const rowsToRewrite = new Set<PendingHistoryMessage>();
+    const postSaveStored = new Map<string, PostSaveValues>();
+    /** The conversation-level state merged into memory and not saved yet. */
+    let conversationUnsaved = false;
+    /** Set once this device recorded the conversation's deletion: nothing more of this walk is written. */
+    let walkDropped = false;
+    /** The move is said once per walk, not at every checkpoint's write. */
+    let moveSaid = false;
+    /**
+     * WHETHER THE WALK'S UNWRITTEN ROWS ARE DROPPED - only on a POSITIVE fact that the conversation
+     * was removed here (second review of #4505): an allowlist, never "absent from memory". Absent is
+     * also a thread MOVED under another key (a duplicate DM folded onto the group a Welcome joined,
+     * or the boot merge - {@link movedKeyOf}), whose rows are ROUTED, never dropped: they are written
+     * under their own group id, where the move's re-key and the next boot's merge fold them in. And
+     * absent is a conversation not in memory at all, whose rows are owed all the same - their
+     * ratchet advance is spent. What removes one is the store's "deleted here" record
+     * (`IStorage.wasConversationDeleted`, written by every deletion and purge); a write after it
+     * would resurrect what the reader removed.
+     */
+    const conversationRemoved = async (): Promise<boolean> => {
+      // A deletion in progress owns this conversation's writers (`conversationDeletion.ts`): a
+      // write that starts now refuses itself, transient, and finds the record once it committed.
+      for (const key of walkKeys) {
+        if (isConversationBeingDeleted(key)) throw new ConversationBeingDeletedError(key);
+      }
+      if (getConversation(contactName) === undefined) {
+        const moved = movedKeyOf(contactName);
+        if (moved !== null) {
+          if (!moveSaid) {
+            moveSaid = true;
+            log(
+              `[HISTORY] ${id.slice(0, 8)}... moved to "${moved}" during its archive walk - its rows are written under their group id, the re-key and the next boot's merge fold them in`
+            );
+          }
+          return false;
+        }
+      }
+      // Read whether or not memory still shows it: a purge may delete the row before the map entry.
+      for (const key of walkKeys) {
+        if ((await storage?.wasConversationDeleted?.(key)) === true) return true;
+      }
+      return false;
+    };
+    /**
+     * ONE WRITE OF WHAT THE WALK HOLDS AND HAS NOT WRITTEN: the queued rows, the conversation-level
+     * state, the post-save mutation pass, then the deferred mutations. Idempotent - a row written
+     * twice is merged onto itself (`mergeMessages`), a watermark or a floor merged twice changes
+     * nothing - because a walk decrypting IN PLACE runs it at every checkpoint (rows before ratchet,
+     * `IMlsService.addRowBuffer`) as well as at its end. It awaits the store only: never a
+     * checkpoint, never the network.
+     *
+     * CLASSIFIED AT THE THROW (review of #4505): a row the store refuses for what it is is dropped at
+     * ERROR (`saveMessagesIfAbsentIsolated`, `mergeMessagesIsolated`), and so is a conversation row
+     * ({@link ConversationRefusedError}) - kept, either would refuse every checkpoint for good, and a
+     * reload would build it again. Only a failure a retry can pass is thrown, and kept.
+     */
+    const writeWalkRowsOnce = async (): Promise<void> => {
+      if (walkDropped) return;
+      if (await conversationRemoved()) {
+        walkDropped = true;
+        const unwritten = new Set([...rowsToRewrite, ...pendingMessages.slice(rowsWrittenUpTo)]);
+        console.error(
+          `[HISTORY] ${id.slice(0, 8)}... was deleted here during its archive walk - ${unwritten.size} unwritten row(s) and ${walked.length - walkedSettledUpTo} deferred mutation(s) dropped, never written back`
+        );
+        return;
+      }
+      const from = rowsWrittenUpTo;
+      const to = pendingMessages.length;
+      const rewriting = [...rowsToRewrite];
+      const batch = [...new Set([...rewriting, ...pendingMessages.slice(from, to)])];
+      // The decoded messages not written yet, in a single batch DB write.
+      if (batch.length > 0 && storage) {
+        // What the store holds under the batch's ids - scoped to this conversation, by primary key,
+        // its cost the batch's - decides which rows are NEW (written only where none stands) and
+        // which are KNOWN. A known row is never written from this read: it is rewritten by a
+        // compare-and-set (`mergeMessages`) from the row as it stands AT THE WRITE, so a deletion,
+        // an edit or a reaction the live drain stored meanwhile is what the merge starts from.
+        const ids = batch.map((pm) => normalizeMessageId(pm.messageId) ?? crypto.randomUUID());
+        const at = (msgId: string) => ({ id: msgId, conversationId: id, userId });
+        let stored: Map<string, StoredMessage> = new Map();
+        try {
+          stored = (await storage.getMessagesByIds(id, ids, deviceKey())).rows;
+        } catch (err) {
+          console.warn(
+            `[HISTORY] Could not read the stored rows for ${id.slice(0, 8)} before the batch write - ` +
+              `every replayed row is written only where none stands: ${String(err)}`
+          );
+        }
+        const replayedById = new Map(batch.map((pm, i) => [ids[i], pm]));
+        const toStore: StoredMessage[] = [...replayedById].map(([msgId, pm]) =>
+          replayedStoredRow(pm, stored.get(msgId), at(msgId))
+        );
+        const known = toStore.filter((row) => stored.has(row.id)).map((row) => row.id);
+        if (known.length > 0) {
+          // A poison row costs itself, never the batch (`mergeMessagesIsolated`).
+          await mergeMessagesIsolated(
+            storage,
+            id,
+            known,
+            (current) => {
+              const pm = replayedById.get(current.id);
+              return pm ? replayedStoredRow(pm, current, at(current.id)) : null;
+            },
+            deviceKey(),
+            'the archive replay'
+          );
+        }
+        // A poison row costs itself, never the page (`saveMessagesIfAbsentIsolated`).
+        await saveMessagesIfAbsentIsolated(
+          storage,
+          toStore.filter((row) => !stored.has(row.id)),
+          deviceKey(),
+          'the archive replay'
+        );
+        // What reached this device before these messages lands with them now.
+        await settlePendingFor(
+          pendingDeps,
+          id,
+          toStore.map((row) => row.id)
+        );
+        // Memory takes what storage now holds for a row it shows unverified, in the same pass.
+        const convoForProven = getConversation(contactName);
+        const provenMessages =
+          convoForProven && provenRowsIntoMemory(convoForProven.messages, toStore, userId);
+        if (convoForProven && provenMessages) {
+          setConversation(contactName, { ...convoForProven, messages: provenMessages });
+        }
+      }
+      rowsWrittenUpTo = Math.max(rowsWrittenUpTo, to);
+      for (const pm of rewriting) rowsToRewrite.delete(pm);
+
+      // The conversation-level state the page carried - read watermarks and the shared floor - applied
+      // in one step. Neither is part of the message pass below and neither ever was a per-message
+      // concern: what they cost is one entry per participant, whether the page held ten messages or
+      // ten thousand.
+      const convoForRead = getConversation(contactName);
+      if (convoForRead) {
+        const mergedWatermarks = mergeReadWatermarks(
+          convoForRead.readWatermarks,
+          readWatermarkUpdates
+        );
+        const mergedServerWatermarks = mergeReadWatermarks(
+          convoForRead.serverReadWatermarks,
+          serverReadWatermarkUpdates
+        );
+        const mergedFloor = mergeHistoryFloor(convoForRead.historyFloor, historyFloorUpdate.at);
+        if (mergedWatermarks || mergedServerWatermarks || mergedFloor !== null) {
+          setConversation(contactName, {
+            ...convoForRead,
+            ...(mergedWatermarks ? { readWatermarks: mergedWatermarks } : {}),
+            ...(mergedServerWatermarks ? { serverReadWatermarks: mergedServerWatermarks } : {}),
+            ...(mergedFloor !== null ? { historyFloor: mergedFloor } : {}),
+          });
+          // Owed only where there is a writer to owe it to.
+          if (saveConversation) conversationUnsaved = true;
+        }
+      }
+      // SAVED UNTIL IT LANDS: memory already holds the merge, so a retry finds nothing to merge and
+      // must still write it. A transient failure is thrown, so kept; a row the store refuses for what
+      // it is is dropped at ERROR - it would refuse every checkpoint for good.
+      if (conversationUnsaved && saveConversation) {
+        try {
+          await saveConversation(contactName);
+        } catch (err) {
+          if (!(err instanceof ConversationRefusedError)) throw err;
+          reportRowHealth({
+            kind: 'poison-row',
+            count: 1,
+            errorName: `conversation:${err.refusal}`,
+          });
+          console.error(
+            `[HISTORY] ${id.slice(0, 8)}... the conversation row was refused for what it is (${err.refusal}) - the replayed read state and floor are shown and NOT stored; dropped so they stop refusing checkpoints:`,
+            err
+          );
+        }
+        conversationUnsaved = false;
+      }
+
+      // One post-save pass: what a replayed bundle may change, then reactions, deletions and edits,
+      // folded onto each row AS IT STANDS AT THE WRITE (`mergeMessages`, a compare-and-set) - never
+      // a read of the conversation, an await, and whole rows written back from that read, which put a
+      // body back over a tombstone the live drain stored in between. Only a row whose values changed
+      // since the pass last stored it is merged again.
+      if (storage) {
+        const valuesOf = (rowId: string): PostSaveValues => ({
+          patch: rowPatches.get(rowId),
+          reactions: reactionUpdates.get(rowId),
+          deletion: deletedMessages.get(rowId),
+          edit: editedMessages.get(rowId),
+        });
+        const changed = [
+          ...new Set([
+            ...rowPatches.keys(),
+            ...reactionUpdates.keys(),
+            ...deletedMessages.keys(),
+            ...editedMessages.keys(),
+          ]),
+        ].filter((rowId) => {
+          const last = postSaveStored.get(rowId);
+          const now = valuesOf(rowId);
+          return (
+            !last ||
+            last.patch !== now.patch ||
+            last.reactions !== now.reactions ||
+            last.deletion !== now.deletion ||
+            last.edit !== now.edit
+          );
+        });
+        if (changed.length > 0) {
+          const taken = new Map(changed.map((rowId) => [rowId, valuesOf(rowId)]));
+          // THROWN, NOT SWALLOWED: these mutations are the effect of frames whose advance the state
+          // holds - a transient failure is kept for every checkpoint; a poison row is dropped.
+          const { merged, dropped } = await mergeMessagesIsolated(
+            storage,
+            id,
+            changed,
+            (current) => {
+              const values = taken.get(current.id);
+              return values ? replayedMutationsOnto(current, values) : null;
+            },
+            deviceKey(),
+            'the archive replay (mutations)'
+          );
+          // Done only for a row the merge read: merged, or dropped as poison. A target with no row
+          // yet (a later page's) is merged again at the next write, once its row stands.
+          for (const [rowId, values] of taken) {
+            if (merged.has(rowId) || dropped.has(rowId)) postSaveStored.set(rowId, values);
+          }
+        }
+      }
+
+      // After the bodies and the post-save pass: each deferred mutation onto the row the store now
+      // holds (one batched read), and only those whose target is still absent are parked.
+      const walkedTo = walked.length;
+      await settleWalkedMutations(pendingDeps, id, walked.slice(walkedSettledUpTo, walkedTo));
+      walkedSettledUpTo = walkedTo;
+    };
+    // Serialised: the walk's end and a checkpoint's hold never write the same rows at once.
+    let writing: Promise<void> = Promise.resolve();
+    const unregisterEach = walkKeys.map((key) => registerConversationWriter(key, () => writing));
+    unregisterWriter = () => {
+      for (const unregister of unregisterEach) unregister();
+    };
+    writeWalkRows = () => {
+      const next = writing.then(writeWalkRowsOnce);
+      writing = next.catch(() => undefined);
+      return next;
+    };
+
+    /**
+     * Opens the walk's session and, when it decrypts IN PLACE, registers the walk's buffers with
+     * every checkpoint (`IMlsService.addRowBuffer`): the live state holds the advance of every page
+     * it decrypts, so no export may claim it before those pages' rows are stored. A walk that ended
+     * with its rows unwritten leaves the buffer registered, and the first checkpoint that writes them
+     * unregisters it.
+     */
+    const openSession = async (): Promise<MlsDecryptSession> => {
+      const opened = await mlsService.createDecryptSession(id);
+      if (opened.advancesLiveState) registerRowBuffer();
+      return opened;
+    };
+
+    /** Applies one replayed system event to the walk's buffers (`applyReplaySystemEvent`). */
+    const replaySystemEvent = (event: DeferredReplayEvent): Promise<void> =>
+      applyReplaySystemEvent({
+        parsed: event.parsed,
+        msg: event.msg,
+        contactName,
+        userId,
+        conversationId: id,
+        ...(event.authorship ? { authorship: event.authorship } : {}),
+        getConversation,
+        setConversation,
+        messageReactions,
+        reactionUpdates,
+        authorKeys: mlsService,
+        nicknameRoster: mlsService,
+        rowPatches,
+        pendingById,
+        deletedMessages,
+        editedMessages,
+        readWatermarkUpdates,
+        serverReadWatermarkUpdates,
+        historyFloorUpdate,
+        pushPendingMessage,
+        keepPending: (entry) =>
+          walked.push({ entry, frameAt: parseServerTimestampMs(event.msg.timestamp) }),
+        dropOwnExcluded: (messages) =>
+          dropOwnExcludedMessages(id, userId, messages, { mlsService, log }),
+      });
 
     // Batch login may have prefetched with a cursor we just invalidated (DB wipe).
     let pendingPrimedPage: HistoryPage | undefined =
@@ -1248,8 +1691,19 @@ export async function replayConversationHistory(params: {
        * above, outside the loop, with the mutex still free - see the paragraph that pins the head.
        */
       let batchResults: MlsBatchProcessResult[] = [];
+      /**
+       * ROWS BEFORE RATCHET, THE WALK DECRYPTING IN PLACE (2026-12-06). A sequential session (Tauri,
+       * the web fallback) advances the LIVE ratchet at `decryptPage`, so the page is a live decrypt:
+       * marked owed immediately before it, with nothing awaited between the two, and settled once
+       * every frame of it has left its local effect in the walk's buffers - which every checkpoint
+       * stores before it exports (`openSession`). The system events that may await the network or a
+       * checkpoint are applied AFTER the settle (`deferredEvents`), the line the live handler draws
+       * at the same events (`SYSTEM_EVENTS_OWING_THEIR_ROW`): a mark never spans a request.
+       */
+      const deferredEvents: DeferredReplayEvent[] = [];
       if (pageDecryptWork.length > 0) {
-        session ??= await mlsService.createDecryptSession(id);
+        session ??= await openSession();
+        if (session.advancesLiveState) settlePage = await mlsService.oweRow();
         batchResults = await session.decryptPage(pageDecryptWork.map((w) => w.bytes));
       }
 
@@ -1370,32 +1824,17 @@ export async function replayConversationHistory(params: {
             mlsUpdated = true;
             continue;
           } else if (parsed?.system) {
-            await applyReplaySystemEvent({
+            const event: DeferredReplayEvent = {
               parsed,
               msg,
-              contactName,
-              userId,
-              conversationId: id,
               ...(authorship ? { authorship } : {}),
-              getConversation,
-              setConversation,
-              messageReactions,
-              reactionUpdates,
-              authorKeys: mlsService,
-              nicknameRoster: mlsService,
-              rowPatches,
-              pendingById,
-              deletedMessages,
-              editedMessages,
-              readWatermarkUpdates,
-              serverReadWatermarkUpdates,
-              historyFloorUpdate,
-              pushPendingMessage,
-              keepPending: (entry) =>
-                walked.push({ entry, frameAt: parseServerTimestampMs(msg.timestamp) }),
-              dropOwnExcluded: (messages) =>
-                dropOwnExcludedMessages(id, userId, messages, { mlsService, log }),
-            });
+            };
+            // Off the list, an event may await the network: applied once the page's mark settled.
+            if (REPLAY_EVENTS_UNDER_THE_MARK.has(parsed.system.event ?? '')) {
+              await replaySystemEvent(event);
+            } else {
+              deferredEvents.push(event);
+            }
             mlsUpdated = true;
             continue;
           }
@@ -1566,6 +2005,29 @@ export async function replayConversationHistory(params: {
         }
       }
 
+      // Every frame of the page has left its local effect in the walk's buffers: the mark settles.
+      settlePage();
+      settlePage = () => {};
+      for (const event of deferredEvents) {
+        // A bundle may rewrite queued rows in place: the ones it changed are written again.
+        const before =
+          event.parsed.system?.event === 'history_bundle'
+            ? pendingMessages.map((pm) => [pm, { ...pm }] as const)
+            : [];
+        try {
+          await replaySystemEvent(event);
+        } catch (err) {
+          console.warn(`History msg error: ${err}`);
+        }
+        for (const [pm, was] of before) {
+          const keys = new Set([...Object.keys(pm), ...Object.keys(was)]) as Set<
+            keyof PendingHistoryMessage
+          >;
+          const changed = [...keys].some((key) => pm[key] !== was[key]);
+          if (changed) rowsToRewrite.add(pm);
+        }
+      }
+
       // Cursor + seen hashes are NOT persisted per page here: the cursor is deferred to the
       // returned commit thunk and the seen hashes to the checkpoint itself, so both become durable
       // only after the encrypted checkpoint holding their ratchet advance.
@@ -1573,134 +2035,9 @@ export async function replayConversationHistory(params: {
       fetchCursor = pageLastId!;
     }
 
-    // Flush all decoded messages in a single batch DB write.
-    if (pendingMessages.length > 0 && storage) {
-      // What the store holds under the batch's ids - scoped to this conversation, by primary key,
-      // its cost the batch's - decides which rows are NEW (written only where none stands) and
-      // which are KNOWN. A known row is never written from this read: it is rewritten by a
-      // compare-and-set (`mergeMessages`) from the row as it stands AT THE WRITE, so a deletion,
-      // an edit or a reaction the live drain stored meanwhile is what the merge starts from.
-      const ids = pendingMessages.map(
-        (pm) => normalizeMessageId(pm.messageId) ?? crypto.randomUUID()
-      );
-      const at = (msgId: string) => ({ id: msgId, conversationId: id, userId });
-      let stored: Map<string, StoredMessage> = new Map();
-      try {
-        stored = (await storage.getMessagesByIds(id, ids, deviceKey())).rows;
-      } catch (err) {
-        console.warn(
-          `[HISTORY] Could not read the stored rows for ${id.slice(0, 8)} before the batch write - ` +
-            `every replayed row is written only where none stands: ${String(err)}`
-        );
-      }
-      const replayedById = new Map(pendingMessages.map((pm, i) => [ids[i], pm]));
-      const toStore: StoredMessage[] = [...replayedById].map(([msgId, pm]) =>
-        replayedStoredRow(pm, stored.get(msgId), at(msgId))
-      );
-      const known = toStore.filter((row) => stored.has(row.id)).map((row) => row.id);
-      if (known.length > 0) {
-        await storage.mergeMessages(
-          id,
-          known,
-          (current) => {
-            const pm = replayedById.get(current.id);
-            return pm ? replayedStoredRow(pm, current, at(current.id)) : null;
-          },
-          deviceKey()
-        );
-      }
-      // A poison row costs itself, never the page (`saveMessagesIfAbsentIsolated`).
-      await saveMessagesIfAbsentIsolated(
-        storage,
-        toStore.filter((row) => !stored.has(row.id)),
-        deviceKey(),
-        'the archive replay'
-      );
-      // What reached this device before these messages lands with them now.
-      await settlePendingFor(
-        pendingDeps,
-        id,
-        toStore.map((row) => row.id)
-      );
-      // Memory takes what storage now holds for a row it shows unverified, in the same pass.
-      const convoForProven = getConversation(contactName);
-      const provenMessages =
-        convoForProven && provenRowsIntoMemory(convoForProven.messages, toStore, userId);
-      if (convoForProven && provenMessages) {
-        setConversation(contactName, { ...convoForProven, messages: provenMessages });
-      }
-    }
-
-    // The conversation-level state the page carried - read watermarks and the shared floor - applied
-    // in one step. Neither is part of the message pass below and neither ever was a per-message
-    // concern: what they cost is one entry per participant, whether the page held ten messages or
-    // ten thousand.
-    const convoForRead = getConversation(contactName);
-    if (convoForRead) {
-      const mergedWatermarks = mergeReadWatermarks(
-        convoForRead.readWatermarks,
-        readWatermarkUpdates
-      );
-      const mergedServerWatermarks = mergeReadWatermarks(
-        convoForRead.serverReadWatermarks,
-        serverReadWatermarkUpdates
-      );
-      const mergedFloor = mergeHistoryFloor(convoForRead.historyFloor, historyFloorUpdate.at);
-      if (mergedWatermarks || mergedServerWatermarks || mergedFloor !== null) {
-        setConversation(contactName, {
-          ...convoForRead,
-          ...(mergedWatermarks ? { readWatermarks: mergedWatermarks } : {}),
-          ...(mergedServerWatermarks ? { serverReadWatermarks: mergedServerWatermarks } : {}),
-          ...(mergedFloor !== null ? { historyFloor: mergedFloor } : {}),
-        });
-        await saveConversation?.(contactName).catch(() => {});
-      }
-    }
-
-    // One post-save pass: what a replayed bundle may change, then reactions, deletions and edits,
-    // folded onto each row AS IT STANDS AT THE WRITE (`mergeMessages`, a compare-and-set) - never
-    // a read of the conversation, an await, and whole rows written back from that read, which put a
-    // body back over a tombstone the live drain stored in between.
-    const needsPostUpdate =
-      storage &&
-      (reactionUpdates.size > 0 ||
-        rowPatches.size > 0 ||
-        deletedMessages.size > 0 ||
-        editedMessages.size > 0);
-    if (needsPostUpdate) {
-      const touched = [
-        ...new Set([
-          ...rowPatches.keys(),
-          ...reactionUpdates.keys(),
-          ...deletedMessages.keys(),
-          ...editedMessages.keys(),
-        ]),
-      ];
-      try {
-        await storage!.mergeMessages(
-          id,
-          touched,
-          (current) =>
-            replayedMutationsOnto(current, {
-              patch: rowPatches.get(current.id),
-              reactions: reactionUpdates.get(current.id),
-              deletion: deletedMessages.get(current.id),
-              edit: editedMessages.get(current.id),
-            }),
-          deviceKey()
-        );
-      } catch (err) {
-        console.warn(
-          `[HISTORY] The post-save mutation pass failed for ${id.slice(0, 8)} - ` +
-            `${reactionUpdates.size} reaction, ${deletedMessages.size} delete and ` +
-            `${editedMessages.size} edit update(s) replayed from the archive were not stored: ${String(err)}`
-        );
-      }
-    }
-
-    // After the bodies and the post-save pass: each deferred mutation onto the row the store now
-    // holds (one batched read), and only those whose target is still absent are parked.
-    await settleWalkedMutations(pendingDeps, id, walked);
+    // Everything the walk holds is written - the rows, then the mutations onto them.
+    await writeWalkRowsSaid();
+    releaseRowBuffer();
 
     if (mlsUpdated) {
       log(
@@ -1747,10 +2084,29 @@ export async function replayConversationHistory(params: {
       if (retryUpdated) saveRetryCipherCounts(userId, id, retryCounts);
     };
   } catch (err) {
+    // Settled before anything else is awaited: a mark must never span a write a checkpoint waits on.
+    settlePage();
     // Non-blocking: log the error and continue so other conversations still load
     log(`[WARN] History replay failed for ${contactName}: ${String(err)}`);
+    if (session) {
+      // ROWS BEFORE RATCHET: what the walk decrypted is (in place) or is about to be (a worker's
+      // install at `finish`) in the live state, so what it left in the buffers is written now - the
+      // marks may then follow, and the next replay skips those rows. A write that fails stays
+      // registered with every checkpoint, which stores it first and is refused until it lands.
+      try {
+        await writeWalkRowsSaid();
+        releaseRowBuffer();
+        walkRowsWritten = true;
+      } catch {
+        // Said once for the episode by the writer; kept for every checkpoint.
+        registerRowBuffer();
+      }
+    }
     return undefined;
   } finally {
+    walkEnded = true;
+    endWriterIfDone();
+    settlePage();
     // Commit the accumulated ratchet to the live client and release the worker / mutex.
     walkInstalled = session ? await session.finish() : true;
     publishWalkMarks(userId, id, walkMarks, walkRowsWritten, walkInstalled);

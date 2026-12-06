@@ -52,6 +52,7 @@ export function createMlsServiceStub(
     processIncomingMessage: vi.fn().mockResolvedValue(null),
     // No checkpoint holds the ledger in a unit test: the mark is taken at once, its settle a no-op.
     oweRow: vi.fn().mockResolvedValue(() => {}),
+    addRowBuffer: vi.fn().mockReturnValue(() => {}),
     createDecryptSession: vi.fn().mockResolvedValue({
       decryptPage: vi.fn().mockResolvedValue([]),
       finish: vi.fn().mockResolvedValue(true),
