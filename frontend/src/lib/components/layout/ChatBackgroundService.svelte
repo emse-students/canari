@@ -161,6 +161,7 @@
   import { firstPinSetupFromDevice, forgetPinProven } from '$lib/utils/pinFirstSetup';
   import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
   import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
+  import { createFcmCacheTaker, listenForNativeFcmCache } from '$lib/utils/chat/fcmCacheSignal';
   import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
   import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
   import { routeTabReadEvent, tabEventIsAddressedHere } from '$lib/utils/chat/tabReadRelay';
@@ -2064,27 +2065,38 @@
   });
 
   /**
-   * Consumes the native FCM cache and injects messages directly into reactive memory,
-   * enabling immediate display without waiting for the next history poll (5s or foreground resume).
+   * Consumes the native FCM cache and injects messages directly into reactive memory, so a pushed
+   * message shows without waiting for the socket's catch-up. Asked by the return's resume, the
+   * native `canari:fcm-cache` signal and a catch-up's end (`fcmCacheSignal.ts`); the login takes
+   * the cache on its own path (`sessionAuth.ts`).
    */
-  async function flushFcmCache(deviceKeyB64: string, storage: IStorage) {
-    if (globalMessaging.isMessageCatchupActive) return;
+  async function flushFcmCache(deviceKeyB64: string, storage: IStorage, reason: string) {
+    // THE USER ID IS READ BEFORE THE CALL, NOT AFTER IT. It decides which member of a DM is the
+    // PEER, so a placeholder built without it would name this device's own user as the
+    // correspondent - and the guard that used to sit below only checked it once the rows were
+    // already written. Read BEFORE `attempt` too: only a take that runs may clear a debt.
+    const selfId = globalSession.userId;
+    if (!selfId) {
+      appendLog(`[FCM_CACHE] ${reason} - no user id yet, the cache waits for the login's take`);
+      return;
+    }
+    // A REFUSAL DURING A CATCH-UP OWES THE TAKE, whoever asked (`fcmCacheTaker.attempt`): a return
+    // during a cold-start drain is refused here, and the drain's end pays it (`fcmCacheSignal.ts`).
+    if (!fcmCacheTaker.attempt(reason)) return;
     // A CONVERSATION SOURCE, exactly as at login: this pass is what turns a first message from a
     // new correspondent into a conversation, so a deep-link landing that ran while it was in
     // flight would read a map that is complete-looking and wrong. Resume is if anything the more
     // common case of the two - the app is backgrounded far more often than it is killed.
     globalConvs.beginConversationSource();
     try {
-      // THE USER ID IS READ BEFORE THE CALL, NOT AFTER IT. It decides which member of a DM is the
-      // PEER, so a placeholder built without it would name this device's own user as the
-      // correspondent - and the guard that used to sit below only checked it once the rows were
-      // already written.
-      const selfId = globalSession.userId;
-      if (!selfId) return;
-      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch(() => ({
-        messages: [] as StoredMessage[],
-        placeholders: new Map<string, PushPlaceholder>(),
-      }));
+      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch((e: unknown) => {
+        // Acknowledged only after its writes: what was taken is handed over again at the next take.
+        console.error(`[FCM_CACHE] ${reason} - the take failed, handed over again at the next:`, e);
+        return {
+          messages: [] as StoredMessage[],
+          placeholders: new Map<string, PushPlaceholder>(),
+        };
+      });
       if (injected.messages.length === 0) return;
       // The placeholders are what let a FIRST message from a new correspondent appear without a
       // restart - see `mergeFcmMessagesIntoConversations`. Each row it creates is ANNOUNCED, since
@@ -2100,6 +2112,32 @@
       globalConvs.endConversationSource();
     }
   }
+
+  /**
+   * THE ON-SCREEN TAKE OF THE NATIVE PUSH CACHE, on the native side's word (`canari:fcm-cache`) -
+   * never on a clock (`fcmCacheSignal.ts`). The return's resume and the login take it too.
+   */
+  const fcmCacheTaker = createFcmCacheTaker({
+    onScreen: isAppOnScreen,
+    catchingUp: () => globalMessaging.isMessageCatchupActive,
+    take: (reason) => {
+      const { deviceKeyB64, storage } = globalSession;
+      // THE LOGIN TAKES IT: `sessionAuth.ts` publishes both (`setDeviceKey`, `setStorage`) BEFORE
+      // its own `consumeFcmCache`, and reads them back from the same session for it - so with
+      // either missing here, the login's take has not run yet and will find the entry on disk.
+      if (!deviceKeyB64 || !storage) {
+        appendLog(`[FCM_CACHE] ${reason} - no session yet, the login takes it`);
+        return;
+      }
+      appendLog(`[FCM_CACHE] ${reason} - taking the cache`);
+      void flushFcmCache(deviceKeyB64, storage, reason);
+    },
+  });
+  // A take a catch-up held back runs at its end - the edge, read here, acted on untracked.
+  $effect(() => {
+    if (globalMessaging.isMessageCatchupActive) return;
+    untrack(() => fcmCacheTaker.catchupEnded());
+  });
 
   /** Applies leader-tab message broadcasts to follower tab UI state. */
   function applyTabMessageEvent(event: import('$lib/mls-client/tabMessageSync').TabMessageEvent) {
@@ -2575,7 +2613,9 @@
             // were merged at login only, so a resumed app re-announced it (Mi 9T).
             name: 'fcm',
             run: async () => {
-              if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
+              if (deviceKeyB64 && storage) {
+                await flushFcmCache(deviceKeyB64, storage, 'the return to the front');
+              }
             },
           },
           {
@@ -2696,23 +2736,13 @@
     // A missing seed handed to a leader lived in its memory: a new leader is handed it again.
     const stopForgettingHandedSeeds = onLeaderTabChanged(forgetSeedsHandedToLeader);
 
-    // ── FCM cache polling (Tauri/Android only) ────────────────────────────
-    // Messages received via FCM while the app is in the foreground are written
-    // to fcm_message_cache.ndjson by the Kotlin service but the screen-change
-    // handler above only fires on background→foreground transitions, so those
-    // messages would only appear after a restart. Poll every 5 s while ON SCREEN: the
-    // return's resume sequence flushes the cache in its own order, and an Android WebView
-    // paused off screen still reports `visible` (see `handleScreenChange`).
-    const FCM_POLL_INTERVAL = 5_000;
-    const isTauri = isTauriRuntime();
-    const fcmPollTimer = isTauri
-      ? setInterval(() => {
-          if (!isAppOnScreen() || globalMessaging.isMessageCatchupActive) return;
-          const { deviceKeyB64, storage } = globalSession;
-          if (!deviceKeyB64 || !storage) return;
-          void flushFcmCache(deviceKeyB64, storage);
-        }, FCM_POLL_INTERVAL)
-      : null;
+    // ── The native push cache, written while the page is alive (phones only) ──
+    // An entry the native side writes while the page lives - a push decrypted across the return, a
+    // quick reply sent natively at the PIN gate - is announced by `canari:fcm-cache` once on disk,
+    // and taken then (`fcmCacheTaker`); the return's resume sequence takes the rest in its order.
+    const stopNativeFcmCache = isMobileTauriRuntime()
+      ? listenForNativeFcmCache(() => fcmCacheTaker.signal())
+      : () => {};
 
     // ── Local garbage collection: delete messages outside this device's window ───
     // The window is the store's own default, `deviceWindowMs()`: 5 years on a phone or desktop app,
@@ -2743,7 +2773,7 @@
       stopServingKeyGroupCommits();
       stopServingFollowerSends();
       stopForgettingHandedSeeds();
-      if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
+      stopNativeFcmCache();
       clearInterval(gcTimer);
       stopForegroundHeartbeat();
       // The store outlives this component: a return it owed is nobody's now, and one still in the
