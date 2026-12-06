@@ -1,4 +1,5 @@
 import type { RefreshProtocol } from './auth-sessions.service';
+import { compareSemver } from '../platform/semver-compare';
 
 /**
  * How a client carries its refresh credential, decided from the ONE fact that settles it.
@@ -106,4 +107,40 @@ export const REFRESH_RECEIPT_VALUE = '1';
  */
 export function refreshProtocolOf(declared: string | undefined): RefreshProtocol {
   return declared === REFRESH_RECEIPT_VALUE ? 'receipt' : 'clock';
+}
+
+/**
+ * The first build that sends NO refresh from a signed-out cold start when the credential it carries
+ * is empty (`recoverSessionWithoutSavedUser`, frontend, 2026-12-02). It first shipped in
+ * `1.8.6-alpha.1`, so that pre-release is the floor.
+ */
+export const NATIVE_LAUNCH_GUARD_FLOOR = '1.8.6-alpha.1';
+
+/**
+ * Whether a refresh from a native shell that carried NO credential is the known behaviour of a build
+ * that PREDATES the launch guard, rather than a defect of a current one.
+ *
+ * WHY THE SERVER MAY SAY SO. Before the floor, every signed-out iPhone or iPad cold start sent a
+ * refresh with nothing to carry (production `1.8.4`, 48 h: 54 of 62 lines from `tauri://localhost`,
+ * 43 of those on `1.8.3`). That population cannot be fixed from here - the build is on the device -
+ * and the refusal it earns is the right answer, so the line says nothing a reader can act on: it
+ * names an old build, and old builds leave as people update. `client=` is the discriminator the
+ * server already holds, and `unstated` is older still (the parameter predates the guard).
+ *
+ * ONLY the body-transport origin: on `http://tauri.localhost` (Android) the credential is the cookie
+ * jar's, which the page cannot see, so an empty jar is the cookie path's own witness whatever the
+ * version, and that line stays a WARN. A current build on ANY origin stays a WARN too, since it is
+ * the one cause that is a client defect (a store that came back empty while a session was believed).
+ *
+ * @param origin - the request's `Origin`.
+ * @param clientVersion - the `clientVersion` query value, or `undefined` when unstated.
+ */
+export function isPreGuardNativeRefresh(
+  origin: string | undefined,
+  clientVersion: string | undefined
+): boolean {
+  if (!origin || !(BODY_TRANSPORT_ORIGINS as readonly string[]).includes(origin)) return false;
+  const stated = clientVersion?.trim();
+  if (!stated) return true;
+  return compareSemver(stated, NATIVE_LAUNCH_GUARD_FLOOR) < 0;
 }

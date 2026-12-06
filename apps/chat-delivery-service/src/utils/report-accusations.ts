@@ -32,6 +32,8 @@ export const REPORT_KINDS = {
   holders: 'holders',
   strandedDevice: 'stranded_device',
   staleBase: 'stale_base',
+  deepQueue: 'deep_queue',
+  expiredLastResort: 'expired_last_resort',
 } as const;
 
 /** One of {@link REPORT_KINDS}. */
