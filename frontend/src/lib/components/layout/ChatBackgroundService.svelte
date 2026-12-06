@@ -198,6 +198,7 @@
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
+  import { communityListingHeldForLanding } from '$lib/utils/chat/communityListingHold';
   import {
     openNotificationTarget,
     resolveConversationKey,
@@ -1927,8 +1928,40 @@
         sessionAnsweredFor() === currentUserId() &&
         unlockUnattendedFor() === currentUserId())
   );
+  //
+  // A DM OR GROUP LANDING GOES FIRST: the listing's answer is main-thread work that competes with the
+  // `/chat` route's first mount, and a conversation target needs none of it
+  // (`communityListingHeldForLanding`). Released by state - the target on screen, or the landing gone.
+  const listingHeldForLanding = $derived.by(() => {
+    const target = notifNav.pending;
+    const key = resolveConversationKey(globalConvs.conversations, target);
+    return communityListingHeldForLanding({
+      pendingTarget: target,
+      targetIsChannel: target !== null && isChannelConversationId(target),
+      targetDisplayed: key !== null && globalConvs.selectedContact === key,
+    });
+  });
+  /** The listing was asked for during this rise of {@link listingMayStart}: a release never asks twice. */
+  let listingRequested = false;
+  /** The hold was said once for this wait: a map mutation re-runs the effect, a line each time would be noise. */
+  let listingHoldSaid = false;
   $effect(() => {
-    if (!listingMayStart) return;
+    if (!listingMayStart) {
+      listingRequested = false;
+      listingHoldSaid = false;
+      return;
+    }
+    if (listingRequested) return;
+    if (listingHeldForLanding) {
+      if (listingHoldSaid) return;
+      listingHoldSaid = true;
+      appendLog(
+        '[WORKSPACE-LOAD] community listing waits for the notification landing to be on screen'
+      );
+      return;
+    }
+    listingHoldSaid = false;
+    listingRequested = true;
     untrack(() => {
       void globalChannels.loadChannelWorkspacesFromBackend(channelsCtx()).then((refreshRan) => {
         if (refreshRan && globalChannels.workspacesLoadError !== null) {

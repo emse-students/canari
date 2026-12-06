@@ -632,6 +632,39 @@ the order of log lines from the uninstrumented runs, not on the `[LATENCY] send 
 which logs the conversations open at entry. Re-run `cycle.mjs` with inbound traffic before reading
 that line as settled.
 
+### F14 - the community listing waits for a DM or group landing to be on screen (2026-12-06, read owed)
+
+**What was read, not measured.** From the cold start to the tap's conversation the current path is:
+the tap link (Android `getCurrent()`, iOS `[NotifTap]` take after `routerReady`), `notifNav.navigate`,
+the landing routes to `/chat` on the strength of the saved user (F1), the vault or unattended key
+starts the local preview (store open, then newest page), and the real selection waits for the session.
+F1-F3 and F9-F13 removed the PIN, feed and request waits. What still ran under the `/chat` mount
+without being needed by it: **the post-login community listing**. It starts on the ACCESS TOKEN,
+before MLS (community-open-budget F2), and its answer - a score of requests, their JSON, the sidebar
+and unread bookkeeping - is main-thread work in the very window the thread mounts (~0.3 s of its own,
+above). A DM or group target needs none of it: it is drawn from the local store.
+
+**The change.** `communityListingHeldForLanding` (`utils/chat/communityListingHold.ts`), the feed hold's
+(F2) sibling one step later: while a landing is pending, its target is NOT a salon, and its
+conversation is not yet the selected one (the local preview counts), the listing is not started. It
+starts the moment the target is on screen or the landing is gone (abandoned, or nothing pending), by
+state and never by a clock; once started it is never held again, so a later tap cannot postpone a
+listing already asked for. A salon target is never held: a salon exists only in that listing. No
+deadlock: `landingRecovery` abandons a DM from the conversation sources, none of which is the
+listing. A reconnect or foreground retry (`retryFailedListing`) is not gated.
+Pinned by `communityListingHold.test.ts` (the rule, and the order in the shell's effect: hold check
+before the request, one request per rise), each mutation-proved (the rule never holding, the hold
+check removed).
+
+**Expected gain, unmeasured.** The listing's response processing leaves the window between the route
+and the pane: the same class of block F2 removed for the feed (a ~0.7 s block there). I expect the
+pane and first history rows to move by a fraction of the listing's main-thread cost on a phone with
+many communities, nothing on a DM-only account; the sidebar and rail badges of communities appear
+the moment the conversation does, instead of in parallel with it. **Owed**: the cold-start tap on the
+Mi 9T and the iPhone, read from `[NotifTap]` / `[notifNav] routing to /chat` / `[LANDING_PREVIEW]` /
+`[SELECT] ... from=deep-link` against `[WORKSPACE-LOAD] community listing waits ...` and the
+listing's own completion line, with and without the build.
+
 ### What is left after F9 to F13, ranked by evidence (2026-10-12)
 
 1. **The notified message waiting for the end of the restore is F12's**: the message now follows the
