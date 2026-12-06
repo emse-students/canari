@@ -35,6 +35,7 @@ interface Row {
 interface Notification {
   id: string;
   postId: string;
+  type?: string;
 }
 
 /** A tiny database that understands exactly the four statements the worker issues. */
@@ -78,7 +79,8 @@ function makeWorld(initial: {
         );
       }
       if (/^DELETE FROM post_notifications/i.test(statement.trim())) {
-        notifications = notifications.filter((n) => n.postId !== params[0]);
+        // `postId = $1 AND type <> $2`: the moderation notice is kept.
+        notifications = notifications.filter((n) => n.postId !== params[0] || n.type === params[1]);
         return Promise.resolve([[], 0]);
       }
       if (
@@ -186,6 +188,15 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('ReelRetentionScheduler - the cascade', () => {
+  it('keeps the moderation notice of a reel it purges: told to its person, it outlives the reel', async () => {
+    const world = makeWorld({ posts: [reel('r1')], blobs: { 'blob-r1': 'alice' } });
+    world.notify({ id: 'n1', postId: 'r1', type: 'post_like' });
+    world.notify({ id: 'n2', postId: 'r1', type: 'moderation_notice' });
+    await world.scheduler.purgeOnce();
+    expect(world.posts).toHaveLength(0);
+    expect(world.notifications()).toEqual([{ id: 'n2', postId: 'r1', type: 'moderation_notice' }]);
+  });
+
   it('deletes the post, its comments, its notifications AND every blob, comment media included', async () => {
     const world = makeWorld({
       posts: [

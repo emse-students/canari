@@ -553,7 +553,7 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       images jsonb NOT NULL DEFAULT '[]', comments jsonb NOT NULL DEFAULT '[]')`);
     // What the retention worker deletes beside the post (`purgeReel`).
     await q(`CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
-      "recipientId" varchar(255), "commentId" varchar(255))`);
+      "recipientId" varchar(255), "commentId" varchar(255), type varchar NOT NULL DEFAULT '')`);
     await q(`CREATE TABLE member_reposts ("postId" uuid, "reposterId" varchar(255))`);
     await q(`CREATE TABLE post_republications ("postId" uuid, "associationId" uuid)`);
     await q(`CREATE TABLE user_moderation ("userId" varchar(255), "isMuted" boolean)`);

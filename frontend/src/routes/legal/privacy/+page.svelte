@@ -692,6 +692,14 @@
           directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
           mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
           est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
+          Quand un modérateur ou l'administration masque ou supprime votre publication, votre
+          commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
+          vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
+          de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
+          écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
+          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
+          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
+          la suppression du CanaReel.
         </dd>
       </div>
       <div>

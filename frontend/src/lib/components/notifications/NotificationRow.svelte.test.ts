@@ -968,6 +968,57 @@ describe('NotificationRow for a live a moderator cut', () => {
   });
 });
 
+describe('NotificationRow for a moderation notice (decision 14)', () => {
+  const base: PostNotification = {
+    id: 'mn1',
+    type: 'moderation_notice',
+    postId: 'p1',
+    // The server writes no actor: which moderator acted is never the person's to read.
+    actorId: '',
+    actorName: '',
+    text: 'harassment',
+    meta: {
+      action: 'deleted',
+      subject: 'comment',
+      placeKind: 'bde',
+      placeName: 'BDE Saint-Etienne',
+      reason: 'harassment',
+      note: 'said more',
+      openable: false,
+    },
+    read: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  it('draws the place and the reason, no avatar of a person, and is inert when nothing opens', () => {
+    const target = renderRow(base);
+    expect(target.textContent).toContain(
+      m.notif_moderation_deleted_comment({ place: 'BDE Saint-Etienne' })
+    );
+    expect(target.textContent).toContain(m.moderation_reason_harassment());
+    expect(target.textContent).toContain('said more');
+    expect(target.textContent).not.toContain(m.notif_unknown_type_text());
+    expect(target.querySelector('[aria-label^="Avatar de"]')).toBeNull();
+    expect(target.querySelector('button')!.disabled).toBe(true);
+  });
+
+  it('a hidden post is activatable: it opens read-only', () => {
+    const target = renderRow({
+      ...base,
+      meta: { ...base.meta, action: 'hidden', subject: 'post', openable: true },
+    });
+    expect(target.textContent).toContain(
+      m.notif_moderation_hidden_post({ place: 'BDE Saint-Etienne' })
+    );
+    expect(target.querySelector('button')!.disabled).toBe(false);
+  });
+
+  it('a meta this build cannot read is a neutral sentence, never a guessed one', () => {
+    const target = renderRow({ ...base, meta: null });
+    expect(target.textContent).toContain(m.notif_unknown_type_text());
+  });
+});
+
 describe('NotificationRow for the right to broadcast suspended or withdrawn (WP-L8b)', () => {
   it.each([
     ['live_suspended', () => m.notif_live_suspended_text()],

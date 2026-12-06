@@ -96,6 +96,12 @@ export const COORGANISER_ACCEPTED_MIN_CLIENT_VERSION = '1.8.2';
  */
 export const PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION = '1.8.5';
 
+/**
+ * The first build that draws a moderation notice (`moderation_notice`, owner, 2026-11-15, decision 14)
+ * and opens one's own hidden post read-only. A bell row only: no push, so no push key.
+ */
+export const MODERATION_NOTICE_MIN_CLIENT_VERSION = '1.9.0';
+
 /** The first build that draws a campus trend as a suggestion rather than as a person (2026-11-10). */
 export const CAMPUS_TREND_MIN_CLIENT_VERSION = '1.6.10';
 
@@ -183,6 +189,8 @@ export const NOTIFICATION_TYPE_MIN_CLIENT = {
   form_paid_over_capacity_refund: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   delegation_requested: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
   form_cash_pending: PAYMENT_QUEUE_NOTICE_MIN_CLIENT_VERSION,
+  // The person told which place moderated their content or account (decision 14).
+  moderation_notice: MODERATION_NOTICE_MIN_CLIENT_VERSION,
 } as const satisfies Readonly<Record<string, string | null>>;
 
 /** A type a bell row may carry: one whose floor is declared above, and nothing else. */

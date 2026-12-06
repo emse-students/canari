@@ -114,6 +114,8 @@ const SEEN_ON_THE_LIST = [
   'live_suspended',
   'live_withdrawn',
   'live_reinstated',
+  // A moderation notice's page exists only for a hidden post (`meta.openable`); the row is its content.
+  'moderation_notice',
   'community_nickname_report',
 ] as const;
 
