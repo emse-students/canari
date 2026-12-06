@@ -769,6 +769,7 @@
   "clipboard_copied_id": "Identifiant copié",
   "clipboard_copy_failed": "La copie a échoué - sélectionnez le texte et copiez-le à la main.",
   "msg_open_image_fullscreen_label": "Ouvrir l'image en plein écran",
+  "msg_video_load_label": "Charger la vidéo ({size})",
   "msg_shared_image_alt": "Image partagée",
   "msg_download_image_label": "Télécharger l'image",
   "msg_media_expired_label": "Média expiré.",

@@ -724,6 +724,7 @@
   "clipboard_copied_id": "ID copied",
   "clipboard_copy_failed": "Copy failed - select the text and copy it by hand.",
   "msg_open_image_fullscreen_label": "Open image fullscreen",
+  "msg_video_load_label": "Load the video ({size})",
   "msg_shared_image_alt": "Shared image",
   "msg_download_image_label": "Download image",
   "msg_media_expired_label": "Media expired.",
