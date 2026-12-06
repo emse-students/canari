@@ -1175,11 +1175,11 @@ pub(crate) fn wipe_app_data(data_dir: &std::path::Path) -> Result<(), String> {
 
 /// The directory `tauri-plugin-sql` opens `sqlite:<name>` under, resolved the SAME way it does.
 ///
-/// tauri-plugin-sql 2.4 (`wrapper.rs`, `DbPool::connect`) joins the file name onto
-/// `app.path().app_config_dir()` - NOT `app_data_dir()`. The two are one directory on Windows and
-/// macOS and differ on Linux (`~/.config` vs `~/.local/share`), so a delete under `app_data_dir()`
-/// "removed 0 files" there and reported success while the database stayed. Re-read that function
-/// before changing this one, and on every bump of the plugin.
+/// tauri-plugin-sql 2.4 to 2.7 (`wrapper.rs`, `DbPool::connect`, re-read at 2.7.0) joins the file
+/// name onto `app.path().app_config_dir()` - NOT `app_data_dir()`. The two are one directory on
+/// Windows and macOS and differ on Linux (`~/.config` vs `~/.local/share`), so a delete under
+/// `app_data_dir()` "removed 0 files" there and reported success while the database stayed.
+/// Re-read that function before changing this one, and on every bump of the plugin.
 fn sql_plugin_db_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
