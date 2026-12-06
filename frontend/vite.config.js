@@ -146,10 +146,23 @@ const LIB_ALIAS = {
 };
 
 // https://vite.dev/config/
+/**
+ * The web build's name, as `/_app/version.json` serves it (`kit.config.js`). Required: a bundle that
+ * cannot say which build it is cannot take part in the MLS worker's served-build decision, so a
+ * config without one fails the build here rather than ship a worker that refuses every tab.
+ */
+const WEB_BUILD = kitConfig.version?.name;
+if (!WEB_BUILD) throw new Error('kit.config.js names no version: the web build has no identity');
+
 export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    // The build name `/_app/version.json` serves (kit.config.js `version.name`), compiled into every
+    // bundle - the browser-wide MLS worker's included, which cannot read `$app/env`. It makes each
+    // build's worker a different script (so a different SharedWorker), and it is the worker's own
+    // build for the served-build decision (docs/wiki/frontend/mls-shared-worker.md).
+    'import.meta.env.VITE_WEB_BUILD': JSON.stringify(WEB_BUILD),
   },
   plugins: [
     platformMlsService(),

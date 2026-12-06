@@ -11,6 +11,19 @@ import {
   type TabToHost,
 } from './mlsHostProtocol';
 
+/** Why a worker would not open a view for this tab: a TYPE carries it, never the message. */
+export type MlsHostUnavailableReason =
+  | Extract<HostToTab, { kind: 'unavailable' }>['reason']
+  | 'protocol-mismatch';
+
+/** The worker refused this tab; `reason` is what a caller branches on. */
+export class MlsHostUnavailableError extends Error {
+  constructor(readonly reason: MlsHostUnavailableReason) {
+    super(`mls host unavailable: ${reason}`);
+    this.name = 'MlsHostUnavailableError';
+  }
+}
+
 /**
  * What a call answers. Beyond the worker's refusals: `not-open`, a call before the welcome (a tab
  * that has drawn nothing has no view to act on); `tab-closed`, a call still open when this tab left.
@@ -36,6 +49,8 @@ export interface MlsHostConnectionDeps {
   log: (line: string) => void;
   tabId: string;
   build: string;
+  /** The account this tab is signed in as: a worker of another account refuses the hello. */
+  accountKey: string;
   /** The worker is proved gone (its alive lock was granted to this tab). */
   onWorkerGone?: () => void;
 }
@@ -97,7 +112,13 @@ export class MlsHostConnection {
       (resolve, reject) => {
         this.welcome = resolve;
         this.refuse = reject;
-        this.send({ kind: 'hello', tabId: this.deps.tabId, build: this.deps.build, tabLock });
+        this.send({
+          kind: 'hello',
+          tabId: this.deps.tabId,
+          build: this.deps.build,
+          tabLock,
+          accountKey: this.deps.accountKey,
+        });
       }
     );
     this.deps.log(
@@ -229,11 +250,11 @@ export class MlsHostConnection {
         this.deps.log(
           `[MLS-HOST] ERROR worker expects protocol ${message.expected}, sent ${message.got}`
         );
-        this.refuse?.(new Error(`mls host protocol ${message.expected} != ${message.got}`));
+        this.refuse?.(new MlsHostUnavailableError('protocol-mismatch'));
         return;
       case 'unavailable':
         this.deps.log(`[MLS-HOST] ERROR the worker cannot serve: ${message.reason}`);
-        this.refuse?.(new Error(`mls host unavailable: ${message.reason}`));
+        this.refuse?.(new MlsHostUnavailableError(message.reason));
         this.welcome = null;
         this.refuse = null;
         return;
