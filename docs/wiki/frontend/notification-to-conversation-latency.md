@@ -656,6 +656,8 @@ Pinned by `communityListingHold.test.ts` (the rule, and the order in the shell's
 before the request, one request per rise), each mutation-proved (the rule never holding, the hold
 check removed).
 
+**It cannot outlive the landing's way (review of #4535).** `notifNav.pending` stays set when the reader leaves mid-`goto` and across a sign-out, so the rule also reads the route: a landing that asked for its route (`notifNav.routingRequested`) while nothing navigates and the page is not the target's is released, and so is an arrived landing whose route was left. Sign-out now clears the landing (`handleSignedOut`). The gate (`createCommunityListingGate`) is run over these sequences by the tests, each mutation-proved.
+
 **Expected gain, unmeasured.** The listing's response processing leaves the window between the route
 and the pane: the same class of block F2 removed for the feed (a ~0.7 s block there). I expect the
 pane and first history rows to move by a fraction of the listing's main-thread cost on a phone with

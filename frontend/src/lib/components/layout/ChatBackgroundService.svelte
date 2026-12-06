@@ -198,7 +198,7 @@
   import { callView } from '$lib/stores/callView.svelte';
   import { notifNav } from '$lib/stores/notifNav.svelte';
   import { noteOpenNavigated } from '$lib/utils/chat/resumeOpening.svelte';
-  import { communityListingHeldForLanding } from '$lib/utils/chat/communityListingHold';
+  import { createCommunityListingGate } from '$lib/utils/chat/communityListingHold';
   import {
     openNotificationTarget,
     resolveConversationKey,
@@ -401,6 +401,7 @@
     });
     if (step !== 'await-arrival') lastRoutedLanding = landing;
     if (step === 'route') {
+      notifNav.markRouting();
       appendLog(`[notifNav] routing to ${targetRoute} for pending conversation ${id}`);
       void goto(resolve(targetRoute));
     }
@@ -1300,6 +1301,8 @@
     forgetAllKeyGroupConvergence();
     // ...and the removals this device deferred to an actor, which a release is matched against.
     forgetDeferredRemovals();
+    // ...and a landing it left pending, which the next login would otherwise inherit and hold on.
+    notifNav.clear();
     _loginInProgress = false;
   }
 
@@ -1930,38 +1933,30 @@
   );
   //
   // A DM OR GROUP LANDING GOES FIRST: the listing's answer is main-thread work that competes with the
-  // `/chat` route's first mount, and a conversation target needs none of it
-  // (`communityListingHeldForLanding`). Released by state - the target on screen, or the landing gone.
-  const listingHeldForLanding = $derived.by(() => {
+  // `/chat` route's first mount, and a conversation target needs none of it. The rule, its release
+  // (target on screen, landing gone or left, sign-out) and its latch are
+  // `createCommunityListingGate`, which tests run over sequences.
+  const listingGate = createCommunityListingGate();
+  $effect(() => {
     const target = notifNav.pending;
     const key = resolveConversationKey(globalConvs.conversations, target);
-    return communityListingHeldForLanding({
+    const answer = listingGate.evaluate({
+      listingMayStart,
+      landing: notifNav.landing,
       pendingTarget: target,
       targetIsChannel: target !== null && isChannelConversationId(target),
       targetDisplayed: key !== null && globalConvs.selectedContact === key,
+      enRoute: notifNav.enRoute,
+      routingRequested: notifNav.routingRequested,
+      onTargetRoute: target !== null && page.url.pathname === chatDeepLinkRoute(target),
+      navigating: navigating.to !== null,
     });
-  });
-  /** The listing was asked for during this rise of {@link listingMayStart}: a release never asks twice. */
-  let listingRequested = false;
-  /** The hold was said once for this wait: a map mutation re-runs the effect, a line each time would be noise. */
-  let listingHoldSaid = false;
-  $effect(() => {
-    if (!listingMayStart) {
-      listingRequested = false;
-      listingHoldSaid = false;
-      return;
-    }
-    if (listingRequested) return;
-    if (listingHeldForLanding) {
-      if (listingHoldSaid) return;
-      listingHoldSaid = true;
+    if (answer === 'hold-announce') {
       appendLog(
         '[WORKSPACE-LOAD] community listing waits for the notification landing to be on screen'
       );
-      return;
     }
-    listingHoldSaid = false;
-    listingRequested = true;
+    if (answer !== 'start') return;
     untrack(() => {
       void globalChannels.loadChannelWorkspacesFromBackend(channelsCtx()).then((refreshRan) => {
         if (refreshRan && globalChannels.workspacesLoadError !== null) {
