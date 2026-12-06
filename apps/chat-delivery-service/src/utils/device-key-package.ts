@@ -1,4 +1,4 @@
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 
 /** What a `register-device` call writes into a device's one static `key_package` row. */
 export interface DeviceKeyPackageWrite {
@@ -25,6 +25,35 @@ export interface DeviceKeyPackageWrite {
    * none - written as given on every call, so an older build reinstalled on the same id is 0 again.
    */
   selfConversationVersion?: number;
+}
+
+/**
+ * Takes the ACCOUNT's enrolment lock in the transaction `m` carries, until it ends: a Postgres
+ * transaction-scoped advisory lock, so no clock ends it.
+ *
+ * Taken by the two writers whose order matters: `register-device` (a key package written) and the
+ * PIN reset (the account's devices read, then purged, in the transaction that deletes the PIN
+ * verifier). A registration therefore commits wholly before the reset's read - its device is purged
+ * - or waits for the reset's commit - its device survives it - and never lands in between, where
+ * the reset's list would miss it and leave it holding state sealed under the PIN just reset.
+ *
+ * EVERY WRITER OF `key_package`, and why the others need no such lock:
+ * - INSERTS: `register-device` alone ({@link upsertDeviceKeyPackage}), under this lock;
+ * - UPDATES: `register-device` (the same upsert) and `PATCH .../metadata`, a single
+ *   `UPDATE ... WHERE` that touches only a row still there - it can never put back a row a purge
+ *   deleted, so it creates nothing the reset's read could miss;
+ * - DELETES: the device purge (`MessagingService.purgeDeviceRows`: the PIN reset under this lock,
+ *   the device ban, the stale-device GC) and the account erasure (`deleteKeyPackagesInOrder`) - a
+ *   delete racing the reset's read only takes away a device the reset would have purged anyway.
+ *
+ * FIRST IN THE ONE ORDER of `utils/seat-eviction.ts`: neither holder takes it while holding a seat
+ * lock or a key package row.
+ */
+export async function takeEnrolmentLock(
+  m: Pick<EntityManager, 'query'>,
+  userId: string
+): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`enrolment:${userId}`]);
 }
 
 /**

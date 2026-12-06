@@ -234,8 +234,6 @@ describe('refusal codes - one stable name per refusal a user can act on', () => 
         providers: [
           { provide: getRepositoryToken(PinVerifier), useValue: pinRepo },
           { provide: getRepositoryToken(RevokedDevice), useValue: {} },
-          { provide: getRepositoryToken(RevokedDeviceGroup), useValue: {} },
-          { provide: getRepositoryToken(KeyPackage), useValue: {} },
           { provide: MessagingService, useValue: {} },
         ],
       })
