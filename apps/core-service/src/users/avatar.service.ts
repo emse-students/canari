@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AvatarCache, isCacheableAbsence } from './avatar.cache';
 import { loadDevAvatars, type DevAvatar } from './dev-avatar-override';
-import { AvatarChoiceStore, chosenCacheKey, type AvatarCrop } from './avatar-choice.store';
+import { AvatarChoiceStore } from './avatar-choice.store';
 import { UpstreamHealth, classifyUpstreamFailure, type UpstreamAdmission } from './upstream-health';
 
 /**
@@ -89,24 +89,6 @@ const MAX_CACHED_AVATARS = 500;
  * Prevents SSRF and path traversal: only a safe alphanumeric identifier leaves this service.
  */
 export const AVATAR_SUBJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
-
-/** One photo of the member the gallery offers: its id and the member's face in it, as fractions 0..1. */
-export interface AvatarCandidate {
-  readonly asset_id: string;
-  readonly face: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
-}
-
-/** A candidate as the gallery sends it; anything else in the list is dropped, never forwarded. */
-function isAvatarCandidate(value: unknown): value is AvatarCandidate {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as { asset_id?: unknown; face?: Record<string, unknown> };
-  return (
-    typeof v.asset_id === 'string' &&
-    AVATAR_SUBJECT_ID.test(v.asset_id) &&
-    !!v.face &&
-    ['x', 'y', 'w', 'h'].every((k) => typeof v.face![k] === 'number' && Number.isFinite(v.face![k]))
-  );
-}
 
 @Injectable()
 export class AvatarService {
@@ -203,36 +185,39 @@ export class AvatarService {
     const upstream = await this.fetchGalleryPresence(userIds);
     if (upstream === null) return null;
     const present = own.length === 0 ? upstream : new Set([...upstream, ...own]);
-    return this.applyChoicesToPresence(userIds, present);
+    return this.withoutChosenNone(userIds, present);
   }
 
   /**
-   * THE MEMBER'S OWN CHOICE OVERRIDES THE GALLERY'S AUTOMATIC ANSWER: "no photo" removes the id (the
-   * automatic pick never comes back), a chosen photo adds it (the avatar route then cuts the square;
-   * a lapsed one answers its own 404 once and is remembered absent). Without the store, or when it
-   * cannot be read, the gallery's answer stands - and the failure is logged, not hidden.
+   * "Aucune photo" is the member's own word: their id leaves the presence list, whatever the gallery
+   * holds. If the choices cannot be read the gallery's answer stands - logged, never hidden.
    */
-  private async applyChoicesToPresence(
+  private async withoutChosenNone(
     userIds: readonly string[],
     present: Set<string>
   ): Promise<Set<string>> {
     if (!this.choices) return present;
-    let chosen;
     try {
-      chosen = await this.choices.choicesOf(userIds);
+      const none = await this.choices.noneAmong(userIds);
+      if (none.size === 0) return present;
+      return new Set([...present].filter((id) => !none.has(id)));
     } catch (error) {
       this.logger.warn(
         `Avatar choices unreadable for ${userIds.length} id(s) - the gallery's presence answer stands: ${String(error)}`
       );
       return present;
     }
-    if (chosen.size === 0) return present;
-    const out = new Set(present);
-    for (const [id, choice] of chosen) {
-      if (choice.mode === 'none' || choice.lapsed) out.delete(id);
-      else out.add(id);
-    }
-    return out;
+  }
+
+  /**
+   * Drops the cached answer for one member, so the next request asks the gallery again. Called when
+   * the member returns from MiGallery's own picker: the 1 h image and the 10 min absence would
+   * otherwise hide the change from them. This process only; other viewers wait for the lifetimes in
+   * docs/wiki/services/core-service.md ("The avatar choice").
+   */
+  forgetCached(userId: string): void {
+    this.logger.log(`[AVATAR_CHOICE] ${userId.slice(0, 8)}: cached avatar dropped`);
+    this.cache.forget(userId);
   }
 
   /** The gallery's half of {@link fetchAvatarPresence}. */
@@ -307,60 +292,22 @@ export class AvatarService {
     // answering "try again" to every render is a storm with no exit.
     if (!this.avatarApiKey) return { kind: 'disabled' };
 
-    // THE MEMBER'S CHOICE COMES BEFORE ANY CACHE. It is one primary-key read, and the cache key of a
-    // chosen square carries the square itself, so a changed choice can never be answered from the old
-    // photo - by this process or by a sibling replica.
-    let choice: Awaited<ReturnType<AvatarChoiceStore['choiceOf']>> = null;
+    // "AUCUNE PHOTO" COMES BEFORE ANY CACHE AND ANY ASK: the member's word, one primary-key read. A
+    // member who chose nothing has no row and is served as ever (the gallery's own choice or pick).
     if (this.choices) {
+      let none = false;
       try {
-        choice = await this.choices.choiceOf(userId);
+        none = (await this.choices.noneAmong([userId])).has(userId);
       } catch (error) {
-        // Not an answer about the avatar: a 502 now is retried at once, where the automatic pick would
+        // Not an answer about the avatar: a 502 is retried at once, where the gallery's photo would
         // silently override a member's "no photo".
         this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
         return { kind: 'unavailable' };
       }
+      if (none) return { kind: 'absent' };
     }
-    if (choice?.mode === 'none') return { kind: 'absent' };
-    if (choice?.mode === 'photo') {
-      return this.fetchGalleryImage({
-        userId,
-        cacheKey: chosenCacheKey(userId, choice.assetId, choice.crop),
-        url: this.cropUrl(userId, choice.assetId, choice.crop),
-        chosen: { lapsed: choice.lapsed },
-      });
-    }
-    return this.fetchGalleryImage({
-      userId,
-      cacheKey: userId,
-      url: `${this.avatarApiUrl}/api/users/${userId}/avatar`,
-    });
-  }
 
-  /** MiGallery's cut of a chosen photo; every part is forwarded encoded. */
-  private cropUrl(userId: string, assetId: string, crop: AvatarCrop): string {
-    const q = new URLSearchParams({
-      asset: assetId,
-      x: String(crop.x),
-      y: String(crop.y),
-      s: String(crop.s),
-    });
-    return `${this.avatarApiUrl}/api/users/${encodeURIComponent(userId)}/avatar-crop?${q}`;
-  }
-
-  /**
-   * The gallery half of {@link fetchUserAvatar}: the cache, the health state and the one upstream
-   * request, for the automatic photo and for a chosen square alike.
-   */
-  private async fetchGalleryImage(target: {
-    userId: string;
-    cacheKey: string;
-    url: string;
-    /** Set for a member's CHOSEN square: its 404 means the photo is gone, not "no photo yet". */
-    chosen?: { lapsed: boolean };
-  }): Promise<AvatarOutcome> {
-    const { userId, cacheKey, url, chosen } = target;
-    const cached = this.cache.lookup(cacheKey);
+    const cached = this.cache.lookup(userId);
     if (cached.state === 'fresh') return cached.answer;
 
     // THE ONE THING THAT CAN SAY WHETHER THE PHOTO CHANGED. MiGallery keys its ETag on the asset id,
@@ -375,6 +322,8 @@ export class AvatarService {
     if (admission === 'skip') return { kind: 'unavailable', shortCircuited: true };
 
     try {
+      const url = `${this.avatarApiUrl}/api/users/${userId}/avatar`;
+
       const response = await axios.get<ArrayBuffer>(url, {
         headers: {
           'x-api-key': this.avatarApiKey,
@@ -395,7 +344,7 @@ export class AvatarService {
       this.noteAnswered(admission);
       if (revalidating && response.status === 304) {
         const outcome = { kind: 'image', ...revalidating } as const;
-        this.cache.set(cacheKey, outcome);
+        this.cache.set(userId, outcome);
         return outcome;
       }
 
@@ -409,8 +358,7 @@ export class AvatarService {
         // or re-quoting it is how a validator stops matching the thing that issued it.
         etag: typeof response.headers['etag'] === 'string' ? response.headers['etag'] : undefined,
       } as const;
-      this.cache.set(cacheKey, outcome);
-      if (chosen?.lapsed) await this.clearLapse(userId);
+      this.cache.set(userId, outcome);
       return outcome;
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
@@ -422,18 +370,8 @@ export class AvatarService {
 
       if (status !== undefined && isCacheableAbsence(status)) {
         const outcome = { kind: 'absent' } as const;
-        this.cache.set(cacheKey, outcome);
-        if (chosen && !chosen.lapsed) await this.markLapsed(userId);
+        this.cache.set(userId, outcome);
         return outcome;
-      }
-
-      if (chosen && status === 422) {
-        // A square MiGallery refuses was validated when it was saved: reaching this is OUR defect
-        // (a changed contract), so it accuses at error and draws initials rather than guessing.
-        this.logger.error(
-          `MiGallery refused the stored square of ${userId.slice(0, 8)} (HTTP 422) - the avatar contract changed`
-        );
-        return { kind: 'unavailable' };
       }
 
       // OUR KEY IS BEING REFUSED - the one cause here that a human must act on, and the one that
@@ -472,176 +410,6 @@ export class AvatarService {
         this.logger.warn(`Avatar unavailable for ${userId} from ${this.avatarApiUrl}: ${detail}`);
       }
       return { kind: 'unavailable' };
-    }
-  }
-
-  // -- The member's picker: candidates, their pictures, and the dry run of a square -----------------
-  //
-  // These asks are made ON BEHALF OF the signed-in member and carry that member's own id only: the
-  // controller never forwards an id from the request. They share the gallery's health state with the
-  // avatar fetches, so one known outage is one line, not one per tile.
-
-  /**
-   * The member's own face-matched MiGallery photos, as the gallery lists them (visible matches only:
-   * rejected, waiting, given-away and consent-withdrawn photos are never in it).
-   * `unavailable` is not an answer (never "you have no photos"); `disabled` is an estate with no gallery.
-   */
-  async listCandidates(
-    userId: string
-  ): Promise<
-    | { readonly kind: 'list'; readonly photos: readonly AvatarCandidate[] }
-    | { readonly kind: 'unavailable' }
-    | { readonly kind: 'disabled' }
-  > {
-    this.logger.debug(`[AVATAR_CHOICE] candidates asked for ${userId.slice(0, 8)}`);
-    if (!AVATAR_SUBJECT_ID.test(userId)) return { kind: 'list', photos: [] };
-    if (!this.avatarApiKey) return { kind: 'disabled' };
-    const admission = this.health.admit();
-    if (admission === 'skip') return { kind: 'unavailable' };
-    try {
-      const response = await axios.get<{ photos?: unknown }>(
-        `${this.avatarApiUrl}/api/users/${encodeURIComponent(userId)}/avatar-candidates`,
-        {
-          headers: { 'x-api-key': this.avatarApiKey },
-          timeout: UPSTREAM_TIMEOUT_MS,
-          maxRedirects: 0,
-        }
-      );
-      this.noteAnswered(admission);
-      const photos = response.data?.photos;
-      if (!Array.isArray(photos)) {
-        this.logger.warn(`Avatar candidates from ${this.avatarApiUrl} carried no photos list`);
-        return { kind: 'unavailable' };
-      }
-      return {
-        kind: 'list',
-        // Only the two fields are kept: nothing else the gallery sends is forwarded to a member.
-        photos: photos.filter(isAvatarCandidate).map(({ asset_id, face }) => ({
-          asset_id,
-          face: { x: face.x, y: face.y, w: face.w, h: face.h },
-        })),
-      };
-    } catch (error) {
-      return this.unavailableFrom(error, admission, 'candidates');
-    }
-  }
-
-  /**
-   * One candidate's picture (`thumbnail` for the grid, `preview` for the crop), only while the
-   * gallery still counts the photo as the member's: `absent` otherwise, which is its 404.
-   */
-  async fetchCandidateImage(
-    userId: string,
-    assetId: string,
-    size: 'thumbnail' | 'preview'
-  ): Promise<AvatarOutcome> {
-    this.logger.debug(`[AVATAR_CHOICE] ${size} of one candidate asked for ${userId.slice(0, 8)}`);
-    if (!AVATAR_SUBJECT_ID.test(userId) || !AVATAR_SUBJECT_ID.test(assetId)) {
-      throw new HttpException('Invalid identifier', HttpStatus.BAD_REQUEST);
-    }
-    if (!this.avatarApiKey) return { kind: 'disabled' };
-    const admission = this.health.admit();
-    if (admission === 'skip') return { kind: 'unavailable', shortCircuited: true };
-    try {
-      const response = await axios.get<ArrayBuffer>(
-        `${this.avatarApiUrl}/api/users/${encodeURIComponent(userId)}/avatar-candidates/${encodeURIComponent(assetId)}/image`,
-        {
-          headers: { 'x-api-key': this.avatarApiKey },
-          params: { size },
-          responseType: 'arraybuffer',
-          timeout: UPSTREAM_TIMEOUT_MS,
-          maxRedirects: 0,
-        }
-      );
-      this.noteAnswered(admission);
-      return {
-        kind: 'image',
-        body: Buffer.from(response.data),
-        contentType: String(response.headers['content-type'] ?? 'image/jpeg'),
-      };
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404) {
-        this.noteAnswered(admission);
-        return { kind: 'absent' };
-      }
-      return this.unavailableFrom(error, admission, 'candidate image');
-    }
-  }
-
-  /**
-   * Whether the gallery would serve this square of this photo for the member RIGHT NOW - the check a
-   * choice passes before it is stored. `gone`: not one of their photos (404); `invalid`: the square
-   * leaves the photo or misses their face (422); `unavailable`: nobody could say, nothing is stored.
-   */
-  async probeSquare(
-    userId: string,
-    assetId: string,
-    crop: AvatarCrop
-  ): Promise<'ok' | 'gone' | 'invalid' | 'unavailable' | 'disabled'> {
-    this.logger.debug(`[AVATAR_CHOICE] square probed for ${userId.slice(0, 8)}`);
-    if (!this.avatarApiKey) return 'disabled';
-    const admission = this.health.admit();
-    if (admission === 'skip') return 'unavailable';
-    try {
-      await axios.get(this.cropUrl(userId, assetId, crop), {
-        headers: { 'x-api-key': this.avatarApiKey },
-        responseType: 'arraybuffer',
-        timeout: UPSTREAM_TIMEOUT_MS,
-        maxRedirects: 0,
-      });
-      this.noteAnswered(admission);
-      return 'ok';
-    } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      if (status === 404 || status === 422) {
-        this.noteAnswered(admission);
-        return status === 404 ? 'gone' : 'invalid';
-      }
-      this.unavailableFrom(error, admission, 'square probe');
-      return 'unavailable';
-    }
-  }
-
-  /** The shared tail of the picker's asks: classify, record the health transition, log, answer unavailable. */
-  private unavailableFrom(
-    error: unknown,
-    admission: UpstreamAdmission,
-    what: string
-  ): { readonly kind: 'unavailable' } {
-    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-    const detail = axios.isAxiosError(error)
-      ? `${error.code ?? `HTTP ${status ?? 'no status'}`} ${error.message}`
-      : error instanceof Error
-        ? error.message
-        : String(error);
-    const failure = classifyUpstreamFailure(axios.isAxiosError(error), status);
-    if (failure === 'outage') this.noteUnanswered(admission, detail);
-    else {
-      if (failure === 'answer') this.noteAnswered(admission);
-      else this.health.release(admission);
-      this.logger.warn(`Avatar ${what} unavailable from ${this.avatarApiUrl}: ${detail}`);
-    }
-    return { kind: 'unavailable' };
-  }
-
-  /** The lapse is recorded ONCE; a store failure is logged and never fails the avatar. */
-  private async markLapsed(userId: string): Promise<void> {
-    try {
-      await this.choices?.markLapsed(userId);
-    } catch (error) {
-      this.logger.warn(
-        `Could not record the lapsed avatar of ${userId.slice(0, 8)}: ${String(error)}`
-      );
-    }
-  }
-
-  private async clearLapse(userId: string): Promise<void> {
-    try {
-      await this.choices?.clearLapse(userId);
-    } catch (error) {
-      this.logger.warn(
-        `Could not clear the lapsed avatar of ${userId.slice(0, 8)}: ${String(error)}`
-      );
     }
   }
 }

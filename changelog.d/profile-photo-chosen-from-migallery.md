@@ -1,3 +1,3 @@
-### Added - a member chooses their profile photo among their MiGallery photos, with a crop, or none
+### Added - a member can show no profile photo, and is sent to MiGallery's own picker to choose one
 
-The camera on the own profile opens a chooser of the photos MiGallery recognises the member in, a square that always holds their face, "Aucune photo" (initials, and the automatic pick never returns) and a link to MiGallery. Canari stores only a reference (photo id and square), never an image, so nothing new needs moderating; a photo that disappears falls back to the initials ([core-service](docs/wiki/services/core-service.md#the-avatar-choice-owner-2026-12-06)).
+The camera on the own profile now offers "Choisir sur MiGallery" (the member's own picker, with its crop; the new photo shows here as soon as they come back) and "Aucune photo" (initials, and MiGallery is no longer asked). The existing profile-photo prompt follows the same rules and no longer nags a member who chose none ([core-service](docs/wiki/services/core-service.md#the-avatar-choice-owner-2026-12-06)).

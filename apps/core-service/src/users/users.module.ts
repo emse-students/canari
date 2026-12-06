@@ -4,7 +4,6 @@ import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
 import { AvatarService } from './avatar.service';
 import { AvatarChoiceStore } from './avatar-choice.store';
-import { AvatarChoiceService } from './avatar-choice.service';
 import { AvatarChoiceController } from './avatar-choice.controller';
 import { AvatarChoice } from './entities/avatar-choice.entity';
 import { UsersController } from './users.controller';
@@ -45,7 +44,6 @@ import { PlatformModule } from '../platform/platform.module';
     UsersService,
     AvatarService,
     AvatarChoiceStore,
-    AvatarChoiceService,
     UserBlocksService,
     MiconnectEditorClient,
     ReaderFeedPagesClient,

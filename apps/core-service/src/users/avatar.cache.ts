@@ -133,6 +133,11 @@ export class AvatarCache {
    * Store an answer, refreshing its position so eviction removes the least-recently-WRITTEN key
    * rather than the least-recently-read one.
    */
+  /** Drops one user's entry, so the next lookup is a miss (the member just chose a photo at the gallery). */
+  forget(userId: string): void {
+    this.slots.delete(userId);
+  }
+
   set(userId: string, answer: AvatarAnswer): void {
     const ttl = answer.kind === 'image' ? this.imageTtlMs : this.absentTtlMs;
     this.slots.delete(userId);

@@ -58,12 +58,6 @@ export const RefusalCode = {
    * draws the initials (`mailSenderFaces.svelte.ts`).
    */
   MAIL_SENDERS_DAILY_CAP: 'MAIL_SENDERS_DAILY_CAP',
-  /** 404 - `PUT /users/me/avatar-choice` naming a photo that is not one of the caller's matched MiGallery photos (any more). */
-  AVATAR_PHOTO_GONE: 'AVATAR_PHOTO_GONE',
-  /** 422 - a square that leaves the photo or does not contain the caller's own face. */
-  AVATAR_SQUARE_INVALID: 'AVATAR_SQUARE_INVALID',
-  /** 503 - MiGallery could not say (down, key refused) or this estate has none: nothing was stored. */
-  AVATAR_PROVIDER_UNAVAILABLE: 'AVATAR_PROVIDER_UNAVAILABLE',
 } as const;
 
 /** A stable refusal code of this service. */

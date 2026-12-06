@@ -9,6 +9,9 @@
   import { m } from '$lib/paraglide/messages';
   import AvatarChoiceModal from '$lib/components/profile/AvatarChoiceModal.svelte';
   import { forgetUserAvatar } from '$lib/utils/userAvatarCache';
+  import { refreshOwnAvatarOnServer } from '$lib/avatarChoice/api';
+  import { watchReturnFromGallery } from '$lib/avatarChoice/galleryReturn';
+  import { Log } from '$lib/utils/Log';
 
   // The identity block plus one row per section (`/profile/me/<section>`). The layout has loaded the
   // profile before this page renders, and owns the loading, error and sign-in handling.
@@ -23,6 +26,16 @@
   function photoChanged() {
     if (profile) forgetUserAvatar(profile.id);
     avatarEpoch += 1;
+  }
+  // Back from MiGallery's picker (an event, not a timer): the server drops its cached copy of the
+  // member's photo (1 h image, 10 min absence), then this device forgets its own and redraws.
+  async function returnedFromGallery() {
+    try {
+      await refreshOwnAvatarOnServer();
+    } catch (e) {
+      Log.w('ProfileMe', `the server kept its cached photo: ${String(e)}`);
+    }
+    photoChanged();
   }
 
   // Fallback display name when displayName is empty.
@@ -71,6 +84,7 @@
     open={choosingPhoto}
     onClose={() => (choosingPhoto = false)}
     onChanged={photoChanged}
+    onGalleryOpened={() => watchReturnFromGallery(returnedFromGallery)}
   />
 
   <SectionHub {rows} label={m.profile_hub_label()} />
