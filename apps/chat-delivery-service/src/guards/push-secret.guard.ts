@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { PushToken } from '../entities/push-token.entity';
 import { sanitizeQueryValue } from '../utils/sanitize';
+import { claimAccusation, REPORT_KINDS } from '../utils/report-accusations';
 
 /**
  * The request field {@link PushSecretGuard} writes once the PushSecret is proven: the user it
@@ -29,6 +30,81 @@ export const PUSH_SECRET_REJECTED = 'push_secret_rejected';
 /** The `403` a refused PushSecret answers: typed by {@link PUSH_SECRET_REJECTED}. */
 export function pushSecretRefusal(message: string): ForbiddenException {
   return new ForbiddenException({ error: PUSH_SECRET_REJECTED, message });
+}
+
+/**
+ * What the server durably knows about a device whose push row is missing: whether the session that
+ * registered it still lives, and the build it last stated. Read ONLY on the refusal path.
+ */
+export interface MissingRowEvidence {
+  /** `true`/`false` from `auth_sessions`; `null` when the read itself failed. */
+  sessionLive: boolean | null;
+  build: string;
+}
+
+/**
+ * Reads the evidence that tells the two causes of `no_stored_secret` apart, from durable state.
+ *
+ * THE TWO CAUSES. A device whose SESSION ended (replay, revocation, idle expiry, sign-out elsewhere)
+ * has its push registration deleted by the session end (`endSessionPushRegistration`), while its
+ * background workers still hold the secret and call with it: the refusal is the typed, expected
+ * answer, and the device registers afresh at its next sign-in. A device whose session is LIVE and
+ * whose row is missing lost it to something else (a token the provider called gone, an eviction,
+ * the 90-day sweep) - that is worth a WARN and the build that did it. The fact that separates them is
+ * the session row, so it is read, never inferred from the refusal. A failed read is logged and
+ * answers `null`, which stays a WARN: the evidence was lost, not the defect excluded.
+ */
+export async function readMissingRowEvidence(
+  pushTokenRepo: Repository<PushToken>,
+  logger: Logger,
+  userId: string,
+  deviceId: string
+): Promise<MissingRowEvidence> {
+  try {
+    const rows = (await pushTokenRepo.manager.query(
+      `SELECT EXISTS (SELECT 1 FROM auth_sessions s
+                       WHERE s."userId" = $1 AND s."deviceId" = $2 AND s."expiresAt" > now()) AS "sessionLive",
+              (SELECT k."deviceAppVersion" FROM key_package k
+                WHERE k."userId" = $1 AND k."deviceId" = $2) AS build`,
+      [userId, deviceId]
+    )) as Array<{ sessionLive: boolean; build: string | null }>;
+    return { sessionLive: rows[0]?.sessionLive ?? false, build: rows[0]?.build ?? 'unstated' };
+  } catch (e) {
+    logger.warn(
+      `[PUSH_SECRET] the evidence for a missing row could not be read user=${userId} device=${deviceId}: ${String(e)}`
+    );
+    return { sessionLive: null, build: 'unread' };
+  }
+}
+
+/**
+ * The one INFO line of a refusal whose session ended, once per device and episode. A ledger that
+ * cannot be written is logged and the line is printed anyway: the evidence is never lost to save a line.
+ */
+async function logSessionEndedRefusalOnce(
+  pushTokenRepo: Repository<PushToken>,
+  logger: Logger,
+  line: string,
+  userId: string,
+  deviceId: string,
+  evidence: MissingRowEvidence
+): Promise<void> {
+  let first = true;
+  try {
+    first = await claimAccusation(
+      pushTokenRepo.manager,
+      REPORT_KINDS.pushSecretRefused,
+      `${userId}/${deviceId}`,
+      'session-ended'
+    );
+  } catch (e) {
+    logger.warn(`[PUSH_SECRET] the once-per-episode ledger could not be written: ${String(e)}`);
+  }
+  if (first) {
+    logger.log(
+      `${line} session=ended build=${evidence.build} (expected: its session ended; said once until it registers again)`
+    );
+  }
 }
 
 /**
@@ -55,7 +131,19 @@ export async function verifyPushSecret(
   const pt = await pushTokenRepo.findOne({ where: { userId, deviceId } });
   const stored = pt?.pushSecret;
   if (!stored) {
-    logger.warn(`[PUSH_SECRET] rejected user=${userId} device=${deviceId} reason=no_stored_secret`);
+    const evidence = await readMissingRowEvidence(pushTokenRepo, logger, userId, deviceId);
+    const line = `[PUSH_SECRET] rejected user=${userId} device=${deviceId} reason=no_stored_secret`;
+    if (evidence.sessionLive === false) {
+      // EXPECTED: the session ended and took the registration with it; nothing to fix, the device
+      // registers afresh at its next sign-in. Said ONCE per device per episode (ledger, released by
+      // the device's next registration): a caller that keeps asking after the typed refusal must not
+      // turn one fact into a line per call.
+      await logSessionEndedRefusalOnce(pushTokenRepo, logger, line, userId, deviceId, evidence);
+    } else {
+      logger.warn(
+        `${line} session=${evidence.sessionLive === null ? 'unread' : 'live'} build=${evidence.build}`
+      );
+    }
     throw pushSecretRefusal('Invalid push secret');
   }
 

@@ -1873,8 +1873,8 @@ export class CallsService implements OnModuleInit, OnModuleDestroy {
     if (isTerminalPushTokenError(e)) {
       await this.pushTokenRepo.delete({ id: pt.id });
       delivery.pruned(pt);
-      this.logger.warn(
-        `[${scope}] deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${code}`
+      this.logger.log(
+        `[${scope}] deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${code} (expected: the provider called the token gone)`
       );
     } else {
       const failure = describeFcmFailure(e);

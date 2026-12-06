@@ -270,6 +270,17 @@ describe('MailCheckPushService - the periodic silent mail-check push', () => {
     expect(pushTokenRepo.delete).toHaveBeenCalledTimes(1);
   });
 
+  it('a gone token is logged ONCE, at info, as the expected outcome it is - never a WARN', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log');
+    fcmSend.mockRejectedValueOnce(fcmError('messaging/registration-token-not-registered'));
+    await service.tick();
+
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => /user-1/.test(l))).toEqual([]);
+    const gone = log.mock.calls.map((c) => String(c[0])).filter((l) => /token gone/.test(l));
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toContain('user=user-1');
+  });
+
   it('an Unregistered answer for an OLD token never deletes the token the iPhone registered since', async () => {
     // The phone rotated its token during the round: same row id, new token. The delete names the
     // old token, so it matches no row - the new registration and its subscription stay.

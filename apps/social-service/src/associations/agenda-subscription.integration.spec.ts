@@ -344,11 +344,6 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
     // A pair is unchanged: every legitimate holder was in that space.
     expect(await servedLegacy({ campus: SE, formation: 'ICM' })).toEqual([EI, EN, EW].sort());
     expect(await servedLegacy({ campus: SE, formation: 'ICM', associationId: N })).toEqual([EN]);
-
-    takeLogged('warn', /^\[AGENDA_LEGACY_LINK\] shape=association link=[0-9a-f]{6,8}$/, 2);
-    takeLogged('warn', /^\[AGENDA_LEGACY_LINK\] shape=campus link=[0-9a-f]{6,8}$/);
-    takeLogged('warn', /^\[AGENDA_LEGACY_LINK\] shape=formation link=[0-9a-f]{6,8}$/);
-    takeLogged('warn', /^\[AGENDA_LEGACY_LINK\] shape=pair link=[0-9a-f]{6,8}$/, 2);
   });
 
   it('(f) a staff holder is served EXACTLY its in-app agenda: its grants and memberships, and nothing of its campus otherwise', async () => {

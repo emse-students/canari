@@ -1097,13 +1097,18 @@ describe('CallsService', () => {
         Object.assign(new Error('Requested entity was not found.'), { code })
       );
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
 
       const result = await service.endRing('caller', 'group-1', 'call-1', 'answered');
 
       expect(result.notified).toBe(0);
       expect(pushTokenRepo.delete.mock.calls).toEqual(deleted ? [[{ id: '7' }]] : []);
-      expect(captured(warn)).toContain(`code=${code}`);
+      // A gone token is an expected outcome, one INFO line; any other failure is the WARN.
+      const accused = captured(warn).includes(`code=${code}`);
+      expect(accused).toBe(!deleted);
+      expect(captured(log).includes(`code=${code}`)).toBe(deleted);
       warn.mockRestore();
+      log.mockRestore();
     });
 
     it('ring-end reports a refused credential at ERROR as ours, and keeps the token', async () => {

@@ -6538,3 +6538,18 @@ a second sink is refused; the fallback drops `openmls` and trace as the plugin d
 starting with the same letters is kept). Android-only code compiles on CI's Android job. Read on the Mi 9T
 (2026-12-01, `1.8.5-alpha.3`; [readings](../device-verification.md#the-phone-readings-of-2026-12-01-night-185-alpha3-the-content-free-wake-on-the-mi-9t-the-mail-cold-start-the-killed-app-rust-half)):
 a killed-app text push logged `[PushText]` and `[mls_core::state]`, and a re-admission Welcome logged `[BG_JOIN]`.
+
+## sqlx does not log its statements (1.9.0-alpha.5, 2026-12-06)
+
+sqlx 0.9 (#4503) logs EVERY statement at debug under the target `sqlx::query`: about 112 lines per cold
+start on the Mi 9T, none of them naming anything a reader could act on (the code's own lines already say what
+a statement was for). Two sources, two fixes, both leaving a SLOW statement (past one second) at warn:
+
+- The pools the app opens itself (`mls_pending.db`, in `lib.rs` and `mobile/background.rs`) take their
+  options from `state::sqlite_options`: `log_statements(Off)` and `log_slow_statements(Warn, 1 s)`.
+  `the_native_pools_do_not_log_each_statement` pins it (mutation-checked: Debug fails it).
+- The pool `tauri-plugin-sql` opens for the web side takes no such option, so the logger caps the target at
+  warn: `level_for("sqlx::query", Warn)` in `log_plugin_builder`, and the same cap in the Android process
+  logger's fallback sink before the plugin attaches (`process_logger::QUIET_STATEMENT_TARGET`).
+
+The reading that proved the cause is in [device-verification](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions); the count of `sqlx::query` lines in a cold start's logcat on the next alpha is the check (expected 0).
