@@ -65,7 +65,7 @@
   const trayPickerClass =
     'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2.5 text-left text-sm';
   const inlinePickerClass =
-    'border-cn-border text-text-main flex w-full items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm';
+    'border-cn-border text-text-main flex w-40 items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm';
   const SUGGESTION_SIZE = 12;
 
   /**
