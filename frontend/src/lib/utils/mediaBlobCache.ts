@@ -19,6 +19,7 @@ import {
 } from './mediaErrors';
 import { noteMediaCacheHit } from './mediaTouch';
 import { mediaLoadHint } from './mediaLoadPolicy';
+import { readBodyUnderProgressDeadline } from './mediaBodyReader';
 import { GateRank, mediaRequestGate, type GateLane, type LoadHint } from './requestGate';
 import { declareMp4Duration, isMp4Type } from './mp4Duration';
 import { joinMediaHead, readAfterHead } from './mediaHeadStore';
@@ -393,20 +394,26 @@ async function downloadCiphertext(
       await requestMedia(mediaId, baseUrl, signal, onStart, {
         lane,
         hint,
-        read: (res) => res.arrayBuffer(),
+        read: (res) => readBodyUnderProgressDeadline(res, undefined, signal),
       })
     ).value;
+  // The ranged rest of a held head goes through the slot too, its body read under the same deadline,
+  // and is handed on as a buffered Response (status and headers kept: the join reads both).
+  const rangeFrom = async (from: number) => {
+    const { res, value } = await requestMedia(mediaId, baseUrl, signal, onStart, {
+      from,
+      lane,
+      hint,
+      read: (r) => readBodyUnderProgressDeadline(r, undefined, signal),
+    });
+    return new Response(value, { status: res.status, headers: res.headers });
+  };
   // A read for the foreground raises the head it joins (`GateRank`); one fetched ahead does not.
   const head = segmented ? joinMediaHead(mediaId, lane?.lane ?? 'foreground') : null;
   if (!head) return whole();
   console.debug(`[mediaBlobCache] ${mediaId}: joins the head fetched ahead, asks for the rest`);
   try {
-    return await readAfterHead(
-      head,
-      (from) => fetchMediaObject(mediaId, baseUrl, signal, onStart, { from, lane }),
-      async () => new Response(await whole()),
-      signal
-    );
+    return await readAfterHead(head, rangeFrom, async () => new Response(await whole()), signal);
   } finally {
     head.release();
   }
@@ -553,7 +560,12 @@ export async function isMediaHeldLocally(ref: MediaRef, baseUrl: string): Promis
   if (typeof caches === 'undefined') return false;
   try {
     const cache = await caches.open(CIPHER_CACHE_NAME);
-    return (await cache.match(cipherCacheKey(baseUrl, ref.mediaId))) !== undefined;
+    const hit = await cache.match(cipherCacheKey(baseUrl, ref.mediaId));
+    if (!hit) return false;
+    // A zero-byte copy is no copy (`fetchCiphertext` re-downloads it): the stored length says so
+    // without reading the body, and a copy that names none is measured.
+    const stored = Number(hit.headers.get('Content-Length'));
+    return Number.isFinite(stored) && stored > 0 ? true : (await hit.arrayBuffer()).byteLength > 0;
   } catch (err) {
     console.warn('[mediaBlobCache] could not look up the cached ciphertext', ref.mediaId, err);
     return false;

@@ -215,6 +215,91 @@ describe('RequestGate order', () => {
     expect(started).toEqual(['first', 'x', 'y', 'z']);
   });
 
+  it('admits a LARGE task of the background lane: a class of one has no slot to leave free', async () => {
+    // reelAhead prefetches in the background: a picture of 2 MiB or more is a large body.
+    const gate = new RequestGate(4, 1);
+    const started: string[] = [];
+    const prefetch = new Promise<void>((resolve) => {
+      void gate
+        .run(async () => void started.push('prefetch'), undefined, 'background', { large: true })
+        .then(resolve);
+    });
+    await settle();
+    expect(started).toEqual(['prefetch']);
+    await prefetch;
+    expect(gate.inFlightLarge).toBe(0);
+  });
+
+  it('still leaves one slot free to the foreground in a class of several', async () => {
+    const gate = new RequestGate(4, 1);
+    const started: string[] = [];
+    // The small class has three slots: background tasks may take two of them, never the last.
+    const bg = [0, 1, 2].map((i) => {
+      const done = deferred();
+      void gate.run(
+        async () => {
+          started.push('b' + i);
+          await done.promise;
+        },
+        undefined,
+        'background'
+      );
+      return done;
+    });
+    await settle();
+    expect(started).toEqual(['b0', 'b1']);
+    const front = job(gate, 'foreground', started);
+    await settle();
+    expect(started).toEqual(['b0', 'b1', 'foreground']);
+    front.done.resolve();
+    bg.forEach((d) => d.resolve());
+    await settle();
+  });
+
+  it('does not hold a background small task behind a foreground large waiter that waits for its class', async () => {
+    const gate = new RequestGate(4, 1);
+    const started: string[] = [];
+    const playing = job(gate, 'large-running', started, { large: true });
+    await settle();
+    const waitingLarge = job(gate, 'large-waiting', started, { large: true }); // foreground, class full
+    const prefetch = new Promise<void>((resolve) => {
+      void gate
+        .run(async () => void started.push('small-prefetch'), undefined, 'background')
+        .then(resolve);
+    });
+    await settle();
+    expect(started).toEqual(['large-running', 'small-prefetch']);
+    await prefetch;
+    playing.done.resolve();
+    waitingLarge.done.resolve();
+    await settle();
+  });
+
+  it('reads the distance of each queued row once per hand-over, not once per comparison', async () => {
+    const gate = new RequestGate(1);
+    const started: string[] = [];
+    const first = job(gate, 'first', started);
+    await settle();
+    const reads = { n: 0 };
+    const rows = Array.from({ length: 8 }, (_, i) =>
+      job(gate, 'row' + i, started, {
+        distance: () => {
+          reads.n++;
+          return i * 100;
+        },
+      })
+    );
+    reads.n = 0;
+    first.done.resolve();
+    await settle();
+    // One pick over eight waiters: eight reads (the limit of one slot makes this the only pick).
+    expect(reads.n).toBe(8);
+    for (const r of rows) {
+      r.done.resolve();
+      await settle();
+    }
+  });
+
   it('the app-wide media gate has a large class of one', () => {
     // The photos around a clip must never queue behind it, so the clip gets exactly one lane.
     const probe = deferred();

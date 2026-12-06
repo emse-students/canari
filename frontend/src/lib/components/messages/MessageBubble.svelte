@@ -928,9 +928,14 @@
    * a row scrolled to is served before the one scrolled away from. The row is found by its one
    * `msg-<id>` element.
    */
+  let distanceRoot: { el: Element; root: HTMLElement | null } | null = null;
   function rowDistance(): number {
     const el = document.getElementById(`msg-${untrack(() => messageId)}`);
-    return el ? elementDistance(el, scrollRoot(el as HTMLElement)) : 0;
+    // No element is not "visible": a row that cannot be found is not one the reader is looking at.
+    if (!el) return Number.POSITIVE_INFINITY;
+    // The scroll root is looked up once per element: it is a walk of computed styles.
+    if (distanceRoot?.el !== el) distanceRoot = { el, root: scrollRoot(el as HTMLElement) };
+    return elementDistance(el, distanceRoot.root);
   }
 
   /**

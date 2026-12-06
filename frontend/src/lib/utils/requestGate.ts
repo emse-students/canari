@@ -111,16 +111,33 @@ export function compareWaiters(
   a: { hint?: LoadHint; seq: number },
   b: { hint?: LoadHint; seq: number }
 ): number {
-  const da = distanceOf(a.hint);
-  const db = distanceOf(b.hint);
-  const visible = Number(da > 0) - Number(db > 0);
+  return compareKeys(rankKey(a), rankKey(b));
+}
+
+/** A waiter's order key, its distance READ ONCE (a read costs a layout query). */
+interface RankKey {
+  distance: number;
+  large: boolean;
+  bytes: number;
+  seq: number;
+}
+
+function rankKey(w: { hint?: LoadHint; seq: number }): RankKey {
+  return {
+    distance: distanceOf(w.hint),
+    large: !!w.hint?.large,
+    bytes: w.hint?.bytes ?? 0,
+    seq: w.seq,
+  };
+}
+
+function compareKeys(a: RankKey, b: RankKey): number {
+  const visible = Number(a.distance > 0) - Number(b.distance > 0);
   if (visible) return visible;
-  const cls = Number(!!a.hint?.large) - Number(!!b.hint?.large);
+  const cls = Number(a.large) - Number(b.large);
   if (cls) return cls;
-  if (da !== db) return da - db;
-  const ba = a.hint?.bytes ?? 0;
-  const bb = b.hint?.bytes ?? 0;
-  if (ba !== bb) return ba - bb;
+  if (a.distance !== b.distance) return a.distance - b.distance;
+  if (a.bytes !== b.bytes) return a.bytes - b.bytes;
   return a.seq - b.seq;
 }
 
@@ -264,7 +281,9 @@ export class RequestGate {
     if (!classed && this.active >= this.limit) return false;
     const cap = large ? this.largeLimit : classed ? this.limit - this.largeLimit : this.limit;
     const used = large ? this.activeLarge : classed ? this.active - this.activeLarge : this.active;
-    return lane === 'foreground' ? used < cap : used < cap - 1;
+    // A background task leaves one slot of its class free - when the class HAS more than one: with a
+    // single slot there is nothing to leave, and "cap - 1" would be a task that can never start.
+    return lane === 'foreground' || cap <= 1 ? used < cap : used < cap - 1;
   }
 
   private leave(large: boolean): void {
@@ -285,9 +304,13 @@ export class RequestGate {
       this.take(!!w.hint?.large);
       w.release();
     }
-    if (this.waiting.length > 0) return;
     for (;;) {
-      const w = this.pick(this.waitingBackground, 'background');
+      // Each class is picked on its own: a background small task is not held back by a foreground
+      // LARGE waiter that is only waiting for its full class.
+      const w = this.pick(this.waitingBackground, 'background', {
+        large: this.waiting.some((x) => !!x.hint?.large),
+        small: this.waiting.some((x) => !x.hint?.large),
+      });
       if (!w) break;
       this.take(!!w.hint?.large);
       w.release();
@@ -295,11 +318,24 @@ export class RequestGate {
   }
 
   /** Removes and returns the best waiter of `queue` that may start now, or null. */
-  private pick(queue: Waiter[], lane: GateLane): Waiter | null {
+  private pick(
+    queue: Waiter[],
+    lane: GateLane,
+    foregroundWaiting?: { large: boolean; small: boolean }
+  ): Waiter | null {
     let best = -1;
+    let bestKey: RankKey | null = null;
     for (let i = 0; i < queue.length; i++) {
-      if (!this.admits(lane, !!queue[i].hint?.large)) continue;
-      if (best < 0 || compareWaiters(queue[i], queue[best]) < 0) best = i;
+      const large = !!queue[i].hint?.large;
+      if (!this.admits(lane, large)) continue;
+      // A foreground waiter of the same class goes first: it is only waiting for a slot of it.
+      if (foregroundWaiting && (large ? foregroundWaiting.large : foregroundWaiting.small))
+        continue;
+      const key = rankKey(queue[i]);
+      if (!bestKey || compareKeys(key, bestKey) < 0) {
+        best = i;
+        bestKey = key;
+      }
     }
     return best < 0 ? null : queue.splice(best, 1)[0];
   }
