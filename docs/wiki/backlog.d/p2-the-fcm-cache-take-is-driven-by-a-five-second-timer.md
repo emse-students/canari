@@ -6,8 +6,9 @@ target: 1.9.0
 while the app was on screen is deleted. The native writers tell the live page once an entry is on
 disk - Android `appendFcmCacheEntry` through `MainActivity.tellPage("canari:fcm-cache")`, iOS
 `CanariAppendFcmCacheEntry` through `CanariTellPage` - and the page takes the cache on that event
-(`utils/chat/fcmCacheSignal.ts`), on every return to the front and at login; a signal during a
-catch-up drain is owed to its end, one off screen is left to the return
+(`utils/chat/fcmCacheSignal.ts`), on every return to the front and at login; any take a catch-up
+drain refuses (the signal's or the return's) is owed to the drain's end, and one off screen is left
+to the return
 ([mobile](../frontend/mobile.md#the-on-screen-take-of-the-push-cache-is-signalled-never-polled-190)).
 The keystore half shipped in 1.8.4-alpha.8 (read, PASS, 2026-11-30 night,
 [sitting](../device-verification.md#the-readings-of-2026-11-30-night-184-alpha8-build-100800408-the-mail-connection-after-the-background-the-process-exit-line-the-suspension-the-killed-app-push-log-the-keystore-rate-the-iphone-keyboard)).
@@ -28,6 +29,11 @@ CI's `Compile Android app` proves the Kotlin compiles, nothing about it running.
 3. **Off screen is the return's.** With the app in the background, a push writes the entry
    (`no live page` or `the live page was told` then `[FCM_CACHE] ... off screen - the return takes it`),
    and the message is in the conversation at the return, before the socket's catch-up.
+
+4. **A return during a drain.** Leave during a cold start's sync, have the second account send,
+   return while that catch-up still runs: `[FCM_CACHE] the return to the front - refused during a
+   catch-up, owed to its end`, then `a catch-up ended with a take owed - taking the cache`, and the
+   message is in the conversation.
 
 FAIL on any 5 s periodic take line, or an entry `writeFcmCache: ✓` wrote that is not in the
 conversation after the return.

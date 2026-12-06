@@ -4882,11 +4882,22 @@ native writer says an entry is ON DISK. Android `appendFcmCacheEntry` (both of i
 decrypted, a quick reply sent natively) and iOS `CanariAppendFcmCacheEntry` (the app process's
 writer; the NSE writes into the App Group, whose entries reach the take only through the activation
 drain) dispatch `canari:fcm-cache` on the live page through the app's one native-to-page path
-(`MainActivity.tellPage`, `CanariTellPage`) after the write. The page's half is
-`utils/chat/fcmCacheSignal.ts`: on screen and outside a catch-up drain the signal takes the cache
-now; during a drain (`isMessageCatchupActive`, which `flushFcmCache` refuses to run beside) the take
-is OWED and runs when the drain ends; off screen it is left to the return's resume. The file is the
-durable state, so a lost event costs a delay to the next return, never an entry.
+(`MainActivity.tellPage`, `CanariTellPage`) after the write; `tellPage` answers false for a WebView
+no longer attached to a window, so the log never claims a page was told that runs no script. An
+entry the NSE writes while the app is in front waits in the App Group for the next activation, as
+it did under the timer. The page's half is `utils/chat/fcmCacheSignal.ts`: on screen the signal asks
+for a take now; off screen it is left to the return's resume.
+
+**A REFUSED TAKE IS OWED, WHOEVER ASKED.** `flushFcmCache` cannot run beside a catch-up drain
+(`isMessageCatchupActive`), and a pause does not end a drain: a user who leaves during a cold-start
+drain, gets a push, and returns while the drain still runs has the resume's take refused. So every
+take - the signal's, the resume's, the drain end's - asks `fcmCacheTaker.attempt` first; a refusal
+there is logged and marks the take owed, the drain's end pays it on screen (or the next return does),
+and only a take that RUNS clears the debt (review of #4490, M1). The other silent exits are said
+too: no user id yet, and no session yet - the login's own take covers both, since `sessionAuth.ts`
+publishes the device key and the storage before its `consumeFcmCache` and reads them back from the
+same session. The file is the durable state, so a lost event costs a delay to the next return,
+never an entry.
 
 Until 1.9.0 a 5 s `setInterval` took the cache while the app was on screen - a clock deciding when a
 push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) every five seconds all

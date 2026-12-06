@@ -2042,8 +2042,10 @@
    * Consumes the native FCM cache and injects messages directly into reactive memory,
    * enabling immediate display without waiting for the next history poll (5s or foreground resume).
    */
-  async function flushFcmCache(deviceKeyB64: string, storage: IStorage) {
-    if (globalMessaging.isMessageCatchupActive) return;
+  async function flushFcmCache(deviceKeyB64: string, storage: IStorage, reason: string) {
+    // A REFUSAL DURING A CATCH-UP OWES THE TAKE, whoever asked (`fcmCacheTaker.attempt`): a return
+    // during a cold-start drain is refused here, and the drain's end pays it (`fcmCacheSignal.ts`).
+    if (!fcmCacheTaker.attempt(reason)) return;
     // A CONVERSATION SOURCE, exactly as at login: this pass is what turns a first message from a
     // new correspondent into a conversation, so a deep-link landing that ran while it was in
     // flight would read a map that is complete-looking and wrong. Resume is if anything the more
@@ -2055,7 +2057,10 @@
       // correspondent - and the guard that used to sit below only checked it once the rows were
       // already written.
       const selfId = globalSession.userId;
-      if (!selfId) return;
+      if (!selfId) {
+        appendLog(`[FCM_CACHE] ${reason} - no user id yet, the cache waits for the login's take`);
+        return;
+      }
       const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch(() => ({
         messages: [] as StoredMessage[],
         placeholders: new Map<string, PushPlaceholder>(),
@@ -2085,12 +2090,15 @@
     catchingUp: () => globalMessaging.isMessageCatchupActive,
     take: (reason) => {
       const { deviceKeyB64, storage } = globalSession;
+      // THE LOGIN TAKES IT: `sessionAuth.ts` publishes both (`setDeviceKey`, `setStorage`) BEFORE
+      // its own `consumeFcmCache`, and reads them back from the same session for it - so with
+      // either missing here, the login's take has not run yet and will find the entry on disk.
       if (!deviceKeyB64 || !storage) {
         appendLog(`[FCM_CACHE] ${reason} - no session yet, the login takes it`);
         return;
       }
       appendLog(`[FCM_CACHE] ${reason} - taking the cache`);
-      void flushFcmCache(deviceKeyB64, storage);
+      void flushFcmCache(deviceKeyB64, storage, reason);
     },
   });
   // A take a catch-up held back runs at its end - the edge, read here, acted on untracked.
@@ -2560,7 +2568,9 @@
             // were merged at login only, so a resumed app re-announced it (Mi 9T).
             name: 'fcm',
             run: async () => {
-              if (deviceKeyB64 && storage) await flushFcmCache(deviceKeyB64, storage);
+              if (deviceKeyB64 && storage) {
+                await flushFcmCache(deviceKeyB64, storage, 'the return to the front');
+              }
             },
           },
           {

@@ -2791,7 +2791,6 @@ static BOOL CanariSendQuickReplyNatively(CanariPushContext *ctx, NSString *group
   return YES;
 }
 
-static void CanariTellPage(NSString *event, NSString *what);
 static void CanariShowPendingSyncNotification(void);
 static void CanariShowQuickReplyNotSent(void);
 

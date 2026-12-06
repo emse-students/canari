@@ -78,12 +78,16 @@ class MainActivity : TauriActivity() {
         /**
          * Tells the live page that something waits for it in a file, by a plain `CustomEvent` named
          * [event] (no detail: the page takes the file itself). For a caller off this activity - the
-         * notification action receiver, on its own thread. Returns whether a page was there to be
-         * told; a page that is not loaded takes the file when its session registers instead, and a
+         * notification action receiver and the push service's cache writer, on their own threads.
+         * Returns whether a page attached to a window was there to be told; a page that is not loaded
+         * takes the file when its session registers instead, and a
          * failure to dispatch is logged.
          */
         fun tellPage(event: String): Boolean {
             val webView = pageWebView ?: return false
+            // A view no longer in a window runs no script: the page is NOT told, and says so - its
+            // caller logs the file as taken at the next registration, never "the page was told".
+            if (!webView.isAttachedToWindow) return false
             webView.post {
                 try {
                     webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('$event'));", null)

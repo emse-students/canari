@@ -9,10 +9,15 @@
  * 1.9.0 a 5 s interval took it instead, all day, whether anything had been written or not
  * (backlog `p2-the-fcm-cache-take-is-driven-by-a-five-second-timer`).
  *
- * A signal the page cannot act on NOW is not dropped: off screen, the return's resume takes the
- * file; during a catch-up drain (`isMessageCatchupActive`, which `flushFcmCache` refuses to run
- * beside), the take is OWED and runs when the drain ends ({@link FcmCacheTaker.catchupEnded}). The
- * file itself is the durable state - a missed event costs a delay to the next resume, never an entry.
+ * **A REFUSED TAKE IS OWED, WHOEVER ASKED FOR IT.** A take cannot run beside a catch-up drain
+ * (`isMessageCatchupActive`), and a pause does not end a drain: a return during a cold-start drain
+ * asks for a take the drain refuses. Every take therefore goes through {@link FcmCacheTaker.attempt},
+ * and a refusal there - from the signal, the resume or the drain's end - marks the take owed, paid
+ * by the drain's end on screen, or by the next return. Only a take that RUNS clears the debt. A
+ * signal off screen owes nothing of its own: the return's resume asks, and its refusal owes.
+ *
+ * The file itself is the durable state - a missed event costs a delay to the next return, never an
+ * entry.
  */
 import { appendLog } from '$lib/utils/sessionLog';
 
@@ -23,9 +28,12 @@ export const NATIVE_FCM_CACHE_EVENT = 'canari:fcm-cache';
 export interface FcmCacheTakeGate {
   /** Whether the app is on screen (`isAppOnScreen`): off screen, the return's resume takes the file. */
   onScreen(): boolean;
-  /** Whether a catch-up drain runs (`isMessageCatchupActive`): the take waits for its end. */
+  /** Whether a catch-up drain runs (`isMessageCatchupActive`): a take refused by it is owed. */
   catchingUp(): boolean;
-  /** Runs one take (`flushFcmCache`); `reason` is for its log line. */
+  /**
+   * Asks for one take (`flushFcmCache`), which must call {@link FcmCacheTaker.attempt} before it
+   * touches the cache; `reason` is for its log lines.
+   */
   take(reason: string): void;
 }
 
@@ -33,44 +41,49 @@ export interface FcmCacheTakeGate {
 export interface FcmCacheTaker {
   /** The native side says an entry was written. */
   signal(): void;
-  /** A catch-up drain ended: a take it held back runs now. */
+  /**
+   * Whether a take may run NOW: false during a catch-up drain, and the take is then owed. Every
+   * caller of the take asks this first, so no refusal is silent and none is forgotten.
+   */
+  attempt(reason: string): boolean;
+  /** A catch-up drain ended: a take it refused runs now, or at the next return when off screen. */
   catchupEnded(): void;
-  /** Whether a take is owed to the end of a catch-up drain (for tests and logs). */
+  /** Whether a refused take is still owed (for tests and logs). */
   readonly owed: boolean;
 }
 
 /**
- * The page's half of the cache signal, as a pure state machine over {@link FcmCacheTakeGate}: a
- * signal on screen and outside a drain takes now; inside a drain it is owed to the drain's end; off
- * screen it is left to the return's resume. A repeated signal is harmless - `consumeFcmCache`
- * serializes its takes, and an empty take reads nothing.
+ * The page's half of the cache signal, as a pure state machine over {@link FcmCacheTakeGate}. A
+ * repeated take is harmless - `consumeFcmCache` serializes its takes, and an empty take reads
+ * nothing.
  */
 export function createFcmCacheTaker(gate: FcmCacheTakeGate): FcmCacheTaker {
   let owed = false;
   return {
     signal() {
       if (!gate.onScreen()) {
-        // A take owed to a drain's end is the resume's now: it takes the whole file.
-        owed = false;
         appendLog('[FCM_CACHE] an entry was written while off screen - the return takes it');
         return;
       }
+      gate.take('the native side wrote an entry');
+    },
+    attempt(reason) {
       if (gate.catchingUp()) {
         owed = true;
-        appendLog('[FCM_CACHE] an entry was written during a catch-up - taken at its end');
-        return;
+        appendLog(`[FCM_CACHE] ${reason} - refused during a catch-up, owed to its end`);
+        return false;
       }
       owed = false;
-      gate.take('the native side wrote an entry');
+      return true;
     },
     catchupEnded() {
       if (!owed) return;
-      owed = false;
       if (!gate.onScreen()) {
-        appendLog('[FCM_CACHE] a catch-up ended off screen - the return takes the owed entry');
+        // Still owed: the return's resume asks, and runs it or owes it again.
+        appendLog('[FCM_CACHE] a catch-up ended off screen - the owed take waits for the return');
         return;
       }
-      gate.take('a catch-up ended with an entry owed');
+      gate.take('a catch-up ended with a take owed');
     },
     get owed() {
       return owed;
