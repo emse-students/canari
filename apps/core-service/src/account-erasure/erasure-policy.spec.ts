@@ -120,6 +120,9 @@ describe('erasure policy', () => {
     const sql = CORE_ERASURE_STATEMENTS.map((s) => s.sql).join('\n');
     expect(sql).toContain('DELETE FROM profile_changes WHERE "userId" = $1');
     expect(sql).toContain('DELETE FROM profile_correction_requests WHERE "userId" = $1');
+    // The admin-flag journal (migration 043) follows the same rule.
+    expect(sql).toContain('DELETE FROM admin_flag_changes WHERE "targetId" = $1');
+    expect(sql).toContain('UPDATE admin_flag_changes SET "actorId" = $2 WHERE "actorId" = $1');
     // A moderator's erasure of a bio keeps the ERASED TEXT only as long as the account (migration 035).
     expect(sql).toContain('DELETE FROM bio_erasures WHERE "targetUserId" = $1');
     expect(sql).toContain('UPDATE bio_erasures SET "actorUserId" = $2 WHERE "actorUserId" = $1');

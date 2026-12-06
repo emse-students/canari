@@ -1,5 +1,6 @@
 <script lang="ts">
   import VideoPlayer from '$lib/components/shared/VideoPlayer.svelte';
+  import Button from '../ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import {
     FileText,
@@ -7,6 +8,7 @@
     CircleAlert,
     Image as ImageIcon,
     Video as VideoIcon,
+    Play,
     Mic,
     RotateCw,
     Trash2,
@@ -86,6 +88,16 @@
      */
     onNear?: () => void;
     /**
+     * Called when the row has gone FAR from the screen after it was near (two-way observer, the
+     * entry and exit edges apart so a row resting on one does not flicker). Setting it keeps the
+     * observer connected: `onNear` then fires on every return.
+     */
+    onLeave?: () => void;
+    /** A big video held back for the reader: the frame offers a button instead of a spinner. */
+    videoDeferred?: boolean;
+    /** The reader asked for the held-back video. */
+    onLoadVideo?: () => void;
+    /**
      * Opens the message's actions sheet from a video's own chip: a hold on a conversation's video is
      * its pause (owner, 2026-11-09), so a video-only bubble needs another way to its menu.
      */
@@ -145,6 +157,9 @@
     textSegments = [],
     onNavigateLink: _onNavigateLink,
     onNear,
+    onLeave,
+    videoDeferred = false,
+    onLoadVideo,
     onActions,
     bleed = false,
     senderId,
@@ -364,7 +379,7 @@
        a dozen mutually exclusive branches and has no root of its own to observe. -->
   <div
     class="overflow-hidden {bleed ? '-mx-3 -mt-2' : 'rounded-3xl'}"
-    use:nearViewport={{ onnear: () => onNear?.() }}
+    use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
     <!-- ONE FRAME FOR THE SKELETON, THE FAILURE AND THE MEDIA (user, 2026-10-02: "le LAYOUT SHIFTING
@@ -511,6 +526,21 @@
                 {uploadCaption(upload, mediaRef.size)}
               </p>
             </div>
+          {:else if videoDeferred && mediaRef.type === 'video'}
+            <!-- A BIG VIDEO WAITS FOR A TAP (`shouldAutoLoadMedia`): the size is said, nothing moves
+                 when it loads, and the photos around it are not queued behind it. -->
+            <Button
+              variant="bare"
+              onclick={(e) => {
+                e.stopPropagation();
+                onLoadVideo?.();
+              }}
+              aria-label={m.msg_video_load_label({ size: formatFileSize(mediaRef.size) })}
+              class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white/90"
+            >
+              <span class="rounded-full bg-black/50 p-3"><Play size={28} /></span>
+              <span class="text-2xs font-semibold">{formatFileSize(mediaRef.size)}</span>
+            </Button>
           {:else}
             <div class="absolute inset-0 flex animate-pulse items-center justify-center">
               {#if mediaRef.type === 'video'}

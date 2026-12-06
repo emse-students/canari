@@ -25,7 +25,6 @@ const ALLOWED: Record<string, string> = {
   moderation_live_standing_cuts: '"sur" introduces a total, not a noun',
   admin_hub_pending_count: '"pending" is invariable',
   calendar_event_coorganisers_pending: '"pending" is invariable',
-  reactors_more_label: '"more" is invariable in English; French is plural-aware',
   bookings_column_free_count: '"free" is invariable in English; French is plural-aware',
   bookings_stranded_more: '"more" is invariable',
   post_show_comments_label: 'the button is hidden below two comments',

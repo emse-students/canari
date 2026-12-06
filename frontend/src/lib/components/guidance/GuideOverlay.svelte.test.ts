@@ -82,7 +82,7 @@ vi.mock('$lib/guidance/seenHelps.svelte', () => ({
 vi.mock('$lib/posts/postAsAccess.svelte', () => ({ canPostAsAssociation: () => false }));
 // The account has a photo here, so the profile-photo prompt never competes with the tour under test.
 vi.mock('$lib/guidance/ownProfilePhoto.svelte', () => ({
-  ownProfilePhoto: { hasPhoto: true, load: async () => {} },
+  ownProfilePhoto: { hasPhoto: true, settled: true, load: async () => {} },
 }));
 
 let cleanup: (() => void)[] = [];

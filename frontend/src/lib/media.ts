@@ -267,7 +267,11 @@ import {
 import { prepareVideoForUpload, type PrepareVideoOptions } from '$lib/video/prepareVideoForUpload';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import { reencodedMediaName } from '$lib/utils/reencodedMediaName';
-import { acquireDecryptedMediaBlobUrl, acquireRawMediaBlobUrl } from '$lib/utils/mediaBlobCache';
+import {
+  acquireDecryptedMediaBlobUrl,
+  acquireRawMediaBlobUrl,
+  isMediaHeldLocally,
+} from '$lib/utils/mediaBlobCache';
 import { mediaUrl } from '$lib/utils/apiUrl';
 import {
   DEFAULT_UPLOAD_IDLE_MS,
@@ -1354,18 +1358,30 @@ export class MediaService {
    * downloads with the token it was mounted with.
    *
    * Concurrency is capped by `mediaRequestGate`, so a view that mounts sixty rows at once asks
-   * for three at a time rather than starving the request the reader is actually waiting for.
+   * for a few at a time (one large body at a time), nearest first, rather than starving the request the reader is actually waiting for.
    *
    * @param ref        The `MediaRef` extracted from the MLS message.
    * @param signal     This holder leaving. The download is shared with every other holder of the
    *                   same object, so it is abandoned only when the LAST one has left and nobody
    *                   rejoined it in the same turn: dropped from the queue (a row scrolled past
    *                   never asks at all), or stopped on the wire (`mediaBlobCache.ts`, `SharedLoad`).
+   * @param distance   How far the row is from the screen, read each time a slot frees: the gate
+   *                   serves visible rows first, then the nearest, small bodies before large ones
+   *                   (`LoadHint`, `requestGate.ts`). Without it the row is asked for in order.
    * @returns          A cached object URL (`blob:…`). Call
    *                   `releaseDecryptedMediaBlobUrl(ref)` when the element unmounts.
    */
-  async downloadAndDecrypt(ref: MediaRef, signal?: AbortSignal): Promise<string> {
-    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal);
+  async downloadAndDecrypt(
+    ref: MediaRef,
+    signal?: AbortSignal,
+    distance?: () => number
+  ): Promise<string> {
+    return acquireDecryptedMediaBlobUrl(ref, this.baseUrl, signal, undefined, distance);
+  }
+
+  /** Whether this media is already on the device, so a big video loads without a tap. */
+  isHeldLocally(ref: MediaRef): Promise<boolean> {
+    return isMediaHeldLocally(ref, this.baseUrl);
   }
 
   // -------------------------------------------------------------------------

@@ -24,9 +24,15 @@ export { LONG_PRESS_MS };
 /** Rest time on a badge, with a mouse or the keyboard, that opens the list - not a click on the way. */
 export const HOVER_INTENT_MS = 400;
 
+export type ReactorsOpenSource = 'hold' | 'rest';
+
 export interface ReactorsTriggerParams {
-  /** Open the "who reacted" list for this badge. */
-  open: (anchor: HTMLElement) => void;
+  /**
+   * Show "who reacted" for this badge. `hold` (a press-and-hold or Shift+Enter) asks for the full
+   * list; `rest` (hover or keyboard focus) only for the short preview, which is a convenience and
+   * never the only way to the list.
+   */
+  open: (anchor: HTMLElement, source: ReactorsOpenSource) => void;
   /** Close the list again - the pointer left the badge, or focus did. */
   close: () => void;
 }
@@ -42,7 +48,7 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
   let restOpened = false;
 
   // Every pointer holds, a mouse included (Discord's badge); the native menu is refused.
-  const hold = longPress(node, { onHold: (anchor) => params.open(anchor) });
+  const hold = longPress(node, { onHold: (anchor) => params.open(anchor, 'hold') });
 
   function cancelRest() {
     if (restTimer) clearTimeout(restTimer);
@@ -54,7 +60,7 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
     restTimer = setTimeout(() => {
       restTimer = null;
       restOpened = true;
-      params.open(node);
+      params.open(node, 'rest');
     }, HOVER_INTENT_MS);
   }
 
@@ -78,6 +84,15 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
     cancelRest();
   };
 
+  // The keyboard's way to the full list: a hover preview cannot be the only path (WCAG 1.4.13).
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || !e.shiftKey) return;
+    e.preventDefault();
+    cancelRest();
+    params.open(node, 'hold');
+  };
+
+  node.addEventListener('keydown', onKey);
   node.addEventListener('pointerenter', onEnter);
   node.addEventListener('focusin', onFocusIn);
   node.addEventListener('focusout', endRest);
@@ -91,6 +106,7 @@ export function reactorsTrigger(node: HTMLElement, initial: ReactorsTriggerParam
     destroy() {
       hold.destroy();
       cancelRest();
+      node.removeEventListener('keydown', onKey);
       node.removeEventListener('pointerenter', onEnter);
       node.removeEventListener('focusin', onFocusIn);
       node.removeEventListener('focusout', endRest);

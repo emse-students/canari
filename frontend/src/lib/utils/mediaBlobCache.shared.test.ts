@@ -39,12 +39,19 @@ async function sealed(): Promise<{ ref: MediaRef; ciphertext: ArrayBuffer }> {
   };
 }
 
-/** Takes every slot of the gate, so whatever is asked next waits in its queue. Returns the key. */
+/** Takes every slot of the gate, both classes, so whatever is asked next waits in its queue. Returns the key. */
 function saturateGate(): () => void {
   const releases: (() => void)[] = [];
   for (let i = 0; i < 3; i++) {
     void mediaRequestGate.run(() => new Promise<void>((resolve) => releases.push(resolve)));
   }
+  // The videos these cases ask for are LARGE bodies, which have a class (and a slot) of their own.
+  void mediaRequestGate.run(
+    () => new Promise<void>((resolve) => releases.push(resolve)),
+    undefined,
+    'foreground',
+    { large: true }
+  );
   return () => releases.forEach((release) => release());
 }
 

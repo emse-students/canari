@@ -88,10 +88,21 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     label: 'user_blocks',
     sql: `DELETE FROM user_blocks WHERE "blockerId" = $1 OR "blockedId" = $1`,
   },
+  // The member's "no photo" (migration 044): a row means the member chose to show none.
+  { label: 'avatar_choices', sql: `DELETE FROM avatar_choices WHERE "userId" = $1` },
   { label: 'profile_changes', sql: `DELETE FROM profile_changes WHERE "userId" = $1` },
   {
     label: 'profile_changes_actor',
     sql: `UPDATE profile_changes SET "actorId" = $2 WHERE "actorId" = $1`,
+    replacement: DELETED_ACCOUNT,
+  },
+  // The platform-admin journal (migration 043): the rows ABOUT the erased person go with the account;
+  // where the erased account was the admin who granted or removed, the row keeps the other person's
+  // history without the admin's id - the same rule as `profile_changes`.
+  { label: 'admin_flag_changes', sql: `DELETE FROM admin_flag_changes WHERE "targetId" = $1` },
+  {
+    label: 'admin_flag_changes_actor',
+    sql: `UPDATE admin_flag_changes SET "actorId" = $2 WHERE "actorId" = $1`,
     replacement: DELETED_ACCOUNT,
   },
   // The Alumni merges made INTO this account (D48, migrations 028-029): its history, gone with it -

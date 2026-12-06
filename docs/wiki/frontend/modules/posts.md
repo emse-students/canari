@@ -2560,7 +2560,7 @@ ca cree des problemes"*.
   carries `aria-describedby` to the panel while it is open. What made the 2026-10-01 hover wrong - a
   list opened on the way to every click - is what the delay and the press (which cancels the rest)
   prevent; a touch never hovers and keeps the hold alone.
-- **`ReactorsPanel` lives until the reader's next action.** One effect listens, in capture, for
+- **`ReactorsPanel` (now only the hover preview, see "Who reacted: a dialog" below) lives until the reader's next action.** One effect listens, in capture, for
   `pointerdown`, `scroll`, `wheel`, `keydown` and `resize` on the window, and any of them closes it -
   a press anywhere, the badge and the list included. The press that opened it is already down when
   it starts listening, so its own release does not close it. That one rule replaces four dismissals
@@ -2576,6 +2576,91 @@ ca cree des problemes"*.
 and every way out; in Chromium on a stand-in thread, light and dark: hovering opens nothing, a held
 mouse opens the list, the release leaves it open, the wheel and a click elsewhere close it. **Owed:**
 the hold under a finger on a phone.
+
+## Who reacted: a dialog, with a short hover preview (owner, 2026-12-06)
+
+**Asked by the owner on 2026-12-06:** hovering a reaction count opened a dark tooltip with the names in
+two unordered columns - no avatars, no per-emoji tabs, no action on a name, unusable on touch. He
+suggested a modal "inspired by Instagram or others". Charter: principle 5 (community) and 7
+(simplicity) - a person can see who reacted and reach them; nothing is hidden behind a gesture that a
+phone cannot make.
+
+**What it is now (supersedes the tooltip described in the 2026-10-01 section below, and the columns
+of the 2026-10-09 measurement in [design-reference](../design-reference.md)).**
+
+- **`ReactorsDialog`** (`components/shared`) is the list: `Modal` (so a bottom sheet on a phone, a
+  centred dialog on a larger screen, with the focus trap, Escape, the back gesture and the portal),
+  a tablist "Tous" plus one tab per reaction with its count, rows of avatar + name (+ the reaction's
+  emoji on the "Tous" tab) linking to `/profile/<id>`, and the quiet `FollowChip` (`variant="soft"`),
+  which already hides itself for the reader, a blocked account, and anyone followed or requested.
+  The reader's own row leads every tab, marked "Vous", with "Retirer" (the same toggle the badge
+  taps). First page of 30 rows, then "Voir plus".
+- **`ReactorsPanel`** is now only the desktop hover preview: three names and "et N autres", no control
+  inside. **`ReactorsHost`** wires both to one set of groups for a post (`ReactionsDisplay`) and a chat
+  message (`MessageReactions`); `utils/reactors.ts` is the pure ordering, counting and block rule.
+- **The gesture is unchanged where it was decided** (a tap reacts, a hold asks): a hold, on any
+  pointer, now opens the DIALOG; a mouse resting 400 ms or keyboard focus opens the preview, and a
+  click on the preview opens the dialog. **Shift+Enter on a badge opens the dialog** (`aria-keyshortcuts`):
+  the preview is a pointer convenience and never the only way to the list.
+- **WCAG 1.4.13 on the preview:** dismissible (Escape or any other action, with no pointer move),
+  hoverable (`PREVIEW_GRACE_MS`, 200 ms, lets the pointer cross onto it, which cancels the close) and
+  persistent (it stays until the pointer leaves it or the reader acts).
+- **What the server already filters:** the post's `reactions` map reaches the client only when the
+  post shows its reactors to the reader (`showReactors={canSeeComments}`, unchanged; the audience rule
+  of [engagement](../../engagement.md) is the server's). The list adds ONE client rule: an account the
+  reader blocked is never listed, in the dialog or the preview, and a tab it empties disappears; until
+  the reader's blocks are read NOBODY is listed (`blocksKnown`), so a blocked person never flashes.
+  The reader's own row is kept even if their id were in the set.
+  A FAILED read of the blocks is its own state (`blocksReadFailed`): the dialog says it could not
+  load and offers "Réessayer", a tap that reads the blocks again (`retryBlocksRead`, never a timer);
+  nobody is listed meanwhile. Closing the dialog puts the focus back on the badge that asked,
+  including after a click on the preview, and a pending preview close dies with the host.
+- **No API change, so no server pagination:** a post and a message already carry every reactor id, so
+  the 30-row page only bounds the DOM. A server-paged list is a separate decision if a post ever
+  carries thousands.
+- **Comments are not covered:** a comment like (`CommentLikeButton`) is a heart and a count with no
+  list of likers on the client, so there is nothing to show yet; it needs a server field first.
+
+### The benchmark, and how far its sources go
+
+The owner asked for decisions motivated by evidence. **The apps' own help centres mostly could not be
+read from here** (404, 403, an empty stub, or a page that says nothing of the list's shape), so most
+rows below are third-party descriptions (3P) and every unsourced cell says so. Nothing is filled from
+memory. The accessibility rows rest on official W3C and MDN pages and are what the design rests on.
+
+| App | What is sourced | Source |
+| --- | --- | --- |
+| Instagram | tap the like count or "Liked by" (3P snippet, page not read); a Follow button in the list is claimed by one 3P page, unconfirmed. Phone surface, desktop surface, tabs, own-first, pagination: **unsourced** | https://www.computerhope.com/issues/ch002026.htm (3P), https://www.mojo-app.com/how-to-see-liked-posts-on-instagram/ (3P) |
+| Facebook | click the reaction icons under a post, then pick an icon at the top to filter by reaction (3P). "All/Like/Love" labels, counts, avatars, row actions: **unsourced** | https://www.lilachbullock.com/facebook-reactions/ (3P); the official help page 1624830187774138 was fetched empty |
+| Messenger | tap the emojis in the message's lower corner to see which members reacted how; the corner shows how many reacted (official, 2017). Sheet or tabs, own-first: **unsourced** | https://about.fb.com/news/2017/03/introducing-message-reactions-and-mentions-for-messenger/ |
+| WhatsApp | tap the emoji under the message: an "All" section plus one per emoji (3P); your own reaction is removed by pressing the emoji again (3P). Counts, sheet vs tabs, avatars: **unsourced** | https://www.alphr.com/how-to-know-who-liked-your-message-on-whatsapp/ (3P); the official FAQ 1104203210377686 returned "not found" |
+| Slack | hover a reaction (desktop) or press and hold it (mobile) to see who added it; your own reactions are highlighted and a click or tap on one removes it (official). Tabs, avatars: **unsourced** | https://slack.com/help/articles/202931348 |
+| Discord | hover a reaction on desktop to see its users; on iPhone a long press opens "a new page" listing people and reactions (3P). A modal with counts is only a 3P search snippet | https://www.alphr.com/view-who-reacted-discord/ (3P); the official support article 12102061808663 returned 403 |
+| Telegram | the API returns users per reaction, supports a per-reaction filter, a `my` flag, `offset`/`next_offset` paging and a per-message `can_see_list`. The UI's shape: **unsourced** | https://core.telegram.org/method/messages.getMessageReactionsList, https://core.telegram.org/api/reactions |
+| LinkedIn | click the reaction count under a post to see the full list (3P). Tabs, avatars, actions: **unsourced** | https://www.hyperclapper.com/blog-posts/how-to-see-posts-youve-liked-on-linkedin (3P) |
+
+| Accessibility source | Takeaway used |
+| --- | --- |
+| https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html (SC 1.4.13, AA) | Extra content shown on hover or focus must be dismissible without moving the pointer, hoverable, and persistent: the preview's three rules above |
+| https://www.w3.org/WAI/ARIA/apg/patterns/tooltip/ | A tooltip never takes focus and Escape dismisses it; "a hover that contains focusable elements can be made using a non-modal dialog" |
+| https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/tooltip_role | A tooltip cannot contain interactive elements such as links, inputs or buttons: so no row, tab or "Retirer" in the preview |
+| https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/ | `role="dialog"` + `aria-modal`, focus moves in and wraps, Escape closes and returns focus to the opener: `Modal` already is this |
+
+**Reading of the evidence.** What the sources support is thin on shapes and firm on the principle: a
+list a person must read and act on (open a profile, remove their own reaction) is not tooltip content,
+and a hover affordance needs a keyboard and touch path. What carries the shape - tabs "All + one per
+emoji" with counts, a reaction removed by pressing it again from the list - is from the 3P rows for
+Facebook and WhatsApp and from Slack's official page for the removal; the avatar-and-follow row is the
+house's own (feed rule: the feed follows Instagram, and the Follow chip is the feed's own). A row
+claimed by no source is a design choice here, not a measured one.
+
+**Verified:** `utils/reactors.test.ts`, `ReactorsDialog.svelte.test.ts`, `ReactorsHost.svelte.test.ts`,
+`MessageReactions.reactors.svelte.test.ts`, `ReactionsDisplay.placement.svelte.test.ts` (tabs and
+counts, own first, a blocked person absent from dialog and preview, arrows on the tabs, the focus
+trap and Escape, Shift+Enter, the preview's click, grace and Escape), each pinned by a mutation.
+**Owed:** a phone reading of the sheet (hold on a badge, tab swipe, "Retirer", the sheet's height with
+many reactors) and a desktop look at the dialog and the preview; no screenshot was taken for this
+change.
 
 ## A double tap likes the post, and never unlikes it (2026-10-19)
 

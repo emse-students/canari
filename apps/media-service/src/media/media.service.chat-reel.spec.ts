@@ -173,7 +173,7 @@ describe('chat-reel: swept by AGE from upload, never by idleness', () => {
 
     // `download()` judges its own entry first: this is the real path a late viewer takes.
     expect((await service.download(UUID_REEL_OLD)).status).toBe('purged');
-    expect((await service.downloadRange(UUID_REEL_OLD, 'bytes=0-9')).status).toBe('purged');
+    expect((await service.openDownload(UUID_REEL_OLD, 'bytes=0-9')).status).toBe('purged');
   });
 });
 

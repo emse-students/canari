@@ -121,7 +121,9 @@
           gardée que sur votre appareil, pour pré-remplir la connexion à cette messagerie, jusqu'à
           votre déconnexion. Canari ne reçoit pas l'adresse enregistrée chez les Alumni ni votre
           adresse e-mail personnelle, et ne connaît pas votre mot de passe. Votre photo de profil
-          est servie par MiGallery. {m.legal_privacy_alumni_duplicate_review()}
+          est servie par MiGallery : vous la choisissez et la recadrez sur MiGallery, parmi les
+          photos où il vous reconnaît. Canari ne garde que votre choix éventuel de n'afficher aucune
+          photo, jamais une photo. {m.legal_privacy_alumni_duplicate_review()}
         </dd>
       </div>
       <div>

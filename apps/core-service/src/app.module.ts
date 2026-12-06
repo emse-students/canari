@@ -10,7 +10,9 @@ import { HealthController } from './health.controller';
 import { User } from './users/entities/user.entity';
 import { UserBlock } from './users/entities/user-block.entity';
 import { ProfileChange } from './users/entities/profile-change.entity';
+import { AdminFlagChange } from './users/entities/admin-flag-change.entity';
 import { BioErasure } from './users/entities/bio-erasure.entity';
+import { AvatarChoice } from './users/entities/avatar-choice.entity';
 import { AlumniMerge } from './users/entities/alumni-merge.entity';
 import { AlumniDuplicateFlag } from './users/entities/alumni-duplicate-flag.entity';
 import { AlumniMergeSiteJob } from './users/entities/alumni-merge-site-job.entity';
@@ -58,7 +60,9 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           User,
           UserBlock,
           ProfileChange,
+          AdminFlagChange,
           BioErasure,
+          AvatarChoice,
           ProfileCorrectionRequest,
           AlumniMerge,
           AlumniDuplicateFlag,
