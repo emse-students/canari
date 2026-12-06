@@ -35,6 +35,7 @@ import {
   DirectoryQueryDto,
   BlockUserDto,
   SetAdminDto,
+  AdminFlagJournalQueryDto,
 } from './dto/user.dto';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
@@ -682,10 +683,10 @@ export class UsersController {
    */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Get('admin/flag-journal')
-  adminFlagJournal(@Query('limit') limit?: string, @Query('cursor') cursor?: string) {
+  adminFlagJournal(@Query() query: AdminFlagJournalQueryDto) {
     return this.usersService.listAdminFlagChanges({
-      limit: limit ? Number(limit) : undefined,
-      cursor: cursor || undefined,
+      limit: query.limit,
+      cursor: query.cursor || undefined,
     });
   }
 

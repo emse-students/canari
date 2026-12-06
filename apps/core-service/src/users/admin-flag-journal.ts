@@ -37,7 +37,13 @@ export function encodeJournalCursor(position: AdminFlagJournalPosition): string 
  * 400, never a query: the two parts reach SQL as bound parameters, but a shape check keeps a forged
  * cursor from becoming a 500.
  */
-export function decodeJournalCursor(cursor: string): AdminFlagJournalPosition {
+export function decodeJournalCursor(cursor: unknown): AdminFlagJournalPosition {
+  if (typeof cursor !== 'string') {
+    logger.warn(
+      `cursor refused: not a string (${Array.isArray(cursor) ? 'array' : typeof cursor})`
+    );
+    throw new BadRequestException('This journal cursor is not one this server wrote.');
+  }
   try {
     const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
     if (typeof value === 'object' && value !== null) {

@@ -162,6 +162,27 @@ export class PublicUserDto {
   alumniLinked?: boolean | null;
 }
 
+/**
+ * Query params of the admin-flag journal. Every field is checked as the type it is used as: a
+ * repeated parameter (`?cursor=a&cursor=b`) reaches Express as an ARRAY, and an unchecked one would
+ * be parsed as a string (CodeQL js/type-confusion-through-parameter-tampering). It is a 400 here.
+ */
+export class AdminFlagJournalQueryDto {
+  /** The previous page's `next`, opaque; its content is verified by `decodeJournalCursor`. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(300)
+  cursor?: string;
+
+  /** Rows per page: 1 to 200, 50 by default. */
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  @IsOptional()
+  limit?: number;
+}
+
 /** Query params for the public user directory search. */
 export class DirectoryQueryDto {
   /** Name search (same semantics as `/users/search`). */
