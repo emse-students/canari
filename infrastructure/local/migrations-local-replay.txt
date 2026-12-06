@@ -106,6 +106,7 @@ replay apps/core-service/src/migrations/038_auth_session_token_received.sql SET 
 skip apps/core-service/src/migrations/039_auth_session_token_received_backfill.sql UPDATE auth_sessions SET is not schema-only
 replay apps/core-service/src/migrations/040_users_school_mail_digest.sql SET timeout, ADD COLUMN IF NOT EXISTS, CREATE INDEX
 skip apps/core-service/src/migrations/041_platform_config_call_answer_unlock_mode.sql ALTER TABLE platform_config is not schema-only
+skip apps/core-service/src/migrations/042_bio_erasures_told_at.sql UPDATE bio_erasures SET is not schema-only
 replay apps/media-service/src/migrations/001_media_index.sql SET timeout, CREATE TABLE, CREATE INDEX, ADD COLUMN IF NOT EXISTS, DROP CONSTRAINT IF EXISTS
 skip apps/social-service/src/migrations/001_permissions_bitmask.sql DO $$ is not schema-only
 replay apps/social-service/src/migrations/002_form_closed_at.sql ADD COLUMN IF NOT EXISTS
@@ -298,3 +299,4 @@ skip apps/social-service/src/migrations/196_post_told.sql INSERT INTO post_told 
 replay apps/social-service/src/migrations/197_minesweeper_witnessed_start.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET timeout, ADD COLUMN IF NOT EXISTS
 skip apps/social-service/src/migrations/199_queued_write_ids.sql CREATE OR REPLACE is not schema-only
+replay apps/social-service/src/migrations/200_post_notifications_erasure_unique.sql transaction wrapper, SET timeout, CREATE INDEX
