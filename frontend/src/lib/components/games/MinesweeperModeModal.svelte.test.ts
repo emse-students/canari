@@ -74,6 +74,9 @@ describe('MinesweeperModeModal', () => {
     expect(
       boxes.every((b) => b!.querySelector('svg')!.getAttribute('aria-hidden') === 'true')
     ).toBe(true);
+    // Optical weight: no icon fills the box's width (a wide cap or trophy next to the narrow lamp looked larger).
+    const widths = boxes.map((b) => Number(b!.querySelector('svg')!.getAttribute('width')));
+    expect(widths.every((w) => w <= 24)).toBe(true);
     // The two new drawings are hand-made SVG, not a library icon.
     expect(boxes[0]!.querySelector('svg')!.getAttribute('data-icon')).toBe('cap');
     expect(boxes[2]!.querySelector('svg')!.getAttribute('data-icon')).toBe('trophy');
