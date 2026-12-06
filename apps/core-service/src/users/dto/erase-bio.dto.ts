@@ -6,10 +6,20 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { Transform } from 'class-transformer';
-import { IsNotEmpty, IsString, MaxLength, type ValidationError } from 'class-validator';
+import {
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  type ValidationError,
+} from 'class-validator';
 import { BioErasureTakesNoTextError } from '../bio-erasure.errors';
 
-/** Body of `POST /users/:id/bio/erase`: a REQUIRED reason, and NOTHING else - the route takes no text. */
+/**
+ * Body of `POST /users/:id/bio/erase`: a REQUIRED reason, an optional `reasonShown`, and NOTHING else -
+ * the route takes no text.
+ */
 export class EraseBioDto {
   /** Why the bio was erased: REQUIRED, recorded with the erased text (`bio_erasures`). */
   @Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value))
@@ -17,11 +27,19 @@ export class EraseBioDto {
   @IsNotEmpty()
   @MaxLength(500)
   reason!: string;
+
+  /**
+   * True when the dialog told the moderator that the person reads this reason (decision 14). Absent or
+   * false (an older build): the notice is sent without the reason.
+   */
+  @IsOptional()
+  @IsBoolean()
+  reasonShown?: boolean;
 }
 
 /**
  * The route's own validation: unlike the global pipe, which silently STRIPS unknown fields, a field
- * other than `reason` is refused with a typed 400 - a `bio` sent to an erasure must be heard, not
+ * other than `reason` and `reasonShown` is refused with a typed 400 - a `bio` sent to an erasure must be heard, not
  * dropped. A malformed `reason` is the ordinary 400.
  */
 @Injectable()

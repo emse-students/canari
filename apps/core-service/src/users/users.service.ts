@@ -207,6 +207,7 @@ export class UsersService implements OnModuleInit {
       actorRole: BioErasureActorRole;
       reason: string;
       place: BioErasurePlace;
+      reasonShown: boolean;
     }
   ): Promise<boolean> {
     return this.dataSource.transaction(async (manager) => {
@@ -238,6 +239,7 @@ export class UsersService implements OnModuleInit {
           reason: record.reason,
           placeKind: record.place?.kind ?? null,
           placeName: record.place?.name ?? null,
+          reasonShown: record.reasonShown,
         })
       );
       await updateUserColumns(

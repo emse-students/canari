@@ -13,6 +13,7 @@ interface Row {
   targetUserId: string;
   actorUserId: string;
   reason: string;
+  reasonShown: boolean;
   placeKind: string | null;
   placeName: string | null;
   attempts: number;
@@ -59,6 +60,7 @@ describe('BioErasureNoticeService', () => {
     targetUserId: `u${n}`,
     actorUserId: 'secret-mod-id',
     reason: 'insult',
+    reasonShown: true,
     placeKind: 'bde',
     placeName: 'BDE SE',
     attempts: 0,
@@ -109,6 +111,16 @@ describe('BioErasureNoticeService', () => {
     expect(logs.join('\n')).not.toContain('secret-mod-id');
   });
 
+  it('a reason its author was not told would be read goes out as NO reason: the place is still told', async () => {
+    rows = [row(1, { reasonShown: false })];
+    axios.post.mockResolvedValue({ status: 200, data: { told: 'told' } });
+    await service().tellPending();
+    const body = axios.post.mock.calls[0][1] as { reason: unknown; place: unknown };
+    expect(body.reason).toBeNull();
+    expect(body.place).toEqual({ kind: 'bde', name: 'BDE SE' });
+    expect(JSON.stringify(body)).not.toContain('insult');
+  });
+
   it('sends no place when none was captured: social-service then says "moderation"', async () => {
     rows = [row(1, { placeKind: null, placeName: null })];
     axios.post.mockResolvedValue({ status: 200, data: { told: 'told' } });
@@ -156,6 +168,19 @@ describe('BioErasureNoticeService', () => {
     await expect(service().tellPending()).resolves.toBe(0);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('contract break'));
     expect(rows[0].toldAt).toBeNull();
+  });
+
+  it('a 404 is deploy skew like a 5xx: warn and retry, not an immediate ERROR', async () => {
+    axios.post.mockRejectedValueOnce(refusal(404));
+    await service().tellPending();
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('will retry'));
+    for (const status of [401, 403]) {
+      axios.post.mockRejectedValueOnce(refusal(status));
+      await service().tellPending();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('contract break'));
+      error.mockClear();
+    }
   });
 
   it('escalates a row that keeps failing to ERROR after the threshold', async () => {

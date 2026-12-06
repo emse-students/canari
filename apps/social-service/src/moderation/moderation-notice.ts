@@ -42,8 +42,9 @@ export type NoticeAction = 'hidden' | 'deleted' | 'muted' | 'erased';
 export type NoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
 
 /**
- * The kind of place that acted. No actor, whatever the kind. `moderation` is the NEUTRAL kind: no place resolved for a moderator's row (a gap in the backwards
- * reading, logged as an error). The notice then says "moderation", never a BDE that did not act.
+ * The kind of place that acted. No actor, whatever the kind. `moderation` is the NEUTRAL kind: no
+ * place resolved for a moderator's row (a gap in the backwards reading, logged as an error). The
+ * notice then says "moderation", never a BDE that did not act.
  */
 export type NoticePlaceKind = 'platform' | 'bde' | 'institution' | 'moderation';
 
@@ -280,9 +281,12 @@ export async function noticeBioErased(
   }
 ): Promise<'told' | 'already' | 'skipped'> {
   const { erasureId, targetUserId } = input;
+  // `users` is the one table core-service writes at every sign-in, which this service reads: a missing
+  // row is an account that is gone (an erased account takes its `bio_erasures` rows with it), not a row
+  // not yet mirrored - so there is nobody left to tell and the question is rightly closed.
   const known = (await db.query(`SELECT 1 FROM users WHERE id = $1`, [targetUserId])) as unknown[];
   if (known.length === 0) {
-    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: no account here, nobody told`);
+    logger.log(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: no account, nobody told`);
     return 'skipped';
   }
   if ((await recipientsOfModerationCategory(db, [targetUserId])).length === 0) {

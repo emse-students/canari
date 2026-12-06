@@ -325,6 +325,7 @@ describe('UsersService.eraseBio', () => {
     actorRole: 'bde-moderator' as const,
     reason: 'insult',
     place: { kind: 'bde', name: 'BDE SE' },
+    reasonShown: true,
   };
 
   /** A DataSource whose transaction runs on a manager holding `bio` for `u1` (or no row at all). */
@@ -374,6 +375,7 @@ describe('UsersService.eraseBio', () => {
         // The place the moderator acted from is kept WITH the act: the notice never re-resolves it.
         placeKind: 'bde',
         placeName: 'BDE SE',
+        reasonShown: true,
       })
     );
     expect(update).toHaveBeenCalledWith({ id: 'u1' }, { bio: null });

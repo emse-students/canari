@@ -65,6 +65,14 @@ export class BioErasure {
   @Column({ type: 'text', nullable: true })
   placeName!: string | null;
 
+  /**
+   * Whether the moderator was told, by the dialog, that the person reads the reason. FALSE (the default,
+   * and what an older build or core writes) sends the notice WITHOUT the reason: consent is a fact of the
+   * act, not an assumption of the telling.
+   */
+  @Column({ type: 'boolean', default: false })
+  reasonShown!: boolean;
+
   /** How many times the telling failed; the sweep escalates after a few. */
   @Column({ type: 'int', default: 0 })
   attempts!: number;

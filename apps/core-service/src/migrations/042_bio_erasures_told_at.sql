@@ -15,6 +15,11 @@
 --   placeName     answer of social-service; the platform for a platform admin) and kept with the act,
 --                 so the notice - possibly retried days later - never re-resolves a membership that
 --                 may have changed. What acted, never who: no actor id travels to the notice.
+--   reasonShown   whether the erasing moderator was TOLD, by the dialog, that the person reads the
+--                 reason (the client sends `reasonShown: true` from the build that says so). FALSE for an
+--                 older build and for any row written by a core that predates this column (the deploy
+--                 window): the notice then carries NO reason - the person is still told which place
+--                 acted, but never reads words their author wrote believing they were kept on record.
 --   attempts,     how many times the telling failed and when it was last tried: the sweep takes the
 --   lastTriedAt   least recently tried first, so a row that can never succeed cannot starve newer
 --                 ones, and escalates to an ERROR after a few attempts.
@@ -29,12 +34,15 @@
 --
 -- Idempotent: the deploy ledger replays a file whose predecessor failed mid-run.
 
+BEGIN;
+
 SET lock_timeout = '5s';
 
 ALTER TABLE bio_erasures
   ADD COLUMN IF NOT EXISTS "toldAt" TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS "placeKind" VARCHAR(16),
   ADD COLUMN IF NOT EXISTS "placeName" TEXT,
+  ADD COLUMN IF NOT EXISTS "reasonShown" BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS "attempts" INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS "lastTriedAt" TIMESTAMPTZ;
 
@@ -43,3 +51,5 @@ UPDATE bio_erasures SET "toldAt" = "erasedAt" WHERE "toldAt" IS NULL;
 CREATE INDEX IF NOT EXISTS "IDX_bio_erasures_untold"
   ON bio_erasures ("lastTriedAt" NULLS FIRST, "erasedAt")
   WHERE "toldAt" IS NULL;
+
+COMMIT;

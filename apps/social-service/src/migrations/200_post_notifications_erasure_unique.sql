@@ -10,6 +10,9 @@
 -- `moderation_notice` row is written from a journal row and has none), so it cannot fail on existing
 -- data. docs/wiki/moderation-and-blocking.md, "The person is told of an erased bio".
 --
+-- Migration-only, like `UQ_moderation_journal_read`: TypeORM's `@Index` cannot express an expression
+-- key with a WHERE clause, so the entity does not declare it (and `synchronize` never drops it).
+--
 -- Additive: an index, no column, no data rewrite. Idempotent: IF NOT EXISTS. Not CONCURRENTLY - the CD
 -- migration step runs each file inside a transaction (as 126). ROLLBACK: an older image never names the
 -- index; dropping it is free.

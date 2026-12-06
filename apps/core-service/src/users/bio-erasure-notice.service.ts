@@ -24,6 +24,7 @@ interface OwedRow {
   targetUserId: string;
   actorUserId: string;
   reason: string;
+  reasonShown: boolean;
   placeKind: string | null;
   placeName: string | null;
   attempts: number;
@@ -73,7 +74,7 @@ export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
     let owed: OwedRow[];
     try {
       owed = (await this.dataSource.query(
-        `SELECT id, "targetUserId", "actorUserId", reason, "placeKind", "placeName", attempts
+        `SELECT id, "targetUserId", "actorUserId", reason, "reasonShown", "placeKind", "placeName", attempts
            FROM bio_erasures
           WHERE "toldAt" IS NULL ${targetUserId ? 'AND "targetUserId" = $2' : ''}
           ORDER BY "lastTriedAt" NULLS FIRST, "erasedAt" LIMIT $1`,
@@ -121,7 +122,8 @@ export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
         internalBioErasedUrl(row.targetUserId),
         {
           erasureId: row.id,
-          reason: row.reason,
+          // The reason is read by the person only if its author was told so (`reasonShown`).
+          reason: row.reasonShown ? row.reason : null,
           place: row.placeKind ? { kind: row.placeKind, name: row.placeName } : null,
         },
         { ...internalSocialRequestConfig(), timeout: 5_000 }
@@ -140,9 +142,10 @@ export class BioErasureNoticeService implements OnModuleInit, OnModuleDestroy {
         : e instanceof Error
           ? e.message
           : String(e);
-      // A 4xx is social-service REFUSING the question (a bad secret, a malformed body): a contract
-      // break, never a transient. A 5xx or a transport failure is a retry in progress.
-      await this.fail(row, detail, status !== undefined && status >= 400 && status < 500);
+      // 400, 401 and 403 are social-service REFUSING the question (a malformed body, a bad secret): a
+      // contract break, never a transient. A 404 is DEPLOY SKEW (the route is not deployed yet), like a
+      // 5xx or a transport failure: a retry in progress, escalated after a few attempts.
+      await this.fail(row, detail, status !== undefined && [400, 401, 403].includes(status));
       this.logger.debug(`[BIO_ERASURE] notice ${short} left owed`);
       return false;
     }

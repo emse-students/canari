@@ -752,6 +752,12 @@ sentence names the PLACE (`notif_moderation_erased_bio`), never the person. **Th
 the erase dialog says so before the moderator confirms (`moderation_erase_bio_desc`, the shape of
 `moderation_act_reason_desc`: which place acted and this reason, never who).
 
+- **Consent is a fact of the act (`reasonShown`).** The dialog's new wording lives only in the new client: an older
+  native build still says the reason is kept on record, and a core serving during the deploy window writes rows under
+  that old wording. So `bio_erasures."reasonShown"` (default `false`) records whether the moderator was TOLD: the new
+  dialog sends `reasonShown: true` (an optional boolean of `EraseBioDto`; every other field is still refused), and the
+  notice carries the reason **only** for a row where it is true - otherwise the person is still told which place acted,
+  with `note` null.
 - **The place is captured at ACT time.** The scope question (`may-moderate`) answers
   `{ allowed: true, place }`: social-service reads the BDE of a space the person belongs to (`actingPlaceOfPersonAct`,
   the journal's backwards reading) at the moment the authority is proven; a platform admin's place is `platform`.
@@ -763,19 +769,20 @@ the erase dialog says so before the moderator confirms (`moderation_erase_bio_de
   cannot join the erasure's transaction. After the commit, `BioErasureNoticeService` (core, not awaited by the
   moderator's request) asks `POST /api/internal/moderation/users/:userId/bio-erased`
   (`internal-moderation.controller.ts`, internal secret, like the scope question); social-service's
-  `noticeBioErased` (`moderation/moderation-notice.ts`) writes the row. A person with no account in social, or whose
-  category is off, answers `skipped`. An erasure by the person themselves (actor = target) is closed in core without
+  `noticeBioErased` (`moderation/moderation-notice.ts`) writes the row. A person with no `users` row, or whose
+  category is off, answers `skipped` (`users` is the one table core-service writes at every sign-in, so a missing row is
+  an account that is gone, logged at `log`). An erasure by the person themselves (actor = target) is closed in core without
   asking.
 - **Idempotent from the schema.** social migration `200` is a partial UNIQUE index on
   `(meta->>'erasureId')` for `moderation_notice` rows (none of the existing rows carries one), and the insert is
   `ON CONFLICT DO NOTHING`: a retry after a lost answer, or two at once in separate transactions (the loser waits for
-  the winner's commit), write one row and the second answers `already`. No application lock.
+  the winner's commit), write one row and the second answers `already`. No application lock. The index is migration-only (TypeORM cannot declare an expression key with a WHERE clause), like `UQ_moderation_journal_read`.
 - **Retried from `bio_erasures."toldAt"`** (core migration `042`, additive: `toldAt`, `placeKind`, `placeName`,
   `attempts`, `lastTriedAt` and a partial index on the owed rows). NULL = owed; set only once social-service
   answered `told`, `already` or `skipped`. `tellPending` runs right after each erasure (for that person) and hourly
   at boot and on the retention sweep's timer shape (every owed row, 100 at a time, **the least recently tried
-  first**, so a row that can never succeed cannot starve newer ones). A 5xx or a transport failure is a `warn`, counted
-  in `attempts`, and the row stays owed; **a 4xx is social-service refusing the question - a contract break, ERROR at
+  first**, so a row that can never succeed cannot starve newer ones). A 5xx, a 404 (the route is not deployed yet: deploy skew) or a transport failure is a `warn`, counted
+  in `attempts`, and the row stays owed; **a 400, 401 or 403 is social-service refusing the question - a contract break, ERROR at
   once**; any row still owed after 5 attempts is an ERROR; an answer that is no verdict (or a 2xx that is not 200) is
   an ERROR. One failing row never stops the others, and nothing here fails an erasure.
 - **Backfill: every row existing when 042 applies is marked told.** Those erasures were made under a dialog that
@@ -791,7 +798,7 @@ the erase dialog says so before the moderator confirms (`moderation_erase_bio_de
   one `told`, one `already`, one row**, no actor string in the stored row, no place captured gives the neutral kind
   without an error log, no account or a category off skipped); client: `notice.test.ts`,
   `NotificationRow.svelte.test.ts` (the bio sentence and its reason draw, inert) and
-  `ModerationEraseBioDialog.svelte.test.ts` (the dialog says the person is told). The phone reading is
+  `ModerationEraseBioDialog.svelte.test.ts` (the dialog says the person is told) and `moderationRefusal.test.ts` (the call sends `reasonShown: true`); a row with `reasonShown` false goes out with no reason (`bio-erasure-notice.spec.ts`). The phone reading is
   [its own entry](backlog.d/p2-reading-owed-a-person-is-told-of-an-erased-bio.md).
 - **Old clients.** The type is gated by the same `moderation_notice` floor, `1.9.0`. A `1.9.0` alpha built
   before this change reads `action: 'erased'` as an unknown pair and draws the neutral sentence (`readModerationNoticeMeta`

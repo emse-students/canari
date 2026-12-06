@@ -22,6 +22,8 @@ export interface BioErasure {
   isGlobalAdmin: boolean;
   targetId: string;
   reason: string;
+  /** The dialog told the moderator the person reads the reason; false sends the notice without it. */
+  reasonShown: boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export class BioErasureService {
 
   /** Erases the bio of `erasure.targetId`, or throws a typed refusal; answers nothing on success. */
   async erase(erasure: BioErasure): Promise<void> {
-    const { isGlobalAdmin, reason } = erasure;
+    const { isGlobalAdmin, reason, reasonShown } = erasure;
     // Canonical spelling, as social-service compares and stores ids: an uppercase id is the same person.
     const actorId = erasure.actorId.trim().toLowerCase();
     const targetId = erasure.targetId.trim().toLowerCase();
@@ -61,7 +63,13 @@ export class BioErasureService {
     const place: BioErasurePlace = isGlobalAdmin
       ? { kind: 'platform', name: null }
       : await this.assertModeratesUser(actorId, targetId);
-    const erased = await this.users.eraseBio(targetId, { actorId, actorRole, reason, place });
+    const erased = await this.users.eraseBio(targetId, {
+      actorId,
+      actorRole,
+      reason,
+      place,
+      reasonShown,
+    });
     // Full ids and the role, NEVER the bio text: the text lives only in the `bio_erasures` row.
     this.logger.log(
       `[BIO_ERASURE] ${erased ? 'erased' : 'nothing to erase'} actor=${actorId} role=${actorRole} target=${targetId} reasonChars=${reason.length}`
