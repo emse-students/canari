@@ -14,5 +14,5 @@ durability, is what the triage protects.
    cosmetic tooling, speculative refactors, duplicates and what is already done; KEEP anything touching
    security, privacy (principle 1 first), data loss, a user-visible defect, accessibility, or a guard
    or test protecting one of those. When unsure, keep. A first pass the same day read all 146 P3 entries
-   and closed five ([log](../roadmap.md#log-of-replannings-and-milestones)); the rest are kept on purpose.
+   and closed eight ([log](../roadmap.md#log-of-replannings-and-milestones)); the rest are kept on purpose.
 3. **More agents in parallel, 4 to 6 at once**, each change with its Opus adversarial review.
