@@ -166,6 +166,15 @@ export class MlsHostConnection {
     this.deps.port.close?.();
   }
 
+  /**
+   * Whether `id` is a call this tab sent and already answered at the worker's death. The port and
+   * the lock manager are two channels the browser does not order, so an `accepted` or a `result`
+   * may land after the death proof: expected, not a defect.
+   */
+  private answeredAlready(id: number): boolean {
+    return this.gone && id > 0 && id < this.nextId;
+  }
+
   /** Answers every open call with `outcome`. */
   private settleAll(outcome: MlsHostCallOutcome): void {
     for (const call of this.pending.values()) call.settle(outcome);
@@ -237,13 +246,17 @@ export class MlsHostConnection {
       case 'accepted': {
         const call = this.pending.get(message.id);
         if (call) call.accepted = true;
-        else this.deps.log(`[MLS-HOST] ERROR accepted for unknown call ${message.id}`);
+        else if (this.answeredAlready(message.id)) {
+          this.deps.log(`[MLS-HOST] accepted ${message.id} dropped: answered worker-gone already`);
+        } else this.deps.log(`[MLS-HOST] ERROR accepted for unknown call ${message.id}`);
         return;
       }
       case 'result': {
         const call = this.pending.get(message.id);
         if (!call) {
-          this.deps.log(`[MLS-HOST] ERROR result for unknown call ${message.id}`);
+          if (this.answeredAlready(message.id)) {
+            this.deps.log(`[MLS-HOST] result ${message.id} dropped: answered worker-gone already`);
+          } else this.deps.log(`[MLS-HOST] ERROR result for unknown call ${message.id}`);
           return;
         }
         this.pending.delete(message.id);

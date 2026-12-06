@@ -172,7 +172,11 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
   an `accepted` already sent: "never accepted" is not evidence of "never ran" (first adversarial
   review of slice 1). Nothing is replayed blindly: what a commit-bearing call needs to survive a
   death is a durable record and a run lock, as the leader-tab handover has today (slice 3 carries
-  them over).
+  them over). For the same reason an `accepted` or a `result` the dead worker posted may still land
+  after the death proof: it is dropped with a plain line (`answered worker-gone already`), never
+  accused, while an answer naming an id this tab never sent stays an error.
+- **A start the worker refuses releases what it took** (`startMlsHost`): the tab's own lock and the
+  port are let go before the promise rejects, so a refused tab holds nothing.
 - **A worker that dies BEFORE its welcome** (a tab attaching to an instance Chrome Android is
   terminating) is not covered by the alive lock, whose name the tab learns in the welcome. Slice 3
   owes the answer before the switch goes on: the candidate is a name the tab can know in advance
@@ -229,6 +233,8 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    (two accounts open at once) or that wait is kept and shown.
 3. **The MLS client moves into the worker**, the three page workers inline, the socket, the persister,
    the outbox; tabs call it. The switch goes on for dev here.
+   **Slice 3 cannot ship until "a worker killed before its welcome" is answered** (the open question
+   in [the death section](#a-dead-worker-is-proved-dead-a-wedged-one-is-shown-not-guessed)).
 4. **The unlock moves into the worker** (the decision above).
 5. **The deletion**, on the `shared-worker` engines: the promotion reload, the hand-over, the freeze
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s

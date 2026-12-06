@@ -14,9 +14,11 @@ import { actAs, fakeLockManager, settle } from '../tabLeaderDocuments.test-helpe
 import { chooseMlsHostCapability } from './mlsHostCapability';
 import { MlsHostConnection } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
+import { startMlsHost } from './mlsHostStart';
 import {
   MLS_HOST_ALIVE_LOCK_PREFIX,
   MLS_HOST_PROTOCOL,
+  MLS_HOST_TAB_LOCK_PREFIX,
   MLS_STATE_OWNER_LOCK,
   MLS_STATE_SERVING_LOCK,
   VIEW_BOUND_OPS,
@@ -402,6 +404,126 @@ describe('a tab is a versioned view', () => {
       snapshot: { version: 5, phase: 'lost' },
     });
     expect(connection.snapshot()).toEqual({ version: 5, phase: 'lost' });
+  });
+
+  it('an update delivered in the same turn as the welcome is applied over the welcome snapshot', async () => {
+    const port: HostPort = { onmessage: null, postMessage: () => undefined };
+    const deliver = (data: unknown) => port.onmessage?.(asEvent(data));
+    const logs: string[] = [];
+    const connection = new MlsHostConnection({
+      port,
+      locks: fakeLockManager().locks,
+      log: (line) => logs.push(line),
+      tabId: 't',
+      build: '1.9.1',
+    });
+    const opened = connection.open();
+    await settle();
+    // Back to back, no turn between them: `open()` has not resumed when the update lands.
+    deliver({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'welcome',
+      workerId: 'w',
+      build: '1.9.1',
+      aliveLock: 'canari-mls-worker-alive:w',
+      snapshot: { version: 3, phase: 'waiting-for-lock' },
+    });
+    deliver({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'update',
+      version: 4,
+      change: { kind: 'phase', phase: 'owner' },
+    });
+    expect(await opened).toEqual({ version: 4, phase: 'owner' });
+    expect(connection.snapshot()).toEqual({ version: 4, phase: 'owner' });
+    expect(logs.some((line) => line.includes('before the welcome'))).toBe(false);
+  });
+
+  it('an accepted or a result landing after the death proof is dropped quietly, an unknown id is not', async () => {
+    const browser = fakeLockManager();
+    holdUntilDeath(browser, WORKER, 'canari-mls-worker-alive:w');
+    const port: HostPort = { onmessage: null, postMessage: () => undefined };
+    const deliver = (data: unknown) => actAs(TAB_A, () => port.onmessage?.(asEvent(data)));
+    const logs: string[] = [];
+    const connection = actAs(
+      TAB_A,
+      () =>
+        new MlsHostConnection({
+          port,
+          locks: browser.locks,
+          log: (line) => logs.push(line),
+          tabId: 't',
+          build: '1.9.1',
+        })
+    );
+    const opened = actAs(TAB_A, () => connection.open());
+    await settle();
+    deliver({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'welcome',
+      workerId: 'w',
+      build: '1.9.1',
+      aliveLock: 'canari-mls-worker-alive:w',
+      snapshot: { version: 1, phase: 'owner' },
+    });
+    await opened;
+    const call = actAs(TAB_A, () => connection.call('describe'));
+    browser.kill({ id: WORKER });
+    await settle();
+    expect(await call).toMatchObject({ ok: false, refusal: 'worker-gone' });
+
+    // The port and the lock manager are not ordered: the dead worker's answers may still land.
+    deliver({ protocol: MLS_HOST_PROTOCOL, kind: 'accepted', id: 1 });
+    deliver({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'result',
+      id: 1,
+      version: 1,
+      outcome: { ok: true, value: null },
+    });
+    expect(logs.filter((line) => line.includes('answered worker-gone already'))).toHaveLength(2);
+    expect(logs.some((line) => line.includes('ERROR'))).toBe(false);
+
+    deliver({
+      protocol: MLS_HOST_PROTOCOL,
+      kind: 'result',
+      id: 99,
+      version: 1,
+      outcome: { ok: true, value: null },
+    });
+    expect(logs.some((line) => line.includes('ERROR result for unknown call 99'))).toBe(true);
+  });
+
+  it('a start the worker refuses releases the tab lock and the port it took', async () => {
+    const browser = fakeLockManager();
+    const refusing: HostLocks = {
+      request: (name, options, callback) =>
+        name.startsWith(MLS_HOST_ALIVE_LOCK_PREFIX)
+          ? Promise.reject(new Error('refused'))
+          : browser.locks.request(name, options, callback),
+    };
+    const { core } = startWorker(browser, WORKER, { locks: refusing });
+    const { tabEnd, hostEnd } = portPair(WORKER, TAB_A);
+    actAs(WORKER, () => core.connect(hostEnd));
+    let portClosed = false;
+    tabEnd.close = () => {
+      portClosed = true;
+    };
+
+    const started = actAs(TAB_A, () =>
+      startMlsHost('t', '1.9.1', {
+        createWorker: () => ({ port: tabEnd, addEventListener: () => undefined }),
+        locks: browser.locks,
+      })
+    );
+    await expect(started).rejects.toThrow('unavailable');
+    await settle();
+    expect(portClosed).toBe(true);
+    // The tab lock is free again: nothing of the refused start is held.
+    const free = await actAs(OLD_FOLLOWER_TAB, () =>
+      browser.locks.request(`${MLS_HOST_TAB_LOCK_PREFIX}t`, { ifAvailable: true }, (lock) => lock)
+    );
+    expect(free).not.toBeNull();
   });
 
   it('the worker answers a message of another protocol with a mismatch, and runs nothing', async () => {
