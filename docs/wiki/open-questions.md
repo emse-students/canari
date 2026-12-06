@@ -754,12 +754,14 @@ copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap wo
 (the same outcome, without the write and the delete). The member's pick means a different thing
 under (b), so it is the owner's to choose; nothing is built.
 
-**DECIDED (owner, 2026-12-06): the device asks the server, in the background, whether it still holds each sole
-copy.** A confirmed copy becomes evictable; an unconfirmed one stays outside the cap. A copy the server no
-longer has is REPORTED (an accusing log), never silently dropped. A sole copy is never evicted blindly
-(principle 2). The owner also asked how this stays bounded once the server's own copies expire; the
-measurement is in progress. Backlog:
-[the media cache confirms its sole copies with the server](backlog.d/p2-the-media-cache-confirms-its-sole-copies-with-the-server.md).
+**DECIDED (owner, 2026-12-06): keep the 90-day idle server rule, and add RE-UPLOAD BEFORE EVICTION.** A device
+evicts a local copy only after confirming that the server still holds it, or after re-uploading it. Until then an
+unconfirmed copy stays outside the cap, so the cap bounds only what the device may evict. A copy the server lost
+is REPORTED (an accusing log), and a sole copy is never evicted blindly (principle 2). The reasoning, the
+comparison with other messengers, the law, the production measurements, the rejected options and what is not
+verified are in the decision record
+[media-retention-2026-12-06](decisions/media-retention-2026-12-06.md). Backlog:
+[re-upload before eviction](backlog.d/p2-the-media-cache-re-uploads-a-sole-copy-before-evicting-it.md).
 
 
 ## A re-seal superseded on its retry (parked 2026-12-02, principle 2)
