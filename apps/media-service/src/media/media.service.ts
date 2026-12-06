@@ -1082,15 +1082,19 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     issuedAt: number | undefined,
     where: string,
     register: () => void,
-    openedAt?: number
+    openedAt?: number,
+    options: { ledger?: boolean } = {}
   ): Promise<void> {
     let refusal: OwnerErasedException | null;
     try {
-      refusal = await this.meta.section(() => {
-        const refused = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
-        if (!refused) register();
-        return refused;
-      });
+      refusal = await this.meta.section(
+        () => {
+          const refused = this.erasedOwnerRefusal(ownerId, issuedAt, where, openedAt);
+          if (!refused) register();
+          return refused;
+        },
+        options.ledger ? LEDGER : undefined
+      );
     } catch (err) {
       // The bytes are stored and no entry names them: an untracked object no sweep can ever reach.
       // Deleted, and the upload fails with the store's error (a retry stores it again).
@@ -2747,7 +2751,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   /**
    * Registers an object a session upload has already stored. `onRegistered` runs in the SAME
    * section as the index entry, so the reservation hands over to it with no moment in which the
-   * bytes count for neither (the invariant {@link reserveChatReelBudget} documents).
+   * bytes count for neither (the invariant {@link reserveChatReelBudget} documents). A session
+   * upload (`sessionId`) hands its own reservation rows over in that same section.
    */
   async registerUpload(
     mediaId: string,
@@ -2757,7 +2762,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     onRegistered: () => void,
     stamp: RetentionStamp | undefined,
     issuedAt: number | undefined,
-    openedAt?: number
+    openedAt?: number,
+    sessionId?: string
   ): Promise<void> {
     // An erased owner whose upload dates from before the erasure (the token's mint `issuedAt`, or
     // the session's opening `openedAt`): the stored object is deleted and OwnerErasedException
@@ -2769,9 +2775,19 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       'upload session complete',
       () => {
         this.setAccess(mediaId, Date.now(), ownerId, retentionClass, size, stamp);
+        // THE HANDOVER IS ONE TRANSACTION: the session's reservation rows go in the section that
+        // writes the entry, so the bytes count once at every instant, even if the session's own
+        // completion write then fails (review of #4509).
+        if (sessionId) {
+          const handed = this.meta.releaseSessionReservations(sessionId);
+          this.logger.debug(
+            `upload session ${sessionId}: ${handed} reservation row(s) handed over to ${mediaId}`
+          );
+        }
         onRegistered();
       },
-      openedAt
+      openedAt,
+      { ledger: sessionId !== undefined }
     );
   }
 

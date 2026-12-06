@@ -232,6 +232,7 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
         expiresAt: now + DAY,
         touched: false,
         completingBoot: null,
+        budgetPending: false,
       },
       { maxOpenPerOwner: 4, maxStagedBytes: GB, maxOwnerStagedBytes: GB, emptyTtlMs: DAY, now }
     );

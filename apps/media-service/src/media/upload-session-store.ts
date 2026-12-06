@@ -68,6 +68,12 @@ export interface StoredSession {
   completed?: { mediaId: string; at: number };
   /** The boot running a `complete` of this session now, or null. */
   completingBoot: number | null;
+  /**
+   * True from the insert until the daily budget is reserved ({@link UploadSessionStore.settleBudget}).
+   * A row whose budget may still be refused is its opener's alone to count: it never weighs on the
+   * staging cap of other members, who would be refused by a session that is about to vanish.
+   */
+  budgetPending: boolean;
 }
 
 /** One part received: the object its bytes are in, and for part 0 its first 20 bytes. */
@@ -143,6 +149,8 @@ export interface UploadSessionStore {
    * `init`s on two replicas never both pass a cap. Returns the refusal, or null once inserted.
    */
   insertUnderCaps(session: StoredSession, caps: SessionCaps): Promise<CapRefusal>;
+  /** The daily budget is reserved: the session now weighs on every member's staging cap. */
+  settleBudget(id: string): Promise<void>;
   /** The session and its parts, or null. */
   get(id: string): Promise<{ session: StoredSession; parts: StoredPart[] } | null>;
   /** Marks a part as started ({@link StoredSession.touched}); a no-op on a closed session. */
@@ -159,8 +167,11 @@ export interface UploadSessionStore {
   setIntendedMediaId(id: string, mediaId: string): Promise<void>;
   /** The claimed `complete` registered `mediaId`: the memo, its window, the part rows gone. */
   finishCompletion(id: string, mediaId: string, at: number, expiresAt: number): Promise<void>;
-  /** Gives a claim back (a `complete` that failed); a no-op when `bootId` no longer holds it. */
-  releaseCompletion(id: string, bootId: number): Promise<void>;
+  /**
+   * Gives a claim back (a `complete` that failed); a no-op when `bootId` no longer holds it.
+   * Returns whether a claim of `bootId` was there to give back.
+   */
+  releaseCompletion(id: string, bootId: number): Promise<boolean>;
   /** Deletes the session and its part rows, unless a live boot is completing it or `guard` keeps it. */
   remove(id: string, guard?: RemoveGuard): Promise<RemoveOutcome>;
   /** The sessions past their effective expiry at `now`. */
@@ -183,7 +194,8 @@ export function judgeCaps(
   let ownerStaged = 0;
   for (const s of rows) {
     if (s.completed || effectiveSessionExpiry(s, caps.emptyTtlMs) <= caps.now) continue;
-    staged += s.totalBytes;
+    // A row still awaiting its budget (it may vanish at once) weighs on its own opener only.
+    if (!s.budgetPending || s.ownerId === ownerId) staged += s.totalBytes;
     if (s.ownerId === ownerId) {
       open += 1;
       ownerStaged += s.totalBytes;
@@ -241,6 +253,11 @@ export class MemoryUploadSessionStore implements UploadSessionStore {
       .sort((a, b) => a.index - b.index);
   }
 
+  async settleBudget(id: string): Promise<void> {
+    const s = this.sessions.get(id);
+    if (s) s.budgetPending = false;
+  }
+
   async touch(id: string): Promise<void> {
     const s = this.sessions.get(id);
     if (s && !s.completed) s.touched = true;
@@ -288,9 +305,11 @@ export class MemoryUploadSessionStore implements UploadSessionStore {
     this.parts.set(id, new Map());
   }
 
-  async releaseCompletion(id: string, bootId: number): Promise<void> {
+  async releaseCompletion(id: string, bootId: number): Promise<boolean> {
     const s = this.sessions.get(id);
-    if (s && s.completingBoot === bootId) s.completingBoot = null;
+    if (!s || s.completingBoot !== bootId) return false;
+    s.completingBoot = null;
+    return true;
   }
 
   async remove(id: string, guard: RemoveGuard = {}): Promise<RemoveOutcome> {

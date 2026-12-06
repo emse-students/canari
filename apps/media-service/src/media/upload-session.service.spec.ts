@@ -33,7 +33,7 @@ import {
   PayloadTooLargeException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { PART_MAX_BYTES } from './upload-session';
+import { PART_MAX_BYTES, UPLOAD_COMPLETING } from './upload-session';
 import { erasedOwnerKey } from './erased-owners';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -105,6 +105,8 @@ interface Rig {
   registered: Array<{ id: string; size: number }>;
   /** Every warning either service logged: a swallowed cleanup failure is visible to a test. */
   warned: string[];
+  /** Every error the session service logged: a swallowed failure is visible to a test. */
+  errored: string[];
 }
 
 function objectStore(): ObjectStore {
@@ -124,6 +126,7 @@ function objectStore(): ObjectStore {
 function rig(backend = new MemoryIndexBackend<object>(), store: ObjectStore = objectStore()): Rig {
   const registered: Rig['registered'] = [];
   const warned: string[] = [];
+  const errored: string[] = [];
   const recordWarn = (msg: string) => void warned.push(msg);
   const media = Object.create(MediaService.prototype) as InstanceType<typeof MediaService>;
   const meta = memoryIndex<object>({}, {}, backend);
@@ -166,7 +169,8 @@ function rig(backend = new MemoryIndexBackend<object>(), store: ObjectStore = ob
   (svc as unknown as { logger: unknown }).logger = {
     log: () => {},
     warn: recordWarn,
-    error: () => {},
+    error: (msg: string) => void errored.push(msg),
+    debug: () => {},
   };
   const real = media.registerUpload.bind(media);
   media.registerUpload = (async (
@@ -197,6 +201,7 @@ function rig(backend = new MemoryIndexBackend<object>(), store: ObjectStore = ob
     },
     registered,
     warned,
+    errored,
   };
 }
 
@@ -490,21 +495,67 @@ describe('complete', () => {
     expect(r.stored).toHaveLength(0);
   });
 
-  it('is idempotent: a later repeat answers the same id and stores once; one racing it is 409', async () => {
+  it('is idempotent: a later repeat answers the same id and stores once', async () => {
     const r = rig();
     const s = await open(r, 'alice', 3000);
     await fillAll(r, s);
-    const g = gateStore(r);
-    const first = r.svc.complete('alice', s.uploadId);
-    await g.inside;
-    // A second `complete` while the first runs: the session is claimed by a live boot.
-    await expect(r.svc.complete('alice', s.uploadId)).rejects.toThrow(ConflictException);
-    g.release();
-    const a = await first;
+    const a = await r.svc.complete('alice', s.uploadId);
     const c = await r.svc.complete('alice', s.uploadId);
     expect(c.mediaId).toBe(a.mediaId);
     expect(r.stored).toHaveLength(1);
     expect(await r.svc.status('alice', s.uploadId)).toMatchObject({ mediaId: a.mediaId });
+  });
+
+  it('a second complete racing the first ON THE SAME REPLICA awaits it and answers the same id (never a 409)', async () => {
+    const r = rig();
+    const s = await open(r, 'alice', 3000, 1024, 'chat-reel');
+    await fillAll(r, s);
+    const g = gateStore(r);
+    const first = r.svc.complete('alice', s.uploadId);
+    await g.inside;
+    const second = r.svc.complete('alice', s.uploadId);
+    const third = r.svc.complete('alice', s.uploadId);
+    await tick();
+    g.release();
+    const [a, b, c] = await Promise.all([first, second, third]);
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+    expect(r.stored).toHaveLength(1);
+    expect(r.registered).toHaveLength(1);
+    expect(await reserved(r)).toBe(0);
+  });
+
+  it('a racing complete shares the failure of the first, and a later one starts afresh', async () => {
+    const r = rig();
+    const s = await open(r, 'alice', 3000);
+    await fillAll(r, s);
+    r.store.failStore.value = true;
+    const g = gateStore(r);
+    const first = r.svc.complete('alice', s.uploadId);
+    await g.inside;
+    const second = r.svc.complete('alice', s.uploadId);
+    g.release();
+    await expect(first).rejects.toThrow(HttpException);
+    await expect(second).rejects.toThrow(HttpException);
+    r.store.failStore.value = false;
+    await expect(r.svc.complete('alice', s.uploadId)).resolves.toBeDefined();
+  });
+
+  it('a complete racing one on ANOTHER replica is a 409 carrying the typed code, never a message to parse', async () => {
+    const one = rig();
+    const s = await open(one, 'alice', 3000);
+    await fillAll(one, s);
+    const two = replicaOf(one);
+    const g = gateStore(one);
+    const first = one.svc.complete('alice', s.uploadId);
+    await g.inside;
+    const err = await two.svc.complete('alice', s.uploadId).catch((e: HttpException) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect((err as HttpException).getResponse()).toMatchObject({ code: UPLOAD_COMPLETING });
+    g.release();
+    const { mediaId } = await first;
+    // Once the first one wrote its memo, the other replica answers it.
+    expect(await two.svc.complete('alice', s.uploadId)).toEqual({ mediaId });
   });
 
   it('a store failure leaves the session open and completable, its reservation held', async () => {
@@ -550,7 +601,7 @@ describe('a claim belongs to a LIVE boot: a dead one is taken over, never waited
     expect(await reserved(two)).toBe(0);
   });
 
-  it('a live claim refuses a part (409) and a cancel (409), and the part it lost is deleted', async () => {
+  it('a live claim refuses a part (409) and a cancel (409), both typed, and the part it lost is deleted', async () => {
     const r = rig();
     const s = await open(r, 'alice', 3000, 1024, 'chat-reel');
     await fillAll(r, s);
@@ -558,11 +609,16 @@ describe('a claim belongs to a LIVE boot: a dead one is taken over, never waited
     const done = r.svc.complete('alice', s.uploadId);
     await g.inside;
     const staged = r.staged.length;
-    await expect(put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0))).rejects.toThrow(
-      ConflictException
+    const completing = { code: UPLOAD_COMPLETING };
+    const part = await put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0)).catch(
+      (e: HttpException) => e
     );
+    expect(part).toBeInstanceOf(ConflictException);
+    expect((part as HttpException).getResponse()).toMatchObject(completing);
     expect(r.staged).toHaveLength(staged);
-    await expect(r.svc.cancel('alice', s.uploadId)).rejects.toThrow(ConflictException);
+    const cancel = await r.svc.cancel('alice', s.uploadId).catch((e: HttpException) => e);
+    expect(cancel).toBeInstanceOf(ConflictException);
+    expect((cancel as HttpException).getResponse()).toMatchObject(completing);
     g.release();
     const { mediaId } = await done;
     expect(r.stored[0].bytes.equals(s.blob)).toBe(true);
@@ -580,6 +636,82 @@ describe('a claim belongs to a LIVE boot: a dead one is taken over, never waited
     );
     expect(err).toBeInstanceOf(ConflictException);
     expect(r.staged).toEqual([]);
+  });
+});
+
+describe('a claim this boot could not give back is recovered by a fact, never waited for', () => {
+  /** A store whose first releaseCompletion fails, as a database blip after a failed store. */
+  function failReleaseOnce(r: Rig) {
+    const sessions = r.backend.sessions;
+    const real = sessions.releaseCompletion.bind(sessions);
+    let failed = false;
+    sessions.releaseCompletion = async (id: string, bootId: number) => {
+      if (!failed) {
+        failed = true;
+        throw new Error('database blip');
+      }
+      return real(id, bootId);
+    };
+  }
+
+  /** A session whose complete failed at the store and whose claim could not be given back. */
+  async function stuck() {
+    const r = rig();
+    const s = await open(r, 'alice', 3000, 1024, 'chat-reel');
+    await fillAll(r, s);
+    failReleaseOnce(r);
+    r.store.failStore.value = true;
+    await expect(r.svc.complete('alice', s.uploadId)).rejects.toThrow(HttpException);
+    r.store.failStore.value = false;
+    // THE FAILURE BRANCH IS LOUD AND THE CLAIM STILL NAMES THIS (LIVE) BOOT.
+    expect(r.errored.some((m) => m.includes('was not given back'))).toBe(true);
+    expect(row(r, s.uploadId).completingBoot).toBe(r.meta.liveBootId);
+    return { r, s };
+  }
+
+  it('the next complete of the same replica takes its own leftover back and completes', async () => {
+    const { r, s } = await stuck();
+    const { mediaId } = await r.svc.complete('alice', s.uploadId);
+    expect(r.stored).toEqual([{ id: mediaId, bytes: s.blob }]);
+    expect(r.warned.some((m) => m.includes('freed a claim this boot left behind'))).toBe(true);
+  });
+
+  it('the next part takes it back, so the member can go on', async () => {
+    const { r, s } = await stuck();
+    await expect(put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0))).resolves.toBeDefined();
+    expect(row(r, s.uploadId).completingBoot).toBeNull();
+  });
+
+  it('a cancel takes it back, so the session is not stuck until a restart', async () => {
+    const { r, s } = await stuck();
+    await r.svc.cancel('alice', s.uploadId);
+    expect(r.backend.sessions.sessions.has(s.uploadId)).toBe(false);
+    expect(await reserved(r)).toBe(0);
+  });
+
+  it("never frees ANOTHER live replica's claim: its part is still refused", async () => {
+    const one = rig();
+    const s = await open(one, 'alice', 3000);
+    await fillAll(one, s);
+    const g = gateStore(one);
+    const done = one.svc.complete('alice', s.uploadId);
+    await g.inside;
+    const two = replicaOf(one);
+    await expect(put(two, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0))).rejects.toThrow(
+      ConflictException
+    );
+    expect(row(one, s.uploadId).completingBoot).toBe(one.meta.liveBootId);
+    g.release();
+    await done;
+  });
+
+  it('a complete whose claim cannot be freed is not retried for ever: the refusal stands', async () => {
+    const { r, s } = await stuck();
+    // Another boot now holds a LIVE claim: this replica must not touch it.
+    const other = replicaOf(r);
+    row(r, s.uploadId).completingBoot = other.meta.liveBootId;
+    await expect(r.svc.complete('alice', s.uploadId)).rejects.toThrow(ConflictException);
+    expect(row(r, s.uploadId).completingBoot).toBe(other.meta.liveBootId);
   });
 });
 
@@ -624,6 +756,9 @@ describe('an upload session of an erased owner', () => {
   async function filled(r: Rig, owner: string, cls?: 'chat-reel') {
     const s = await open(r, owner, 3000, 1024, cls);
     await fillAll(r, s, owner);
+    // The erasure that follows must be dated AFTER the opening, to the millisecond that
+    // `openedBeforeTheErasure` compares: a tick of real time orders them, whatever the machine's speed.
+    await new Promise((resolve) => setTimeout(resolve, 3));
     return s;
   }
   /** A staging removal that failed is a WARN: asserted first, so it is what fails. */
@@ -898,6 +1033,24 @@ describe('the staging sweep judges an object by its SESSION', () => {
 });
 
 describe('the staging a build before slice 3 left on the replica volume', () => {
+  it('never removes a DIRECTORY that has a matching name, nor what is in it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-dir-'));
+    try {
+      const id = '33333333-3333-4333-8333-333333333333';
+      await fs.mkdirp(path.join(dir, id + '.data'));
+      await fs.writeFile(path.join(dir, id + '.data', 'precious'), 'x');
+      await fs.writeFile(path.join(dir, id + '.json'), 'x');
+      process.env.MEDIA_UPLOAD_SESSION_DIR = dir;
+      const r = rig();
+      await r.svc.onModuleInit();
+      expect((await fs.readdir(dir)).sort()).toEqual([id + '.data']);
+      expect(await fs.pathExists(path.join(dir, id + '.data', 'precious'))).toBe(true);
+      expect(r.warned.some((m) => m.includes('is not a file'))).toBe(true);
+    } finally {
+      await fs.remove(dir);
+    }
+  });
+
   afterEach(() => {
     delete process.env.MEDIA_UPLOAD_SESSION_DIR;
   });
@@ -916,6 +1069,108 @@ describe('the staging a build before slice 3 left on the replica volume', () => 
     } finally {
       await fs.remove(dir);
     }
+  });
+});
+
+describe('a session whose budget is still to be reserved weighs on its opener only', () => {
+  const caps = {
+    maxOpenPerOwner: 4,
+    maxStagedBytes: 1500,
+    maxOwnerStagedBytes: 10_000,
+    emptyTtlMs: 60_000,
+  };
+  const pending = (id: string, owner: string, bytes: number): StoredSession => ({
+    id,
+    ownerId: owner,
+    totalBytes: bytes,
+    partBytes: 1024,
+    createdAt: 1,
+    expiresAt: 1_000_000,
+    touched: false,
+    completingBoot: null,
+    budgetPending: true,
+  });
+
+  it("does not use up another member's share of the staging cap, and does use the opener's own count", async () => {
+    const store = rig().backend.sessions;
+    const a = '44444444-4444-4444-8444-444444444444';
+    expect(await store.insertUnderCaps(pending(a, 'alice', 1000), { ...caps, now: 2 })).toBeNull();
+    // Bob is not refused by a row that may vanish at once ...
+    const b = '55555555-5555-4555-8555-555555555555';
+    expect(await store.insertUnderCaps(pending(b, 'bob', 1000), { ...caps, now: 2 })).toBeNull();
+    // ... while Alice's own second init counts her pending one.
+    const a2 = '66666666-6666-4666-8666-666666666666';
+    expect(
+      await store.insertUnderCaps(pending(a2, 'alice', 600), { ...caps, now: 2 })
+    ).toMatchObject({
+      cap: 'staging',
+    });
+  });
+
+  it('weighs on every member once its budget is settled', async () => {
+    const store = rig().backend.sessions;
+    const a = '44444444-4444-4444-8444-444444444444';
+    await store.insertUnderCaps(pending(a, 'alice', 1000), { ...caps, now: 2 });
+    await store.settleBudget(a);
+    const b = '55555555-5555-4555-8555-555555555555';
+    expect(await store.insertUnderCaps(pending(b, 'bob', 1000), { ...caps, now: 2 })).toMatchObject(
+      {
+        cap: 'staging',
+      }
+    );
+  });
+
+  it('is settled by init once the budget is reserved, and removed when it is refused', async () => {
+    const r = rig();
+    const s = await open(r, 'alice', 3000, 1024, 'chat-reel');
+    expect(row(r, s.uploadId).budgetPending).toBe(false);
+    await expect(open(r, 'alice', 120_000, 4096, 'chat-reel')).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(r.backend.sessions.sessions.size).toBe(1);
+  });
+});
+
+describe('the memory a part holds is bounded by a budget over all the parts in flight', () => {
+  afterEach(() => {
+    delete process.env.MEDIA_UPLOAD_PART_BUFFER_BYTES;
+  });
+
+  it('a part over the budget waits UNREAD for a part to be stored, then goes', async () => {
+    // Room for one 1 KiB part (2 KiB counted: the chunks, then the joined copy).
+    process.env.MEDIA_UPLOAD_PART_BUFFER_BYTES = '2048';
+    const r = rig();
+    const s = await open(r, 'alice', 3000);
+    const slow = new Readable({ read() {} });
+    const first = r.svc.putPart('alice', s.uploadId, 0, slow, 1024);
+    await tick();
+    let secondRead = false;
+    const body = new Readable({
+      read() {
+        secondRead = true;
+        this.push(sliceOf(s.blob, 1024, 1));
+        this.push(null);
+      },
+    });
+    const second = r.svc.putPart('alice', s.uploadId, 1, body, 1024);
+    await tick();
+    await tick();
+    expect(secondRead).toBe(false);
+    slow.push(sliceOf(s.blob, 1024, 0));
+    slow.push(null);
+    await Promise.all([first, second]);
+    expect(secondRead).toBe(true);
+    expect((await r.svc.status('alice', s.uploadId)).received).toEqual([0, 1]);
+  });
+
+  it('gives its room back when the part fails, so the next part is not stuck behind it', async () => {
+    process.env.MEDIA_UPLOAD_PART_BUFFER_BYTES = '2048';
+    const r = rig();
+    const s = await open(r, 'alice', 3000);
+    await expect(put(r, 'alice', s.uploadId, 0, Buffer.alloc(10), 1024)).rejects.toThrow(
+      HttpException
+    );
+    await expect(put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0))).resolves.toBeDefined();
   });
 });
 
@@ -1071,8 +1326,12 @@ describe('crash windows inside complete', () => {
     };
     const { mediaId } = await first.svc.complete('alice', s.uploadId);
     sessions.finishCompletion = real;
-    // The member was answered, and the parts were KEPT because the memo is not durable.
+    // The member was answered, the failure is loud, and the parts were KEPT: the memo is not durable.
+    expect(first.errored.some((m) => m.includes('its memo was not written'))).toBe(true);
     expect(first.staged).toHaveLength(s.totalParts);
+    // THE BYTES COUNT ONCE: the reservation went with the entry's registration, so a memo that
+    // failed leaves no reservation next to the entry the session registered.
+    expect(await reserved(first)).toBe(0);
 
     const second = replicaOf(first, true);
     expect(await second.svc.complete('alice', s.uploadId)).toEqual({ mediaId });

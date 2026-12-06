@@ -20,7 +20,8 @@
 -- completed - the same kind of fact as a free liveness lock.
 --
 -- ADDITIVE ONLY: two new tables, their index, one new NULLABLE column on a table of migration 002 (a
--- catalogue change, no rewrite: no default). The previous release never reads any of it.
+-- catalogue change, no rewrite: no default) and `media_upload_sessions.budget_pending` (a boolean with a
+-- constant default, also a catalogue change). The previous release never reads any of it.
 --
 -- LOCKS: `ADD COLUMN` takes media_upload_ledger's ACCESS EXCLUSIVE lock for a catalogue write; the
 -- table only holds what is in flight. `lock_timeout` bounds the wait for it.
@@ -60,3 +61,10 @@ CREATE TABLE IF NOT EXISTS media_upload_session_parts (
 );
 
 ALTER TABLE media_upload_ledger ADD COLUMN IF NOT EXISTS session_id uuid;
+
+-- `budget_pending`: true from the insert until the daily budget is reserved (an `init` inserts the row
+-- FIRST, because the reservation is the session's and a ledger section deletes one whose session has
+-- no row). Such a row weighs on its opener's caps only, so a budget that is then refused never costs
+-- another member any staging room. Its own statement, so a local estate that already replayed an
+-- earlier form of this file gets the column too.
+ALTER TABLE media_upload_sessions ADD COLUMN IF NOT EXISTS budget_pending boolean NOT NULL DEFAULT false;

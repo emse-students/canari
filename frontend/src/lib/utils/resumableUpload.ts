@@ -46,7 +46,12 @@ import {
 } from '$lib/mediaSegmented';
 import { generateMediaCek, generateMediaIv, hexDecode, hexEncode } from '$lib/mediaCrypto';
 import { MEDIA_REQUEST_BODY_BUDGET_BYTES } from '$lib/utils/mediaRequestLimits';
-import { uploadRefusalCause, uploadRefusalFrom } from '$lib/utils/mediaErrors';
+import {
+  UPLOAD_COMPLETING,
+  refusalCodeOf,
+  uploadRefusalCause,
+  uploadRefusalFrom,
+} from '$lib/utils/mediaErrors';
 import { responseOrigin } from '$lib/utils/apiRefusal';
 import { UploadAbortedError, type XhrUploadOptions } from '$lib/utils/uploadXhr';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -510,6 +515,24 @@ export async function uploadResumable(
           };
         }
         if (!sessionAnswered(res, 404, 409)) await answer(res, 'upload session complete failed');
+        // BEING COMPLETED ELSEWHERE is an answer by its `code`, never by its message: every part is
+        // held and a re-read would find the same session, so the rounds are not burnt on it. The
+        // attempt ends with the 409 (retried with backoff, the session kept); the next one reads the
+        // memo's mediaId once that completion has written it.
+        if (
+          res.status === 409 &&
+          refusalCodeOf(
+            await res
+              .clone()
+              .text()
+              .catch(() => '')
+          ) === UPLOAD_COMPLETING
+        ) {
+          log(
+            `[UPLOAD-RESUME] session ${state.uploadId} is being completed by another replica - keeping it for the next attempt`
+          );
+          throw await uploadRefusalFrom(res, 'upload session is being completed');
+        }
         log(`[UPLOAD-RESUME] complete answered ${res.status} - re-reading the session`);
       }
       if (round >= RESUMABLE_MAX_ROUNDS) {

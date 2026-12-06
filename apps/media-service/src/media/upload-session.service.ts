@@ -56,6 +56,7 @@ import {
   PART_MIN_BYTES,
   SEGMENTED_HEADER_BYTES,
   SINGLE_BLOCK_ENCODING,
+  UPLOAD_COMPLETING,
   declaredBlobShape,
   effectiveSessionExpiry,
   expectedPartLength,
@@ -69,10 +70,12 @@ import {
   stagingPrefixOf,
   type CapRefusal,
   type PartOutcome,
+  type RemoveGuard,
   type StoredSession,
   type UploadSessionStore,
 } from './upload-session-store';
 import { OwnerErasedException } from './erased-owners';
+import { ByteBudget } from './byte-budget';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
@@ -117,6 +120,15 @@ function endOfPipe(): Writable {
   });
 }
 
+/** The 409 of a session another replica is completing: typed by `code`, never by its message. */
+function completingConflict(): ConflictException {
+  return new ConflictException({
+    statusCode: HttpStatus.CONFLICT,
+    message: 'Upload is being completed',
+    code: UPLOAD_COMPLETING,
+  });
+}
+
 @Injectable()
 export class UploadSessionService implements OnModuleInit {
   private readonly logger = new Logger(UploadSessionService.name);
@@ -138,6 +150,24 @@ export class UploadSessionService implements OnModuleInit {
    * either for a day.
    */
   private readonly emptyTtlMs = positiveIntEnv('MEDIA_UPLOAD_SESSION_EMPTY_TTL_MS', 15 * 60 * 1000);
+  /**
+   * What the parts being received may hold in memory at once. The S3 client reads a body of this
+   * size whole into one buffer to sign it (a stream would not change that), so a part is buffered
+   * whole - at most 8 MiB, twice over for the instant its chunks are joined - and the bound that
+   * keeps the heap flat is HOW MANY parts are buffered, here: a part over the budget waits (its body
+   * unread, so the sender is held back by TCP) for another to be stored. 128 MiB = eight 8 MiB parts.
+   */
+  private readonly partBuffers = new ByteBudget(
+    positiveIntEnv('MEDIA_UPLOAD_PART_BUFFER_BYTES', 128 * 1024 * 1024)
+  );
+  /**
+   * The `complete`s running in THIS process, by session: a second one for the same session awaits the
+   * first and answers what it answers (the memo's `mediaId`) instead of being refused. Set in the
+   * same synchronous run that finds it empty, so two cannot both start.
+   */
+  private readonly completions = new Map<string, Promise<{ mediaId: string }>>();
+  /** Serialises the claim step and the reclaim of a stale claim, per session, in this process. */
+  private readonly claimLocks = new Map<string, Promise<void>>();
   /** The per-replica directory a build before slice 3 staged into; emptied once at boot. */
   private readonly legacyDir = process.env.MEDIA_UPLOAD_SESSION_DIR
     ? path.resolve(process.env.MEDIA_UPLOAD_SESSION_DIR)
@@ -180,7 +210,14 @@ export class UploadSessionService implements OnModuleInit {
     for (const name of names) {
       if (!LEGACY_SESSION_FILE.test(name)) continue;
       try {
-        await fs.remove(path.join(this.legacyDir, name));
+        const file = path.join(this.legacyDir, name);
+        // Only a regular file: a directory (or a link) with a matching name is never removed, and
+        // never recursively.
+        if (!(await fs.lstat(file)).isFile()) {
+          this.logger.warn(`[SESSIONS] legacy staging entry ${name} is not a file, left as it is`);
+          continue;
+        }
+        await fs.remove(file);
         removed += 1;
       } catch (err) {
         this.logger.warn(`[SESSIONS] legacy staging file ${name} not removed: ${String(err)}`);
@@ -257,6 +294,8 @@ export class UploadSessionService implements OnModuleInit {
       expiresAt: now + this.ttlMs,
       touched: false,
       completingBoot: null,
+      // Counted against its opener only until the budget below has been reserved.
+      budgetPending: true,
     };
     // The caps are judged and the row inserted under ONE lock, every replica's sessions counted.
     let refused: CapRefusal;
@@ -281,6 +320,15 @@ export class UploadSessionService implements OnModuleInit {
     } catch (err) {
       await this.removeRow(session.id, 'its budget was refused');
       throw err;
+    }
+    try {
+      await this.store.settleBudget(session.id);
+    } catch (err) {
+      // The budget is reserved and the session is real: only its weight on OTHER members' staging
+      // cap is missing, until it ends. The opener is answered.
+      this.logger.error(
+        `Upload session ${session.id}: its budget was reserved but not marked, it stays off other members' staging cap until it ends: ${String(err)}`
+      );
     }
     this.logger.log(
       `Upload session ${session.id} opened by ${ownerId}: ${total} bytes in ${totalParts} part(s) of ${part} (class=${input.retentionClass ?? 'unclassified'}, ${shape.headerHex ? 'segmented-v1' : SINGLE_BLOCK_ENCODING})`
@@ -362,6 +410,75 @@ export class UploadSessionService implements OnModuleInit {
 
     // A part STARTED: the session is held for its whole window from now, even if this one fails.
     await this.store.touch(id);
+    // Room for the part in memory BEFORE a byte is read, twice over: the chunks, then the joined copy.
+    if (this.partBuffers.inUse + expected * 2 > this.partBuffers.capacity) {
+      this.logger.debug(
+        `Part ${idx} of session ${id} waits for buffer room (${this.partBuffers.inUse} of ${this.partBuffers.capacity} bytes held, ${this.partBuffers.waiting} waiting)`
+      );
+    }
+    const releaseBuffer = await this.partBuffers.acquire(expected * 2);
+    const key = stagingPartKey(id, idx);
+    let headHex: string | null;
+    try {
+      headHex = await this.bufferAndStore(id, idx, key, body, expected);
+    } finally {
+      releaseBuffer();
+    }
+    let outcome = await this.record(id, idx, key, headHex);
+    if ('why' in outcome && outcome.why === 'completing' && (await this.reclaimOwnStaleClaim(id))) {
+      // The claim was this process's own and nobody here is completing: it is given back, once.
+      outcome = await this.record(id, idx, key, headHex);
+    }
+    if ('why' in outcome) {
+      // Closed while the bytes travelled: the object this PUT wrote is nobody's, deleted here.
+      await this.deleteStagedQuietly([key], `part ${idx} of the ${outcome.why} session ${id}`);
+      if (outcome.why === 'gone') {
+        this.logger.warn(`Part ${idx} of session ${id} arrived after the session ended`);
+        throw new ConflictException('Upload session was closed');
+      }
+      this.logger.warn(`Part ${idx} of session ${id} refused: the session is ${outcome.why}`);
+      if (outcome.why === 'completing') throw completingConflict();
+      throw new ConflictException('Upload already completed');
+    }
+    if (outcome.replaced) {
+      this.logger.log(`Part ${idx} of session ${id} re-sent: the earlier copy is replaced`);
+      await this.deleteStagedQuietly(
+        [outcome.replaced],
+        `the replaced part ${idx} of session ${id}`
+      );
+    }
+    const now = await this.store.get(id);
+    return { index: idx, receivedCount: now?.parts.length ?? 0 };
+  }
+
+  /** Records a stored part; a failure deletes its object and answers 500 (the part is sent again). */
+  private async record(
+    id: string,
+    idx: number,
+    key: string,
+    headHex: string | null
+  ): Promise<PartOutcome> {
+    try {
+      return await this.store.recordPart(id, { index: idx, key, headHex });
+    } catch (err) {
+      this.logger.error(`Part ${idx} of session ${id} could not be recorded: ${String(err)}`);
+      await this.deleteStagedQuietly([key], `the unrecorded part ${idx} of session ${id}`);
+      throw new InternalServerErrorException('Could not record the part');
+    }
+  }
+
+  /**
+   * Reads one part's body, held to its exact length, and stores it as the object `key`; the part's
+   * memory is held (and the caller's budget kept) only for this call. Returns part 0's first 20
+   * bytes as hex, null for any other part.
+   */
+  private async bufferAndStore(
+    id: string,
+    idx: number,
+    key: string,
+    body: Readable,
+    expected: number
+  ): Promise<string | null> {
     const guard = new PartGuard(expected);
     try {
       await pipeline(body, guard, endOfPipe());
@@ -391,7 +508,6 @@ export class UploadSessionService implements OnModuleInit {
       );
     }
     const data = Buffer.concat(guard.chunks, guard.bytes);
-    const key = stagingPartKey(id, idx);
     try {
       await this.storage.putStagedPart(key, data);
     } catch (err) {
@@ -399,36 +515,7 @@ export class UploadSessionService implements OnModuleInit {
       await this.deleteStagedQuietly([key], `the failed part ${idx} of session ${id}`);
       throw new InternalServerErrorException('Could not store the part');
     }
-    const headHex = idx === 0 ? data.subarray(0, SEGMENTED_HEADER_BYTES).toString('hex') : null;
-    let outcome: PartOutcome;
-    try {
-      outcome = await this.store.recordPart(id, { index: idx, key, headHex });
-    } catch (err) {
-      this.logger.error(`Part ${idx} of session ${id} could not be recorded: ${String(err)}`);
-      await this.deleteStagedQuietly([key], `the unrecorded part ${idx} of session ${id}`);
-      throw new InternalServerErrorException('Could not record the part');
-    }
-    if ('why' in outcome) {
-      // Closed while the bytes travelled: the object this PUT wrote is nobody's, deleted here.
-      await this.deleteStagedQuietly([key], `part ${idx} of the ${outcome.why} session ${id}`);
-      if (outcome.why === 'gone') {
-        this.logger.warn(`Part ${idx} of session ${id} arrived after the session ended`);
-        throw new ConflictException('Upload session was closed');
-      }
-      this.logger.warn(`Part ${idx} of session ${id} refused: the session is ${outcome.why}`);
-      throw new ConflictException(
-        outcome.why === 'completed' ? 'Upload already completed' : 'Upload is being completed'
-      );
-    }
-    if (outcome.replaced) {
-      this.logger.log(`Part ${idx} of session ${id} re-sent: the earlier copy is replaced`);
-      await this.deleteStagedQuietly(
-        [outcome.replaced],
-        `the replaced part ${idx} of session ${id}`
-      );
-    }
-    const now = await this.store.get(id);
-    return { index: idx, receivedCount: now?.parts.length ?? 0 };
+    return idx === 0 ? data.subarray(0, SEGMENTED_HEADER_BYTES).toString('hex') : null;
   }
 
   /** The server's fact: which parts it holds. Also answers a completed session with its memo. */
@@ -486,7 +573,12 @@ export class UploadSessionService implements OnModuleInit {
     await this.dispose(id, 'refused');
   }
 
-  /** The body of {@link complete}, run as an admitted upload. */
+  /**
+   * The body of {@link complete}, run as an admitted upload. A `complete` already running in THIS
+   * process for the session is AWAITED: a client whose answer was lost (or two taps) gets the same
+   * `mediaId`, never a 409 it would have to retry. Only a completion on ANOTHER replica is refused,
+   * with the typed 409 ({@link UPLOAD_COMPLETING}).
+   */
   private async completeAdmitted(
     ownerId: string,
     id: string,
@@ -501,8 +593,29 @@ export class UploadSessionService implements OnModuleInit {
       'upload session complete',
       seen.createdAt
     );
+    // From here to the `set` there is no await: two calls cannot both find the map empty.
+    const running = this.completions.get(id);
+    if (running) {
+      this.logger.log(`Upload session ${id}: a complete is already running here, awaiting it`);
+      return { ...(await running) };
+    }
+    const run = this.runCompletion(ownerId, id, issuedAt);
+    this.completions.set(id, run);
+    const forget = () => {
+      if (this.completions.get(id) === run) this.completions.delete(id);
+    };
+    run.then(forget, forget);
+    return run;
+  }
+
+  /** Claims the session with this boot and assembles it; the claim is given back when it ends. */
+  private async runCompletion(
+    ownerId: string,
+    id: string,
+    issuedAt: number | undefined
+  ): Promise<{ mediaId: string }> {
     const bootId = this.meta.liveBootId;
-    const claim = await this.store.claimCompletion(id, bootId);
+    const claim = await this.claim(id, bootId);
     if ('why' in claim) {
       if (claim.why === 'completed' && claim.session?.completed) {
         this.logger.log(
@@ -512,18 +625,81 @@ export class UploadSessionService implements OnModuleInit {
       }
       if (claim.why === 'gone') throw new NotFoundException('Upload session not found or expired');
       this.logger.warn(`Upload session ${id}: complete refused, another replica is completing it`);
-      throw new ConflictException('Upload is being completed');
+      throw completingConflict();
     }
     try {
       return await this.assemble(ownerId, claim.session, claim.parts, issuedAt);
     } finally {
       // A no-op once the completion is written (the claim is cleared with it).
       await this.store.releaseCompletion(id, bootId).catch((err) => {
+        // Not a dead end: the claim names THIS boot, and the next call here that meets it (a part,
+        // a cancel, the next `complete`) finds nothing running in this process and gives it back.
         this.logger.error(
-          `Upload session ${id}: its completion claim was not given back - it is free once this boot stops: ${String(err)}`
+          `Upload session ${id}: its completion claim was not given back - this replica's next call on the session gives it back: ${String(err)}`
         );
       });
     }
+  }
+
+  /**
+   * Claims the session for `bootId`. A claim this very boot still holds, with no `complete` running
+   * here (the call that made it ended and could not give it back), is a leftover: it is given back
+   * and the claim retried once.
+   */
+  private async claim(id: string, bootId: number) {
+    return this.withClaimLock(id, async () => {
+      let claim = await this.store.claimCompletion(id, bootId);
+      if ('why' in claim && claim.why === 'completing') {
+        // Whoever else claimed it, `releaseCompletion` leaves it alone: it only frees this boot's.
+        if (await this.store.releaseCompletion(id, bootId)) {
+          this.logger.warn(
+            `Upload session ${id}: freed a claim this boot left behind, claiming again`
+          );
+          claim = await this.store.claimCompletion(id, bootId);
+        }
+      }
+      return claim;
+    });
+  }
+
+  /**
+   * Gives back a claim THIS boot may still hold on `id` when no `complete` runs in this process:
+   * the leftover of a release that failed. Returns whether a claim was freed, so the caller tries again. A claim of
+   * another live boot is untouched ({@link UploadSessionStore.releaseCompletion} frees only this one's).
+   */
+  private async reclaimOwnStaleClaim(id: string): Promise<boolean> {
+    return this.withClaimLock(id, async () => {
+      if (this.completions.has(id)) return false;
+      try {
+        const freed = await this.store.releaseCompletion(id, this.meta.liveBootId);
+        if (freed) {
+          this.logger.warn(
+            `Upload session ${id}: freed a claim this boot left behind, no complete runs here`
+          );
+        }
+        return freed;
+      } catch (err) {
+        this.logger.error(
+          `Upload session ${id}: the leftover claim could not be freed: ${String(err)}`
+        );
+        return false;
+      }
+    });
+  }
+
+  /** Runs `fn` after every earlier claim step of the same session in this process. */
+  private async withClaimLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const before = this.claimLocks.get(id) ?? Promise.resolve();
+    const done = before.then(fn, fn);
+    const tail = done.then(
+      () => undefined,
+      () => undefined
+    );
+    this.claimLocks.set(id, tail);
+    void tail.then(() => {
+      if (this.claimLocks.get(id) === tail) this.claimLocks.delete(id);
+    });
+    return done;
   }
 
   /** The body of `complete`, run with the session claimed by this boot. */
@@ -580,7 +756,10 @@ export class UploadSessionService implements OnModuleInit {
       () => {},
       stamp,
       issuedAt,
-      session.createdAt
+      session.createdAt,
+      // The session's reservation is handed over in the registration's own transaction, so a
+      // memo that then fails to write never leaves the member's bytes counted twice.
+      id
     );
     const at = Date.now();
     try {
@@ -612,7 +791,7 @@ export class UploadSessionService implements OnModuleInit {
     const { session } = await this.require(ownerId, id);
     if (session.completed) throw new ConflictException('Upload already completed');
     const ended = await this.dispose(id, 'cancelled');
-    if (ended === 'completing') throw new ConflictException('Upload is being completed');
+    if (ended === 'completing') throw completingConflict();
     if (ended === 'completed') throw new ConflictException('Upload already completed');
     if (ended === 'gone') throw new NotFoundException('Upload session not found or expired');
   }
@@ -740,14 +919,16 @@ export class UploadSessionService implements OnModuleInit {
     id: string,
     why: EndCause
   ): Promise<'ended' | 'gone' | 'completing' | 'completed' | 'not-expired'> {
-    const removed = await this.store.remove(
-      id,
+    const guard: RemoveGuard =
       why === 'cancelled'
         ? { open: true }
         : why === 'expired'
           ? { expiredAt: { now: Date.now(), emptyTtlMs: this.emptyTtlMs } }
-          : {}
-    );
+          : {};
+    let removed = await this.store.remove(id, guard);
+    if ('why' in removed && removed.why === 'completing' && (await this.reclaimOwnStaleClaim(id))) {
+      removed = await this.store.remove(id, guard);
+    }
     if ('why' in removed) {
       if (removed.why === 'not-expired') {
         this.logger.log(`Upload session ${id} is no longer expired once its row was locked`);

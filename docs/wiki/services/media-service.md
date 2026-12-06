@@ -1470,15 +1470,37 @@ no session, and two replicas each judged the open-session caps on their own map.
 - `init` judges the open-session caps (four per member, the member's declared bytes, the staging
   total) and inserts the row under ONE advisory lock (`MEDIA_UPLOAD_SESSIONS_LOCK`), every replica's
   sessions counted - then reserves the budget, which refused deletes the row again. The row comes
-  first so the session-owned reservation is never read by a ledger section before its session exists;
+  first so the session-owned reservation is never read by a ledger section before its session exists.
+  **Until the budget is reserved the row is `budget_pending`** (migration 003): it weighs on its
+  OPENER's caps only (judged in `judgeCaps`), so a budget that is then refused never costs another
+  member staging room in the milliseconds before the row goes; `settleBudget` clears the flag. A row
+  left pending by a process that died there is never served (its id was never returned) and the short
+  window of an untouched session ends it;
 - `complete` CLAIMS the session: `completing_boot` = this replica's boot (slice 2's liveness lock).
   While that boot's lock is granted, a part is refused (409, its object deleted by the PUT that wrote
   it), a disposal is refused (`cancel` 409, the sweep and an expiry leave it), and a second `complete`
   is 409. Once the lock is free the process that claimed it is gone, so the next caller takes the
   claim over - a FACT, never a timer. A `complete` that fails gives its claim back in a `finally`.
-  **Changed contract, named:** two `complete`s of one session at once no longer wait for each other
-  (one process could chain them on a mutex; two replicas cannot): the second is a 409, which the client
-  already answers by re-reading the session (`resumableUpload.ts`), and a later `complete` gets the memo;
+  **Two `complete`s of one session** (review of #4509): on the SAME replica the second AWAITS the
+  first (`completions`, a map of the `complete`s running in the process, set in the synchronous run
+  that finds it empty) and answers what it answers - the memo's `mediaId`, or the same failure - so a
+  lost answer retried at once costs nothing. On ANOTHER replica it is a 409 carrying `code:
+  'upload-completing'` (`UPLOAD_COMPLETING`, never the message); the client reads the code
+  (`resumableUpload.ts`), ends the attempt with that 409 (retried with backoff, session kept, no round
+  burnt, never "session lost") and the next attempt reads the memo. A part or a cancel refused by a
+  live claim carries the same code;
+- **a claim that could not be given back is recovered by a fact.** If `releaseCompletion` fails in the
+  `finally` (logged ERROR), the claim still names a LIVE boot - this one - and would refuse everything
+  until a restart. So a call that meets a claim (the next `complete`'s claim, a part's `recordPart`, a
+  disposal) frees the claim of ITS OWN boot when no `complete` runs in this process
+  (`reclaimOwnStaleClaim`, serialised with the claim step per session by `claimLocks`) and tries
+  again once; `releaseCompletion` frees only the caller's boot, so another live replica's claim is
+  never touched, and it answers whether it freed one so only a real leftover is logged (WARN);
+- **the reservation hands over in the registration's own transaction.** `registerUpload` (given the
+  session id) releases the session's ledger rows in the section that writes the index entry
+  (`MediaIndex.releaseSessionReservations`, written with the entry's commit): the bytes count once at
+  every instant, so a `finishCompletion` that then fails (the parts are kept, a retried `complete`
+  answers the same id) leaves no reservation beside the entry for the rest of the window;
 - a part STARTED (`touched`, written before the body is read) holds the session for its whole window:
   the short window of an untouched session no longer needs the process's in-flight set to see a first
   part still arriving;
@@ -1495,11 +1517,26 @@ PUT. The admin panel counts `upload-staging/` apart (`uploadStagingCount`/`Bytes
 untracked objects.
 
 **What a part costs now.** The S3 client holds a part whole to sign it (a part is at most 8 MiB, the
-WAF invariant), where the old design streamed it through 64 KiB buffers into a file. Bounded by the
-part, not the file; the 50 MiB streaming test of the old design is gone with the file it measured.
+WAF invariant) - a stream with a known length does not change that, minio-js buffers a body no larger
+than its part size - where the old design streamed it through 64 KiB buffers into a file. Bounded by
+the part, not the file; the 50 MiB streaming test of the old design is gone with the file it measured.
+**The bound on how many** (review of #4509): a `ByteBudget` (`byte-budget.ts`,
+`MEDIA_UPLOAD_PART_BUFFER_BYTES`, default 128 MiB) is acquired BEFORE a byte of a part's body is read
+and released when it is stored, counting twice the part (its chunks, then the joined copy). A part over
+the budget waits unread - TCP holds the sender back - and is woken by a release, in arrival order; no
+timer. So the heap of the parts in flight is at most that budget, whatever the number of clients.
+
+**A `complete` cannot hang for ever on a dead store connection.** `putConcatenated` carries a progress
+watchdog (`STORE_STALL_MS`, `MEDIA_STORE_STALL_MS`, default 60 s): re-armed by every chunk read from a
+staged part and every pull of the uploader, so a slow transfer never trips it, and on silence it
+destroys the source and the downloads in flight, which fails the `complete` (retryable, claim given
+back). A timer is the one signal here: an S3 peer that died holding its socket open sends neither a byte
+nor an error, and neither minio-js nor Node ends such a request. On any failure the `getObject` streams
+still open are destroyed explicitly.
 
 **The volume.** Nothing writes `media_upload_sessions` any more. At boot the service removes the
-session files a build before this slice left there (`UploadSessionService.onModuleInit`): their
+session files a build before this slice left there (`UploadSessionService.onModuleInit`; regular files
+only, an `lstat` guard - a directory with a matching name is left alone and logged): their
 sessions are not in Postgres, no replica can serve them (their clients get a 404 and open a new
 session, the protocol's own path), and each sidecar names its owner where the erasure no longer looks.
 The mount itself goes with slice 5, with the other two. A rollback to slice 2 loses the sessions open
@@ -1529,7 +1566,13 @@ and `complete`, a part landing after a cancel deleted, the reservation surviving
 going with the session, the expiry never ending a session a live `complete` holds, the staging sweep
 deleting a gone session's objects and never a live one's, the legacy volume emptied at boot, the
 erasure cases of before (the claim makes the interleaved erasure end as `refused`), the crash windows
-(the intended id written before the store, a lost memo answering the same id). `media.service.member-budget.spec.ts`
+(the intended id written before the store, a lost memo answering the same id - and the reservation
+already handed over, counted once), a second `complete` awaited on the same replica and typed 409 on
+another, a claim whose release failed recovered by the next complete, part and cancel (and another
+replica's live claim left alone), a pending budget weighing on its opener only, the part-buffer budget
+holding a part unread, a directory of the legacy volume never removed. `storage.service.spec.ts`: the
+concatenation order, the in-flight downloads destroyed on failure, the stall ending it.
+`byte-budget.spec.ts`. `media.service.member-budget.spec.ts`
 (a session's reservation through its boot's death and its end). `media-index.integration.spec.ts`
 against a real PostgreSQL: migration 003 applied twice; six inits racing on two pools, exactly four
 open; a live claim refusing another replica's part, removal and claim, then the claiming boot's

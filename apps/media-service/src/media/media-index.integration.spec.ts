@@ -667,6 +667,7 @@ maybe('the media index on PostgreSQL', () => {
         expiresAt: now + 86_400_000,
         touched: false,
         completingBoot: null,
+        budgetPending: false,
       },
       {
         maxOpenPerOwner: 100,
@@ -877,6 +878,7 @@ maybe('the media index on PostgreSQL', () => {
             expiresAt: now + 86_400_000,
             touched: false,
             completingBoot: null,
+            budgetPending: false,
           },
           caps
         )
@@ -960,6 +962,74 @@ maybe('the media index on PostgreSQL', () => {
       expect.stringContaining('reservation(s) of ended upload session(s) released')
     );
     logged.error = [];
+  });
+
+  it('a registration hands the session reservation over in ITS OWN transaction: the bytes count once, session still open', async () => {
+    await truncate();
+    const one = await replica();
+    const id = await openSession(one, 'member', 1000);
+    const service = serviceOver(one);
+    await service.reserveUploadBudget('ephemeral', 'member', 1000, id);
+    expect(await ledgerRows()).toHaveLength(1);
+    const mediaId = randomUUID();
+    await service.registerUpload(
+      mediaId,
+      'member',
+      'ephemeral',
+      1000,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      id
+    );
+    // The session has NOT completed (its own write may still fail), yet no reservation is left
+    // beside the entry the registration wrote.
+    expect(await ledgerRows()).toEqual([]);
+    const { rows } = await admin.query<{ completed_media_id: string | null }>(
+      `SELECT completed_media_id FROM ${schema}.media_upload_sessions WHERE id = $1::uuid`,
+      [id]
+    );
+    expect(rows).toEqual([{ completed_media_id: null }]);
+    expect(await one.section(() => one.items[mediaId] !== undefined)).toBe(true);
+  });
+
+  it('a session still awaiting its budget weighs on its opener only, and releaseCompletion says whether it freed a claim', async () => {
+    await truncate();
+    const one = await replica();
+    const caps = {
+      maxOpenPerOwner: 10,
+      maxStagedBytes: 1500,
+      maxOwnerStagedBytes: Number.MAX_SAFE_INTEGER,
+      emptyTtlMs: 86_400_000,
+      now: Date.now(),
+    };
+    const draft = (owner: string, bytes: number) => ({
+      id: randomUUID(),
+      ownerId: owner,
+      totalBytes: bytes,
+      partBytes: 1024 * 1024,
+      createdAt: caps.now,
+      expiresAt: caps.now + 86_400_000,
+      touched: false,
+      completingBoot: null,
+      budgetPending: true,
+    });
+    const alice = draft('alice', 1000);
+    expect(await one.sessions.insertUnderCaps(alice, caps)).toBeNull();
+    expect(await one.sessions.insertUnderCaps(draft('bob', 1000), caps)).toBeNull();
+    expect(await one.sessions.insertUnderCaps(draft('alice', 600), caps)).toMatchObject({
+      cap: 'staging',
+    });
+    await one.sessions.settleBudget(alice.id);
+    expect(await one.sessions.insertUnderCaps(draft('carol', 1000), caps)).toMatchObject({
+      cap: 'staging',
+    });
+    const claimed = await one.sessions.claimCompletion(alice.id, one.liveBootId);
+    expect(claimed).toMatchObject({ claimed: true });
+    expect(await one.sessions.releaseCompletion(alice.id, one.liveBootId + 1)).toBe(false);
+    expect(await one.sessions.releaseCompletion(alice.id, one.liveBootId)).toBe(true);
+    expect(await one.sessions.releaseCompletion(alice.id, one.liveBootId)).toBe(false);
   });
 
   it("an orderly stop keeps the reservations of its sessions: they are the sessions', not the boot's", async () => {

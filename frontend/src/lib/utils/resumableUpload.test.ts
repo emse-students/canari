@@ -13,7 +13,7 @@ import {
   segmentedCiphertextLength,
 } from '$lib/mediaSegmented';
 import { hexDecode, hexEncode } from '$lib/mediaCrypto';
-import { MediaUploadError, uploadRefusalCause } from '$lib/utils/mediaErrors';
+import { MediaUploadError, UPLOAD_COMPLETING, uploadRefusalCause } from '$lib/utils/mediaErrors';
 import { UploadAbortedError, UploadNetworkError } from '$lib/utils/uploadXhr';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { FakeSessionServer } from '../../test/fakeUploadSessionServer';
@@ -527,6 +527,60 @@ describe('uploadResumable', () => {
     expect(err).toBeInstanceOf(MediaUploadError);
     expect((err as MediaUploadError).sessionLost).toBe(true);
     expect(uploadRefusalCause(err)).toBeNull();
+  });
+
+  it('a complete answered "being completed" by its CODE ends the attempt at once, session kept, no round burnt', async () => {
+    const server = new FakeSessionServer();
+    const row = rowStore();
+    server.fault = (method, path) =>
+      method === 'POST' && path.endsWith('/complete')
+        ? { status: 409, body: { message: 'x', code: UPLOAD_COMPLETING } }
+        : undefined;
+    const err = await up({
+      plaintext: plaintextOf(),
+      retentionClass: 'chat-reel',
+      persist: row.persist,
+      port: server.port(),
+      log: quiet,
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(MediaUploadError);
+    expect((err as MediaUploadError).status).toBe(409);
+    // Neither "lost" nor refused: the outbox retries it with backoff.
+    expect((err as MediaUploadError).sessionLost).toBe(false);
+    expect(uploadRefusalCause(err)).toBeNull();
+    // ONE complete, no re-read loop, and the session was not given back.
+    expect(
+      server.sent.filter((r) => r.method === 'POST' && r.path.endsWith('/complete'))
+    ).toHaveLength(1);
+    expect(server.sent.some((r) => r.method === 'DELETE')).toBe(false);
+    // The next attempt, the completion over, answers the memo's id without a byte.
+    server.fault = () => undefined;
+    const done = await up({
+      plaintext: plaintextOf(),
+      retentionClass: 'chat-reel',
+      state: row.last,
+      persist: row.persist,
+      port: server.port(),
+      log: quiet,
+    });
+    expect(typeof done.mediaId).toBe('string');
+  });
+
+  it('a 409 on complete WITHOUT the code is still re-read (a part answered "being completed" by the old server)', async () => {
+    const server = new FakeSessionServer();
+    let n = 0;
+    server.fault = (method, path) =>
+      method === 'POST' && path.endsWith('/complete') && ++n === 1
+        ? { status: 409, body: { message: 'Upload is being completed' } }
+        : undefined;
+    const done = await up({
+      plaintext: plaintextOf(),
+      retentionClass: 'chat-reel',
+      persist: rowStore().persist,
+      port: server.port(),
+      log: quiet,
+    });
+    expect(typeof done.mediaId).toBe('string');
   });
 
   it('A FLAKY LINK (a seeded third of the requests lost, either way): every attempt resumes, the blob is whole, no part is stored twice per attempt', async () => {

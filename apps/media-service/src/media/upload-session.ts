@@ -147,3 +147,11 @@ export function effectiveSessionExpiry(
   if (session.completed || session.touched) return session.expiresAt;
   return Math.min(session.expiresAt, session.createdAt + emptyTtlMs);
 }
+
+/**
+ * The `code` of the 409 that says ANOTHER replica is completing the session now: an answer the
+ * client reads by this field, never by the message. It is retried later with the session kept (a
+ * completion in flight on THIS replica is awaited instead and answers the memo's `mediaId`).
+ * `UPLOAD_COMPLETING` in `frontend/src/lib/utils/mediaErrors.ts` is the other copy of this string.
+ */
+export const UPLOAD_COMPLETING = 'upload-completing';

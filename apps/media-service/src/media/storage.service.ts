@@ -53,6 +53,18 @@ function assertBackedUpKey(objectId: string): void {
   }
 }
 
+/**
+ * How long a concatenation may go with NO progress at all (no byte read from a staged part, no
+ * pull by the uploader) before it is ended with an error. Not a deadline on the work: the clock is
+ * re-armed by every chunk, so a slow transfer never trips it. It exists because an S3 peer that
+ * died holding its socket open sends neither bytes nor an error, and neither the client library nor
+ * Node ever ends such a request - the `complete` would hold its claim for ever. A silent socket is
+ * the one signal there is, so a progress watchdog is the justified use of a timer here.
+ */
+export function storeStallMs(): number {
+  return Number.parseInt(process.env.MEDIA_STORE_STALL_MS ?? '', 10) || 60_000;
+}
+
 /** S3 multipart part size; 5 MiB is the smallest minio-js accepts (the S3 minimum too). */
 export const STORE_PART_BYTES = 5 * 1024 * 1024;
 
@@ -165,11 +177,43 @@ export class StorageService implements OnModuleInit {
     assertBackedUpKey(objectId);
     const parts = this.client;
     const bucket = this.bucket;
-    const source = Readable.from(
+    // The staged parts being read right now: destroyed with the source when the store fails, so no
+    // download is left open on a dead concatenation.
+    const stallMs = storeStallMs();
+    const reading = new Set<Readable>();
+    let stalled: NodeJS.Timeout | undefined;
+    const progress = () => {
+      clearTimeout(stalled);
+      stalled = setTimeout(() => {
+        this.logger.error(
+          `Concatenated store of ${objectId} made no progress for ${stallMs} ms, ending it`
+        );
+        const err = new Error(`concatenation of ${objectId} stalled`);
+        source.destroy(err);
+        for (const part of reading) part.destroy(err);
+      }, stallMs);
+      stalled.unref();
+    };
+    const source: Readable = Readable.from(
       (async function* () {
-        for (const key of keys) {
-          const part = await parts.getObject(bucket, key);
-          for await (const chunk of part as AsyncIterable<Buffer>) yield chunk;
+        try {
+          progress();
+          for (const key of keys) {
+            const part = (await parts.getObject(bucket, key)) as Readable;
+            reading.add(part);
+            try {
+              for await (const chunk of part as AsyncIterable<Buffer>) {
+                progress();
+                yield chunk;
+                // Pulled again: the uploader is alive.
+                progress();
+              }
+            } finally {
+              reading.delete(part);
+            }
+          }
+        } finally {
+          clearTimeout(stalled);
         }
       })()
     );
@@ -178,9 +222,12 @@ export class StorageService implements OnModuleInit {
         'Content-Type': 'application/octet-stream',
         'x-amz-meta-encrypted': 'true',
       });
+      clearTimeout(stalled);
     } catch (err) {
       this.logger.error(`Concatenated store of ${objectId} failed, aborting it: ${String(err)}`);
+      clearTimeout(stalled);
       source.destroy();
+      for (const part of reading) part.destroy();
       try {
         await this.streamClient.removeIncompleteUpload(this.bucket, objectId);
       } catch (abortErr) {

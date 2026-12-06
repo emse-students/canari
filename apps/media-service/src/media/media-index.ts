@@ -697,6 +697,25 @@ export class MediaIndex<E extends object> {
     };
   }
 
+  /**
+   * Releases every ledger row granted to upload session `sessionId`, in the open section - so the
+   * release is written in the same transaction as whatever else the section writes (the entry a
+   * completing session registers). Inside a ledger section only.
+   *
+   * @returns how many rows were released
+   */
+  releaseSessionReservations(sessionId: string): number {
+    if (!this.open) throw ledgerOutsideSection();
+    if (!this.ledgerLoaded) throw new LedgerNotLoadedError();
+    let released = 0;
+    for (const row of this.ledgerView.values()) {
+      if (row.sessionId !== sessionId) continue;
+      this.releaseLedgerRow(row.id);
+      released += 1;
+    }
+    return released;
+  }
+
   /** The one-way release of a {@link LedgerHandle}: in this section, or queued for the next one. */
   private releaseLedgerRow(id: string): void {
     this.sectionInserts.delete(id);

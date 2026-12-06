@@ -51,6 +51,7 @@ interface SessionRowSql {
   completed_media_id: string | null;
   completed_at: string | null;
   completing_boot: number | null;
+  budget_pending: boolean;
   /** Whether `completing_boot`'s liveness lock is granted now. */
   completing_live: boolean;
 }
@@ -80,6 +81,7 @@ function sessionOf(r: SessionRowSql): StoredSession {
       ? { completed: { mediaId: r.completed_media_id, at: num(r.completed_at) } }
       : {}),
     completingBoot: r.completing_boot,
+    budgetPending: r.budget_pending,
   };
 }
 
@@ -99,7 +101,7 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
   private static readonly SELECT = `
     SELECT s.id, s.owner_id, s.retention_class, s.total_bytes, s.part_bytes, s.header_hex,
            s.encoding, s.created_at, s.expires_at, s.touched, s.intended_media_id,
-           s.completed_media_id, s.completed_at, s.completing_boot,
+           s.completed_media_id, s.completed_at, s.completing_boot, s.budget_pending,
            (s.completing_boot IS NOT NULL AND EXISTS (
              SELECT 1 FROM pg_locks l
              WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
@@ -175,8 +177,8 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
       await client.query(
         `INSERT INTO media_upload_sessions
            (id, owner_id, retention_class, total_bytes, part_bytes, header_hex, encoding,
-            created_at, expires_at, touched)
-         VALUES ($1::uuid, $2, $3, $4::bigint, $5::integer, $6, $7, $8::bigint, $9::bigint, $10)`,
+            created_at, expires_at, touched, budget_pending)
+         VALUES ($1::uuid, $2, $3, $4::bigint, $5::integer, $6, $7, $8::bigint, $9::bigint, $10, $11)`,
         [
           session.id,
           session.ownerId,
@@ -188,10 +190,18 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
           session.createdAt,
           session.expiresAt,
           session.touched,
+          session.budgetPending,
         ]
       );
       return null;
     });
+  }
+
+  async settleBudget(id: string): Promise<void> {
+    await this.pool.query(
+      'UPDATE media_upload_sessions SET budget_pending = false WHERE id = $1::uuid',
+      [id]
+    );
   }
 
   async get(id: string): Promise<{ session: StoredSession; parts: StoredPart[] } | null> {
@@ -282,12 +292,13 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
     });
   }
 
-  async releaseCompletion(id: string, bootId: number): Promise<void> {
-    await this.pool.query(
+  async releaseCompletion(id: string, bootId: number): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
       `UPDATE media_upload_sessions SET completing_boot = NULL
        WHERE id = $1::uuid AND completing_boot = $2::integer`,
       [id, bootId]
     );
+    return (rowCount ?? 0) > 0;
   }
 
   async remove(id: string, guard: RemoveGuard = {}): Promise<RemoveOutcome> {
