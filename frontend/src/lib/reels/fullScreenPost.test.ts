@@ -13,6 +13,8 @@ import {
   isLandscapeVideo,
   visibleMediaOf,
   fullScreenPageOf,
+  viewerPageOf,
+  viewerPostOf,
 } from './fullScreenPost';
 
 const picture = { type: 'image', mediaId: 'p', mimeType: 'image/webp' } as PostMediaRef;
@@ -191,5 +193,40 @@ describe('isLandscapeVideo and visibleMediaOf (the pager turns over a landscape 
     expect(visibleMediaOf({ media }, 9)).toBe(media[1]);
     expect(visibleMediaOf({ media }, -1)).toBe(media[0]);
     expect(visibleMediaOf(undefined, 0)).toBeUndefined();
+  });
+});
+
+describe('viewerPostOf - one viewer for every post (owner, 2026-11-26)', () => {
+  const file = { type: 'file', mediaId: 'f', mimeType: 'application/pdf' } as PostMediaRef;
+
+  it('hands a post the page rule accepts back as the very same object', () => {
+    const p = post({ media: [picture, video] });
+    expect(viewerPostOf(p)).toBe(p);
+  });
+
+  it('keeps only the pictures and videos, in order, and drops what a page cannot draw', () => {
+    const p = post({
+      media: [picture, file, video],
+      polls: [{ id: 'q' } as never],
+      linkedCalendarEventId: 'e',
+    });
+    const v = viewerPostOf(p)!;
+    expect(v.media).toEqual([picture, video]);
+    expect(v.polls).toEqual([]);
+    expect(v.linkedCalendarEventId).toBeUndefined();
+    expect(viewerPageOf(v)).toBe('carousel');
+  });
+
+  it('draws more than ten pictures as a carousel, which the server list never serves', () => {
+    const many = Array.from({ length: CAROUSEL_MAX_MEDIA + 2 }, () => picture);
+    expect(fullScreenPageOf(post({ media: many }))).toBeNull();
+    const v = viewerPostOf(post({ media: many }))!;
+    expect(v.media).toHaveLength(CAROUSEL_MAX_MEDIA + 2);
+    expect(viewerPageOf(v)).toBe('carousel');
+  });
+
+  it('is null for a post with no picture and no video', () => {
+    expect(viewerPostOf(post({ media: [file] }))).toBeNull();
+    expect(viewerPostOf(post({ media: [] }))).toBeNull();
   });
 });

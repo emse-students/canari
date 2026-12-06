@@ -20,17 +20,8 @@
    * in its `immersive` frame.
    */
   import type { Snippet } from 'svelte';
-  import {
-    CalendarDays,
-    ChevronLeft,
-    ChevronRight,
-    Download,
-    Image as ImageIcon,
-    Info,
-    UserRound,
-    X,
-  } from '@lucide/svelte';
-  import { fade, fly } from 'svelte/transition';
+  import { ChevronLeft, ChevronRight, Download, Info } from '@lucide/svelte';
+  import { fade } from 'svelte/transition';
   import { clampTranslation, zoomAboutPivot } from '$lib/utils/pinchZoom';
   import {
     GESTURE,
@@ -46,13 +37,8 @@
     type Sample,
   } from '$lib/utils/viewerGestures';
   import { createTapDisambiguator } from '$lib/utils/tapDisambiguator';
-  import {
-    dimensionsParts,
-    formatViewerDateTitle,
-    formatViewerFullDate,
-    type MediaViewerInfo,
-  } from '$lib/utils/mediaViewerInfo';
-  import { formatFileSize } from '$lib/utils/fileSize';
+  import { formatViewerDateTitle, type MediaViewerInfo } from '$lib/utils/mediaViewerInfo';
+  import MediaInfoPanel from './MediaInfoPanel.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { Log } from '$lib/utils/Log';
   import { holdPlayback } from '$lib/actions/playWhileVisible';
@@ -70,8 +56,6 @@
   import { getLocale } from '$lib/paraglide/runtime';
   import FullScreenViewer from './FullScreenViewer.svelte';
   import { wheelOverVolume } from '$lib/reels/reelWheel';
-  import UserName from './UserName.svelte';
-  import EmojiText from './EmojiText.svelte';
 
   interface Props {
     open?: boolean;
@@ -258,13 +242,6 @@
       labels: { today: m.media_viewer_today(), yesterday: m.media_viewer_yesterday() },
     })
   );
-  const fullDate = $derived(formatViewerFullDate(info?.sentAt, locale));
-  const dimensions = $derived(
-    dimensionsParts(measured?.width ?? info?.width, measured?.height ?? info?.height, locale)
-  );
-  const sizeText = $derived(info?.sizeBytes ? formatFileSize(info.sizeBytes) : null);
-  const fileName = $derived(info?.fileName ?? title);
-  const hasSender = $derived(!!(info?.senderId || info?.senderName));
 
   function reducedMotion(): boolean {
     return (
@@ -928,73 +905,7 @@
           a flex sibling, so the picture narrows beside it instead of hiding under it; `z-30` puts it
           over the floating bar, whose right half it covers - it carries its own close.
         -->
-        <aside
-          aria-label={m.media_viewer_info()}
-          class="absolute inset-x-0 bottom-0 z-30 max-h-[60%] overflow-y-auto rounded-t-2xl bg-neutral-900 text-white md:relative md:inset-auto md:max-h-none md:w-80 md:shrink-0 md:rounded-none md:border-l md:border-white/10"
-          style="padding-bottom: max(1rem, var(--safe-area-inset-bottom, 1rem));"
-          transition:fly={{ y: 32, duration: 200 }}
-          onclick={(e) => e.stopPropagation()}
-          role="presentation"
-        >
-          <div
-            class="flex items-center justify-between px-4 pt-3 pb-1 md:pt-[max(0.75rem,var(--safe-area-inset-top,0.75rem))]"
-          >
-            <h2 class="text-lg font-semibold">{m.media_viewer_info()}</h2>
-            <button
-              type="button"
-              class="ui-icon-button rounded-full transition-colors hover:bg-white/15"
-              onclick={closeInfo}
-              aria-label={m.common_close_label()}
-              title={m.common_close_label()}
-            >
-              <X size={22} strokeWidth={2.25} />
-            </button>
-          </div>
-
-          <dl class="flex flex-col">
-            {#if fullDate}
-              <div class="flex items-start gap-4 px-4 py-3">
-                <dt class="shrink-0 pt-0.5 text-white/70">
-                  <CalendarDays size={22} strokeWidth={1.75} aria-hidden="true" />
-                </dt>
-                <dd class="min-w-0 text-sm">{fullDate}</dd>
-              </div>
-            {/if}
-            {#if hasSender}
-              <div class="flex items-start gap-4 px-4 py-3">
-                <dt class="shrink-0 pt-0.5 text-white/70">
-                  <UserRound size={22} strokeWidth={1.75} aria-hidden="true" />
-                </dt>
-                <dd class="min-w-0 text-sm">
-                  {#if info?.senderId}
-                    <UserName userId={info.senderId} link={false} />
-                  {:else if info?.senderName}
-                    <EmojiText text={info.senderName} />
-                  {/if}
-                </dd>
-              </div>
-            {/if}
-            {#if fileName || sizeText || dimensions}
-              <div class="flex items-start gap-4 px-4 py-3">
-                <dt class="shrink-0 pt-0.5 text-white/70">
-                  <ImageIcon size={22} strokeWidth={1.75} aria-hidden="true" />
-                </dt>
-                <dd class="min-w-0 text-sm">
-                  {#if fileName}
-                    <span class="block break-all">{fileName}</span>
-                  {/if}
-                  {#if sizeText || dimensions}
-                    <span class="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-white/65">
-                      {#if sizeText}<span>{sizeText}</span>{/if}
-                      {#if sizeText && dimensions}<span aria-hidden="true">&middot;</span>{/if}
-                      {#if dimensions}<span>{m.media_viewer_dimensions(dimensions)}</span>{/if}
-                    </span>
-                  {/if}
-                </dd>
-              </div>
-            {/if}
-          </dl>
-        </aside>
+        <MediaInfoPanel {info} {title} {measured} column onClose={closeInfo} />
       {/if}
     </div>
 

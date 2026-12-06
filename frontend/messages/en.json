@@ -945,7 +945,6 @@
   "post_zoom_image_label": "Enlarge media",
   "post_image_enlarged_alt": "Enlarged media",
   "post_image_label": "Image",
-  "post_gallery_label": "Media gallery",
   "post_gallery_more_count": "+{count}",
   "post_gallery_more_label": [
     {
@@ -5860,6 +5859,7 @@
   "reels_carousel_prev": "Previous photo or video",
   "reels_carousel_next": "Next photo or video",
   "reels_carousel_position": "{index} of {total}",
+  "reels_carousel_counter": "{index}/{total}",
   "reels_viewer_load_error": "The next CanaReels could not be loaded.",
   "reels_viewer_crashed": "CanaReels ran into an error and were closed.",
   "reels_rail_label": "CanaReel actions",

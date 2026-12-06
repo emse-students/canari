@@ -6,10 +6,14 @@
  * once it has settled, and the rail's save follows the visible media. The media layer is replaced
  * (`PostMedia`, `ReelPreload`); reduced motion makes every step land at once.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ReelViewer from './ReelViewer.svelte';
+import { pushHistoryOverlay } from '$lib/utils/historyOverlayStack';
 import type { PostEntity, PostMediaRef } from '$lib/posts/api';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+
+afterAll(adoptTransitionAnimations());
 
 const preloads: string[] = [];
 vi.mock('$lib/reels/reelPreload', () => ({
@@ -29,6 +33,11 @@ vi.mock('$lib/reels/reelPosters.svelte', () => ({
 vi.mock('$lib/components/posts/PostMedia.svelte', async () => ({
   default: (await import('./PostMediaStub.test-helper.svelte')).default,
 }));
+const saveReel = vi.hoisted(() => vi.fn(async (_reel: unknown) => 'downloaded' as const));
+vi.mock('$lib/reels/saveReel', async (orig) => ({
+  ...(await orig<typeof import('$lib/reels/saveReel')>()),
+  saveReel,
+}));
 vi.mock('$lib/utils/historyOverlayStack', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/historyOverlayStack')>()),
   pushHistoryOverlay: vi.fn(),
@@ -42,6 +51,7 @@ const ref = (type: 'image' | 'video', mediaId: string): PostMediaRef =>
     key: 'k',
     iv: 'i',
     mimeType: type === 'image' ? 'image/webp' : 'video/mp4',
+    fileName: `${mediaId}.jpg`,
     size: 1,
   }) as PostMediaRef;
 
@@ -183,6 +193,19 @@ describe('a carousel page in the reel viewer', () => {
     expect(dots.className).toContain('pointer-events-none');
     expect(dots.querySelector('button, a, [tabindex]')).toBeNull();
     expect(dots.getAttribute('role')).toBe('img');
+  });
+
+  it('shows the position as a "3/9" counter beside the dots, and moves it with a swipe', async () => {
+    const { swipe } = await render();
+    const counter = () =>
+      document.querySelector('[data-reel-carousel-counter]')?.textContent?.trim();
+    expect(counter()).toBe('1/3');
+    await swipe(-200, 0);
+    expect(counter()).toBe('2/3');
+    // Stop at the edge: a swipe past the last media does not wrap to the first.
+    await swipe(-200, 0);
+    await swipe(-200, 0);
+    expect(counter()).toBe('3/3');
   });
 
   /** A tap on a grid's video in the feed opens full screen on THAT video (owner, 2026-11-10). */
@@ -352,11 +375,99 @@ describe('a carousel page in the reel viewer', () => {
     expect(tap.defaultPrevented).toBe(false);
   });
 
-  it("the rail's save follows the visible media: none on a picture, the video's on a video", async () => {
+  it("the rail's save and information are every media's: a picture has them as a video does", async () => {
     const { key } = await render();
-    const save = () => document.querySelector('[data-reel-slide="car"] [data-reel-save]');
-    expect(save()).toBeNull();
+    const tool = (name: string) => document.querySelector(`[data-reel-slide="car"] [${name}]`);
+    expect(tool('data-reel-save'), 'a picture offers its save').not.toBeNull();
+    expect(tool('data-reel-info'), 'and its information').not.toBeNull();
     await key('ArrowRight');
-    expect(save()).not.toBeNull();
+    expect(tool('data-reel-save'), 'a video keeps its save').not.toBeNull();
+    expect(tool('data-reel-info')).not.toBeNull();
+  });
+
+  it('the information button opens the lightbox panel for the media on show, and its close ends it', async () => {
+    await render();
+    const info = document.querySelector<HTMLButtonElement>('[data-reel-info]')!;
+    expect(info.getAttribute('aria-expanded')).toBe('false');
+    info.click();
+    await settle();
+    expect(info.getAttribute('aria-expanded')).toBe('true');
+    const panel = document.querySelector('[data-media-info-panel]');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain('p1.jpg');
+    panel!.querySelector<HTMLButtonElement>('button')!.click();
+    await settle();
+    // The panel leaves with a transition, so the button's state is what says it is closed.
+    expect(document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  describe('with the information panel open', () => {
+    const openPanel = async () => {
+      document.querySelector<HTMLButtonElement>('[data-reel-info]')!.click();
+      await settle();
+    };
+    const isOpen = () =>
+      document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded') === 'true';
+
+    it('Escape closes ONLY the panel, then the next Escape closes the viewer', async () => {
+      const { onClose, key } = await render();
+      await openPanel();
+      expect(isOpen()).toBe(true);
+      await key('Escape');
+      expect(isOpen(), 'the panel closed').toBe(false);
+      expect(onClose, 'the viewer stayed').not.toHaveBeenCalled();
+      await key('Escape');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('Back closes ONLY the panel: the newest history entry is the panel own', async () => {
+      const { onClose } = await render();
+      const before = vi.mocked(pushHistoryOverlay).mock.calls.length;
+      await openPanel();
+      const pushed = vi.mocked(pushHistoryOverlay).mock.calls.slice(before);
+      expect(pushed).toHaveLength(1);
+      (pushed[0][0] as () => void)();
+      await settle();
+      expect(isOpen()).toBe(false);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('the arrow keys never page the viewer under it', async () => {
+      const { key, current } = await render();
+      await openPanel();
+      await key('ArrowRight');
+      await key('ArrowDown');
+      expect(current(), 'no media step').toBe(0);
+      expect(document.querySelector('[data-reel-slide="car"]')).not.toBeNull();
+    });
+
+    it('a touch or a wheel on the panel is the panel own: the pager never hears it', async () => {
+      await render();
+      await openPanel();
+      const panel = document.querySelector('[data-media-info-panel]')!;
+      const heard = vi.fn();
+      document.querySelector('[data-reel-viewer]')!.addEventListener('wheel', heard);
+      document.querySelector('[data-reel-viewer]')!.addEventListener('touchstart', heard);
+      panel.dispatchEvent(new Event('wheel', { bubbles: true }));
+      panel.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      expect(heard).not.toHaveBeenCalled();
+    });
+  });
+
+  it("the rail's save on a picture saves THAT picture of the post", async () => {
+    saveReel.mockClear();
+    const { key } = await render();
+    document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
+    await settle();
+    expect(saveReel).toHaveBeenCalledTimes(1);
+    const saved = saveReel.mock.calls[0][0] as { id: string; mediaIndex: number };
+    expect(saved.id).toBe('car');
+    expect(saved.mediaIndex).toBe(0);
+    await key('ArrowRight');
+    await key('ArrowRight');
+    saveReel.mockClear();
+    document.querySelector<HTMLButtonElement>('[data-reel-slide="car"] [data-reel-save]')!.click();
+    await settle();
+    expect((saveReel.mock.calls[0][0] as { mediaIndex: number }).mediaIndex).toBe(2);
   });
 });

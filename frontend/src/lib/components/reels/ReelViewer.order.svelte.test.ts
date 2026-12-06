@@ -50,10 +50,10 @@ vi.mock('$lib/reels/fullScreenPost', async (orig) => {
   const real = await orig<typeof import('$lib/reels/fullScreenPost')>();
   return {
     ...real,
-    fullScreenPageOf: (post: Parameters<typeof real.fullScreenPageOf>[0]) => {
+    viewerPageOf: (post: Parameters<typeof real.viewerPageOf>[0]) => {
       if ((post as { id?: string } | undefined)?.id === 'boom')
         throw new Error('a slide that cannot draw');
-      return real.fullScreenPageOf(post);
+      return real.viewerPageOf(post);
     },
   };
 });
