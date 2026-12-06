@@ -36,6 +36,7 @@ import { toBase64 } from '$lib/utils/hex';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 import { replayConversationHistory, resetSeenCipherCacheForTests } from './history';
 import { forgetConversationMoves, recordConversationMove } from './conversationMoves';
+import { deleteConversationOwningWriters } from '$lib/db/conversationDeletion';
 
 const USER = 'user-walk';
 const GROUP = 'group-walk';
@@ -556,6 +557,7 @@ describe('a walk buffer kept for the checkpoints', () => {
     const w = await walkKeptThenGone((walk) => {
       walk.forget();
       recordConversationMove('peer', 'joined-group');
+      walk.storage.wasConversationDeleted.mockClear();
     });
     forgetConversationMoves();
 
@@ -614,5 +616,70 @@ describe('what the page mark covers, and what a write repeats', () => {
     await w.walk;
     expect(w.storage.mergeMessages).toHaveBeenCalledTimes(1);
     expect(w.rows.get('m-0')?.isDeleted).toBe(true);
+  });
+});
+
+/**
+ * THE DELETION OWNS THE WALK'S WRITES (third review of #4505): a deletion committed between the
+ * walk's "deleted here" check and its write brought the rows back under a deleted conversation.
+ */
+describe('a deletion of the conversation interleaved with the walk write', () => {
+  it('waits for the write that already checked, so its rows are deleted with the rest', async () => {
+    const check = deferred<boolean>();
+    let deletedHere = false;
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-new')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    w.storage.wasConversationDeleted.mockImplementationOnce(() => check.promise);
+    w.storage.wasConversationDeleted.mockImplementation(async () => deletedHere);
+    w.nextPage.resolve({ rows: [] });
+    await vi.waitFor(() => expect(w.storage.wasConversationDeleted).toHaveBeenCalled());
+
+    // The deletion lands while the write sits between its check and its rows.
+    const deletion = deleteConversationOwningWriters(GROUP, async () => {
+      w.rows.clear();
+      deletedHere = true;
+    });
+    check.resolve(false);
+    await deletion;
+    await w.walk;
+
+    expect(deletedHere).toBe(true);
+    expect(w.rows.has('m-new')).toBe(false);
+  });
+
+  it('refuses a write that starts during the deletion, and drops its rows once it committed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const commit = deferred<void>();
+    let deletedHere = false;
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-new')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    w.storage.wasConversationDeleted.mockImplementation(async () => deletedHere);
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    await settle();
+
+    const deletion = deleteConversationOwningWriters(GROUP, async () => {
+      await commit.promise;
+      w.rows.clear();
+      deletedHere = true;
+    });
+    await expect(w.checkpoint()).rejects.toBeInstanceOf(RowHoldRefusedError);
+    expect(w.rows.has('m-new')).toBe(false);
+
+    commit.resolve();
+    await deletion;
+    await w.checkpoint();
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.rows.has('m-new')).toBe(false);
+    expect(w.buffers).toHaveLength(0);
   });
 });

@@ -138,6 +138,7 @@ import {
   STORE_META_TABLE_STATEMENT,
 } from './storeIncarnation';
 import { announceConversationStored } from './conversationStored';
+import { deleteConversationOwningWriters } from './conversationDeletion';
 import {
   compareStoredOrder,
   fromMessagePayload,
@@ -1042,12 +1043,15 @@ export class SqliteStorage implements IStorage {
 
   /** Delete the conversation row and all of its messages (messages first to respect the foreign key). */
   async deleteConversation(id: string): Promise<void> {
-    await this.deleteMessagesForConversation(id);
-    await this.db.execute('DELETE FROM conversations WHERE id = $1', [id]);
-    await this.db.execute(
-      'INSERT OR IGNORE INTO deleted_conversations (conversation_id) VALUES ($1)',
-      [id]
-    );
+    // The deletion owns the writers still holding its rows (`conversationDeletion.ts`).
+    await deleteConversationOwningWriters(id, async () => {
+      await this.deleteMessagesForConversation(id);
+      await this.db.execute('DELETE FROM conversations WHERE id = $1', [id]);
+      await this.db.execute(
+        'INSERT OR IGNORE INTO deleted_conversations (conversation_id) VALUES ($1)',
+        [id]
+      );
+    });
   }
 
   /** Delete all messages (and the mutations awaiting them) for a conversation; the row is kept. */

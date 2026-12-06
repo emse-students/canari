@@ -5132,6 +5132,17 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   (`IStorage.wasConversationDeleted`, written by every deletion and purge) drops the buffer, at ERROR
   with the count of rows and mutations dropped - a write after it would resurrect what the reader
   removed.
+- **The deletion owns the walk's writes - the check and the write cannot be split by it** (third
+  review of #4505). Checked against the record alone, a deletion committed between the walk's check
+  and its write brought the rows back under a deleted conversation. Both stores now run
+  `deleteConversation` through `deleteConversationOwningWriters` (`db/conversationDeletion.ts`): it
+  marks the conversation synchronously, waits for every write already started by a registered writer
+  (the walk registers `() => writing`, its serialised write chain, for as long as it may write), and
+  only then commits. A walk write that starts after the mark refuses itself with
+  `ConversationBeingDeletedError` (transient by type, so the buffer is kept), and its retry after the
+  commit finds the record and drops the rows. So every write either ends before the deletion deletes
+  or writes nothing: a proof, no clock. The record is read whether or not memory still shows the
+  conversation, since a purge may delete the row before the map entry.
 - **The post-save pass records as stored only a row the merge read** (merged, or dropped as poison:
   `mergeMessagesIsolated` answers both). A target with no row yet is merged again at the next write.
   A refused conversation row is reported to `reportRowHealth` as `conversation:<refusal>`.
@@ -5156,10 +5167,15 @@ as every row hold does.
   refused conversation row, are dropped and the checkpoints pass; a kept buffer's failure is said
   once and its end in one line; a buffer is dropped, not written back, once this device recorded the conversation deleted, and
   written when its DM moved onto the joined group mid-walk or when the conversation is merely absent;
+  a deletion landing between the walk's check and its write waits for that write and deletes its rows,
+  and a write starting during a deletion is refused, then dropped once the deletion committed;
   a read receipt is stored by a checkpoint taken while a notice hangs; the post-save pass does not
   re-merge an unchanged row. Each case was mutation-checked against the line it pins.
 - `rowWriteFailure.test.ts`: `mergeMessagesIsolated` drops a poison row and rethrows a transient
   failure; IndexedDB types a refused conversation row as `ConversationRefusedError`.
+- `conversationDeletion.test.ts`: the deletion marks at once, waits for the write in flight, then
+  commits, and lifts the mark on a failed commit; SQLite and IndexedDB both wait for a registered
+  writer before they delete.
 - `sqliteRowRefusal.test.ts`: the result code, not the prose, decides; `saveMessagesIfAbsent`,
   `mergeMessages` and `saveConversation` raise the typed refusal, and a busy store stays transient.
 - `BaseMlsService.rowsBeforeRatchet.test.ts`, "addRowBuffer": stored after the owed rows and before

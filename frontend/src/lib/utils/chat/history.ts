@@ -10,6 +10,11 @@ import {
 } from '$lib/db/rowWriteFailure';
 import { reportRowHealth } from '$lib/mls-client/rowHealthReport';
 import { movedKeyOf } from './conversationMoves';
+import {
+  ConversationBeingDeletedError,
+  isConversationBeingDeleted,
+  registerConversationWriter,
+} from '$lib/db/conversationDeletion';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { IMlsService } from '$lib/mlsService';
@@ -953,9 +958,20 @@ export async function replayConversationHistory(params: {
    */
   let settlePage: RowOwed = () => {};
   /** Unregisters the walk's row buffer, once its rows are written. */
+  /**
+   * The walk's registration with a deletion of its conversation (`registerConversationWriter`): held
+   * while the walk may still write, ended once it ended and holds nothing more.
+   */
+  let unregisterWriter: (() => void) | null = null;
+  const endWriterIfDone = (): void => {
+    if (!walkEnded || unregisterRows !== null) return;
+    unregisterWriter?.();
+    unregisterWriter = null;
+  };
   const releaseRowBuffer = (): void => {
     unregisterRows?.();
     unregisterRows = null;
+    endWriterIfDone();
   };
   /** Whether the walk's write is failing now: said once per episode, and its end once. */
   let walkWriteFailing = false;
@@ -1203,16 +1219,22 @@ export async function replayConversationHistory(params: {
      * would resurrect what the reader removed.
      */
     const conversationRemoved = async (): Promise<boolean> => {
-      if (getConversation(contactName) !== undefined) return false;
-      const moved = movedKeyOf(contactName);
-      if (moved !== null) {
-        if (moveSaid) return false;
-        moveSaid = true;
-        log(
-          `[HISTORY] ${id.slice(0, 8)}... moved to "${moved}" during its archive walk - its rows are written under their group id, the re-key and the next boot's merge fold them in`
-        );
-        return false;
+      // A deletion in progress owns this conversation's writers (`conversationDeletion.ts`): a
+      // write that starts now refuses itself, transient, and finds the record once it committed.
+      if (isConversationBeingDeleted(id)) throw new ConversationBeingDeletedError(id);
+      if (getConversation(contactName) === undefined) {
+        const moved = movedKeyOf(contactName);
+        if (moved !== null) {
+          if (!moveSaid) {
+            moveSaid = true;
+            log(
+              `[HISTORY] ${id.slice(0, 8)}... moved to "${moved}" during its archive walk - its rows are written under their group id, the re-key and the next boot's merge fold them in`
+            );
+          }
+          return false;
+        }
       }
+      // Read whether or not memory still shows it: a purge may delete the row before the map entry.
       return (await storage?.wasConversationDeleted?.(id)) === true;
     };
     /**
@@ -1411,6 +1433,7 @@ export async function replayConversationHistory(params: {
     };
     // Serialised: the walk's end and a checkpoint's hold never write the same rows at once.
     let writing: Promise<void> = Promise.resolve();
+    unregisterWriter = registerConversationWriter(id, () => writing);
     writeWalkRows = () => {
       const next = writing.then(writeWalkRowsOnce);
       writing = next.catch(() => undefined);
@@ -2049,6 +2072,7 @@ export async function replayConversationHistory(params: {
     return undefined;
   } finally {
     walkEnded = true;
+    endWriterIfDone();
     settlePage();
     // Commit the accumulated ratchet to the live client and release the worker / mutex.
     walkInstalled = session ? await session.finish() : true;
