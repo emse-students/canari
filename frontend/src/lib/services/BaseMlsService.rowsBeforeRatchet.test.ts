@@ -299,6 +299,89 @@ describe('BaseMlsService.persistCheckpoint - rows before ratchet', () => {
 });
 
 /**
+ * ROWS BEFORE RATCHET, THE WALK DECRYPTING IN PLACE (2026-12-06): an archive walk whose session
+ * advances the live state registers its buffered rows (`addRowBuffer`), and every checkpoint stores
+ * them in the observers' step - after the owed rows, before the export, refused when they fail.
+ */
+describe('BaseMlsService.addRowBuffer - a walk decrypting in place', () => {
+  const addRowBuffer = (ctx: unknown, store: () => Promise<void>): (() => void) =>
+    (
+      BaseMlsService.prototype as unknown as {
+        addRowBuffer(store: () => Promise<void>): () => void;
+      }
+    ).addRowBuffer.call(ctx, store);
+
+  beforeEach(async () => {
+    await closeMlsDb();
+    globalThis.indexedDB = new IDBFactory();
+    resetStateLedgersForTests();
+    hydrateStateLedgers(U, {});
+    tab.leads = true;
+    vi.clearAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is stored after the owed rows settled and before the export', async () => {
+    const order: string[] = [];
+    const rowsOwed = new RowsOwedLedger();
+    const ctx = makeCtx([], {
+      rowsOwed,
+      writeCheckpoint: vi.fn(async () => {
+        order.push('export');
+      }),
+    });
+    addRowBuffer(ctx, async () => {
+      order.push('walk rows stored');
+    });
+    const settlePage = await rowsOwed.owe();
+
+    const written = persist(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual([]);
+    order.push('page settled');
+    settlePage();
+    await written;
+
+    expect(order).toEqual(['page settled', 'walk rows stored', 'export']);
+  });
+
+  it('refuses the checkpoint at rows when the walk rows cannot be stored, and unregisters', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = makeCtx([]);
+    const unregister = addRowBuffer(ctx, async () => {
+      throw new Error('store closed');
+    });
+
+    await expect(persist(ctx)).rejects.toBeInstanceOf(MlsCheckpointNotWrittenError);
+    expect(ctx.writeCheckpoint).not.toHaveBeenCalled();
+
+    unregister();
+    await persist(ctx);
+    expect(ctx.writeCheckpoint).toHaveBeenCalledTimes(1);
+  });
+
+  it('a buffer that unregisters itself inside its hold skips no observer after it', async () => {
+    const ctx = makeCtx([]);
+    let unregister: () => void = () => {};
+    unregister = addRowBuffer(ctx, async () => {
+      unregister();
+    });
+    const after = {
+      onBulkIngestStart: vi.fn(),
+      onBulkIngestEnd: vi.fn(),
+      holdRowsForCheckpoint: vi.fn(async () => () => {}),
+    };
+    ctx.bulkIngestObservers.push(after);
+
+    await persist(ctx);
+
+    expect(after.holdRowsForCheckpoint).toHaveBeenCalledTimes(1);
+    expect(ctx.bulkIngestObservers).toEqual([after]);
+  });
+});
+
+/**
  * ROWS BEFORE RATCHET, THE RE-SEAL (review of #3851): a device-key change exports the live state to
  * re-seal it, so it takes the two holds a checkpoint takes, in the same order, and is refused as a
  * checkpoint is when a row cannot be stored.

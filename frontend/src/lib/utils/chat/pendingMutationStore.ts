@@ -255,10 +255,14 @@ async function parkPendingMutation(
  * (unbounded, like the walk itself), so a mutation of a body this same walk writes is never sent
  * through the BOUNDED store, where a fresh sign-in's thousands of reactions would evict each other.
  *
- * Called once, after the walk's bodies and its post-save pass are written: ONE batched read of the
- * targets, each target the store now holds settled by a compare-and-set (`settleAgainstPending`,
- * against its author), and only what still has no target - or waits for a proof of its author - is
- * parked in the store ({@link keepPendingMutations}), where "arrived before its message" is said.
+ * Called after EACH write of the walk's buffers, with the mutations collected since the last one -
+ * at the walk's end, and at every checkpoint mid-walk for a walk decrypting in place (rows before
+ * ratchet: a checkpoint stores them before it exports): ONE batched read of the targets, each target
+ * the store now holds settled by a compare-and-set (`settleAgainstPending`, against its author), and
+ * only what still has no target - or waits for a proof of its author - is parked in the store
+ * ({@link keepPendingMutations}), where "arrived before its message" is said. A target this walk
+ * writes on a LATER page is therefore parked mid-walk, and the later write's `settlePendingFor`
+ * settles it - the same mutation, written once, through the store meant for it.
  */
 export async function settleWalkedMutations(
   deps: PendingMutationDeps,

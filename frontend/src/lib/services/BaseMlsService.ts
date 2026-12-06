@@ -74,7 +74,7 @@ import {
   noteInboundMlsFrame,
   activeMlsStatePersister,
 } from '$lib/mls-client/mlsStatePersisterRegistry';
-import { RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
+import { RowHoldRefusedError, RowsOwedLedger, type RowOwed } from '$lib/mls-client/rowsOwed';
 import { reportRowHealth, setRowHealthReporter } from '$lib/mls-client/rowHealthReport';
 import { CheckpointTurns } from '$lib/mls-client/checkpointTurns';
 import {
@@ -1088,6 +1088,28 @@ export abstract class BaseMlsService implements IMlsService {
   /** See {@link IMlsService.oweRow}. */
   oweRow(): Promise<RowOwed> {
     return this.rowsOwed.owe();
+  }
+
+  /**
+   * See {@link IMlsService.addRowBuffer}. A row-holding observer with no window of its own: the
+   * checkpoint's {@link holdRowsForExport} stores it with the others, in the same order and with the
+   * same refusal. No release is needed - while that checkpoint holds the decrypt gate, the walk's
+   * next page waits at it ({@link oweRow}), so nothing joins the buffer meanwhile.
+   */
+  addRowBuffer(store: () => Promise<void>): () => void {
+    const observer: BulkIngestObserver = {
+      onBulkIngestStart: () => {},
+      onBulkIngestEnd: () => {},
+      holdRowsForCheckpoint: async () => {
+        await store();
+        return () => {};
+      },
+    };
+    this.bulkIngestObservers.push(observer);
+    return () => {
+      const at = this.bulkIngestObservers.indexOf(observer);
+      if (at >= 0) this.bulkIngestObservers.splice(at, 1);
+    };
   }
 
   /**
@@ -2185,8 +2207,9 @@ export abstract class BaseMlsService implements IMlsService {
       // forever: `messageCatchupDepth` never comes back down (the sync banner stays up for the rest
       // of the session) and `bulkIngestActive` stays raised, so every later inbound message is
       // buffered instead of rendered and is then discarded by the next drain. A failed disk write
-      // must cost a checkpoint, never the message pipeline.
-      for (const observer of this.bulkIngestObservers) {
+      // must cost a checkpoint, never the message pipeline. A SNAPSHOT, because a close awaits
+      // checkpoints, and a walk's row buffer unregisters itself from inside one (`addRowBuffer`).
+      for (const observer of this.bulkIngestObservers.slice()) {
         try {
           await observer.onBulkIngestEnd(phase);
         } catch (e) {
@@ -6256,6 +6279,7 @@ export abstract class BaseMlsService implements IMlsService {
       throw e;
     }
     return {
+      advancesLiveState: session.advancesLiveState,
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
@@ -6592,7 +6616,10 @@ export abstract class BaseMlsService implements IMlsService {
    * No timeout, deliberately - exporting past a row write that has not answered is the loss this
    * order exists to prevent; the hung store is the defect, and every write after it hangs too. A
    * store that keeps REFUSING the rows does the same - every checkpoint, commits and joins included,
-   * is refused until a write lands or the page reloads - and the observer names it once per page.
+   * is refused until a write lands, and the observer names it once per episode. A reload does NOT end
+   * it by itself: the frames are decrypted again and the same rows built again, so only a failure a
+   * retry can pass reaches here - a row the store refuses for what it is is dropped by its writer
+   * (`writeOrKeep`, `saveMessagesIfAbsentIsolated`, `mergeMessagesIsolated`).
    */
   private async holdRowsForExport(): Promise<() => void> {
     const releases: Array<() => void> = [];
@@ -6605,12 +6632,19 @@ export abstract class BaseMlsService implements IMlsService {
         }
       }
     };
-    for (const observer of this.bulkIngestObservers) {
+    // A SNAPSHOT: a walk's row buffer unregisters itself from inside its hold (`addRowBuffer`), and
+    // a splice during the loop would skip the observer after it.
+    for (const observer of this.bulkIngestObservers.slice()) {
       if (!observer.holdRowsForCheckpoint) continue;
       try {
         releases.push(await observer.holdRowsForCheckpoint());
       } catch (e) {
         releaseAll();
+        if (e instanceof RowHoldRefusedError) {
+          // Said by its owner, once per episode: refused all the same, named here at debug only.
+          console.debug(`[MLS] checkpoint not written: ${e.message}`);
+          throw new MlsCheckpointNotWrittenError('rows', e);
+        }
         console.error(
           '[MLS] checkpoint not written: the rows of frames already applied could not be stored first - the state stays behind them; the next checkpoint retries the rows, and a reload reads them again from the server or the history archive:',
           e
