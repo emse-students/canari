@@ -95,6 +95,11 @@ export class BlobUrlPool {
     };
   }
 
+  /** Whether the key is held, retaining nothing (a question, not a hold). */
+  has(key: string): boolean {
+    return this.entries.has(key);
+  }
+
   /** Returns a retained blob URL when the key is already cached. */
   tryRetain(key: string): string | null {
     const entry = this.entries.get(key);

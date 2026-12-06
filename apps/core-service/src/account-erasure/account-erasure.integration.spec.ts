@@ -78,6 +78,7 @@ const CORE_TABLES = [
   'user_blocks',
   'avatar_choices',
   'profile_changes',
+  'admin_flag_changes',
   'bio_erasures',
   'profile_correction_requests',
   'platform_announcement_seen',
@@ -210,6 +211,12 @@ maybe('account erasure queue against PostgreSQL', () => {
       `INSERT INTO profile_changes ("userId", "actorId", "after") VALUES ($1, $2, '{}'::jsonb)`,
       [OTHER, SUBJECT]
     );
+    // The admin-flag journal (migration 043): a row ABOUT the erased account goes with it; a row the
+    // erased account wrote as the admin stays as the other person's history, without the admin's id.
+    await ds.query(
+      `INSERT INTO admin_flag_changes ("actorId", "targetId", "action") VALUES ($1, $2, 'granted'), ($2, $1, 'granted')`,
+      [OTHER, SUBJECT]
+    );
 
     // Bios erased by a moderator (migration 035): the erased text goes with ITS person's account; where
     // the erased account was the moderator, the row is the other person's history without the actor's id.
@@ -235,6 +242,10 @@ maybe('account erasure queue against PostgreSQL', () => {
     expect(await count(`restore_credentials WHERE "userId" = $1`, [SUBJECT])).toBe(0);
     expect(await count(`restore_credentials WHERE "userId" = $1`, [OTHER])).toBe(1);
     expect(await count(`profile_changes WHERE "userId" = $1 OR "actorId" = $1`, [SUBJECT])).toBe(0);
+    expect(await count(`admin_flag_changes WHERE "targetId" = $1`, [SUBJECT])).toBe(0);
+    expect(
+      await count(`admin_flag_changes WHERE "targetId" = $1 AND "actorId" = '[deleted]'`, [OTHER])
+    ).toBe(1);
     expect(await count(`user_blocks`)).toBe(0);
     expect(await count(`bio_erasures WHERE "targetUserId" = $1`, [SUBJECT])).toBe(0);
     expect(

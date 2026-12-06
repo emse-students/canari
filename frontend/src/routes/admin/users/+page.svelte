@@ -2,16 +2,26 @@
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Toggle from '$lib/components/ui/Toggle.svelte';
   import { onMount, type ComponentProps } from 'svelte';
   import { Shield, RefreshCw, Copy, UserPen } from '@lucide/svelte';
   import ProfileEditForm from '$lib/components/profile/ProfileEditForm.svelte';
   import { apiFetch } from '$lib/utils/apiFetch';
   import { coreUrl } from '$lib/utils/apiUrl';
-  import { isGlobalAdmin } from '$lib/stores/user';
+  import { isGlobalAdmin, getSavedUserId } from '$lib/stores/user';
   import { goto } from '$app/navigation';
   import { m } from '$lib/paraglide/messages';
   import { foldForSearch } from '$lib/utils/textFold';
   import { copyId } from '$lib/utils/copyId';
+  import { showToast } from '$lib/stores/toast.svelte';
+  import { exactDate } from '$lib/utils/time';
+  import {
+    changeAdminFlag,
+    fetchAdminFlagJournal,
+    journalPersonName,
+    type AdminFlagJournalRow,
+  } from '$lib/admin/adminFlag';
 
   interface AdminUser {
     id: string;
@@ -22,22 +32,60 @@
   let users = $state<AdminUser[]>([]);
   let loading = $state(true);
   let error = $state('');
+  /** The switch of each row, as drawn: reverted when the confirmation is declined or the write fails. */
+  let flags = $state<Record<string, boolean>>({});
   let saving = $state<Record<string, boolean>>({});
-  let feedback = $state<Record<string, string>>({});
   let searchQuery = $state('');
+  let adminsOnly = $state(false);
+  let journal = $state<AdminFlagJournalRow[]>([]);
+  let journalError = $state(false);
+  /** The cursor of the next older page, or `null` when the journal is shown whole. */
+  let journalNext = $state<string | null>(null);
+  let journalMoreBusy = $state(false);
 
-  let filtered = $derived(
-    searchQuery.trim()
-      ? (() => {
-          const terms = foldForSearch(searchQuery).split(/\s+/).filter(Boolean);
-          return users.filter((u) => {
-            const name = foldForSearch(u.displayName ?? '');
-            const id = foldForSearch(u.id);
-            return terms.every((t) => name.includes(t) || id.includes(t));
-          });
-        })()
-      : users
-  );
+  const selfId = getSavedUserId();
+
+  let filtered = $derived.by(() => {
+    const terms = foldForSearch(searchQuery).split(/\s+/).filter(Boolean);
+    return users.filter((u) => {
+      if (adminsOnly && !flags[u.id]) return false;
+      if (terms.length === 0) return true;
+      const name = foldForSearch(u.displayName ?? '');
+      const id = foldForSearch(u.id);
+      return terms.every((t) => name.includes(t) || id.includes(t));
+    });
+  });
+
+  const nameOf = (id: string) => journalPersonName(id, users);
+
+  /** The newest page, replacing what is shown (after a change, a refresh). */
+  async function loadJournal() {
+    try {
+      const page = await fetchAdminFlagJournal();
+      journal = page.rows;
+      journalNext = page.next;
+      journalError = false;
+    } catch (e) {
+      Log.d('admin.users.journal failed', e);
+      journalError = true;
+    }
+  }
+
+  /** The next older page, appended: older rows stay reachable past the first page. */
+  async function loadMoreJournal() {
+    if (!journalNext || journalMoreBusy) return;
+    journalMoreBusy = true;
+    try {
+      const page = await fetchAdminFlagJournal(journalNext);
+      journal = [...journal, ...page.rows];
+      journalNext = page.next;
+    } catch (e) {
+      Log.d('admin.users.journal more failed', e);
+      showToast(m.admin_users_journal_load_error(), 'error');
+    } finally {
+      journalMoreBusy = false;
+    }
+  }
 
   async function load() {
     loading = true;
@@ -46,53 +94,45 @@
       const res = await apiFetch(`${coreUrl()}/api/users/admin/list`);
       if (!res.ok) throw new Error(m.admin_users_http_error_label({ status: res.status }));
       users = await res.json();
+      flags = Object.fromEntries(users.map((u) => [u.id, u.admin ?? false]));
     } catch (e) {
       Log.d('admin.users.load failed', e);
       error = m.admin_users_load_error();
     } finally {
       loading = false;
     }
+    await loadJournal();
   }
 
   let editing = $state<ComponentProps<typeof ProfileEditForm>['person'] | null>(null);
 
   /** Opens the profile form on the person's current profile, read from the public endpoint. */
   async function startEdit(user: AdminUser) {
-    feedback = { ...feedback, [user.id]: '' };
     try {
       const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(user.id)}`);
       if (!res.ok) throw new Error(m.admin_users_http_error_label({ status: res.status }));
       editing = await res.json();
     } catch (e) {
       Log.d('admin.users.startEdit failed', e);
-      feedback = { ...feedback, [user.id]: m.common_generic_error_label() };
+      showToast(m.common_generic_error_label(), 'error');
     }
   }
 
-  async function toggleAdmin(user: AdminUser) {
-    const newVal = !user.admin;
+  /** The switch was flipped to `grant`: ask, write, and put the switch back unless it was written. */
+  async function toggleAdmin(user: AdminUser, grant: boolean) {
     saving = { ...saving, [user.id]: true };
-    feedback = { ...feedback, [user.id]: '' };
     try {
-      const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(user.id)}/admin`, {
-        method: 'PATCH',
-        body: JSON.stringify({ admin: newVal }),
+      const outcome = await changeAdminFlag({
+        targetId: user.id,
+        name: user.displayName ?? user.id,
+        grant,
       });
-      if (!res.ok) throw new Error(m.admin_users_http_error_label({ status: res.status }));
-      users = users.map((u) => (u.id === user.id ? { ...u, admin: newVal } : u));
-      feedback = {
-        ...feedback,
-        [user.id]: newVal ? m.admin_users_granted_label() : m.admin_users_revoked_label(),
-      };
-      setTimeout(() => {
-        feedback = { ...feedback, [user.id]: '' };
-      }, 2000);
-    } catch (e) {
-      Log.d('admin.users.toggleAdmin failed', e);
-      feedback = {
-        ...feedback,
-        [user.id]: m.common_generic_error_label(),
-      };
+      if (outcome === 'done') {
+        users = users.map((u) => (u.id === user.id ? { ...u, admin: grant } : u));
+        await loadJournal();
+      } else {
+        flags = { ...flags, [user.id]: !grant };
+      }
     } finally {
       saving = { ...saving, [user.id]: false };
     }
@@ -109,15 +149,16 @@
 
 <PageHeader title={m.admin_card_users_label()} subtitle={m.admin_users_subtitle()}>
   {#snippet actions()}
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      icon
       onclick={load}
       disabled={loading}
-      class="ui-icon-button text-text-muted rounded-xl transition-colors hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/5"
+      aria-label={m.moderation_refresh()}
       title={m.moderation_refresh()}
     >
       <RefreshCw size={18} class={loading ? 'animate-spin' : ''} />
-    </button>
+    </Button>
   {/snippet}
 </PageHeader>
 
@@ -135,26 +176,39 @@
     class="bg-cn-surface focus:ring-accent/50 w-full rounded-xl border border-black/10 px-4 py-3 text-sm outline-none focus:ring-2 dark:border-white/10"
   />
 
+  <Toggle bind:checked={adminsOnly} label={m.admin_users_admins_only_label()} />
+
   {#if loading}
     <div class="text-text-muted text-sm">{m.common_loading_label()}</div>
   {:else if filtered.length === 0}
     <div class="text-text-muted text-sm">{m.admin_users_empty()}</div>
   {:else}
-    <ul class="space-y-2">
+    <ul class="space-y-2" data-testid="admin-users-list">
       {#each filtered as user (user.id)}
+        {@const own = user.id === selfId}
         <li
+          data-testid="admin-user-row"
           class="bg-cn-surface flex items-center justify-between gap-3 rounded-2xl border border-black/5 px-4 py-3 shadow-sm dark:border-white/10"
         >
           <div class="flex min-w-0 items-center gap-3">
-            {#if user.admin}
+            {#if flags[user.id]}
               <Shield size={16} class="text-accent-text shrink-0" strokeWidth={2.5} />
             {:else}
               <Shield size={16} class="text-text-muted shrink-0 opacity-30" strokeWidth={2} />
             {/if}
             <div class="min-w-0">
-              <p class="text-text-main truncate text-sm font-semibold">
+              <a
+                href={resolve('/profile/[id]', { id: encodeURIComponent(user.id) })}
+                class="text-text-main block truncate text-sm font-semibold hover:underline"
+                aria-label={m.admin_users_open_profile_label({ name: user.displayName ?? user.id })}
+              >
                 {user.displayName ?? user.id}
-              </p>
+                {#if own}
+                  <span class="text-text-muted text-xs font-medium"
+                    >({m.admin_users_you_label()})</span
+                  >
+                {/if}
+              </a>
               <!--
                 SHORTENED AND COPIED, NEVER TRUNCATED - the shape `/admin/moderation` has carried
                 all along, and the reason this row was the one that clipped. A 64-hex id rendered
@@ -175,46 +229,55 @@
           </div>
 
           <div class="flex shrink-0 items-center gap-3">
-            {#if feedback[user.id]}
-              <span class="text-green-ok text-xs font-medium">{feedback[user.id]}</span>
-            {/if}
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              icon
               onclick={() => void startEdit(user)}
-              class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/5"
+              aria-label={m.profile_edit_action()}
               title={m.profile_edit_action()}
             >
               <UserPen size={16} />
-            </button>
-            <button
-              type="button"
-              onclick={() => toggleAdmin(user)}
-              disabled={saving[user.id]}
-              class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-50 {user.admin
-                ? 'bg-accent'
-                : 'bg-black/10 dark:bg-white/20'}"
-              role="switch"
-              aria-checked={user.admin ?? false}
-              title={user.admin
-                ? m.admin_users_revoke_action_label()
-                : m.admin_users_grant_action_label()}
-            >
-              <span class="sr-only"
-                >{user.admin
-                  ? m.admin_users_revoke_action_label()
-                  : m.admin_users_grant_action_label()}</span
-              >
-              <span
-                class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform {user.admin
-                  ? 'translate-x-6'
-                  : 'translate-x-1'}"
-              ></span>
-            </button>
+            </Button>
+            <Toggle
+              bind:checked={flags[user.id]}
+              label={m.admin_users_admin_label()}
+              disabled={own}
+              busy={saving[user.id]}
+              onchange={(checked) => void toggleAdmin(user, checked)}
+            />
           </div>
         </li>
       {/each}
     </ul>
   {/if}
+
+  <section class="space-y-2" data-testid="admin-flag-journal">
+    <h2 class="text-text-main text-sm font-bold">{m.admin_users_journal_title()}</h2>
+    {#if journalError}
+      <p class="text-red-err text-sm">{m.admin_users_journal_load_error()}</p>
+    {:else if journal.length === 0}
+      <p class="text-text-muted text-sm">{m.admin_users_journal_empty()}</p>
+    {:else}
+      <ul class="space-y-1">
+        {#each journal as row (row.id)}
+          <li class="text-text-main text-sm">
+            {(row.action === 'granted'
+              ? m.admin_users_journal_granted
+              : m.admin_users_journal_removed)({
+              actor: nameOf(row.actorId),
+              target: nameOf(row.targetId),
+            })}
+            <span class="text-text-muted text-xs">· {exactDate(row.at)}</span>
+          </li>
+        {/each}
+      </ul>
+      {#if journalNext}
+        <Button variant="secondary" onclick={loadMoreJournal} loading={journalMoreBusy}>
+          {m.admin_users_journal_more()}
+        </Button>
+      {/if}
+    {/if}
+  </section>
 </div>
 
 {#if editing}
