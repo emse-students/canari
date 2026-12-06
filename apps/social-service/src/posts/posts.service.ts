@@ -111,6 +111,13 @@ import {
   type RankedSnapshot,
 } from './for-you-feed';
 import { publishedBySql, type PublishedBy } from './published-by';
+import {
+  commentSearchableSql,
+  commentShownSql,
+  escapeLike,
+  type CommentSearchHit,
+  type CommentSearchRow,
+} from './comment-search';
 
 /** Binds one value as the next placeholder of a query being built, and returns its `$n`. */
 type Bind = (value: unknown) => string;
@@ -1806,13 +1813,22 @@ export class PostsService {
     // (`promo-visibility.ts`), so this is consistency with the feed rather than a leak closed.
     const promoCutoff = await promoCutoffFor(this.postRepo.manager, viewer?.viewerUserId, isAdmin);
     const blockedIds = await blockedUserIdsFor(this.postRepo.manager, viewer?.viewerUserId);
-    const params: unknown[] = [limit, offset];
-    const filterSql = postSearchFilterSql(term, filters, (value) => params.push(value));
-    const promoSql = promoCutoff
-      ? `AND posts."publishedAt" >= $${params.push(promoCutoff)}::timestamptz`
-      : '';
-    const bp = blockedIds.length > 0 ? params.push(blockedIds) : null;
-    const viewerParam = params.push(viewer?.viewerUserId ?? null);
+    const { bind, params } = sqlBinder();
+    bind(limit);
+    bind(offset);
+    const filterSql = postSearchFilterSql(term, filters, (value) => placeholderIndex(bind(value)));
+    const bp = blockedIds.length > 0 ? placeholderIndex(bind(blockedIds)) : null;
+    // THE AUDIENCE IS ONE PREDICATE, shared with the comment search (`searchComments`): what a
+    // reader may see of a post is stated once (`readableByReaderSql`), never copied.
+    const readable = this.readableByReaderSql(bind, {
+      viewerUserId: viewer?.viewerUserId,
+      isAdmin,
+      promoCutoff,
+      blockedIds,
+      blockedParam: bp,
+      withReplays: false,
+    });
+    const viewerParam = bind(viewer?.viewerUserId ?? null);
 
     const rawPosts: any[] = await this.postRepo.manager.query(
       `SELECT ${this.postSelectBody(bp)}
@@ -1821,13 +1837,8 @@ export class PostsService {
        WHERE TRUE
          ${filterSql}
          AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= NOW())
-         ${promoSql}
-         ${this.hiddenFilterSql(isAdmin)}
-         ${this.liveReelFilterSql()}
-         ${reviewCohortAuthorFilterSql(isAdmin, viewer?.viewerUserId)}
-         ${this.blockedAuthorSql(bp)}
-         AND ${postVisibleToViewerSql('posts', `$${viewerParam}`)}
-       ORDER BY ${pinnedForViewerSql('posts', `$${viewerParam}`)} DESC, posts."publishedAt" DESC, posts.id DESC
+         ${readable}
+       ORDER BY ${pinnedForViewerSql('posts', viewerParam)} DESC, posts."publishedAt" DESC, posts.id DESC
        LIMIT $1 OFFSET $2`,
       params
     );
@@ -1900,6 +1911,71 @@ export class PostsService {
   }
 
   /**
+   * THE COMMENT SEARCH of the universal search (owner, 2026-11-25/26): the comments whose text holds
+   * the words, under the AUDIENCE OF THE POST THEY SIT UNDER. A member never finds a comment on a
+   * post they cannot see: the post gate is `readableByReaderSql`, the very predicate `searchPosts`
+   * runs (scheduled, hidden, review cohort, blocks, promo cutoff, `postVisibleToViewerSql`), and the
+   * comment-level rules ride beside it - a comment withheld from a named read-grant reader
+   * (`commentsWithheldFromViewerSql`), a blocked writer, a moderation tombstone and a hidden comment
+   * never match (`commentSearchableSql`).
+   *
+   * A HIT NAMES NOBODY: it carries the post, the comment, its text and its date, never `userId` -
+   * an anonymous comment or an association's must not be reachable through who wrote it, and the
+   * universal search draws no face for a comment.
+   */
+  async searchComments(
+    q: string,
+    limit = 20,
+    offset = 0,
+    viewer?: { viewerUserId?: string; isAdmin?: boolean }
+  ): Promise<CommentSearchHit[]> {
+    const term = q.trim();
+    if (!term) {
+      this.logger.debug('[COMMENT_SEARCH] no words - empty answer');
+      return [];
+    }
+    const isAdmin = viewer?.isAdmin === true;
+    const promoCutoff = await promoCutoffFor(this.postRepo.manager, viewer?.viewerUserId, isAdmin);
+    const blockedIds = await blockedUserIdsFor(this.postRepo.manager, viewer?.viewerUserId);
+    const { bind, params } = sqlBinder();
+    const like = bind(`%${escapeLike(term)}%`);
+    const bp = blockedIds.length > 0 ? placeholderIndex(bind(blockedIds)) : null;
+    const readable = this.readableByReaderSql(bind, {
+      viewerUserId: viewer?.viewerUserId,
+      isAdmin,
+      promoCutoff,
+      blockedIds,
+      blockedParam: bp,
+      withReplays: false,
+    });
+    const viewerParam = bind(viewer?.viewerUserId ?? null);
+    const rows: CommentSearchRow[] = await this.postRepo.manager.query(
+      `SELECT posts.id AS "postId", elem->>'id' AS "commentId", elem->>'text' AS text,
+              elem->>'createdAt' AS "createdAt"
+       FROM posts
+       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(posts.comments, '[]'::jsonb))
+         WITH ORDINALITY AS t(elem, ord)
+       WHERE elem->>'text' ILIKE ${like} ESCAPE '\\'
+         AND ${commentSearchableSql(bp)}
+         AND NOT ${commentsWithheldFromViewerSql('posts', viewerParam)}
+         AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= NOW())
+         ${readable}
+       ORDER BY posts."publishedAt" DESC, posts.id DESC, ord DESC
+       LIMIT ${bind(limit)} OFFSET ${bind(offset)}`,
+      params
+    );
+    this.logger.debug(
+      `[COMMENT_SEARCH] ${viewer?.viewerUserId?.slice(0, 8) ?? 'anon'}: ${rows.length} hit(s)`
+    );
+    return rows.map((r) => ({
+      postId: r.postId,
+      commentId: r.commentId,
+      text: r.text,
+      createdAt: r.createdAt,
+    }));
+  }
+
+  /**
    * The column list every feed and search query selects, shaped for ONE viewer.
    *
    * `blockedParam` is the 1-based placeholder holding the accounts hidden from that viewer, or null
@@ -1918,12 +1994,7 @@ export class PostsService {
   private postSelectBody(blockedParam: number | null): string {
     // A moderation tombstone is always shown (it names nobody: `commentShownDespiteBlocks`), and
     // never COUNTED - the count says how many comments there are, and a tombstone is not one.
-    const shown =
-      blockedParam === null
-        ? 'TRUE'
-        : `(COALESCE(elem->>'userId', '') <> ALL($${blockedParam}::text[])
-             OR elem->>'anonymous' = 'true' OR COALESCE(elem->>'associationId', '') <> ''
-             OR elem->>'removedByModeration' = 'true' OR elem->'hidden' IS NOT NULL)`;
+    const shown = commentShownSql(blockedParam);
     const visibleComment = blockedParam === null ? '' : `WHERE ${shown}`;
     const commentCount = `(SELECT COUNT(*)::integer
              FROM jsonb_array_elements(COALESCE(posts.comments, '[]'::jsonb)) AS elem

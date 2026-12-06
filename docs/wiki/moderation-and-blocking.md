@@ -314,7 +314,7 @@ failed or refused act writes none, and a journal write that fails takes the act 
   dedupe, the rollback and the erasure against PostgreSQL.
 - **Exempt, deliberately**: the read of a queue's own lists (the hidden posts, the withdrawn
   broadcasters, the standings, the bans) - they show state, not content; and a community's own
-  moderators renaming in their community ([parked](open-questions.md#is-a-communitys-own-moderation-journaled-parked-2026-12-02)).
+  moderators renaming in their community ([parked](open-questions.md#is-a-communitys-own-moderation-journaled---decided-owner-2026-12-06)).
 
 ### The notice of a moderation act (decision 14, built 2026-12-06)
 

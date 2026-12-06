@@ -38,8 +38,12 @@ describe('focusOnMount', () => {
 
   it('reads the argument once: it has no update, so a later change moves nothing', () => {
     const input = field();
-    // No update/destroy handlers: the returned object (if any) has no keys.
-    expect(Object.keys(focusOnMount(input, false) ?? {})).toEqual([]);
+    // No update/destroy handlers: the action returns nothing, so Svelte has none to call.
+    const returned: unknown = (focusOnMount as (n: HTMLElement, o: boolean) => unknown)(
+      input,
+      false
+    );
+    expect(returned).toBeUndefined();
     expect(document.activeElement).not.toBe(input);
   });
 });

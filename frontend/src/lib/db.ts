@@ -49,7 +49,7 @@ const openStores = new Map<string, Promise<IStorage>>();
  * handle of the same file is still closing would have its pool closed under it by that close
  * (a wipe racing a sign-in). `getStorage` therefore waits for the user's close to settle first.
  */
-const closingStores = new Map<string, Promise<unknown>>();
+const closingStores = new Map<string, { closing: Promise<unknown> }>();
 
 /**
  * Instantiate the correct storage backend for the current runtime.
@@ -60,7 +60,8 @@ const closingStores = new Map<string, Promise<unknown>>();
  */
 export async function getStorage(userId: string): Promise<IStorage> {
   // An open never overlaps a close of the same file (see {@link closingStores}).
-  while (closingStores.has(userId)) await closingStores.get(userId);
+  for (let entry = closingStores.get(userId); entry; entry = closingStores.get(userId))
+    await entry.closing;
   const cached = openStores.get(userId);
   if (cached) {
     // A JOINER SHARES THE OPEN'S OUTCOME, FAILURE INCLUDED. It used to read a rejected open as "no
@@ -101,7 +102,7 @@ export async function getStorage(userId: string): Promise<IStorage> {
 export async function closeCachedStore(userId: string): Promise<boolean> {
   // A second close joins the first rather than finding an empty cache and answering "none open".
   const inFlight = closingStores.get(userId);
-  if (inFlight) return (await inFlight) as boolean;
+  if (inFlight) return (await inFlight.closing) as boolean;
   const cached = openStores.get(userId);
   if (!cached) return false;
   openStores.delete(userId);
@@ -111,11 +112,13 @@ export async function closeCachedStore(userId: string): Promise<boolean> {
     await store.close();
     return true;
   })();
-  closingStores.set(userId, closing);
+  // Entries are compared by identity: the promise itself is what the lint would read as a missing await.
+  const entry = { closing };
+  closingStores.set(userId, entry);
   try {
     return await closing;
   } finally {
-    if (closingStores.get(userId) === closing) closingStores.delete(userId);
+    if (closingStores.get(userId) === entry) closingStores.delete(userId);
   }
 }
 
