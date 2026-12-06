@@ -635,6 +635,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /** Maximum number of entries kept in fcm_message_cache.ndjson. */
         private const val MAX_FCM_CACHE_ENTRIES = 50
 
+        /** The event the page takes the cache on (`NATIVE_FCM_CACHE_EVENT`, `fcmCacheSignal.ts`). */
+        private const val FCM_CACHE_EVENT = "canari:fcm-cache"
+
         /** Lock protecting concurrent writes to fcm_message_cache.ndjson. */
         private val CACHE_LOCK = java.util.concurrent.locks.ReentrantLock()
 
@@ -1980,6 +1983,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     CACHE_LOCK.unlock()
                 }
                 Log.d(TAG, "writeFcmCache: ✓ messageId=${messageId.take(8)} groupId=${ConversationRef.of(groupId)}")
+                // THE PAGE IS TOLD ONCE THE ENTRY IS ON DISK, and takes it then - no clock polls the
+                // file (`fcmCacheSignal.ts`). A page not alive takes it at its login or next return.
+                if (MainActivity.tellPage(FCM_CACHE_EVENT)) {
+                    Log.d(TAG, "writeFcmCache: the live page was told messageId=${messageId.take(8)}")
+                } else {
+                    Log.d(TAG, "writeFcmCache: no live page - taken at its login or next return messageId=${messageId.take(8)}")
+                }
             } catch (e: Throwable) {
                 // UnsatisfiedLinkError included: the seal is a JNI call, and an older native library
                 // has no such symbol - a crash here would take the notification with it.
