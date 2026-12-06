@@ -7909,5 +7909,12 @@
   "search_type_more": "Type at least two letters to search everywhere.",
   "search_results_label": "Search results",
   "search_directory_refine": "Filter by class, programme or campus in the directory",
-  "search_salon_in": "Salon in {community}"
+  "search_salon_in": "Salon in {community}",
+  "moderation_act_reason_hide_title": "Hide this post",
+  "moderation_act_reason_hide_confirm": "Hide",
+  "moderation_act_reason_delete_post_title": "Delete this post",
+  "moderation_act_reason_delete_comment_title": "Delete this comment",
+  "moderation_act_reason_desc": "The person is told which place acted, and the reason if you give one - never who. The reason is optional.",
+  "moderation_act_reason_note_label": "Your words (optional)",
+  "moderation_act_reason_note_placeholder": "Add a short, factual explanation..."
 }

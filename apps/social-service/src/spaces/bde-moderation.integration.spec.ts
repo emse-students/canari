@@ -1891,6 +1891,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           capacity: 'moderator',
           actorId: 'seMod',
           target: { kind: 'post', id: P.seStudentPost },
+          // A hide's reason in the shape `composeActReason` writes (decision 14).
+          reason: 'harassment: said more',
         },
         {
           act: 'post_unmasked',
@@ -1972,6 +1974,17 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(notices[1].text).toBe('spam');
       expect(notices[1].meta.reason).toBe('spam');
       expect(notices[0].meta.openable).toBe(true);
+      // A given reason reaches the notice as its code and the moderator's words; an absent one leaves both empty.
+      expect([notices[0].text, notices[0].meta.reason, notices[0].meta.note]).toEqual([
+        'harassment',
+        'harassment',
+        'said more',
+      ]);
+      expect([notices[2].text, notices[2].meta.reason, notices[2].meta.note]).toEqual([
+        '',
+        null,
+        null,
+      ]);
       // THE RED LINE, asserted on the stored rows: nothing names the person who acted.
       for (const n of notices) {
         expect(n.type).toBe('moderation_notice');

@@ -192,6 +192,18 @@ describe('ModerationController - the BDE scope', () => {
     expect(mayRemove({ id: 'r', userId: 'x', associationId: 'an-institution' })).toBe(true);
   });
 
+  it('hands the comment delete the moderator reason in the journal shape, and none when none was given (decision 14)', async () => {
+    const { controller, service } = make();
+    await controller.deleteReportedComment('c1', 'admin', 'true', {
+      reason: 'harassment',
+      note: ' said more ',
+    });
+    await controller.deleteReportedComment('c1', 'admin', 'true');
+    await controller.deleteReportedComment('c1', 'admin', 'true', {});
+    const reasons = service.deleteCommentById.mock.calls.map((c: unknown[]) => c[3]);
+    expect(reasons).toEqual(['harassment: said more', undefined, undefined]);
+  });
+
   it('reads the queue in its scope and says which person on each row it may mute', async () => {
     const { controller, service } = make();
     const [row] = (await controller.listReports('bde')) as {

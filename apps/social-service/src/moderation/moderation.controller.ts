@@ -15,7 +15,13 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { ModerationService, receiptOf, type ReportReceipt } from './moderation.service';
 import { AssociationsService } from '../associations/associations.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
-import { CreateReportDto, MuteUserDto, ReviewReportDto } from './dto/moderation.dto';
+import {
+  CreateReportDto,
+  ModerationActReasonDto,
+  MuteUserDto,
+  ReviewReportDto,
+} from './dto/moderation.dto';
+import { composeActReason } from './moderation-notice';
 import { MODERATOR_REQUIRED } from '../spaces/bde-moderation';
 import { mayRemoveAsModerator, type CommentViewer } from '../posts/comment-identity';
 import { RouteParams } from '../common/route-params';
@@ -225,7 +231,8 @@ export class ModerationController {
   async deleteReportedComment(
     @Param('commentId') commentId: string,
     @Headers('x-user-id') userId: string,
-    @Headers('x-global-admin') ga: string | undefined
+    @Headers('x-global-admin') ga: string | undefined,
+    @Body() body?: ModerationActReasonDto
   ) {
     const isGlobalAdmin = ga === 'true';
     await this.assertModerator(userId, isGlobalAdmin);
@@ -258,9 +265,11 @@ export class ModerationController {
       moderatedAssociationIds,
       moderatedInstitutionIds,
     };
-    return this.service.deleteCommentById(commentId, (c) => mayRemoveAsModerator(c, viewer), {
-      userId,
-      isGlobalAdmin,
-    });
+    return this.service.deleteCommentById(
+      commentId,
+      (c) => mayRemoveAsModerator(c, viewer),
+      { userId, isGlobalAdmin },
+      composeActReason(body?.reason, body?.note)
+    );
   }
 }

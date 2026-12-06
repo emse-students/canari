@@ -3,6 +3,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
+import { actReasonBody, type ModerationActReason } from './reasons';
 
 /**
  * A refusal from the moderation API, carrying the machine-readable discriminator the server sent.
@@ -375,13 +376,14 @@ export async function clearReportedNickname(reportId: string): Promise<{ cleared
   return answer;
 }
 
-/** Deletes a reported comment by id (moderator). */
+/** Deletes a reported comment by id (moderator), with the optional reason the comment's writers read. */
 export async function deleteReportedComment(
-  commentId: string
+  commentId: string,
+  why?: ModerationActReason
 ): Promise<{ postId: string; removedIds: string[]; tombstoneIds: string[] }> {
   const removed = await request<{ postId: string; removedIds: string[]; tombstoneIds: string[] }>(
     `/api/moderation/comments/${commentId}/delete`,
-    { method: 'POST' }
+    { method: 'POST', body: actReasonBody(why) }
   );
   // Its reports are closed with it: the admin badges are asked again now.
   void loadAdminQueueCounts();

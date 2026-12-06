@@ -70,7 +70,18 @@ export const NOTICE_ACTIONS: Readonly<Record<string, NoticeAction>> = {
 };
 
 /** The reason codes a report and a notice share. */
-const REASON_CODES = ['spam', 'harassment', 'inappropriate', 'other'] as const;
+export const REASON_CODES = ['spam', 'harassment', 'inappropriate', 'other'] as const;
+
+/**
+ * The journal reason of a hide, a delete or a comment delete: the code and the moderator's words in
+ * the one shape {@link splitReason} reads back (`harassment: said more`, `spam`, or the words alone).
+ * Both absent gives `undefined`, so a removal that was given no reason journals none.
+ */
+export function composeActReason(code?: string | null, note?: string | null): string | undefined {
+  const words = note?.trim();
+  if (code && words) return `${code}: ${words}`;
+  return code || words || undefined;
+}
 
 /**
  * Splits a journal reason into its code and the moderator's words: `harassment: said more`, `spam`,

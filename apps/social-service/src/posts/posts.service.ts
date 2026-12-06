@@ -2877,7 +2877,8 @@ export class PostsService {
    */
   async hidePostByModeration(
     postId: string,
-    actor: { userId: string; isGlobalAdmin: boolean }
+    actor: { userId: string; isGlobalAdmin: boolean },
+    reason?: string
   ): Promise<{ ok: boolean }> {
     const exists = await this.postRepo.exists({ where: { id: postId } });
     if (!exists) throw new NotFoundException('Post not found');
@@ -2896,7 +2897,8 @@ export class PostsService {
           `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
             `${dropped.proposals} pending proposal(s) removed`
         );
-      }
+      },
+      reason
     );
     return { ok: true };
   }
@@ -2947,7 +2949,9 @@ export class PostsService {
     set: string,
     was: string,
     /** What else the change does, in its transaction - run only when this call changed the row. */
-    alsoOnChange?: (manager: EntityManager) => Promise<void>
+    alsoOnChange?: (manager: EntityManager) => Promise<void>,
+    /** The moderator's reason, `'<code>: <words>'` ({@link composeActReason}), journaled with the act. */
+    reason?: string
   ): Promise<void> {
     const changed = await this.postRepo.manager.transaction(async (manager) => {
       // THE POST'S LOCK FIRST (`FOR UPDATE`): a republication holds only `FOR KEY SHARE` while it
@@ -2965,6 +2969,7 @@ export class PostsService {
         capacity: staffCapacity(actor.isGlobalAdmin),
         actorId: actor.userId,
         target: { kind: 'post', id: postId },
+        reason,
       });
       return true;
     });
@@ -3739,6 +3744,8 @@ export class PostsService {
     opts: {
       /** Ids the caller deletes itself (a withdrawal): not released to the idle window here. */
       keep?: string[];
+      /** A moderator's reason, `'<code>: <words>'` ({@link composeActReason}); ignored for a publisher. */
+      reason?: string;
     } = {}
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
@@ -3758,6 +3765,7 @@ export class PostsService {
           capacity: staffCapacity(isAdmin),
           actorId: userId,
           target: { kind: 'post', id: removedPostId },
+          reason: opts.reason,
         });
       }
       await manager.withRepository(this.postRepo).remove(post);

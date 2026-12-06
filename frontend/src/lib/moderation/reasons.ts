@@ -28,3 +28,26 @@ export function reportReasons(): ReportReasonOption[] {
     { label: m.post_autre(), value: 'other' },
   ];
 }
+
+/**
+ * The optional reason a moderator gives for a hide, a delete or a comment delete (decision 14): a
+ * code of {@link reportReasons} and the moderator's own words. Both are optional, so a removal is
+ * never blocked on the form; the person acted on reads them on their notice, never who acted.
+ */
+export interface ModerationActReason {
+  reason?: ReportReason;
+  note?: string;
+}
+
+/**
+ * The request body of a moderation act carrying a reason: only the fields that were given, `undefined`
+ * (no body at all) when none was - the server reads an absent body as no reason.
+ */
+export function actReasonBody(why?: ModerationActReason): string | undefined {
+  const note = why?.note?.trim();
+  if (!why?.reason && !note) return undefined;
+  return JSON.stringify({
+    ...(why?.reason ? { reason: why.reason } : {}),
+    ...(note ? { note } : {}),
+  });
+}

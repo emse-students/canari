@@ -368,9 +368,20 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   (as the strike ladder's notices), `text` is the reason code, and `meta` is `{ action, subject,
   placeKind, placeName, reason, note, openable }`. `reason` is the code of the one reason list
   (`frontend/src/lib/moderation/reasons.ts`) and `note` the moderator's words, split from the journal
-  reason (`splitReason`: `harassment: said more`). **Today only a mute carries a reason**: the hide and
-  delete routes take none, so those notices name the place alone - [a reason on the hide and delete
-  routes](backlog.d/p2-a-moderation-act-carries-its-reason-to-the-notice.md) is its own entry.
+  reason (`splitReason`: `harassment: said more`). **The reason is optional on every notifying act** (built
+  2026-12-06): a mute carries free text (500 characters); `PATCH /api/posts/:id/hide`,
+  `DELETE /api/posts/:id` and `POST /api/moderation/comments/:id/delete` take an optional body
+  `{ reason, note }` (`ModerationActReasonDto`: `reason` one of the four codes of `reasons.ts`, `note`
+  a string of at most 500 characters), composed ONCE by `composeActReason` into the journal's
+  `'<code>: <words>'` (the shape `splitReason` reads) and passed to `journalModerationAct`. An absent
+  body, or empty fields, journals and notifies no reason - a removal is never blocked on the form.
+  A publisher's own delete journals nothing, so a reason sent with it is dropped. The moderation
+  page asks for it with `ModerationActReasonDialog` (code chips that can be taken back, a note field,
+  a confirm that is never disabled), which replaces the confirmation the deletes asked.
+  Proof: `moderation-notice.spec.ts` (compose and split agree), the controller specs (each route
+  hands the composed reason on, none when absent), `bde-moderation.integration.spec.ts` (a given
+  reason reaches the row and the notice, an absent one leaves both empty) and the client tests
+  `actReason.test.ts` and `ModerationActReasonDialog.svelte.test.ts`.
   **A mute is told once**: the notice is written only when the call STARTS the mute (the row was not
   already muted). A retry, or a second moderator muting the already muted, adds its journal row
   (decision 13: the journal keeps every act, and the row's last writer changes) and no second notice.

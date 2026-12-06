@@ -8,6 +8,7 @@ import type { MediaRef } from '$lib/media';
 import type { FormItem } from '$lib/forms/api';
 import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { nextPostSequence, stampServed } from '$lib/posts/postCardSync';
+import { actReasonBody, type ModerationActReason } from '$lib/moderation/reasons';
 import {
   refreshAppVersionCheck,
   serverLiveReplaysMode,
@@ -711,8 +712,18 @@ export async function updatePost(postId: string, payload: UpdatePostPayload): Pr
   });
 }
 
-export async function deletePost(postId: string): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(`/api/posts/${postId}`, { method: 'DELETE' });
+/**
+ * Deletes a post. `why` is a MODERATOR's optional reason (decision 14): the server journals it only
+ * for a moderator's delete, never for the publisher's own.
+ */
+export async function deletePost(
+  postId: string,
+  why?: ModerationActReason
+): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/posts/${postId}`, {
+    method: 'DELETE',
+    body: actReasonBody(why),
+  });
 }
 
 /**
@@ -1158,9 +1169,15 @@ export async function listHiddenPosts(): Promise<HiddenPost[]> {
   return request<HiddenPost[]>('/api/posts/hidden');
 }
 
-/** Hides a post from public feeds (moderation). Global admin only. */
-export async function hidePost(postId: string): Promise<{ ok: boolean }> {
-  return request<{ ok: boolean }>(`/api/posts/${postId}/hide`, { method: 'PATCH' });
+/** Hides a post from public feeds (moderation), with the optional reason its author reads on the notice. */
+export async function hidePost(
+  postId: string,
+  why?: ModerationActReason
+): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/posts/${postId}/hide`, {
+    method: 'PATCH',
+    body: actReasonBody(why),
+  });
 }
 
 /** Restores a moderation-hidden post back to the public feed. Global admin only. */

@@ -46,6 +46,22 @@ export class ReviewReportDto {
 }
 
 /** DTO for muting a user. */
+/**
+ * The optional reason of a hide, a delete or a comment delete (decision 14): a code of the one reason
+ * list and the moderator's words, validated as the mute's reason is (a string, 500 characters).
+ * Neither is ever required: an urgent removal is not blocked on a form.
+ */
+export class ModerationActReasonDto {
+  @IsIn(['spam', 'harassment', 'inappropriate', 'other'])
+  @IsOptional()
+  reason?: string;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(500)
+  note?: string;
+}
+
 export class MuteUserDto {
   @IsString()
   @IsOptional()

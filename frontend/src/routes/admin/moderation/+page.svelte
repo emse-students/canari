@@ -23,6 +23,8 @@
     ScrollText,
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
+  import ModerationActReasonDialog from '$lib/components/moderation/ModerationActReasonDialog.svelte';
+  import type { ModerationActReason } from '$lib/moderation/reasons';
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
   import ModerationEraseBioDialog from '$lib/components/moderation/ModerationEraseBioDialog.svelte';
   import ModerationLiveBlock from '$lib/components/moderation/ModerationLiveBlock.svelte';
@@ -68,7 +70,6 @@
   import { page } from '$app/state';
   import { parseTab, tabUrl } from '$lib/navigation/tabQuery';
   import { internalPath } from '$lib/utils/internalPath';
-  import { showConfirm } from '$lib/stores/confirm.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
@@ -385,61 +386,59 @@
     }
   }
 
-  async function handleHidePost(report: ContentReport) {
-    if (report.contentType !== 'post') return;
-    processingId = report.id;
-    error = '';
-    try {
-      await hidePost(report.contentId);
-      await handleReview(report.id, 'reviewed');
-      if (tab === 'hidden') void loadHidden();
-    } catch (e) {
-      Log.d('admin.moderation.handleHidePost failed', e);
-      error = describeModerationRefusal(e) ?? m.moderation_hide_error();
-      processingId = null;
-    }
+  /** The removal the reason dialog is open for; null while it is closed. */
+  type ActReasonTarget = { kind: 'hide' | 'delete-post' | 'delete-comment'; report: ContentReport };
+  let actReasonTarget = $state<ActReasonTarget | null>(null);
+  let actReasonLoading = $state(false);
+
+  /**
+   * Opens the reason dialog for a hide, a delete or a comment delete (decision 14). It replaces the
+   * confirmation the deletes asked: the dialog confirms, and the reason it carries is optional.
+   */
+  function askActReason(kind: ActReasonTarget['kind'], report: ContentReport) {
+    const fits = kind === 'delete-comment' ? 'comment' : 'post';
+    if (report.contentType !== fits) return;
+    actReasonTarget = { kind, report };
   }
 
-  async function handleDeletePost(report: ContentReport) {
-    if (report.contentType !== 'post') return;
-    if (
-      !(await showConfirm(m.moderation_delete_post_confirm(), {
-        danger: true,
-        confirmLabel: m.common_delete_button(),
-      }))
-    )
-      return;
-    processingId = report.id;
-    error = '';
-    try {
-      await deletePost(report.contentId);
-      await handleReview(report.id, 'reviewed');
-      hiddenPosts = hiddenPosts.filter((p) => p.id !== report.contentId);
-    } catch (e) {
-      Log.d('admin.moderation.handleDeletePost failed', e);
-      error = describeModerationRefusal(e) ?? m.moderation_delete_error();
-      processingId = null;
-    }
+  function closeActReason() {
+    if (actReasonLoading) return;
+    actReasonTarget = null;
   }
 
-  async function handleDeleteComment(report: ContentReport) {
-    if (report.contentType !== 'comment') return;
-    if (
-      !(await showConfirm(m.moderation_delete_comment_confirm(), {
-        danger: true,
-        confirmLabel: m.common_delete_button(),
-      }))
-    )
-      return;
+  async function confirmActReason(why: ModerationActReason | undefined) {
+    if (!actReasonTarget) return;
+    const { kind, report } = actReasonTarget;
+    actReasonLoading = true;
     processingId = report.id;
     error = '';
+    Log.d(`admin.moderation.confirmActReason ${kind} reason=${why?.reason ?? 'none'}`);
     try {
-      await deleteReportedComment(report.contentId);
-      await handleReview(report.id, 'reviewed');
+      if (kind === 'hide') {
+        await hidePost(report.contentId, why);
+        await handleReview(report.id, 'reviewed');
+        if (tab === 'hidden') void loadHidden();
+      } else if (kind === 'delete-post') {
+        await deletePost(report.contentId, why);
+        await handleReview(report.id, 'reviewed');
+        hiddenPosts = hiddenPosts.filter((p) => p.id !== report.contentId);
+      } else {
+        await deleteReportedComment(report.contentId, why);
+        await handleReview(report.id, 'reviewed');
+      }
+      actReasonTarget = null;
     } catch (e) {
-      Log.d('admin.moderation.handleDeleteComment failed', e);
-      error = describeModerationRefusal(e) ?? m.moderation_delete_comment_error();
+      Log.d(`admin.moderation.confirmActReason ${kind} failed`, e);
+      const fallback =
+        kind === 'hide'
+          ? m.moderation_hide_error()
+          : kind === 'delete-post'
+            ? m.moderation_delete_error()
+            : m.moderation_delete_comment_error();
+      error = describeModerationRefusal(e) ?? fallback;
       processingId = null;
+    } finally {
+      actReasonLoading = false;
     }
   }
 
@@ -959,7 +958,7 @@
                   <Button
                     variant="secondary"
                     size="compact"
-                    onclick={() => handleHidePost(report)}
+                    onclick={() => askActReason('hide', report)}
                     disabled={processingId === report.id}
                   >
                     <EyeOff size={13} />
@@ -968,7 +967,7 @@
                   <Button
                     variant="danger-outline"
                     size="compact"
-                    onclick={() => handleDeletePost(report)}
+                    onclick={() => askActReason('delete-post', report)}
                     disabled={processingId === report.id}
                   >
                     <Trash2 size={13} />
@@ -989,7 +988,7 @@
                 <Button
                   variant="danger-outline"
                   size="compact"
-                  onclick={() => handleDeleteComment(report)}
+                  onclick={() => askActReason('delete-comment', report)}
                   disabled={processingId === report.id}
                 >
                   <Trash2 size={13} />
@@ -1328,6 +1327,27 @@
   loading={muteDialogLoading}
   onClose={closeMuteDialog}
   onConfirm={confirmMuteDialog}
+/>
+
+<ModerationActReasonDialog
+  open={actReasonTarget !== null}
+  title={actReasonTarget?.kind === 'hide'
+    ? m.moderation_act_reason_hide_title()
+    : actReasonTarget?.kind === 'delete-comment'
+      ? m.moderation_act_reason_delete_comment_title()
+      : m.moderation_act_reason_delete_post_title()}
+  description={actReasonTarget?.kind === 'delete-post'
+    ? m.moderation_delete_post_confirm()
+    : actReasonTarget?.kind === 'delete-comment'
+      ? m.moderation_delete_comment_confirm()
+      : ''}
+  confirmLabel={actReasonTarget?.kind === 'hide'
+    ? m.moderation_act_reason_hide_confirm()
+    : m.common_delete_button()}
+  danger={actReasonTarget !== null && actReasonTarget.kind !== 'hide'}
+  loading={actReasonLoading}
+  onClose={closeActReason}
+  onConfirm={confirmActReason}
 />
 
 <ModerationEraseBioDialog
