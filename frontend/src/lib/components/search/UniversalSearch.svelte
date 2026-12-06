@@ -18,9 +18,11 @@
     CalendarDays,
     ClipboardList,
     Cloud,
+    DoorOpen,
     ListFilter,
     LoaderCircle,
     MessageCircle,
+    MessageSquareText,
     Newspaper,
     Search,
     Settings,
@@ -77,7 +79,9 @@
     communities: UsersRound,
     associations: Building2,
     posts: Newspaper,
+    comments: MessageSquareText,
     events: CalendarDays,
+    rooms: DoorOpen,
     forms: ClipboardList,
     settings: Settings,
   };
@@ -88,10 +92,18 @@
     communities: m.search_section_communities,
     associations: m.search_section_associations,
     posts: m.search_section_posts,
+    comments: m.search_section_comments,
     events: m.search_section_events,
+    rooms: m.search_section_rooms,
     forms: m.search_section_forms,
     settings: m.search_section_settings,
   };
+
+  /**
+   * The sections whose server counts nothing: they offer "more" while they filled their page, and
+   * their button carries no number.
+   */
+  const UNCOUNTED: ReadonlySet<SearchSectionId> = new Set(['posts', 'comments']);
 
   /**
    * WHERE A SECTION ANSWERS FROM, SAID UNDER ITS HEADING (charter principle 1 is a promise a reader
@@ -427,7 +439,7 @@
           </p>
         {/if}
 
-        {#if search.focus === null && (state.total > state.hits.length || (id === 'posts' && state.hits.length >= state.limit))}
+        {#if search.focus === null && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button
               variant="link"
@@ -435,12 +447,12 @@
               data-search-show-all={id}
               onclick={() => search?.setFocus(id)}
             >
-              {id === 'posts'
+              {UNCOUNTED.has(id)
                 ? m.search_show_all()
                 : m.search_show_all_count({ count: state.total })}
             </Button>
           </div>
-        {:else if search.focus === id && (state.total > state.hits.length || (id === 'posts' && state.hits.length >= state.limit))}
+        {:else if search.focus === id && (state.total > state.hits.length || (UNCOUNTED.has(id) && state.hits.length >= state.limit))}
           <div class="mt-1 px-2">
             <Button variant="secondary" size="compact" onclick={() => search?.showMore(id)}>
               {m.search_show_more()}

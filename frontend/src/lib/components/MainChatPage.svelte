@@ -14,7 +14,8 @@
   import type { InboundReaction } from '$lib/utils/chat/reactionNotification';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { foldForSearch } from '$lib/utils/textFold';
-  import { afterNavigate, goto } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+  import { clearMessageJumpWhenLeavingChat } from '$lib/utils/chat/pendingMessageJump';
   import { currentEntryKey, memoryOf } from '$lib/navigation/historyEntry';
   import { takeConversationToReopen } from '$lib/navigation/reopenConversation';
   import { fade } from 'svelte/transition';
@@ -417,6 +418,9 @@
     () => convs.selectedContact,
     (id) => resolveConversationKey(convs.conversations, id)
   );
+  // A universal-search jump that no entry took must not outlive the chat pages.
+  beforeNavigate((nav) => clearMessageJumpWhenLeavingChat(nav.to?.url.pathname));
+
   onDestroy(() => appForeground.destroy());
   /**
    * The iPhone's ACTIVE fact, as state the receipt effect follows (`isAppActive`): an app the reader

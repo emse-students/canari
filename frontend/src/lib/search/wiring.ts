@@ -15,7 +15,8 @@ import {
   type AssociationCalendarFeedEvent,
 } from '$lib/associations/api';
 import { getForms } from '$lib/forms/api';
-import { searchPosts } from '$lib/posts/api';
+import { searchComments, searchPosts } from '$lib/posts/api';
+import { listSpaces } from '$lib/bookings/api';
 import { settingsSearchIndex } from '$lib/settings/settingsSections';
 import { globalChannels, globalConvs, globalSession } from '$lib/stores/globalChatSingleton.svelte';
 import { getSavedUserId } from '$lib/stores/user';
@@ -35,11 +36,13 @@ import {
 } from './localMessageIndex';
 import {
   associationsProvider,
+  commentsProvider,
   communitiesProvider,
   discussionsProvider,
   eventsProvider,
   formsProvider,
   peopleProvider,
+  roomsProvider,
   settingsProvider,
 } from './providers';
 import type { SearchProvider } from './types';
@@ -142,6 +145,7 @@ export function wireUniversalSearch(opts: {
       },
     }),
     associationsProvider({ directory: once(() => listAssociationDirectory()) }),
+    commentsProvider({ searchComments }),
     eventsProvider({
       agenda: (() => {
         let read: (() => Promise<AssociationCalendarFeedEvent[]>) | null = null;
@@ -153,6 +157,7 @@ export function wireUniversalSearch(opts: {
       now: () => new Date(),
       open: opts.onOpenEvent,
     }),
+    roomsProvider({ spaces: once(() => listSpaces()) }),
     formsProvider({ forms: once(() => getForms()) }),
     settingsProvider({ index: settingsSearchIndex }),
   ];
