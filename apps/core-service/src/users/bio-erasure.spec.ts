@@ -7,6 +7,7 @@ import { Test } from '@nestjs/testing';
 import type { AddressInfo } from 'node:net';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import type { ArgumentMetadata } from '@nestjs/common';
+import type { BioErasureNoticeService } from './bio-erasure-notice.service';
 import { BioErasureController } from './bio-erasure.controller';
 import { BioErasureService, internalMayModerateUserUrl } from './bio-erasure.service';
 import {
@@ -35,7 +36,14 @@ describe('a moderator erases a bio', () => {
   };
   const env = { ...process.env };
   const eraseBio = jest.fn();
-  const service = () => new BioErasureService({ eraseBio } as unknown as UsersService);
+  const tellPending = jest.fn();
+  const service = () =>
+    new BioErasureService(
+      { eraseBio } as unknown as UsersService,
+      {
+        tellPending,
+      } as unknown as BioErasureNoticeService
+    );
   const asBde = { actorId: 'bde-actor-id', isGlobalAdmin: false, targetId: 'u1', reason: 'insult' };
   let errorLog: jest.SpyInstance;
   let infoLog: jest.SpyInstance;
@@ -47,6 +55,7 @@ describe('a moderator erases a bio', () => {
   beforeEach(() => {
     process.env.INTERNAL_SECRET = 'shared-secret';
     eraseBio.mockReset().mockResolvedValue(true);
+    tellPending.mockReset().mockResolvedValue(1);
     axios.post = jest.fn();
     axios.isAxiosError = jest.fn(() => true);
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
@@ -66,6 +75,16 @@ describe('a moderator erases a bio', () => {
       reason: 'insult',
     });
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('asks for the notice of the erased bio once, after the erasure, and none when nothing was erased', async () => {
+    await service().erase({ ...asBde, actorId: 'admin-id', isGlobalAdmin: true });
+    expect(tellPending).toHaveBeenCalledTimes(1);
+    expect(tellPending).toHaveBeenCalledWith('u1');
+    tellPending.mockClear();
+    eraseBio.mockResolvedValue(false);
+    await service().erase({ ...asBde, actorId: 'admin-id', isGlobalAdmin: true });
+    expect(tellPending).not.toHaveBeenCalled();
   });
 
   it('asks social-service with the internal secret and erases ONLY on 200 { allowed: true }', async () => {

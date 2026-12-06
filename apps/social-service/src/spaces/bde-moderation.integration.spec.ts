@@ -21,6 +21,7 @@ import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { ModerationController } from '../moderation/moderation.controller';
 import { ModerationService } from '../moderation/moderation.service';
+import { noticeBioErased } from '../moderation/moderation-notice';
 import {
   journalModerationAct,
   readJournal,
@@ -2058,6 +2059,94 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         await client.query(
           `DELETE FROM moderation_journal WHERE act = 'user_muted' AND "targetId" = 'seStudent'`
         );
+      }
+    });
+
+    it('an erased bio is told once, naming the PLACE and the reason and never the actor; a retry writes nothing (decision 16)', async () => {
+      const E = {
+        bde: '30000000-0000-4000-8000-000000000001',
+        admin: '30000000-0000-4000-8000-000000000002',
+        gone: '30000000-0000-4000-8000-000000000004',
+      };
+      const bellRows = async () =>
+        (
+          await client.query(
+            `SELECT "recipientId", "postId", type, "actorId", "actorName", text, meta
+               FROM post_notifications WHERE meta->>'erasureId' = ANY($1) ORDER BY id`,
+            [Object.values(E)]
+          )
+        ).rows;
+      try {
+        // A BDE moderator's erasure: the BDE of the space the person belongs to.
+        const asBde = {
+          erasureId: E.bde,
+          targetUserId: 'seStudent',
+          actorId: 'seMod',
+          actedAs: 'moderator' as const,
+          reason: 'insult',
+        };
+        expect(await noticeBioErased(db, asBde)).toBe('told');
+        // A retry after a lost answer, and a concurrent one: nothing more is written.
+        expect(await noticeBioErased(db, asBde)).toBe('already');
+        expect(await Promise.all([noticeBioErased(db, asBde), noticeBioErased(db, asBde)])).toEqual(
+          ['already', 'already']
+        );
+        // The platform admin's: the platform, no name.
+        expect(
+          await noticeBioErased(db, {
+            erasureId: E.admin,
+            targetUserId: 'gaStudent',
+            actorId: 'admin',
+            actedAs: 'platform',
+            reason: null,
+          })
+        ).toBe('told');
+        const rows = await bellRows();
+        expect(
+          rows.map((n) => [n.recipientId, n.meta.action, n.meta.subject, n.meta.placeKind])
+        ).toEqual([
+          ['seStudent', 'erased', 'account', 'bde'],
+          ['gaStudent', 'erased', 'account', 'platform'],
+        ]);
+        expect([rows[0].meta.placeName, rows[0].meta.note, rows[1].meta.placeName]).toEqual([
+          'bdeSe',
+          'insult',
+          null,
+        ]);
+        // THE RED LINE, on the stored rows: nothing names the person who acted.
+        for (const n of rows) {
+          expect(n.type).toBe('moderation_notice');
+          expect([n.actorId, n.actorName]).toEqual(['', '']);
+          const stored = JSON.stringify(n);
+          for (const actor of ['seMod', 'admin']) expect(stored).not.toContain(actor);
+        }
+        // A moderator whose account went before the telling: the neutral place, no accusation.
+        const accuse = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        expect(
+          await noticeBioErased(db, {
+            ...asBde,
+            erasureId: E.gone,
+            targetUserId: 'gaStudent',
+            actorId: '',
+          })
+        ).toBe('told');
+        expect(accuse).not.toHaveBeenCalled();
+        accuse.mockRestore();
+        expect((await bellRows()).at(-1)!.meta.placeKind).toBe('moderation');
+        // A person whose "moderation" category is off is not told, and a later turn tells nothing.
+        await client.query(
+          `INSERT INTO notification_preference ("userId", "disabledCategories")
+           VALUES ('seStudent', '["moderation"]'::jsonb)
+           ON CONFLICT ("userId") DO UPDATE SET "disabledCategories" = '["moderation"]'::jsonb`
+        );
+        expect(
+          await noticeBioErased(db, { ...asBde, erasureId: '30000000-0000-4000-8000-000000000003' })
+        ).toBe('skipped');
+      } finally {
+        await client.query(`DELETE FROM notification_preference WHERE "userId" = 'seStudent'`);
+        await client.query(`DELETE FROM post_notifications WHERE meta->>'erasureId' = ANY($1)`, [
+          Object.values(E),
+        ]);
       }
     });
 

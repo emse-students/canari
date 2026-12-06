@@ -6854,6 +6854,7 @@
   "notif_moderation_deleted_replay": "Votre rediffusion a été supprimée par {place}.",
   "notif_moderation_deleted_comment": "Votre commentaire a été supprimé par {place}.",
   "notif_moderation_muted_account": "Votre compte a été rendu muet par {place} : vous ne pouvez plus publier, commenter ni réagir.",
+  "notif_moderation_erased_bio": "Votre bio a été effacée par {place} : elle n'apparaît plus sur votre profil.",
   "notif_moderation_reason": "Motif : {reason}",
   "notif_moderation_note": "« {note} »",
   "post_hidden_read_only_banner": "La modération a masqué cette publication : les autres lecteurs ne la voient plus. Vous pouvez la lire ici, mais pas réagir, commenter ni la partager.",

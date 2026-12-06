@@ -8,9 +8,14 @@ import {
   Param,
   Post,
 } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
+import { noticeBioErased } from '../moderation/moderation-notice';
 import { RouteParams } from '../common/route-params';
 import { assertInternalSecret } from './internal-secret.util';
+
+/** A `bio_erasures` row id: a UUID. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Whether a moderator moderates a person, asked by core-service (a moderator's erasure of a bio,
@@ -27,7 +32,10 @@ import { assertInternalSecret } from './internal-secret.util';
 export class InternalModerationController {
   private readonly logger = new Logger(InternalModerationController.name);
 
-  constructor(private readonly associations: AssociationsService) {}
+  constructor(
+    private readonly associations: AssociationsService,
+    private readonly dataSource: DataSource
+  ) {}
 
   /** `200 { allowed: true }` when `moderatorId` may moderate `userId`, else a typed 403. */
   @Post('users/:userId/may-moderate')
@@ -50,5 +58,43 @@ export class InternalModerationController {
       `[MODERATION_SCOPE] moderator=${moderatorId.slice(0, 8)} moderates user=${userId.slice(0, 8)}`
     );
     return { allowed: true };
+  }
+
+  /**
+   * Tells a person a moderator ERASED their bio (decision 16 -> decision 14), asked by core-service
+   * AFTER it committed the erasure. Idempotent on `erasureId` (the `bio_erasures` row id): a retry
+   * writes nothing twice. `actorId` only resolves the PLACE that acted and is stored nowhere.
+   * Answers `{ told }`: `told`, `already` or `skipped` (the person's category is off).
+   */
+  @Post('users/:userId/bio-erased')
+  @HttpCode(200)
+  async bioErased(
+    @Headers('x-internal-secret') secret: string | undefined,
+    @Param('userId') userId: string,
+    @Body() body: { erasureId?: unknown; actorId?: unknown; actorRole?: unknown; reason?: unknown }
+  ): Promise<{ told: 'told' | 'already' | 'skipped' }> {
+    assertInternalSecret(secret);
+    const erasureId = typeof body?.erasureId === 'string' ? body.erasureId.trim() : '';
+    const actorRole = body?.actorRole;
+    if (
+      !UUID_RE.test(erasureId) ||
+      (actorRole !== 'platform-admin' && actorRole !== 'bde-moderator')
+    ) {
+      this.logger.warn('[MODERATION_NOTICE] bio-erased refused: erasureId or actorRole malformed');
+      throw new BadRequestException('erasureId (uuid) and actorRole are required');
+    }
+    const actorId = typeof body.actorId === 'string' ? body.actorId.trim().toLowerCase() : '';
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    const told = await this.dataSource.transaction((manager) =>
+      noticeBioErased(manager, {
+        erasureId,
+        targetUserId: userId.toLowerCase(),
+        actorId,
+        actedAs: actorRole === 'platform-admin' ? 'platform' : 'moderator',
+        reason: reason || null,
+      })
+    );
+    this.logger.log(`[MODERATION_NOTICE] bio-erased erasure=${erasureId.slice(0, 8)} -> ${told}`);
+    return { told };
   }
 }

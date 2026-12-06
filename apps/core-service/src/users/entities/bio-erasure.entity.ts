@@ -14,6 +14,7 @@ export type BioErasureActorRole = 'platform-admin' | 'bde-moderator';
  */
 @Entity('bio_erasures')
 @Index('IDX_bio_erasures_target_at', ['targetUserId', 'erasedAt'])
+@Index('IDX_bio_erasures_untold', ['erasedAt'], { where: '"toldAt" IS NULL' })
 @Check('CHK_bio_erasures_actor_role', `"actorRole" IN ('platform-admin', 'bde-moderator')`)
 export class BioErasure {
   @PrimaryGeneratedColumn('uuid')
@@ -41,4 +42,12 @@ export class BioErasure {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   erasedAt!: Date;
+
+  /**
+   * When social-service answered that the person was told (migration `042`); NULL while the notice is
+   * owed. The durable state of the retry: `BioErasureNoticeService` asks for every NULL row, and the
+   * question is idempotent on `id`.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  toldAt!: Date | null;
 }

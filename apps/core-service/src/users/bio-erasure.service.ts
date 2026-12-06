@@ -7,6 +7,7 @@ import {
   BioErasureOutOfScopeError,
   BioErasureScopeUnavailableError,
 } from './bio-erasure.errors';
+import { BioErasureNoticeService } from './bio-erasure-notice.service';
 import type { BioErasureActorRole } from './entities/bio-erasure.entity';
 import { UsersService } from './users.service';
 
@@ -34,12 +35,18 @@ export interface BioErasure {
  *
  * RECORDED AND RECOVERABLE (lead, 2026-11-30): the erased text, the actor, their role and the reason are
  * written to `bio_erasures` in the same transaction as the erasure (`UsersService.eraseBio`).
+ *
+ * THE PERSON IS TOLD (decision 14): once committed, `BioErasureNoticeService` asks social-service to write
+ * the notice (the place and the reason, never the actor) and retries it from `toldAt`.
  */
 @Injectable()
 export class BioErasureService {
   private readonly logger = new Logger(BioErasureService.name);
 
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly notice: BioErasureNoticeService
+  ) {}
 
   /** Erases the bio of `erasure.targetId`, or throws a typed refusal; answers nothing on success. */
   async erase(erasure: BioErasure): Promise<void> {
@@ -55,6 +62,9 @@ export class BioErasureService {
     this.logger.log(
       `[BIO_ERASURE] ${erased ? 'erased' : 'nothing to erase'} actor=${actorId} role=${actorRole} target=${targetId} reasonChars=${reason.length}`
     );
+    // The person is told AFTER the commit, from durable state (`bio_erasures.toldAt`): it never fails
+    // the erasure, and an unanswered question stays owed for the hourly pass.
+    if (erased) await this.notice.tellPending(targetId);
   }
 
   /** Asks social-service; returns only on `200 { allowed: true }`, else throws the forwarded 403 or a 503. */

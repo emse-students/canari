@@ -321,8 +321,8 @@ failed or refused act writes none, and a journal write that fails takes the act 
 The person whose post, CanaReel, replay or comment staff hid or deleted - or who was muted - is told
 **which place acted and the reason when one was given, never who**
 ([charter](../principes.md): 1, the person's content is theirs; 3, nothing here pushes and the notice is switched off in one gesture; 6, moderation stays human). There is no
-appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md);
-**no migration**: the row is a `post_notifications` row of a new type, `moderation_notice`, whose
+appeal inside the app. The bio erasure's notice is [its own section](#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06).
+**No migration** for these acts: the row is a `post_notifications` row of a new type, `moderation_notice`, whose
 `meta` carries the facts.
 
 - **Written FROM the journal row, in the act's transaction.** `journalModerationAct` calls
@@ -739,7 +739,48 @@ erased, never rewritten).
   person's OWN `PATCH /users/me`: that is the person's act on their own text, not a defect of the erasure, and the
   record shows the earlier erasure; the moderator erases again. Documented, not blocked.
 - **The person may re-post a bio**: nothing blocks it. The record makes repeated abuse VISIBLE (several rows for one
-  target), which is the lever; the person is told by [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) (1.8.7).
+  target), which is the lever; the person is told by [the notice](#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) (built 2026-12-06).
+### The person is told of an erased bio (decision 16, built 2026-12-06)
+
+Decision 16: *"the person is told (decision 14)"*. The notice is the SAME `moderation_notice` bell row as
+[the others](#the-notice-of-a-moderation-act-decision-14-built-2026-12-06) - same type, same
+`moderation` category (a person who switched it off is not told), same floor (`1.9.0`, so no older build is
+sent a type it cannot draw), never a push - with `meta` `{ action: 'erased', subject: 'account', placeKind,
+placeName, reason: null, note, openable: false, erasureId }`. `note` is the reason the moderator gave (the
+erasure's reason is required free text, so it is never a code). `actorId` and `actorName` are `''`: the
+sentence names the PLACE (`notif_moderation_erased_bio`), never the person.
+
+- **Who writes it.** The erasure is core-service's and the notice social-service's, two databases, so the notice
+  cannot join the erasure's transaction. After the commit, `BioErasureNoticeService` (core) asks
+  `POST /api/internal/moderation/users/:userId/bio-erased` (`internal-moderation.controller.ts`, internal
+  secret, like the scope question) with `{ erasureId, actorId, actorRole, reason }`; social-service's
+  `noticeBioErased` (`moderation/moderation-notice.ts`) resolves the place - `platform` for a platform
+  admin, else `actingPlace`, the BDE of a space the person belongs to - and writes the row. The actor's id is
+  read only to find the place and stored nowhere. A moderator whose account was deleted before the telling
+  (`[deleted]`, sent as no id) gives the neutral place `moderation`, as an expected case, not an error.
+- **Idempotent from durable state.** The row carries `meta.erasureId`, the `bio_erasures` row id, and
+  `noticeBioErased` writes it only when no `moderation_notice` row carries that id, decided under an advisory
+  lock on the id: a retry after a lost answer, or two at once, writes one. It answers `told`, `already` or
+  `skipped` (category off); all three close the question.
+- **Retried from `bio_erasures."toldAt"`** (core migration `042`, additive: a nullable column and a partial
+  index on the owed rows). NULL = owed; set only once social-service answered with one of the three verdicts.
+  `tellPending` runs right after each erasure (for that person) and hourly at boot and on the same timer shape as
+  the retention sweep (for every owed row, 100 at a time), so an outage delays the telling and loses nothing. A
+  failure is a `warn` and the row stays owed; an answer that is no verdict is an `error` (contract drift) and also
+  stays owed; one failing row never stops the others; the call never fails the erasure. Erasures made before the
+  migration (before 2026-12-06) are backfilled as told: nobody is told weeks late, and the literal cutoff keeps a replay
+  of the file from marking a genuinely owed row.
+- **Proof.** `bio-erasure-notice.spec.ts` (core: one ask keyed on the row id with the role and the reason, none once
+  told, a failure left owed and retried, a non-verdict left owed, one row failing not stopping the others);
+  `bio-erasure.spec.ts` (an erasure asks for its person's notice, none when nothing was erased);
+  `internal-moderation.controller.spec.ts` (the secret, the malformed question); `bde-moderation.integration.spec.ts`
+  on PostgreSQL (one row naming the BDE or the platform and the reason, a retry and two concurrent ones writing
+  nothing, no actor string in the stored row, a deleted actor given the neutral place, a category off skipped); client:
+  `notice.test.ts` and `NotificationRow.svelte.test.ts` (the bio sentence and its reason draw, inert).
+- **Old clients.** The type is gated by the same `moderation_notice` floor, `1.9.0`. A `1.9.0` alpha built
+  before this change reads `action: 'erased'` as an unknown pair and draws the neutral sentence (`readModerationNoticeMeta`
+  refuses it and logs) rather than a guess.
+
 - **Only the bio**: the name, the cursus and the posts are MiConnect's, rewritten at every sign-in, and are not
   covered. The mute's own guard (`ModerationController.assertModeratesUser`) delegates to the same
   `AssociationsService.assertModeratesUser`: one answer for the mute and the erasure.

@@ -32,8 +32,11 @@ const logger = new Logger('ModerationNotice');
 /** The bell type of this notice. */
 export const MODERATION_NOTICE_TYPE = 'moderation_notice';
 
-/** What the person is told was done: their content hidden, deleted, or their account muted. */
-export type NoticeAction = 'hidden' | 'deleted' | 'muted';
+/**
+ * What the person is told was done: their content hidden, deleted, their account muted, or their bio
+ * `erased` (decision 16, told by {@link noticeBioErased}, not from a journal row).
+ */
+export type NoticeAction = 'hidden' | 'deleted' | 'muted' | 'erased';
 
 /** What it was done to. A `reel` and a `replay` are posts of those kinds. */
 export type NoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
@@ -162,7 +165,7 @@ export interface JournalRowFacts {
 }
 
 /** The place that acted, by the row's `actedAs`; null when nothing names one (never the case for staff). */
-async function actingPlace(
+export async function actingPlace(
   db: Queryable,
   row: JournalRowFacts
 ): Promise<{ kind: NoticePlaceKind; name: string | null }> {
@@ -199,6 +202,101 @@ async function subjectOf(db: Queryable, row: JournalRowFacts): Promise<NoticeSub
 }
 
 /**
+ * THE SWITCH OF THE PERSON TOLD (charter, principle 3: each type of notification is switched off in
+ * one gesture): the candidates whose "Modération" category is on. The act itself and its journal row
+ * stand either way - only the telling is theirs to refuse.
+ */
+async function recipientsOfModerationCategory(
+  db: Queryable,
+  candidates: readonly string[]
+): Promise<string[]> {
+  if (candidates.length === 0) return [];
+  const rows = (await db.query(
+    `SELECT u.id FROM unnest($1::text[]) AS u(id)
+      WHERE NOT ${inAppCategoryOffSql('u.id', `'${MODERATION_CATEGORY}'`)}`,
+    [candidates]
+  )) as { id: string }[];
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Writes the notice of a bio a moderator ERASED (decision 16: "the person is told (decision 14)").
+ * core-service commits the erasure (`bio_erasures`) and asks for this over the internal channel, so
+ * the notice cannot join the erasure's transaction; it is made safe to ask twice instead.
+ *
+ * IDEMPOTENT FROM DURABLE STATE: the bell row carries `meta.erasureId`, the `bio_erasures` row id, and
+ * is written only when no row of this type already carries it - decided under an advisory lock on that
+ * id, so two concurrent retries write one. The same place and reason as any notice: the platform for a
+ * platform admin, else the BDE of a space the person belongs to (`actingPlace`); the reason the
+ * moderator gave is the `note`. NEVER the actor: `actorId` is read only to resolve the place and is
+ * stored nowhere (`actorId`/`actorName` of the row are `''`). In the caller's transaction.
+ *
+ * @returns `told` when a row was written, `already` when this erasure was told before, `skipped` when
+ *   the person's "Modération" category is off.
+ */
+export async function noticeBioErased(
+  db: Queryable,
+  input: {
+    erasureId: string;
+    targetUserId: string;
+    actorId: string;
+    actedAs: 'platform' | 'moderator';
+    reason: string | null;
+  }
+): Promise<'told' | 'already' | 'skipped'> {
+  const { erasureId, targetUserId } = input;
+  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    `bio-erased-notice:${erasureId}`,
+  ]);
+  const prior = (await db.query(
+    `SELECT 1 FROM post_notifications WHERE type = $1 AND meta->>'erasureId' = $2 LIMIT 1`,
+    [MODERATION_NOTICE_TYPE, erasureId]
+  )) as unknown[];
+  if (prior.length > 0) {
+    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: already told`);
+    return 'already';
+  }
+  if ((await recipientsOfModerationCategory(db, [targetUserId])).length === 0) {
+    logger.debug(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: category off, nobody told`);
+    return 'skipped';
+  }
+  // A moderator whose account went before the telling left no id to read a membership from: the place
+  // is then the neutral kind, an EXPECTED case (not the gap `actingPlace` accuses).
+  const place =
+    input.actedAs === 'moderator' && !input.actorId
+      ? { kind: 'moderation' as const, name: null }
+      : await actingPlace(db, {
+          act: 'bio_erased',
+          actedAs: input.actedAs,
+          actorId: input.actorId,
+          targetKind: 'user',
+          targetId: targetUserId,
+          parentId: null,
+          placeAssociationId: null,
+          placeAuthorId: targetUserId,
+          publisherAssociationId: null,
+          reason: input.reason,
+        });
+  const meta = {
+    action: 'erased',
+    subject: 'account',
+    placeKind: place.kind,
+    placeName: place.name,
+    reason: null,
+    note: input.reason?.trim() || null,
+    openable: false,
+    erasureId,
+  };
+  await db.query(
+    `INSERT INTO post_notifications ("recipientId", type, "postId", "actorId", "actorName", text, meta)
+     VALUES ($1, $2, $3, '', '', '', $4::jsonb)`,
+    [targetUserId, MODERATION_NOTICE_TYPE, targetUserId, JSON.stringify(meta)]
+  );
+  logger.log(`[NOTICE] bio erasure ${erasureId.slice(0, 8)}: told, place=${place.kind}`);
+  return 'told';
+}
+
+/**
  * Writes the notice of one journal row to each of `told` (the person the act was aimed at). A no-op for
  * an act that does not notify, for an owner's or author's act, and for the actor themselves. In the
  * caller's transaction; throws what the insert throws, so the act rolls back with it - a moderation
@@ -216,19 +314,7 @@ export async function noticeFromJournal(
   if (!action) return 0;
   if (row.actedAs !== 'platform' && row.actedAs !== 'moderator') return 0;
   const candidates = [...new Set(told.filter((id): id is string => !!id && id !== row.actorId))];
-  // THE SWITCH OF THE PERSON TOLD (charter, principle 3: each type of notification is switched off in
-  // one gesture): a notice is written only for an account whose "Modération" category is on. The act
-  // itself and its journal row stand either way - only the telling is theirs to refuse.
-  const recipients =
-    candidates.length === 0
-      ? []
-      : (
-          (await db.query(
-            `SELECT u.id FROM unnest($1::text[]) AS u(id)
-              WHERE NOT ${inAppCategoryOffSql('u.id', `'${MODERATION_CATEGORY}'`)}`,
-            [candidates]
-          )) as { id: string }[]
-        ).map((r) => r.id);
+  const recipients = await recipientsOfModerationCategory(db, candidates);
   if (recipients.length === 0) {
     logger.debug(
       `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: nobody to tell (${candidates.length} candidate(s), category off or none)`

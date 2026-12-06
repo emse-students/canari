@@ -6845,6 +6845,7 @@
   "notif_moderation_deleted_replay": "Your replay was deleted by {place}.",
   "notif_moderation_deleted_comment": "Your comment was deleted by {place}.",
   "notif_moderation_muted_account": "Your account was muted by {place}: you can no longer post, comment or react.",
+  "notif_moderation_erased_bio": "Your bio was erased by {place}: it is no longer shown on your profile.",
   "notif_moderation_reason": "Reason: {reason}",
   "notif_moderation_note": "\"{note}\"",
   "post_hidden_read_only_banner": "Moderation hid this post: other readers no longer see it. You can read it here, but not react, comment or share it.",

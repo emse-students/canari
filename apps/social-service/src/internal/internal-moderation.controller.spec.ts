@@ -1,6 +1,8 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
+import type { DataSource } from 'typeorm';
 import { AssociationsService } from '../associations/associations.service';
+import * as moderationNotice from '../moderation/moderation-notice';
 import { InternalModerationController } from './internal-moderation.controller';
 
 /**
@@ -10,15 +12,19 @@ import { InternalModerationController } from './internal-moderation.controller';
 describe('InternalModerationController', () => {
   const env = { ...process.env };
   const assertModeratesUser = jest.fn();
-  const controller = new InternalModerationController({
-    assertModeratesUser,
-  } as unknown as AssociationsService);
+  const transaction = jest.fn();
+  const controller = new InternalModerationController(
+    { assertModeratesUser } as unknown as AssociationsService,
+    { transaction } as unknown as DataSource
+  );
 
   beforeEach(() => {
     process.env.INTERNAL_SECRET = 'shared-secret';
     assertModeratesUser.mockReset().mockResolvedValue(undefined);
+    transaction.mockReset();
     jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
   });
   afterEach(() => {
     process.env = { ...env };
@@ -60,6 +66,40 @@ describe('InternalModerationController', () => {
       );
     }
     expect(assertModeratesUser).not.toHaveBeenCalled();
+  });
+
+  describe('the notice of an erased bio', () => {
+    const erasureId = '30000000-0000-4000-8000-000000000001';
+    const body = { erasureId, actorId: 'Mod', actorRole: 'bde-moderator', reason: ' insult ' };
+
+    it('writes the notice in one transaction, in the lowercase spelling, with the role as the capacity', async () => {
+      transaction.mockImplementation((fn: (m: unknown) => unknown) => fn({ query: jest.fn() }));
+      const notice = jest.spyOn(moderationNotice, 'noticeBioErased').mockResolvedValue('told');
+      await expect(controller.bioErased('shared-secret', 'TARGET', body)).resolves.toEqual({
+        told: 'told',
+      });
+      expect(notice).toHaveBeenCalledWith(expect.anything(), {
+        erasureId,
+        targetUserId: 'target',
+        actorId: 'mod',
+        actedAs: 'moderator',
+        reason: 'insult',
+      });
+    });
+
+    it('refuses a caller without the secret, and a malformed question, before writing anything', async () => {
+      const notice = jest.spyOn(moderationNotice, 'noticeBioErased');
+      await expect(controller.bioErased('wrong', 't', body)).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      for (const bad of [{}, { ...body, erasureId: 'x' }, { ...body, actorRole: 'owner' }]) {
+        await expect(controller.bioErased('shared-secret', 't', bad)).rejects.toBeInstanceOf(
+          BadRequestException
+        );
+      }
+      expect(transaction).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+    });
   });
 });
 
