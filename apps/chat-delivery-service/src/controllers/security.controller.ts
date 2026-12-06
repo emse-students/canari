@@ -135,6 +135,16 @@ export function pinSaltPrefix(salt: string): string {
   return crypto.createHash('sha256').update(salt, 'utf8').digest('hex').slice(0, 32);
 }
 
+/**
+ * The key a URL-keyed in-memory cache stores: the SHA-256 of the whole URL, never the URL.
+ * The query string of a link may carry a credential (a private leaderboard's `view_key`), and a
+ * key is what a heap dump or a debugging line would show. Two URLs that differ only by their query
+ * still get two keys, which is the point: the page behind them differs.
+ */
+export function urlCacheKey(url: URL): string {
+  return crypto.createHash('sha256').update(url.toString(), 'utf8').digest('hex');
+}
+
 /** PIN verifier and link-preview (SSRF-protected) endpoints. */
 @RouteParams({ userId: 'opaque' })
 @Controller()
@@ -890,7 +900,7 @@ export class SecurityController {
     }
 
     const targetUrl = await this.guardOrBadGateway(url, 'LINK_PREVIEW', res);
-    const cacheKey = targetUrl.toString();
+    const cacheKey = urlCacheKey(targetUrl);
 
     const cached = SecurityController.previewCache.get(cacheKey);
     if (cached) {
@@ -969,7 +979,7 @@ export class SecurityController {
     }
 
     const targetUrl = await this.guardOrBadGateway(url, 'LINK_SAFETY', res);
-    const cacheKey = targetUrl.toString();
+    const cacheKey = urlCacheKey(targetUrl);
 
     const cached = SecurityController.safeBrowsingCache.get(cacheKey);
     if (cached !== undefined) {
@@ -1149,7 +1159,7 @@ export class SecurityController {
       return;
     }
 
-    const cacheKey = targetUrl.toString();
+    const cacheKey = urlCacheKey(targetUrl);
     const cached = SecurityController.imageCache.get(cacheKey);
     if (cached) {
       this.sendProxiedImage(res, cached);

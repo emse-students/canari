@@ -203,3 +203,17 @@ describe('planPostAttachments - links written as code get no card', () => {
     expect(plan.cards).toEqual([{ kind: 'link', url: 'https://x.example' }]);
   });
 });
+
+describe('a markdown link whose text is its URL (2026-12-06 post)', () => {
+  const KEYED = 'https://adventofcode.com/2026/leaderboard/private/view/4561917?view_key=4126f580';
+  const body = `Site : [https://adventofcode.com](https://adventofcode.com)\nLe classement : [${KEYED}](${KEYED})`;
+
+  it('gets one clean card each, and the body text is not touched', () => {
+    const plan = planPostAttachments({ markdown: body }, []);
+    expect(plan.cards.filter((c) => c.kind === 'link')).toEqual([
+      { kind: 'link', url: 'https://adventofcode.com' },
+      { kind: 'link', url: KEYED },
+    ]);
+    expect(plan.markdown).toBe(body);
+  });
+});
