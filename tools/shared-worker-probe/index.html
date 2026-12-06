@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8" /><title>spike</title>
+<pre id="o">running</pre>
+<script>
+  const out = {};
+  const report = () => fetch('/report', { method: 'POST', body: JSON.stringify(out) });
+  (async () => {
+    out.ua = navigator.userAgent;
+    out.sharedWorkerCtor = typeof SharedWorker;
+    if (typeof SharedWorker !== 'function') {
+      await report();
+      return;
+    }
+    const ask = (w, msg) =>
+      new Promise((res) => {
+        w.port.onmessage = (e) => res(e.data);
+        w.port.start();
+        w.port.postMessage(msg);
+        setTimeout(() => res('no-answer'), 8000);
+      });
+    try {
+      out.classic = await ask(new SharedWorker('shared.js', { name: 'spike' }), 'probe');
+    } catch (e) {
+      out.classic = 'throw:' + e;
+    }
+    try {
+      out.module = await ask(
+        new SharedWorker('shared.js?m=1', { name: 'spike-m', type: 'module' }),
+        'probe'
+      ).then((r) => (r && r.results ? 'ok' : r));
+    } catch (e) {
+      out.module = 'throw:' + e;
+    }
+    // Two builds of one worker, same name, different URL: both run, the lock gives one the lead.
+    try {
+      const a = new SharedWorker('shared.js?v=1', { name: 'canari-mls' });
+      const ra = await ask(a, 'lead');
+      const b = new SharedWorker('shared.js?v=2', { name: 'canari-mls' });
+      const rb = await ask(b, 'lead');
+      out.twoVersions = [ra, rb];
+    } catch (e) {
+      out.twoVersions = 'throw:' + e;
+    }
+    document.getElementById('o').textContent = JSON.stringify(out, null, 1);
+    await report();
+  })();
+</script>

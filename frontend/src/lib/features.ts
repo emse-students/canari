@@ -132,3 +132,21 @@ export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', boolean>> = 
   android: true,
   ios: false,
 };
+
+/**
+ * The browser-wide MLS worker (docs/wiki/frontend/mls-shared-worker.md): on an engine with
+ * `SharedWorker` and Web Locks, one `SharedWorker` holds the MLS state, the socket and the commits,
+ * and every tab is a view over it, instead of one leader tab serving the others. Read through
+ * `mlsHostCapability.ts`, never alone.
+ *
+ * **OFF, because the worker is built in slices and slice 1 holds only its shell** (the locks, the
+ * versioned snapshot, the death proof; owner, 2026-12-06,
+ * docs/wiki/decisions/owner-decisions-of-2026-12-06.md). With the MLS client still in the tabs, a
+ * worker would take the state owner lock (`canari-tab-leader`) from every tab's election and leave
+ * each a follower of no one - which is why the boot does not start it yet.
+ *
+ * **Turned on** for dev in the slice that moves the MLS client into the worker (slice 3), and for
+ * production once the multi-tab readings of that page pass on dev in Chrome, Firefox and Safari -
+ * the lead's to flip under the release authority (`CLAUDE.md`).
+ */
+export const SHARED_WORKER_MLS_COMPILED = false;

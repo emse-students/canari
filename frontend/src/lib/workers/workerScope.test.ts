@@ -38,15 +38,14 @@ import { sourceFiles } from '../../test/sourceTree';
 
 const FRONTEND = resolvePath(import.meta.dirname, '../../..');
 
-/** `import X from '<path>?worker'`, with any further query. */
-const WORKER_IMPORT = /import\s+\w+\s+from\s+['"]([^'"?]+)\?worker(?:&[^'"]*)?['"]/g;
+/** `import X from '<path>?worker'` or `'<path>?sharedworker'`, with any further query. */
+const WORKER_IMPORT = /import\s+\w+\s+from\s+['"]([^'"?]+)\?(?:shared)?worker(?:&[^'"]*)?['"]/g;
 /**
  * Every OTHER way to start one of OUR modules as a worker. Not supported by this test, so it fails
  * the inventory rather than escape it. (pdf.js's own worker is set through `workerSrc` from a
  * prebuilt `?url` asset of the library, not one of ours, and matches none of these.)
  */
-const OTHER_WORKER_FORM =
-  /new\s+(?:Shared)?Worker\s*\(\s*new\s+URL|\?sharedworker|serviceWorker\.register/;
+const OTHER_WORKER_FORM = /new\s+(?:Shared)?Worker\s*\(\s*new\s+URL|serviceWorker\.register/;
 
 /**
  * An AudioWorklet module is loaded by `audioWorklet.addModule(url)`, and the places allowed to call
@@ -231,13 +230,14 @@ afterAll(() => {
 });
 
 describe('every worker loads in a worker scope', () => {
-  it('reads the five workers and the two AudioWorklets the app spawns from the source, not from a list', () => {
+  it('reads the six workers and the two AudioWorklets the app spawns from the source, not from a list', () => {
     expect(entries).toEqual([
       'src/lib/workers/encryption.worker.ts',
       'src/lib/workers/liveFrameClock.worker.ts',
       'src/lib/workers/loudnessTap.worklet.ts',
       'src/lib/workers/mlsCrypto.worker.ts',
       'src/lib/workers/mlsEncrypt.worker.ts',
+      'src/lib/workers/mlsHost.sharedworker.ts',
       'src/lib/workers/mlsKeyPackage.worker.ts',
       'src/lib/workers/rnnoise.worklet.ts',
     ]);

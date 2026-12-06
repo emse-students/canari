@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8" /><title>death</title>
+<pre id="o"></pre>
+<script>
+  (async () => {
+    const out = { ua: navigator.userAgent };
+    const w = new SharedWorker('death.js', { name: 'death' });
+    const next = () =>
+      new Promise((r) => {
+        w.port.onmessage = (e) => r(e.data);
+      });
+    w.port.start();
+    w.port.postMessage('held');
+    out.held = await next();
+    let granted = false;
+    const grant = navigator.locks.request('spike-alive', () => {
+      granted = true;
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    out.grantedWhileAlive = granted;
+    w.port.postMessage('die');
+    out.ack = await next();
+    const g = await Promise.race([
+      grant.then(() => 'granted-after-close'),
+      new Promise((r) => setTimeout(() => r('not-granted-5s'), 5000)),
+    ]);
+    out.afterClose = g;
+    await fetch('/report', { method: 'POST', body: JSON.stringify({ death: out }) });
+  })();
+</script>

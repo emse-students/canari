@@ -93,6 +93,7 @@
 - [Android / iOS parity audit](frontend/android-ios-parity.md) - where the two native projects DISAGREE, read from source 2026-08-28
 - [Screen orientation](frontend/screen-orientation.md) - portrait everywhere, rotation on the video and camera screens: the one store, Android `requestedOrientation`, the iOS root-controller hook, the lock
 - [MLS WASM client](frontend/mls-wasm.md) - openmls compiled to WASM, key management, sync engine
+- [The browser-wide MLS worker](frontend/mls-shared-worker.md) - one `SharedWorker` holds the MLS state for every tab: design, measured feasibility, slices
 - [Backup and restore](frontend/backup.md) - the `.canari` file, and why a refusal is a code rather than a sentence
 - [Auth module](frontend/modules/auth.md) - Login flow, PIN, biometrics, device registration
 - [Chat module](frontend/modules/chat.md) - Conversations, groups, channels, communities

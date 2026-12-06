@@ -3598,6 +3598,11 @@ field renamed on one side alone fails the suite as well as `svelte-check`.
 
 ## Multi-tab leadership
 
+**Being replaced (owner, 2026-12-06):** on engines with `SharedWorker`, one browser-wide worker will
+hold the state and every tab will be a view over it; this section stays true for the engines
+without one and until the worker's switch is on. Design and slices:
+[mls-shared-worker](../frontend/mls-shared-worker.md).
+
 `initTabLeadershipAsync()` elects a single leader tab. Only the leader opens the WebSocket and runs
 `discoverMissingGroups`; followers skip `initializeConnection()` entirely, because both tabs load
 their MLS client from ONE snapshot and a send from the tab whose ratchet is behind is encrypted at a

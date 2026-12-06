@@ -4,6 +4,29 @@ target: 1.9.1
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
+**2026-12-06: the owner decided to build it now, with no interim fix, and confirmed the
+browser-wide unlock** ([decisions](../decisions/owner-decisions-of-2026-12-06.md), items 4 and 5,
+charter principle 1 cited there). **The feasibility is measured and the design is written:
+[mls-shared-worker](../frontend/mls-shared-worker.md) is the reference from now on; where this entry
+and that page disagree, the page wins.** Slice 1 (the shell, the locks, the versioned snapshot, the
+death proof, `SHARED_WORKER_MLS_COMPILED = false`) is built; slices 2 to 5 remain
+([the slices](../frontend/mls-shared-worker.md#the-slices)).
+
+**What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
+`tools/shared-worker-probe/`; sources for the rest are on the page):
+- IndexedDB, Web Locks, WASM, a `WebSocket` carrying the `HttpOnly` cookie and a `fetch` carrying
+  the refresh cookie all work inside a `SharedWorker` in the three engines.
+- **No nested `Worker` in Chrome or WebKit** (Firefox has one): `mlsCrypto`, `mlsEncrypt` and
+  `mlsKeyPackage` run INLINE in the shared worker on every engine.
+- **No OPFS in WebKit's shared worker**: OPFS paths stay in the tab.
+- **Chrome for Android has `SharedWorker` since Chrome 148** (May 2026), with a warning that an
+  instance may be terminated silently, so "Where it does not apply" below is out of date on that
+  point. The death proof (a lock the worker holds for its life, granted to a queued tab when it
+  dies, measured in the three engines) answers a silent kill, so Chrome Android takes the worker.
+  **Samsung Internet** keeps the tab model.
+- Two builds of one worker run side by side after a deploy, and the leader lock grants one of them:
+  the single writer is the lock, measured.
+
 **Decided by the owner on 2026-11-24** ([decisions](../decisions/owner-decisions-of-2026-11-24.md)):
 the leader-tab symptom is fixed in `1.8.0`
 ([chat](../frontend/modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24)).
@@ -129,7 +152,7 @@ state, and the promotion reload disappears with the promotion.
 - **Safari's private browsing and storage partitioning.** A third-party context is out of scope.
   Canari runs first-party.
 
-### Done when
+### Done when (slice 1 closes none of these by itself)
 
 - On Chromium and Firefox desktop, two tabs and one worker give:
   - no promotion reload;
