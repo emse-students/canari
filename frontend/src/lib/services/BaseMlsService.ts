@@ -189,6 +189,7 @@ import {
 } from '$lib/mls-client/distributionScope';
 import {
   dischargeRefusedBacklog,
+  groupsRefusedSince,
   noteUnackedFrame,
   refusedBacklogMark,
   rearmRefusedBacklog,
@@ -1889,6 +1890,13 @@ export abstract class BaseMlsService implements IMlsService {
   private awaitingRowSeeding = false;
 
   /**
+   * The refusal sequence ({@link refusedBacklogMark}) when {@link awaitingRowSeeding} was armed: a
+   * refusal marked after it was made INSIDE the hold, which routes nothing - the evidence the
+   * seeding's release reads to accuse a frame that reached the handler ahead of the rows.
+   */
+  private refusalsBeforeHold = 0;
+
+  /**
    * The ONE pull every ask made while {@link awaitingRowSeeding} joins - the login's, an outbox
    * flush's barrier, a reconnect's, any other - for the whole mailbox: issued by the seeding.
    */
@@ -1979,6 +1987,7 @@ export abstract class BaseMlsService implements IMlsService {
       );
     }
     this.awaitingRowSeeding = true;
+    this.refusalsBeforeHold = refusedBacklogMark();
   }
 
   /** @inheritdoc */
@@ -2019,10 +2028,22 @@ export abstract class BaseMlsService implements IMlsService {
    * keeps the first by its queue id.
    *
    * @param trigger what released the hold, for the log.
+   * @returns whether this call released it - false when no hold was armed (a mid-session restore).
    */
-  private releaseRowSeedingHold(trigger: string): void {
-    if (!this.awaitingRowSeeding) return;
+  private releaseRowSeedingHold(trigger: string): boolean {
+    if (!this.awaitingRowSeeding) return false;
     this.awaitingRowSeeding = false;
+    // AT A LEVEL THAT ACCUSES: the hold routes nothing and pulls nothing, so a frame refused for
+    // lack of a row while it was armed reached the handler by a path that bypasses the gate - the
+    // window this hold deleted, re-opened. The boot pull issued below lists it again.
+    const refusedInside = groupsRefusedSince(this.refusalsBeforeHold);
+    if (refusedInside.length > 0) {
+      console.error(
+        `[RESTORE] ${refusedInside.length} group(s) had a frame refused absent-conversation INSIDE the row-seeding hold, which routes nothing - a path reached the handler ahead of the rows [${refusedInside
+          .map((g) => g.slice(0, 8))
+          .join(', ')}]`
+      );
+    }
     const bootPull = this.bootPullOwed;
     this.bootPullOwed = null;
     if (bootPull) {
@@ -2032,6 +2053,7 @@ export abstract class BaseMlsService implements IMlsService {
       ask.done.then(bootPull.resolve, bootPull.reject);
     }
     if (this.inboundReady) void this.replayHeldFrames(trigger);
+    return true;
   }
 
   /**
@@ -3386,7 +3408,12 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** @inheritdoc */
   notifyConversationRowsSeeded(): void {
-    this.releaseRowSeedingHold('the restore seeded the conversation rows');
+    // AT A COLD START THE BOOT PULL IS THE RE-FETCH: issued by this release, for the WHOLE mailbox,
+    // so it lists every frame a group was ever refused for and discharges its mark once handled
+    // (`dischargeRefusedBacklog`). A second, per-group pull on its heels listed the same frames
+    // again. Only a restore with no hold armed - a mid-session one (a backup restored, a Welcome's
+    // restore) - asks for what it left behind here.
+    if (this.releaseRowSeedingHold('the restore seeded the conversation rows')) return;
     this.refetchFramesLeftBehind('absent-conversation', 'conversation rows seeded');
   }
 

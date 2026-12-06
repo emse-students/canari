@@ -18,7 +18,12 @@ import { SvelteMap } from 'svelte/reactivity';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Conversation } from '$lib/types';
 import { BaseMlsService } from '$lib/services/BaseMlsService';
-import { resetUnackedFrames } from '$lib/mls-client/messagePipeline/unackedFrames';
+import {
+  noteUnackedFrame,
+  refusedBacklogIsQueued,
+  resetUnackedFrames,
+  takeGroupsAwaiting,
+} from '$lib/mls-client/messagePipeline/unackedFrames';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
@@ -327,6 +332,87 @@ describe('the boot drain and the restore that seeds the conversation rows', () =
     expect(seen.pullWithRow[0]).toBe(true);
     expect(seen.pullWithRow).not.toContain(false);
     expect(onCaughtUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('REGRESSION GUARD of the hold (#3073): a frame of a stored conversation arriving during the boot is handled ONCE, with its row', async () => {
+    // What the HOLD guarantees, not what the seeding's re-fetch decides: the frame is held, never
+    // refused, so the work list is empty and the re-fetch question never arises - the next case is
+    // the one that bites on it. The handler's own refusal, read the way `handleKnownGroup` reads it: no row, the frame is
+    // noted `absent-conversation` and left unacknowledged; a row, it is handled (and acknowledged).
+    const conversations = new SvelteMap<string, Conversation>();
+    const { svc, seen } = makeService(conversations);
+    const handled: string[] = [];
+    Object.assign(svc, {
+      routeFrame: async (msg: { proto: string }) => {
+        if (!conversations.has(DM)) noteUnackedFrame(DM, 'absent-conversation');
+        else handled.push(msg.proto);
+      },
+    });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    svc.holdInboundUntilRowsSeeded();
+    await deliver(svc, 'boot-frame');
+    await svc.markInboundReady();
+    const bootPull = svc.fetchPendingMessages();
+
+    await restore(conversations, svc);
+    await bootPull;
+    await settle();
+
+    expect(handled).toEqual(['boot-frame']);
+    expect(takeGroupsAwaiting('absent-conversation')).toEqual([]);
+    expect(seen.pullWithRow).toEqual([true]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('asks no second pull at the seeding for a backlog the boot pull lists anyway', async () => {
+    // A frame refused before this boot's hold (a previous client of the same session left it on the
+    // work list): the whole-mailbox boot pull lists it, so a per-group re-fetch on its heels pulled
+    // the same frames a second time.
+    const conversations = new SvelteMap<string, Conversation>();
+    const { svc, seen } = makeService(conversations);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    noteUnackedFrame(DM, 'absent-conversation');
+    svc.holdInboundUntilRowsSeeded();
+    await svc.markInboundReady();
+    const bootPull = svc.fetchPendingMessages();
+
+    await restore(conversations, svc);
+    await bootPull;
+    await settle();
+
+    expect(seen.pullWithRow).toEqual([true]);
+    expect(refusedBacklogIsQueued(DM)).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('accuses a frame refused for lack of a row INSIDE the hold, which routes nothing', async () => {
+    const conversations = new SvelteMap<string, Conversation>();
+    const { svc, seen } = makeService(conversations);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    svc.holdInboundUntilRowsSeeded();
+    await svc.markInboundReady();
+    // A path that bypassed the gate reached the handler ahead of the rows.
+    noteUnackedFrame(DM, 'absent-conversation');
+    const bootPull = svc.fetchPendingMessages();
+
+    await restore(conversations, svc);
+    await bootPull;
+
+    expect(error.mock.calls.flat().join(' ')).toContain('INSIDE the row-seeding hold');
+    // The boot pull is still the one re-fetch, and lists the refused frame again.
+    expect(seen.pullWithRow).toEqual([true]);
+  });
+
+  it('still asks for what a MID-SESSION restore left behind - no hold, no boot pull', async () => {
+    const conversations = new SvelteMap<string, Conversation>();
+    const { svc, seen } = makeService(conversations);
+    await svc.markInboundReady();
+    noteUnackedFrame(DM, 'absent-conversation');
+
+    await restore(conversations, svc);
+    await settle();
+
+    expect(seen.pullWithRow[0]).toBe(true);
   });
 
   it('does not report a catch-up the destroy released as caught up', async () => {
