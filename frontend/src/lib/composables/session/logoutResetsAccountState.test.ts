@@ -31,4 +31,9 @@ describe('sign-out forgets the account that left', () => {
     const logout = sessionAuth.slice(sessionAuth.indexOf('export function endSessionImpl'));
     expect(logout).toContain('guideEngine.reset();');
   });
+
+  it('drops an unlanded search-hit jump, so the next account never lands on the previous one message', () => {
+    const logout = sessionAuth.slice(sessionAuth.indexOf('export function endSessionImpl'));
+    expect(logout).toContain('clearMessageJump();');
+  });
 });

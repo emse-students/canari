@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 // Break the app-wide import cycle (auth store -> composables -> mlsService -> subclasses ->
 // BaseMlsService) that otherwise loads the concrete services before BaseMlsService is defined.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$lib/services/WebMlsService', () => ({ WebMlsService: class {} }));
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   noteUnackedFrame,
   refusedBacklogIsQueued,

@@ -12,7 +12,9 @@ import type { ChannelSidebarWorkspace } from '$lib/composables/useChannelWorkspa
 import type { DirectorySearchResult } from '$lib/profile/api';
 import type { Association, AssociationCalendarFeedEvent } from '$lib/associations/api';
 import type { Form } from '$lib/forms/api';
-import type { PostEntity } from '$lib/posts/api';
+import type { CommentSearchHit, PostEntity } from '$lib/posts/api';
+import type { ListedSpace } from '$lib/bookings/api';
+import { spaceHref } from '$lib/bookings/routes';
 import { postAuthorName } from '$lib/posts/postAuthorName';
 import { markdownToPlainText } from '$lib/seo/text';
 import { placeholderDataUrl } from '$lib/utils/mediaPlaceholder';
@@ -56,8 +58,11 @@ export interface DiscussionsDeps {
   index: () => LocalMessageIndex | null;
   /** The labels "Mes notes" answers to: its title and its aliases. */
   selfLabels: () => string[];
-  /** Opens a conversation by its map key (the MLS group id). */
-  open: (conversationId: string) => void;
+  /**
+   * Opens a conversation by its map key (the MLS group id); with `messageId`, AT that message (a
+   * message hit, `pendingMessageJump.ts`).
+   */
+  open: (conversationId: string, messageId?: string) => void;
 }
 
 /**
@@ -113,7 +118,7 @@ export function discussionsProvider(deps: DiscussionsDeps): SearchProvider {
               subtitle: timeAgo(new Date(hit.at).toISOString()),
               snippet: snippetAround(hit.text, q),
               avatarUserId: conversationAvatar(conv),
-              open: () => deps.open(hit.conversationId),
+              open: () => deps.open(hit.conversationId, hit.id),
             },
           ];
         });
@@ -317,6 +322,66 @@ export function settingsProvider(deps: { index: () => SettingsSearchEntry[] }): 
           title: e.label,
           subtitle: e.label === e.sectionLabel ? undefined : e.sectionLabel,
           href: e.href,
+        })),
+      };
+    },
+  };
+}
+
+/**
+ * Commentaires: the comments whose text holds the words, answered by the SERVER under the audience
+ * of the post each sits under (`GET /api/posts/search/comments`, which runs the post search's own
+ * predicate - a comment on a post the reader cannot see is never in the answer). Like the Posts
+ * section the words are sent, and the section is said so on the page. A hit names no writer (the
+ * server never says who), so the row draws the section's icon; it opens the post at that comment
+ * (`?comment=`, the arrival a notification already uses). The server counts nothing, so the section
+ * offers "more" while it filled its page.
+ */
+export function commentsProvider(deps: {
+  searchComments: (q: string, page: { limit: number }) => Promise<CommentSearchHit[]>;
+}): SearchProvider {
+  return {
+    section: 'comments',
+    source: 'server',
+    async search({ query, limit }) {
+      const rows = await deps.searchComments(query.trim(), { limit });
+      return { hits: rows.map((row) => commentSearchHit(row, query)) };
+    },
+  };
+}
+
+/** One comment as a row: the words around the match, when it was written, the post it opens. */
+function commentSearchHit(row: CommentSearchHit, query: string): SearchHit {
+  const text = row.text.trim();
+  return {
+    key: `comment/${row.postId}/${row.commentId}`,
+    title: m.search_comment_title(),
+    snippet: text ? snippetAround(text, foldQuery(query)) : undefined,
+    subtitle: row.createdAt ? timeAgo(row.createdAt) : undefined,
+    href: `/posts/${encodeURIComponent(row.postId)}?comment=${encodeURIComponent(row.commentId)}`,
+  };
+}
+
+/**
+ * Salles: the bookings spaces the reader may book (the list `/bookings` draws, `listSpaces`), read
+ * once and matched on the device by name and association. A row opens the booker's page of the space.
+ */
+export function roomsProvider(deps: { spaces: () => Promise<ListedSpace[]> }): SearchProvider {
+  return {
+    section: 'rooms',
+    source: 'list',
+    async search({ query, limit }) {
+      const ranked = rankByLabels(await deps.spaces(), query, (s) => [
+        s.name,
+        s.associationName ?? '',
+      ]);
+      return {
+        total: ranked.length,
+        hits: ranked.slice(0, limit).map((s) => ({
+          key: s.id,
+          title: s.name,
+          subtitle: s.associationName ?? (s.description?.trim() || undefined),
+          href: spaceHref(s.id),
         })),
       };
     },

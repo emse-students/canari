@@ -79,7 +79,13 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
   let index: MediaIndex<MediaMetaEntry> | undefined;
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool, {
     onLivenessLost: () => {
-      void (index?.snapshotBeforeExit() ?? Promise.resolve()).finally(() => process.exit(1));
+      void (async () => {
+        try {
+          await index?.snapshotBeforeExit();
+        } finally {
+          process.exit(1);
+        }
+      })();
     },
   });
   await backend.prepareSchema();
