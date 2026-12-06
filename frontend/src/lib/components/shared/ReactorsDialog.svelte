@@ -129,7 +129,7 @@
           aria-controls="reactors-panel"
           tabindex={tab.key === activeKey ? 0 : -1}
           onclick={() => select(tab.key)}
-          onkeydown={(e) => onTabKeydown(e, i)}
+          onkeydown={(e: KeyboardEvent) => onTabKeydown(e, i)}
           class="focus-visible:ring-accent-icon inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-bold outline-none focus-visible:ring-2 {tab.key ===
           activeKey
             ? 'bg-accent/15 text-text-main'
