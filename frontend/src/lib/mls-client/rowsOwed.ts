@@ -111,3 +111,16 @@ export class RowsOwedLedger {
     return this.owed;
   }
 }
+
+/**
+ * A row hold (`BulkIngestObserver.holdRowsForCheckpoint`) that refuses a checkpoint and has SAID WHY
+ * ITSELF, once per failure episode: the checkpoint is refused at `rows` as for any refusal, and
+ * names it at debug only - a line per refused checkpoint repeated the owner's cause at the rate
+ * checkpoints are asked, the line a reader learns to skip.
+ */
+export class RowHoldRefusedError extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = 'RowHoldRefusedError';
+  }
+}

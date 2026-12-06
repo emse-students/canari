@@ -61,4 +61,10 @@ describe('createSequentialDecryptSession', () => {
     const session = createSequentialDecryptSession({ processIncomingMessage: vi.fn() }, 'g1');
     await expect(session.finish()).resolves.toBe(true);
   });
+
+  // The walk reads it to mark each page owed and register its rows with every checkpoint.
+  it('says it advances the live state at each page', () => {
+    const session = createSequentialDecryptSession({ processIncomingMessage: vi.fn() }, 'g1');
+    expect(session.advancesLiveState).toBe(true);
+  });
 });

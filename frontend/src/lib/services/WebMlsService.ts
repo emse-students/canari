@@ -1799,6 +1799,7 @@ export class WebMlsService extends BaseMlsService {
     if (!workerSession) {
       const seq = await super.createDecryptSession(groupId);
       return {
+        advancesLiveState: seq.advancesLiveState,
         decryptPage: (msgs) => seq.decryptPage(msgs),
         finish: async () => {
           try {
@@ -1816,6 +1817,8 @@ export class WebMlsService extends BaseMlsService {
     const session = workerSession;
     let usedWorker = false;
     return {
+      // The worker's advance reaches the live client only at `finish`, after the walk's rows.
+      advancesLiveState: false,
       async decryptPage(messageBytesList: Uint8Array[]) {
         if (messageBytesList.length === 0) return [];
         usedWorker = true;
