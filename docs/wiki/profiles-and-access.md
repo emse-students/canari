@@ -945,7 +945,7 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
 - **D44 - The link is due mid second year.** For promo P, if the account has no Alumni link:
   a skippable reminder from 1 September P+1, shown ONCE PER MiConnect SESSION (owner, 2026-11-24: a
   marker in the session, never a clock or an account attribute), and a blocking step from
-  1 February P+2, shown at every authorization. **Grace:**
+  1 February P+2, shown at every authorization. **The Canari prompt is offered ONLY to members with an ICM or ISMIN cursus** (owner, 2026-12-06): any one such cursus among several makes the member eligible and the earliest eligible promo dates it; FISA, PDIS, Autre, a post only and staff are never prompted. The rule is client-side in one place (`alumniLinkReminderDue`, read by the feed card, the settings row and the banner); no server endpoint decides eligibility. It gates the PROMPT only: linking stays open to anyone (nothing here makes it ICM/ISMIN-only), and MiConnect's own blocking stage is configured there, not in this repo. **Grace:**
   promos already past that date at launch are reminded only until 2027-02-01. Every student has an
   Alumnforce account from entry, so the blocking step has no "not yet" exit.
 - **D45 - Both ways in on the login page.** The Alumni source is promoted beside the CAS.
