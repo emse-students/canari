@@ -7,7 +7,7 @@
 <script lang="ts">
   import { internalPath } from '$lib/utils/internalPath';
   import { resolve } from '$app/paths';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -19,7 +19,7 @@
     setBadge,
     type TabSelectedListener,
   } from '@sosweetham/tauri-plugin-system-components-api';
-  import { mobileNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
+  import { mobileNavPlaces, resolveActivePlaceId, type AppPlace } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { placeBadge } from '$lib/navigation/placeBadge.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
@@ -75,6 +75,13 @@
   /** The rasterised glyphs per place, both states, and the two colours they were drawn in. */
   let icons: Record<string, { normal: string; selected: string }> = {};
   let iconsDrawnIn: string | null = null;
+  /** The two colours of the glyphs the bar HOLDS (set once the plugin answered) - a theme change's reference. */
+  let coloursDrawn: string | null = null;
+
+  /** The resting and selected colours of the CURRENT theme, read off the DOM. */
+  function currentColours(): string {
+    return `${classColorHex(TAB_ICON_CLASSES.normal)}/${classColorHex(TAB_ICON_CLASSES.selected)}`;
+  }
 
   /**
    * Draws both states of every glyph in the current theme's colours - once per pair of colours.
@@ -85,13 +92,16 @@
    * said light while the DOM said dark, the dark glyphs were filed as light, and switching to light
    * found "light" already drawn and redrew nothing - the resting glyphs stayed `#e4e6eb` on the light
    * bar until a relaunch (iPhone 12, 2026-10-01). Light -> dark worked because both agreed.
+   *
+   * THE LIST IS THE CALLER'S, never re-read here: `configure` takes `places` ONCE and draws, offers
+   * and records that one list - see {@link configureOnce}. Answers the two colours it drew in, which
+   * the caller records as held only once the plugin took the glyphs.
    */
-  async function drawIcons() {
+  async function drawIcons(list: readonly AppPlace[]): Promise<string> {
     const normal = classColorHex(TAB_ICON_CLASSES.normal);
     const selected = classColorHex(TAB_ICON_CLASSES.selected);
-    const list = places;
     const colours = `${normal}/${selected}/${list.map((p) => p.id).join(',')}`;
-    if (iconsDrawnIn === colours) return;
+    if (iconsDrawnIn === colours) return `${normal}/${selected}`;
     const drawn: typeof icons = {};
     for (const place of list) {
       const glyph = PLACE_ICONS[place.icon];
@@ -102,6 +112,7 @@
     }
     icons = drawn;
     iconsDrawnIn = colours;
+    return `${normal}/${selected}`;
   }
 
   /**
@@ -118,28 +129,84 @@
   let configuredIds = $state<string[]>([]);
 
   /**
-   * (Re)configures the bar: the places, both states of their glyphs in the CURRENT theme's colours,
-   * and the current selection - and no `tint`, so the bar's glass keeps its own colour. Idempotent
-   * on the plugin side - it updates the mounted bar in place.
+   * ONE configuration of the bar: the places, both states of their glyphs in the CURRENT theme's
+   * colours, and the current selection - and no `tint`, so the bar's glass keeps its own colour.
+   * Idempotent on the plugin side - it updates the mounted bar in place.
+   *
+   * `places` IS READ ONCE, and that one list is drawn, offered and recorded as {@link configuredIds}.
+   * It used to be read three times across the awaits (the glyphs, the items, the glyph lookup): the
+   * Mail gate opening while the glyphs drew left `icons.mail` undefined, a TypeError, and the web
+   * bar for the session (iPhone 12, 2026-12-01 to 12-04, four times in the in-app log).
    */
-  async function configure() {
-    await drawIcons();
-    const active = activePlaceId;
+  async function configureOnce() {
     const list = places;
+    const colours = await drawIcons(list);
+    // Destroyed while the glyphs drew (a sign-out): configuring now would put a bar back over /login.
+    if (destroyed) {
+      Log.d('NativeTabBar', 'destroyed while the glyphs drew - not configured');
+      return;
+    }
+    const drawn = icons;
+    const active = activePlaceId;
     await configureTabBar({
       items: list.map((p) => ({
         id: p.id,
         title: '',
-        image: icons[p.id].normal,
+        image: drawn[p.id].normal,
         // The Canari patch (`patches/tauri-plugin-system-components`): the selected state's bitmap.
-        selectedImage: icons[p.id].selected,
+        selectedImage: drawn[p.id].selected,
       })),
       selectedId: list.some((p) => p.id === active) ? (active ?? undefined) : undefined,
     });
     sentBadges = {};
+    coloursDrawn = colours;
     configuredIds = list.map((p) => p.id);
     Log.d('NativeTabBar', `configured: ${configuredIds.join(',')}`);
     configurations++;
+  }
+
+  /** The place ids the bar SHOULD offer, as one comparable key. */
+  const wantedKey = $derived(places.map((p) => p.id).join(','));
+
+  /** The configuration in flight: a second asker joins it rather than racing it to the plugin. */
+  let configuring: Promise<void> | null = null;
+  /** A configuration was asked for while one ran (the theme changed): one more pass is owed. */
+  let configurationOwed = false;
+
+  /**
+   * (Re)configures the bar, ONE pass at a time, until what it holds is what it should offer.
+   *
+   * Serialised: two passes racing to the plugin could answer out of order and leave the OLDER list
+   * recorded as held. A pass asked for meanwhile is owed and run after the current one; and a pass
+   * that returns with `places` moved under it (the Mail gate opened or shut while the plugin
+   * answered) is followed by another, decided from {@link configuredIds} - what the bar HOLDS - so
+   * no window between the read and the answer can lose a change. It terminates: each pass records
+   * the list it read, and the loop runs again only while that list is not the current one.
+   */
+  function configure(): Promise<void> {
+    if (configuring) {
+      configurationOwed = true;
+      Log.d('NativeTabBar', 'a configuration is in flight - one more pass is owed after it');
+      return configuring;
+    }
+    configuring = (async () => {
+      try {
+        do {
+          configurationOwed = false;
+          await configureOnce();
+          if (!configurationOwed && wantedKey !== configuredIds.join(',')) {
+            Log.d(
+              'NativeTabBar',
+              `places moved while configuring (${configuredIds.join(',')} -> ${wantedKey}) - again`
+            );
+            configurationOwed = true;
+          }
+        } while (configurationOwed && !destroyed);
+      } finally {
+        configuring = null;
+      }
+    })();
+    return configuring;
   }
 
   const activePlaceId = $derived(resolveActivePlaceId(page.url.pathname));
@@ -168,7 +235,19 @@
 
     void (async () => {
       try {
-        await configure();
+        try {
+          await configure();
+        } catch (e) {
+          // No pass ever reached the plugin: there is no native bar, and the catch below hands the
+          // bottom to the web bar. One did: the bar on screen is valid, with its last good list - two
+          // bars would be worse than the one, so the failed pass is accused and the bar stays native.
+          if (configuredIds.length === 0) throw e;
+          logPassFailure('mount')(e);
+        }
+        if (destroyed) {
+          dropAfterDestroy();
+          return;
+        }
         listener = await onTabSelected(({ id }) => {
           const place = places.find((p) => p.id === id);
           Log.d('NativeTabBar', `tab selected: ${id}`);
@@ -180,7 +259,7 @@
         });
         // Destroyed while the plugin answered: onDestroy found no listener to drop, so drop it here.
         if (destroyed) {
-          void listener.unregister();
+          dropAfterDestroy();
           return;
         }
         // The status bar tap, bridged by the patched plugin: the SAME action as the re-tap. A failure
@@ -190,13 +269,20 @@
           return null;
         });
         if (destroyed) {
-          void statusBarListener?.unregister();
-          void listener.unregister();
+          dropAfterDestroy();
           return;
         }
         nativeTabBar.status = 'native';
         await publishInsets();
       } catch (e) {
+        // Destroyed meanwhile: `nativeTabBar` is MODULE state, and `failed` written now would be
+        // read by the NEXT mount (the sign-in after a sign-out), which never resets it - a web bar
+        // under a working native one. The refusal is still said, and nothing falls back.
+        if (destroyed) {
+          console.error('[NativeTabBar] configuration refused after this bar was destroyed:', e);
+          dropAfterDestroy();
+          return;
+        }
         // A FALLBACK IS A SIGNAL: the web bar comes back so the app keeps its navigation, and the
         // line says the native one is not there - on a build that was meant to have it.
         console.error(
@@ -215,8 +301,7 @@
 
   onDestroy(() => {
     destroyed = true;
-    void listener?.unregister();
-    void statusBarListener?.unregister();
+    dropListeners();
     if (nativeTabBar.status === 'native') {
       // THE BAR IS GONE, SO THE FACT SAYS SO. `nativeTabBar` is module state and outlives this
       // instance: left at `native`, the NEXT mount (sign-out to /login, then the sign-in's
@@ -235,6 +320,50 @@
     return (e: unknown) => console.warn(`[NativeTabBar] ${what} failed:`, e);
   }
 
+  /**
+   * A configuration pass the plugin refused while the bar holds a valid one: ERROR, because the bar
+   * now disagrees with `places` (or the theme) until the next change asks again - nothing retries it.
+   */
+  function logPassFailure(what: string) {
+    return (e: unknown) =>
+      console.error(
+        `[NativeTabBar] ${what} configuration failed - the bar keeps ${configuredIds.join(',')}:`,
+        e
+      );
+  }
+
+  /**
+   * Unregisters both plugin listeners, EACH ONCE: the handle is dropped before its `unregister` is
+   * called, so `onDestroy` and the setup's destroyed return (which can both see one) never send it
+   * twice. A refusal is an ERROR - a listener left registered fires into a destroyed instance.
+   */
+  function dropListeners() {
+    for (const [what, handle] of [
+      ['tab selection', listener],
+      ['status bar tap', statusBarListener],
+    ] as const) {
+      if (!handle) continue;
+      handle.unregister().catch((e: unknown) => {
+        console.error(`[NativeTabBar] the ${what} listener could not be unregistered:`, e);
+      });
+    }
+    listener = null;
+    statusBarListener = null;
+  }
+
+  /**
+   * The mount's setup found this instance destroyed. `onDestroy` ran while the status was still
+   * `pending`, so it dropped no listener and removed no bar: both are done here - a bar the plugin
+   * holds would otherwise stay drawn over /login.
+   */
+  function dropAfterDestroy() {
+    dropListeners();
+    if (configuredIds.length > 0) {
+      Log.d('NativeTabBar', 'destroyed during setup - the configured bar is removed');
+      void removeTabBar().catch(logFailure('remove'));
+    }
+  }
+
   // Shown / hidden with the layout's rule, and the reserve re-read: a hidden bar covers nothing.
   // Sequenced like the interaction switch (`invokeSequenced`): a hide quickly followed by a show
   // (the keyboard closing as a conversation opens) may otherwise reach UIKit in the reverse order.
@@ -251,39 +380,38 @@
   $effect(() => {
     if (nativeTabBar.status !== 'native') return;
     const active = activePlaceId;
-    if (!active || !places.some((p) => p.id === active)) return;
+    // A tab the bar HOLDS: `places` leads it while a reconfiguration is in flight, and `selectTab`
+    // for a tab not there yet is refused (a cold start from a mail notification lands on /mail).
+    if (!active || !configuredIds.includes(active)) return;
     void selectTab(active).catch(logFailure('select'));
   });
 
-  // The places changed (the Mail tab's gate opened or shut): the bar is configured again. The first
-  // run is the mount's own configuration.
-  let configuredFor: string | null = null;
+  // The places differ from what the bar HOLDS (the Mail tab's gate opened or shut): configured again.
+  // Compared with `configuredIds`, never with the first value this effect saw - that value belonged
+  // to no configuration, and a gate opening between the mount's read and `native` was recorded as
+  // already configured: four tabs for the session (iPhone 12, `1.9.0-alpha.2`). A change during a
+  // pass is the pass's own to catch (`configure`), so this only acts once the bar is native.
   $effect(() => {
-    const ids = places.map((p) => p.id).join(',');
-    if (nativeTabBar.status !== 'native') return;
-    if (configuredFor === null) {
-      configuredFor = ids;
-      return;
-    }
-    if (configuredFor === ids) return;
-    configuredFor = ids;
-    Log.d('NativeTabBar', `places changed (${ids}) - reconfiguring`);
-    void configure().catch(logFailure('re-place'));
+    const wanted = wantedKey;
+    const held = configuredIds.join(',');
+    if (nativeTabBar.status !== 'native' || wanted === held) return;
+    Log.d('NativeTabBar', `places (${wanted}) differ from the bar's (${held}) - reconfiguring`);
+    untrack(() => void configure().catch(logPassFailure('re-place')));
   });
 
-  // The theme decides both colours (the text colour, and `accent-icon`), so a theme
-  // change redraws the glyphs and reconfigures the bar. The first run is the mount's own.
-  let tintedForDark: boolean | null = null;
+  // The theme decides both colours (the text colour, and `accent-icon`), so a theme change redraws
+  // the glyphs and reconfigures the bar - decided against the colours the held glyphs were DRAWN in,
+  // never against a first value this effect saw (the DOM and the store may disagree at mount).
   $effect(() => {
-    const dark = themeStore.isDark;
+    void themeStore.isDark;
     if (nativeTabBar.status !== 'native') return;
-    if (tintedForDark === null) {
-      tintedForDark = dark;
-      return;
-    }
-    if (tintedForDark === dark) return;
-    tintedForDark = dark;
-    void configure().catch(logFailure('re-colour'));
+    const colours = untrack(currentColours);
+    if (colours === coloursDrawn) return;
+    Log.d(
+      'NativeTabBar',
+      `colours ${colours} differ from the glyphs' (${coloursDrawn}) - redrawing`
+    );
+    untrack(() => void configure().catch(logPassFailure('re-colour')));
   });
 
   /**

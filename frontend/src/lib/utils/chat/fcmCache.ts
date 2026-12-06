@@ -244,7 +244,8 @@ function previewMayReplace(row: StoredMessage): boolean {
  * Returns what was written - see {@link FcmCacheInjection} for why the placeholders travel too.
  * No-op on web/desktop (no native cache available).
  *
- * ONE TAKE AT A TIME. Two callers run it (the login pass and the background poll); serialized, a
+ * ONE TAKE AT A TIME. Two paths run it (the login pass, and the page's `flushFcmCache` - the return, the native
+ * write signal and a catch-up's end, `fcmCacheSignal.ts`); serialized, a
  * taken file the native side still holds at the start of a take can only be one a dead process
  * never acknowledged, which is what the native side logs it as.
  */
@@ -281,7 +282,7 @@ async function consumeFcmCacheOnce(
   /**
    * Deletes what was taken - called once the injection has run, never before. What it closes is a
    * process death between the take and the writes; an entry whose write FAILED is logged and not
-   * retried, as before, because replaying a take every poll would re-inject everything else in it
+   * retried, as before, because replaying a take at every later one would re-inject everything else in it
    * each time (a message deleted since, a conversation left since).
    */
   const acknowledge = async (): Promise<void> => {
