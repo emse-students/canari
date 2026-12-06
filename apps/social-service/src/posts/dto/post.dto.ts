@@ -412,6 +412,13 @@ export class SearchPostsQueryDto extends PostPageQueryDto {
   associationId?: string;
 }
 
+/** `GET /posts/search/comments`: the words, and the page. */
+export class SearchCommentsQueryDto extends PostPageQueryDto {
+  @IsOptional()
+  @IsString()
+  q?: string;
+}
+
 /**
  * `GET /posts/published-by`: the posts of ONE publisher, for its profile (`published-by.ts`) -
  * exactly one of `associationId` and `authorId`, checked by the route (400 otherwise).

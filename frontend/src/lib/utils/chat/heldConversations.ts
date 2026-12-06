@@ -26,6 +26,7 @@ import { isHiddenFromList, loadHiddenUnopenable } from '$lib/utils/chat/noHolder
 import { previewContentOf } from '$lib/utils/chat/listPreview';
 import { chatDeepLinkRoute } from '$lib/utils/chat/notificationRouting';
 import { noteReaderGesture } from '$lib/utils/chat/readerGesture';
+import { clearMessageJump, requestMessageJump } from '$lib/utils/chat/pendingMessageJump';
 import { requestConversationOpening } from '$lib/utils/chat/selectionAcrossReload';
 
 /** One conversation as a list outside the chat page draws it. */
@@ -179,9 +180,15 @@ export async function readStoredConversations(uid: string): Promise<HeldConversa
  * restore or a running creation gives way to it, `readerGesture.ts`), then the ask is written and
  * `/chat` is reached. The posts mini panel's row and the universal search's Discussions hit are the
  * same press.
+ *
+ * `messageId`, when given (a universal-search message hit), makes the conversation open AT that
+ * message instead of at its end (`pendingMessageJump.ts`).
  */
-export function openHeldConversation(id: string): void {
+export function openHeldConversation(id: string, messageId?: string): void {
   noteReaderGesture({ label: `${id.slice(0, 8)}...`, from: 'pending-open', releaseLanding: true });
+  // A plain open cancels an older, unlanded ask: the reader's newest press is the only one.
+  if (messageId) requestMessageJump(id, messageId);
+  else clearMessageJump();
   requestConversationOpening(id, sessionStorage);
   // A salon lives under /communities, a conversation under /chat.
   void goto(resolve(chatDeepLinkRoute(id)));

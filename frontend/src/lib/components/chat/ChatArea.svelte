@@ -99,6 +99,7 @@
   import { m } from '$lib/paraglide/messages';
   import type { MentionRosterMember } from '$lib/utils/users/mentionRoster';
   import { scrollMessageIntoList } from '$lib/utils/chat/scrollToMessage';
+  import { takeMessageJump } from '$lib/utils/chat/pendingMessageJump';
   import { openSalonPolls, salonPolls } from '$lib/utils/chat/activePolls';
   import { getPollMeta } from '$lib/stores/pollStore.svelte';
   import { pollDeadlineClock } from '$lib/posts/pollDeadline.svelte';
@@ -1881,6 +1882,28 @@
       lastConversationKey = convoKey;
       lastMessageCount = messageCount;
       lastNewestMessageId = c.messages.at(-1)?.id;
+    });
+  });
+
+  /**
+   * A SEARCH HIT ASKED TO OPEN THIS CONVERSATION AT ONE MESSAGE (universal search,
+   * `pendingMessageJump.ts`): once the entry of that conversation is revealed and its window has
+   * widened - the entry pins the list to the bottom until then, and a jump made earlier would be
+   * undone by it - the list goes to the message through the same path the in-conversation search
+   * takes, paging older history into memory first when the message is not held yet. The ask is
+   * taken (and so cleared) here, once.
+   */
+  $effect(() => {
+    const id = conversation?.id;
+    if (!id || entering || entryWidening || isLoadingHistory) return;
+    const messageId = takeMessageJump(id);
+    if (!messageId) return;
+    untrack(() => {
+      Log.d(
+        'chat.jumpToMessage',
+        `a search hit opens ${id.slice(0, 8)} at ${messageId.slice(0, 8)}`
+      );
+      void navigateToMessageEnsureLoaded(messageId);
     });
   });
 
