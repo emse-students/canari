@@ -111,8 +111,8 @@ describe('form-file: stored by social-service, read by nobody else', () => {
 
   it('answers 404 on the member route (GET /media/:id), whole or ranged', async () => {
     const { service } = serviceWith({ [CV]: formFile(ALICE) });
-    expect(await service.downloadRange(CV, undefined)).toEqual({ status: 'not_found' });
-    expect(await service.downloadRange(CV, 'bytes=0-3')).toEqual({ status: 'not_found' });
+    expect(await service.openDownload(CV, undefined)).toEqual({ status: 'not_found' });
+    expect(await service.openDownload(CV, 'bytes=0-3')).toEqual({ status: 'not_found' });
   });
 
   // `GET /media/internal/:id` is the push media proxy's read, reached from any member's device.

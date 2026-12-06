@@ -483,7 +483,7 @@ class and age; the run summary counts per class and names each class's window; a
 500 objects and says so when it stops there.
 
 **The 500 is a ceiling because the sweep is SINGLE-FLIGHT (review of #1744).** Boot, the interval
-and - until then - every `download`/`downloadRange`/`downloadPublic` each started their own run, so
+and - until then - every `download`/`openDownload`/`downloadPublic` each started their own run, so
 N overlapping callers could delete N x 500 objects, and every read waited for a whole sweep to learn
 whether ITS object was due. Now `purgeExpiredMedia` hands a caller arriving mid-run the run in flight
 (`sweeping`), and the download paths call none of it: `expireIfDue` judges the requested entry alone
@@ -884,6 +884,38 @@ not one metadata write per megabyte. The streaming client REFUSES a `200` to a r
 nginx `location /api/media` passes `Range` and a `206` through untouched. Parser: `byte-range.ts`;
 tests: `byte-range.spec.ts`, `media.service.range.spec.ts`.
 
+### The download STREAMS: the head leaves before the object is read (2026-12-06)
+
+`GET /api/media/:id` used to read the whole object into memory (`readStreamToBuffer`) before a byte of
+the answer left: the client saw no response head until the server had read the ENTIRE file, and a 40 MB
+video was resident per concurrent reader. It is the server half of the owner's slow scroll-back
+([loading order](#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)): the
+client's gate slot used to be held for that whole server read.
+
+- `MediaService.openDownload` (it replaced `downloadRange`) judges the entry exactly as before (form
+  file refused, purge tombstone, `Range` parse) and returns an OPENED store stream plus `size`,
+  `length` and the part - nothing is buffered. The whole object's length comes from the store's own stat
+  (`StorageService.size`), which is what `Content-Length` and `Content-Range` now carry.
+- The controller sets the headers, calls `flushHeaders()` and `pipeline`s the store stream into the
+  response. `pipeline`, not `pipe`: a client that hangs up destroys BOTH ends, so the store's socket is
+  released instead of being drained for nobody (the reason is the live segments' above). A hang-up is a
+  `debug` line, any other stream failure after the head a `warn`; the client sees a truncated body, which
+  its progress deadline types ([loading order](#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)).
+  A `HEAD` destroys the store stream unread.
+- **Integrity: nothing had to move.** The download computed no hash or checksum over the buffer: a blob
+  is ciphertext whose integrity is AES-GCM's (single tag, or one per segment), checked by the READER,
+  and its byte length was the buffer's length, now the store's. Nothing here needs the whole body, so
+  nothing is buffered for any case on this route.
+- **The access clock moves at OPENING** (it moved after the full read): an opening is an access, a
+  client that hangs up mid-body still opened the object, and a part still counts only from byte 0.
+- Still buffered, deliberately: `download` (the internal form-file route, plaintext capped at
+  `FORM_FILE_MAX_BYTES`) and `downloadPublic` (a 512 px avatar the controller sets headers on and
+  sniffs); both are small and are not the owner's report.
+- Tests: `media.controller.download-stream.spec.ts` (a real HTTP server and the real handler with a
+  controllable store stream: head before the end, `206` + `Content-Range`, `HEAD`, hang-up releases the
+  store stream - each with a mutation), `media.service.range.spec.ts` (the same cases through
+  `openDownload`).
+
 ### The writer flip - ON since 2026-10-05
 
 `SEGMENTED_MEDIA_WRITER_ENABLED` is `true` (user's go, 2026-10-05: `minClientVersion` `1.0.0`, both
@@ -1178,7 +1210,7 @@ an `error` on its checked-out client: it is listened to, logged at ERROR, and th
 on release, so it fails that one section and never the process. Locally and in CI the migration files
 are applied under the same lock, so two replicas booting at once apply them one after the other.
 
-**A read is ONE section, and its access clock cannot fail it.** `download` and `downloadRange` judge
+**A read is ONE section, and its access clock cannot fail it.** `download` and `openDownload` judge
 their own entry's expiry and read it in a single section (`judgeOwnEntry`), and move the access clock
 after the bytes are served in a second (`recordAccess`). That second section failing is an ERROR line,
 never a 500 over bytes the member already has; and an entry removed or tombstoned while the bytes were
@@ -1326,7 +1358,7 @@ holds what is in flight; one statement, below), never as a seq delta, and its ro
 so it needs no removal rows and no reap. **Only a section that asks reads it** -
 `meta.section(body, { ledger: true })`: the budget checks, `admitUploader`, the chat hold's charge
 and the sweep's trim of the erased-owner records (review of #4500). Every other section - every
-download, `downloadRange`, `downloadPublic`, the access clock - reads neither the ledger nor
+download, `openDownload`, `downloadPublic`, the access clock - reads neither the ledger nor
 `pg_locks`, and `ledgerRows` / `reserve` THROW (`LedgerNotLoadedError`) in a section that did not ask,
 so a check that forgot the option is a failed call, never a judgement on an empty ledger. A section
 with releases pending reads it too (below). A release needs no read: a section that only releases
