@@ -7,6 +7,7 @@ import { UsersController } from './users.controller';
 import { User } from './entities/user.entity';
 import { UserBlock } from './entities/user-block.entity';
 import { ProfileChange } from './entities/profile-change.entity';
+import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
@@ -26,7 +27,13 @@ import { PlatformModule } from '../platform/platform.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, UserBlock, ProfileChange, ProfileCorrectionRequest]),
+    TypeOrmModule.forFeature([
+      User,
+      UserBlock,
+      ProfileChange,
+      AdminFlagChange,
+      ProfileCorrectionRequest,
+    ]),
     AccountErasureModule,
     SessionsModule,
     PlatformModule,

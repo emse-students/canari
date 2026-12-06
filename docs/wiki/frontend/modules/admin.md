@@ -47,8 +47,8 @@ agenda route, so the shell refuses that account as well. `access.test.ts` pins t
 | `/admin/carte` | Carte de la Vie Asso | BDE super-admin or platform admin |
 | `/admin/spaces` | Every association, list and institution (searched, filtered, paged), its spaces, the BDE star, and the create form ([below](#the-catalogue-and-the-create-form-adminspaces-owner-2026-11-02)) | Platform admin |
 | `/admin/platform` | Maintenance, minimum client version | Platform admin |
-| `/admin/users` | User list, admin flag | Platform admin |
-| `/admin/status` | Presence and connections | Platform admin |
+| `/admin/users` | People list (searched, "administrators only" filter), profile edit, the admin flag behind a confirmation, the journal of flag changes ([below](#user-management)); becomes `/admin/people` ([decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)) | Platform admin |
+| `/admin/status` | Presence and connections (the hub row `observatory`, a placeholder until the observatory page lands) | Platform admin |
 | `/admin/cercle` | Cercle top-up product | Platform admin |
 | `/admin/storage` | Storage observatory ([below](#the-observatory-adminstorage-owner-2026-12-06)) | Platform admin |
 
@@ -616,7 +616,27 @@ display name. [Reporting and blocking](../../moderation-and-blocking.md)
 
 ## User management
 
-Global admins can list all users (`GET /api/users/admin/list`) and toggle admin status (`PATCH /api/users/:id/admin`). An admin cannot revoke their own admin flag.
+Global admins can list all users (`GET /api/users/admin/list`) and toggle admin status (`PATCH /api/users/:id/admin`). Nobody changes their own flag, either way: the server answers 403 (`ADMIN_SELF_DEMOTE` / `ADMIN_SELF_CHANGE`) and the page draws the own row's switch disabled.
+
+**The admin flag asks first and is journaled (owner decision 3, 2026-12-06,
+[decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)).** The client side is
+`lib/admin/adminFlag.ts` (`changeAdminFlag`, shared by every surface that flips the flag): a
+confirmation that names the consequence (a removal ends every session of the person), buttons labelled
+by outcome ("Retirer les droits" / "Ne rien changer"), nothing sent before a yes, the switch put back
+when declined or failed, and a toast - never a timer - to tell it. The server writes the `users`
+column and one row of `admin_flag_changes` (migration 043: actor, target, `granted`/`removed`, time)
+in ONE transaction (`UsersService.setAdmin`), so a row exists exactly when the flag changed; the
+actor is the authenticated caller, never a body field. `GET /api/users/admin/flag-journal` (global
+admin) serves it newest first, ids only, in keyset pages on `(at, id)` (`{ rows, next }`, 50 a page, the time kept at microsecond precision; a cursor the server did not write is a 400), and the page lists it under the people with "Afficher plus"; an erased or unlisted person reads "un compte supprimé", never an id. The rows are covered
+by the erasure rule of `profile_changes`: rows about an erased person go, the erased admin's id is
+blanked on the rest ([account-erasure](../../account-erasure.md)).
+
+**The hub rows are homogeneous (owner, 2026-12-06).** `adminSections.ts` carries a REQUIRED
+`summary` per row (one infinitive sentence saying what the admin can do there, no final period,
+plain words) and the groups read: A traiter (agenda, moderation, profile corrections, Alumni
+duplicates, the queues with badges), Personnes, Communaute, Observatoire, Configuration, Raccourcis.
+`adminSections.test.ts` asserts every title and subtitle exists and reads as a sentence in both
+locales.
 
 **One resume asks once on a native shell (2026-11-26 log, 1.8.4).** The pause releases the socket, so
 the foreground always reopens it and `adminQueuesChanged('socket-open')` asks; the visibility edge,
