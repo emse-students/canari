@@ -73,16 +73,31 @@ export const NOTICE_ACTIONS: Readonly<Record<string, NoticeAction>> = {
 export const REASON_CODES = ['spam', 'harassment', 'inappropriate', 'other'] as const;
 
 /**
+ * Whether a note stored as it is would be misread by {@link splitReason}: it is a code, starts with
+ * `<code>:`, or starts with the colon that marks a note with no code. ONE test, used by the writer
+ * ({@link composeActReason}) and implied by the reader's rules.
+ */
+function readsAsCoded(text: string): boolean {
+  return (
+    text.startsWith(':') ||
+    REASON_CODES.some((code) => text === code || text.startsWith(`${code}:`))
+  );
+}
+
+/**
  * The journal reason of a hide, a delete or a comment delete: the code and the moderator's words in
  * the one shape {@link splitReason} reads back (`harassment: said more`, `spam`, or the words alone).
  * Both absent gives `undefined`, so a removal that was given no reason journals none. Words with no
- * code are written `: words` (a leading colon), the one form {@link splitReason} never reads a code from.
+ * code are stored AS THEY ARE (builds before 1.9.0 draw the raw string), except words
+ * {@link readsAsCoded} would misread, which get a leading colon: the one form {@link splitReason}
+ * never reads a code from.
  */
 export function composeActReason(code?: string | null, note?: string | null): string | undefined {
   const words = note?.trim();
   if (code && words) return `${code}: ${words}`;
   if (code) return code;
-  return words ? `: ${words}` : undefined;
+  if (!words) return undefined;
+  return readsAsCoded(words) ? `: ${words}` : words;
 }
 
 /**
@@ -92,8 +107,8 @@ export function composeActReason(code?: string | null, note?: string | null): st
 export function splitReason(reason: string | null): { code: string | null; note: string | null } {
   const text = reason?.trim();
   if (!text) return { code: null, note: null };
-  // `composeActReason` writes a note given with no code as `: words`, so a note that happens to start
-  // with a code ("other: x") is never read back as one.
+  // `composeActReason` marks a note that would read as coded ({@link readsAsCoded}) with a leading
+  // colon, so "other: x" given as a note is never read back as a code.
   if (text.startsWith(':')) return { code: null, note: text.slice(1).trim() || null };
   for (const code of REASON_CODES) {
     if (text === code) return { code, note: null };

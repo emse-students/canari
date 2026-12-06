@@ -170,7 +170,7 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
     ).rows as { targetId: string; reason: string | null }[];
     expect(Object.fromEntries(rows.map((r) => [r.targetId, r.reason]))).toEqual({
       'muted-1': 'harassment: please calm down',
-      'muted-2': ': old client text',
+      'muted-2': 'old client text',
     });
     // What the muted person reads is the free text alone, as before.
     expect((await moderation.getUserMuteStatus('muted-1')).mutedReason).toBe('please calm down');

@@ -39,6 +39,6 @@ describe('PostsController - the moderator reason of a hide and a delete', () => 
     await controller.deletePost('u1', 'true', 'p1', { note: 'only words' });
     await controller.deletePost('u1', 'true', 'p1');
     const opts = service.deletePost.mock.calls.map((c: unknown[]) => c[3]);
-    expect(opts).toEqual([{ reason: ': only words' }, { reason: undefined }]);
+    expect(opts).toEqual([{ reason: 'only words' }, { reason: undefined }]);
   });
 });

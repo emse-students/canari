@@ -389,8 +389,9 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   report is reviewed, so a failure after it can never offer a second confirm. **The exception**: the
   FEED's moderator delete (`postDeletion.ts`, the post menu shared with the author) keeps its plain
   confirmation and journals no reason - one control serves the author and the moderator, and a
-  reason form must not be asked of an author. A note given with no code is stored `: words` so it can
-  never read back as a code (`composeActReason`).
+  reason form must not be asked of an author. A note given with no code is stored as typed (builds before 1.9.0 draw the raw string),
+  except one that would read as coded (a bare code, `<code>:` first, or a leading colon), which gets a
+  leading colon so it can never read back as a code (`composeActReason`).
   Proof: `moderation-notice.spec.ts` (compose and split agree), `moderation-act-reason.dto.spec.ts`
   (an unknown code and a 501-character note are refused), the controller specs (each route hands the
   composed reason on, none when absent), `moderation-act-reason.integration.spec.ts` (through the
