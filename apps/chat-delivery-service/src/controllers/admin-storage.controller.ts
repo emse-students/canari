@@ -44,6 +44,11 @@ export interface MediaBucketUsage {
   unclassifiedBytes: number;
   retentionMs: number;
   sweepIntervalMs: number;
+  /**
+   * Observatory aggregates (kinds, per-owner distribution, months, expiry), passed through as
+   * media-service computed them - AGGREGATES ONLY, no account identity. Absent from an older build.
+   */
+  observatory?: unknown;
 }
 
 /**
