@@ -744,7 +744,11 @@ branches on a kind anywhere else:
 
 [Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
 the claim tables (`comment_client_ids`, `queued_edit_ids`, migration 199), the two withdraw routes
-above. **Release order**: `/api/version` carries `queuedWrites: true` (`serverQueuedWrites()`), and
+above. **A queued write's Delete answered `404`** (a server rolled back after the app cached
+`queuedWrites: true`) is read as the capability gone: logged at error level, `/api/version` asked
+again (`onQueuedWritesAbsent`), the write taken as never online. **Every edit names what it started
+from** (`base`: the text and the media ids), the direct one too, and a `409 POST_EDIT_STALE` is a
+FINAL refusal (no Retry). **Release order**: `/api/version` carries `queuedWrites: true` (`serverQueuedWrites()`), and
 the pass sends an edit or a comment only once the estate says so, per post (`queuedWriteReady`) - a
 new post goes on while they wait, and each capability's answer wakes the pass
 (`publishQueue.svelte.ts`, one `whenBecomesTrue` per capability). A store build that meets an older

@@ -238,7 +238,7 @@ export function serverPublishQueue(): boolean | null {
 
 /**
  * Whether this estate serves the QUEUED EDIT and COMMENT routes (`queuedWrites`): a comment under a
- * client id, the withdrawal of a queued comment, the discard of a deleted edit's media. Read by
+ * client id, the withdrawal of a queued comment, the withdrawal of a queued edit. Read by
  * `publishQueue.svelte.ts`, which sends an edit or a comment of the queue only once it is `true`;
  * `null` is "not known", never "no" ({@link serverPublishQueue}).
  */

@@ -25,10 +25,10 @@ interface Claim {
   deletedAt: Date | null;
 }
 
-/** The claim table as a Map, and whether another post holds a legacy comment under the id. */
+/** The claim table as a Map. */
 function make(
   comments: Array<Record<string, unknown>> = [],
-  opts: { claims?: Record<string, Claim>; elsewhere?: boolean } = {}
+  opts: { claims?: Record<string, Claim> } = {}
 ) {
   const post: Record<string, unknown> = {
     id: 'p1',
@@ -58,9 +58,6 @@ function make(
       const claim = claims.get(String(params?.[0]));
       return Promise.resolve(claim ? [claim] : []);
     }
-    if (sql.startsWith('SELECT 1 FROM posts WHERE id <> $1 AND comments @>')) {
-      return Promise.resolve(opts.elsewhere ? [{ one: 1 }] : []);
-    }
     if (sql.startsWith('INSERT INTO comment_client_ids (id, "postId", "userId", "deletedAt")')) {
       const [ids, postId, users] = params as [string[], string, Array<string | null>];
       ids.forEach((id, i) => {
@@ -79,7 +76,7 @@ function make(
     // A copy, as the real `findOne` hands one: `addComment` assigns its list, the lock writes the stored one.
     findOne: jest.fn(() => Promise.resolve({ ...post })),
     save: jest.fn((p: unknown) => Promise.resolve(p)),
-    manager: lockedCommentsManager(post as { comments?: unknown[] }, query),
+    manager: lockedCommentsManager(post as { comments?: unknown[] }, query, { ownClaims: false }),
   };
   const associations = {
     isContentModerator: jest.fn(() => Promise.resolve(false)),
@@ -156,14 +153,6 @@ describe('addComment with a client id', () => {
     expect(post.comments as unknown[]).toHaveLength(0);
   });
 
-  it('M1: an id a comment of another post already holds (no claim: older than the table) is a 409', async () => {
-    const { service, post } = make([], { elsewhere: true });
-    await expect(service.addComment('p1', { userId: 'w', text: 'hi', id: ID })).rejects.toThrow(
-      ConflictException
-    );
-    expect(post.comments as unknown[]).toHaveLength(0);
-  });
-
   it('refuses (410) the id of a deleted comment and appends nothing', async () => {
     const { service, post } = make([], {
       claims: { [ID]: { ...live(), deletedAt: new Date() } },
@@ -184,11 +173,11 @@ describe('addComment with a client id', () => {
     );
   });
 
-  it('mints its own id when the client sent none, and claims nothing', async () => {
+  it('mints its own id when the client sent none, and claims it like any other', async () => {
     const { service, claims } = make();
     const out = await service.addComment('p1', { userId: 'w', text: 'hi' });
     expect(out.comment.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(claims.size).toBe(0);
+    expect(claims.size).toBe(1);
   });
 });
 

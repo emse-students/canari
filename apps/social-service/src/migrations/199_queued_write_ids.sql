@@ -17,10 +17,24 @@
 --    the edit, `retiredAt` by the withdrawal of a deleted queued edit; the two never both hold, and
 --    the row lock the edit takes decides, deterministically, which of the two came first.
 --
--- No content, no text: an id, the post it names, who wrote it and when. `userId` is emptied by the
--- erasure of the account (the row stays, so an id stays unique and stays retired).
+-- 3. EVERY comment is claimed, the server-minted ones included, and the comments written before the
+--    table are claimed by the backfill below: so "does another post hold this id" is the primary
+--    key's answer, never a scan of every post's jsonb array under the post's lock.
+-- 4. A CLAIM LIVES AS LONG AS ITS POST: a trigger AFTER DELETE ON posts deletes the rows naming it,
+--    so EVERY hard delete path (the service's delete, the account erasure, the reel retention, a
+--    cascade, any path added later) forgets them with nothing for a writer to remember. It is a
+--    trigger and not a foreign key on purpose: a key makes each claim insert take `FOR KEY SHARE` on
+--    the post row, and two edits of one post would each hold it while asking for `FOR UPDATE` - a
+--    deadlock PostgreSQL resolves by killing one of them.
 --
--- ADDITIVE: two new tables, nothing read or changed. Idempotent for CD: IF NOT EXISTS.
+-- No content, no text: an id, the post it names, who wrote it and when. `userId` is emptied by the
+-- erasure of the account (the row stays while the post does, so an id stays unique and retired).
+--
+-- ADDITIVE: two new tables, their indexes, a function and a trigger; the backfill only READS `posts`
+-- and writes the new table. Idempotent for CD: IF NOT EXISTS, CREATE OR REPLACE, DROP TRIGGER IF
+-- EXISTS before CREATE TRIGGER, and the backfill is `ON CONFLICT DO NOTHING`.
+-- LOCKS: CREATE TRIGGER takes SHARE ROW EXCLUSIVE on `posts` for the catalogue change alone (reads
+-- go on, writes wait for it), released at COMMIT; the migration gives up after 5 s rather than queue.
 
 SET lock_timeout = '5s';
 
@@ -40,5 +54,35 @@ CREATE TABLE IF NOT EXISTS queued_edit_ids (
   "appliedAt" timestamptz,
   "retiredAt" timestamptz
 );
+
+-- The erasure of an account finds its rows by `userId`, a post's delete by `postId`.
+CREATE INDEX IF NOT EXISTS comment_client_ids_user_idx ON comment_client_ids ("userId");
+CREATE INDEX IF NOT EXISTS comment_client_ids_post_idx ON comment_client_ids ("postId");
+CREATE INDEX IF NOT EXISTS queued_edit_ids_user_idx ON queued_edit_ids ("userId");
+CREATE INDEX IF NOT EXISTS queued_edit_ids_post_idx ON queued_edit_ids ("postId");
+
+CREATE OR REPLACE FUNCTION forget_queued_write_ids() RETURNS trigger AS $$
+BEGIN
+  DELETE FROM comment_client_ids WHERE "postId" = OLD.id;
+  DELETE FROM queued_edit_ids WHERE "postId" = OLD.id;
+  RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS posts_forget_queued_write_ids ON posts;
+CREATE TRIGGER posts_forget_queued_write_ids
+  AFTER DELETE ON posts
+  FOR EACH ROW EXECUTE FUNCTION forget_queued_write_ids();
+
+-- The comments that exist now: one claim each, live, naming the post and its writer. A legacy id
+-- that is not a uuid cannot collide with a claim (the column is a uuid), so it is skipped.
+INSERT INTO comment_client_ids (id, "postId", "userId")
+SELECT (c->>'id')::uuid, p.id, c->>'userId'
+  FROM posts p
+  CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(p.comments) = 'array' THEN p.comments ELSE '[]'::jsonb END
+  ) AS c
+ WHERE c->>'id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+ON CONFLICT (id) DO NOTHING;
 
 COMMIT;

@@ -487,6 +487,13 @@
         payload.polls = [];
       }
 
+      // What this edit starts from - the same expression as `existingMedia` above: the server refuses
+      // the edit (409 POST_EDIT_STALE) when the post is no longer that, whichever way it is sent.
+      const startedFrom = {
+        markdown: post.markdown,
+        mediaIds: (post.media ?? post.images ?? []).map((r) => r.mediaId),
+      };
+
       if (viaQueue) {
         // NEW MEDIA GO THROUGH THE PUBLISH QUEUE, as a new post's do: the editor closes once the edit
         // and its files are on the device, and the queue prepares and uploads them one at a time in
@@ -499,8 +506,7 @@
         await queueEdit(userId, {
           postId: post.id,
           keep: keep ?? [],
-          // What this edit starts from: the server refuses it when the post is no longer that (S1).
-          base: { markdown: post.markdown, mediaIds: (post.media ?? []).map((r) => r.mediaId) },
+          base: startedFrom,
           payload: rest,
           files: newFiles.map((file, i) => ({ file, caption: newMediaCaptions[i] })),
         });
@@ -510,7 +516,7 @@
         return;
       }
 
-      const updated = await updatePost(post.id, payload);
+      const updated = await updatePost(post.id, { ...payload, base: startedFrom });
       // Revoke new previews now that the upload succeeded (a direct save).
       newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
       clearLocalDraft(EDIT_DRAFT_KIND, post.id);

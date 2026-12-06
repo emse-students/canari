@@ -1404,11 +1404,11 @@ export class PostsService {
   private async assertAttachableForm(
     formId: string,
     post: { associationId: string | null; anonymous: boolean },
-    author: { userId: string; isGlobalAdmin: boolean }
+    author: { userId: string; isGlobalAdmin: boolean },
+    manager: EntityManager = this.postRepo.manager
   ): Promise<void> {
     assertNoFormOnAnonymousPost(post.anonymous, formId);
     const associationId = post.associationId;
-    const manager = this.postRepo.manager;
     if (associationId) {
       await assertFormOfAssociation(manager, formId, associationId, 'a post attachment');
       return;
@@ -1708,24 +1708,33 @@ export class PostsService {
    * the link reads the neutral row (refused, the same code). A check made before the transaction
    * left a window where both passed - a race that heals is still a defect.
    *
-   * It locks the EVENT before writing the POST, which is safe only because `posts` holds no
+   * It locks the EVENT before writing the POST (an edit, which holds the post row first, takes the
+   * event's `FOR SHARE` after it: nothing holding an event row locks a post row), which is safe only because `posts` holds no
    * foreign key to `associations` or to `association_calendar_events`, so the write takes no other
    * lock on them. Adding such a key must revisit the lock order documented on `withEventLock`.
    */
   private async saveWithEventLink(
     post: Post,
     linking: boolean,
-    write: (repo: Repository<Post>) => Promise<Post>
+    write: (repo: Repository<Post>) => Promise<Post>,
+    within?: EntityManager
   ): Promise<Post> {
-    if (!linking || !post.linkedCalendarEventId) return write(this.postRepo);
-    return this.postRepo.manager.transaction(async (manager) => {
+    const link = async (manager: EntityManager) => {
       post.linkedCalendarEventId = await this.associationsService.resolvePostCalendarEventLink(
         post.associationId,
         post.linkedCalendarEventId,
         manager
       );
       return write(manager.getRepository(Post));
-    });
+    };
+    // `within`: the caller's transaction already holds the post row (an edit), so the event's
+    // `FOR SHARE` is taken on THAT connection - never a second one opened while it is held.
+    if (within)
+      return linking && post.linkedCalendarEventId
+        ? link(within)
+        : write(within.getRepository(Post));
+    if (!linking || !post.linkedCalendarEventId) return write(this.postRepo);
+    return this.postRepo.manager.transaction(link);
   }
 
   /**
@@ -3278,23 +3287,35 @@ export class PostsService {
    * An edit the app QUEUED carries its own `editId` (`queued-edit.ts`): the claim row is taken first
    * and held until this transaction ends, so a deletion of the queued edit waits for it and learns
    * whether it landed; a resend of an applied edit is answered from the post as it stands, never
-   * applied twice; a withdrawn id is a 410. The work itself runs on the pool as ever - the claim row
-   * is the only thing this transaction locks, so nothing here waits on it.
+   * applied twice; a withdrawn id is a 410. EVERY edit - queued or not - runs on ONE connection: the
+   * post's row lock, the claim, the save (and the event link's own lock) and the claim's `appliedAt`
+   * commit or roll back together.
    */
   async updatePost(postId: string, userId: string, data: PostUpdateData, isGlobalAdmin = false) {
     const { editId } = data;
-    if (!editId) return this.applyPostUpdate(postId, userId, data, isGlobalAdmin);
-    return this.postRepo.manager.transaction(async (m) => {
-      const verdict = await enterEdit(m, editId, postId, userId);
-      if (verdict === 'replay') {
-        const post = await this.postRepo.findOne({ where: { id: postId } });
-        if (!post) throw new NotFoundException('Post not found');
-        return this.serveToReader(post, { viewerId: userId, isGlobalAdmin });
+    // ONE TRANSACTION, ONE CONNECTION: the claim, the post row lock, the save and the claim's
+    // `appliedAt` commit or roll back together, so a failure after the save never leaves an edit
+    // landed with its id unclaimed (a resend would 409 and a delete would say `landed: false`).
+    const outcome = await this.postRepo.manager.transaction(async (m) => {
+      // The row is locked BEFORE it is read, before the claim and before it is compared with `base`:
+      // two edits of one post run one after the other, so the second compares with what the first
+      // left (never a stale read both pass), and EVERY writer takes the post's lock before the
+      // claim row's - the one order, so nothing can deadlock on the pair. A post a delete took is
+      // a 404 here, and its claims went with it (migration 199's trigger).
+      const locked = await m
+        .getRepository(Post)
+        .findOne({ where: { id: postId }, lock: { mode: 'pessimistic_write' } });
+      if (!locked) throw new NotFoundException('Post not found');
+      if (editId && (await enterEdit(m, editId, postId, userId)) === 'replay') {
+        return { post: locked, applied: false };
       }
-      const served = await this.applyPostUpdate(postId, userId, data, isGlobalAdmin);
-      await markEditApplied(m, editId);
-      return served;
+      const post = await this.applyPostUpdate(m, locked, userId, data, isGlobalAdmin);
+      if (editId) await markEditApplied(m, editId);
+      return { post, applied: true };
     });
+    // After the commit: a cache drop or a presentation failure must not undo a saved edit.
+    if (outcome.applied) await this.invalidateListCache();
+    return this.serveToReader(outcome.post, { viewerId: userId, isGlobalAdmin });
   }
 
   /**
@@ -3329,19 +3350,24 @@ export class PostsService {
     return { ok: true as const, landed: false as const, post: null };
   }
 
-  /** The body of an edit: see {@link updatePost}. */
+  /**
+   * The body of an edit: see {@link updatePost}. `post` is the row `updatePost` locked, and every
+   * read and write of the post goes through `m`. The lock order is safe against an event lock:
+   * nothing holding an event row locks a post row, only the event's `FOR SHARE` is taken after the
+   * post's (`saveWithEventLink`).
+   */
   private async applyPostUpdate(
-    postId: string,
+    m: EntityManager,
+    post: Post,
     userId: string,
     data: PostUpdateData,
     isGlobalAdmin: boolean
-  ) {
-    const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+  ): Promise<Post> {
+    const repo = m.getRepository(Post);
     await this.assertMayEdit(post, userId, isGlobalAdmin);
     assertEditBase(post, data.base);
-    await this.applyStudentsOnly(post, data.studentsOnly);
-    await this.applyInstitutionReach(post, data.reach);
+    await this.applyStudentsOnly(post, data.studentsOnly, m);
+    await this.applyInstitutionReach(post, data.reach, m);
 
     // A reel - and a live replay, whose shape the server wrote (docs/wiki/live-replays.md) - is
     // edited by its caption alone; a post's text-or-media rule is the DTO's.
@@ -3349,9 +3375,7 @@ export class PostsService {
       if (isExpiredPost(post)) throw new NotFoundException('Post not found');
       assertReelEditShape(data);
       post.markdown = data.markdown;
-      const saved = await this.postRepo.save(post);
-      await this.invalidateListCache();
-      return this.serveToReader(saved, { viewerId: userId, isGlobalAdmin });
+      return repo.save(post);
     }
     post.markdown = data.markdown;
 
@@ -3374,14 +3398,15 @@ export class PostsService {
 
     if ('attachedFormId' in data) {
       if (data.attachedFormId !== post.attachedFormId) {
-        await assertFormNotDraft(this.postRepo.manager, data.attachedFormId, 'a post');
+        await assertFormNotDraft(m, data.attachedFormId, 'a post');
         // Judged for the post's AUTHOR, who presents it: an editor's own rights add nothing, and a
         // global admin's count only on their own post (as at create).
         if (data.attachedFormId) {
           await this.assertAttachableForm(
             data.attachedFormId,
             { associationId: post.associationId ?? null, anonymous: post.anonymous === true },
-            { userId: post.authorId, isGlobalAdmin: isGlobalAdmin && post.authorId === userId }
+            { userId: post.authorId, isGlobalAdmin: isGlobalAdmin && post.authorId === userId },
+            m
           );
         }
       }
@@ -3417,18 +3442,19 @@ export class PostsService {
       : [];
     post.mentions = mentionedIds;
 
-    const saved = await this.saveWithEventLink(post, linking, (repo) => repo.save(post));
-    await this.invalidateListCache();
-    return this.serveToReader(saved, { viewerId: userId, isGlobalAdmin });
+    return this.saveWithEventLink(post, linking, (r) => r.save(post), m);
   }
 
   /**
    * The type of association `associationId` (`association`, `list`, `institution`), or `null` for a
    * personal post (no id) or an id no row has - which the switch reads as "not offered".
    */
-  private async associationTypeOf(associationId: string | null): Promise<string | null> {
+  private async associationTypeOf(
+    associationId: string | null,
+    within: EntityManager = this.postRepo.manager
+  ): Promise<string | null> {
     if (!associationId) return null;
-    const rows: { type: string }[] = await this.postRepo.manager.query(
+    const rows: { type: string }[] = await within.query(
       `SELECT type FROM associations WHERE id = $1`,
       [associationId]
     );
@@ -3447,7 +3473,11 @@ export class PostsService {
    * them again, with nothing deleted; a push already on a phone cannot be recalled, and opening it
    * answers the 404 of a post not seen. Reopening tells nobody new (the post was announced once).
    */
-  private async applyStudentsOnly(post: Post, next: boolean | undefined): Promise<void> {
+  private async applyStudentsOnly(
+    post: Post,
+    next: boolean | undefined,
+    within: EntityManager
+  ): Promise<void> {
     if (next === undefined || next === post.studentsOnly) return;
     if (post.kind === 'replay' && next) {
       // A live replay has exactly its live's audience (owner, 2026-11-09, D8): the switch is not
@@ -3458,7 +3488,10 @@ export class PostsService {
         message: 'A live replay keeps the audience of its live.',
       });
     }
-    assertStudentsOnlyOffered(next, await this.associationTypeOf(post.associationId ?? null));
+    assertStudentsOnlyOffered(
+      next,
+      await this.associationTypeOf(post.associationId ?? null, within)
+    );
     this.logger.log(
       `[STUDENTS_ONLY] post ${post.id.slice(0, 8)}: switch turned ${next ? 'ON - withdrawn from readers outside students and members' : 'OFF - given back to its audience'}`
     );
@@ -3474,7 +3507,11 @@ export class PostsService {
    * Absent leaves the stored reach alone (an institution post written before the reach keeps its
    * whole audience until an edit chooses one). A live replay keeps its live's audience (D8).
    */
-  private async applyInstitutionReach(post: Post, raw: unknown): Promise<void> {
+  private async applyInstitutionReach(
+    post: Post,
+    raw: unknown,
+    within: EntityManager
+  ): Promise<void> {
     if (raw === undefined) return;
     if (post.kind === 'replay') {
       this.logger.warn(`[INSTITUTION_REACH] refused on live replay ${post.id.slice(0, 8)} (D8)`);
@@ -3483,10 +3520,10 @@ export class PostsService {
         message: 'A live replay keeps the audience of its live.',
       });
     }
-    const reach = await resolveInstitutionReachWrite(this.postRepo.manager, {
+    const reach = await resolveInstitutionReachWrite(within, {
       mode: 'edit',
       associationId: post.associationId ?? null,
-      associationType: await this.associationTypeOf(post.associationId ?? null),
+      associationType: await this.associationTypeOf(post.associationId ?? null, within),
       raw,
     });
     if (!reach) return;

@@ -105,7 +105,11 @@ describe('EditPostForm - a reel', () => {
     const target = await open('reel');
     await save(target);
     const payload = updatePost.mock.calls[0][1] as Record<string, unknown>;
-    expect(payload).toEqual({ markdown: 'legende' });
+    // The caption, and what it was written from (a stale edit is refused, whichever way it is sent).
+    expect(payload).toEqual({
+      markdown: 'legende',
+      base: { markdown: expect.any(String), mediaIds: expect.any(Array) },
+    });
     expect(target.querySelector('[role="list"]')).toBeNull();
     expect(target.querySelector('[data-chip-row]')).toBeNull();
     // The video is not an editable attachment: no "1/10" counter beside the formatting toggle.

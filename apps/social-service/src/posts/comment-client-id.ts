@@ -10,17 +10,20 @@ import { ConflictException, GoneException } from '@nestjs/common';
  * A COMMENT ID IS UNIQUE ACROSS EVERY POST, NOT ONLY WITHIN ONE. A comment lives inside its post's
  * `jsonb` array and public ids are copyable, while moderation looks a comment up by id alone: a
  * writer who posted another's id on their own post would aim a report or a delete at the wrong
- * comment. So an id is CLAIMED in `comment_client_ids` (migration 199) under the post's lock, and
- * the claim names the post and the writer: a replay needs both, anything else is a 409. An id that
- * a comment of ANOTHER post already holds without a claim (written before the table) is a 409 too.
+ * comment. So EVERY comment's id is CLAIMED in `comment_client_ids` (migration 199) under the
+ * post's lock - the server-minted ones too, and the comments written before the table by the
+ * migration's backfill - and the claim names the post and the writer: a replay needs both, anything
+ * else is a 409. Whether another post holds an id is therefore the primary key's answer, never a scan
+ * of every post's jsonb array.
  *
  * A COMMENT THAT WENT STAYS GONE. The claim's `deletedAt` is set by every path that removes the
  * comment (`retireCommentIds`, run by `writeComments` itself, so a path added later cannot forget),
  * and a moderation tombstone is gone for the writer as well: a create under such an id is a 410.
  *
- * RETENTION. A claim lives as long as its comment could be sent again, which is as long as its post:
- * it holds an id, the post's id, the writer and a date, no text. The erasure of the writer's account
- * empties `userId` and keeps the row, so the id stays unique and stays retired.
+ * RETENTION. A claim lives exactly as long as its post: a trigger on `posts` deletes the rows naming
+ * a post when it is deleted, by any path (migration 199). It holds an id, the post's id, the writer
+ * and a date, no text. The erasure of the writer's account empties `userId` and keeps the row, so
+ * the id stays unique and stays retired while the post stands.
  */
 export type CommentClientIdVerdict = 'create' | 'replay';
 
@@ -31,14 +34,12 @@ export interface CommentClaim {
   deletedAt: Date | string | null;
 }
 
-/** What the claim, the stored rows and the other posts say about an id an add carries. */
+/** What the claim and the stored rows say about an id an add carries. */
 export interface CommentIdFacts {
   /** The EXISTING claim, or `null` when this very request just made it (the id was free). */
   claim: CommentClaim | null;
   /** The comment of THIS post holding the id, if any. */
   held: { userId?: string | null; removedByModeration?: boolean } | null;
-  /** Whether a comment of ANOTHER post holds the id (one written before the claim table). */
-  elsewhere: boolean;
 }
 
 /**
@@ -52,7 +53,7 @@ export function commentClientIdVerdict(
   postId: string,
   writerId: string
 ): CommentClientIdVerdict {
-  const { claim, held, elsewhere } = facts;
+  const { claim, held } = facts;
   if (claim) {
     if (claim.postId !== postId || claim.userId !== writerId) {
       throw new ConflictException('This comment id is already taken');
@@ -65,7 +66,6 @@ export function commentClientIdVerdict(
     }
     return 'replay';
   }
-  if (elsewhere) throw new ConflictException('This comment id is already taken');
   if (held) {
     if (held.userId === writerId && held.removedByModeration !== true) return 'replay';
     throw new ConflictException('This comment id is already taken');
@@ -112,19 +112,6 @@ export async function readCommentClaim(m: ClaimQuery, id: string): Promise<Comme
     [id]
   )) as CommentClaim[];
   return rows[0] ?? null;
-}
-
-/** Whether a comment of a post OTHER than `postId` holds `id` (the scan moderation's lookup does). */
-export async function commentHeldElsewhere(
-  m: ClaimQuery,
-  id: string,
-  postId: string
-): Promise<boolean> {
-  const rows = (await m.query(
-    `SELECT 1 FROM posts WHERE id <> $1 AND comments @> $2::jsonb LIMIT 1`,
-    [postId, JSON.stringify([{ id }])]
-  )) as unknown[];
-  return rows.length > 0;
 }
 
 /**

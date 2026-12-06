@@ -48,7 +48,11 @@ describe('PostsService post management rights', () => {
       manager: {
         // The delete's transaction (its moderator journals itself in it), on the same repository.
         transaction: jest.fn((fn: (m: unknown) => unknown) =>
-          fn({ query: postRepo.manager.query, withRepository: () => postRepo })
+          fn({
+            query: postRepo.manager.query,
+            withRepository: () => postRepo,
+            getRepository: () => postRepo,
+          })
         ),
         query: jest.fn((sql: string, params: unknown[] = []) => {
           if (sql === PIN_SPACES_FOR_VIEWER_SQL) {

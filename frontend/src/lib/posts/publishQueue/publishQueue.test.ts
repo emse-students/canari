@@ -17,7 +17,7 @@
  *    post when a create may have landed - and a Delete during the create wins over it;
  *  - a Pause keeps the post and stops it; another tab sees the rows from the store.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PUBLISH_RETRY_LADDER_MS,
   PublishAccountMismatchError,
@@ -144,6 +144,10 @@ interface Rig {
   editLanded: boolean;
   /** What `onEditLanded` was handed: the served post of each landed edit that was deleted. */
   landedEdits: unknown[];
+  /** When set, the withdrawal routes of an edit and a comment refuse with it. */
+  withdrawRefusal: ApiRefusalError | null;
+  /** How often the queue asked the estate's capabilities again (`onQueuedWritesAbsent`). */
+  capabilityAsked: number;
   /** The account the session would carry the next request as. */
   sessionUser: string;
   /** Every create payload, whole: what the server was told the post IS. */
@@ -203,6 +207,8 @@ function rig(
     withdrawLanded: false,
     editLanded: false,
     landedEdits: [] as unknown[],
+    withdrawRefusal: null as ApiRefusalError | null,
+    capabilityAsked: 0,
     sessionUser: 'alice',
     payloads: [] as Array<Record<string, unknown>>,
     rule: { maxDurationMs: 90_000, maxAspectRatio: 0.8 },
@@ -307,11 +313,13 @@ function rig(
     withdrawComment: async (postId, commentId, mediaIds) => {
       r.calls.push(`withdraw-comment:${commentId}`);
       r.sent.push({ withdrawComment: commentId, postId, mediaIds });
+      if (r.withdrawRefusal) throw r.withdrawRefusal;
       return { deleted: r.withdrawLanded };
     },
     withdrawEdit: async (postId, editId, mediaIds) => {
       r.calls.push(`withdraw-edit:${editId}`);
       r.sent.push({ withdrawEdit: editId, postId, mediaIds });
+      if (r.withdrawRefusal) throw r.withdrawRefusal;
       return {
         landed: r.editLanded,
         post: r.editLanded ? { id: postId, markdown: 'as the server holds it' } : null,
@@ -352,6 +360,9 @@ function rig(
     },
     onEditLanded: (_p, served) => {
       r.landedEdits.push(served);
+    },
+    onQueuedWritesAbsent: () => {
+      r.capabilityAsked += 1;
     },
     passEnded: () => {
       hooks.ended?.();
@@ -526,6 +537,14 @@ describe('PublishQueue', () => {
     expect(retryCannotCure(new ApiRefusalError(503, 'institution_reach_required', 'x'))).toBe(
       false
     );
+  });
+
+  it('a STALE edit (409 POST_EDIT_STALE) is final too: the payload is what it was, a Retry is refused identically', async () => {
+    expect(retryCannotCure(new ApiRefusalError(409, 'POST_EDIT_STALE', 'changed since'))).toBe(
+      true
+    );
+    // Another 409 stays curable.
+    expect(retryCannotCure(new ApiRefusalError(409, null, 'conflict'))).toBe(false);
   });
 
   it('back on screen after a suspension: the transfer in flight is aborted and restarted at once', async () => {
@@ -1644,6 +1663,38 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
     // It had not landed: nothing is shown as saved.
     expect(r.landedEdits).toEqual([]);
     expect(r.published).toEqual([]);
+  });
+
+  it('a 404 on the withdrawal route of an edit or a comment is the estate having lost queuedWrites: accused, asked again, read as never online', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      for (const record of [
+        (store: ReturnType<typeof memoryStore>) => queueEditRecord(store, 'w-1', 1),
+        (store: ReturnType<typeof memoryStore>) => queueCommentRecord(store, 'w-1'),
+      ]) {
+        const r = rig();
+        record(r.store);
+        r.onCheckpoint = () => {
+          if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+        };
+        await r.queue.drain();
+        r.onCheckpoint = null;
+        r.sessionUser = 'alice';
+        r.withdrawRefusal = new ApiRefusalError(404, null, 'Cannot POST');
+        await r.queue.remove('w-1');
+        await r.queue.drain();
+        // The record is gone (not retried for ever against a missing route) and nothing is shown as saved.
+        expect(r.store.posts.size).toBe(0);
+        expect(r.landedEdits).toEqual([]);
+        expect(r.capabilityAsked).toBe(1);
+      }
+      const accusations = accused.mock.calls
+        .map((c) => String(c[0]))
+        .filter((line) => line.includes('no longer serves queuedWrites'));
+      expect(accusations).toHaveLength(2);
+    } finally {
+      accused.mockRestore();
+    }
   });
 
   it('M3: Delete of an EDIT the server says LANDED shows the post as the server holds it, never "cancelled"', async () => {

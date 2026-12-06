@@ -42,7 +42,6 @@ import {
   claimCommentId,
   commentClientIdVerdict,
   isClaimableCommentId,
-  commentHeldElsewhere,
   readCommentClaim,
   retireCommentIds,
 } from './comment-client-id';
@@ -271,18 +270,13 @@ export class PostInteractionsService {
       this.postRepo.manager,
       postId,
       async (existing, m) => {
-        // A CLIENT ID decides under the lock, from durable state: its claim (one row for the id
-        // across EVERY post), the stored row, and any other post holding it (`comment-client-id.ts`).
-        if (data.id) {
-          const claim = await claimCommentId(m, data.id, postId, data.userId);
-          const held = existing.find((c) => c.id === data.id) ?? null;
-          // A free id (just claimed) that no comment of this post holds: look at the other posts.
-          const elsewhere =
-            claim === null && !held ? await commentHeldElsewhere(m, data.id, postId) : false;
-          const verdict = commentClientIdVerdict({ claim, held, elsewhere }, postId, data.userId);
-          if (verdict === 'replay') {
-            return { result: { parent: undefined, replay: held as StoredComment } };
-          }
+        // EVERY comment's id is claimed under the lock, from durable state: one row for the id
+        // across EVERY post (`comment-client-id.ts`). A server-minted id is always free, so its
+        // verdict is `create`; a client's decides between a replay, a 409 and a 410.
+        const claim = await claimCommentId(m, comment.id, postId, data.userId);
+        const held = existing.find((c) => c.id === comment.id) ?? null;
+        if (commentClientIdVerdict({ claim, held }, postId, data.userId) === 'replay') {
+          return { result: { parent: undefined, replay: held as StoredComment } };
         }
         const found = data.parentId ? existing.find((c) => c.id === data.parentId) : undefined;
         if (data.parentId) {

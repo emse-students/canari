@@ -29,7 +29,11 @@ describe('PostsService: a post links an agenda event under the event lock', () =
     const txRepo = {
       save: jest.fn((post: Partial<Post>) => Promise.resolve({ id: 'p1', ...post })),
     };
-    const txManager = { getRepository: jest.fn(() => txRepo) };
+    const txManager = {
+      getRepository: jest.fn(() => txRepo),
+      // The edit locks the post row first (`SELECT 1 FROM posts ... FOR UPDATE`).
+      query: jest.fn(() => Promise.resolve([])),
+    };
     const postRepo = {
       create: jest.fn((data: Partial<Post>) => ({ ...data })),
       save: jest.fn((post: Partial<Post>) => Promise.resolve({ id: 'p1', ...post })),
@@ -111,7 +115,8 @@ describe('PostsService: a post links an agenda event under the event lock', () =
       const resolve = jest.fn(() => Promise.resolve('ev-2'));
       const made = makeService(resolve);
       const row = { id: 'p1', kind: 'post', authorId: 'officer', markdown: 'Soiree', ...stored };
-      Object.assign(made.postRepo, { findOne: jest.fn(async () => row) });
+      // An edit reads and writes the post on ITS transaction's manager (one connection).
+      Object.assign(made.txRepo, { findOne: jest.fn(async () => row) });
       Object.assign(made.service, {
         assertMayEdit: jest.fn(async () => undefined),
         applyStudentsOnly: jest.fn(async () => undefined),
@@ -121,7 +126,7 @@ describe('PostsService: a post links an agenda event under the event lock', () =
     }
 
     it('edits a personal post that already carries a link, without checking it', async () => {
-      const { service, resolve, postRepo } = editable({
+      const { service, resolve, txRepo } = editable({
         associationId: null,
         linkedCalendarEventId: 'ev-1',
       });
@@ -130,14 +135,13 @@ describe('PostsService: a post links an agenda event under the event lock', () =
         linkedCalendarEventId: 'ev-1',
       });
       expect(resolve).not.toHaveBeenCalled();
-      expect(postRepo.manager.transaction).not.toHaveBeenCalled();
-      expect(postRepo.save).toHaveBeenCalledWith(
+      expect(txRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ markdown: 'Soiree d hiver', linkedCalendarEventId: 'ev-1' })
       );
     });
 
     it('edits an association post whose linked event was since rejected, link unchanged', async () => {
-      const { service, resolve, postRepo } = editable({
+      const { service, resolve, txRepo } = editable({
         associationId: ASSO,
         linkedCalendarEventId: 'ev-1',
       });
@@ -146,7 +150,7 @@ describe('PostsService: a post links an agenda event under the event lock', () =
         linkedCalendarEventId: 'ev-1',
       });
       expect(resolve).not.toHaveBeenCalled();
-      expect(postRepo.save).toHaveBeenCalled();
+      expect(txRepo.save).toHaveBeenCalled();
     });
 
     it('checks a CHANGED link under the event lock', async () => {
@@ -164,7 +168,7 @@ describe('PostsService: a post links an agenda event under the event lock', () =
     });
 
     it('clears a link without checking anything', async () => {
-      const { service, resolve, postRepo } = editable({
+      const { service, resolve, txRepo } = editable({
         associationId: ASSO,
         linkedCalendarEventId: 'ev-1',
       });
@@ -173,7 +177,7 @@ describe('PostsService: a post links an agenda event under the event lock', () =
         linkedCalendarEventId: null,
       });
       expect(resolve).not.toHaveBeenCalled();
-      expect(postRepo.save).toHaveBeenCalledWith(
+      expect(txRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({ linkedCalendarEventId: null })
       );
     });

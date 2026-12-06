@@ -186,6 +186,11 @@ describe('EditPostForm - a media added on edit goes through the queue', () => {
     expect(env.queueEdit).not.toHaveBeenCalled();
     expect(env.updatePost).toHaveBeenCalledOnce();
     expect(env.updatePost.mock.calls[0][1].media).toEqual([KEPT]);
+    // The direct path is refused STALE like the queued one, so it names what it started from too.
+    expect(env.updatePost.mock.calls[0][1].base).toEqual({
+      markdown: 'saved text',
+      mediaIds: ['kept-1'],
+    });
     expect(onSaved).toHaveBeenCalledOnce();
     expect(onQueued).not.toHaveBeenCalled();
   });

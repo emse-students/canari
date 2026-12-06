@@ -295,4 +295,4 @@ replay apps/social-service/src/migrations/195_moderation_journal.sql SET timeout
 skip apps/social-service/src/migrations/196_post_told.sql INSERT INTO post_told is not schema-only
 replay apps/social-service/src/migrations/197_minesweeper_witnessed_start.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/198_minesweeper_honest_odds.sql SET timeout, ADD COLUMN IF NOT EXISTS
-replay apps/social-service/src/migrations/199_queued_write_ids.sql SET timeout, transaction wrapper, CREATE TABLE
+skip apps/social-service/src/migrations/199_queued_write_ids.sql CREATE OR REPLACE is not schema-only

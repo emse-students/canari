@@ -33,7 +33,11 @@ import { assertNotMuted } from '$lib/moderation/muteCheck';
 import type { CommentChange } from '$lib/posts/commentChange';
 import { publishFailureMessage } from '$lib/posts/publishFailure';
 import { getToken, SessionExpiredError } from '$lib/stores/auth';
-import { serverPublishQueue, serverQueuedWrites } from '$lib/stores/appVersionCheck.svelte';
+import {
+  refreshAppVersionCheck,
+  serverPublishQueue,
+  serverQueuedWrites,
+} from '$lib/stores/appVersionCheck.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
@@ -232,6 +236,8 @@ export function startPublishQueue(userId: string): void {
     // sentence that says it was already saved - never the one for a cancelled edit.
     onEditLanded: (post, served) =>
       announcePublished(post, served, announcerWith(m.publish_queue_edit_already_saved())),
+    // A rolled-back estate: the cached capability is asked again, so nothing else is sent to it.
+    onQueuedWritesAbsent: () => void refreshAppVersionCheck(),
     onPublished: (post, result) => {
       announcePublished(post, result, announcerWith(m.publish_queue_edit_saved()));
       for (const listener of publishedListeners) {

@@ -86,6 +86,7 @@ import {
   INSTITUTION_REACH_OUTSIDE_AUDIENCE,
   INSTITUTION_REACH_REQUIRED,
 } from '$lib/posts/institutionReach';
+import { POST_EDIT_STALE } from '$lib/posts/editStaleRefusal';
 import type {
   PublishQueueStore,
   QueuedFile,
@@ -269,6 +270,11 @@ export interface PublishQueueDeps {
    */
   onEditLanded: (post: QueuedPost, served: unknown) => void;
   /**
+   * A queued edit's or comment's route answered 404: the estate no longer serves `queuedWrites`.
+   * The app asks `/api/version` again, so its cached capability stops sending to the missing route.
+   */
+  onQueuedWritesAbsent: () => void;
+  /**
    * The pass ended, HOWEVER it ended - the queue empty or stopped, a `halt`, an unexpected error, or
    * a last post gone with no row drawn after it. What the runner holds for a pass (the screen) goes.
    */
@@ -327,6 +333,8 @@ const FINAL_REFUSAL_CODES: ReadonlySet<string> = new Set([
   INSTITUTION_REACH_NOT_OFFERED,
   INSTITUTION_REACH_INVALID,
   INSTITUTION_REACH_OUTSIDE_AUDIENCE,
+  // An edit written from a post that has changed since: its payload is what it was, so is the answer.
+  POST_EDIT_STALE,
 ]);
 
 /** Whether `error` is the typed refusal of a reel whose own pending upload expired (`uploadAgain`). */

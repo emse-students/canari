@@ -218,7 +218,7 @@ export type AppVersionCheckResult = {
   publishQueue: boolean;
   /**
    * A CAPABILITY of the estate: social-service takes a comment under a client id, withdraws a queued
-   * one and discards the media of a deleted queued edit, so the queue sends an EDIT or a COMMENT only
+   * one and withdraws a queued edit by its own id, so the queue sends an EDIT or a COMMENT only
    * to an estate that says so (`queuedWrites` of `/api/version`). `false` against a server older than
    * the field - and a store build reaches phones before production deploys.
    */

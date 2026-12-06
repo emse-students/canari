@@ -7,6 +7,7 @@
  * `docs/wiki/frontend/modules/posts.md#the-other-composers-on-the-same-queue`.
  */
 import type { CreatePostPayload, PostMediaRef } from '$lib/posts/api';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import type { PublishQueueDeps } from './publishQueue';
 import type { QueuedPost } from './publishQueueStore';
 
@@ -20,8 +21,8 @@ export function queuedWriteKind(post: Pick<QueuedPost, 'kind'>): QueuedWriteKind
 
 /**
  * Whether the estate serves what `post`'s write sends. A new post needs the publish queue; an EDIT or
- * a COMMENT needs `queuedWrites` as well (the comment's client id, the withdrawal, the discard of an
- * edit's media), which an older estate does not have - and a store build reaches phones before
+ * a COMMENT needs `queuedWrites` as well (the comment's client id, the withdrawal routes of a
+ * comment and of an edit), which an older estate does not have - and a store build reaches phones before
  * production deploys. `null` is "not known yet", never "yes".
  */
 export function queuedWriteReady(
@@ -99,20 +100,50 @@ export interface TakenBack {
  * its media - and the caller shows the post as the server holds it; when it did not, it never will,
  * and its uploaded media are deleted. A landed edit is never reported as cancelled.
  *
+ * A `404` from an edit's or a comment's withdrawal route is the ESTATE having lost the capability (a
+ * server rolled back after the app cached `queuedWrites: true`): the route is not there, so the
+ * server holds nothing the queue could take back. It is ACCUSED (error level), the capability is
+ * asked again (`onQueuedWritesAbsent`), and the write is read as never online - never retried for
+ * ever against a route that does not exist.
+ *
  * @param mediaIds the `archive` blobs this write uploaded.
  */
 export async function takeBackQueuedWrite(
-  deps: Pick<PublishQueueDeps, 'withdrawPost' | 'withdrawComment' | 'withdrawEdit'>,
+  deps: Pick<
+    PublishQueueDeps,
+    'withdrawPost' | 'withdrawComment' | 'withdrawEdit' | 'onQueuedWritesAbsent'
+  >,
   post: QueuedPost,
   mediaIds: string[]
 ): Promise<TakenBack> {
+  const absent = (error: unknown): TakenBack | null => {
+    if (!(error instanceof ApiRefusalError) || error.status !== 404) return null;
+    console.error(
+      `[PUBLISH-QUEUE] ${post.id} the withdrawal route of a queued ${queuedWriteKind(post)} answered 404: the estate no longer serves queuedWrites`,
+      error
+    );
+    deps.onQueuedWritesAbsent();
+    return { landed: false };
+  };
   switch (post.kind) {
     case 'edit': {
-      const out = await deps.withdrawEdit(post.postId, post.id, mediaIds);
-      return { landed: out.landed, post: out.post };
+      try {
+        const out = await deps.withdrawEdit(post.postId, post.id, mediaIds);
+        return { landed: out.landed, post: out.post };
+      } catch (error) {
+        const taken = absent(error);
+        if (taken) return taken;
+        throw error;
+      }
     }
     case 'comment':
-      return { landed: (await deps.withdrawComment(post.postId, post.id, mediaIds)).deleted };
+      try {
+        return { landed: (await deps.withdrawComment(post.postId, post.id, mediaIds)).deleted };
+      } catch (error) {
+        const taken = absent(error);
+        if (taken) return taken;
+        throw error;
+      }
     default:
       return { landed: (await deps.withdrawPost(post.id, mediaIds)).deleted };
   }

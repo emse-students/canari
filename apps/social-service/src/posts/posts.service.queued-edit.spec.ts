@@ -77,6 +77,10 @@ function make() {
       rows.get(id)!.retiredAt ??= new Date();
       return Promise.resolve([]);
     }
+    // The post's row lock (`SELECT 1 FROM posts ... FOR KEY SHARE`): the post exists.
+    if (sql.startsWith('SELECT 1 FROM posts WHERE id = $1 FOR KEY SHARE')) {
+      return Promise.resolve([{ '?column?': 1 }]);
+    }
     return Promise.resolve(sql.includes('AS visible') ? [{ visible: true }] : []);
   };
   const postRepo = {
@@ -90,10 +94,10 @@ function make() {
     manager: {
       query: jest.fn(query),
       // A transaction that ends in a throw leaves nothing behind, as PostgreSQL does.
-      transaction: jest.fn(async <T>(work: (m: { query: typeof query }) => Promise<T>) => {
+      transaction: jest.fn(async <T>(work: (m: unknown) => Promise<T>) => {
         const before = new Map([...rows].map(([k, v]) => [k, { ...v }]));
         try {
-          return await work({ query });
+          return await work({ query, getRepository: () => postRepo });
         } catch (e) {
           rows.clear();
           before.forEach((v, k) => rows.set(k, v));

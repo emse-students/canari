@@ -100,6 +100,17 @@ export async function retireEdit(
   postId: string,
   userId: string
 ): Promise<{ landed: boolean }> {
+  // The post's row first (`FOR KEY SHARE`: waits for an edit holding it, never blocks a reader), then
+  // the claim's: the order an edit takes them in. It also makes a claim of a post that a delete just
+  // took impossible - the delete waits for this transaction and its trigger then removes the row,
+  // or the post is already gone, there is nothing to take back, and nothing is written.
+  const post = (await m.query(`SELECT 1 FROM posts WHERE id = $1 FOR KEY SHARE`, [
+    postId,
+  ])) as unknown[];
+  if (post.length === 0) {
+    logger.log(`[EDIT-QUEUE] edit ${editId.slice(0, 8)}: its post is gone, nothing to take back`);
+    return { landed: false };
+  }
   const inserted = (await m.query(
     `INSERT INTO queued_edit_ids (id, "postId", "userId", "retiredAt") VALUES ($1, $2, $3, now())
      ON CONFLICT (id) DO NOTHING RETURNING id`,

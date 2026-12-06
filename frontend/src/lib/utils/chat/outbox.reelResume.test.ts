@@ -1275,6 +1275,7 @@ describe('one take, several conversations (RC-13)', () => {
       onViews: () => undefined,
       onPublished: () => undefined,
       onEditLanded: () => undefined,
+      onQueuedWritesAbsent: () => undefined,
       passEnded: () => undefined,
       log: () => undefined,
     });

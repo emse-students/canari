@@ -1839,19 +1839,27 @@ The background publish queue also carries a COMMENT that has a picture and an ED
 ([posts](../frontend/modules/posts.md#the-background-publish-queue)). Both are sent under an id the
 device minted, and sent again until an answer arrives, so the server makes the second send harmless
 and tells a Delete whether the first one landed. Migration 199 (additive: two new tables) holds the
-state; one capability, `queuedWrites`, tells the client the routes exist.
+state (two tables, their indexes, a trigger and a backfill); one capability, `queuedWrites`, tells the
+client the routes exist.
 
 - **A comment id is unique across EVERY post** (`comment_client_ids (id PK, "postId", "userId",
   "deletedAt")`). A comment lives inside its post's `jsonb` array, so nothing else keeps its id
   unique beyond that post - and moderation looks a comment up by id alone (`findPostIdForComment`,
   reports, the journal), so two posts holding one public id would let a report or a delete reach the
   other writer's comment. `POST /api/posts/:postId/comments` takes an optional `id` (UUID v4); under
-  the post's row lock `addComment` CLAIMS it (`INSERT ... ON CONFLICT DO NOTHING`; the primary key
-  also arbitrates two posts at once). A replay needs the same writer AND the same post and answers
+  the post's row lock `addComment` CLAIMS the id of EVERY comment (`INSERT ... ON CONFLICT DO
+  NOTHING`; the primary key also arbitrates two posts at once). A replay needs the same writer AND the same post and answers
   from the stored row (nothing appended, no notice sent again, `[COMMENT-CREATE] comment <id> sent
-  again`); anything else is `409`. An id that a comment of another post already holds WITHOUT a claim
-  (written before the table) is `409` too (`commentHeldElsewhere`, the scan moderation's lookup
-  already does). No `id`: the server mints one, as before, and writes no claim.
+  again`); anything else is `409`. No `id`: the server mints one and claims it like any other, so the
+  table holds every comment's id. **The comments written before the table are claimed by the
+  migration's backfill** (its last statement: one live claim per existing comment with a uuid id,
+  `ON CONFLICT DO NOTHING`, idempotent). That makes "does another post hold this id" the primary
+  key's answer: the earlier `comments @> ...` scan of every post under the post's lock is gone, and
+  with it the choice between a GIN index on `posts.comments` (write amplification on every comment
+  of every post, for a check that is a key lookup once the table is complete) and a scan. One
+  window is accepted and bounded: a comment the PREVIOUS server version wrote between the backfill
+  and the container swap of the deploy is unclaimed (its id is a random v4 uuid, and reaching it
+  takes knowing it inside that window); the next write of its id still finds it on its own post.
 - **A comment that went stays gone** (`deletedAt`). `writeComments` itself retires the claim of every
   comment that leaves the array (`retireCommentIds`, in the same transaction): the writer's delete, a
   withdrawal, a moderator's removal (`deleteCommentById`) and the prune of an emptied moderation
@@ -1879,16 +1887,39 @@ state; one capability, `queuedWrites`, tells the client the routes exist.
     `appliedAt` write is safe because the discard never deletes a cited blob.
   - A resend of an applied edit is answered from the post (nothing applied twice); another writer's or
     another post's edit id is `409`; a `PATCH` that fails leaves no claim behind (its transaction
-    rolls back), so the queue may send it again. The claim row, not the post row, is what the
-    transaction holds: the edit itself runs on the pool as ever, so nothing in it waits on that lock.
+    rolls back), so the queue may send it again.
+  - **ONE TRANSACTION, ONE CONNECTION, FOR EVERY EDIT** (`PostsService.updatePost`, queued or not):
+    the post row is locked (`FOR UPDATE`) first, then the claim is taken, then the whole edit runs on
+    that transaction's manager - the post read, `assertEditBase`, the form and reach checks, the event
+    link's `FOR SHARE` (`saveWithEventLink`), the save - and `appliedAt` is written last. The claim,
+    the edit and `appliedAt` therefore commit or roll back together: a failure after the save never
+    leaves an edit landed with its id unclaimed (a resend would be `409 POST_EDIT_STALE` and a Delete
+    would say `landed: false` over an edit the post holds), and no request holds one pooled
+    connection while asking for a second. The reads of other services (`mayAct`, the media service's
+    ownership check) stay on theirs: they take no lock a holder of the post row could wait on. The
+    list cache is dropped and the post served AFTER the commit, so a failure there cannot undo a
+    saved edit. **The lock order is the post row, then the claim row, for EVERY writer** - the
+    withdrawal takes the post `FOR KEY SHARE` before its claim, and writes nothing for a post that
+    is gone - so the pair cannot deadlock; it is also why the claims are not a foreign key to
+    `posts` (each claim insert would take `FOR KEY SHARE` on the post and two edits would deadlock
+    asking `FOR UPDATE`). The post lock also closes the check-then-write race on `base`: two edits
+    written from the same text run one after the other and the second is `409 POST_EDIT_STALE`.
+    Proven against PostgreSQL in `comment-write.integration.spec.ts` (a failure after the save, two
+    edits racing, a withdrawal racing an edit). The event lock order is unchanged in effect: nothing
+    holding an event row locks a post row.
 - **A stale queued edit never overwrites a newer one.** The `PATCH` may carry `base` (the text and
   the media ids the edit started from, `assertEditBase`); a post that is no longer that is `409
   POST_EDIT_STALE` and nothing is written. Only the text and the media are compared: `updatedAt` moves
   with every reaction and comment, which would refuse an edit nobody contradicted.
-- **Retention.** A claim is an id, the post's id, the writer and a date, no text, and lives as long as
-  its post (an id must stay unique and retired as long as a resend could arrive). The erasure of the
-  writer's account empties `userId` and keeps the row (`account-erasure.ts`), so the id stays unique
-  and stays retired, and nobody can send it again.
+- **Retention: a claim lives exactly as long as its post.** A claim is an id, the post's id, the
+  writer and a date, no text. A trigger `AFTER DELETE ON posts` (migration 199, the sibling of
+  migration 135's) deletes the rows of both tables naming the deleted post, so EVERY hard delete path
+  - the author's delete, the account erasure, the reel retention, a cascade, any path added later -
+  forgets them with nothing for a writer to remember; both tables are indexed by `postId` (that
+  delete) and `userId` (the erasure). The erasure of the writer's account empties `userId` and keeps
+  the row while the post stands (`account-erasure.ts`), so the id stays unique and stays retired. A
+  late `PATCH` of a deleted post is `404` and a late withdrawal writes nothing, so no claim is ever
+  written for a post that is gone. The privacy register's row C5 states this.
 - **Capability `queuedWrites`** in core-service's `/api/version`, always `true` from this release:
   an older estate drops the ids and answers the routes `404`, so the client queues a comment or an edit
   only once it reads `true` (until then it uploads from the composer, as before).

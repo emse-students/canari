@@ -15,13 +15,14 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConflictException, GoneException } from '@nestjs/common';
+import { ConflictException, GoneException, NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { ContentReport } from '../moderation/entities/content-report.entity';
 import { ModerationService } from '../moderation/moderation.service';
 import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
+import { PostsService } from './posts.service';
 import { enterEdit, markEditApplied, retireEdit } from './queued-edit';
 import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
@@ -31,6 +32,10 @@ import { createModerationJournal } from '../common/testing/moderation-journal.it
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
+const MIGRATION_199 = readFileSync(
+  join(__dirname, '..', 'migrations', '199_queued_write_ids.sql'),
+  'utf8'
+);
 /** Who deletes in these races: a BDE moderator (the journal names the actor). */
 const MODERATOR = { userId: 'moderator', isGlobalAdmin: false };
 
@@ -115,9 +120,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
         "commentId" varchar(255), text varchar NOT NULL);
     `);
     // The claim tables of queued comments and edits: the SHIPPED migration, so the DDL is proven too.
-    await client.query(
-      readFileSync(join(__dirname, '..', 'migrations', '199_queued_write_ids.sql'), 'utf8')
-    );
+    await client.query(MIGRATION_199);
     // A moderation delete journals itself in its transaction (migration 195).
     await createModerationJournal(ds);
     notifyPostActivity = jest.fn(() => Promise.resolve());
@@ -588,14 +591,17 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     const original = '40000000-0000-4000-8000-000000000025';
     const target = '40000000-0000-4000-8000-000000000026';
     const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5c25';
-    // A comment older than the claim table: it holds the id with no claim.
+    // A comment older than the claim table holds the id with no claim: the migration's BACKFILL
+    // (re-run here over the seeded row - it is idempotent) is what claims it.
     await seed(original, [{ id, userId: 'u1', text: 'victim', parentId: null }]);
     await seed(target, []);
+    await client.query(MIGRATION_199);
+    expect(await claimOf(id)).toMatchObject({ postId: original, userId: 'u1', deletedAt: null });
     await expect(
       interactions.addComment(target, { userId: 'mallory', text: 'copy', id })
     ).rejects.toBeInstanceOf(ConflictException);
     expect(await stored(target)).toEqual([]);
-    expect(await claimOf(id)).toBeUndefined();
+    expect((await claimOf(id))?.postId).toBe(original);
     expect(await moderation.findPostIdForComment(id)).toBe(original);
   });
 
@@ -639,6 +645,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
   it('M3: a withdrawal arriving while the edit is IN FLIGHT waits, then answers landed: true', async () => {
     const postId = '40000000-0000-4000-8000-000000000030';
     const editId = '5a1e8b6d-3d7c-4f0a-9b12-6d7e8f901230';
+    await seed(postId, []);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const patch = ds.manager.transaction(async (m) => {
@@ -657,6 +664,7 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
   it('M3: a withdrawal that commits first makes the PATCH a 410, and it applies nothing', async () => {
     const postId = '40000000-0000-4000-8000-000000000031';
     const editId = '5a1e8b6d-3d7c-4f0a-9b12-6d7e8f901231';
+    await seed(postId, []);
     expect(await ds.manager.transaction((m) => retireEdit(m, editId, postId, 'u1'))).toEqual({
       landed: false,
     });
@@ -685,5 +693,168 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
     await expect(
       ds.manager.transaction((m) => enterEdit(m, editId, postId, 'mallory'))
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // AN EDIT IS ONE TRANSACTION, AND A CLAIM LIVES AS LONG AS ITS POST (second review of #4484).
+  // ---------------------------------------------------------------------------------------------
+  describe('PostsService.updatePost on one connection', () => {
+    let posts: PostsService;
+    const UP = (n: string) => `40000000-0000-4000-8000-0000000001${n}`;
+    const EID = (n: string) => `6b2f9c7e-4e8d-4a1b-8c23-7e8f90123a${n}`;
+    const markdownOf = async (postId: string) =>
+      (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [postId])).rows[0]
+        .markdown as string;
+    const claimRow = async (editId: string) =>
+      (
+        await client.query(`SELECT "appliedAt", "retiredAt" FROM queued_edit_ids WHERE id = $1`, [
+          editId,
+        ])
+      ).rows[0] as { appliedAt: Date | null; retiredAt: Date | null } | undefined;
+    const base = (markdown: string) => ({ markdown, mediaIds: [] as string[] });
+
+    beforeAll(() => {
+      posts = new PostsService(
+        ds.getRepository(Post),
+        {
+          setex: jest.fn(),
+          get: jest.fn(),
+          incr: jest.fn(() => Promise.resolve(1)),
+          deleteByPattern: jest.fn(() => Promise.resolve(0)),
+        } as never,
+        {} as never,
+        {} as never,
+        { resolveMentionedUserIds: () => [] } as never,
+        {
+          assertOwnMedia: jest.fn(() => Promise.resolve()),
+          deleteWithdrawnMedia: jest.fn(() =>
+            Promise.resolve({ deleted: 0, absent: 0, cited: 0, refused: 0, notTaken: [] })
+          ),
+        } as never
+      );
+      // What is served is not this suite's question: what is STORED is.
+      jest
+        .spyOn(posts, 'serveToReader')
+        .mockImplementation(async (post) => ({ id: post.id, markdown: post.markdown }) as never);
+    });
+
+    const seedPost = async (postId: string, markdown: string) => {
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, comments) VALUES ($1, 'u1', $2, '[]')`,
+        [postId, markdown]
+      );
+    };
+
+    it('M1: a failure AFTER the save rolls the edit back with its claim, and the resend then lands', async () => {
+      const postId = UP('01');
+      const editId = EID('01');
+      await seedPost(postId, 'before');
+      // The failure lands after the save, on the claim's own `appliedAt` write.
+      await client.query(`
+        CREATE FUNCTION ${schema}.refuse_applied() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'applied refused'; END; $$ LANGUAGE plpgsql;
+        CREATE TRIGGER refuse_applied BEFORE UPDATE OF "appliedAt" ON ${schema}.queued_edit_ids
+          FOR EACH ROW EXECUTE FUNCTION ${schema}.refuse_applied();
+      `);
+      const edit = { markdown: 'after', editId, base: base('before') };
+      try {
+        await expect(posts.updatePost(postId, 'u1', edit)).rejects.toThrow('applied refused');
+      } finally {
+        await client.query(`DROP TRIGGER refuse_applied ON ${schema}.queued_edit_ids`);
+      }
+      // Nothing is half done: the edit is not on the post AND the id is not claimed.
+      expect(await markdownOf(postId)).toBe('before');
+      expect(await claimRow(editId)).toBeUndefined();
+      // So the queue's resend is no 409 STALE, and a withdraw would not claim it landed.
+      await posts.updatePost(postId, 'u1', edit);
+      expect(await markdownOf(postId)).toBe('after');
+      expect((await claimRow(editId))?.appliedAt).toBeInstanceOf(Date);
+      expect(await posts.withdrawEdit(postId, editId, 'u1', [])).toMatchObject({ landed: true });
+    });
+
+    it('M1: a resend of an applied edit is answered from the post and applies nothing twice', async () => {
+      const postId = UP('02');
+      const editId = EID('02');
+      await seedPost(postId, 'before');
+      await posts.updatePost(postId, 'u1', { markdown: 'first', editId, base: base('before') });
+      await posts.updatePost(postId, 'u1', {
+        markdown: 'a body the resend must not apply',
+        editId,
+        base: base('before'),
+      });
+      expect(await markdownOf(postId)).toBe('first');
+    });
+
+    it('S2: two edits written from the same text - the second waits for the first and is refused STALE', async () => {
+      const postId = UP('03');
+      await seedPost(postId, 'before');
+      const send = (n: string, markdown: string) => () =>
+        posts
+          .updatePost(postId, 'u1', { markdown, editId: EID(n), base: base('before') })
+          .catch((e: unknown) => e);
+      const [first, second] = await raceUnderHeldLock<unknown>(postId, [
+        send('03', 'one'),
+        send('04', 'two'),
+      ]);
+      expect(first).toMatchObject({ markdown: 'one' });
+      expect(second).toBeInstanceOf(ConflictException);
+      expect((second as ConflictException).getResponse()).toMatchObject({
+        code: 'POST_EDIT_STALE',
+      });
+      takeLogged(
+        'warn',
+        /^\[EDIT-QUEUE\] post 40000000 changed since the queued edit was written$/
+      );
+      expect(await markdownOf(postId)).toBe('one');
+      // The refused edit left no claim.
+      expect(await claimRow(EID('04'))).toBeUndefined();
+    });
+
+    it('S2: a withdrawal and an edit of the same id racing on the post: the answer is certain', async () => {
+      const postId = UP('04');
+      const editId = EID('05');
+      await seedPost(postId, 'before');
+      const [patch, withdraw] = await raceUnderHeldLock<unknown>(postId, [
+        () =>
+          posts
+            .updatePost(postId, 'u1', { markdown: 'raced', editId, base: base('before') })
+            .catch((e: unknown) => e),
+        () => posts.withdrawEdit(postId, editId, 'u1', []),
+      ]);
+      expect(patch).toMatchObject({ markdown: 'raced' });
+      expect(withdraw).toMatchObject({ ok: true, landed: true });
+      expect(await markdownOf(postId)).toBe('raced');
+    });
+
+    it('M2: deleting a post deletes the claims naming it, comments and edits, and no other post claims', async () => {
+      const gone = UP('05');
+      const kept = UP('06');
+      await seedPost(gone, 'x');
+      await seedPost(kept, 'y');
+      standing = { viewerId: 'u1' };
+      const goneComment = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5d01';
+      const keptComment = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5d02';
+      await interactions.addComment(gone, { userId: 'u1', text: 'a', id: goneComment });
+      await interactions.addComment(kept, { userId: 'u1', text: 'b', id: keptComment });
+      await posts.updatePost(gone, 'u1', { markdown: 'x2', editId: EID('06') });
+      await posts.updatePost(kept, 'u1', { markdown: 'y2', editId: EID('07') });
+      await client.query(`DELETE FROM posts WHERE id = $1`, [gone]);
+      expect(await claimOf(goneComment)).toBeUndefined();
+      expect(await claimRow(EID('06'))).toBeUndefined();
+      expect(await claimOf(keptComment)).toMatchObject({ postId: kept });
+      expect(await claimRow(EID('07'))).toBeDefined();
+    });
+
+    it('M2: nothing is claimed for a post a delete took: a late PATCH is a 404, a late withdrawal writes nothing', async () => {
+      const postId = UP('07');
+      const editId = EID('08');
+      await expect(
+        posts.updatePost(postId, 'u1', { markdown: 'late', editId })
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(await posts.withdrawEdit(postId, editId, 'u1', [])).toMatchObject({
+        landed: false,
+      });
+      expect(await claimRow(editId)).toBeUndefined();
+    });
   });
 });
