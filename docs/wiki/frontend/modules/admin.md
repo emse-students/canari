@@ -603,6 +603,9 @@ dated and attributed afterwards. `GET /api/users/admin/platform/journal` (global
 newest first in keyset pages on `(at, id)` (`{ rows, next }`, the cursor of the admin-flag journal),
 and `/admin/platform` lists it at the bottom ("Historique des réglages": who, field, from, to, when;
 names resolved like the administrator-rights journal, an erased account reads "un compte supprimé").
+**One write is exempt: the Lydia contract terms** (`PUT .../lydia-contract`, `LydiaContractService`) are
+saved without a journal row. They are fee and band structures, already logged at WARN with the actor,
+and stringifying them into from/to rows would be noise, not evidence.
 An account erasure blanks `actorId` to `[deleted]` and keeps the row
 ([register C39](../../compliance/register-of-processing.md)).
 

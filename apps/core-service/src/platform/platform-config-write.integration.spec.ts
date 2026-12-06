@@ -15,7 +15,7 @@
  *   CORE_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- platform-config-write.integration
  */
 import { Logger } from '@nestjs/common';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { PlatformConfig } from './entities/platform-config.entity';
 import { PlatformConfigChange } from './entities/platform-config-change.entity';
 import { CORE_ERASURE_STATEMENTS, DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
@@ -157,6 +157,63 @@ maybe('a platform config write against PostgreSQL', () => {
       expect(await journal()).toEqual([
         { actorId: ADMIN_B, field: 'callsMode', oldValue: 'off', newValue: 'audio' },
         { actorId: DELETED_ACCOUNT, field: 'mailMode', oldValue: 'off', newValue: 'on' },
+      ]);
+    });
+
+    it('two parallel PATCHes of one field journal a consistent from/to chain (the row lock)', async () => {
+      // Deterministic, no timer: transaction 1 is held, after its locked read and its UPDATE, at a
+      // promise gate before its journal insert. Transaction 2 starts only once 1 sits there, and
+      // the gate opens only once 2 has ASKED for its locked read. Under the lock, 2's read waits
+      // for 1's commit and sees `wake`; without it, 2 reads the old `full` and journals nothing
+      // (full -> full), leaving one row for two moves of the setting.
+      const real = ds.transaction.bind(ds) as (
+        work: (m: EntityManager) => Promise<unknown>
+      ) => Promise<unknown>;
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      let tx1AtGate!: () => void;
+      const reachedGate = new Promise<void>((resolve) => (tx1AtGate = resolve));
+      let tx2Asked!: () => void;
+      const asked = new Promise<void>((resolve) => (tx2Asked = resolve));
+      let call = 0;
+      const spy = jest.spyOn(ds, 'transaction').mockImplementation(((
+        work: (m: EntityManager) => Promise<unknown>
+      ) => {
+        const mine = ++call;
+        return real((manager) =>
+          work({
+            findOneOrFail: (...args: unknown[]) => {
+              if (mine === 2) tx2Asked();
+              return (manager.findOneOrFail as (...a: unknown[]) => unknown)(...args);
+            },
+            update: (...args: unknown[]) =>
+              (manager.update as (...a: unknown[]) => unknown)(...args),
+            insert: async (...args: unknown[]) => {
+              if (mine === 1) {
+                tx1AtGate();
+                await gate;
+              }
+              return (manager.insert as (...a: unknown[]) => unknown)(...args);
+            },
+          } as unknown as EntityManager)
+        );
+      }) as never);
+      try {
+        const first = service.updateConfig({ pushMode: 'wake' }, ADMIN_A);
+        await reachedGate;
+        const second = service.updateConfig({ pushMode: 'full' }, ADMIN_B);
+        await asked;
+        release();
+        await Promise.all([first, second]);
+      } finally {
+        spy.mockRestore();
+      }
+      const rows = (await ds.query(
+        `SELECT "actorId", "oldValue", "newValue" FROM platform_config_changes ORDER BY "at", id`
+      )) as { actorId: string; oldValue: string | null; newValue: string | null }[];
+      expect(rows).toEqual([
+        { actorId: ADMIN_A, oldValue: 'full', newValue: 'wake' },
+        { actorId: ADMIN_B, oldValue: 'wake', newValue: 'full' },
       ]);
     });
   });
