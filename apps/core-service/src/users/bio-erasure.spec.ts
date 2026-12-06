@@ -1,7 +1,11 @@
 import 'reflect-metadata';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ForbiddenException, Logger } from '@nestjs/common';
+import { ForbiddenException, Logger, ValidationPipe } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import type { AddressInfo } from 'node:net';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import type { ArgumentMetadata } from '@nestjs/common';
 import { BioErasureController } from './bio-erasure.controller';
 import { BioErasureService, internalMayModerateUserUrl } from './bio-erasure.service';
@@ -228,6 +232,57 @@ describe('a moderator erases a bio', () => {
       await expect(eraseBioPipe.transform({ reason: 'x'.repeat(501) }, meta)).rejects.toMatchObject(
         { status: 400 }
       );
+    });
+
+    describe('through the real bootstrap (the global pipe included)', () => {
+      let app: INestApplication;
+      const erase = jest.fn();
+
+      beforeAll(async () => {
+        const moduleRef = await Test.createTestingModule({
+          controllers: [BioErasureController],
+          providers: [{ provide: BioErasureService, useValue: { erase } }],
+        })
+          .overrideGuard(NginxAuthGuard)
+          .useValue({ canActivate: () => true })
+          .compile();
+        app = moduleRef.createNestApplication();
+        // The SAME global pipe main.ts installs: it runs BEFORE the route's own pipe.
+        app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+        await app.listen(0);
+      });
+      afterAll(async () => {
+        await app.close();
+      });
+      beforeEach(() => erase.mockReset().mockResolvedValue(undefined));
+
+      const post = async (body: unknown) => {
+        const { port } = app.getHttpServer().address() as AddressInfo;
+        const res = await fetch(`http://127.0.0.1:${port}/users/u1/bio/erase`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-user-id': 'admin' },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, json: res.status === 204 ? null : await res.json() };
+      };
+
+      it.each([
+        { reason: 'x', bio: 'nouveau' },
+        { reason: 'x', foo: 1 },
+      ])('refuses %j with the typed 400 and erases nothing', async (body) => {
+        const res = await post(body);
+        expect(res.status).toBe(400);
+        expect(res.json).toMatchObject({ code: BIO_ERASURE_CODES.takesNoText });
+        expect(erase).not.toHaveBeenCalled();
+      });
+
+      it('erases on a reason alone, and a body with no reason is the ordinary 400', async () => {
+        expect((await post({ reason: ' insult ' })).status).toBe(204);
+        expect(erase).toHaveBeenCalledWith(expect.objectContaining({ reason: 'insult' }));
+        const none = await post({});
+        expect(none.status).toBe(400);
+        expect(none.json.code).toBeUndefined();
+      });
     });
 
     it('is behind the gateway guard', () => {

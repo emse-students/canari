@@ -134,6 +134,8 @@
   import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
+  import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+  import { gotoAppPath } from '$lib/navigation/gotoAppPath';
 
   const formId = $derived(page.params.id as string);
 
@@ -775,6 +777,12 @@
   async function openView(e: MouseEvent) {
     if (!form || !autosave || autosave.settled) return;
     e.preventDefault();
+    if (isTauriRuntime()) {
+      // The native WebView opens no second window: save, then leave the editor for the preview.
+      await autosave.flush();
+      await gotoAppPath(formViewHref(form, autosave.hasChanges));
+      return;
+    }
     const tab = window.open('', '_blank');
     await autosave.flush();
     const href = formViewHref(form, autosave.hasChanges);
