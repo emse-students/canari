@@ -576,6 +576,19 @@ export async function resolveDisplayNames(ids: string[]): Promise<(id: string) =
 }
 
 /**
+ * The name of `id` from what this device already holds, or the id itself - NEVER A ROUND TRIP.
+ *
+ * For a sentence that is STORED and drawn where no request may be awaited: the archive walk draws a
+ * notice while its page's row mark stands, and a mark never spans a request (rows before ratchet,
+ * docs/wiki/frontend/modules/chat.md). A miss keeps the id, the decision {@link resolveDisplayNames}
+ * already makes for a failed lookup, so the hex-id pass names it once the row is stored
+ * (`retroactivelyResolveHexIds`) and a notice's renderer names it from the ids the row carries.
+ */
+export function knownDisplayNameOrId(id: string): string {
+  return peekUserDisplayName(id) ?? id;
+}
+
+/**
  * Get user initials for avatar placeholder.
  * Priority: (firstName initial + lastName initial) > firstName initial > lastName initial > first letter of displayName/id
  */

@@ -8,7 +8,8 @@
  * rows existed only in memory, and a kill there lost them (the next replay found the frames spent).
  * Now the page is a live decrypt: marked owed before its decrypt (`oweRow`) and settled once its
  * frames are in the walk's buffers, which every checkpoint stores before it exports
- * (`addRowBuffer`). The system events that may await the network are applied after the settle.
+ * (`addRowBuffer`). Every replayed system event is applied under the mark: none awaits a request
+ * (a notice names from what is held, a bundle's windows are read before the mark).
  *
  * The checkpoint below is the order `persistCheckpoint` keeps: hold the owed rows, store every row
  * buffer, then export - what is stored at the export is what a kill right after it keeps.
@@ -19,6 +20,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
     if (names.hang) await new Promise<void>((resolve) => (names.release = resolve));
     return (id: string) => id;
   }),
+  knownDisplayNameOrId: vi.fn((id: string) => id),
 }));
 vi.mock('$lib/utils/chat/historyReconcile', () => ({
   escalateReconciliation: vi.fn().mockResolvedValue(true),
@@ -34,9 +36,15 @@ import { encodeAppMessage, mkSystem, mkText } from '$lib/proto/codec';
 import { hydrateStateLedgers, resetStateLedgersForTests } from '$lib/mls-client/stateLedgers';
 import { toBase64 } from '$lib/utils/hex';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
-import { replayConversationHistory, resetSeenCipherCacheForTests } from './history';
+import {
+  REPLAY_EVENTS_UNDER_THE_MARK,
+  replayConversationHistory,
+  resetSeenCipherCacheForTests,
+} from './history';
 import { forgetConversationMoves, recordConversationMove } from './conversationMoves';
 import { deleteConversationOwningWriters } from '$lib/db/conversationDeletion';
+import { resolveDisplayNames } from '$lib/utils/users/displayName';
+import { readSource } from '../../../test/sourceTree';
 
 const USER = 'user-walk';
 const GROUP = 'group-walk';
@@ -127,6 +135,8 @@ function startWalk(opts: {
   /** A message the conversation shows and the store holds before the walk. */
   shown?: boolean;
   saveConversation?: (contactName: string) => Promise<void>;
+  /** This device's own withheld windows, as the server answers them (default: counted, none). */
+  getGroupWithheld?: () => Promise<ReadonlyMap<string, readonly never[]>>;
 }) {
   const ledger = new RowsOwedLedger();
   const buffers: Array<() => Promise<void>> = [];
@@ -174,6 +184,9 @@ function startWalk(opts: {
       finish: vi.fn().mockResolvedValue(true),
     }),
     fetchHistory: vi.fn(() => nextPage.promise),
+    getGroupWithheld: vi.fn(
+      opts.getGroupWithheld ?? (async () => new Map([[USER.toLowerCase(), [] as never[]]]))
+    ),
   });
   const walk = replayConversationHistory({
     mlsService,
@@ -276,28 +289,123 @@ describe('a walk decrypting in place - rows before ratchet', () => {
     await w.walk;
   });
 
-  it('a notice that awaits the network is applied after the mark settled, so it holds no checkpoint', async () => {
+  it('a notice is in the store at a checkpoint taken while a name lookup would hang: it awaits none', async () => {
     names.hang = true;
+    const page = deferred<MlsBatchProcessResult[]>();
     const w = startWalk({
       pageRows: [archiveRow(1), archiveRow(2)],
-      decryptPage: async () => [departure(), text('m-2')],
+      decryptPage: () => page.promise,
       advancesLiveState: true,
     });
-    await vi.waitFor(() => expect(names.release).not.toBeNull());
-    expect(w.ledger.owedCount).toBe(0);
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
 
+    // Asked while the page decrypts: it waits for the page's mark, which settles once the notice is
+    // in the walk's buffers - drawn from the names held, never a lookup.
+    let exported: Set<string> | null = null;
+    const taken = w.checkpoint().then((rows) => (exported = rows));
+    page.resolve([departure(), text('m-2')]);
+    await taken;
+
+    expect(exported!.has('notice-1')).toBe(true);
+    expect(exported!.has('m-2')).toBe(true);
+    expect(resolveDisplayNames).not.toHaveBeenCalled();
+
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+  });
+
+  it('a replayed bundle is applied under the mark: its rows are in the store at a checkpoint asked during the page', async () => {
+    const page = deferred<MlsBatchProcessResult[]>();
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: () => page.promise,
+      advancesLiveState: true,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+
+    let exported: Set<string> | null = null;
+    const taken = w.checkpoint().then((rows) => (exported = rows));
+    page.resolve([
+      systemFrame(
+        'history_bundle',
+        {
+          messages: [
+            { id: 'b-1', senderId: 'peer', content: 'restored', timestamp: 1786655250000 },
+          ],
+        },
+        'bundle-1'
+      ),
+    ]);
+    await taken;
+
+    expect(exported!.has('b-1')).toBe(true);
+
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+  });
+
+  it('applies under the mark every event the replay handles - none of them awaits a request', () => {
+    // AN ASSERTED SEAM: every event `applyReplaySystemEvent` branches on, read from its source. One
+    // added there without being read for a request and a checkpoint, and listed, fails here - left
+    // off the list it would be applied past the mark, and a kill after a checkpoint taken in between
+    // would lose its row on this device.
+    const source = readSource('src/lib/utils/chat/historySystemEvents.ts');
+    const handled = new Set(
+      [...source.matchAll(/parsed\.system\.event === '([A-Za-z_]+)'/g)].map((m) => m[1])
+    );
+    for (const ignored of ['history_digest', 'history_pull']) handled.add(ignored);
+    expect(handled.size).toBeGreaterThan(15);
+    expect([...handled].filter((event) => !REPLAY_EVENTS_UNDER_THE_MARK.has(event))).toEqual([]);
+  });
+
+  it('reads its own windows ONCE per walk, however many pages it decrypts', async () => {
+    const getGroupWithheld = vi.fn(async () => new Map([[USER.toLowerCase(), [] as never[]]]));
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-1')],
+      advancesLiveState: true,
+      getGroupWithheld,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalledTimes(1));
+    w.nextPage.resolve({ rows: [archiveRow(2)] });
+    await w.walk;
+
+    expect(w.decryptPage).toHaveBeenCalledTimes(2);
+    expect(getGroupWithheld).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads its own windows BEFORE the page mark: a hanging read holds no checkpoint', async () => {
+    const windows = deferred<ReadonlyMap<string, readonly never[]>>();
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [
+        systemFrame(
+          'history_bundle',
+          {
+            messages: [
+              { id: 'b-1', senderId: 'peer', content: 'restored', timestamp: 1786655250000 },
+            ],
+          },
+          'bundle-1'
+        ),
+      ],
+      advancesLiveState: true,
+      getGroupWithheld: () => windows.promise,
+    });
+    await settle();
+    await settle();
+
+    // The read hangs, and no mark stands: the checkpoint is not held by a request.
+    expect(w.ledger.owedCount).toBe(0);
     let exported: Set<string> | null = null;
     void w.checkpoint().then((rows) => (exported = rows));
     await settle();
-    // The name lookup still hangs, and the checkpoint went through with the page's message stored.
     expect(exported).not.toBeNull();
-    expect(exported!.has('m-2')).toBe(true);
 
-    names.release!();
+    windows.resolve(new Map([[USER.toLowerCase(), []]]));
     w.nextPage.resolve({ rows: [] });
     await w.walk;
-    // The notice still lands, at the walk's end.
-    expect(w.rows.has('notice-1')).toBe(true);
+    expect(w.rows.has('b-1')).toBe(true);
   });
 
   it('a walk that throws after decrypting in place still writes what it decrypted', async () => {
@@ -577,25 +685,23 @@ describe('a walk buffer kept for the checkpoints', () => {
 });
 
 describe('what the page mark covers, and what a write repeats', () => {
-  it('a read receipt is applied under the mark: a checkpoint during a hanging notice stores it', async () => {
-    names.hang = true;
+  it('a read receipt is applied under the mark: a checkpoint asked during the page stores it', async () => {
+    const page = deferred<MlsBatchProcessResult[]>();
     const saveConversation = vi.fn(async () => {});
     const w = startWalk({
       pageRows: [archiveRow(1), archiveRow(2)],
-      decryptPage: async () => [
-        departure(),
-        systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1'),
-      ],
+      decryptPage: () => page.promise,
       advancesLiveState: true,
       shown: true,
       saveConversation,
     });
-    await vi.waitFor(() => expect(names.release).not.toBeNull());
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
 
-    await w.checkpoint();
+    const taken = w.checkpoint();
+    page.resolve([departure(), systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')]);
+    await taken;
     expect(saveConversation).toHaveBeenCalledTimes(1);
 
-    names.release!();
     w.nextPage.resolve({ rows: [] });
     await w.walk;
   });
