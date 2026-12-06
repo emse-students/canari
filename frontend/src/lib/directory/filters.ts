@@ -9,7 +9,8 @@
  * certain to refuse is never made to learn that (docs/wiki/profiles-and-access.md, D18).
  */
 import type { Campus, Post } from '$lib/profile/miconnectProfile';
-import { campusLabel, postLabel } from '$lib/profile/miconnectProfile';
+import { FORMATIONS, campusLabel, formationLabel, postLabel } from '$lib/profile/miconnectProfile';
+import type { Formation } from '$lib/profile/miconnectProfile';
 import { m } from '$lib/paraglide/messages';
 
 /** What the reader typed and picked. Empty strings mean "no criterion". */
@@ -32,7 +33,6 @@ export function emptyFilters(): DirectoryFilters {
 const MIN_NAME_LENGTH = 2;
 /** Mirrors `DirectoryQueryDto` (core-service `user.dto.ts`): a request outside them is refused with a 400. */
 const MAX_QUERY_LENGTH = 200;
-const MAX_FORMATION_LENGTH = 120;
 const MIN_PROMO = 1816;
 
 /** The promo as a number, or `undefined` when the field is empty or not a valid year (integer >= 1816). */
@@ -42,14 +42,16 @@ export function promoOf(filters: DirectoryFilters): number | undefined {
   return Number.isInteger(n) && n >= MIN_PROMO ? n : undefined;
 }
 
-/** The fields whose content the server would refuse; empty means the request may be made. */
-export type FilterIssues = Partial<Record<'query' | 'promo' | 'formation', true>>;
+/**
+ * The fields whose content the server would refuse; empty means the request may be made. The
+ * formation is a closed picker over `FORMATIONS`, so it can never be an over-long free text.
+ */
+export type FilterIssues = Partial<Record<'query' | 'promo', true>>;
 
 /** What is wrong with the filters, by field: the same limits as the server's DTO, never learned by a 400. */
 export function filterIssues(filters: DirectoryFilters): FilterIssues {
   const issues: FilterIssues = {};
   if (filters.query.trim().length > MAX_QUERY_LENGTH) issues.query = true;
-  if (filters.formation.trim().length > MAX_FORMATION_LENGTH) issues.formation = true;
   const rawPromo = filters.promo;
   if (rawPromo !== '' && rawPromo != null && promoOf(filters) === undefined) issues.promo = true;
   return issues;
@@ -86,7 +88,11 @@ export function activeChips(
   const promo = promoOf(filters);
   if (promo !== undefined)
     chips.push({ key: 'promo', label: m.directory_user_promo({ year: promo }) });
-  if (filters.formation.trim()) chips.push({ key: 'formation', label: filters.formation.trim() });
+  if (filters.formation.trim()) {
+    const raw = filters.formation.trim();
+    const known = (FORMATIONS as readonly string[]).includes(raw);
+    chips.push({ key: 'formation', label: known ? formationLabel(raw as Formation) : raw });
+  }
   if (filters.associationId) {
     chips.push({
       key: 'associationId',
@@ -101,4 +107,14 @@ export function activeChips(
 /** `filters` with one criterion cleared. */
 export function withoutFilter(filters: DirectoryFilters, key: FilterKey): DirectoryFilters {
   return { ...filters, [key]: emptyFilters()[key] };
+}
+
+/** `filters` with every criterion cleared except the name: the chips' "clear" action. */
+export function withoutFilters(filters: DirectoryFilters): DirectoryFilters {
+  return { ...emptyFilters(), query: filters.query };
+}
+
+/** How many filters (never the name) are set: the badge on the phone's "Filtres" button. */
+export function activeFilterCount(filters: DirectoryFilters): number {
+  return activeChips(filters, () => null).length;
 }

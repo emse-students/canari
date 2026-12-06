@@ -63,6 +63,25 @@ describe('MinesweeperModeModal', () => {
     expect(document.body.textContent).not.toContain('Libre');
   });
 
+  it('draws the three icons inside ONE identically sized box, so the titles line up (owner, 2026-12-06)', () => {
+    open();
+    const boxes = cards().map((c) => c.querySelector<HTMLElement>('[data-testid="mode-icon-box"]'));
+    expect(boxes.every((b) => b !== null)).toBe(true);
+    expect(new Set(boxes.map((b) => b!.className)).size).toBe(1);
+    expect(boxes[0]!.className).toContain('size-8');
+    expect(boxes.every((b) => b!.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(boxes.every((b) => b!.querySelectorAll('svg').length === 1)).toBe(true);
+    expect(
+      boxes.every((b) => b!.querySelector('svg')!.getAttribute('aria-hidden') === 'true')
+    ).toBe(true);
+    // Optical weight: no icon fills the box's width (a wide cap or trophy next to the narrow lamp looked larger).
+    const widths = boxes.map((b) => Number(b!.querySelector('svg')!.getAttribute('width')));
+    expect(widths.every((w) => w <= 24)).toBe(true);
+    // The two new drawings are hand-made SVG, not a library icon.
+    expect(boxes[0]!.querySelector('svg')!.getAttribute('data-icon')).toBe('cap');
+    expect(boxes[2]!.querySelector('svg')!.getAttribute('data-icon')).toBe('trophy');
+  });
+
   it('starts on the current mode, and shows the three levels under Entrainement only', () => {
     open('expert', 'expert');
     expect(checked(cards())).toEqual(['training']);

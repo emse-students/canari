@@ -95,6 +95,22 @@ async function type(words: string) {
 }
 
 describe('UniversalSearch', () => {
+  it('offers "Tout afficher" without a number for the comment section, which the server does not count', async () => {
+    const root = render([
+      {
+        section: 'comments',
+        source: 'server',
+        search: async ({ limit }) => ({ hits: hits(limit, 'comments') }),
+      },
+    ]);
+    await type('gala');
+    const comments = root.querySelector('[data-search-section="comments"]')!;
+    expect(comments.querySelectorAll('[data-search-hit]')).toHaveLength(3);
+    expect(comments.querySelector('[data-search-show-all="comments"]')?.textContent?.trim()).toBe(
+      m.search_show_all()
+    );
+  });
+
   it('draws the top 3 of each section that found something, and a chip per section', async () => {
     const root = render([
       fakeProvider('people', 'server', 8),
@@ -119,7 +135,7 @@ describe('UniversalSearch', () => {
     expect(root.querySelector('[data-search-source="device"]')?.getAttribute('title')).toBe(
       m.search_source_device()
     );
-    expect(root.querySelectorAll('[data-search-chip]')).toHaveLength(8);
+    expect(root.querySelectorAll('[data-search-chip]')).toHaveLength(10);
   });
 
   it('opens a whole section from "Tout afficher", its chip pressed', async () => {

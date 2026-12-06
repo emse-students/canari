@@ -32,6 +32,7 @@ import { MODERATOR_REQUIRED } from '../spaces/bde-moderation';
 import {
   CreatePostDto,
   ListPostsQueryDto,
+  SearchCommentsQueryDto,
   SearchPostsQueryDto,
   PublishedByQueryDto,
   VotePollDto,
@@ -202,6 +203,26 @@ export class PostsController {
       query.offset ?? 0,
       { viewerUserId: xUserId, isAdmin: xGlobalAdmin === 'true' },
       { authorId: query.authorId, associationId: query.associationId }
+    );
+  }
+
+  /**
+   * The comments matching the words, under the audience of the post each sits under (the universal
+   * search's Commentaires section, `PostsService.searchComments`). Declared BEFORE `:postId/comments`
+   * so `search` is never read as a post id.
+   */
+  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @Get('search/comments')
+  searchComments(
+    @Query() query: SearchCommentsQueryDto,
+    @Headers('x-user-id') xUserId?: string,
+    @Headers('x-global-admin') xGlobalAdmin?: string
+  ) {
+    return this.service.searchComments(
+      query.q ?? '',
+      postPageLimit(query.limit, 20),
+      query.offset ?? 0,
+      { viewerUserId: xUserId, isAdmin: xGlobalAdmin === 'true' }
     );
   }
 

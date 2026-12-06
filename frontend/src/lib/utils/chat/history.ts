@@ -938,7 +938,7 @@ export async function replayConversationHistory(params: {
    */
   let cursorCommit: MlsReplayCommit | undefined;
   /** The session's install verdict, read in the `finally` (`MlsDecryptSession.finish`). */
-  let walkInstalled = true;
+  let walkInstalled: boolean;
   /**
    * The walk's buffered rows, registered with every checkpoint while its session decrypts IN PLACE
    * (`IMlsService.addRowBuffer`) - `null` before such a session opened and once its rows are written.

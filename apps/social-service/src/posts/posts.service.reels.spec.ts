@@ -392,8 +392,12 @@ describe('reads exclude a reel past its month', () => {
   it('search pages and the event post pick in a TOTAL order: id breaks a publishedAt tie', async () => {
     const { service, queries } = makeService({});
     await service.searchPosts('trip', 10, 0, { viewerUserId: 'alice' });
-    expect(queries.find((q) => /ILIKE/.test(q.sql))?.sql).toContain(
-      `ORDER BY ${pinnedForViewerSql('posts', '$4')} DESC, posts."publishedAt" DESC, posts.id DESC`
+    // The viewer placeholder is whatever the shared audience predicate left it at: it is the last
+    // bind, the one holding the viewer, and the pin order reads exactly that one.
+    const search = queries.find((q) => /ILIKE/.test(q.sql))!;
+    const viewerAt = search.params.lastIndexOf('alice') + 1;
+    expect(search.sql).toContain(
+      `ORDER BY ${pinnedForViewerSql('posts', `$${viewerAt}`)} DESC, posts."publishedAt" DESC, posts.id DESC`
     );
     await service.findPostLinkedToCalendarEvent('ev-1', 'alice', false);
     expect(queries.find((q) => /"linkedCalendarEventId" = \$1/.test(q.sql))?.sql).toContain(
