@@ -166,6 +166,7 @@ import { clearParkedAsks } from '$lib/utils/graine/parkedAsks';
 import { handleDistributionFrame } from '$lib/utils/graine/frameHandler';
 import { distributionGapListener, resetDeclinedSalons } from '$lib/utils/graine/distributionGroup';
 import { resetKeylessHistoryAsks } from '$lib/mls-client/messagePipeline/systemMessageHandler';
+import { resetUnackedFrames } from '$lib/mls-client/messagePipeline/unackedFrames';
 import {
   installGraineSweepResume,
   resetGraineSweepState,
@@ -4688,6 +4689,11 @@ export function endSessionImpl(ctx: SessionContext, cb: ChatSessionCallbacks): v
   // this the next account signing in in the same tab was never asked on its own behalf (the store's
   // `checked` latch stayed set) and could be shown the previous account's.
   resetAnnouncementState();
+  // The frames left unacknowledged, and the work list of what to re-fetch for them, are the leaving
+  // account's: kept, the next account's first pulls asked again for groups it does not hold, and its
+  // gap healer read another account's refused backlog. Only a sign-out drops them - a lost session
+  // keeps them, its next client being the same account's (`BaseMlsService.destroy`).
+  resetUnackedFrames();
   // The first-time helps the leaving account has seen, and its tour on screen or suspended: the next
   // account is read on its own behalf, and never handed the previous one's half-walked run.
   resetSeenHelps();

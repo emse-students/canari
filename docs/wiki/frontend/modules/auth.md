@@ -203,6 +203,27 @@ doing the seeding, and the old order reproduced as a case) is in
 `BaseMlsService.bootDrainAfterSeeding.test.ts`; the login's half of the order is three more source
 guards in `offlineUnlock.test.ts`.
 
+**The re-fetch that only existed for the old window is gone at a cold start (2026-12-06).** The
+seeding used to release the hold AND ask a per-group pull for every group on the
+`absent-conversation` work list - a second pull of frames the whole-mailbox boot pull it had just
+issued lists anyway (and discharges once handled, `dischargeRefusedBacklog`). Now:
+
+- when `notifyConversationRowsSeeded` releases the hold, the boot pull IS the re-fetch and nothing
+  else is asked; only a restore that released no hold (a mid-session one: a backup restored, a
+  Welcome's restore) still re-fetches what it left behind;
+- a frame refused `absent-conversation` INSIDE the hold is accused at `error` on release
+  (`[RESTORE] N group(s) had a frame refused absent-conversation INSIDE the row-seeding hold`): the
+  hold routes nothing and pulls nothing, so such a refusal is a path that bypassed the gate. The
+  evidence is the refusal sequence (`refusedBacklogMark`) taken when the hold was armed, so a
+  refusal left by an earlier client of the same session is not mistaken for one;
+- a sign-out drops the unacknowledged-frame tally and work list (`resetUnackedFrames`): they belonged
+  to the leaving account, and the next one's seeding and gap healer read them. A lost session keeps
+  them - its next client is the same account's.
+
+**No new wait**: the change removes a pull and adds a log line; the hold's termination (the seeding,
+`endRowSeedingHold`, `destroy`) is untouched. On a healthy boot the log carries no
+`Message for absent conversation` line and no `[QUEUE] conversation rows seeded: re-fetching` line.
+
 #### The device id is not final when the handshake starts (fixed 2026-10-25)
 
 The paragraph above said the socket "reads nothing" the state load produces. **That was wrong for one
