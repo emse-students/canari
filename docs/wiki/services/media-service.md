@@ -137,7 +137,7 @@ copies count against the cap, a device whose sole copies alone exceed it keeps N
 download is written, then evicted by the pass it triggers, and the next view downloads it again.
 Whether sole copies should sit outside the budget (the cap bounding only what it may evict) changes
 the meaning of the member's pick, so it is parked as a question for the owner:
-[open-questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap-parked-2026-11-28).
+[open-questions](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06).
 
 **The log says the state, not each eviction.** `sayCapStateOnChange` (`mediaCacheLedger.ts`) writes
 one line when the cache crosses the cap, when the count of possibly-sole copies moves, and when it

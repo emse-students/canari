@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // Break the app-wide import cycle the way `deviceIdPrefix.test.ts` does.
+import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('$lib/services/WebMlsService', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
 }));
@@ -8,7 +9,6 @@ vi.mock('@tauri-apps/plugin-http', () => ({ fetch: vi.fn() }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }));
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TauriMlsService } from './TauriMlsService';
 import { WebMlsService } from './WebMlsService';
 

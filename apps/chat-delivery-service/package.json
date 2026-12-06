@@ -45,6 +45,7 @@
     "typescript": "^6.0.3"
   },
   "overrides": {
+    "cross-spawn": "^7.1.1",
     "@babel/core": "^7.29.6",
     "@grpc/grpc-js": "^1.14.5",
     "@protobufjs/utf8": "^1.1.1",
@@ -54,7 +55,7 @@
     "fast-xml-parser": "^5.10.1",
     "glob": "^14.0.2",
     "js-yaml": "^4.2.0",
-    "minimatch": "^11.0.1",
+    "minimatch": "^11.0.10",
     "multer": "^2.5.0",
     "protobufjs": "^7.6.5",
     "proxy-addr": "^2.0.8",
