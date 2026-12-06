@@ -1002,6 +1002,31 @@ describe('NotificationRow for a moderation notice (decision 14)', () => {
     expect(target.querySelector('button')!.disabled).toBe(true);
   });
 
+  it('a bio erased by a place draws its sentence and the reason the moderator gave, inert, with the erasure id unread', () => {
+    const target = renderRow({
+      ...base,
+      postId: 'account-1',
+      text: '',
+      meta: {
+        action: 'erased',
+        subject: 'account',
+        placeKind: 'bde',
+        placeName: 'BDE Saint-Etienne',
+        reason: null,
+        note: 'insult',
+        openable: false,
+        erasureId: '30000000-0000-4000-8000-000000000001',
+      },
+    });
+    expect(target.textContent).toContain(
+      m.notif_moderation_erased_bio({ place: 'BDE Saint-Etienne' })
+    );
+    expect(target.textContent).toContain('insult');
+    expect(target.textContent).not.toContain(m.notif_unknown_type_text());
+    expect(target.textContent).not.toContain('30000000');
+    expect(target.querySelector('button')!.disabled).toBe(true);
+  });
+
   it('a hidden post is activatable: it opens read-only', () => {
     const target = renderRow({
       ...base,

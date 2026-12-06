@@ -283,7 +283,8 @@ export async function muteUser(
 export async function eraseUserBio(userId: string, reason: string): Promise<void> {
   const res = await apiFetch(`${coreUrl()}/api/users/${encodeURIComponent(userId)}/bio/erase`, {
     method: 'POST',
-    body: JSON.stringify({ reason }),
+    // `reasonShown`: this build's dialog says the person reads the reason (decision 14), so the notice may carry it.
+    body: JSON.stringify({ reason, reasonShown: true }),
   } as any);
   await throwIfRefused(res);
 }

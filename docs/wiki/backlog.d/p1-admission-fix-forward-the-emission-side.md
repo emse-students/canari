@@ -14,12 +14,7 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 no push wake, one queued copy, put again only when the epoch pair or the seat moves on a `pending` seat (every pass elsewhere), the asker told a
 member must add them; an Android phone still woken refuses it before the lock and remembers it).
 **Ships in `1.8.4-alpha.8`**, first stable `1.8.4` (2026-12-01). **Owed:**
-(2) `minClientVersion` raised to `1.8.4` (the first stable carrying it; a later one serves too) once BOTH
-stores serve it (the floor rule, a production setting) - the repo records the floor at `1.8.3`
-(2026-11-29), so it is not raised yet; (3) 14 days after THAT raise, the gate's measurement below.
-**The 14-day clock starts at the floor's raise, not at a stable**, so it has not started: the day it
-is raised is written here and into [the gate](../protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal).
-*Size: one gesture, then ten minutes after the wait.*
+(2) **MET 2026-12-06**: `minClientVersion` reads `1.8.6` on dev AND production (both stores serve `1.8.7`; read back through `GET /api/version`), past `1.8.4`, the first stable carrying this slice; (3) **the gate's 14-day measurement starts 2026-12-06 and ends 2026-12-20**, written into [the gate](../protocols/admission-fix-forward.md#the-gate-that-lifts-the-refusal). *Size: ten minutes after 2026-12-20.*
 
 **Reading 2026-12-05** (dev serving `1.8.7-alpha.4`, production `1.8.7`; the rig on `dev`):
 

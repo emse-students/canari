@@ -142,8 +142,8 @@ questions the first draft of this page left open, the same day.
 14. **The person whose content was hidden or deleted: "Savoir seulement".** They see WHICH PLACE
     acted (the association, the BDE, the institution or the platform admin), never the person, and
     the reason when one was given. There is no appeal inside the app.
-    BUILT (2026-12-06) except the bio erasure's notice: [the mechanism](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06),
-    [the rest](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+    BUILT (2026-12-06), the bio erasure's notice included: [the mechanism](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06),
+    [the bio](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06).
 15. **A comment hidden by the post's owner: "Auteur ou moderateur, en silence".** Asked who restores
     it and whether its writer is told, the owner answered: the post's owner or a moderator of the
     post restores it, in silence - the writer is told neither of the hide nor of the restore. This
@@ -438,7 +438,7 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | Outside the mute, deliberately | - | community and salon messages, DMs and groups: each place regulates itself (decision 9) | same |
 | Not decided | - | events, forms | not covered |
 | Broadcast ladder | AP, BM | warning, 30-day suspension of broadcasting, withdrawal ([lives](services/lives.md#the-strike-ladder-wp-l8b)) | same |
-| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is not yet told** (the notice, 1.8.7) |
+| Bio erasure | AP, BM of the person's spaces | the bio emptied, never rewritten (decision 16) | built 2026-11-30, ONE route (`POST /users/:id/bio/erase`, core-service) asking social-service for the scope; recorded in `bio_erasures` (the journal adopts that row); **the person is told** ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06), built 2026-12-06) |
 | Account suspension | - | [decided 2026-11-19, not built](backlog.d/a-platform-admin-suspends-an-account-in-canari.md) | does not exist |
 
 ---
@@ -450,8 +450,8 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
 | `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.6` |
-| `NOTICE` | a moderated person is never told | [the notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.9.0` |
-| `BIO` | built and recorded; the person is not yet told, and no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), [notice](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md) | `1.8.4` |
+| `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
+| `BIO` | built, recorded and told; no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.4` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);
