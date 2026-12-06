@@ -29,7 +29,7 @@ describe('avatar presence', () => {
   function service(key = 'k'): AvatarService {
     const config = {
       get: (name: string, fallback?: string) =>
-        name === 'MIGALLERY_API_KEY' ? key : (fallback ?? ''),
+        name === 'MIGALLERY_AVATAR_API_KEY' ? key : (fallback ?? ''),
     } as unknown as ConfigService;
     return new AvatarService(config);
   }

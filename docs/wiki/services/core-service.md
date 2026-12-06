@@ -269,12 +269,14 @@ Docker network only.
 | `absent` | upstream **404** - this user has no photo | `404`, no body | 10 min in process, 10 min in the browser (the web client itself remembers it for the session) |
 | `unavailable` | timeout, transport failure, upstream 5xx/429, our key refused, or no key configured | `502`, no body, `Cache-Control: no-store` | never, at any layer |
 
-- **ONE KEY SERVES TWO PURPOSES, and must not be narrowed until it is split.** `MIGALLERY_API_KEY` is read by
-  BOTH core-service (this avatar fetch) and chat-delivery (album previews, [chat-delivery](chat-delivery.md)),
-  per `infrastructure/docker-compose.prod.yml`. On 2026-12-06 it was narrowed to the `preview` scope without
-  checking the avatar use: 595 avatar fetches were answered `403` (the `unavailable` row above, a `502` to
-  clients) for 18 minutes until it was reverted. A `403` is never cached, so recovery was immediate. The
-  split is filed ([backlog](../backlog.d/p2-canari-uses-one-migallery-key-per-purpose.md)).
+- **ONE KEY PER PURPOSE.** This fetch reads `MIGALLERY_AVATAR_API_KEY` (reach `avatars`); chat-delivery reads
+  `MIGALLERY_PREVIEW_API_KEY` (reach `preview`, [chat-delivery](chat-delivery.md)). Until 2026-12-06 both read
+  the shared `MIGALLERY_API_KEY`, and narrowing it to `preview` without checking the avatar use answered 595
+  avatar fetches `403` (the `unavailable` row above, a `502` to clients) for 18 minutes until it was reverted.
+  A `403` is never cached, so recovery was immediate. **Transition:** while `MIGALLERY_AVATAR_API_KEY` is unset
+  the service uses the legacy shared key and says so at WARN once at boot; never narrow a key before the
+  service holding it reads its own variable ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06),
+  order of operations in `infrastructure/MIGRATION.md`; [backlog](../backlog.d/p2-canari-uses-one-migallery-key-per-purpose.md)).
 - **The budget is 4 000 ms**, the number Le Cercle justified for the same endpoint. The four proxies
   of this one URL state the same budget rather than each inventing one.
 - **An absence is the common case, not the edge one** (the campaign's two accounts measure 40/40

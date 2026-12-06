@@ -1,5 +1,6 @@
 /// <reference types="jest" />
 
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { AvatarService } from './avatar.service';
@@ -14,7 +15,7 @@ jest.mock('axios');
  *
  * `dev.canari-emse.fr` deliberately has no MiGallery: `docker-compose.dev.yml` CUTS the URL rather
  * than inheriting production's gallery, which lives in another repository's estate, and says so in
- * a comment. So `MIGALLERY_API_KEY` is empty there and the constructor warns at startup, exactly as
+ * a comment. So `MIGALLERY_AVATAR_API_KEY` is empty there and the constructor warns at startup, exactly as
  * designed.
  *
  * What was not designed is what happened next. The unconfigured case returned `unavailable`, which
@@ -33,7 +34,7 @@ describe('AvatarService - an estate with no provider is not an outage', () => {
   function service(key: string): AvatarService {
     const config = {
       get: (name: string, fallback?: string) =>
-        name === 'MIGALLERY_API_KEY' ? key : (fallback ?? ''),
+        name === 'MIGALLERY_AVATAR_API_KEY' ? key : (fallback ?? ''),
     } as unknown as ConfigService;
     return new AvatarService(config);
   }
@@ -104,6 +105,42 @@ describe('AvatarService - an estate with no provider is not an outage', () => {
  * These assert the two halves of the repair: the version is KEPT, and the lapsed TTL spends a
  * conditional request rather than a download.
  */
+describe('AvatarService - one MiGallery key per purpose', () => {
+  const build = (env: Record<string, string>) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const svc = new AvatarService({
+      get: (name: string, fallback?: string) => env[name] ?? fallback ?? '',
+    } as unknown as ConfigService);
+    return { svc, warn };
+  };
+  const keyOf = (svc: AvatarService) => (svc as unknown as { avatarApiKey: string }).avatarApiKey;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reads MIGALLERY_AVATAR_API_KEY, never the shared one, when both are set', () => {
+    const { svc, warn } = build({
+      MIGALLERY_AVATAR_API_KEY: 'own',
+      MIGALLERY_API_KEY: 'shared',
+    });
+    expect(keyOf(svc)).toBe('own');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('treats an EMPTY own key as unset: legacy key used, WARN fires', () => {
+    const { svc, warn } = build({ MIGALLERY_AVATAR_API_KEY: '', MIGALLERY_API_KEY: 'shared' });
+    expect(keyOf(svc)).toBe('shared');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('using the shared legacy MIGALLERY_API_KEY');
+  });
+
+  it('falls back to the shared legacy key and WARNS once at boot', () => {
+    const { svc, warn } = build({ MIGALLERY_API_KEY: 'shared' });
+    expect(keyOf(svc)).toBe('shared');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('shared legacy MIGALLERY_API_KEY');
+  });
+});
+
 describe('AvatarService - a photo that changed, and one that did not', () => {
   const USER = 'e'.repeat(64);
   const TTL_MS = 60 * 60 * 1000;
@@ -111,7 +148,7 @@ describe('AvatarService - a photo that changed, and one that did not', () => {
   const service = () =>
     new AvatarService({
       get: (name: string, fallback?: string) =>
-        name === 'MIGALLERY_API_KEY' ? 'a-real-key' : (fallback ?? ''),
+        name === 'MIGALLERY_AVATAR_API_KEY' ? 'a-real-key' : (fallback ?? ''),
     } as unknown as ConfigService);
 
   const imageResponse = (body: string, etag?: string) => ({

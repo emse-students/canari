@@ -6,6 +6,13 @@ target: 1.9.1
 so narrowing it for one purpose breaks the other: on 2026-12-06 it was narrowed to `preview` and every
 avatar fetch got a 403 for 18 minutes ([the avatar proxy](../services/core-service.md#the-avatar-proxy)).
 
+**State (code shipped, owner steps owed).** The services read their own variables and fall back to the
+shared key with a boot WARN ([legacy-compatibility](../legacy-compatibility.md#the-shared-migallery-key-2026-12-06)).
+**Owed by the owner (a human gesture):** (1) create two keys in MiGallery's `/admin/api-keys`, `avatars`
+and `preview` reach; (2) set the GitHub secrets `MIGALLERY_AVATAR_API_KEY`, `MIGALLERY_PREVIEW_API_KEY`
+and `DEV_MIGALLERY_AVATAR_API_KEY`; (3) deploy; (4) delete the old key and its secrets, then the lead
+removes the fallback and this entry. Order in `infrastructure/MIGRATION.md`.
+
 **What closes it:**
 
 1. Two environment variables, `MIGALLERY_AVATAR_API_KEY` (core-service only) and
