@@ -1,8 +1,10 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
 import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
+import { actReasonBody, type ModerationActReason, type ReportReason } from './reasons';
 
 /**
  * A refusal from the moderation API, carrying the machine-readable discriminator the server sent.
@@ -22,9 +24,10 @@ export class ModerationApiError extends ApiRefusalError {
     status: number,
     /** The server's `code` field when it sent one, e.g. `ALREADY_REPORTED`. Null otherwise. */
     code: string | null,
-    message: string
+    message: string,
+    origin?: ResponseOrigin
   ) {
-    super(status, code, message);
+    super(status, code, message, { origin });
     this.name = 'ModerationApiError';
   }
 
@@ -66,6 +69,8 @@ export class ModerationApiError extends ApiRefusalError {
 /** Throws the typed {@link ModerationApiError} of a refused response; returns on an ok one. */
 async function throwIfRefused(res: Response): Promise<void> {
   if (res.ok) return;
+  // Read BEFORE the body is consumed below (it works from a clone).
+  const origin = await refusalOrigin(res);
   const details = await res.text().catch(() => '');
   let code: string | null = null;
   try {
@@ -75,10 +80,13 @@ async function throwIfRefused(res: Response): Promise<void> {
     // status still classifies, so this is a missing discriminator, not a failure to report.
     code = null;
   }
+  // WHO refused is read from the body too (`refusalOrigin`): the page takes a 404 on a comment delete
+  // as "already gone", which a proxy's or a firewall's page (even served as JSON) must never be.
   throw new ModerationApiError(
     res.status,
     code,
-    `moderation ${res.status}: ${details || res.statusText}`
+    `moderation ${res.status}: ${details || res.statusText}`,
+    origin
   );
 }
 
@@ -255,10 +263,14 @@ export async function reviewReport(
 }
 
 /** Mutes a user. Requires MODERATE flag or global admin. */
-export async function muteUser(userId: string, reason?: string): Promise<MutedUser> {
+export async function muteUser(
+  userId: string,
+  reason?: string,
+  reasonCode?: ReportReason
+): Promise<MutedUser> {
   return request<MutedUser>(`/api/moderation/${userId}/mute`, {
     method: 'POST',
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify({ reason, reasonCode }),
   });
 }
 
@@ -332,7 +344,10 @@ export interface ModerationJournalRow {
   actorName: string | null;
   targetUserId: string | null;
   targetUserName: string | null;
+  /** The stored reason string - LEGACY: builds before 1.9.0 draw it as text ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). */
   reason: string | null;
+  /** The reason as the server split it: a reason-list code and the moderator's words. */
+  reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;
 }
 
@@ -375,13 +390,14 @@ export async function clearReportedNickname(reportId: string): Promise<{ cleared
   return answer;
 }
 
-/** Deletes a reported comment by id (moderator). */
+/** Deletes a reported comment by id (moderator), with the optional reason the comment's writers read. */
 export async function deleteReportedComment(
-  commentId: string
+  commentId: string,
+  why?: ModerationActReason
 ): Promise<{ postId: string; removedIds: string[]; tombstoneIds: string[] }> {
   const removed = await request<{ postId: string; removedIds: string[]; tombstoneIds: string[] }>(
     `/api/moderation/comments/${commentId}/delete`,
-    { method: 'POST' }
+    { method: 'POST', body: actReasonBody(why) }
   );
   // Its reports are closed with it: the admin badges are asked again now.
   void loadAdminQueueCounts();

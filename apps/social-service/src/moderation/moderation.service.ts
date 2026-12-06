@@ -56,6 +56,7 @@ import {
   staffCapacity,
   type JournalRow,
 } from './moderation-journal';
+import { composeActReason } from './moderation-notice';
 
 /** The `posts` columns `readPostOpenVerdict` reads, from a row aliased `p`. */
 const OPENABLE_POST_COLUMNS = `p.id, p."authorId", p."associationId", p.anonymous,
@@ -1131,7 +1132,9 @@ export class ModerationService {
     userId: string,
     mutedBy: string,
     reason?: string,
-    isGlobalAdmin = false
+    isGlobalAdmin = false,
+    /** A code of the reason list: journaled with the words (`composeActReason`), never stored as the muted person's message. */
+    reasonCode?: string
   ): Promise<UserModeration> {
     // ONE statement keyed by the user's unique index, never a read then a save: there is no copy
     // of the record to go stale, and two first mutes cannot both insert. A mute row keeps only its
@@ -1166,7 +1169,9 @@ export class ModerationService {
         capacity: staffCapacity(isGlobalAdmin),
         actorId: mutedBy,
         target: { kind: 'user', id: userId },
-        reason,
+        // A mute with no code journals the free text byte for byte, as before: builds before 1.9.0
+        // draw the raw string.
+        reason: reasonCode ? composeActReason(reasonCode, reason) : reason,
         ...(startsTheMute ? {} : { told: [] }),
       });
       return row;
@@ -1281,7 +1286,8 @@ export class ModerationService {
   async deleteCommentById(
     commentId: string,
     mayRemove: (c: RemovableComment) => boolean,
-    actor: { userId: string; isGlobalAdmin: boolean }
+    actor: { userId: string; isGlobalAdmin: boolean },
+    reason?: string
   ): Promise<{ postId: string; removedIds: string[]; tombstoneIds: string[] }> {
     const postId = await this.findPostIdForComment(commentId);
     if (!postId) throw new NotFoundException('Comment not found');
@@ -1299,6 +1305,7 @@ export class ModerationService {
         target: { kind: 'comment', id: commentId, postId },
         // Every writer whose comment this delete takes is told (decision 14), the actor excepted.
         told: rowsReleasedBy(planned).map((c) => c.userId),
+        reason,
       });
       return { next: planned.comments, result: planned };
     });

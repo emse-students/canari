@@ -108,14 +108,21 @@ const REASON_LABEL: Readonly<Record<ReportReason, () => string>> = {
   other: m.moderation_reason_other,
 };
 
-/** The reason line: the code's label and the moderator's words, either or both; null when neither. */
-export function moderationReasonLine(n: ModerationNoticeMeta): string | null {
+/**
+ * A reason's words: the code's label and the moderator's note, either or both; null when neither. ONE
+ * implementation for the notice and the journal list, so a code is never shown raw.
+ */
+export function moderationReasonParts(code: string | null, note: string | null): string | null {
   const label =
-    n.reason && Object.hasOwn(REASON_LABEL, n.reason)
-      ? REASON_LABEL[n.reason as ReportReason]()
-      : null;
-  const parts = [label, n.note ? m.notif_moderation_note({ note: n.note }) : null].filter(
+    code && Object.hasOwn(REASON_LABEL, code) ? REASON_LABEL[code as ReportReason]() : null;
+  const parts = [label, note ? m.notif_moderation_note({ note }) : null].filter(
     (p): p is string => p !== null
   );
-  return parts.length > 0 ? m.notif_moderation_reason({ reason: parts.join(' ') }) : null;
+  return parts.length > 0 ? parts.join(' ') : null;
+}
+
+/** The reason line of a notice; null when neither a code nor words were given. */
+export function moderationReasonLine(n: ModerationNoticeMeta): string | null {
+  const parts = moderationReasonParts(n.reason, n.note);
+  return parts ? m.notif_moderation_reason({ reason: parts }) : null;
 }

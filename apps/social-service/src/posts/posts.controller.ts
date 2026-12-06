@@ -43,6 +43,8 @@ import {
   WithdrawPostDto,
   MarkNotificationsReadDto,
 } from './dto/post.dto';
+import { ModerationActReasonDto } from '../moderation/dto/moderation.dto';
+import { composeActReason } from '../moderation/moderation-notice';
 import { RouteParams } from '../common/route-params';
 
 /** The queue's withdrawals per signed-in user per minute: a long queue deleted at once fits, a loop does not. */
@@ -429,9 +431,13 @@ export class PostsController {
   deletePost(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
-    @Param('postId') postId: string
+    @Param('postId') postId: string,
+    @Body() body?: ModerationActReasonDto
   ) {
-    return this.service.deletePost(postId, xUserId, xGlobalAdmin === 'true');
+    // The reason is a moderator's: `deletePost` journals it only for a moderator's delete.
+    return this.service.deletePost(postId, xUserId, xGlobalAdmin === 'true', {
+      reason: composeActReason(body?.reason, body?.note),
+    });
   }
 
   /**
@@ -704,13 +710,15 @@ export class PostsController {
   async hidePost(
     @Headers('x-user-id') xUserId: string,
     @Headers('x-global-admin') xGlobalAdmin: string | undefined,
-    @Param('postId') postId: string
+    @Param('postId') postId: string,
+    @Body() body?: ModerationActReasonDto
   ) {
     await this.assertModeratesPost(xUserId, xGlobalAdmin, postId);
-    return this.service.hidePostByModeration(postId, {
-      userId: xUserId,
-      isGlobalAdmin: xGlobalAdmin === 'true',
-    });
+    return this.service.hidePostByModeration(
+      postId,
+      { userId: xUserId, isGlobalAdmin: xGlobalAdmin === 'true' },
+      composeActReason(body?.reason, body?.note)
+    );
   }
 
   /** Restores a moderation-hidden post back to the public feed. Content moderators. */

@@ -1891,6 +1891,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           capacity: 'moderator',
           actorId: 'seMod',
           target: { kind: 'post', id: P.seStudentPost },
+          // A hide's reason in the shape `composeActReason` writes (decision 14).
+          reason: 'harassment: said more',
         },
         {
           act: 'post_unmasked',
@@ -1972,6 +1974,17 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       expect(notices[1].text).toBe('spam');
       expect(notices[1].meta.reason).toBe('spam');
       expect(notices[0].meta.openable).toBe(true);
+      // A given reason reaches the notice as its code and the moderator's words; an absent one leaves both empty.
+      expect([notices[0].text, notices[0].meta.reason, notices[0].meta.note]).toEqual([
+        'harassment',
+        'harassment',
+        'said more',
+      ]);
+      expect([notices[2].text, notices[2].meta.reason, notices[2].meta.note]).toEqual([
+        '',
+        null,
+        null,
+      ]);
       // THE RED LINE, asserted on the stored rows: nothing names the person who acted.
       for (const n of notices) {
         expect(n.type).toBe('moderation_notice');
@@ -2247,9 +2260,17 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         targetUserId: 'gaStudent',
         targetUserName: 'gaStudent',
         reason: 'spam',
+        reasonParts: { code: 'spam', note: null },
       });
       const hide = rows.find((r) => r.act === 'post_hidden' && r.actorId === 'seMod')!;
-      expect(hide).toMatchObject({ targetUserId: null, targetUserName: null });
+      // The read splits the stored reason ONCE (`splitReason`): the client never parses a string.
+      expect(hide).toMatchObject({
+        targetUserId: null,
+        targetUserName: null,
+        // The stored string stays beside the split: builds that draw it as text still read it.
+        reason: 'harassment: said more',
+        reasonParts: { code: 'harassment', note: 'said more' },
+      });
       const unmask = rows.find((r) => r.act === 'post_unmasked')!;
       expect(unmask).toMatchObject({ placeName: 'clubSe' });
     });
