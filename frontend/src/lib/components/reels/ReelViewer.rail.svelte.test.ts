@@ -170,16 +170,17 @@ it("a conversation's reel (no reader) has the tools but no social action", async
   expect(q('[data-reel-rail-sound]')).not.toBeNull();
 });
 
-it('orders the rail: heart, comments, share, download under share, sound under that', async () => {
+it('orders the rail: heart, comments, share, download under share, information, sound under that', async () => {
   await render(post('a'), 'alice');
   const keys = [...document.querySelectorAll('[data-reel-rail] button')].map(
-    (b) => [...b.attributes].find((a) => /^data-reel-(rail-|save)/.test(a.name))?.name
+    (b) => [...b.attributes].find((a) => /^data-reel-(rail-|save|info)/.test(a.name))?.name
   );
   expect(keys).toEqual([
     'data-reel-rail-heart',
     'data-reel-rail-comments',
     'data-reel-rail-send',
     'data-reel-save',
+    'data-reel-info',
     'data-reel-rail-sound',
   ]);
 });

@@ -18,7 +18,7 @@ import { mediaUrl } from '$lib/utils/apiUrl';
 import { saveBlobAs } from '$lib/utils/fileDownload';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { GalleryError, hasNativeGallery, saveVideoToGallery } from './gallery';
-import { fullScreenMediaListOf } from './fullScreenPost';
+import { fullScreenMediaKindOf, fullScreenMediaListOf } from './fullScreenPost';
 
 /** What a save came to: in the gallery, refused gallery access, downloaded, or a dialog cancelled. */
 export type ReelSaveOutcome = 'saved' | 'denied' | 'downloaded' | 'cancelled';
@@ -79,6 +79,31 @@ export function savedMediaOf(
 }
 
 /**
+ * The file a saved PICTURE gets: the name it was posted under when it has one (what the media
+ * viewer's Download always offered), else its day, a short id and its place, with the extension its
+ * mime names.
+ */
+export function pictureFileName(
+  reel: Pick<SaveableReel, 'id' | 'createdAt' | 'media' | 'images' | 'mediaIndex'>
+): string {
+  const ref = savedMediaOf(reel);
+  if (ref?.fileName) return ref.fileName;
+  const ext = PICTURE_EXTENSIONS[(ref?.mimeType ?? '').split(';')[0].trim().toLowerCase()] ?? 'jpg';
+  const place = reel.mediaIndex !== undefined ? `-${reel.mediaIndex + 1}` : '';
+  return `canari-photo-${reel.createdAt.slice(0, 10)}-${reel.id.slice(0, 8)}${place}.${ext}`;
+}
+
+const PICTURE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+
+/**
  * Whether the platform's gallery can take this video. Photos on iOS reads no WebM; everything else
  * (Android's gallery, the browser's download) takes what it is given. The rail hides the save for a
  * video this says no to, rather than offering a save that fails.
@@ -132,13 +157,17 @@ export async function saveReel(
 ): Promise<ReelSaveOutcome> {
   const ref = savedMediaOf(reel);
   if (!ref) throw new GalleryError('failed', `reel ${reel.id} carries no video`);
-  const name = reelFileName(reel);
+  // A PICTURE (owner, 2026-11-26: the viewer that replaced `MediaLightbox` keeps its Download) goes
+  // through the same `saveBlobAs` the lightbox's Download did, under its own name; only a video has
+  // the phone's gallery path.
+  const picture = fullScreenMediaKindOf(ref) === 'photo';
+  const name = picture ? pictureFileName(reel) : reelFileName(reel);
   const { mime } = savedVideoType(ref.mimeType);
-  console.debug(`[reel-save] ${reel.id} as ${name} (${mime})`);
+  console.debug(`[reel-save] ${reel.id} as ${name} (${picture ? 'picture' : mime})`);
   const url = await deps.acquire(ref, mediaUrl());
   try {
     const blob = await deps.readBlob(url);
-    if (deps.hasNativeGallery()) {
+    if (!picture && deps.hasNativeGallery()) {
       return await deps.saveToGallery(blob, name, mime);
     }
     return (await deps.saveBlobAs(blob, name)) ? 'downloaded' : 'cancelled';
