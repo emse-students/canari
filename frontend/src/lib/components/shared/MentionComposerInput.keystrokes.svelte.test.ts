@@ -107,26 +107,26 @@ function mountComposer() {
 }
 
 it('types "salut @" one key at a time: the picker opens, nothing loops', async () => {
-  const { app, target, editor } = mountComposer();
+  const { app, editor } = mountComposer();
   for (const ch of 'salut @') typeChar(editor, ch);
   await settle();
   expect(errors).toEqual([]);
   expect(asked).toContain('/api/users/me/blocks');
   expect(asked).toContain('/api/users/batch');
   // Both members are offered once the batch named the second one.
-  expect(target.querySelectorAll('[data-mention-suggestion]').length).toBe(2);
+  expect(document.querySelectorAll('[data-mention-suggestion]').length).toBe(2);
   unmount(app);
 });
 
 it('types "a@b." one key at a time: the picker opens on "b", closes on ".", nothing loops', async () => {
-  const { app, target, editor } = mountComposer();
+  const { app, editor } = mountComposer();
   for (const ch of 'a@b') typeChar(editor, ch);
   await settle();
-  expect(target.querySelectorAll('[data-mention-suggestion]').length).toBe(1);
+  expect(document.querySelectorAll('[data-mention-suggestion]').length).toBe(1);
   typeChar(editor, '.');
   await settle();
   expect(errors).toEqual([]);
-  expect(target.querySelectorAll('[data-mention-suggestion]').length).toBe(0);
+  expect(document.querySelectorAll('[data-mention-suggestion]').length).toBe(0);
   unmount(app);
 });
 
@@ -161,6 +161,6 @@ it('with no roster, an answer that lands after the mention ended opens nothing',
   await settle();
   expect(errors).toEqual([]);
   expect(asked).toContain('/api/users/search');
-  expect(target.querySelectorAll('[data-mention-suggestion]').length).toBe(0);
+  expect(document.querySelectorAll('[data-mention-suggestion]').length).toBe(0);
   unmount(app);
 });
