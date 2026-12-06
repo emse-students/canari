@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const goto = vi.hoisted(() => vi.fn());
+const goto = vi.hoisted(() => vi.fn((_: string) => Promise.resolve()));
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p }));
 
@@ -28,6 +28,15 @@ describe('openHeldConversation and the message jump', () => {
   it('asks nothing for a plain open, and cancels an older unlanded ask', () => {
     openHeldConversation('conv-a', 'msg-7');
     openHeldConversation('conv-a');
+    expect(takeMessageJump('conv-a')).toBeNull();
+  });
+
+  it('drops the ask when the navigation fails, so a later entry is not jumped to a stale message', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    goto.mockImplementationOnce(() => Promise.reject(new Error('nav failed')));
+    openHeldConversation('conv-a', 'msg-7');
+    await Promise.resolve();
+    await Promise.resolve();
     expect(takeMessageJump('conv-a')).toBeNull();
   });
 });

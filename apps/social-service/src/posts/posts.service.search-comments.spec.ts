@@ -54,27 +54,58 @@ describe('PostsService.searchComments', () => {
     expect(postsCall(query)).toBeUndefined();
   });
 
-  it('carries the post audience of the post search, at the viewer placeholder', async () => {
+  const flat = (sql: string) => sql.replace(/\s+/g, ' ').trim();
+
+  /**
+   * The audience fragment exactly as the service's own builder writes it, rebuilt with the same
+   * binding order the comment search follows (`%words%` first, the blocked ids next when any, then
+   * what the builder binds), so the placeholders are compared, not normalised away.
+   */
+  function expectedAudience(service: PostsService, blocked: string[]) {
+    const params: unknown[] = ['%gala%'];
+    const bind = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    const blockedParam = blocked.length > 0 ? Number(bind(blocked).slice(1)) : null;
+    const readable = (
+      service as unknown as { readableByReaderSql: (b: typeof bind, r: object) => string }
+    ).readableByReaderSql(bind, {
+      viewerUserId: 'viewer-1',
+      isAdmin: false,
+      promoCutoff: null,
+      blockedIds: blocked,
+      blockedParam,
+      withReplays: false,
+    });
+    // The viewer is bound once more after it, for the withheld-comments rule.
+    return { readable: flat(readable), viewerParam: bind('viewer-1'), blockedParam };
+  }
+
+  it('carries the post audience of the post search, byte for byte at its placeholders', async () => {
     const { service, query } = makeService();
     await service.searchComments('gala', 20, 0, { viewerUserId: 'viewer-1' });
     const [sql, params] = postsCall(query);
-    // The audience predicate is the post search's: the very fragment, whatever the placeholder.
-    const audience = postVisibleToViewerSql('posts', '$X')
-      .replace(/\s+/g, ' ')
-      .split('$X')[0]
-      .slice(0, 80);
-    expect(sql.replace(/\s+/g, ' ')).toContain(audience);
-    expect(sql).toContain('hiddenByModeration');
+    const { readable, viewerParam } = expectedAudience(service, []);
+    // The audience sits between the schedule rule and the ORDER BY: exactly this text.
+    const start = flat(sql).indexOf('<= NOW()) ') + '<= NOW()) '.length;
+    const end = flat(sql).indexOf(' ORDER BY');
+    expect(flat(sql).slice(start, end)).toBe(readable);
+    // The audience predicate is the post search's own, at the viewer placeholder it bound.
+    expect(readable).toContain(flat(postVisibleToViewerSql('posts', '$2')));
     expect(sql).toContain('"scheduledAt"');
-    expect(params).toContain('viewer-1');
+    expect(params).toEqual(['%gala%', 'viewer-1', 'viewer-1', 20, 0]);
+    expect(viewerParam).toBe('$3');
   });
 
-  it('withholds a named read-grant reader the comments, and tombstones and hidden ones', async () => {
+  it('withholds a named read-grant reader the comments, and tombstones and hidden ones, exactly', async () => {
     const { service, query } = makeService();
     await service.searchComments('gala', 20, 0, { viewerUserId: 'viewer-1' });
     const [sql] = postsCall(query);
-    const flat = (s: string) => s.replace(/\$\d+/g, '$N').replace(/\s+/g, ' ');
-    expect(flat(sql)).toContain(flat(commentsWithheldFromViewerSql('posts', '$1')));
+    const { viewerParam } = expectedAudience(service, []);
+    expect(flat(sql)).toContain(
+      `AND NOT ${flat(commentsWithheldFromViewerSql('posts', viewerParam))}`
+    );
     expect(flat(sql)).toContain(flat(commentSearchableSql(null)));
   });
 

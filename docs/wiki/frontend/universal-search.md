@@ -302,6 +302,14 @@ history into memory until the message is held, then scrolls to it and outlines i
 (`onNavigateToMessage` is unwired), which is why the search path, not that one, is reused. The ask is
 never persisted: a reload drops it.
 
+**An ask that is never taken dies by an event, never a clock.** Taken by its entry; replaced by a plain
+open; dropped when `goto` fails (`openHeldConversation`); dropped when the reader navigates to a page
+that is neither `/chat` nor `/communities` (`clearMessageJumpWhenLeavingChat`, `MainChatPage`'s
+`beforeNavigate` - a salon hit searched from `/chat` moves between the two and keeps it); dropped at
+sign-out (`endSessionImpl`). The paging loop stops when the open conversation changes under it. The two
+search routes cap the words (200 characters) and the offset (1000): `posts.controller.search-routes.spec.ts`
+reaches them over real HTTP, `comment-search.integration.spec.ts` proves the audience on PostgreSQL.
+
 ## What is left
 
 - **The phone reading**: on [the entry](../backlog.d/universal-search.md) (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).

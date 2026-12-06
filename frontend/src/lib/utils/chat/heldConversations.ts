@@ -191,5 +191,10 @@ export function openHeldConversation(id: string, messageId?: string): void {
   else clearMessageJump();
   requestConversationOpening(id, sessionStorage);
   // A salon lives under /communities, a conversation under /chat.
-  void goto(resolve(chatDeepLinkRoute(id)));
+  goto(resolve(chatDeepLinkRoute(id))).catch((err: unknown) => {
+    // The navigation failed, so the conversation will not be entered: an ask left behind would
+    // jump a LATER entry of this conversation (a chat-list click) to a stale message.
+    console.warn('[JUMP] the navigation failed, the ask is dropped', err);
+    clearMessageJump();
+  });
 }

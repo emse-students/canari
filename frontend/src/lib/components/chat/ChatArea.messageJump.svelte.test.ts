@@ -46,7 +46,7 @@ const message = (id: string, second: number, content: string) => ({
 
 const HIGHLIGHT = 'chat-message-jump-highlight';
 
-function setup(opts: { older?: boolean } = {}) {
+function setup(opts: { older?: boolean; switchAway?: boolean } = {}) {
   const convs = useConversations();
   const base = {
     id: 'alice',
@@ -62,6 +62,12 @@ function setup(opts: { older?: boolean } = {}) {
   } as never);
   convs.selectConversation('alice', 'tap');
   const onLoadOlderMessages = vi.fn(async () => {
+    if (opts.switchAway) {
+      // The reader opens ANOTHER conversation while the page is loading; the store has more.
+      convs.conversations.set('bob', { ...base, id: 'bob', name: 'bob', messages: [] } as never);
+      convs.selectConversation('bob', 'tap');
+      return true;
+    }
     // One page of older history lands in the conversation, and the store has no more.
     convs.conversations.set('alice', {
       ...base,
@@ -87,7 +93,7 @@ function setup(opts: { older?: boolean } = {}) {
       onMessageChange: () => {},
       onSend: () => {},
       onInviteMembers: () => {},
-      ...(opts.older ? { onLoadOlderMessages } : {}),
+      ...(opts.older || opts.switchAway ? { onLoadOlderMessages } : {}),
     } as never,
   });
   flushSync();
@@ -134,6 +140,20 @@ describe('a message hit opens the conversation at the message', () => {
     const s = setup();
     try {
       await new Promise((r) => setTimeout(r, 50));
+      expect(s.highlighted()).toBe('');
+    } finally {
+      s.dispose();
+    }
+  });
+
+  it('stops paging when the reader opens another conversation meanwhile', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    requestMessageJump('alice', 'm0');
+    const s = setup({ switchAway: true });
+    try {
+      await vi.waitFor(() => expect(s.onLoadOlderMessages).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 100));
+      expect(s.onLoadOlderMessages).toHaveBeenCalledTimes(1);
       expect(s.highlighted()).toBe('');
     } finally {
       s.dispose();

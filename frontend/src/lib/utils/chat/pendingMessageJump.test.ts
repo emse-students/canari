@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearMessageJump, requestMessageJump, takeMessageJump } from './pendingMessageJump';
+import {
+  clearMessageJump,
+  clearMessageJumpWhenLeavingChat,
+  requestMessageJump,
+  takeMessageJump,
+} from './pendingMessageJump';
 
 afterEach(() => {
   clearMessageJump();
@@ -27,5 +32,24 @@ describe('pendingMessageJump', () => {
     requestMessageJump('conv-b', 'msg-2');
     expect(takeMessageJump('conv-a')).toBeNull();
     expect(takeMessageJump('conv-b')).toBe('msg-2');
+  });
+});
+
+describe('clearMessageJumpWhenLeavingChat', () => {
+  it.each(['/posts', '/', '/settings/profile', null, undefined])(
+    'drops the ask when the reader goes to %s',
+    (to) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      requestMessageJump('conv-a', 'msg-1');
+      clearMessageJumpWhenLeavingChat(to);
+      expect(takeMessageJump('conv-a')).toBeNull();
+    }
+  );
+
+  it.each(['/chat', '/communities', '/communities/abc'])('keeps the ask for %s', (to) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    requestMessageJump('conv-a', 'msg-1');
+    clearMessageJumpWhenLeavingChat(to);
+    expect(takeMessageJump('conv-a')).toBe('msg-1');
   });
 });

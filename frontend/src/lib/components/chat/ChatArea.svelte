@@ -1644,6 +1644,9 @@
    * (bounded). Lets a full-history search result that lives far up the timeline be reached.
    */
   async function navigateToMessageEnsureLoaded(messageId: string) {
+    // The loop awaits network pages: the reader may open another conversation meanwhile, and the
+    // pages (and the scroll) must not keep running against the one that replaced it.
+    const startedIn = conversation?.id;
     let attempts = 0;
     while (
       onLoadOlderMessages &&
@@ -1653,8 +1656,16 @@
       const hasMore = await onLoadOlderMessages();
       attempts++;
       await tick();
+      if (conversation?.id !== startedIn) {
+        Log.d(
+          'chat.jumpToMessage',
+          `stopped paging: the open conversation changed (${attempts} page(s))`
+        );
+        return;
+      }
       if (!hasMore) break;
     }
+    if (conversation?.id !== startedIn) return;
     await navigateToMessage(messageId);
   }
 

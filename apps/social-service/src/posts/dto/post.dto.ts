@@ -394,12 +394,30 @@ export class PostPageQueryDto {
   offset?: number;
 }
 
-/** `GET /posts/search`: the words, and the page. */
-export class SearchPostsQueryDto extends PostPageQueryDto {
+/** The longest search words a search route reads: a longer string is a 400, never a scan key. */
+export const SEARCH_QUERY_MAX_LENGTH = 200;
+
+/** The deepest offset a search page may start at: past it the answer is a 400, not a scan. */
+export const SEARCH_OFFSET_MAX = 1000;
+
+/** The words and the page every search route shares, both bounded. */
+export class SearchPageQueryDto extends PostPageQueryDto {
   @IsOptional()
   @IsString()
+  @MaxLength(SEARCH_QUERY_MAX_LENGTH)
   q?: string;
 
+  /** Re-declared with a ceiling: an ILIKE search pages by offset, so a deep one reads every row before it. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(SEARCH_OFFSET_MAX)
+  offset?: number;
+}
+
+/** `GET /posts/search`: the words, and the page. */
+export class SearchPostsQueryDto extends SearchPageQueryDto {
   /** Only this person's personal, non-anonymous posts (owner, 2026-11-19). */
   @IsOptional()
   @IsString()
@@ -413,11 +431,7 @@ export class SearchPostsQueryDto extends PostPageQueryDto {
 }
 
 /** `GET /posts/search/comments`: the words, and the page. */
-export class SearchCommentsQueryDto extends PostPageQueryDto {
-  @IsOptional()
-  @IsString()
-  q?: string;
-}
+export class SearchCommentsQueryDto extends SearchPageQueryDto {}
 
 /**
  * `GET /posts/published-by`: the posts of ONE publisher, for its profile (`published-by.ts`) -

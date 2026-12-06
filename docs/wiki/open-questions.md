@@ -557,9 +557,12 @@ holder rather than merely re-asking the same agreeing peers - is the part still 
 
 **Raised 2026-09-29, when the defect it caused was closed.** Rejoining a key group with the same key pair removes the device's own first leaf. That is how the PC's salon went blank ([channel-encryption §22.2](protocols/channel-encryption.md#222-a-key-group-held-with-its-own-leaf-removed-is-not-held---fixed-2026-09-29)). Since `v0.18.30`, a device in that state re-joins as soon as it loads, so the consequence is repaired. The cause of the double join is not. The candidates are the "externalJoin FAILED to checkpoint - a reload before the next write would rejoin" warning, or two tabs joining before the leader lock settled. **What would settle it**: a second commit from one device on one key group within minutes, read from `mls_commit_log` (`senderDeviceId`, `baseEpoch`, `createdAt`), together with that device's console from the same load.
 
-### DECISION OWED - `user_dismissed_group` grows one row per manual delete, for ever
+### `user_dismissed_group` grows one row per manual delete, for ever - DECIDED (owner, 2026-12-06)
 
 **Raised 2026-08-27** (876 rows for one account, put there by the campaign). Nothing reads it in bulk, so it is no incident, but it is an unbounded table nobody has decided about. A row may only go once no device of that user can still hold the group: the group's own purge (`cleanupSoftDeletedGroups`) is the natural moment, and whether it should take the dismissals with it is the decision.
+
+**DECIDED (owner, 2026-12-06): the rows go with the group's purge** (`cleanupSoftDeletedGroups`). Backlog:
+[the dismissals leave with the group's purge](backlog.d/p3-user-dismissed-group-rows-leave-with-the-groups-purge.md).
 
 ### Is a Remove meant to be durable against a later re-add?
 
@@ -616,7 +619,7 @@ case (one person, two devices, one call) nobody asked for. Recorded in
 to end is [a backlog entry](backlog.d/group-calls-one-device-per-user.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
-## Whether the three legal documents should be localized at all
+## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)
 
 **Parked because it is a legal question wearing a coding rule's clothes.** This repo's standing rule
 is that every user-visible string goes through Paraglide, and the terms of use, the privacy policy
@@ -639,6 +642,11 @@ binding text. Only the first costs nothing.
 
 **What must NOT happen is a session "fixing the lint" by machine-translating them.** That is the
 failure mode this entry exists to prevent.
+
+**DECIDED (owner, 2026-12-06): French only, and the French text alone governs.** In English the app shows a
+short note saying so; a non-contractual summary is possible later. The bodies stay out of Paraglide, and the
+note is a Paraglide string. Backlog:
+[the English note on the legal pages](backlog.d/p3-the-english-note-says-the-legal-texts-are-french-only.md).
 
 ## DECIDED 2026-11-14 by the owner ("Oui, par campus") - an institution's Personnel public reaches every staff account of its campuses
 
@@ -684,13 +692,17 @@ account with no membership, grant or follow.
 has exactly the posts' meaning ([as built](profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)),
 so one answer settles both, and widening would add the same disjunct to `eventVisibleToUserSql`.
 
-## Should the privacy policy describe named readers? (parked 2026-11-15)
+## Should the privacy policy describe named readers? - DECIDED (owner, 2026-12-06)
 
 The privacy policy (`frontend/src/routes/legal/privacy/+page.svelte`) does not describe named readers at
 all - neither the read grants of 2026-10-07 nor the comments switch that narrows them. The register row
 C5 already says what they read ([register](compliance/register-of-processing.md)). Whether the public
 policy should say it too is the owner's call. Moved here when its reading entry was deleted on the
 owner's decision of 2026-11-15 ("Supprimer cette lecture"), so the question is not lost with it.
+
+**DECIDED (owner, 2026-12-06): YES, one sentence, and the policy changes with register row C5** (the register
+and the policy are one change, [register](compliance/register-of-processing.md)). Backlog:
+[the privacy policy names the named readers](backlog.d/p3-the-privacy-policy-names-the-named-readers.md).
 
 ## A native line naming a conversation this device no longer stores (parked 2026-11-22)
 
@@ -727,7 +739,7 @@ a stable, which is refused unless dev served that alpha. First applied to migrat
 line for a backfill of user data) ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01),
 [decisions](decisions/owner-decisions-of-2026-11-03-evening.md)).
 
-## Should the media cache's sole copies count against its cap? (parked 2026-11-28)
+## Should the media cache's sole copies count against its cap? - DECIDED (owner, 2026-12-06)
 
 **The facts** ([media-service](services/media-service.md#why-a-device-stays-over-its-cap-and-what-the-log-says-about-it-2026-11-28)):
 on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
@@ -741,6 +753,13 @@ budget: the cap bounds only the copies it may evict, so the cache can reach the 
 copies, which only shrink. (c) Keep (a), and skip the write of a copy the cap would evict at once
 (the same outcome, without the write and the delete). The member's pick means a different thing
 under (b), so it is the owner's to choose; nothing is built.
+
+**DECIDED (owner, 2026-12-06): the device asks the server, in the background, whether it still holds each sole
+copy.** A confirmed copy becomes evictable; an unconfirmed one stays outside the cap. A copy the server no
+longer has is REPORTED (an accusing log), never silently dropped. A sole copy is never evicted blindly
+(principle 2). The owner also asked how this stays bounded once the server's own copies expire; the
+measurement is in progress. Backlog:
+[the media cache confirms its sole copies with the server](backlog.d/p2-the-media-cache-confirms-its-sole-copies-with-the-server.md).
 
 
 ## A re-seal superseded on its retry (parked 2026-12-02, principle 2)
@@ -761,7 +780,7 @@ once the old key is persisted wrapped under the new key, the reload loses nothin
 recommended path; nothing is built here.
 
 
-## What does a formation spanning two campuses mean for its spaces? (parked 2026-11-30)
+## What does a formation spanning two campuses mean for its spaces? - DECIDED (owner, 2026-12-06)
 
 **The question** (G5, WP-D1b of [spaces-and-audiences-reform](spaces-and-audiences-reform.md)): the campus and
 formation admin would turn `SPACE_FORMATIONS` / `SPACE_CAMPUSES` and the CHECK constraints of migrations 071 and
@@ -771,7 +790,10 @@ model and costs rows; the second changes who validates and who is in an audience
 *"peu utile mais on sait jamais"*; nothing is built, and the schema change is a held migration.
 Backlog: [the campus and formation admin](backlog.d/p3-the-campus-and-formation-admin.md).
 
-## Is a community's own moderation journaled? (parked 2026-12-02)
+**DECIDED (owner, 2026-12-06): one space per campus, with a BDE each - today's model, no schema change for it.**
+The admin, when built, adds rows to the lists; it does not change what a space is.
+
+## Is a community's own moderation journaled? - DECIDED (owner, 2026-12-06)
 
 **The question** (the lead, building the moderation journal, decision 13): a community's own
 moderators clear a member's nickname or remove a message inside their community; decision 9 says each
@@ -780,6 +802,10 @@ community. Today those acts are NOT journaled; the platform admin's clear of a r
 Journaling them would need a fourth peer set (the community's moderators) and a place kind the table
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
+
+**DECIDED (owner, 2026-12-06): YES, a journal per community that its co-moderators read** (decision 13 of
+[moderation-authority](moderation-authority.md#the-journal-and-the-notice)). Backlog:
+[a community's own moderation is journaled](backlog.d/p2-a-communitys-own-moderation-is-journaled-for-its-co-moderators.md).
 
 ## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
 
