@@ -1,4 +1,4 @@
-import { RowRefusedError } from './rowWriteFailure';
+import { ConversationRefusedError, isRowRefusal, RowRefusedError } from './rowWriteFailure';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -978,9 +978,24 @@ export class IndexedDbStorage implements IStorage {
   async saveConversation(conv: ConversationMeta): Promise<void> {
     return this.transact(['conversations', STORE_META], 'readwrite', (tx, resolve, reject) => {
       const store = tx.objectStore('conversations');
+      // A VALUE THE STORE CANNOT TAKE is refused synchronously by the `put`: typed here, at the
+      // request, as the message writes type theirs - the same row is refused at every retry.
+      const put = (record: ConversationMeta): void => {
+        try {
+          store.put(record);
+        } catch (e) {
+          const name = (e as { name?: unknown } | null)?.name;
+          tx.abort();
+          reject(
+            typeof name === 'string' && isRowRefusal(name)
+              ? new ConversationRefusedError(conv.id, name, e)
+              : e
+          );
+        }
+      };
       this.clearDeletedMarkInTransaction(tx, conv);
       if (typeof conv.localReadSeed === 'number') {
-        store.put(conv);
+        put(conv);
       } else {
         // THE SEED STATE IS KEPT, NOT ERASED, by a caller that does not state it - the same rule as
         // SQLite's `CONVERSATION_LOCAL_READ_SEED_VALUE`: what the row holds (what the v14 migration
@@ -990,7 +1005,7 @@ export class IndexedDbStorage implements IStorage {
         read.onsuccess = () => {
           const held = read.result as ConversationMeta | undefined;
           const { localReadSeed: _unstated, ...rest } = conv;
-          store.put(
+          put(
             held
               ? {
                   ...rest,

@@ -35,7 +35,8 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   resetReAddCooldowns: vi.fn(),
 }));
 
-import { setupMessageHandler, SYSTEM_EVENTS_OWING_THEIR_ROW } from './setupMessageHandler';
+import { setupMessageHandler } from './setupMessageHandler';
+import { SYSTEM_EVENTS_OWING_THEIR_ROW } from './systemEventsOwingTheirRow';
 import { requestReAdd } from '$lib/utils/chat/recovery';
 import { encodeAppMessage, mkCallHangup, mkReaction, mkSystem, mkText } from '$lib/proto/codec';
 import type { IncomingDeliveryMeta } from '../incomingDelivery';
