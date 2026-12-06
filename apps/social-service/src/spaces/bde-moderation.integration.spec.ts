@@ -825,19 +825,21 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         ]);
         marking = queues.markSeen('seMod', false, 'moderation', [racing]);
         // Wait until the marking is blocked on the row, read from the server for THIS pool's sessions
-        // only, ending in a named failure (never a clock, never the whole database).
+        // only, ending in a named failure (never a clock, never the whole database). The probe runs on
+        // the POOL, outside `client`'s transaction: inside one, pg_stat_activity is a snapshot frozen at
+        // its first read, so the wait could never be seen.
         const waited = await untilWaiting({
           what: 'the marking of a report being handled',
           waiting: async () =>
             (
-              await client.query(
+              (await ds.query(
                 `SELECT count(*)::int AS n FROM pg_stat_activity
                   WHERE application_name = $1 AND wait_event_type = 'Lock'`,
                 [markingApp]
-              )
-            ).rows[0].n as number,
+              )) as { n: number }[]
+            )[0].n,
           settled: settledFlag(marking),
-          dump: async () => (await client.query(ACTIVITY_DUMP_SQL)).rows,
+          dump: async () => await ds.query(ACTIVITY_DUMP_SQL),
         });
         expect(waited.outcome).toBe('waiting');
       } finally {

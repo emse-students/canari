@@ -360,6 +360,10 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   push/in-app floor is `1.9.0`: the shared comparator ignores a prerelease suffix by design, so
   `1.9.0-alpha.1..3` count although they draw no switch - the closest deterministic answer. (5) Switching
   the category off keeps the notices already shown (the privacy page says so).
+  (6) An unmute takes the same `mute:<id>` lock as a mute (`lockMuteState`), so a re-mute that read "muted"
+  cannot be followed by an unmute that commits before its write. (7) The bin is NOT forced on the read-only
+  view: `canManage` stays the computed answer, so an author who lost `POST_AS_ASSO` sees no bin that would
+  answer 403.
 - **The stored row** (the red line, asserted on the stored fields): `actorId` and `actorName` are `''`
   (as the strike ladder's notices), `text` is the reason code, and `meta` is `{ action, subject,
   placeKind, placeName, reason, note, openable }`. `reason` is the code of the one reason list

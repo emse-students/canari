@@ -169,6 +169,15 @@ export interface LiveChatLineState {
 const MISMATCH_LOG_CAP = 1000;
 
 /** Handles content reports and user mute/unmute moderation actions. */
+/**
+ * Serialises every change of one person's mute (a mute AND an unmute) on a lock that always exists:
+ * a user with no `user_moderation` row has no row to `FOR UPDATE`. Held to the end of the
+ * transaction.
+ */
+async function lockMuteState(m: EntityManager, userId: string): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`mute:${userId}`]);
+}
+
 @Injectable()
 export class ModerationService {
   private readonly logger = new Logger(ModerationService.name);
@@ -1133,10 +1142,11 @@ export class ModerationService {
       // Decided under a lock that ALWAYS exists: a user with no record yet has no row to `FOR UPDATE`,
       // so two first mutes would both read "not muted" and tell the person twice. The advisory lock
       // is taken on the user, held to the end of this transaction, and serialises the two calls.
-      await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`mute:${userId}`]);
-      const before = (await m.query(`SELECT "isMuted" FROM user_moderation WHERE "userId" = $1`, [
-        userId,
-      ])) as { isMuted: boolean }[];
+      await lockMuteState(m, userId);
+      const before = (await m.query(
+        `SELECT "isMuted" FROM user_moderation WHERE "userId" = $1 FOR UPDATE`,
+        [userId]
+      )) as { isMuted: boolean }[];
       const startsTheMute = before[0]?.isMuted !== true;
       const rows = (await m.query(
         `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")
@@ -1176,6 +1186,9 @@ export class ModerationService {
   ): Promise<UserModeration> {
     const cleared = { isMuted: false, mutedBy: null, mutedAt: null, mutedReason: null };
     await this.muteRepo.manager.transaction(async (m) => {
+      // The SAME key a mute takes: a re-mute that read "muted" must not write after an unmute that
+      // committed in between (the person would be muted again without being told).
+      await lockMuteState(m, userId);
       const updated = await m.update(UserModeration, { userId }, cleared);
       if (updated.affected !== 1) {
         this.logger.warn(

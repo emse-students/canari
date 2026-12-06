@@ -510,6 +510,9 @@ export type SharedNoticeFields<RowInput> = Partial<
 >;
 
 /** Manages in-app notifications triggered by post interactions (comments, reactions, mentions). */
+/** A post id as the `posts.id` uuid column spells it: the only text a `::uuid` cast may be applied to. */
+const POST_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class PostNotificationsService {
   private readonly logger = new Logger(PostNotificationsService.name);
@@ -1367,15 +1370,20 @@ export class PostNotificationsService {
       (r) => r.type === MODERATION_NOTICE_TYPE && r.meta?.openable === true
     );
     if (linked.length === 0) return;
-    const live: { id: string }[] = await this.notifRepo.manager.query(
-      `SELECT n.id FROM post_notifications n
-         JOIN posts p ON p.id::text = n."postId"
-        WHERE n.id = ANY($1::uuid[]) AND p."hiddenByModeration" = true`,
-      [linked.map((r) => r.id)]
-    );
-    const stillOpen = new Set(live.map((r) => r.id));
+    // The post's primary key answers, never a cast of the notice's text column onto every post.
+    const postIds = [
+      ...new Set(linked.map((r) => r.postId).filter((id) => POST_ID_SHAPE.test(id))),
+    ];
+    const hidden: { id: string }[] =
+      postIds.length === 0
+        ? []
+        : await this.notifRepo.manager.query(
+            `SELECT p.id FROM posts p WHERE p.id = ANY($1::uuid[]) AND p."hiddenByModeration" = true`,
+            [postIds]
+          );
+    const stillOpen = new Set(hidden.map((r) => r.id));
     for (const row of linked) {
-      if (!stillOpen.has(row.id)) row.meta = { ...row.meta, openable: false };
+      if (!stillOpen.has(row.postId)) row.meta = { ...row.meta, openable: false };
     }
   }
 
@@ -1517,7 +1525,7 @@ export class PostNotificationsService {
       `SELECT n.id, u."displayName", u."firstName", u."lastName"
          FROM post_notifications n
          JOIN users u ON u.id = n.meta->'likedBy'->>'userId'
-         JOIN posts p ON p.id::text = n."postId"
+         JOIN posts p ON p.id = n."postId"::uuid
         WHERE n.id = ANY($1::uuid[])
           AND u.id <> p."authorId"
           AND p.reactions ->> u.id IN (${TREND_LIKES_SQL})
