@@ -12,9 +12,12 @@
  * erasure. An archived post photo goes with its uploader's account; a vault document does not,
  * because it belongs to the association.
  */
+import { Logger } from '@nestjs/common';
 import { MediaService, isRetentionClass } from './media.service';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
+
+beforeAll(() => Logger.overrideLogger(false));
 
 // The account erasure keys its erased-owner record with this secret (erased-owners.ts).
 process.env.JWT_SECRET ??= 'test-erasure-key';
@@ -410,5 +413,33 @@ describe('MediaService.setRetentionClass', () => {
 
     expect(await service.setRetentionClass(['__proto__', '../etc/passwd'], 'archive')).toBe(0);
     expect(Object.keys(items)).toEqual([]);
+  });
+});
+
+describe('observatory aggregates read through the live index', () => {
+  it('feeds the observatory from the same pass as the class lines, with no identity in it', async () => {
+    const items: Record<string, Entry> = {
+      [UUID_CHAT]: {
+        createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
+        lastAccessAt: Date.now(),
+        retentionClass: 'ephemeral',
+        ownerId: 'member-who-must-not-leak',
+      },
+      [UUID_ARCHIVE]: idle({ retentionClass: 'archive', ownerId: 'member-who-must-not-leak' }),
+      [UUID_UNCLASSIFIED]: idle(),
+      [UUID_PURGED]: { createdAt: LONG_IDLE, lastAccessAt: LONG_IDLE, purgedAt: Date.now() },
+    };
+    const { service } = serviceWith(items);
+
+    const { observatory } = await service.getStorageStats([]);
+
+    // The tombstone is in no aggregate; the three live objects are.
+    expect(observatory.byKind.reduce((n, k) => n + k.count, 0)).toBe(3);
+    expect(observatory.owners.count).toBe(1);
+    expect(observatory.owners.unattributedCount).toBe(1);
+    // The ephemeral object is due a window after its last read, so it is in a future bucket.
+    expect(observatory.expiry.find((e) => e.bucket === 'overdue')?.count).toBe(0);
+    expect(observatory.expiry.reduce((n, e) => n + e.count, 0)).toBe(1);
+    expect(JSON.stringify(observatory)).not.toContain('member-who-must-not-leak');
   });
 });
