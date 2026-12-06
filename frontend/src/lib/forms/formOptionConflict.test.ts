@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { conflictHint, editorOptionState, formConflictMessage } from './formOptionConflict';
+import {
+  conflictHint,
+  editorOptionState,
+  formConflictMessage,
+  paymentMayBeEnabled,
+} from './formOptionConflict';
 import { FORM_OPTION_CONFLICTS, FORM_PUBLIC_GUEST_TIER_UNAVAILABLE } from './formOptionRules';
 import { m } from '$lib/paraglide/messages';
 
@@ -49,5 +54,16 @@ describe('conflictHint', () => {
     expect(conflictHint(['FORM_PUBLIC_COTISATION_GRANT', 'FORM_PUBLIC_FILE'])).toBe(
       `${m.form_option_conflict_public_grant()} ${m.form_option_conflict_public_file()}`
     );
+  });
+});
+
+describe('paymentMayBeEnabled', () => {
+  it('follows the payment switch: open on an ordinary form of a selling association', () => {
+    expect(paymentMayBeEnabled(editorOptionState(EMPTY), true)).toBe(true);
+  });
+
+  it('is shut for an anonymous form and for an association kind that sells nothing', () => {
+    expect(paymentMayBeEnabled(editorOptionState({ ...EMPTY, anonymous: true }), true)).toBe(false);
+    expect(paymentMayBeEnabled(editorOptionState(EMPTY), false)).toBe(false);
   });
 });

@@ -63,6 +63,7 @@
     onRemove,
     showPriceModifier = false,
     pricedByGrid = false,
+    onEnablePayment,
     questionIndex,
     onMoveUp,
     onMoveDown,
@@ -99,6 +100,8 @@
      * an input that changes no price is worse than no input.
      */
     pricedByGrid?: boolean;
+    /** Switches the form's payment on, for the options' "add a price" offer; absent where it may not. */
+    onEnablePayment?: () => void;
     questionIndex?: number;
     onMoveUp?: () => void;
     onMoveDown?: () => void;
@@ -684,7 +687,7 @@
     {:else if isMatrix}
       <MatrixGridEditor {item} />
     {:else if hasOptions}
-      <ChoiceOptionsEditor {item} {showPriceModifier} {pricedByGrid} />
+      <ChoiceOptionsEditor {item} {showPriceModifier} {pricedByGrid} {onEnablePayment} />
       {#if offerChoiceNotes}
         <ChoiceNotesEditor {item} />
       {/if}

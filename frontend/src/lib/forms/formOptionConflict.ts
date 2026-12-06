@@ -4,6 +4,7 @@ import {
   conditionNamesProfile,
   FORM_OPTION_CONFLICTS,
   FORM_PUBLIC_GUEST_TIER_UNAVAILABLE,
+  conflictsIfEnabled,
   type FormConfigConflict,
   type FormOptionState,
 } from './formOptionRules';
@@ -88,4 +89,16 @@ export function conflictCodeMessage(code: string | null): string | null {
     return formConflictMessage(code as FormConfigConflict);
   }
   return null;
+}
+
+/**
+ * Whether the payment switch may be turned on right now - the SAME two facts `FormPaymentSection`
+ * disables it on (a conflict from the shared rule, a no-sale association kind), so the "add a price
+ * to an option" offer of the options editor is never drawn where the switch itself would refuse.
+ */
+export function paymentMayBeEnabled(
+  optionState: FormOptionState,
+  associationSells: boolean
+): boolean {
+  return associationSells && conflictHint(conflictsIfEnabled(optionState, 'takesPayment')) == null;
 }

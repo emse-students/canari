@@ -3,6 +3,7 @@
   import FormBuilder from './FormBuilder.svelte';
   import FormSection from './FormSection.svelte';
   import AddQuestionWizard from './AddQuestionWizard.svelte';
+  import PriceChoicePreview from './PriceChoicePreview.svelte';
   import type { MembershipTier } from '$lib/associations/api';
   import type { FormationOption } from '$lib/pricing/criteriaOptions';
   import { AUTHORABLE_QUESTION_TYPES } from '$lib/forms/questionTypes';
@@ -37,6 +38,16 @@
      * charge it twice.
      */
     gridQuestionIds?: string[];
+    /**
+     * Switches the form's payment on, for a choice question's "add a price to an option" offer. The
+     * page passes it only where the payment switch itself may be turned on.
+     */
+    onEnablePayment?: () => void;
+    /**
+     * The form's single price in euros, which turns on the "price for these choices" preview under
+     * the list. Null (the default) for a form priced by a grid or not paid: no preview.
+     */
+    previewBasePrice?: number | null;
     /** Cotisation tiers of the beneficiary association, for a question's audience condition. */
     tiers?: MembershipTier[];
     /** Formation values in use, for a question's audience condition. */
@@ -96,6 +107,8 @@
     items = $bindable(),
     requiresPayment,
     gridQuestionIds = [],
+    onEnablePayment,
+    previewBasePrice = null,
     tiers = [],
     formations = [],
     imageUploadFn,
@@ -243,6 +256,7 @@
           onRemove={() => removeItem(i)}
           showPriceModifier={requiresPayment}
           pricedByGrid={gridQuestionIds.includes(items[i]?.id)}
+          {onEnablePayment}
           {offerChoiceNotes}
           questionIndex={numbers.get(_item.id) ?? i + 1}
           onMoveUp={() => moveItem(i, 'up')}
@@ -311,3 +325,7 @@
     onAdd={addQuestion}
   />
 </FormSection>
+
+{#if previewBasePrice !== null && requiresPayment}
+  <PriceChoicePreview {items} basePrice={previewBasePrice} />
+{/if}

@@ -3281,6 +3281,7 @@
   "form_builder_file_hint": "La personne enverra un fichier : PDF, JPEG, PNG ou WebP, 8 Mo au plus. Il est lisible par les gestionnaires du formulaire et supprimé automatiquement (voir Paramètres avancés).",
   "form_file_choose": "Choisir un fichier",
   "form_file_replace": "Remplacer le fichier",
+  "form_clear_answer": "Effacer ma réponse",
   "form_file_remove": "Retirer le fichier",
   "form_file_uploading": "Envoi en cours...",
   "form_file_uploading_percent": "Envoi en cours... {percent} %",
@@ -5612,7 +5613,13 @@
       }
     }
   ],
-  "form_builder_priced_by_grid": "Les tarifs de cette question sont fixés dans la grille tarifaire, pas ici.",
+  "form_builder_priced_by_grid": "Les tarifs de cette question sont fixés dans la grille tarifaire (section Paiement), pas ici.",
+  "form_builder_option_add_price": "Ajouter un prix à une option",
+  "form_builder_option_add_price_hint": "Active le paiement du formulaire : chaque option peut alors coûter un supplément.",
+  "form_price_preview_title": "Prix pour ces choix",
+  "form_price_preview_hint": "Choisissez des réponses pour voir le total qu'une personne paierait.",
+  "form_price_preview_total": "Prix pour ces choix : {amount}",
+  "form_price_preview_none": "Aucune réponse choisie",
   "form_view_not_open_to_you_title": "Ce formulaire ne vous est pas destiné",
   "form_view_not_open_to_you_desc": "Son accès est réservé à certaines promotions, formations ou cotisants.",
   "form_view_combination_closed_title": "Combinaison indisponible",

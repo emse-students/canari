@@ -103,6 +103,7 @@
     conflictCodeMessage,
     editorOptionState,
     formConflictMessage,
+    paymentMayBeEnabled,
   } from '$lib/forms/formOptionConflict';
   import { Log } from '$lib/utils/Log';
   import { CircleAlert, ExternalLink, FileText, ImagePlus, Users, X } from '@lucide/svelte';
@@ -500,6 +501,18 @@
       items,
       allowAnswerEdit,
     })
+  );
+
+  /**
+   * The questions' "add a price to an option" offer: it sets the very state the payment switch
+   * sets, and exists only where that switch could be turned on.
+   */
+  function enablePayment(): void {
+    Log.d('FormEditor', 'payment switched on from the options of a question');
+    requiresPayment = true;
+  }
+  const offerPaymentFromOptions = $derived(
+    paymentMayBeEnabled(optionState, !association || kindHasSection(association.type, 'payments'))
   );
 
   /** A save refused on a question opens that question: a folded card hides its own error. */
@@ -1056,6 +1069,8 @@
       bind:items
       {reveal}
       {requiresPayment}
+      onEnablePayment={offerPaymentFromOptions ? enablePayment : undefined}
+      previewBasePrice={requiresPayment && !priceMatrix ? basePrice : null}
       {gridQuestionIds}
       {tiers}
       {formations}

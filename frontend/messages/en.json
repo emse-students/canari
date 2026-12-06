@@ -3245,6 +3245,7 @@
   "form_builder_file_hint": "The person will send a file: PDF, JPEG, PNG or WebP, 8 MB at most. The form's managers can read it, and it is deleted automatically (see Advanced settings).",
   "form_file_choose": "Choose a file",
   "form_file_replace": "Replace the file",
+  "form_clear_answer": "Clear my answer",
   "form_file_remove": "Remove the file",
   "form_file_uploading": "Sending...",
   "form_file_uploading_percent": "Sending... {percent} %",
@@ -5612,7 +5613,13 @@
       }
     }
   ],
-  "form_builder_priced_by_grid": "Prices for this question are set in the pricing grid, not here.",
+  "form_builder_priced_by_grid": "Prices for this question are set in the pricing grid (Payment section), not here.",
+  "form_builder_option_add_price": "Add a price to an option",
+  "form_builder_option_add_price_hint": "Turns on payment for the form: each option can then cost a supplement.",
+  "form_price_preview_title": "Price for these choices",
+  "form_price_preview_hint": "Pick answers to see the total a person would pay.",
+  "form_price_preview_total": "Price for these choices: {amount}",
+  "form_price_preview_none": "No answer picked",
   "form_view_not_open_to_you_title": "This form is not meant for you",
   "form_view_not_open_to_you_desc": "Access is limited to certain class years, tracks or members.",
   "form_view_combination_closed_title": "Combination unavailable",

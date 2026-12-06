@@ -207,6 +207,14 @@ l'application pour répondre à cette question" (`FormQuestion.svelte`'s `{:else
 one blocks the send with the same sentence (`firstMissingAnswer`, kind `update`), instead of an empty
 card the server refuses.
 
+## An optional single answer can be cleared, and a price by answer can be found (owner, 2026-12-06)
+
+Two things an organiser of a paid Christmas form could not do. Charter: principle 6 (kindness) and 7 (simplicity) - no new mechanism, the existing ones made reachable.
+
+- **Clearing an answer.** A ticked radio can only move to another answer. `FormQuestion.svelte` now draws a text button "Effacer ma réponse" under an OPTIONAL single-answer question (`single_choice`, `dropdown`/`single`, `linear_scale`, `matrix_single`) once it has an answer, never under a required one. It sets the value the send reads (`''`, or `''` per row of a matrix), so `visibleAnswers` leaves the question out and prices and conditions recompute as for any unanswered question. Checkboxes already untick by themselves.
+- **Pricing by answer.** `ChoiceOptionsEditor` shows "Ajouter un prix à une option" while payment is off: it calls `onEnablePayment`, which the create and edit pages answer by setting `requiresPayment = true` - the payment switch's own state, no second path - only where `paymentMayBeEnabled` says that switch itself could be turned on. A grid-priced question keeps its one-line reason (`form_builder_priced_by_grid`), which now names the Payment section.
+- **Live preview.** `PriceChoicePreview` (under the questions, a one-price paid form with at least one option supplement) lets the organiser pick answers and reads "Prix pour ces choix : X €". It totals with `fillPriceState`, the function the respondent's page uses, fed `NO_PRICING_SLICE`; the only translation is euros to cents. A grid-priced form gets no preview: its cells come from server slices a draft does not have.
+
 ## Product grids may share their columns (owner, 2026-11-21)
 
 **Why.** A read-only survey of production found a shop form with 18 priced grids, one per product,
