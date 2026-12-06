@@ -121,6 +121,8 @@ export function messageRowStore(rows: TestRow[], opts: { failSave?: boolean } = 
       }
       return { rows: found, unreadable };
     }),
+    // No queued outbox entries in this store: a re-key has none to re-address.
+    moveOutboxEntries: vi.fn(async () => [] as string[]),
     countMessages: vi.fn(
       async (conv: string) => [...byId.values()].filter((r) => r.conversationId === conv).length
     ),

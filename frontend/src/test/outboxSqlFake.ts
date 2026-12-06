@@ -55,6 +55,21 @@ export function fakeOutboxSql() {
   const db = {
     async execute(sql: string, params: any[] = []) {
       executed.push({ sql, params });
+      if (
+        sql.includes(
+          'UPDATE outbox SET conversation_id = $2, next_attempt_at = 0 WHERE conversation_id'
+        )
+      ) {
+        // `moveOutboxEntries`: every row of the group re-addressed, its held clock cleared, in ONE statement.
+        let moved = 0;
+        for (const row of rows.values()) {
+          if (row.conversation_id !== params[0]) continue;
+          row.conversation_id = params[1];
+          row.next_attempt_at = 0;
+          moved++;
+        }
+        return { rowsAffected: moved };
+      }
       if (sql.includes('UPDATE outbox SET conversation_id')) {
         // The merge's whole-row rewrite (`OUTBOX_UPDATE_ROW_SQL`): only a row still there.
         const row = rows.get(params[0]);
@@ -86,6 +101,17 @@ export function fakeOutboxSql() {
       return { rowsAffected: 1 };
     },
     async select(sql: string, params: any[] = []) {
+      if (sql.includes('SELECT conversation_id FROM outbox WHERE id')) {
+        const r = rows.get(params[0]);
+        return r ? [{ conversation_id: r.conversation_id }] : [];
+      }
+      if (sql.includes('SELECT id FROM outbox WHERE conversation_id = $1 ORDER BY sent_at')) {
+        return sorted([...rows.values()].filter((r) => r.conversation_id === params[0])).map(
+          (r) => ({
+            id: r.id,
+          })
+        );
+      }
       if (sql.includes('SELECT id FROM outbox WHERE id')) {
         return rows.has(params[0]) ? [{ id: params[0] }] : [];
       }

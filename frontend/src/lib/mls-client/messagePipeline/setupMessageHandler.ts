@@ -2009,7 +2009,17 @@ async function rekeyStoredDirectRows(
   const from = oldId.slice(0, 8);
   const to = newId.slice(0, 8);
   try {
-    const { moved, left, carried } = await moveDirectConversationRows(oldId, newId, storage, key);
+    const { moved, left, carried, outboxLeft } = await moveDirectConversationRows(
+      oldId,
+      newId,
+      storage,
+      key
+    );
+    if (outboxLeft) {
+      log(
+        `[WARN] [WELCOME] queued messages of ${from}... may still be addressed to it after the re-key onto ${to}... - a crossed-pair boot merge moves them if it folds this pair (they are held, never lost)`
+      );
+    }
     const movedIds = new Set(moved);
     const fresh: StoredMessage[] = onScreen
       .filter((m) => m.id && m.status !== 'sending' && !movedIds.has(m.id))

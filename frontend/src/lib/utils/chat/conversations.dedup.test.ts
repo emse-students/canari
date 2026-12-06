@@ -30,6 +30,7 @@ function makeStorage(): IStorage {
     getMessages: vi.fn().mockResolvedValue([]),
     moveMessages: vi.fn().mockResolvedValue({ moved: [], alreadyThere: [], kept: [] }),
     countMessages: vi.fn().mockResolvedValue(0),
+    moveOutboxEntries: vi.fn().mockResolvedValue([]),
     getMessagesPage: vi.fn().mockResolvedValue([]),
     deleteOldMessages: vi.fn().mockResolvedValue(0),
   } as unknown as IStorage;

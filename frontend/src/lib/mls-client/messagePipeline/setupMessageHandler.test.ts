@@ -773,6 +773,26 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       expect(movedInLock).toEqual([false]);
     });
 
+    it('the Welcome re-key re-addresses the old group queued outbox entries to the joined group, in the same move as its rows', async () => {
+      const store = messageRowStore([storedRow('m1', olderDmGroup)]);
+      await deliverInto(store, [[olderDmGroup, heldDuplicate()]]);
+      expect(store.moveOutboxEntries).toHaveBeenCalledWith(olderDmGroup, dmGroup);
+      // After the rows, so the move that failed leaves the rows moved and the entries retried.
+      expect(store.moveMessages.mock.invocationCallOrder[0]).toBeLessThan(
+        store.moveOutboxEntries.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('a Welcome whose outbox move fails says the queued messages may still be addressed to the old group', async () => {
+      const store = messageRowStore([storedRow('m1', olderDmGroup)]);
+      store.moveOutboxEntries.mockRejectedValue(new Error('disk'));
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const deps = await deliverInto(store, [[olderDmGroup, heldDuplicate()]]);
+      expect(placement(store)).toEqual({ m1: dmGroup });
+      expect(logged(deps, 'queued messages of')).toBe(true);
+      error.mockRestore();
+    });
+
     it('a joined row that could not be saved moves nothing, and says so', async () => {
       const store = messageRowStore([storedRow('m1', olderDmGroup)]);
       store.saveConversation = vi.fn(async () => {

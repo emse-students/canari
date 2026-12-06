@@ -152,6 +152,7 @@ describe('the boot merge never folds a group the server lists as one', () => {
       saveMessages: vi.fn().mockResolvedValue(undefined),
       getMessages: vi.fn().mockResolvedValue([]),
       moveMessages: vi.fn().mockResolvedValue({ moved: [], alreadyThere: [], kept: [] }),
+      moveOutboxEntries: vi.fn().mockResolvedValue([]),
       countMessages: vi.fn().mockResolvedValue(0),
       getMessagesPage: vi.fn().mockResolvedValue([]),
       deleteOldMessages: vi.fn().mockResolvedValue(0),

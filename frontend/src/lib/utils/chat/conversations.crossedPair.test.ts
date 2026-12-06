@@ -106,6 +106,7 @@ function storageOf(device: Device): IStorage {
       sync();
       return { moved, alreadyThere: [] as string[], kept: [] as string[] };
     }),
+    moveOutboxEntries: vi.fn(async () => [] as string[]),
     countMessages: vi.fn(
       async (conv: string) => [...messages.values()].filter((m) => m.conversationId === conv).length
     ),
@@ -446,5 +447,76 @@ describe('a crossed DM pair - the boot merge never loses both groups', () => {
     const second = await boot(alice, server);
     expect(first.filter((l) => l.startsWith('[DM_MERGE]'))).toHaveLength(1);
     expect(second.filter((l) => l.startsWith('[DM_MERGE]'))).toHaveLength(0);
+  });
+});
+
+describe('a crossed DM pair - queued outbox messages follow the fold', () => {
+  const foldingDevice = (): Device => ({
+    userId: ALICE,
+    peerId: BOB,
+    rows: [
+      [LOW, 300],
+      [HIGH, 200],
+    ],
+    messages: { [LOW]: ['m-low'], [HIGH]: ['m-high'] },
+    held: [LOW, HIGH],
+  });
+
+  /** The boot merge over `storageOf(device)` with the outbox half `moveOutbox` answers. */
+  async function bootWith(
+    device: Device,
+    server: Server,
+    moveOutbox: (from: string, to: string) => Promise<string[]>
+  ): Promise<string[]> {
+    const lines: string[] = [];
+    const storage = storageOf(device) as unknown as Record<string, unknown>;
+    storage.moveOutboxEntries = vi.fn(moveOutbox);
+    await mergeDirectConversationDuplicates(
+      metasOf(device),
+      device.userId,
+      'key',
+      storage as unknown as IStorage,
+      (l) => lines.push(l),
+      {
+        getUserGroups: async () =>
+          device.rows.map(([id]) => ({ groupId: id, name: '', isGroup: false })),
+        deleteGroupOnServer: async (id: string) => void server.deleted.push(id),
+      } as unknown as IMlsService
+    );
+    return lines;
+  }
+
+  it('the loser queued messages are re-addressed to the survivor BEFORE the loser is deleted', async () => {
+    const server = newServer();
+    const alice = foldingDevice();
+    const queue = new Map<string, string>([['q1', HIGH]]);
+    const order: string[] = [];
+    await bootWith(alice, server, async (from, to) => {
+      const moved = [...queue].filter(([, g]) => g === from).map(([id]) => id);
+      for (const id of moved) queue.set(id, to);
+      order.push(`moved ${moved.length} from ${from === HIGH ? 'HIGH' : 'LOW'}`);
+      return moved;
+    });
+    expect(queue.get('q1')).toBe(LOW);
+    expect(order).toEqual(['moved 1 from HIGH']);
+    expect(server.deleted).toEqual([HIGH]);
+    expect(rowIds(alice)).toEqual([LOW]);
+  });
+
+  it('a loser that still has queued messages (the move failed) is NOT deleted on the server or locally; the next boot finishes', async () => {
+    const server = newServer();
+    const alice = foldingDevice();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const lines = await bootWith(alice, server, async () => {
+      throw new Error('disk');
+    });
+    expect(server.deleted).toEqual([]);
+    expect(rowIds(alice)).toEqual([HIGH, LOW].sort());
+    expect(lines.some((l) => l.includes('the duplicate KEPT'))).toBe(true);
+    // The next boot, with the store answering, moves the rest and folds.
+    await bootWith(alice, server, async () => []);
+    expect(server.deleted).toEqual([HIGH]);
+    expect(rowIds(alice)).toEqual([LOW]);
+    error.mockRestore();
   });
 });

@@ -2233,6 +2233,29 @@ export class SqliteStorage implements IStorage {
     if (outboxBlobReleased(merged)) await deleteOutboxBlobQuietly(this.blobs, id);
   }
 
+  /** See {@link IStorage.getOutboxEntryGroup}. */
+  async getOutboxEntryGroup(id: string): Promise<string | null> {
+    const rows: any[] = await this.db.select('SELECT conversation_id FROM outbox WHERE id = $1', [
+      id,
+    ]);
+    return rows.length > 0 ? String(rows[0].conversation_id) : null;
+  }
+
+  /** See {@link IStorage.moveOutboxEntries}: ONE UPDATE, so the move is all-or-nothing. */
+  async moveOutboxEntries(fromId: string, toId: string): Promise<string[]> {
+    if (fromId === toId) return [];
+    const rows: any[] = await this.db.select(
+      'SELECT id FROM outbox WHERE conversation_id = $1 ORDER BY sent_at, id',
+      [fromId]
+    );
+    if (rows.length === 0) return [];
+    await this.db.execute(
+      'UPDATE outbox SET conversation_id = $2, next_attempt_at = 0 WHERE conversation_id = $1',
+      [fromId, toId]
+    );
+    return rows.map((r) => String(r.id));
+  }
+
   /**
    * Remove a queued entry (after a confirmed send or a permanent failure), and its blob. The row
    * goes first: a kill between the two leaves a blob with no row, which the boot sweep removes.

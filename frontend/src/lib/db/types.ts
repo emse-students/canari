@@ -1250,6 +1250,25 @@ export interface IStorage {
    * so a late patch never resurrects a withdrawn or sent row.
    */
   updateOutboxEntry(id: string, patch: Partial<OutboxEntry>, deviceKeyB64: string): Promise<void>;
+  /**
+   * The group a queued entry is CURRENTLY addressed to, read from its clear column alone (no payload
+   * decode, no decryption): `null` when no such row stands. What a send lane re-checks, with no await
+   * after it, before it claims the wire - a re-key moves entries and a removal deletes them from any
+   * tab, and neither waits for a lane.
+   */
+  getOutboxEntryGroup(id: string): Promise<string | null>;
+  /**
+   * Re-addresses every queued entry of group `fromId` to `toId`, ATOMICALLY (one statement on SQLite,
+   * one readwrite transaction on IndexedDB), clearing each one's held clock (`nextAttemptAt: 0`) so
+   * the next flush sends it. The clear columns carry the group and the payload names none, so nothing
+   * is decrypted and the entries keep their order (`sentAt` is untouched). The sibling of
+   * {@link moveMessages} for a DM re-keyed onto another group; idempotent - a second call finds
+   * nothing under `fromId`. A reel take's own `sends[].conversationId` is inside its payload and is
+   * rewritten by the outbox (`withTakeLock`).
+   *
+   * @returns the ids of the entries that were under `fromId`, in queue order
+   */
+  moveOutboxEntries(fromId: string, toId: string): Promise<string[]>;
   /** Remove a queued entry (after a confirmed send or a permanent failure). */
   deleteOutboxEntry(id: string): Promise<void>;
 

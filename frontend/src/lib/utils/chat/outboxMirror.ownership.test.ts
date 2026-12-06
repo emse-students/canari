@@ -157,6 +157,7 @@ function makeStorage(seed: OutboxEntry[] = []) {
     getPendingGroupExits: vi.fn(async () => []),
     getOutboxQueue: vi.fn(async () => [...queue.values()]),
     getOutboxEntry: vi.fn(async (id: string) => queue.get(id) ?? null),
+    getOutboxEntryGroup: vi.fn(async (id: string) => queue.get(id)?.conversationId ?? null),
     saveOutboxEntry: vi.fn(async (e: OutboxEntry) => void queue.set(e.id, structuredClone(e))),
     updateOutboxEntry: vi.fn(async (id: string, patch: Partial<OutboxEntry>) => {
       const e = queue.get(id);

@@ -552,7 +552,7 @@ export async function purgeConversation(params: {
   // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
   // removing): one left held would ask for a re-add of a row that is gone at every flush. AFTER the
   // map delete (the removal is visible at once, which the writes' ordering relies on), before the wait.
-  if (groupId) await announceGroupRemoved(groupId);
+  await announceGroupRemoved(groupId || key);
   await conversationRowWritesSettled(key);
   await deleteStored?.(key).catch(() => {});
   return removed;
@@ -965,19 +965,26 @@ export function resolveConversationListPresentation(
  * watermarks stay with it. Both callers run it while `fromId` is out of the reactive map, so no shown
  * path writes to it.
  *
- * THE OUTBOX ENTRIES QUEUED FOR `fromId` MOVE TOO ({@link announceGroupRekeyed}): `conversationId`
- * rewritten and the held clock cleared, so the next flush sends them to `toId`.
+ * THE OUTBOX ENTRIES QUEUED FOR `fromId` MOVE TOO, durably and atomically
+ * ({@link IStorage.moveOutboxEntries}: `conversationId` rewritten, the held clock cleared, order kept),
+ * then announced to the in-process outbox ({@link announceGroupRekeyed}: a reel take's sends, the
+ * native mirror, the flush). NOTHING HERE WAITS ON A SEND LANE - this runs inside the inbound drain
+ * (the Welcome) and at the restore, which a lane's first step waits for, and the lane re-validates
+ * its entry against the store before it sends, so a send already decided never races the move.
+ * Redone from durable state at every call: a second run finds nothing left to move, and a move that
+ * failed is reported in `outboxLeft`, never swallowed.
  *
  * @returns the ids of the rows now under `toId` (moved, or already held there), how many rows stayed
- *   under `fromId` because they did not open, and the message ids of the waiting mutations carried
- *   to `toId`
+ *   under `fromId` because they did not open, the message ids of the waiting mutations carried to
+ *   `toId`, and `outboxLeft`: `false` when every queued entry followed, `true` when some may still be
+ *   addressed to `fromId` - a caller about to DELETE `fromId` must keep it then
  */
 export async function moveDirectConversationRows(
   fromId: string,
   toId: string,
   storage: IStorage,
   deviceKeyB64: string
-): Promise<{ moved: string[]; left: number; carried: string[] }> {
+): Promise<{ moved: string[]; left: number; carried: string[]; outboxLeft: boolean }> {
   // Only the rows this device opens move: one it cannot open stays, counted in `left`.
   const source = await storage.getMessages(fromId, deviceKeyB64);
   const move = await storage.moveMessages(
@@ -988,11 +995,42 @@ export async function moveDirectConversationRows(
   );
   const left = await storage.countMessages(fromId);
   const carried = await carryPendingMutations(fromId, toId, storage, deviceKeyB64);
-  // THE QUEUED OUTBOX ENTRIES OF `fromId` FOLLOW THE ROWS, in the same move and under the same
-  // exclusivity: they are addressed to a group whose tree this device lost (that is why the re-key
-  // happens), and left there they would ask for its re-add while the thread lives on under `toId`.
-  await announceGroupRekeyed(fromId, toId);
-  return { moved: [...move.moved, ...move.alreadyThere], left, carried };
+  const outboxLeft = await moveQueuedEntries(fromId, toId, storage);
+  return { moved: [...move.moved, ...move.alreadyThere], left, carried, outboxLeft };
+}
+
+/**
+ * THE QUEUED OUTBOX ENTRIES OF `fromId` FOLLOW ITS ROWS: re-addressed by the storage in one atomic
+ * step, then announced to the outbox for what only the page holds. They are addressed to a group
+ * whose tree this device lost (that is why a re-key happens), and left there they would ask for its
+ * re-add while the thread lives on under `toId`. Returns whether some may still be under `fromId`.
+ */
+async function moveQueuedEntries(
+  fromId: string,
+  toId: string,
+  storage: IStorage
+): Promise<boolean> {
+  const from = fromId.slice(0, 8);
+  const to = toId.slice(0, 8);
+  let ids: string[];
+  try {
+    ids = await storage.moveOutboxEntries(fromId, toId);
+  } catch (e) {
+    console.error(
+      `[DM_MOVE] the queued outbox entries of ${from}... were NOT moved to ${to}... - they stay there, and ${from}... must not be deleted: ${String(e)}`
+    );
+    return true;
+  }
+  if (ids.length > 0) {
+    console.log(`[DM_MOVE] ${ids.length} queued outbox entr(ies) of ${from}... moved to ${to}...`);
+  }
+  const followed = await announceGroupRekeyed(fromId, toId, ids);
+  if (!followed) {
+    console.error(
+      `[DM_MOVE] the outbox did not finish following ${from}... onto ${to}... (a reel take's sends or the mirror) - ${from}... is kept for the next run`
+    );
+  }
+  return !followed;
 }
 
 /**
@@ -1202,7 +1240,7 @@ export async function mergeDirectConversationDuplicates(
         // loser's group, finds no row there, is kept under the loser, and `deleteConversation`
         // below removes it; this boot-time merge runs once per loser, before its conversation is
         // shown.
-        const { moved, left, carried } = await moveDirectConversationRows(
+        const { moved, left, carried, outboxLeft } = await moveDirectConversationRows(
           loser.id,
           survivor.id,
           storage,
@@ -1228,6 +1266,15 @@ export async function mergeDirectConversationDuplicates(
           log(
             `[DM_MERGE] ${left} row(s) of ${loser.id.slice(0, 8)}... do not open with this device's key - deleted with the duplicate, as they could never be shown`
           );
+        }
+        // THE LOSER IS NEVER DELETED WHILE ENTRIES MAY STILL BE QUEUED FOR IT: the server delete and
+        // the row's removal end its group for good, and a message the member wrote there would be lost
+        // with it. The rows and entries that did move stay moved; the next boot redoes the rest.
+        if (outboxLeft) {
+          log(
+            `[DM_MERGE] ${pair} ${moved.length} row(s) moved, the duplicate KEPT: queued messages may still be addressed to it - the next boot retries`
+          );
+          continue;
         }
         let serverAnswer = 'deleted on the server';
         try {

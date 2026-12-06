@@ -21,6 +21,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { saveMlsState } from '$lib/utils/hex';
 import { resetHistoryReconciliation, setHistoryProbeSender } from './historyReconcile';
 import { purgeLocalConversationRecord } from './groupActions';
+import { registerGroupFollower } from './groupFollowers';
 import { enumerateNotReadyGroups } from './notReadyRegistry';
 import { retireIfEvicted } from './eviction';
 import { isUnopenableHere, resetNoHolderReadings } from './noHolder.svelte';
@@ -2954,5 +2955,49 @@ describe('requestReAdd - an ask the server answers from our own seat (admit_redu
 
     expect(demotions(deps)).toHaveLength(0);
     expect(deps.mlsService.sendWelcomeRequest).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('requestReAdd - the removers it reaches announce their group to the outbox', () => {
+  /** A follower that records the removals announced while it is registered. */
+  function watchRemovals() {
+    const removed = vi.fn().mockResolvedValue(undefined);
+    const stop = registerGroupFollower({ rekeyed: vi.fn().mockResolvedValue(true), removed });
+    return { removed, stop };
+  }
+
+  it('purgePhantomConversation (a group the server confirms absent)', async () => {
+    const { removed, stop } = watchRemovals();
+    const deps = makeDeps({
+      mlsService: makeMls({
+        getGroupMeta: vi.fn().mockResolvedValue(null),
+        getGroupServerStatus: vi.fn().mockResolvedValue('absent'),
+        getLocalGroups: vi.fn().mockReturnValue([]),
+      }),
+      conversations: makeConversations([
+        ['ghost', { id: 'ghost', name: 'Ghost', lifecycle: 'pending' }],
+      ]),
+    });
+    await requestReAdd('ghost', deps);
+    expect(removed).toHaveBeenCalledWith('ghost');
+    stop();
+  });
+
+  it("stopRecovering's never-admitted purge (a declined ask)", async () => {
+    const { removed, stop } = watchRemovals();
+    const deps = makeDeps({
+      mlsService: makeMls({
+        getDeviceMemberships: vi.fn().mockResolvedValue([]),
+        getUserGroups: vi.fn().mockResolvedValue([{ groupId: 'other', name: '', isGroup: true }]),
+        externalJoin: vi.fn().mockRejectedValue(new NotAGroupMemberError('g1')),
+      }),
+      conversations: makeConversations([
+        ['g1', { id: 'g1', lifecycle: 'pending', awaitingAdmission: true }],
+      ]),
+    });
+    await requestReAdd('g1', deps);
+    expect(removed).toHaveBeenCalledWith('g1');
+    expect(deps.conversations.has('g1')).toBe(false);
+    stop();
   });
 });

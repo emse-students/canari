@@ -116,6 +116,8 @@ export const NOT_A_MESSAGE_WRITE: readonly string[] = [
   'getReelTakeRecords',
   'getOutboxEntry',
   'getOutboxEntriesForConversation',
+  'getOutboxEntryGroup',
+  'moveOutboxEntries',
   'updateOutboxEntry',
   'deleteOutboxEntry',
   'sweepOutboxBlobs',

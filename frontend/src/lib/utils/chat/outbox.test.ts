@@ -175,6 +175,7 @@ function makeStorage(seed: OutboxEntry[] = []) {
   const exits: Array<{ groupId: string; kind: 'leave' | 'delete'; requestedAt: number }> = [];
   const rows = new Map<string, StoredMessage>();
   const storageSink = vi.fn().mockResolvedValue(undefined);
+  const deleted = new Set<string>();
   return {
     _map: map,
     _exits: exits,
@@ -239,6 +240,19 @@ function makeStorage(seed: OutboxEntry[] = []) {
       const e = map.get(id);
       return e ? structuredClone(e) : null;
     }),
+    // The clear column alone, as the real stores read it: null when no such row stands.
+    getOutboxEntryGroup: vi.fn(async (id: string) => map.get(id)?.conversationId ?? null),
+    // The atomic re-address of a group's rows (one statement / transaction in the real stores).
+    moveOutboxEntries: vi.fn(async (from: string, to: string) => {
+      const moving = [...map.values()]
+        .filter((e) => e.conversationId === from)
+        .sort((x, y) => x.sentAt - y.sentAt || x.id.localeCompare(y.id));
+      for (const e of moving) map.set(e.id, { ...e, conversationId: to, nextAttemptAt: 0 });
+      return moving.map((e) => e.id);
+    }),
+    // The durable "deleted here" mark (SQLite): only what a test marks.
+    _deleted: deleted,
+    wasConversationDeleted: vi.fn(async (id: string) => deleted.has(id)),
     getOutboxEntriesForConversation: vi.fn(async (cid: string) =>
       [...map.values()].filter((e) => e.conversationId === cid)
     ),
@@ -6785,11 +6799,13 @@ describe('outbox - a file queued at the tap', () => {
 });
 
 /**
- * A QUEUED ENTRY FOLLOWS ITS CONVERSATION'S GROUP (`groupFollowers.ts`).
+ * A QUEUED ENTRY FOLLOWS ITS CONVERSATION'S GROUP (`groupFollowers.ts`, `IStorage.moveOutboxEntries`).
  *
- * A DM re-keyed onto the group it joined moves its queued entries with its rows, and every remover of
- * a conversation row withdraws the entries of the group it removes - otherwise an entry stays held on
- * a group whose tree is lost (asking for a re-add of it at every flush) or on a row that is gone.
+ * A DM re-keyed onto the group it joined re-addresses its queued entries in the same move as its rows,
+ * and every remover of a conversation row withdraws the entries of the group it removes - otherwise an
+ * entry stays held on a group whose tree is lost (asking for a re-add of it at every flush) or on a row
+ * that is gone. NEITHER WAITS ON A LANE: the move runs inside the inbound drain, which a lane's first
+ * step waits for, and in tabs that have no lane; the lane re-reads its entry before it sends.
  */
 describe('outbox - entries follow their conversation', () => {
   beforeEach(() => {
@@ -6799,12 +6815,14 @@ describe('outbox - entries follow their conversation', () => {
   });
 
   /** The slice of IStorage `moveDirectConversationRows` reads: a DM with no stored rows to move. */
-  const rowsStorage = () =>
+  const rowsStorage = (outboxStorage: any, over: Record<string, unknown> = {}) =>
     ({
       getMessages: vi.fn(async () => []),
       moveMessages: vi.fn(async () => ({ moved: [], alreadyThere: [] })),
       countMessages: vi.fn(async () => 0),
       getPendingMutationsOf: vi.fn(async () => ({ entries: [] })),
+      moveOutboxEntries: outboxStorage.moveOutboxEntries,
+      ...over,
     }) as any;
 
   /** The groups the stub reports sendable; every other group holds its entries (and asks a re-add). */
@@ -6814,10 +6832,10 @@ describe('outbox - entries follow their conversation', () => {
     requestReAdd.mock.calls.filter((c) => c[0] === groupId).length;
 
   /** A controller whose groups are all unsendable (g1: its tree is lost) until a test makes one sendable. */
-  function heldOnG1(entries: OutboxEntry[]) {
+  function heldOnG1(entries: OutboxEntry[], mlsOver: Parameters<typeof makeMls>[0] = {}) {
     sendable.clear();
     const storage = makeStorage(entries);
-    const mlsService = makeMls();
+    const mlsService = makeMls(mlsOver);
     const requestReAdd = vi.fn().mockResolvedValue(undefined);
     const conversations = new SvelteMap<string, Conversation>([
       ['g1', convoWith('g1', ['m1'], 'pending')],
@@ -6848,10 +6866,10 @@ describe('outbox - entries follow their conversation', () => {
     mlsService.sendMessage.mockClear();
     sendable.add('g2');
 
-    await moveDirectConversationRows('g1', 'g2', rowsStorage(), 'device-key');
+    const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
     await outboxIdle();
 
-    // Rewritten to g2, the clock cleared - and sent there by the flush the move raised.
+    expect(moved.outboxLeft).toBe(false);
     const sent = mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]]);
     expect(sent).toContainEqual(['g2', 'm1']);
     expect(storage._map.has('m1')).toBe(false);
@@ -6860,33 +6878,157 @@ describe('outbox - entries follow their conversation', () => {
     expect(storage._map.get('m3')!.conversationId).toBe('g3');
   });
 
-  it('a re-key waits for a send in flight on the old group, so nothing is sent twice', async () => {
-    let release!: () => void;
-    const onTheWire = new Promise<void>((r) => {
-      release = r;
+  it('an entry already queued for the DM new group is untouched by the re-key, and order is kept', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([
+      textEntry('m1', 'g1', 100),
+      textEntry('m2', 'g2', 99),
+      textEntry('m4', 'g1', 102),
+    ]);
+    sendable.add('g2');
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await outbox.flush();
+    await outboxIdle();
+    // One lane for g2, oldest first: the entry the new group already had, then the moved two.
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g2', 'm2'],
+      ['g2', 'm1'],
+      ['g2', 'm4'],
+    ]);
+  });
+
+  it('a re-key run INSIDE the inbound drain does not wait on a lane parked on the drain, and nothing is sent twice', async () => {
+    // The Welcome's re-key runs inside the inbound drain; a lane's first step waits for that drain to
+    // go idle. A move that waited on the lane would wait on the drain it is part of.
+    let drainEnds!: () => void;
+    const drain = new Promise<void>((resolve) => {
+      drainEnds = resolve;
     });
-    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
-    const mlsService = makeMls({ send: () => onTheWire });
-    const outbox = createOutbox(makeDeps({ mlsService, storage }));
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)], {});
+    mlsService.waitForMessageQueueIdle = vi.fn(() => drain);
+    sendable.add('g1');
+    sendable.add('g2');
 
     void outbox.flush();
     await outboxIdle();
-    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mlsService.waitForMessageQueueIdle).toHaveBeenCalled();
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
 
-    let moved = false;
-    const rekey = moveDirectConversationRows('g1', 'g2', rowsStorage(), 'device-key').then(() => {
-      moved = true;
-    });
-    await outboxIdle();
-    // The POST has not answered: the entry is not rewritten under it.
-    expect(moved).toBe(false);
-    expect(storage._map.get('m1')!.conversationId).toBe('g1');
+    // The move completes while the lane is parked: no deadlock.
+    const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    expect(moved.outboxLeft).toBe(false);
+    expect(storage._map.get('m1')!.conversationId).toBe('g2');
 
-    release();
-    await rekey;
+    drainEnds();
+    await outbox.flush();
     await outboxIdle();
-    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]]);
+    expect(sent).toEqual([['g2', 'm1']]);
     expect(storage._map.size).toBe(0);
+  });
+
+  it('a move made by ANOTHER TAB while the lane is mid-attempt is not sent from the old group: exactly once, on the new one', async () => {
+    // The follower tab has no lane to claim: it moves the rows in the store. The leader's lane read its
+    // snapshot (the entry under g1) before the move and is inside its attempt - at the membership read.
+    let gate!: (active: boolean) => void;
+    const membership = new Promise<boolean>((resolve) => {
+      gate = resolve;
+    });
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)], {
+      active: (id: string) => (id === 'g1' ? membership : Promise.resolve(true)),
+    });
+    sendable.add('g1');
+    sendable.add('g2');
+
+    void outbox.flush();
+    await outboxIdle();
+    expect(mlsService.isGroupActive).toHaveBeenCalledWith('g1');
+
+    // The other tab's move: storage only, no announce reaches this tab's controller.
+    await storage.moveOutboxEntries('g1', 'g2');
+    gate(true);
+    await outboxIdle();
+    // The old lane re-read the entry, found it under g2 and sent nothing from g1.
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
+
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g2', 'm1'],
+    ]);
+  });
+
+  it('a re-key whose storage move fails says so: the entries stay, and the caller is told not to delete the old group', async () => {
+    const { storage, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const moved = await moveDirectConversationRows(
+      'g1',
+      'g2',
+      rowsStorage(storage, { moveOutboxEntries: vi.fn().mockRejectedValue(new Error('disk')) }),
+      'device-key'
+    );
+    expect(moved.outboxLeft).toBe(true);
+    expect(storage._map.get('m1')!.conversationId).toBe('g1');
+    expect(error).toHaveBeenCalled();
+    // The next run, from durable state, finishes it.
+    const again = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    expect(again.outboxLeft).toBe(false);
+    expect(storage._map.get('m1')!.conversationId).toBe('g2');
+    outbox.dispose();
+    error.mockRestore();
+  });
+
+  it('a reel take whose sends move names the joined group for them, in the live take and in a sent record', async () => {
+    const take = (id: string, state?: 'sent'): OutboxEntry => ({
+      id,
+      conversationId: '__reel_take__',
+      sentAt: 50,
+      kind: 'reel-take',
+      take: {
+        sends: [
+          { id: 'm1', conversationId: 'g1' },
+          { id: 'mx', conversationId: 'g3' },
+        ],
+        ...(state ? { state } : {}),
+      },
+      status: 'pending',
+      attempts: 0,
+      createdAt: 50,
+    });
+    const { storage, outbox } = heldOnG1([
+      textEntry('m1', 'g1', 100),
+      take('t1'),
+      take('t2', 'sent'),
+    ]);
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await outboxIdle();
+    for (const id of ['t1', 't2']) {
+      expect(storage._map.get(id)!.take!.sends).toEqual([
+        { id: 'm1', conversationId: 'g2' },
+        { id: 'mx', conversationId: 'g3' },
+      ]);
+    }
+    outbox.dispose();
+  });
+
+  it('when the mirror write after a move fails, the moved entries are HELD (never sent from here) until a write lands', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    sendable.add('g2');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mirror = await import('./outboxMirror');
+    const writes = vi.spyOn(mirror, 'syncOutboxMirror').mockResolvedValueOnce(false);
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await outboxIdle();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('MIRROR WRITE FAILED'));
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
+    // Any later write that lands claims them, and the flush it raises sends them.
+    writes.mockResolvedValue(true);
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g2', 'm1'],
+    ]);
+    writes.mockRestore();
+    warn.mockRestore();
   });
 
   it.each([
@@ -6894,6 +7036,13 @@ describe('outbox - entries follow their conversation', () => {
       'purgeConversation',
       async (conversations: SvelteMap<string, Conversation>) => {
         await purgeConversation({ conversations, key: 'g1', groupId: 'g1' });
+      },
+    ],
+    [
+      'purgeConversation, given the key alone',
+      async (conversations: SvelteMap<string, Conversation>) => {
+        conversations.set('g1', { ...conversations.get('g1')!, id: '' as string });
+        await purgeConversation({ conversations, key: 'g1' });
       },
     ],
     [
@@ -6908,7 +7057,7 @@ describe('outbox - entries follow their conversation', () => {
       },
     ],
   ])(
-    '%s withdraws exactly the removed group entries and no re-add is asked for it afterwards',
+    '%s withdraws exactly the removed group entries, as a removal, and no re-add is asked for it afterwards',
     async (_name, remove) => {
       const { storage, requestReAdd, conversations, outbox } = heldOnG1([
         textEntry('m1', 'g1', 100),
@@ -6937,12 +7086,35 @@ describe('outbox - entries follow their conversation', () => {
     }
   );
 
-  it('a removal CALLED FROM the group own attempt does not wait on its lane', async () => {
+  it('a removal says it was a removal, not a group exit', async () => {
+    const lines: string[] = [];
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const conversations = new SvelteMap<string, Conversation>([['g1', convoWith('g1', ['m1'])]]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createOutbox(
+      makeDeps({
+        mlsService: makeMls(),
+        storage,
+        conversations,
+        isGroupHealthy: () => false,
+        log: (m) => lines.push(m),
+      })
+    );
+    await purgeConversation({ conversations, key: 'g1', groupId: 'g1' });
+    expect(lines).toContainEqual(
+      expect.stringContaining('withdrawn with its removed conversation')
+    );
+    expect(lines.some((l) => l.includes('withdrawn by the group exit'))).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('a removal CALLED FROM the group own attempt does not wait on its lane, and the attempt holds nothing afterwards', async () => {
     const storage = makeStorage([textEntry('m1', 'g1', 100)]);
     const mlsService = makeMls();
     const conversations = new SvelteMap<string, Conversation>([
       ['g1', convoWith('g1', ['m1'], 'pending')],
     ]);
+    const lines: string[] = [];
     // `requestReAdd` ending a never-admitted ask purges the row, from inside the lane's attempt.
     const requestReAdd = vi.fn(async () => {
       await purgeLocalConversationRecord({
@@ -6954,7 +7126,14 @@ describe('outbox - entries follow their conversation', () => {
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const outbox = createOutbox(
-      makeDeps({ mlsService, storage, conversations, requestReAdd, isGroupHealthy: () => false })
+      makeDeps({
+        mlsService,
+        storage,
+        conversations,
+        requestReAdd,
+        isGroupHealthy: () => false,
+        log: (m) => lines.push(m),
+      })
     );
 
     await outbox.flush();
@@ -6962,6 +7141,49 @@ describe('outbox - entries follow their conversation', () => {
     expect(requestReAdd).toHaveBeenCalledTimes(1);
     expect(storage._map.size).toBe(0);
     expect(mlsService.sendMessage).not.toHaveBeenCalled();
+    // No false "held" line for an entry that is gone, and the row was not written onto after its delete.
+    expect(lines.some((l) => l.includes('held: group'))).toBe(false);
+    expect(lines).toContainEqual(expect.stringContaining('withdrawn during the re-add'));
     warn.mockRestore();
+  });
+
+  it('the lane pass withdraws an entry of a group this device deleted - one enqueued after the sweep, or never a row - with the removal cause', async () => {
+    const storage = makeStorage([textEntry('m1', 'gone', 100), textEntry('m2', 'kept', 101)]);
+    storage._deleted.add('gone');
+    const mlsService = makeMls();
+    const requestReAdd = vi.fn().mockResolvedValue(undefined);
+    const lines: string[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const outbox = createOutbox(
+      makeDeps({
+        mlsService,
+        storage,
+        requestReAdd,
+        isGroupHealthy: () => false,
+        log: (m) => lines.push(m),
+      })
+    );
+
+    await outbox.flush();
+
+    expect([...storage._map.keys()]).toEqual(['m2']);
+    expect(requestReAdd).not.toHaveBeenCalledWith('gone');
+    expect(lines).toContainEqual(expect.stringContaining('this device deleted the conversation'));
+    warn.mockRestore();
+  });
+
+  it('a failed reply shown on a deleted conversation stub is kept: the lane pass withdraws only what is not parked failed', async () => {
+    const parked: OutboxEntry = {
+      ...textEntry('m1', 'gone', 100),
+      serverErrors: MAX_CONSECUTIVE_SERVER_ERRORS,
+    };
+    const storage = makeStorage([parked]);
+    storage._deleted.add('gone');
+    const outbox = createOutbox(
+      makeDeps({ mlsService: makeMls(), storage, isGroupHealthy: () => false })
+    );
+    await outbox.flush();
+    expect(storage._map.has('m1')).toBe(true);
+    outbox.dispose();
   });
 });

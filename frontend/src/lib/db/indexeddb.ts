@@ -2463,6 +2463,40 @@ export class IndexedDbStorage implements IStorage {
     if (outboxBlobReleased(merged)) await deleteOutboxBlobQuietly(this.blobs, id);
   }
 
+  /** See {@link IStorage.getOutboxEntryGroup}. */
+  async getOutboxEntryGroup(id: string): Promise<string | null> {
+    return this.transact<string | null>('outbox', 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore('outbox').get(id);
+      req.onsuccess = () =>
+        resolve(
+          req.result ? String((req.result as { conversationId: string }).conversationId) : null
+        );
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** See {@link IStorage.moveOutboxEntries}: every row of the group in ONE readwrite transaction. */
+  async moveOutboxEntries(fromId: string, toId: string): Promise<string[]> {
+    if (fromId === toId) return [];
+    return this.transact<string[]>('outbox', 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore('outbox');
+      const req = store.index('byConversation').getAll(IDBKeyRange.only(fromId));
+      const moved: Array<{ id: string; sentAt: number }> = [];
+      req.onsuccess = () => {
+        for (const row of req.result as any[]) {
+          store.put({ ...row, conversationId: toId, nextAttemptAt: 0 });
+          moved.push({ id: String(row.id), sentAt: Number(row.sentAt) });
+        }
+      };
+      tx.oncomplete = () =>
+        resolve(
+          moved.sort((a, b) => a.sentAt - b.sentAt || a.id.localeCompare(b.id)).map((m) => m.id)
+        );
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   /**
    * Remove a queued entry (after a confirmed send or a permanent failure), and its blob. The row
    * goes first: a kill between the two leaves a blob with no row, which the boot sweep removes.

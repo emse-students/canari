@@ -45,7 +45,7 @@ describe('moveDirectConversationRows', () => {
   it('writes nothing when the source holds nothing', async () => {
     const store = messageRowStore([storedRow('own', JOINED)]);
     const result = await moveDirectConversationRows(OLD, JOINED, store as unknown as IStorage, 'k');
-    expect(result).toEqual({ moved: [], left: 0, carried: [] });
+    expect(result).toEqual({ moved: [], left: 0, carried: [], outboxLeft: false });
     expect(store.saveMessages).not.toHaveBeenCalled();
   });
 
