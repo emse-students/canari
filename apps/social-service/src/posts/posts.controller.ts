@@ -39,6 +39,7 @@ import {
   EditCommentDto,
   UpdatePostDto,
   WithdrawPostDto,
+  DiscardMediaDto,
   MarkNotificationsReadDto,
 } from './dto/post.dto';
 import { RouteParams } from '../common/route-params';
@@ -521,6 +522,32 @@ export class PostsController {
       }
     }
     return this.interactions.addComment(postId, { ...body, userId: xUserId }, isGlobalAdmin);
+  }
+
+  /**
+   * The writer takes back a comment the app queued under a client id, whether or not its add
+   * landed: the id is retired, the comment (if any) deleted, its uploaded picture deleted unless a
+   * live row cites it (`withdrawComment`). Only ever the caller's own comment, admin or not.
+   */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/comments/:commentId/withdraw')
+  withdrawComment(
+    @Headers('x-user-id') xUserId: string,
+    @Param('postId') postId: string,
+    @Param('commentId') commentId: string,
+    @Body() body: WithdrawPostDto
+  ) {
+    return this.interactions.withdrawComment(postId, commentId, xUserId, body?.mediaIds ?? []);
+  }
+
+  /**
+   * The app discards the media a deleted queued EDIT uploaded: the caller's own, unless a live row
+   * cites them. The post is never touched.
+   */
+  @UseGuards(NginxAuthGuard)
+  @HttpPost(':postId/discard-media')
+  discardMedia(@Headers('x-user-id') xUserId: string, @Body() body: DiscardMediaDto) {
+    return this.interactions.discardMedia(xUserId, body?.mediaIds ?? []);
   }
 
   /** Toggles a like from the calling user on a specific comment. */

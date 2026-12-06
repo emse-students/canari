@@ -66,7 +66,9 @@ async function open(onSaved = vi.fn()) {
   } as unknown as PostEntity;
   const target = document.createElement('div');
   document.body.appendChild(target);
-  mounted.push(mount(EditPostForm, { target, props: { post, onSaved, onCancel: vi.fn() } }));
+  mounted.push(
+    mount(EditPostForm, { target, props: { post, onSaved, onQueued: vi.fn(), onCancel: vi.fn() } })
+  );
   flushSync();
   for (let i = 0; i < 6; i++) await tick();
   return target;

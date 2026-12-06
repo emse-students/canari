@@ -718,6 +718,21 @@ export async function withdrawPost(
   });
 }
 
+/**
+ * Deletes the media a deleted QUEUED EDIT uploaded and no live row cites
+ * (`POST /api/posts/:id/discard-media`): the post itself is never touched. Caller-scoped on the
+ * server, idempotent, and `404` on an estate without `queuedWrites`.
+ */
+export async function discardPostMedia(
+  postId: string,
+  mediaIds: string[]
+): Promise<{ ok: boolean; deleted: number }> {
+  return request<{ ok: boolean; deleted: number }>(`/api/posts/${postId}/discard-media`, {
+    method: 'POST',
+    body: JSON.stringify({ mediaIds }),
+  });
+}
+
 /** @param limitOrOptions Pass a number for backward compatibility (`limit` only) or query options. */
 /**
  * Whether to ask a list in its ranked shape, from the estate's ANSWER, never from its absence.
@@ -840,6 +855,11 @@ export async function removeReaction(postId: string): Promise<{
 export async function addComment(
   postId: string,
   payload: {
+    /**
+     * The comment's id, minted on the device by the publish queue: the server stores the comment
+     * under it, so a resend of one whose answer was lost is the same comment (`comment-client-id.ts`).
+     */
+    id?: string;
     text: string;
     parentId?: string;
     media?: PostImageRef;
@@ -853,6 +873,22 @@ export async function addComment(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+/**
+ * Takes back a comment the publish queue may have sent (`POST /api/posts/:id/comments/:cid/withdraw`):
+ * the id is retired (a send still on its way is refused `410`), the comment deleted if it landed,
+ * and the uploaded media no live row cites deleted. `404` on an estate without `queuedWrites`.
+ */
+export async function withdrawComment(
+  postId: string,
+  commentId: string,
+  mediaIds: string[]
+): Promise<{ ok: boolean; deleted: boolean }> {
+  return request<{ ok: boolean; deleted: boolean }>(
+    `/api/posts/${postId}/comments/${commentId}/withdraw`,
+    { method: 'POST', body: JSON.stringify({ mediaIds }) }
+  );
 }
 
 /** One page of a post's comments, as whole threads - see `CommentPage`. */

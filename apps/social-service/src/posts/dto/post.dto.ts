@@ -258,6 +258,12 @@ export class WithdrawPostDto {
   mediaIds?: string[];
 }
 
+/**
+ * The queue's discard of the media a deleted QUEUED EDIT uploaded (`POST /posts/:id/discard-media`):
+ * social-service deletes the caller's own, unless a live row cites them. Same shape as a withdrawal.
+ */
+export class DiscardMediaDto extends WithdrawPostDto {}
+
 export class CreatePostDto {
   /**
    * The post's id, minted by the CLIENT when it queued the post, so a resend after a lost answer
@@ -624,6 +630,15 @@ export class AddCommentDto {
   @IsString()
   @IsOptional()
   userId?: string;
+
+  /**
+   * The comment's id, minted by the CLIENT when its publish queue queued the comment, so a resend
+   * after a lost answer is answered from the row the first request wrote (`comment-client-id.ts`).
+   * A random v4 UUID only. Optional: without it the server mints the id, as before.
+   */
+  @IsOptional()
+  @IsUUID('4')
+  id?: string;
 
   /** Checked when present, and ALSO when the comment has no media: text-or-media is the contract. */
   @ValidateIf((o: AddCommentDto) => o.text != null || o.media == null)

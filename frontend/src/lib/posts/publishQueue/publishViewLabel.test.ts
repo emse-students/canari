@@ -4,6 +4,7 @@ import type { PublishView } from './publishQueue';
 
 const view = (patch: Partial<PublishView>): PublishView => ({
   id: 'p',
+  kind: 'post',
   phase: 'queued',
   index: 0,
   count: 3,

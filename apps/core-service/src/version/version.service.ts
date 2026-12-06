@@ -132,6 +132,17 @@ export type AppVersionResponse = {
    */
   publishQueue: true;
   /**
+   * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: it keeps a
+   * comment's client id (migration 199's tombstones) and serves the queue's routes for a QUEUED
+   * COMMENT or EDIT - `POST /api/posts/:id/comments/:commentId/withdraw` and
+   * `POST /api/posts/:id/discard-media`. The client's publish queue sends a queued comment or edit
+   * only to an estate that says so: an older one drops the comment id (a lost answer then duplicates
+   * the comment) and answers both routes `404`. Built from ONE release tag with the other services.
+   * Always `true` from this release on (docs/wiki/services/social-service.md, "A queued comment or
+   * edit is the same write twice").
+   */
+  queuedWrites: true;
+  /**
    * A CAPABILITY OF THIS ESTATE'S SOCIAL-SERVICE, published here for the same reason: a form is
    * created as a DRAFT (`draft: true`, migration 145) and published by its own route, and its edits
    * are saved as an unpublished revision (`/forms/:id/draft`, migration 146). A client builds forms
@@ -226,6 +237,7 @@ export class VersionService {
       oidcPkce: true,
       presencePost: true,
       publishQueue: true,
+      queuedWrites: true,
       formDrafts: true,
       gridRequiredSwitch: true,
       rankedFeeds: true,

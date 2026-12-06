@@ -148,6 +148,8 @@ export type ServerVersionInfo = {
   presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
   publishQueue: boolean;
+  /** Whether this estate serves the queued edit and comment routes - see {@link AppVersionCheckResult}. */
+  queuedWrites: boolean;
   /** Whether this estate builds forms as drafts - see {@link AppVersionCheckResult}. */
   formDrafts: boolean;
   /** Whether this estate stores each priced grid's own switch - see {@link AppVersionCheckResult}. */
@@ -214,6 +216,13 @@ export type AppVersionCheckResult = {
    * server older than the field.
    */
   publishQueue: boolean;
+  /**
+   * A CAPABILITY of the estate: social-service takes a comment under a client id, withdraws a queued
+   * one and discards the media of a deleted queued edit, so the queue sends an EDIT or a COMMENT only
+   * to an estate that says so (`queuedWrites` of `/api/version`). `false` against a server older than
+   * the field - and a store build reaches phones before production deploys.
+   */
+  queuedWrites: boolean;
   /**
    * A CAPABILITY of the estate, not a switch: social-service creates a form as a draft, publishes it
    * by its own route and keeps its unpublished revision. The form editors use drafts only when this
@@ -376,6 +385,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     oidcPkce?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;
+    queuedWrites?: unknown;
     formDrafts?: unknown;
     gridRequiredSwitch?: unknown;
     rankedFeeds?: unknown;
@@ -402,6 +412,7 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
+    queuedWrites: obj.queuedWrites === true,
     formDrafts: obj.formDrafts === true,
     gridRequiredSwitch: obj.gridRequiredSwitch === true,
     rankedFeeds: obj.rankedFeeds === true,
@@ -431,6 +442,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   oidcPkce: boolean;
   presencePost: boolean;
   publishQueue: boolean;
+  queuedWrites: boolean;
   formDrafts: boolean;
   gridRequiredSwitch: boolean;
   rankedFeeds: boolean;
@@ -452,6 +464,7 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
+    queuedWrites: info.queuedWrites,
     formDrafts: info.formDrafts,
     gridRequiredSwitch: info.gridRequiredSwitch,
     rankedFeeds: info.rankedFeeds,
@@ -574,6 +587,7 @@ export function buildAppVersionCheckResult(
     oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
+    queuedWrites: serverInfo?.queuedWrites ?? false,
     formDrafts: serverInfo?.formDrafts ?? false,
     gridRequiredSwitch: serverInfo?.gridRequiredSwitch ?? false,
     rankedFeeds: serverInfo?.rankedFeeds ?? false,

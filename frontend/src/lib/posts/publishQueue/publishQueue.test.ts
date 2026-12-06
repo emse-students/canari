@@ -42,6 +42,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { UploadAbortedError } from '$lib/utils/uploadXhr';
 import type { MediaRef } from '$lib/media';
+import type { PostComment } from '$lib/posts/api';
 import { REEL_MEDIA_EXPIRED } from '$lib/reels/reelMediaExpired';
 import { VideoPrepareError } from '$lib/video/prepareVideoForUpload';
 import { PublishScreenHold, publishHoldsTheScreen } from './publishScreenHold';
@@ -119,6 +120,8 @@ interface Rig {
   created: Array<{ id: string; media: MediaRef[] }>;
   released: string[];
   published: string[];
+  /** The server's answer handed to `onPublished`, per write. */
+  results: unknown[];
   /** Per-call behaviour of the upload: return a ref, or throw. */
   uploadPlan: Array<(a: PublishUploadArgs) => Promise<MediaRef>>;
   createPlan: Array<() => Promise<unknown>>;
@@ -129,6 +132,10 @@ interface Rig {
   withdrawPlan: Array<() => Promise<void>>;
   /** What `/api/version` says about the queue's routes. */
   serverReady: boolean | null;
+  /** What it says about the edit and comment routes (`queuedWrites`). */
+  serverWrites: boolean | null;
+  /** Every edit, comment, withdrawal of a comment and discard the server was asked, in order. */
+  sent: Array<Record<string, unknown>>;
   /** Every `onViews` call's `fromRunner`. */
   viewSources: boolean[];
   /** What the server's withdrawal answers: whether a post was there. */
@@ -179,12 +186,15 @@ function rig(
     created: [] as Array<{ id: string; media: MediaRef[] }>,
     released: [] as string[],
     published: [] as string[],
+    results: [] as unknown[],
     uploadPlan: [] as Rig['uploadPlan'],
     createPlan: [] as Rig['createPlan'],
     withdrawals: [] as Rig['withdrawals'],
     withdrawn: [] as string[],
     withdrawPlan: [] as Rig['withdrawPlan'],
     serverReady: true,
+    serverWrites: true,
+    sent: [] as Rig['sent'],
     viewSources: [] as boolean[],
     withdrawLanded: false,
     sessionUser: 'alice',
@@ -278,7 +288,27 @@ function rig(
       r.withdrawn.push(id);
       return { deleted: r.withdrawLanded };
     },
+    updatePost: async (postId, payload) => {
+      r.calls.push(`update:${postId}`);
+      r.sent.push({ edit: postId, payload });
+      return { id: postId, markdown: payload.markdown };
+    },
+    addComment: async (postId, payload) => {
+      r.calls.push(`comment:${payload.id}`);
+      r.sent.push({ comment: postId, payload });
+      return { comment: { id: payload.id } as PostComment };
+    },
+    withdrawComment: async (postId, commentId, mediaIds) => {
+      r.calls.push(`withdraw-comment:${commentId}`);
+      r.sent.push({ withdrawComment: commentId, postId, mediaIds });
+      return { deleted: r.withdrawLanded };
+    },
+    discardMedia: async (postId, mediaIds) => {
+      r.calls.push(`discard:${postId}`);
+      r.sent.push({ discard: postId, mediaIds });
+    },
     serverReady: () => r.serverReady,
+    serverWrites: () => r.serverWrites,
     assertAccount: async () => {
       r.onCheckpoint?.();
       if (r.sessionUser !== 'alice') throw new PublishAccountMismatchError('alice');
@@ -306,7 +336,10 @@ function rig(
       r.viewSources.push(fromRunner);
       if (fromRunner) hooks.views?.(v);
     },
-    onPublished: (p) => r.published.push(p.id),
+    onPublished: (p, result) => {
+      r.published.push(p.id);
+      r.results.push(result);
+    },
     passEnded: () => {
       hooks.ended?.();
       r.passesEnded += 1;
@@ -1429,5 +1462,193 @@ describe('a preparation the app leaving the view stopped (iPhone 12, 1.8.1-alpha
     r.queue.backInView();
     await settle();
     expect(r.calls).toEqual(['prepare:p0.jpg']);
+  });
+});
+
+/** An EDIT of `postId` adding `n` media, as `queueEdit` records it. */
+function queueEditRecord(
+  store: ReturnType<typeof memoryStore>,
+  id: string,
+  n: number,
+  queuedAt = 1
+) {
+  store.posts.set(id, {
+    kind: 'edit',
+    id,
+    queuedAt,
+    postId: 'post-9',
+    keep: [{ type: 'image', mediaId: 'old-1', key: 'k', iv: 'i', mimeType: 'image/webp', size: 5 }],
+    payload: { markdown: 'edited text' },
+    media: Array.from({ length: n }, (_, i) => ({
+      name: `e${i}.jpg`,
+      type: 'image/jpeg',
+      size: 10,
+    })),
+    landing: null,
+  });
+  for (let i = 0; i < n; i++) {
+    store.files.set(`${id}/${i}`, {
+      bytes: new Uint8Array([i]).buffer,
+      name: `e${i}.jpg`,
+      type: 'image/jpeg',
+    });
+  }
+}
+
+/** A COMMENT with one picture ALREADY PREPARED by the composer, as `queueComment` records it. */
+function queueCommentRecord(store: ReturnType<typeof memoryStore>, id: string, queuedAt = 1) {
+  store.posts.set(id, {
+    kind: 'comment',
+    id,
+    queuedAt,
+    postId: 'post-9',
+    payload: { text: 'nice', parentId: 'parent-1', anonymous: true },
+    media: [
+      {
+        name: 'c.webp',
+        type: 'image/webp',
+        size: 3,
+        prepared: { name: 'c.webp', type: 'image/webp', size: 3, width: 40, height: 30 },
+      },
+    ],
+    landing: null,
+  });
+  store.files.set(`${id}/0`, {
+    bytes: new Uint8Array([1, 2, 3]).buffer,
+    name: 'c.webp',
+    type: 'image/webp',
+  });
+}
+
+describe('PublishQueue - an edit that adds media, and a comment with a picture (item 2)', () => {
+  it('an EDIT uploads its media one by one, then sends ONE update: the kept media first, the new after', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 2);
+    await r.queue.drain();
+    expect(r.calls).toEqual([
+      'prepare:e0.jpg',
+      'upload:e0.webp',
+      'prepare:e1.jpg',
+      'upload:e1.webp',
+      'update:post-9',
+    ]);
+    const sent = r.sent[0] as { payload: { markdown: string; media: MediaRef[] } };
+    expect(sent.payload.markdown).toBe('edited text');
+    expect(sent.payload.media.map((m) => m.mediaId)).toEqual([
+      'old-1',
+      'm-e0.webp-1',
+      'm-e1.webp-2',
+    ]);
+    // Never created as a post, and the answer reaches onPublished.
+    expect(r.created).toHaveLength(0);
+    expect(r.published).toEqual(['edit-1']);
+    expect(r.results).toEqual([{ id: 'post-9', markdown: 'edited text' }]);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('an EDIT is no reel: no create, no reel declaration', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    await r.queue.drain();
+    expect(r.payloads).toHaveLength(0);
+    expect(r.logs.some((l) => l.includes('CanaReel'))).toBe(false);
+  });
+
+  it('a COMMENT sends its prepared picture without preparing it again, under its own client id', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    await r.queue.drain();
+    expect(r.calls).toEqual(['upload:c.webp', 'comment:comment-1']);
+    const sent = r.sent[0] as {
+      comment: string;
+      payload: { id: string; text: string; parentId: string; anonymous: boolean; media: MediaRef };
+    };
+    expect(sent.comment).toBe('post-9');
+    expect(sent.payload).toMatchObject({
+      id: 'comment-1',
+      text: 'nice',
+      parentId: 'parent-1',
+      anonymous: true,
+    });
+    // The comment route takes the picture's own fields, nothing a post's media adds.
+    expect(Object.keys(sent.payload.media).sort()).toEqual(
+      ['iv', 'key', 'mediaId', 'mimeType', 'size', 'type'].sort()
+    );
+    expect(r.results).toEqual([{ comment: { id: 'comment-1' } }]);
+  });
+
+  it('an edit or a comment WAITS for queuedWrites while a post goes on', async () => {
+    const r = rig();
+    r.serverWrites = false;
+    queueEditRecord(r.store, 'edit-1', 1, 1);
+    queuePost(r.store, 'post-1', 1, 2);
+    await r.queue.drain();
+    expect(r.created.map((c) => c.id)).toEqual(['post-1']);
+    expect(r.sent).toHaveLength(0);
+    expect(r.views.find((v) => v.id === 'edit-1')).toMatchObject({
+      kind: 'edit',
+      phase: 'waiting',
+      postId: 'post-9',
+    });
+    // The answer that says so lets it go.
+    r.serverWrites = true;
+    await r.queue.drain();
+    expect(r.calls).toContain('update:post-9');
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('nothing at all is sent while the queue itself is not served, whatever the kind', async () => {
+    const r = rig();
+    r.serverReady = null;
+    queueCommentRecord(r.store, 'comment-1');
+    queuePost(r.store, 'post-1', 1, 2);
+    await r.queue.drain();
+    expect(r.calls).toEqual([]);
+  });
+
+  it('Delete of an EDIT discards its uploaded media and never touches the post', async () => {
+    const r = rig();
+    queueEditRecord(r.store, 'edit-1', 1);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    await r.queue.remove('edit-1');
+    await r.queue.drain();
+    expect(r.sent).toEqual([{ discard: 'post-9', mediaIds: ['m-e0.webp-1'] }]);
+    expect(r.withdrawals).toHaveLength(0);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('Delete of a COMMENT withdraws it by its own id, with its media', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-1');
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    await r.queue.remove('comment-1');
+    await r.queue.drain();
+    expect(r.sent).toEqual([
+      { withdrawComment: 'comment-1', postId: 'post-9', mediaIds: ['m-c.webp-1'] },
+    ]);
+    expect(r.withdrawals).toHaveLength(0);
+    expect(r.store.posts.size).toBe(0);
+  });
+
+  it('the line carries the kind and the post, so a surface can tell its post has an edit pending', async () => {
+    const r = rig();
+    r.serverWrites = false;
+    queueEditRecord(r.store, 'edit-1', 1);
+    queueCommentRecord(r.store, 'comment-1', 2);
+    await r.queue.drain();
+    expect(r.views.map((v) => [v.id, v.kind, v.postId])).toEqual([
+      ['edit-1', 'edit', 'post-9'],
+      ['comment-1', 'comment', 'post-9'],
+    ]);
   });
 });

@@ -19,7 +19,7 @@
  * record per media, keyed `<postId>/<index>`. A record and its bytes change in ONE transaction, so
  * the original file and the prepared one are never both - or neither - what the record names.
  */
-import type { CreatePostPayload, PostFeed, PostMediaRef } from '$lib/posts/api';
+import type { CreatePostPayload, PostFeed, PostMediaRef, UpdatePostPayload } from '$lib/posts/api';
 import type { OutboxResumableUpload } from '$lib/db/types';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import { idbCommitted, idbRequest } from '$lib/db/outboxBlob';
@@ -106,24 +106,33 @@ export interface QueuedPostFailure {
   final?: true;
 }
 
-/** One post waiting to be published. */
-export interface QueuedPost {
-  /** The post's id, minted at the press: the server stores the post under it (`post-client-id.ts`). */
+/**
+ * What a queued record WRITES. A new post (`kind` absent, every record before the other two existed)
+ * is created under its own id; an EDIT of a published post that adds media, and a COMMENT carrying a
+ * picture, are the other two writes the member would otherwise wait on while their files go up
+ * (owner, 2026-11-06, item 2 of the weak-network entry). They share the pass, the durable state, the
+ * member's Pause, Retry and Delete, and differ only in the request that ends them and in how a
+ * Delete takes them back (`queuedWrite.ts`).
+ */
+interface QueuedBase {
+  /**
+   * The record's id, minted at the press. A post's is the post's own id (the server stores the post
+   * under it, `post-client-id.ts`); a comment's is the comment's (`comment-client-id.ts`); an
+   * edit's is its own, an edit having no id of the server's to carry.
+   */
   id: string;
-  /** Orders the queue: the posts go in the order they were published. */
+  /** Orders the queue: the writes go in the order they were pressed. */
   queuedAt: number;
-  /** Everything the post carries but its media. */
-  payload: Omit<CreatePostPayload, 'media' | 'images'>;
   media: QueuedMedia[];
-  /** The feed the post lands in (`landingFeedFor`), for the page that shows it once published. */
+  /** The feed a new post lands in (`landingFeedFor`); `null` for an edit and a comment. */
   landing: PostFeed | null;
-  /** Set when the post stopped for good; cleared by a retry. Absent: the queue works on it. */
+  /** Set when the write stopped for good; cleared by a retry. Absent: the queue works on it. */
   failure?: QueuedPostFailure;
   /** The member paused it: kept, not worked on until "Reprendre". */
   paused?: true;
   /**
-   * Written BEFORE the first create request leaves: from then on the post may exist on the server,
-   * so a Delete must withdraw it there rather than only forget it here.
+   * Written BEFORE the first request that ends the write leaves: from then on it may have landed,
+   * so a Delete must take it back on the server rather than only forget it here.
    */
   createSent?: true;
   /** The member deleted it: the queue takes it back everywhere, then forgets it (`withdraw`). */
@@ -139,6 +148,47 @@ export interface QueuedPost {
    */
   takeHandedOver?: true;
 }
+
+/** A new post waiting to be published. */
+export interface QueuedNewPost extends QueuedBase {
+  kind?: undefined;
+  /** Everything the post carries but its media. */
+  payload: Omit<CreatePostPayload, 'media' | 'images'>;
+}
+
+/**
+ * An edit of a published post that adds media: the files go up first, then ONE `PATCH` carries the
+ * whole edit with the media the post already held (`keep`, in order) followed by the new ones. A
+ * `PATCH` of the same body is the same state, so a resend needs no id.
+ */
+export interface QueuedEdit extends QueuedBase {
+  kind: 'edit';
+  /** The post being edited. */
+  postId: string;
+  /** The refs the post held when the edit was pressed, kept before the new media. */
+  keep: PostMediaRef[];
+  payload: Omit<UpdatePostPayload, 'media' | 'images'>;
+}
+
+/** What a queued comment says besides its picture. */
+export interface QueuedCommentPayload {
+  text: string;
+  parentId?: string;
+  /** Who it is written as (`commentIdentityFields`): absent, the member's own name. */
+  associationId?: string;
+  anonymous?: boolean;
+}
+
+/** A comment carrying one picture, sent under its own client id once the picture is up. */
+export interface QueuedComment extends QueuedBase {
+  kind: 'comment';
+  /** The post commented on. */
+  postId: string;
+  payload: QueuedCommentPayload;
+}
+
+/** One write waiting to be sent: a post, an edit or a comment. */
+export type QueuedPost = QueuedNewPost | QueuedEdit | QueuedComment;
 
 /**
  * What the MEMBER sets on a queued post (Delete, Pause, Resume, Retry), written by

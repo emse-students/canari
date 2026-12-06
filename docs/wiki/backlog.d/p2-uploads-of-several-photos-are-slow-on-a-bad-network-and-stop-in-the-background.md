@@ -28,15 +28,31 @@ Release order: held by itself - the client sends nothing until `/api/version` sa
 1. **The native step: send while the app is AWAY.** An Android foreground service (or WorkManager
    with an expedited job) and an iOS background `URLSession` upload task, fed the queue's prepared,
    encrypted parts, so a send does not wait for the member to come back. Step 1 only resumes on return.
-2. **The other composers on the same queue**: `EditPostForm` (a media added on edit), the comment
-   composer, and chat media sharing it (the chat outbox has its own resumable path for reels only,
-   RC-5). The CanaReels camera's publish moved onto it on 2026-11-24, with the screen held on while
-   a post is worked on ([posts](../frontend/modules/posts.md#the-background-publish-queue)).
+2. **The other composers on the same queue - BUILT 2026-12-06 for the edit and the comment; chat
+   media decided NOT to join** ([posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)).
+   `EditPostForm` queues an edit that adds media (one `PATCH` after the uploads; an edit with nothing to
+   upload stays one request); the comment composer prepares its picture and queues the comment under a
+   client id (server: comment client ids, a tombstone table, withdraw, discard-media, the capability
+   `queuedWrites`, [social-service](../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06)).
+   The CanaReels camera's publish moved onto the queue on 2026-11-24, with the screen held on while a
+   post is worked on. **Chat media**: not on this queue, because a chat attachment is one row of the
+   chat outbox that owns the upload AND the message, per-conversation lanes keep the conversation in
+   order, and MLS sealing happens at send time inside the lane; sharing would split one message's state
+   across two durable queues (the chat-take adoption, again). The gate that would lift this is a test
+   that a photo queued in the outbox, killed mid-upload and resumed, is delivered once and in order -
+   the work belongs INSIDE the outbox ([the follow-up entry](p3-chat-photos-and-videos-resume-on-the-outbox-path.md)).
 3. **The reductions the measurements point to**, each a quality decision for the owner, none taken:
    [the numbers and the three proposals](../frontend/modules/posts.md#what-a-post-sends-measured-2026-11-06-local-estate-desktop-chrome).
    In short: a 12 MP photo leaves as 436 KB (~10 s at 50 kB/s), a 16 s 1080p video as 2.83 MB.
 4. **Readings owed**: the Mi 9T and the iPhone 12 (a phone on a weak link, the app backgrounded
    mid-send and brought back), and the production rate of `[POST-CREATE] post <id> sent again`.
+   **Added with item 2** (each on the first alpha carrying it, on a weak link, then the app
+   backgrounded and brought back): (a) EDIT a post, add a photo and a video, press Save - the editor
+   closes at once, a banner reads "Modifications en attente" then the progress, the card shows the new
+   media when it lands, and a second edit of that post is refused while the first is on its way;
+   (b) delete a queued edit mid-upload - the post is untouched; (c) reply to a post with a picture - the
+   comment appears in the thread when it lands (and only once), a Delete in the banner leaves no comment;
+   (d) the production rate of `[COMMENT-CREATE] comment <id> sent again` and of `410` answers to a comment.
 5. **The stall detector after a reload on a throttled link**: a reload while a part was in flight
    re-sent that part after an `UploadStalledError` (the reload's own downloads shared the 50 kB/s
    link). It healed, but say whether the stall bound is right for a weak link.

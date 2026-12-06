@@ -310,7 +310,9 @@ reached on a phone only by a long press (hard to hold without voting) and as tal
   same thing, whitespace counting as no body on both. Until 2026-10-02 the server said
   `@IsNotEmpty()` alone: a captionless photo or video was prepared, encrypted and uploaded, then
   refused with `markdown should not be empty` - read on the Mi 9T while proving CanaReels R2.
-- Optional image upload. **Encrypted like any other media** (`encryptAndUpload`, per-file CEK, the
+- Optional image upload. **A media added on edit goes through the publish queue** (below, [the other
+  composers](#the-other-composers-on-the-same-queue)); an edit with nothing to upload is one request.
+  **Encrypted like any other media** (per-file CEK, the
   key travelling in the post row) and marked `retentionClass: 'archive'` so the media service's idle
   sweep never takes it - see
   [media-service](../../services/media-service.md#the-archive-class-the-feed-is-not-a-conversation-2026-09-23).
@@ -719,6 +721,68 @@ on these numbers):
    media but the first - ~0.5 s per photo here, several seconds per video on a phone.
 3. **A feed thumbnail** (WP-W7 of the weak-network page): the feed would download a small preview,
    not the 2048 px image. Sending side unchanged.
+
+### The other composers on the same queue
+
+An EDIT that adds media and a COMMENT with a picture are the two other writes a member waited on while
+their files went up. Both now go through THE SAME pass, durable store, Pause, Retry and Delete as a
+post - one queue, one runner, three kinds of record (`QueuedPost.kind`: absent = a new post,
+`'edit'`, `'comment'`; `publishQueueStore.ts`). The composers are thin callers
+(`publishQueue/queueWrites.ts`: `queueEdit`, `queueComment`; the post composer builds its own
+record). What differs by kind is ONE module, `publishQueue/queuedWrite.ts`, and the pass never
+branches on a kind anywhere else:
+
+| | new post | edit that adds media | comment with a picture |
+| --- | --- | --- | --- |
+| record id | the post's id | its own (an edit has no server id to carry) | the comment's id |
+| media prepared by | the queue (post preset) | the queue (post preset, as the editor did) | **the composer** (`IMAGE_COMPRESS_PRESETS.comment`, recorded as `prepared`, so the queue never prepares it again) |
+| ends with | `POST /api/posts` under the id | ONE `PATCH /api/posts/:id` carrying `keep` (the media the post held, in order) then the new refs | `POST /api/posts/:id/comments` under the client `id`, the picture cut to the fields the comment route takes (`commentMediaOf`) |
+| a resend of a lost answer | the id | the same body is the same state | the id: the server answers the comment it holds, no second notification |
+| Delete | `withdraw` (id retired, post deleted if landed, uncited media deleted) | `POST /api/posts/:id/discard-media`: only the uncited uploads; **the post is never touched** | `POST /api/posts/:id/comments/:cid/withdraw` (id retired, comment deleted if landed, uncited media deleted) |
+| waits for | `publishQueue` | `publishQueue` and `queuedWrites` | `publishQueue` and `queuedWrites` |
+| told on landing | a toast; the page reads its feed again | a toast; `publishPostEdited` -> every card showing the post (`postEdit.ts`) | no toast; `publishPostComments` (`commentBus.ts`) -> every thread showing the post |
+
+[Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
+the comment's client id, the tombstone table (`deleted_comment_ids`, migration 199), the two routes
+above. **Release order**: `/api/version` carries `queuedWrites: true` (`serverQueuedWrites()`), and
+the pass sends an edit or a comment only once the estate says so, per post (`queuedWriteReady`) - a
+new post goes on while they wait, and each capability's answer wakes the pass
+(`publishQueue.svelte.ts`, one `whenBecomesTrue` per capability). A store build that meets an older
+estate queues, shows "En attente du réseau", and sends nothing.
+
+**An edit with nothing to upload is NOT queued.** It is one small request, sent and answered in the
+editor (nothing to defer, so no second path: `EditPostForm.submitEdit`). The editor closes through
+`onQueued` once the edit and its files are on the device; the card keeps the OLD content until the
+queue lands the edit, then takes the server's answer (`PostCard.applyEdited`, the same code as an
+inline save). **A second edit of a post whose edit is still queued is refused** (`hasQueuedEdit`,
+the banner's line carries `kind` and `postId`): it would be built on the media list the first one
+was built on and could drop its media. A card in ANOTHER tab of the same account is not told (the
+runner tab's surfaces are): it shows the edit at its next read.
+
+**A Delete pressed while the PATCH is on the wire cannot always undo it**: a request whose answer
+was lost may have landed, and the post then cites its new media and keeps them - the post as the
+server holds it, never a half edit. The discard deletes only media no live row cites.
+
+**The comment's picture is prepared where the member sees it.** `CommentComposer` still compresses
+at pick time (a failure is said beside the box with a Retry that re-prepares the same file), but
+uploads NOTHING: it hands a `PreparedPicture` to `onSubmit`, and `PostCommentThread.send` queues it
+(`addWithPicture`) - **no row is drawn before the server holds the comment** (the banner is the
+progress line), `clear()` runs once the comment is on the device, and a send that did not go keeps
+the picture (it was never uploaded). A comment with no picture is unchanged: shown at once under a
+local id, sent at once. Before this the composer uploaded the picture the moment it was picked
+(`encryptAndUpload`, the chunk route, no resume) and the send waited on it.
+
+**Chat media do NOT join this queue (decided, 2026-12-06; the reason is the entry's).** A chat
+attachment is one row of the chat outbox that owns BOTH the upload and the message, per-conversation
+lanes keep a conversation in order (an entry that retries holds its successors), the MLS sealing
+happens at send time inside the lane, and the receiver deduplicates on the inner message id. This
+queue is account-wide, ordered by when each write was pressed, and its writes end in an HTTP request
+that is idempotent by id; folding chat in would split ONE message's state across two durable
+queues, with a hand-over between them - exactly the chat-take adoption the reel path needed
+(`chatTakeId`, `adoptPublishedUpload`), at the price of a retention class and a failure model each
+queue would then have to share. The honest extension is the other way: widen the chat outbox's own
+resumable path (RC-5, today a reel's) to photos and videos, inside the outbox. That is a backlog
+entry of its own.
 
 ## The header's Publish and search are commands, stripped BEFORE they act (2026-10-28)
 
@@ -2063,7 +2127,8 @@ wanted exactly that position, and a caret in front of a chip they had just finis
 
 ## Comment media (image + GIF)
 
-A comment can carry one image or GIF (encrypted + uploaded via `MediaService.encryptAndUpload`,
+A comment can carry one image or GIF (encrypted and uploaded by the publish queue since 2026-12-06,
+[the other composers](#the-other-composers-on-the-same-queue); the composer only prepares it),
 stored as a `PostImageRef`). Three entry points, all funnelled through one `stageMediaFile` helper:
 paste, the in-app GIF picker (`GifPickerModal`/KLIPY - fetches the chosen `.gif` bytes), and the
 Android keyboard's GIF button (the `canari-keyboard-media` event; only the focused comment box
@@ -2092,7 +2157,7 @@ the console line separates the causes the shared message cannot: a refused conne
 Owner, 2026-11-09: *"Est-ce qu'on pourrait repondre a un post avec une image ? Comme un gif, mais importe."* The comment already carried one image or GIF (above), so the lead's decisions (reversible) were small:
 
 - **One image per comment, optional text, no video.** An image button (`ImagePlus`, 44 px, label `post_comment_add_image_label`) sits beside "GIF" in `CommentComposer`. On the iOS app it opens the native library (`pickNatively('library')`, as the post composer does); elsewhere a hidden `<input accept="image/*">`. Both feed the SAME `stageMediaFile` as paste, the GIF picker and the keyboard: `IMAGE_COMPRESS_PRESETS.comment`, client-side CEK, class `archive`, shown in the thread exactly where a GIF shows (`CommentMedia`, same media viewer).
-- **Not published before its picture is up**: the send button waits on `uploadingMedia`. A failed upload keeps its file and shows a row with "Retry" (`comment-media-failed`), no second pick.
+- **Not published before its picture is up** (since 2026-12-06 the queue sends the comment AFTER the picture, under a client id): the send button waits on `preparingMedia` (the compression). A picture that could not be prepared keeps its file and shows a row with "Retry" (`comment-media-failed`), no second pick.
 - **No camera button** in this step: the in-app `CameraOverlay` is bound to the post destinations; a photo is taken in the OS camera app and picked from the library.
 - **Server**: `AddCommentDto.media` was `@IsObject()` alone, so any shape was stored. It is now `CommentMediaDto` (`dto/post.dto.ts`): optional `type` that must be `image`, `mimeType` matching `image/*`, `size` 1..16 MiB (`COMMENT_MEDIA_MAX_BYTES`), bounded `mediaId`/`key`/`iv`/`fileName`, integer dimensions, base64 `placeholder`; `encoding` is not declared so `whitelist` drops it. Pinned by `comment-media-dto.spec.ts`. The uploader is NOT checked at write, as for a post's media (only a reel's blob is claimed); the media service deletes only an object whose recorded uploader matches (`commentMediaOwners`), so a cited foreign blob cannot be deleted through a comment.
 - **Deletion and moderation need nothing new**: a deleted comment, its tombstone and its subtree release their media (`commentMediaIds` in `deleteComment`), the idle sweep and erasure already count a comment's media, and a reported comment is served with its `media` like any other. No migration.

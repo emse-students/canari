@@ -2,7 +2,6 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { ChevronDown, CornerDownRight, ImageIcon, ImagePlus, Send, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
-  import { getToken } from '$lib/stores/auth';
   import { imageNotCleanableMessage } from '$lib/utils/imageFormat';
   import GifPickerModal from '$lib/components/chat/GifPickerModal.svelte';
   import MentionComposerInput from '$lib/components/shared/MentionComposerInput.svelte';
@@ -17,12 +16,13 @@
     pickGridRendition,
     type GifResult,
   } from '$lib/utils/chat/gifSearch';
-  import { MediaService, compressImage, looksLikeImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
+  import { compressImage, looksLikeImage, IMAGE_COMPRESS_PRESETS } from '$lib/media';
   import { mediaAspectStyle } from '$lib/utils/mediaLayout';
   import { isCoarsePointerDevice } from '$lib/utils/pointerDevice';
   import { currentAttachRuntime, opensNatively } from '$lib/utils/chat/attachSources';
   import { pickNatively } from '$lib/utils/chat/nativeAttachPicker';
-  import { COMMENT_MAX_LENGTH, type PostMediaRef } from '$lib/posts/api';
+  import { COMMENT_MAX_LENGTH } from '$lib/posts/api';
+  import type { PreparedPicture } from '$lib/posts/commentPicture';
   import { ANONYMOUS_POST_IDENTITY } from '$lib/posts/postComposerDraft';
   import {
     clearPostCommentDraft,
@@ -66,10 +66,13 @@
     onCancelReply: () => void;
     /** A kept draft named a comment it was answering: the host re-enters reply mode on it. */
     onRestoreReply?: (commentId: string) => void;
-    /** Sends. The identity is returned to the host with the media; its outcome decides what resets. */
+    /**
+     * Sends. The identity is returned to the host with the picture (a file, prepared HERE, not yet
+     * uploaded: the publish queue sends it); its outcome decides what resets.
+     */
     onSubmit: (send: {
       parentId?: string;
-      media?: PostMediaRef;
+      picture?: PreparedPicture;
       identity: CommentIdentity;
     }) => Promise<CommentOutcome>;
     /** Why the last send did not go, in the reader's words; shown until they type again. */
@@ -110,12 +113,13 @@
   }
 
   // --- Attached media --------------------------------------------------------------------------
-  const mediaService = new MediaService();
-  let pendingMedia = $state<PostMediaRef | null>(null);
+  /** The picture attached to the comment being written: prepared, kept on the device, not uploaded. */
+  let pendingPicture = $state<PreparedPicture | null>(null);
   let pendingPreviewUrl = $state<string | null>(null);
-  let uploadingMedia = $state(false);
+  /** The picture is being compressed (a moment on a large photo). */
+  let preparingMedia = $state(false);
   let showGifPicker = $state(false);
-  /** The picture that did not go up, kept for "Retry"; cleared by a new attempt or a dismissal. */
+  /** The picture that could not be prepared, kept for "Retry"; cleared by a new attempt or a dismissal. */
   let mediaFailure = $state<File | null>(null);
   /** The photo library is the native picker (the iOS app), never a file input (as the post composer's). */
   const nativeLibrary = opensNatively(currentAttachRuntime(false), 'library');
@@ -123,47 +127,42 @@
 
   function clearPendingMedia() {
     if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
-    pendingMedia = null;
+    pendingPicture = null;
     pendingPreviewUrl = null;
   }
 
   /**
-   * Encrypts and uploads an image/GIF, then stages it as the pending media (preview + ref). GIFs go
-   * up as-is: canvas compression would keep one frame and drop the animation. Shared by paste, the
-   * in-app GIF picker and keyboard-committed GIFs.
+   * Prepares an image/GIF and stages it as the pending picture (preview + file). GIFs stay as they
+   * are: canvas compression would keep one frame and drop the animation. NOTHING IS UPLOADED HERE:
+   * on send the comment and its picture are queued (`queueComment`), and the publish queue uploads
+   * the picture in resumable parts and sends the comment under its client id - so a weak link or a
+   * suspended app costs the member nothing. Shared by paste, the in-app GIF picker and
+   * keyboard-committed GIFs.
    */
   async function stageMediaFile(file: File) {
-    uploadingMedia = true;
+    preparingMedia = true;
     mediaFailure = null;
     try {
-      let uploadFile = file;
+      let preparedFile = file;
       let dims: { width: number; height: number } | undefined;
       if (await looksLikeImage(file)) {
         // A GIF comes back as it is (sniffed from its bytes, not its label) with its size read.
         const { maxWidth, maxHeight, quality } = IMAGE_COMPRESS_PRESETS.comment;
         const compressed = await compressImage(file, maxWidth, maxHeight, quality);
-        uploadFile = compressed.file;
+        preparedFile = compressed.file;
         dims =
           compressed.width > 0 ? { width: compressed.width, height: compressed.height } : undefined;
       }
-      // Read at upload time: a token held since the card was drawn expires after 15 min.
-      const ref = await mediaService.encryptAndUpload(
-        uploadFile,
-        await getToken(),
-        dims,
-        'archive'
-      );
-      const { type: _type, ...mediaFields } = ref;
       clearPendingMedia();
-      pendingMedia = mediaFields as PostMediaRef;
-      pendingPreviewUrl = URL.createObjectURL(uploadFile);
+      pendingPicture = { file: preparedFile, ...(dims ? { dims } : {}) };
+      pendingPreviewUrl = URL.createObjectURL(preparedFile);
     } catch (err) {
-      console.error('Failed to upload comment media', err);
+      console.error('Failed to prepare comment media', err);
       showToast(imageNotCleanableMessage(err) ?? m.post_comment_media_error());
       // Kept, so the chip beside the box can offer a retry without picking the file again.
       mediaFailure = file;
     } finally {
-      uploadingMedia = false;
+      preparingMedia = false;
     }
   }
 
@@ -333,9 +332,9 @@
 
   // --- Sending ------------------------------------------------------------------------------------
   const canSend = $derived(
-    (value.trim() !== '' || pendingMedia !== null) &&
+    (value.trim() !== '' || pendingPicture !== null) &&
       !submitting &&
-      !uploadingMedia &&
+      !preparingMedia &&
       // A GIF still arriving would be left behind by a send: wait for it, or dismiss it.
       !(gifLoad && !gifLoad.error)
   );
@@ -352,13 +351,18 @@
       return;
     }
     const used = identityValue;
-    const media = pendingMedia ?? undefined;
+    const picture = pendingPicture ?? undefined;
     clearPendingMedia();
-    const outcome = await onSubmit({ parentId: replyTo?.id, media, identity });
+    const outcome = await onSubmit({ parentId: replyTo?.id, picture, identity });
+    // A comment that did not go keeps its picture: the file is still here, never uploaded.
+    if (picture && !pendingPicture && outcome !== 'sent' && outcome !== 'queued') {
+      pendingPicture = picture;
+      pendingPreviewUrl = URL.createObjectURL(picture.file);
+    }
     // Back to the member's own name after a SENT comment - an anonymous or association identity
     // must not stick to the next one by accident. A failed send KEEPS it: the retry goes out as the
     // writer chose, never silently under their own name.
-    if (outcome === 'sent' && identityValue === used) identityValue = '';
+    if ((outcome === 'sent' || outcome === 'queued') && identityValue === used) identityValue = '';
   }
 
   function handleKeyDown(e: KeyboardEvent) {
@@ -445,7 +449,7 @@
           <span class="text-text-muted text-2xs animate-pulse">{m.common_loading_label()}</span>
         {/if}
       </div>
-    {:else if mediaFailure && !uploadingMedia}
+    {:else if mediaFailure && !preparingMedia}
       <div class="mb-2 ml-10 flex items-center gap-2" data-testid="comment-media-failed">
         <span class="text-2xs text-red-500" role="alert">{m.post_comment_media_error()}</span>
         <Button
@@ -466,12 +470,12 @@
           <X size={12} strokeWidth={3} />
         </Button>
       </div>
-    {:else if pendingPreviewUrl || uploadingMedia}
+    {:else if pendingPreviewUrl || preparingMedia}
       <div class="mb-2 ml-10 flex items-center gap-2">
         <div
           class="relative max-h-14 w-20 shrink-0 overflow-hidden rounded-lg bg-black/10 dark:bg-white/10"
-          style={pendingMedia?.width && pendingMedia?.height
-            ? mediaAspectStyle(pendingMedia.width, pendingMedia.height)
+          style={pendingPicture?.dims
+            ? mediaAspectStyle(pendingPicture.dims.width, pendingPicture.dims.height)
             : 'aspect-ratio: 10/7'}
         >
           {#if pendingPreviewUrl}
@@ -481,7 +485,7 @@
               <ImageIcon size={20} class="animate-pulse opacity-30" />
             </div>
           {/if}
-          {#if !uploadingMedia}
+          {#if !preparingMedia}
             <button
               type="button"
               onclick={clearPendingMedia}
@@ -492,7 +496,7 @@
             </button>
           {/if}
         </div>
-        {#if uploadingMedia}
+        {#if preparingMedia}
           <span class="text-text-muted text-2xs animate-pulse">{m.common_loading_label()}</span>
         {/if}
       </div>
@@ -599,7 +603,7 @@
         <button
           type="button"
           onclick={openImagePicker}
-          disabled={uploadingMedia || (gifLoad !== null && !gifLoad.error)}
+          disabled={preparingMedia || (gifLoad !== null && !gifLoad.error)}
           title={m.post_comment_add_image_label()}
           aria-label={m.post_comment_add_image_label()}
           data-testid="comment-image-button"
@@ -610,7 +614,7 @@
         <button
           type="button"
           onclick={() => (showGifPicker = true)}
-          disabled={uploadingMedia || (gifLoad !== null && !gifLoad.error)}
+          disabled={preparingMedia || (gifLoad !== null && !gifLoad.error)}
           title={m.chat_send_gif_label()}
           aria-label={m.chat_send_gif_label()}
           class="text-text-muted text-2xs tap-target hover:text-accent-text mr-0.5 flex h-11 shrink-0 items-center px-1.5 font-bold tracking-tight transition-colors disabled:opacity-40 [@media(min-width:768px)_and_(pointer:fine)]:h-9.5"

@@ -16,6 +16,7 @@ import {
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { m } from '$lib/paraglide/messages';
 import { PostCommentThread } from './postCommentThread.svelte';
+import { queueComment } from '$lib/posts/publishQueue/queueWrites';
 
 vi.mock('$lib/moderation/muteCheck', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/moderation/muteCheck')>()),
@@ -32,6 +33,8 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
   hideComment: vi.fn(),
   restoreComment: vi.fn(),
 }));
+
+vi.mock('$lib/posts/publishQueue/queueWrites', () => ({ queueComment: vi.fn() }));
 
 const c = (n: number): PostComment => ({
   id: `c${n}`,
@@ -70,7 +73,7 @@ it('an anonymous comment is drawn without the writer account, and sent as anonym
     commentCount: 0,
   } as unknown as PostEntity);
 
-  await thread.add('hello', undefined, undefined, () => {}, { kind: 'anonymous' });
+  await thread.add('hello', undefined, () => {}, { kind: 'anonymous' });
 
   const pendingRow = state.rows[0][0];
   expect(pendingRow.anonymous).toBe(true);
@@ -92,7 +95,7 @@ it('an association comment carries its card on the row and its id in the request
     commentCount: 0,
   } as unknown as PostEntity);
 
-  await thread.add('hello', 'parent', undefined, () => {}, { kind: 'association', association });
+  await thread.add('hello', 'parent', () => {}, { kind: 'association', association });
 
   expect(state.rows[0][0].association).toEqual(association);
   expect(state.rows[0][0].userId).toBeUndefined();
@@ -112,7 +115,7 @@ it('a personal comment (the default) is drawn under the reader and sends no iden
     commentCount: 0,
   } as unknown as PostEntity);
 
-  await thread.add('hello', undefined, undefined, () => {});
+  await thread.add('hello', undefined, () => {});
 
   expect(state.rows[0][0].userId).toBe('alice');
   expect(state.rows[0][0].anonymous).toBeUndefined();
@@ -202,7 +205,7 @@ describe('a comment moderation removed meanwhile (409 COMMENT_REMOVED_BY_MODERAT
       comments: [c(1)],
       commentCount: 1,
     } as PostEntity);
-    const outcome = await thread.add('hi', 'c1', undefined, () => {});
+    const outcome = await thread.add('hi', 'c1', () => {});
     expect(outcome).toBe('failed');
     expect(state.held.comments?.map((x) => x.id)).toEqual(['c1']);
     expect(state.held.commentCount).toBe(1);
@@ -381,4 +384,57 @@ it('a refused hide is said, and the row is left as it was', async () => {
 
   expect(state.failures).toEqual([m.post_unable_to_hide_comment()]);
   expect(state.held.comments?.[0]).toEqual(row);
+});
+
+describe('a comment with a picture goes through the publish queue', () => {
+  const picture = {
+    file: new File([new Uint8Array([1])], 'c.webp', { type: 'image/webp' }),
+    dims: { width: 40, height: 30 },
+  };
+
+  it('is queued with its post, its text, its identity and its prepared picture - and draws no row', async () => {
+    vi.mocked(queueComment).mockResolvedValue('comment-id');
+    const { thread, state } = threadOn({
+      id: 'p',
+      comments: [],
+      commentCount: 0,
+    } as unknown as PostEntity);
+    const clear = vi.fn();
+    const outcome = await thread.send('nice', 'parent', picture, clear, { kind: 'anonymous' });
+    expect(outcome).toBe('queued');
+    expect(queueComment).toHaveBeenCalledWith('alice', {
+      postId: 'p',
+      payload: { text: 'nice', parentId: 'parent', anonymous: true },
+      picture: picture.file,
+      dims: picture.dims,
+    });
+    expect(clear).toHaveBeenCalledOnce();
+    // The comment arrives when the queue lands it: nothing is drawn, nothing is sent here.
+    expect(state.rows).toEqual([]);
+    expect(addComment).not.toHaveBeenCalled();
+  });
+
+  it('a comment with no picture is still shown and sent as before', async () => {
+    vi.mocked(addComment).mockResolvedValue({ ok: true, comment: served({}) });
+    const { thread } = threadOn({
+      id: 'p',
+      comments: [],
+      commentCount: 0,
+    } as unknown as PostEntity);
+    expect(await thread.send('hi', undefined, undefined, () => {})).toBe('sent');
+    expect(queueComment).not.toHaveBeenCalled();
+  });
+
+  it('keeps the box and says why when the device could not hold it', async () => {
+    vi.mocked(queueComment).mockRejectedValue(new Error('disk'));
+    const { thread, state } = threadOn({
+      id: 'p',
+      comments: [],
+      commentCount: 0,
+    } as unknown as PostEntity);
+    const clear = vi.fn();
+    expect(await thread.send('nice', undefined, picture, clear)).toBe('failed');
+    expect(clear).not.toHaveBeenCalled();
+    expect(state.failures).toEqual([m.publish_queue_enqueue_error()]);
+  });
 });

@@ -1833,6 +1833,39 @@ it) or `410` (a deleted post held it), which tells the caller that a post holds 
 the ids are random v4 UUIDs (122 bits) nobody guesses, and a live post's id is shown to everyone who
 can read the post anyway. Tests: `post-client-id.spec.ts`, `posts.service.client-id.spec.ts`.
 
+## A queued comment or edit is the same write twice (2026-12-06)
+
+The background publish queue also carries a COMMENT that has a picture and an EDIT that adds media
+([posts](../frontend/modules/posts.md#the-background-publish-queue)). Three server pieces make a
+resend harmless, and one capability tells the client they exist.
+
+- **A client comment id.** `POST /api/posts/:postId/comments` takes an optional `id` (UUID v4,
+  `AddCommentDto.id`). A comment lives inside its post's `jsonb` array, so the id is checked INSIDE
+  the `writeComments` callback, under the post's row lock, from the stored array: the writer's own
+  comment under that id is a REPLAY (served to the writer, nothing appended, no notice sent again,
+  `[COMMENT-CREATE] comment <id> sent again`), another writer's is `409`, and an id with no row
+  but a tombstone is `410` (`commentClientIdVerdict`, `comment-client-id.ts`). No `id`: the server
+  mints one, as before.
+- **A deleted comment is never created again.** Migration 199 (additive) adds
+  `deleted_comment_ids (id, "deletedAt")`: an id and a date, no account. No trigger can write it
+  (there is no row to delete), so `deleteComment` writes the id of every comment it removes, in the
+  same locked transaction, and the queue's withdrawal writes its own. The table is listed as
+  account-free in the erasure coverage spec.
+- **`POST /api/posts/:postId/comments/:commentId/withdraw {mediaIds}`** is the queue's Delete of a
+  comment: it writes the tombstone FIRST, deletes the writer's comment if a row holds the id
+  (through `deleteComment`), then deletes the named media no live row cites
+  (`deleteWithdrawnMedia`). Answer `{ ok, deleted }`. Only the caller's own comment, an admin
+  included: another writer's row is `409` and the tombstone is taken back. No held-back release as
+  for a post: a comment's picture released by its delete is no longer `archive`, so media-service
+  refuses it and the idle sweep ends it.
+- **`POST /api/posts/:postId/discard-media {mediaIds}`** is the Delete of a queued EDIT: it deletes
+  the caller's own named media no live row cites and touches no post or comment. Answer
+  `{ ok, deleted }` (a count). An edit the server applied while its answer was lost keeps its
+  pictures, which the post now cites.
+- **Capability `queuedWrites`** in core-service's `/api/version`, always `true` from this release:
+  an older estate drops the comment id and answers both routes `404`, so the client sends a queued
+  comment or edit only once it reads `true`.
+
 ## Redis events published
 
 The social-service publishes to `chat:channel_events`:

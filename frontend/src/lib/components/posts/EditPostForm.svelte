@@ -17,8 +17,6 @@
   import { FileText, Film, Music, CalendarCheck, CircleAlert } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
   import { onMount, untrack } from 'svelte';
-  import { MediaService, preparePostMedia } from '$lib/media';
-  import { preparedMediaPlaceholder } from '$lib/reels/reelFirstFrame';
   import { getToken } from '$lib/stores/auth';
   import {
     isReel,
@@ -76,9 +74,9 @@
   import FormSection from './FormSection.svelte';
   import PostMedia from './PostMedia.svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { isVideoPrepareError } from '$lib/video/prepareVideoForUpload';
-  import { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
-  import VideoPreparationProgress from '$lib/components/shared/VideoPreparationProgress.svelte';
+  import { isQuotaError } from '$lib/db/outboxBlob';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import { queueEdit } from '$lib/posts/publishQueue/queueWrites';
 
   /**
    * Full-featured post edit form, mirroring CreatePostForm.
@@ -93,11 +91,16 @@
     authToken?: string;
     /** Called with the updated post after a successful save. */
     onSaved: (updated: PostEntity) => void;
+    /**
+     * Called once an edit that ADDS MEDIA is on the device: the publish queue sends it, so the form
+     * closes at once and the card hears the answer later (`postEdit.ts`).
+     */
+    onQueued: () => void;
     /** Called when the user cancels editing. */
     onCancel: () => void;
   }
 
-  let { post, authToken = '', onSaved, onCancel }: Props = $props();
+  let { post, authToken = '', onSaved, onQueued, onCancel }: Props = $props();
 
   const EDIT_DRAFT_KIND = 'post-edit';
   /** The stored shape of the edit draft: the text alone (media and poll are not kept). */
@@ -246,8 +249,6 @@
   // --- UI state ---
   let saving = $state(false);
   let errorMessage = $state('');
-  /** A newly picked video being re-encoded on the device during save (decision C3). */
-  const videoPreparation = new VideoPreparationState();
   let currentAuthToken = $state(untrack(() => authToken));
   let editorField = $state<MarkdownComposerField | null>(null);
 
@@ -257,8 +258,6 @@
    * not save and says nothing. It is cleared by the next attempt, a successful save, or its own
    * dismiss button.
    */
-
-  const mediaService = new MediaService();
 
   /** Every change of the text is kept on the device while it differs from the saved post. */
   $effect(() => {
@@ -360,6 +359,8 @@
     Log.d('POST_EDITOR', 'submitEdit');
     saving = true;
     errorMessage = '';
+    // Reassigned in front of the queue step, so the console line names where a refusal came from.
+    let stage: 'save' | 'queue' = 'save';
     try {
       markdown = trimComposerText(markdown);
 
@@ -383,41 +384,11 @@
         throw new LocalizedError(m.post_attachments_too_many({ max: POST_ATTACHMENTS_MAX }));
       }
 
-      // Upload new media files and get their refs.
-      const uploadedRefs: PostMediaRef[] = [];
-      const limits = newFiles.length > 0 ? await mediaService.uploadLimits() : null;
-      for (let i = 0; i < newFiles.length; i++) {
-        const { file, dims, loudness } = await preparePostMedia(
-          newFiles[i],
-          videoPreparation.optionsFor(limits?.maxPlaintextBytes)
-        );
-        videoPreparation.finish();
-        // Read at upload time: `currentAuthToken` is a display copy and expires after 15 min.
-        let uploadToken: string;
-        try {
-          uploadToken = await getToken();
-        } catch {
-          throw new LocalizedError(m.post_create_image_token_error());
-        }
-        const ref = await mediaService.encryptAndUpload(file, uploadToken, dims, 'archive');
-        const caption = newMediaCaptions[i]?.trim();
-        // The same placeholder the publish queue sends: a reader draws it before a byte arrives.
-        const placeholder = await preparedMediaPlaceholder(file);
-        uploadedRefs.push({
-          ...ref,
-          ...(placeholder ? { placeholder } : {}),
-          ...(loudness ? { loudness } : {}),
-          ...(caption ? { caption } : {}),
-        });
-      }
-
-      const allMedia = [...existingMedia, ...uploadedRefs];
-
       const payload: UpdatePostPayload = reel
         ? { markdown, ...(studentsOnlyEditable ? { studentsOnly } : {}) }
         : {
             markdown,
-            media: allMedia,
+            media: existingMedia,
             scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
             attachedFormId: includeForm && selectedFormId ? selectedFormId : null,
             linkedCalendarEventId: selectedLinkedCalendarEventId || null,
@@ -458,25 +429,42 @@
         payload.polls = [];
       }
 
-      const updated = await updatePost(post.id, payload);
+      if (newFiles.length > 0) {
+        // NEW MEDIA GO THROUGH THE PUBLISH QUEUE, as a new post's do: the editor closes once the edit
+        // and its files are on the device, and the queue prepares and uploads them one at a time in
+        // resumable parts, then sends ONE PATCH (`queuedWrite.ts`). An edit with nothing to upload
+        // is one small request, sent here, answered here.
+        stage = 'queue';
+        const userId = currentUserId();
+        if (!userId) throw new LocalizedError(m.post_edit_save_error());
+        const { media: keep, ...rest } = payload;
+        await queueEdit(userId, {
+          postId: post.id,
+          keep: keep ?? [],
+          payload: rest,
+          files: newFiles.map((file, i) => ({ file, caption: newMediaCaptions[i] })),
+        });
+        newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
+        clearLocalDraft(EDIT_DRAFT_KIND, post.id);
+        onQueued();
+        return;
+      }
 
-      // Revoke new previews now that upload succeeded.
-      newFilePreviews.forEach((url) => URL.revokeObjectURL(url));
+      const updated = await updatePost(post.id, payload);
       clearLocalDraft(EDIT_DRAFT_KIND, post.id);
       onSaved(updated);
     } catch (err) {
-      if (isVideoPrepareError(err) && err.fault === 'aborted') {
-        // The member pressed the cross on the progress line: the editor stays as it was.
-        Log.d('POST_EDITOR', 'save stopped: video preparation cancelled');
-        return;
-      }
       // Accused, not debug-logged: this is the one failure an editor reports (see CreatePostForm).
-      console.error('[POST_EDITOR] save failed', err);
-      errorMessage = publishFailureMessage(err, m.post_edit_save_error(), {
-        associationName: post.association?.name,
-      });
+      console.error(`[POST_EDITOR] save failed at ${stage}`, err);
+      errorMessage =
+        stage === 'queue'
+          ? isQuotaError(err)
+            ? m.publish_queue_enqueue_storage_full()
+            : m.publish_queue_enqueue_error()
+          : publishFailureMessage(err, m.post_edit_save_error(), {
+              associationName: post.association?.name,
+            });
     } finally {
-      videoPreparation.finish();
       saving = false;
     }
   }
@@ -699,13 +687,6 @@
           {m.post_create_error_dismiss_label()}
         </button>
       </div>
-    {/if}
-
-    {#if videoPreparation.fraction !== null}
-      <VideoPreparationProgress
-        fraction={videoPreparation.fraction}
-        oncancel={() => videoPreparation.cancel()}
-      />
     {/if}
 
     <PostComposerBar
