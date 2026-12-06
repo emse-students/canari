@@ -5640,7 +5640,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val context = applicationContext
                 WS_NOTIF_LANE.execute {
                     try {
-                        cancelConversationNotification(context, "channel_$channelId", read)
+                        ChannelReadFrame.dispatch(data) { conversationId, frameRead ->
+                            cancelConversationNotification(context, conversationId, frameRead)
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "channel_read: cancel failed for ${ConversationRef.of(salonId)}: ${throwableSite(e)}")
                     }

@@ -23,4 +23,19 @@ object ChannelReadFrame {
         if (at <= 0L) return null
         return ReadElsewhereMarks.Read(at, serverClock = false)
     }
+
+    /**
+     * The whole decision of a `channel_read` push, with the platform's cancel handed in so the
+     * service's wiring is JVM-testable: the salon's conversation id and the read the frame states
+     * go to [cancel] together, or nothing happens for a frame naming no salon.
+     *
+     * @return the conversation id that was handed to [cancel], or null when the frame names none.
+     */
+    fun dispatch(data: Map<String, String>, cancel: (conversationId: String, read: ReadElsewhereMarks.Read?) -> Unit): String? {
+        val channelId = data["channelId"] ?: ""
+        if (channelId.isEmpty()) return null
+        val conversationId = "channel_$channelId"
+        cancel(conversationId, readOf(data))
+        return conversationId
+    }
 }

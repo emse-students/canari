@@ -364,11 +364,14 @@ describe('the read on arrival, the read signal, the tone and the notification re
   it('CONTROL: the reader stays on the salon through the write - read, signalled, a tone, no notification', async () => {
     window.history.pushState({}, '', '/communities');
     const messaging = useMessaging();
+    // An exact, recent instant: the signal must carry THIS value, not merely a positive one.
+    const sentAt = Date.now() - 1234;
     const { ctx, saveMessagesIfAbsent, release, sendSystemNotification, signalChannelRead } =
       writeHeldOn(SALON);
     const adding = messaging.addMessageToChat(PEER, 'their message', SALON, ctx, {
       messageId: 'm-3',
       skipDbSave: false,
+      timestamp: new Date(sentAt),
     });
     await vi.waitFor(() => expect(saveMessagesIfAbsent).toHaveBeenCalled());
     release();
@@ -377,8 +380,7 @@ describe('the read on arrival, the read signal, the tone and the notification re
     expect(unreadOf(ctx, SALON)).toBe(0);
     expect(signalChannelRead).toHaveBeenCalledTimes(1);
     // THE INSTANT RIDES WITH THE SIGNAL: the phone records it, so a banner still being built is refused.
-    expect(signalChannelRead.mock.calls[0][0]).toBe(SALON);
-    expect(signalChannelRead.mock.calls[0][1]).toBeGreaterThan(0);
+    expect(signalChannelRead.mock.calls[0]).toEqual([SALON, sentAt]);
     expect(ctx.playReceiveTone).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     expect(sendSystemNotification).not.toHaveBeenCalled();

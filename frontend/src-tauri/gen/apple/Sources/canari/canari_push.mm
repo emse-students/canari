@@ -1876,6 +1876,29 @@ static void CanariCancelConversationNotificationUpTo(NSString *groupId, long lon
   [center getDeliveredNotificationsWithCompletionHandler:^(
               NSArray<UNNotification *> *_Nonnull notifications) {
     NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    // A salon banner carries its `createdAt` (ms) in `userInfo`: the APNs payload spreads the push
+    // data at its root, and the extension keeps it. If NO banner of the thread has one, a stamp
+    // cannot be compared at all and keeping every banner would be worse than the old whole-thread
+    // removal: fall back to that, and SAY it - it is the visible end of a banner built without one.
+    long long effectiveReadAt = readAt;
+    if (readAt > 0) {
+      BOOL anyStamp = NO;
+      for (UNNotification *n in notifications) {
+        if (![n.request.content.threadIdentifier isEqualToString:groupId]) {
+          continue;
+        }
+        id stamp = n.request.content.userInfo[@"createdAt"];
+        if ([stamp respondsToSelector:@selector(longLongValue)] && [stamp longLongValue] > 0) {
+          anyStamp = YES;
+          break;
+        }
+      }
+      if (!anyStamp) {
+        effectiveReadAt = 0;
+        NSLog(@"[CanariPush] cancelConversationNotification group=%@ readAt=%lld but no delivered banner carries a createdAt - removing the whole thread",
+              groupId, readAt);
+      }
+    }
     for (UNNotification *n in notifications) {
       if ([n.request.content.threadIdentifier isEqualToString:groupId] ||
           [n.request.identifier isEqualToString:requestId]) {
@@ -1883,10 +1906,10 @@ static void CanariCancelConversationNotificationUpTo(NSString *groupId, long lon
         // server `createdAt`, ms, of the newest message read). A banner stamped LATER, or one
         // carrying no stamp to compare, is kept: a lost banner for an unread message is a lost
         // message, a banner for a read one is noise. `readAt` 0 removes the whole thread.
-        if (readAt > 0) {
+        if (effectiveReadAt > 0) {
           id stamp = n.request.content.userInfo[@"createdAt"];
           long long at = [stamp respondsToSelector:@selector(longLongValue)] ? [stamp longLongValue] : 0;
-          if (at <= 0 || at > readAt) {
+          if (at <= 0 || at > effectiveReadAt) {
             NSLog(@"[CanariPush] cancelConversationNotification group=%@ kept one banner (stamp=%lld readAt=%lld)",
                   groupId, at, readAt);
             continue;

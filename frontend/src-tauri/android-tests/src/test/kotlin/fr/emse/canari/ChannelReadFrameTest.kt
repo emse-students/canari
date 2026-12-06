@@ -53,4 +53,20 @@ class ChannelReadFrameTest {
         assertEquals(ReadElsewhereMarks.ReadOutcome.UNREAD, outcome)
         assertTrue(cancelled.isEmpty())
     }
+
+    @Test fun `dispatch hands the salon id and the frame's read to the cancel`() {
+        var seen: Pair<String, ReadElsewhereMarks.Read?>? = null
+        val id = ChannelReadFrame.dispatch(mapOf("channelId" to "c1", "readAt" to "4000")) { conv, read -> seen = conv to read }
+        assertEquals("channel_c1", id)
+        assertEquals("channel_c1" to ReadElsewhereMarks.Read(4000L, serverClock = false), seen)
+    }
+
+    @Test fun `dispatch with no readAt cancels the whole salon, and with no channel does nothing`() {
+        var seen: Pair<String, ReadElsewhereMarks.Read?>? = null
+        ChannelReadFrame.dispatch(mapOf("channelId" to "c1")) { conv, read -> seen = conv to read }
+        assertEquals("channel_c1" to null, seen)
+        seen = null
+        assertNull(ChannelReadFrame.dispatch(mapOf("readAt" to "4000")) { conv, read -> seen = conv to read })
+        assertNull(seen)
+    }
 }
