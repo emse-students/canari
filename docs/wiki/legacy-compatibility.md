@@ -451,7 +451,7 @@ and ANY OTHER SHAPE (a campus alone, a formation alone, an association alone) a 
 pairs only; any other shape is the typed 403 `AGENDA_SELECTION_FORBIDDEN` the old modal already shows.
 **The cost while it stands:** a second agenda link that names no holder and cannot be revoked alone
 (only a key rotation ends it).
-**Measured by:** ONE WARN line per distinct link per process per UTC day,
+**Measured by:** ONE LOG line (INFO, never a WARN: it is the measurement the removal waits on, not a fault) per distinct link per process per UTC day,
 `[AGENDA_LEGACY_LINK] shape=pair|campus|formation|association link=<8 hex>` - the link is named by the
 first 8 hex characters of SHA-256 of its `sig`, which names no one and cannot be turned back into the
 link. **Count distinct `link=` values, never lines:** N replicas log one link up to N times a day, and

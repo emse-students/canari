@@ -176,7 +176,12 @@ maybe('push-coverage predicate against PostgreSQL', () => {
         outcomes: ['unstated'],
       },
     ]);
-    expect(logger.warn).toHaveBeenCalledTimes(4);
+    // Three WARNs: the unknown-id fleet and the two unregistered builds. `[PUSH_PERMISSION_OFF]` is a
+    // LOG since 2026-12-06 (a person's own switch is no defect), so it is no longer counted here.
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+    expect(logger.log).toHaveBeenCalledWith(
+      expect.stringContaining('[PUSH_PERMISSION_OFF] os=android build=1.7.0 off=1/5')
+    );
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('1 phone-OS device(s)'));
     expect(await q(`SELECT count(*)::int AS n FROM push_token`)).toEqual([{ n: 3 }]);
     expect(logger.log).toHaveBeenCalledWith(
