@@ -16,3 +16,15 @@ durability, is what the triage protects.
    or test protecting one of those. When unsure, keep. A first pass the same day read all 146 P3 entries
    and closed eight ([log](../roadmap.md#log-of-replannings-and-milestones)); the rest are kept on purpose.
 3. **More agents in parallel, 4 to 6 at once**, each change with its Opus adversarial review.
+4. **The browser-wide MLS worker is built straight away, with no interim fix** (owner, 2026-12-06).
+   The interim "skip the promotion reload" in the leader-tab model is not built: it would add a seam
+   to the model the worker deletes. Design and measurements:
+   [mls-shared-worker](../frontend/mls-shared-worker.md).
+5. **The unlock becomes browser-wide** (owner, 2026-12-06). Unlocking one tab unlocks the other
+   open tabs of the same browser; closing every tab relocks; a lock from any tab, and any automatic
+   lock, locks them all. This touches charter principle 1, *your messages are yours*
+   ([principes](../../principes.md)): the device key is held in memory only, never in storage, by
+   the worker that serves the browser's tabs (and by each attached tab while tabs still read the
+   stores sealed under it, as every unlocked tab does today), and dies with the last of them.
+   Nothing about where content is encrypted changes. The custody rules are on
+   [mls-shared-worker](../frontend/mls-shared-worker.md#the-unlock-and-the-lock).

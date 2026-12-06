@@ -177,6 +177,7 @@ import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessio
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun } from '$lib/mls-client/initializeConnection';
 import { topUpKeyPackagesOnLowSignal } from '$lib/mls-client/keyPackageTopUp';
+import { mlsHostCapability } from '$lib/mls-client/mlsHost/mlsHostCapability';
 import {
   setupMessageHandler,
   openGatewayConnection,
@@ -2111,6 +2112,10 @@ export async function loginImpl(
     // surfaces as a recoverable signal instead of a destructive fresh-start that would
     // drop history. In biometric mode, an empty PIN is passed so the Rust side invokes
     // retrieve_device_key (single BiometricPrompt).
+    // Which engine of the browser-wide worker this document is (logged once): the population
+    // reading that decides the worker's rollout. Slice 1 reads it and changes no behaviour
+    // (docs/wiki/frontend/mls-shared-worker.md).
+    mlsHostCapability(cb.log);
     // TAB LEADERSHIP IS DECIDED HERE BECAUSE IT IS WHAT DECIDES WHETHER TO OPEN A SOCKET AT ALL,
     // and it costs a Web Lock acquisition - measured at 6 ms on the 2026-09-16 export. Nothing
     // between here and its old position below the restore reads `getIsTabLeader()`, so the move is

@@ -1,0 +1,257 @@
+# The browser-wide MLS worker
+
+**Status (2026-12-06): designed, feasibility measured, slice 1 built behind a compiled switch that
+is OFF.** The entry and its plan: [backlog](../backlog.d/a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab.md).
+The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
+[chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
+
+On the web, one tab per browser profile holds the MLS state today, and every other tab proxies
+through it. Every defect of the multi-tab chantier came from that role living in a DOCUMENT, which
+the browser hides, freezes, discards and navigates under the member. This page moves the role into
+a `SharedWorker` that no tab owns: tabs become views over one state.
+
+## The owner's decisions of 2026-12-06
+
+Recorded in [decisions](../decisions/owner-decisions-of-2026-12-06.md) (items 4 and 5).
+
+1. **Straight to the `SharedWorker`.** The interim fix (keep the leader tab, skip the promotion
+   reload) is not built: it would add one more seam to a model this change deletes.
+2. **The unlock becomes browser-wide.** Unlocking one tab unlocks the other open tabs of that
+   browser; closing every tab relocks; a lock from any tab locks them all. This touches charter
+   principle 1, _your messages are yours_ ([principes](../../principes.md)):
+   one unlock now opens every window of the browser. What keeps the principle whole: the key is
+   held in MEMORY only, never in storage - by the worker, and by each attached tab for as long as
+   tabs still read the stores sealed under it (`SealedStore`: `messages`, `graine`, `outbox`,
+   `db/types.ts`), exactly as each unlocked tab holds it today; it dies with the last tab of the
+   browser; and nothing about where content is encrypted changes - on the device, before it leaves.
+   The member who closes the last window has locked the device, as today. Whether the sealed reads
+   move behind the port, so the key never reaches a tab, is a question slice 4 answers before it
+   ships, written here when decided.
+
+## What was measured (the spike, 2026-12-06)
+
+A probe page and a shared worker (`tools/shared-worker-probe/`, run it with
+`bun tools/shared-worker-probe/server.mjs`, open `http://localhost:8787/` and `/death.html`) asked
+each engine on this workstation what a `SharedWorker` may do. Reported to the server by the page,
+never read off a screen.
+
+| Inside a `SharedWorker`                                              | Chrome 158 (Windows)             | Firefox 161 (Windows) | WebKit (Playwright build, Windows)         |
+| -------------------------------------------------------------------- | -------------------------------- | --------------------- | ------------------------------------------ |
+| `new SharedWorker` in the page, classic and `type: 'module'`         | yes                              | yes                   | yes                                        |
+| `Worker` constructor (a nested dedicated worker)                     | **absent**                       | yes, answers          | **absent**                                 |
+| IndexedDB open, put, get                                             | yes                              | yes                   | yes                                        |
+| `navigator.locks` request and query                                  | yes                              | yes                   | yes                                        |
+| `WebAssembly.instantiate`                                            | yes                              | yes                   | yes                                        |
+| `WebSocket` to the origin, with the `HttpOnly` cookie on the upgrade | yes                              | yes                   | yes                                        |
+| `fetch` with the `HttpOnly` `SameSite=Strict` cookie                 | yes                              | yes                   | yes                                        |
+| OPFS (`navigator.storage.getDirectory`)                              | yes                              | yes                   | **absent** (`navigator.storage` undefined) |
+| Two builds of one worker (same `name`, different URL)                | two workers; the lock grants ONE | same                  | same                                       |
+| A worker that closes releases its held lock to a queued tab          | yes                              | yes                   | yes                                        |
+
+What the sources add, for engines this workstation cannot run:
+
+- **Chrome for Android has `SharedWorker` since Chrome 148** (stable 2026-05-05): _"SharedWorker is
+  being re-enabled on Android while this behavior is investigated"_, with the warning that instances
+  _"might terminate unexpectedly, without notifying users or web developers"_
+  ([release notes](https://developer.chrome.com/release-notes/148)). The backlog entry's "no
+  `SharedWorker` on Chrome Android" predates that; caniuse lists Chrome Android 158 as supporting it
+  ([caniuse](https://caniuse.com/sharedworkers)). A worker killed silently is exactly what the death
+  proof below answers, so Chrome Android takes the worker like any engine that has it.
+- **Samsung Internet** has no `SharedWorker` (caniuse, versions 5 to 31): it keeps the tab model.
+- **Safari macOS and iOS** have `SharedWorker` since 16.0 (caniuse). WebKit does not expose `Worker`
+  inside a shared worker ([WebKit bug 265263](https://bugs.webkit.org/show_bug.cgi?id=265263)), which
+  the Playwright WebKit build confirms. Real Safari is a reading owed (below).
+- **Chromium has no nested worker in a shared worker** (tracked by crbug 31666; measured above).
+- **Firefox for Android** is listed from 161.
+
+**What follows from the measurements.**
+
+- The three page-started MLS workers (`mlsCrypto`, `mlsEncrypt`, `mlsKeyPackage`) **run inline in
+  the shared worker, on every engine**, never as nested workers: two of three engines cannot start
+  one, and one code path for all engines is the simpler fact. They existed to keep the work off the
+  main thread, and the shared worker already is off it.
+- **OPFS stays out of the worker**: WebKit has no `navigator.storage` there. A path that needs OPFS
+  (the segmented media writer) stays in the tab or a dedicated worker a tab starts.
+- **The socket and the auth reach the worker without storage.** The web socket authenticates by the
+  `canari_ws_token` cookie, which the worker's upgrade carries; the refresh cookie reaches the worker's
+  `fetch`. The access token stays in memory: the worker joins the cross-realm refresh already
+  serialized by the `canari-refresh` Web Lock ([sessions](../sessions.md)), so a worker refresh and a
+  tab refresh never race, and a tab hands its fresh access token to the worker over the port (memory
+  to memory). Nothing moves to `localStorage`.
+
+## The capability, chosen once at boot
+
+`mlsHostCapability.ts` answers ONE of three, logged once with the engine:
+
+- `single-webview` - Tauri (iOS, Android, desktop): one webview, the native engine. Unchanged.
+- `shared-worker` - `SharedWorker` and `navigator.locks` both exist, AND the build compiles the
+  worker in (`SHARED_WORKER_MLS_COMPILED`).
+- `tab-election` - everything else: the leader-tab model as it stands after `1.8.0`. Samsung Internet
+  is the engine named today.
+
+This is a capability, not a fallback: a `SharedWorker` that fails to start on an engine that has one
+is a defect, accused at `error`, and never a quiet switch to the tab model.
+
+## The design
+
+### One owner, proved by a lock
+
+- **The worker alone owns** the `BaseMlsService` web client and its WASM instance, the gateway
+  socket, the inbound pipeline and the ACK hold, the checkpoint persister, commits, key packages and
+  the outbox flush. A tab never loads the MLS state.
+- **The worker takes `canari-tab-leader` BEFORE it loads the state, and holds it for its life.** The
+  worker URL is content-hashed per build, so a deploy can run two workers of one name at once (an old
+  build's still serving its open tabs, and the new one): measured, both start, and the lock grants
+  one. The second WAITS, with no state loaded, and says so to its tabs (`phase: waiting-for-lock`).
+  Uniqueness of the worker is never assumed: it is the assumption that broke the leader tab.
+- **The lock is the same name the leader tab takes, AND the worker also holds `canari-tab-serving`.**
+  An old build's tab may steal `canari-tab-leader` in a hand-over, but only while holding
+  `canari-tab-serving` (`tabLeader.ts`, `takeHandedOverLead`, taken `ifAvailable`); a worker holding
+  it closes that steal with no new code on the old side. The worker is `owner` only once it holds
+  BOTH; a steal that lands anyway (its thief took the serving lock first) rejects the worker's lock
+  request, and the worker goes `lost` for good - it writes nothing again and lets the serving lock
+  go (first adversarial review of slice 1).
+- **Between two builds that both have the worker, the deploy window ends by an ORDER** (slice 2). A
+  waiting worker announces its build (`appVersion`) on the `canari-mls-host` channel; a holder whose
+  build is OLDER drains (its in-flight work settles, its final checkpoint lands), releases the locks
+  and tells its tabs to reload into the served build. A holder whose build is NEWER tells the waiter's
+  tabs to reload instead. Versions are totally ordered, so the hand-over cannot ping-pong; equal
+  versions (a local dev build) never displace each other.
+- **The FIRST deploy (an old build with no worker) has no such order**, and its cost is stated
+  rather than hidden. An old leader tab hears nothing on `canari-mls-host`, so the new worker waits
+  until that tab closes or reloads. Meanwhile (slice 3): a new-build tab whose worker is
+  `waiting-for-lock` runs as a FOLLOWER of the old leader through the existing follower path, as the
+  backlog's migration step 3 planned, and reloads once when the worker becomes `owner`; and old
+  followers whose delegation records the worker cannot run are answered `not-delegable` by the
+  worker (which then reads the records' store), so they show the existing main-tab sentence instead
+  of waiting. This window happens once, at the first deploy of the worker.
+
+### Tabs are views over a `MessagePort`
+
+Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a defect accused at
+`error` (two builds never share a worker, since the URL differs, so it cannot happen by design).
+
+- **`hello`** (tab to worker): the tab's id, its build, and the name of a lock the tab took BEFORE
+  saying hello and holds while attached (`canari-mls-tab-alive:<tabId>`). The worker queues on it:
+  the grant means the tab closed, crashed or was discarded, and its port leaves the broadcast - a
+  fact, never a goodbye a dying tab cannot send. Answered by **`welcome`**: the worker's id, its alive
+  lock's name, and the SNAPSHOT `{ version, phase, ... }`; or by **`unavailable`** when the worker
+  could not take its own alive lock (its death would be unprovable, so it serves nobody). The tab
+  takes the snapshot in the very handler of the welcome, so an update queued right behind it finds
+  the snapshot it follows (a defect the tests caught in review, 2026-12-06). A call made before the
+  welcome is refused `not-open`: a tab that has drawn nothing has no view to act on.
+- **Versions belong to ONE worker.** A new worker starts at version 0 again, so a tab that reattaches
+  (slice 3) opens a NEW view - its snapshot and every `basedOn` are keyed by the worker id, never
+  compared across workers.
+- **`update`** (worker to every tab): `{ version, change }`. The version is a counter owned by the
+  worker, bumped by exactly one for every change and posted to every port in the same turn. A tab
+  applies `version === local + 1`, ignores `version <= local` (already in its snapshot), and on a GAP
+  asks a fresh snapshot (`snapshot-request`). A `MessagePort` is ordered, so a gap means a defect,
+  and it is accused; the resync is what keeps the view right while it is found.
+- **`call`** (tab to worker): `{ id, op, args, basedOn }`. `basedOn` is the snapshot version the tab
+  acted on. An op declared VIEW-BOUND (one whose meaning depends on what the tab showed: send into a
+  group at the epoch it displayed, remove the member it listed) is refused `stale-view` with the
+  current version if a change touching its subject landed after `basedOn`; the tab redraws from the
+  updates it already has and the member decides again. Never a clock: the version says whether the
+  view was current.
+- **`accepted { id }`** is posted the instant the worker's handler starts, and **`result { id, ok,
+  value | error, version }`** when it ends. A tab knows, at every moment, which of its calls are sent,
+  which are running, and which finished.
+
+### A dead worker is proved dead; a wedged one is shown, not guessed
+
+- **Death**: the worker holds a lock of its own (`canari-mls-worker-alive:<workerId>`) for its whole
+  life; every tab queues a request on it right after `welcome`. The browser grants that request
+  when the worker is gone. MEASURED for a worker that closes itself (`self.close()`) in the three
+  engines; a crash, and Chrome Android's silent kill, release a dead context's locks by the Web
+  Locks specification but are a reading owed. The tab then starts a new worker (`new SharedWorker`
+  with the same URL and name gives the next one), which takes the locks and loads from disk.
+- **Every call unanswered at a death is `worker-gone`, and MAY HAVE RUN** - accepted or not. The
+  `accepted` message comes over the port and the death proof from the lock manager, two channels
+  the browser does not order against each other, so a tab can learn of the death before it handles
+  an `accepted` already sent: "never accepted" is not evidence of "never ran" (first adversarial
+  review of slice 1). Nothing is replayed blindly: what a commit-bearing call needs to survive a
+  death is a durable record and a run lock, as the leader-tab handover has today (slice 3 carries
+  them over). For the same reason an `accepted` or a `result` the dead worker posted may still land
+  after the death proof: it is dropped with a plain line (`answered worker-gone already`), never
+  accused, while an answer naming an id this tab never sent stays an error.
+- **A start the worker refuses releases what it took** (`startMlsHost`): the tab's own lock and the
+  port are let go before the promise rejects, so a refused tab holds nothing.
+- **A worker that dies BEFORE its welcome** (a tab attaching to an instance Chrome Android is
+  terminating) is not covered by the alive lock, whose name the tab learns in the welcome. Slice 3
+  owes the answer before the switch goes on: the candidate is a name the tab can know in advance
+  without a race (the worker's script URL with a generation read from IndexedDB in one
+  transaction), and the question stays open here until it is measured.
+- **A wedge** (alive, lock held, event loop not returning): no event proves it, and a timeout would
+  only guess. The design removes the cause instead: every operation whose cost grows with a
+  conversation (bulk decrypt, history, checkpoint export) runs in BOUNDED steps that yield between
+  them, so the event loop is never held for a time that grows with the data. What is left is made
+  VISIBLE, from state and with no threshold: the tab holds the list of calls sent and not answered,
+  with their op and whether the worker accepted them, and a gesture that waits on one shows "busy:
+  <op>" from the moment it waits; the in-app log names the op. A worker that hangs is visible in
+  every tab at once rather than hidden in a background one, and closing the windows ends it - which
+  is the whole recovery a hung leader tab offered, made honest.
+- **The worker's own log** (`[MLS-HOST]` lines, its ERROR lines included) is `console` only in
+  slice 1. Slice 3 forwards it to ONE attached tab's in-app log, or the export loses the half that
+  matters (the 2026-11-10 lesson).
+
+### The unlock and the lock
+
+- The worker holds the device key, in memory only, from the first tab's unlock. A tab that attaches
+  to an unlocked worker reads `unlocked` in its snapshot and shows no keypad.
+- A lock (the member's gesture in any tab, a sign-out, a session that ended, any automatic lock a
+  later change adds) is a `call` to the worker: it drops the key, ends the session and posts
+  `update { change: locked }` to every tab, which shows the keypad.
+- The last tab closing ends the worker (a `SharedWorker` lives while it has clients), and the key
+  with it: the next tab starts a locked worker.
+
+### When every tab closes, and freezing
+
+- The worker ends with its last client; nothing is lost that a tab close loses today (the ACK hold
+  keeps every frame until a landed checkpoint or a stored row covers it). Push stays the service
+  worker's.
+- Chromium freezes a worker only when all its clients are frozen, so one visible tab keeps it running.
+  To be read before it is believed (below).
+
+## The slices
+
+Each is a draft pull request of its own, adversarially reviewed as MLS code.
+
+1. **The shell, the lock, the switch** (this change): `SHARED_WORKER_MLS_COMPILED = false`,
+   `mlsHostCapability.ts`, the worker entry (`workers/mlsHost.sharedworker.ts`), its core
+   (`mls-client/mlsHost/mlsHostCore.ts`: the alive lock, then the leader and serving locks before
+   anything, `lost` on a steal, the tab locks, the snapshot and update versions, `accepted` and
+   `result`) and the tab side (`mls-client/mlsHost/mlsHostConnection.ts`: the version rules, the
+   death proof, the pending calls). **Not wired into the boot** (`mlsHostStart.ts` has no caller
+   yet, so the worker is not even bundled): with the switch on, the worker would take the leader
+   lock from every tab's election, so the switch's revival condition is slice 3. The boot only logs
+   the capability, the population reading for the rollout.
+2. **The deploy-window order** above, and the account binding (one worker per account: the worker's
+   `name` carries the account key). The owner locks stay origin-wide names (`canari-tab-leader`,
+   `canari-tab-serving`), as the leader-tab model has them today, so a second account's worker
+   WAITS behind the first account's; slice 2 decides whether the lock names take the account key
+   (two accounts open at once) or that wait is kept and shown.
+3. **The MLS client moves into the worker**, the three page workers inline, the socket, the persister,
+   the outbox; tabs call it. The switch goes on for dev here.
+   **Slice 3 cannot ship until "a worker killed before its welcome" is answered** (the open question
+   in [the death section](#a-dead-worker-is-proved-dead-a-wedged-one-is-shown-not-guessed)).
+4. **The unlock moves into the worker** (the decision above).
+5. **The deletion**, on the `shared-worker` engines: the promotion reload, the hand-over, the freeze
+   release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
+   executors and the `emit-frame` / `seal-salon-message` handovers. In the same change as slice 3's
+   switch-on for production: removing the reload-on-lead-change and the follower boot is one change.
+
+## Readings owed
+
+On dev, once slice 3's switch is on for dev:
+
+- two and three tabs in Chrome, Firefox and Safari (macOS, and iOS 16+): one worker
+  (`chrome://inspect/#workers`, `about:debugging`), zero promotion reloads across closing the first
+  tab, and the reload count of a deploy window (one per open tab, no more);
+- message latency in a HIDDEN tab, and in a tab whose sibling is frozen (`chrome://discards`): the
+  worker keeps running while one client is visible;
+- Chrome Android 148+: the worker killed in the background is re-created on the next gesture with
+  no message lost, and a tab's death watch is granted by that kill (not only by `self.close()`);
+- the unlock (slice 4): a page kept in the back-forward cache, and a discarded tab, are they still
+  clients of the worker? If they are, the key outlives the last VISIBLE tab, and "closing every tab
+  relocks" needs that answer before the unlock ships.

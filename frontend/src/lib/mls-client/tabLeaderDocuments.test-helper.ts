@@ -141,7 +141,7 @@ export function fakeLockManager(onGrant?: () => void) {
       held.forEach((answer) => answer());
     },
     /** The document dies: it releases what it holds and drops what it queued, running nothing. */
-    kill: (doc: Doc) => {
+    kill: (doc: Pick<Doc, 'id'>) => {
       for (const [name, lock] of locks) {
         lock.queue = lock.queue.filter((entry) => entry.owner !== doc.id);
         if (lock.holder?.owner === doc.id) release(name, lock.holder);
@@ -327,4 +327,13 @@ export async function deliverBroadcasts(): Promise<void> {
 export function leavePage(doc: Doc): void {
   doc.fire('beforeunload');
   doc.fire('pagehide', { persisted: false });
+}
+
+/**
+ * Runs `fn` AS document `id`: every lock it requests, and every continuation of it, belongs to that
+ * document, so {@link fakeLockManager}'s `kill` can end it. For a context that is not a `tabLeader`
+ * document - the browser-wide MLS worker and its tabs (`mlsHost/*.test.ts`).
+ */
+export function actAs<T>(id: number, fn: () => T): T {
+  return acting.run(id, fn);
 }
