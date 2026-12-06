@@ -40,9 +40,12 @@ import { KeyPackage } from '../entities/key-package.entity';
  * frames under it SHARED, against a re-read of who holds a seat (`enqueueForLiveGroup`). An eviction
  * deletes all three under it, so none outlives the seat it was written for.
  *
- * THE ONE ORDER, so no two of these writers wait on each other in a cycle: the seat lock (several
- * of them sorted by group id, as the device purge takes them), then the key packages (in device
- * order, `heldKeyPackages`), then the `dm_groups` row, then `dm_group_members` and its interval,
+ * THE ONE ORDER, so no two of these writers wait on each other in a cycle: the account's enrolment
+ * lock (`takeEnrolmentLock`: the PIN reset and `register-device` only), then the seat lock (several
+ * of them sorted by group id, as the device purge takes them), then the key packages (in
+ * (userId, deviceId) order, by EVERY writer that locks more than one: `heldKeyPackages` for the
+ * admits and a commit's committer, `MessagingService.purgeDeviceRows`, and the account erasure's
+ * two deletes through {@link deleteKeyPackagesInOrder}), then the `dm_groups` row, then `dm_group_members` and its interval,
  * then `queued_message`, then `dm_device_group_memberships`, then `dm_seat_evictions` last. A
  * removal (`MembersController.removeGroupMember`), an eviction (`MessagingService.evictSeats`,
  * `eraseSeats`), a device purge (`MessagingService.purgeDeviceRows`: the PIN reset, a revocation,

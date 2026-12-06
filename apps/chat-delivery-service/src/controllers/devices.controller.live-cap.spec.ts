@@ -91,7 +91,11 @@ describe('DevicesController - the cap counts live devices', () => {
         // The key package row is written by ONE upsert statement (`upsertDeviceKeyPackage`).
         {
           provide: DataSource,
-          useValue: { query: jest.fn().mockResolvedValue([{ inserted: true }]) },
+          useValue: {
+            query: jest.fn().mockResolvedValue([{ inserted: true }]),
+            transaction: async (work: (m: unknown) => Promise<unknown>) =>
+              work({ query: jest.fn().mockResolvedValue([{ inserted: true }]) }),
+          },
         },
         { provide: MessagingService, useValue: {} },
         { provide: DeviceSignatureKeysService, useValue: { record: jest.fn() } },

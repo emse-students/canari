@@ -21,8 +21,11 @@
  * - a reset and a fence of one attempt racing: exactly one fate, and the verifier agrees with it;
  * - a purge failing on the second device rolls the whole reset back: verifier, revocations and every
  *   row intact, the fence `fenced`, the salt unchanged;
- * - an admit of the devices racing a reset (seat locks, then key packages, the one order of
- *   `utils/seat-eviction.ts`) never deadlocks and never leaves an orphan seat;
+ * - an admit of the devices held until the reset waits on it (seat locks, then key packages, the one
+ *   order of `utils/seat-eviction.ts`) never deadlocks and never leaves an orphan seat; a reader
+ *   holding the seat lock and d2 asks for d1 and gets it;
+ * - a seat admitted mid-purge into a group whose lock is held rolls the reset back: 409, nothing done;
+ * - a device registering during the reset waits for its commit and keeps its key package;
  * - a body with no attempt (an older app) still resets unconditionally;
  * - the migration replays as a no-op.
  *
@@ -53,9 +56,11 @@ import { GroupMember } from '../entities/group-member.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import type Redis from 'ioredis';
-import { MessagingService } from '../services/messaging.service';
+import { MessagingService, SeatLockBusy } from '../services/messaging.service';
 import { deletePinResetAttemptsPastRetention } from '../utils/pin-reset-attempts';
-import { heldKeyPackages, takeSeatLock } from '../utils/seat-eviction';
+import { heldKeyPackages, takeSeatLock, takeSharedSeatLock } from '../utils/seat-eviction';
+import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
+import { RefusalCode } from '../utils/refusal-codes';
 import { RETENTION_WINDOW_MS } from '../retention.constants';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
@@ -166,6 +171,64 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ).map((r) => r.deviceId),
     };
   };
+  /** A conversation row for seats to stand in. */
+  const newGroup = async () => {
+    const id = randomUUID();
+    await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [id]);
+    return id;
+  };
+  /** What a purge of every device of an account leaves. */
+  const NOTHING_LEFT = {
+    keyPackages: [],
+    oneTimeKeyPackages: [],
+    pushTokens: [],
+    seats: [],
+    queued: [],
+  };
+  /**
+   * A transaction that parks where it calls `hold` until the test releases it: `pid` is its backend,
+   * known once it parks (or once `mark` names it, for a transaction that will itself wait).
+   */
+  const holdUntilReleased = () => {
+    let named!: (pid: number) => void;
+    const pid = new Promise<number>((resolve) => (named = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const backend = async (m: EntityManager) =>
+      ((await m.query(`SELECT pg_backend_pid() AS pid`)) as { pid: number }[])[0].pid;
+    return {
+      pid,
+      release,
+      mark: async (m: EntityManager) => named(await backend(m)),
+      hold: async (m: EntityManager) => {
+        named(await backend(m));
+        await released;
+      },
+    };
+  };
+  /**
+   * Polls until `predicate` holds on the database - the fact itself ends the wait, never a delay -
+   * and fails the case after {@link MAX_POLLS} reads rather than spinning for the suite's timeout.
+   */
+  const MAX_POLLS = 5_000;
+  const pollUntil = async (what: string, sql: string, params: unknown[]) => {
+    for (let polls = 0; polls < MAX_POLLS; polls++) {
+      if (((await q(sql, params)) as unknown[]).length > 0) return;
+    }
+    throw new Error(`${what}: not observed after ${MAX_POLLS} reads`);
+  };
+  /** Until some backend waits on `pid`'s locks. */
+  const waitUntilBlockedBy = (pid: number) =>
+    pollUntil(
+      `a backend blocked by ${pid}`,
+      `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
+      [pid]
+    );
+  /** Until backend `pid` itself waits on a lock. */
+  const waitUntilBlocked = (pid: number) =>
+    pollUntil(`backend ${pid} blocked`, `SELECT 1 WHERE cardinality(pg_blocking_pids($1)) > 0`, [
+      pid,
+    ]);
   const countOf = async (table: string, userId: string) =>
     (
       (await q(`SELECT count(*)::int AS n FROM ${table} WHERE "userId" = $1`, [userId])) as {
@@ -410,100 +473,146 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   /**
    * NO LOCK CYCLE WITH AN ADMIT. An admit, as every writer that seats a device makes it, takes the
    * group's seat lock, then reads the devices' key packages `FOR SHARE` (`heldKeyPackages`), then
-   * writes a seat for each held one. Raced against a reset purging the same two devices - into a
-   * group they already hold (the seat locks meet) and into a new one (the key packages meet) - both
-   * complete, and no seat is left for a device whose key package is gone.
-   *
-   * PINNED: the admit holds its seat lock and both key packages until the reset is SEEN waiting on
-   * it (`pg_blocking_pids`, a database fact, never a delay), then seats both devices and commits. The
-   * reset then purges what the admit wrote: through the seat lock it waited for (a held group), or
-   * through its re-read after the key packages (a new group, whose lock it then takes). FREE: eight
-   * unordered races of the same two.
+   * writes a seat for each held one. It holds its seat lock and both key packages until the reset
+   * is SEEN waiting on it (`pg_blocking_pids`, a database fact, never a delay), then seats both
+   * devices and commits. The reset then purges what the admit wrote: through the seat lock it waited
+   * for (a group the devices hold), or through its re-read after the key packages (a new group,
+   * whose lock it then takes). Pinned, never raced at random: an unordered race proves nothing about
+   * the interleaving it happened to run.
    */
   it.each([
-    ['a group the devices hold, pinned', true, true],
-    ['a new group, pinned', false, true],
-    ['a group the devices hold, free', true, false],
-    ['a new group, free', false, false],
+    ['a group the devices hold', true],
+    ['a new group', false],
   ])(
-    'an admit of both devices into %s races a reset: both complete, no deadlock, no orphan seat',
-    async (label, alreadyHeld, pinned) => {
-      for (let i = 0; i < (pinned ? 1 : 8); i++) {
-        const user = `u-admit-${label.replace(/[^a-z]/g, '')}-${i}`;
-        const salt = await withPin(user);
-        const home = randomUUID();
-        const target = alreadyHeld ? home : randomUUID();
-        await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [
-          home,
+    'an admit of both devices into %s, held until the reset waits on it: both complete, no orphan seat',
+    async (label, alreadyHeld) => {
+      const user = `u-admit-${label.replace(/[^a-z]/g, '')}`;
+      const salt = await withPin(user);
+      const home = await newGroup();
+      const target = alreadyHeld ? home : await newGroup();
+      await enrol(user, 'd1', home);
+      await enrol(user, 'd2', home);
+      const gate = holdUntilReleased();
+      const admit = ds.transaction(async (m) => {
+        await takeSeatLock(m, target);
+        const held = await heldKeyPackages(m, [
+          { userId: user, deviceId: 'd1' },
+          { userId: user, deviceId: 'd2' },
         ]);
-        if (!alreadyHeld) {
-          await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [
-            target,
-          ]);
+        await gate.hold(m);
+        for (const deviceId of ['d1', 'd2']) {
+          if (!held.has(`${user}:${deviceId}`)) continue;
+          await m.query(
+            `INSERT INTO dm_device_group_memberships ("userId", "deviceId", "groupId", status)
+             VALUES ($1, $2, $3, 'pending') ON CONFLICT DO NOTHING`,
+            [user, deviceId, target]
+          );
         }
-        await enrol(user, 'd1', home);
-        await enrol(user, 'd2', home);
-        let holding!: (pid: number) => void;
-        const admitHolds = new Promise<number>((resolve) => (holding = resolve));
-        let release!: () => void;
-        const released = new Promise<void>((resolve) => (release = resolve));
-        const admit = ds.transaction(async (m) => {
-          await takeSeatLock(m, target);
-          const held = await heldKeyPackages(m, [
-            { userId: user, deviceId: 'd1' },
-            { userId: user, deviceId: 'd2' },
-          ]);
-          if (pinned) {
-            const [{ pid }] = (await m.query(`SELECT pg_backend_pid() AS pid`)) as {
-              pid: number;
-            }[];
-            holding(pid);
-            await released;
-          }
-          for (const deviceId of ['d1', 'd2']) {
-            if (!held.has(`${user}:${deviceId}`)) continue;
-            await m.query(
-              `INSERT INTO dm_device_group_memberships ("userId", "deviceId", "groupId", status)
-               VALUES ($1, $2, $3, 'pending') ON CONFLICT DO NOTHING`,
-              [user, deviceId, target]
-            );
-          }
-          return held.size;
-        });
-        let answer: unknown;
-        let seated: number;
-        if (pinned) {
-          const admitPid = await admitHolds;
-          const resetting = reset(user, attemptFor(salt));
-          // Until the reset waits on the admit: polled on the database, ended by the fact itself.
-          let blocked = false;
-          while (!blocked) {
-            const rows = (await q(
-              `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-              [admitPid]
-            )) as unknown[];
-            blocked = rows.length > 0;
-          }
-          release();
-          [answer, seated] = await Promise.all([resetting, admit]);
-        } else {
-          [answer, seated] = await Promise.all([reset(user, attemptFor(salt)), admit]);
-        }
-        expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
-        // Pinned, the admit held both key packages first: it seated both, and the reset purged them.
-        expect(pinned ? seated : 'unordered').toBe(pinned ? 2 : 'unordered');
-        // Whichever ran first, nothing of the two devices is left: a seat admitted before the reset
-        // was purged with the rest; an admit after it found no key package and seated nobody.
-        expect(await footprintOf(user)).toEqual({
-          keyPackages: [],
-          oneTimeKeyPackages: [],
-          pushTokens: [],
-          seats: [],
-          queued: [],
-        });
-      }
+        return held.size;
+      });
+      const resetting = reset(user, attemptFor(salt));
+      await waitUntilBlockedBy(await gate.pid);
+      gate.release();
+      const [answer, seated] = await Promise.all([resetting, admit]);
+      expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
+      // The admit held both key packages first: it seated both, and the reset purged them.
+      expect(seated).toBe(2);
+      expect(await footprintOf(user)).toEqual(NOTHING_LEFT);
     }
   );
+
+  /**
+   * THE TRY-LOCK REALLY FAILS, AND THE RESET ROLLS BACK WHOLE (`SeatLockBusy`, answered 409
+   * `DEVICE_PURGE_CONTENDED`). The reset is held at the seat lock of the group its devices hold - so
+   * its group read is done - while d1 is seated in a NEW group and committed, and a third
+   * transaction holds that group's seat lock SHARED (a send). Released, the reset locks the key
+   * packages, re-reads the groups, finds the new one, and its try-lock is refused: nothing done -
+   * verifier, revocation and every row intact, the fence `fenced`.
+   */
+  it('a seat admitted during the purge into a group whose lock is held rolls the reset back: 409, nothing done', async () => {
+    const user = 'u-busy';
+    const salt = await withPin(user);
+    const home = await newGroup();
+    const late = await newGroup();
+    await enrol(user, 'd1', home);
+    await enrol(user, 'd2', home);
+    await seedRevocation(user, 'd-stolen');
+    const atHome = holdUntilReleased();
+    const holder = ds.transaction(async (m) => {
+      await takeSeatLock(m, home);
+      await atHome.hold(m);
+    });
+    const attempt = attemptFor(salt);
+    const resetting = reset(user, attempt).catch((e: unknown) => e);
+    await waitUntilBlockedBy(await atHome.pid);
+    // While the reset waits: d1 seated in a new group, committed; then a send holds that group.
+    await q(
+      `INSERT INTO dm_device_group_memberships ("userId", "deviceId", "groupId", status) VALUES ($1, 'd1', $2, 'active')`,
+      [user, late]
+    );
+    const sending = holdUntilReleased();
+    const send = ds.transaction(async (m) => {
+      await takeSharedSeatLock(m, late);
+      await sending.hold(m);
+    });
+    await sending.pid;
+    const before = await footprintOf(user);
+    jest.spyOn(Logger.prototype, 'error').mockImplementationOnce(() => undefined);
+    atHome.release();
+    await holder;
+    const refused = await resetting;
+    sending.release();
+    await send;
+    expect(refused).toBeInstanceOf(SeatLockBusy);
+    expect((refused as SeatLockBusy).getStatus()).toBe(409);
+    expect((refused as SeatLockBusy).getResponse()).toMatchObject({
+      code: RefusalCode.DEVICE_PURGE_CONTENDED,
+    });
+    expect(await verifierOf(user)).toBe(VERIFIER);
+    expect(await countOf('revoked_device', user)).toBe(1);
+    expect(await footprintOf(user)).toEqual(before);
+    expect(before.seats).toEqual(['d1', 'd1', 'd2']);
+    await expect(fence(user, attempt)).resolves.toEqual({ state: 'fenced' });
+  });
+
+  /**
+   * A REGISTRATION DURING THE RESET WAITS FOR ITS COMMIT, AND IS NOT PURGED BY IT. The account's
+   * enrolment lock (`takeEnrolmentLock`) is taken by the reset before it lists the devices and by
+   * `register-device` before it writes a key package. The reset is held at a seat lock - its list
+   * already read - while a new device registers: the registration waits on the reset (seen, never
+   * timed), and once the reset commits it writes its key package, which survives. Without the lock
+   * it landed between the read and the commit: neither purged nor known to the reset.
+   */
+  it('a device registering while the reset runs waits for its commit, and keeps its key package', async () => {
+    const user = 'u-register';
+    const salt = await withPin(user);
+    const home = await newGroup();
+    await enrol(user, 'd1', home);
+    const atHome = holdUntilReleased();
+    const holder = ds.transaction(async (m) => {
+      await takeSeatLock(m, home);
+      await atHome.hold(m);
+    });
+    const resetting = reset(user, attemptFor(salt));
+    await waitUntilBlockedBy(await atHome.pid);
+    const registering = holdUntilReleased();
+    const registration = ds.transaction(async (m) => {
+      await registering.mark(m);
+      await takeEnrolmentLock(m, user);
+      await upsertDeviceKeyPackage(
+        m,
+        { userId: user, deviceId: 'd-new', keyPackage: 'kp-new', notAfter: null },
+        randomUUID()
+      );
+    });
+    // The registration waits on the reset, which holds the account's enrolment lock.
+    await waitUntilBlocked(await registering.pid);
+    atHome.release();
+    await holder;
+    await expect(resetting).resolves.toEqual({ ok: true, devicesPurged: 1, outcome: 'applied' });
+    await registration;
+    expect((await footprintOf(user)).keyPackages).toEqual(['d-new']);
+  });
 
   /**
    * THE SEAT LOCKS COME FIRST, SO EVEN AN OUT-OF-ORDER READER CANNOT CLOSE A CYCLE. A second
@@ -515,14 +624,10 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   it('a connection holding the seat lock and d2, asking for d1 once the reset waits on it: no deadlock', async () => {
     const user = 'u-interleave';
     const salt = await withPin(user);
-    const home = randomUUID();
-    await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [home]);
+    const home = await newGroup();
     await enrol(user, 'd1', home);
     await enrol(user, 'd2', home);
-    let holding!: (pid: number) => void;
-    const holds = new Promise<number>((resolve) => (holding = resolve));
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
+    const gate = holdUntilReleased();
     const forShare = (m: EntityManager, deviceId: string) =>
       m.query(
         `SELECT "deviceId" FROM key_package WHERE "userId" = $1 AND "deviceId" = $2 FOR SHARE`,
@@ -531,33 +636,17 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     const other = ds.transaction(async (m) => {
       await takeSeatLock(m, home);
       await forShare(m, 'd2');
-      const [{ pid }] = (await m.query(`SELECT pg_backend_pid() AS pid`)) as { pid: number }[];
-      holding(pid);
-      await released;
+      await gate.hold(m);
       return (await forShare(m, 'd1')).length;
     });
-    const otherPid = await holds;
     const resetting = reset(user, attemptFor(salt));
-    let blocked = false;
-    while (!blocked) {
-      const rows = (await q(
-        `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
-        [otherPid]
-      )) as unknown[];
-      blocked = rows.length > 0;
-    }
-    release();
+    await waitUntilBlockedBy(await gate.pid);
+    gate.release();
     const [answer, d1Held] = await Promise.all([resetting, other]);
     expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
     // The reset had touched no key package while it waited: d1 was still there to read.
     expect(d1Held).toBe(1);
-    expect(await footprintOf(user)).toEqual({
-      keyPackages: [],
-      oneTimeKeyPackages: [],
-      pushTokens: [],
-      seats: [],
-      queued: [],
-    });
+    expect(await footprintOf(user)).toEqual(NOTHING_LEFT);
   });
 
   it('the retention prune deletes only attempts past the window', async () => {

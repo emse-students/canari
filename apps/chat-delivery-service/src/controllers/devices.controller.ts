@@ -69,7 +69,7 @@ import {
 } from '../internal/device-sessions';
 import type { RevocationReason } from '../entities/revoked-device.entity';
 import { RefusalCode } from '../utils/refusal-codes';
-import { upsertDeviceKeyPackage } from '../utils/device-key-package';
+import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
 import { RouteParams } from '../common/route-params';
 
 /**
@@ -449,27 +449,33 @@ export class DevicesController {
     // millisecond both read "no row" and the second insert answered 500 on the unique pair
     // (production 2026-11-07). `upsertDeviceKeyPackage` keeps what each branch wrote - including
     // `createdAt` reset to now on a re-registration, which the device list's cutoff reads.
-    const { inserted: isNew } = await upsertDeviceKeyPackage(
-      this.dataSource,
-      {
-        userId,
-        deviceId,
-        keyPackage: keyPackagePayload,
-        notAfter,
-        deviceName,
-        deviceOs,
-        deviceAppVersion,
-        pushOutcome: pushOutcome === 'unstated' ? null : pushOutcome,
-        // unknown and invalid are NULL: nothing stated is never read as granted.
-        notificationState:
-          notification.state === 'unknown' || notification.state === 'invalid'
-            ? null
-            : notification.state,
-        notificationChannels: notification.channels,
-        selfConversationVersion,
-      },
-      crypto.randomUUID()
-    );
+    // UNDER THE ACCOUNT'S ENROLMENT LOCK (`takeEnrolmentLock`): a PIN reset of the account reads its
+    // devices under the same lock, so this key package is either in that read or written after the
+    // reset committed - never in between, where the reset would neither purge it nor know of it.
+    const { inserted: isNew } = await this.dataSource.transaction(async (m) => {
+      await takeEnrolmentLock(m, userId);
+      return upsertDeviceKeyPackage(
+        m,
+        {
+          userId,
+          deviceId,
+          keyPackage: keyPackagePayload,
+          notAfter,
+          deviceName,
+          deviceOs,
+          deviceAppVersion,
+          pushOutcome: pushOutcome === 'unstated' ? null : pushOutcome,
+          // unknown and invalid are NULL: nothing stated is never read as granted.
+          notificationState:
+            notification.state === 'unknown' || notification.state === 'invalid'
+              ? null
+              : notification.state,
+          notificationChannels: notification.channels,
+          selfConversationVersion,
+        },
+        crypto.randomUUID()
+      );
+    });
 
     // Create pending DeviceGroupMembership entries for all groups this user
     // already belongs to.  Without this, getPendingInvitations on other

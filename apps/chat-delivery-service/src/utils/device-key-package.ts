@@ -1,4 +1,4 @@
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 
 /** What a `register-device` call writes into a device's one static `key_package` row. */
 export interface DeviceKeyPackageWrite {
@@ -25,6 +25,26 @@ export interface DeviceKeyPackageWrite {
    * none - written as given on every call, so an older build reinstalled on the same id is 0 again.
    */
   selfConversationVersion?: number;
+}
+
+/**
+ * Takes the ACCOUNT's enrolment lock in the transaction `m` carries, until it ends: a Postgres
+ * transaction-scoped advisory lock, so no clock ends it.
+ *
+ * Taken by the two writers whose order matters: `register-device` (a key package written) and the
+ * PIN reset (the account's devices read, then purged, in the transaction that deletes the PIN
+ * verifier). A registration therefore commits wholly before the reset's read - its device is purged
+ * - or waits for the reset's commit - its device survives it - and never lands in between, where
+ * the reset's list would miss it and leave it holding state sealed under the PIN just reset.
+ *
+ * FIRST IN THE ONE ORDER of `utils/seat-eviction.ts`: neither holder takes it while holding a seat
+ * lock or a key package row.
+ */
+export async function takeEnrolmentLock(
+  m: Pick<EntityManager, 'query'>,
+  userId: string
+): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`enrolment:${userId}`]);
 }
 
 /**

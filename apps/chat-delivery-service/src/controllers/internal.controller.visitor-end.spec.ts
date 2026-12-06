@@ -32,7 +32,11 @@ describe('InternalController - a passing-computer session ends its device', () =
   const SECRET = 'internal-secret-for-tests';
 
   let controller: InternalController;
-  let messaging: { purgeDeviceFootprint: jest.Mock; notifyDeviceRevoked: jest.Mock };
+  let messaging: {
+    purgeDeviceFootprintRows: jest.Mock;
+    dropDeviceRoutes: jest.Mock;
+    notifyDeviceRevoked: jest.Mock;
+  };
   let revokedQuery: jest.Mock;
   let previousSecret: string | undefined;
 
@@ -40,13 +44,17 @@ describe('InternalController - a passing-computer session ends its device', () =
     previousSecret = process.env.INTERNAL_SECRET;
     process.env.INTERNAL_SECRET = SECRET;
     messaging = {
-      purgeDeviceFootprint: jest.fn().mockResolvedValue({
-        groupsCleaned: 3,
-        keyPackagesDeleted: 1,
-        oneTimeKeyPackagesDeleted: 50,
-        queuedMessagesDeleted: 120,
-        keyGroupsRecorded: 2,
+      purgeDeviceFootprintRows: jest.fn().mockResolvedValue({
+        purge: {
+          groupsCleaned: 3,
+          keyPackagesDeleted: 1,
+          oneTimeKeyPackagesDeleted: 50,
+          queuedMessagesDeleted: 120,
+          keyGroupsRecorded: 2,
+        },
+        groupIds: ['g-1', 'g-2', 'g-3'],
       }),
+      dropDeviceRoutes: jest.fn().mockResolvedValue(3),
       notifyDeviceRevoked: jest.fn().mockResolvedValue(false),
     };
     revokedQuery = jest.fn().mockResolvedValue([{ reason: 'retired' }]);
@@ -84,17 +92,24 @@ describe('InternalController - a passing-computer session ends its device', () =
     else process.env.INTERNAL_SECRET = previousSecret;
   });
 
-  it('purges recording the key groups, bans the id as retired, then signals - in that order', async () => {
+  it('purges the rows recording the key groups, bans the id as retired, drops the routes, then signals - in that order', async () => {
     const order: string[] = [];
-    messaging.purgeDeviceFootprint.mockImplementation(async () => {
+    messaging.purgeDeviceFootprintRows.mockImplementation(async () => {
       order.push('purge');
       return {
-        groupsCleaned: 3,
-        keyPackagesDeleted: 1,
-        oneTimeKeyPackagesDeleted: 50,
-        queuedMessagesDeleted: 120,
-        keyGroupsRecorded: 2,
+        purge: {
+          groupsCleaned: 3,
+          keyPackagesDeleted: 1,
+          oneTimeKeyPackagesDeleted: 50,
+          queuedMessagesDeleted: 120,
+          keyGroupsRecorded: 2,
+        },
+        groupIds: ['g-1', 'g-2', 'g-3'],
       };
+    });
+    messaging.dropDeviceRoutes.mockImplementation(async () => {
+      order.push('routes');
+      return 3;
     });
     revokedQuery.mockImplementation(async () => {
       order.push('ban');
@@ -111,10 +126,15 @@ describe('InternalController - a passing-computer session ends its device', () =
       queuedMessagesDeleted: 120,
     });
 
-    expect(order).toEqual(['purge', 'ban', 'signal']);
-    expect(messaging.purgeDeviceFootprint).toHaveBeenCalledWith('user-1', 'web-visitor-1', {
+    expect(order).toEqual(['purge', 'ban', 'routes', 'signal']);
+    expect(messaging.purgeDeviceFootprintRows).toHaveBeenCalledWith('user-1', 'web-visitor-1', {
       recordKeyGroupsHeld: true,
     });
+    expect(messaging.dropDeviceRoutes).toHaveBeenCalledWith('user-1', 'web-visitor-1', [
+      'g-1',
+      'g-2',
+      'g-3',
+    ]);
     const [sql, params] = revokedQuery.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('INSERT INTO revoked_device');
     expect(params.slice(1, 3)).toEqual(['user-1', 'web-visitor-1']);
@@ -122,7 +142,7 @@ describe('InternalController - a passing-computer session ends its device', () =
   });
 
   it('a purge that met a concurrent seat change answers 409 DEVICE_PURGE_CONTENDED, bans nothing - the outbox retries it', async () => {
-    messaging.purgeDeviceFootprint.mockRejectedValue(new SeatLockBusy('g-1'));
+    messaging.purgeDeviceFootprintRows.mockRejectedValue(new SeatLockBusy('g-1'));
     const refused = controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1');
 
     await expect(refused).rejects.toBeInstanceOf(ConflictException);
@@ -133,11 +153,20 @@ describe('InternalController - a passing-computer session ends its device', () =
     expect(messaging.notifyDeviceRevoked).not.toHaveBeenCalled();
   });
 
+  it('a route drop that fails comes AFTER the ban: the device is banned, and the failure answered', async () => {
+    messaging.dropDeviceRoutes.mockRejectedValue(new Error('redis down'));
+
+    await expect(controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1')).rejects.toThrow(
+      'redis down'
+    );
+    expect(revokedQuery).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a caller without the internal secret, and touches nothing', async () => {
     await expect(controller.endVisitorDevice('wrong', 'user-1', 'web-visitor-1')).rejects.toThrow(
       ForbiddenException
     );
-    expect(messaging.purgeDeviceFootprint).not.toHaveBeenCalled();
+    expect(messaging.purgeDeviceFootprintRows).not.toHaveBeenCalled();
     expect(revokedQuery).not.toHaveBeenCalled();
   });
 });

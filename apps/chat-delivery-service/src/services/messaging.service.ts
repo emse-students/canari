@@ -1335,17 +1335,35 @@ export class MessagingService {
     deviceId: string,
     options: { recordKeyGroupsHeld?: boolean } = {}
   ): Promise<DeviceFootprintPurge> {
+    const { purge, groupIds } = await this.purgeDeviceFootprintRows(userId, deviceId, options);
+    await this.dropDeviceRoutes(userId, deviceId, groupIds);
+    return purge;
+  }
+
+  /**
+   * The first half of {@link purgeDeviceFootprint}: the device's rows, in one transaction of their
+   * own ({@link purgeDeviceRows}), and the groups whose routes its caller drops next
+   * ({@link dropDeviceRoutes}). For a caller with a durable step to write between the two - the
+   * device ban (`banAndPurgeDevice`), which must not depend on Redis answering.
+   */
+  async purgeDeviceFootprintRows(
+    userId: string,
+    deviceId: string,
+    options: { recordKeyGroupsHeld?: boolean } = {}
+  ): Promise<{ purge: DeviceFootprintPurge; groupIds: string[] }> {
     const purged = await this.deviceGroupRepo.manager.transaction((manager) =>
       this.purgeDeviceRows(manager, userId, [deviceId], options)
     );
     const rows = purged.get(deviceId) ?? EMPTY_DEVICE_ROWS_PURGE;
-    await this.dropDeviceRoutes(userId, deviceId, rows.groupIds);
     return {
-      groupsCleaned: rows.groupIds.length,
-      keyPackagesDeleted: rows.keyPackagesDeleted,
-      oneTimeKeyPackagesDeleted: rows.oneTimeKeyPackagesDeleted,
-      queuedMessagesDeleted: rows.queuedMessagesDeleted,
-      keyGroupsRecorded: rows.keyGroupsRecorded,
+      purge: {
+        groupsCleaned: rows.groupIds.length,
+        keyPackagesDeleted: rows.keyPackagesDeleted,
+        oneTimeKeyPackagesDeleted: rows.oneTimeKeyPackagesDeleted,
+        queuedMessagesDeleted: rows.queuedMessagesDeleted,
+        keyGroupsRecorded: rows.keyGroupsRecorded,
+      },
+      groupIds: rows.groupIds,
     };
   }
 

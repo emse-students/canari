@@ -1370,9 +1370,13 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   commit, each delete raced those writes: a new device's key package was purged (found in the review
   of #4373), and the re-enrolled asking device lost its key package and push token, left
   un-invitable (`no_key_package`) and unpushed, silently (review of #4486). A revocation recorded
-  after the commit is never cleared either.
+  after the commit is never cleared either. **The device list is read under the account's enrolment
+  lock** (`takeEnrolmentLock`, `utils/device-key-package.ts`), which `register-device` takes around
+  its key-package write too: a registration commits wholly before the read (its device is purged)
+  or waits for the reset's commit (it survives), and never lands between the read and the commit,
+  where the list would miss it (fourth review of #4486).
 - **The purge takes its locks in THE ONE ORDER of `utils/seat-eviction.ts`, for all the devices in
-  one call**: the seat locks of every group they hold a seat or a queued row in, sorted by group id;
+  one call**: the enrolment lock first (reset only); the seat locks of every group they hold a seat or a queued row in, sorted by group id;
   then their key packages `FOR UPDATE` in device order (`heldKeyPackages` reads them `FOR SHARE` in
   the same order); then the groups re-read - a seat an admit committed in between adds a group whose
   lock is TRIED, never awaited (an admit holding it may wait on those key packages), a busy one
@@ -1387,7 +1391,11 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   (a send takes the group's seat lock shared), which is one transaction of a few deletes per device.
   The commit path reads its committer's key package in the same ordered statement as its admits,
   and the account erasure locks the key packages in that order before it deletes them, so every
-  multi-row locker of `key_package` takes them in one order. A failed reset transaction is accused once, `rolled back, nothing done`.
+  multi-row locker of `key_package` takes them in one order (`deleteKeyPackagesInOrder`, both
+  erasure deletes; the doc of THE ONE ORDER lists every writer). A failed reset transaction is
+  accused once, `rolled back, nothing done`, by the reset alone. A device ban
+  (`banAndPurgeDevice`) writes its rows, then the ban, then drops the routes: a Redis failure can
+  never leave the device unbanned.
 - **Only the Redis routes follow the commit** (`MessagingService.dropDeviceRoutes`), one per group
   the purged seats were in, each under the group's seat lock against a re-read: a seat found
   `active` was written after the purge (the asking device seated again) and keeps its route; any
@@ -1402,9 +1410,12 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   the second device (a trigger refusing its push token delete) leaves the verifier, the revocations
   and every row intact, the fence `fenced`, the salt unchanged; an admit of both devices racing a
   reset - into a held group and a new one, pinned until the reset is seen waiting on it
-  (`pg_blocking_pids`) and free - always completes on both sides with no orphan seat; a connection
-  holding the seat lock and d2, asking for d1 only once the reset waits on it, gets it - the case
-  deadlocks when the purge takes the key packages before the seat locks. The order case
+  (`pg_blocking_pids`, every poll bounded) - always completes on both sides with no orphan seat; a
+  connection holding a new group's seat lock shared makes the try fail: the reset answers `409
+  DEVICE_PURGE_CONTENDED` and everything is rolled back, the fence `fenced`; a registration started
+  while the reset holds the enrolment lock waits for its commit and its device survives; a
+  connection holding the seat lock and d2, asking for d1 only once the reset waits on it, gets it -
+  the case deadlocks when the purge takes the key packages before the seat locks. The order case
   in `security.controller.spec.ts` pins every delete before the commit and the routes after it;
   `messaging.purge-device-footprint.spec.ts` pins the locks before any delete.
 - An attempt's row is pruned 90 days after it was made (`prunePinResetAttempts`, daily): past that

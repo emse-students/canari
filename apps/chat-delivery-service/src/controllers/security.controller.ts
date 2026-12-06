@@ -11,6 +11,7 @@ import {
   BadGatewayException,
   InternalServerErrorException,
   ForbiddenException,
+  HttpException,
   UseGuards,
   Headers,
   Logger,
@@ -55,6 +56,7 @@ import { TtlCache } from '../utils/ttl-cache';
 import { activeRevocationWhere } from '../utils/revocation';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
+import { takeEnrolmentLock } from '../utils/device-key-package';
 
 /** A preview we managed to build, or the fact that we could not. */
 type CachedPreview = { ok: true; payload: LinkPreviewPayload } | { ok: false; message: string };
@@ -641,6 +643,9 @@ export class SecurityController {
     try {
       return await reset();
     } catch (e) {
+      // A typed answer (a contended purge, a vanished attempt) was accused where it was thrown,
+      // with what only that site knows: one accusation per failure, never two.
+      if (e instanceof HttpException) throw e;
       this.logger.error(
         `[PIN_RESET] user=${userId}: the reset transaction failed and was rolled back, nothing done: ${String(e)}`
       );
@@ -758,6 +763,10 @@ export class SecurityController {
    * or an eviction holding the second could wait on the first: a cycle.
    */
   private async purgeAtCommitPoint(manager: EntityManager, userId: string): Promise<ResetPurge> {
+    // THE ACCOUNT'S ENROLMENT LOCK FIRST (`takeEnrolmentLock`), held to the commit: `register-device`
+    // writes a key package under it, so the device list below is exactly the devices holding one
+    // when the reset commits - a registration before is in it, one after waits for the commit.
+    await takeEnrolmentLock(manager, userId);
     await manager.getRepository(RevokedDevice).delete({ userId });
     const rows = await manager.getRepository(KeyPackage).find({
       where: { userId },

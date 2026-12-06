@@ -511,6 +511,10 @@ describe('SecurityController - resetPin', () => {
     return [{ deviceId: 'd1' }, { deviceId: 'd2' }, { deviceId: 'd1' }];
   });
   const txManager = {
+    query: async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) order.push('enrolment lock');
+      return [];
+    },
     getRepository: (entity: unknown) => {
       if (entity === PinVerifier) return { delete: verifierDelete };
       if (entity === RevokedDevice) return { delete: revocationsDelete };
@@ -583,6 +587,9 @@ describe('SecurityController - resetPin', () => {
     });
     expect(order).toEqual([
       'delete verifier',
+      // The account's enrolment lock, before the device list: a registration is wholly before the
+      // read, or waits for the commit.
+      'enrolment lock',
       'delete revocations',
       'find devices',
       // ALL the devices in one call: the purge takes its locks across them in the one order.

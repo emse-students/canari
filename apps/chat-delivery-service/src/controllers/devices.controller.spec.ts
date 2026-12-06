@@ -87,7 +87,19 @@ describe('DevicesController.registerDevice - revoked device', () => {
         },
         { provide: getRepositoryToken(RevokedDevice), useValue: revokedDeviceRepo },
         { provide: 'REDIS_CLIENT', useValue: {} },
-        { provide: DataSource, useValue: { query } },
+        {
+          provide: DataSource,
+          // The registration's key package is written under the account's enrolment lock, in a
+          // transaction (`takeEnrolmentLock`); the lock is not a statement these cases read.
+          useValue: {
+            query,
+            transaction: async (work: (m: unknown) => Promise<unknown>) =>
+              work({
+                query: (sql: string, params?: unknown[]) =>
+                  sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
+              }),
+          },
+        },
         { provide: MessagingService, useValue: {} },
         { provide: DeviceSignatureKeysService, useValue: { record: recordKeys } },
       ],

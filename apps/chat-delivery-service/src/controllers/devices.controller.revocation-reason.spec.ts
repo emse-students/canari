@@ -58,11 +58,15 @@ describe('DevicesController - the cause of a ban', () => {
   const recordKeys = jest.fn().mockResolvedValue(undefined);
   const notify = jest.fn().mockResolvedValue(false);
   const purge = jest.fn().mockResolvedValue({
-    groupsCleaned: 0,
-    keyPackagesDeleted: 0,
-    oneTimeKeyPackagesDeleted: 0,
-    queuedMessagesDeleted: 0,
+    purge: {
+      groupsCleaned: 0,
+      keyPackagesDeleted: 0,
+      oneTimeKeyPackagesDeleted: 0,
+      queuedMessagesDeleted: 0,
+    },
+    groupIds: [],
   });
+  const dropRoutes = jest.fn().mockResolvedValue(0);
 
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
@@ -99,10 +103,26 @@ describe('DevicesController - the cause of a ban', () => {
         },
         { provide: getRepositoryToken(RevokedDevice), useValue: revokedDeviceRepo },
         { provide: 'REDIS_CLIENT', useValue: {} },
-        { provide: DataSource, useValue: { query } },
+        {
+          provide: DataSource,
+          // The registration's key package is written under the account's enrolment lock, in a
+          // transaction (`takeEnrolmentLock`); the lock is not a statement these cases read.
+          useValue: {
+            query,
+            transaction: async (work: (m: unknown) => Promise<unknown>) =>
+              work({
+                query: (sql: string, params?: unknown[]) =>
+                  sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
+              }),
+          },
+        },
         {
           provide: MessagingService,
-          useValue: { purgeDeviceFootprint: purge, notifyDeviceRevoked: notify },
+          useValue: {
+            purgeDeviceFootprintRows: purge,
+            dropDeviceRoutes: dropRoutes,
+            notifyDeviceRevoked: notify,
+          },
         },
         { provide: DeviceSignatureKeysService, useValue: { record: recordKeys } },
       ],
