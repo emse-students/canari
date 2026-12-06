@@ -553,17 +553,24 @@ describe('a tab is a versioned view', () => {
     };
 
     const started = actAs(TAB_A, () =>
-      startMlsHost('t', '1.9.1', ACCOUNT, {
-        createWorker: () => ({ port: tabEnd, addEventListener: () => undefined }),
-        locks: browser.locks,
-      })
+      startMlsHost(
+        't',
+        '1.9.1',
+        ACCOUNT,
+        {
+          createWorker: () => ({ port: tabEnd, addEventListener: () => undefined }),
+          locks: browser.locks,
+        },
+        null
+      )
     );
-    await expect(started).rejects.toMatchObject({ reason: 'alive-lock-refused' });
-    await settle();
+    // The start returns at once (the boot never waits on a welcome); the refusal ends the attempt.
+    for (let i = 0; i < 5; i++) await settle();
+    expect(started.connection()).toBeNull();
     expect(portClosed).toBe(true);
     // The tab lock is free again: nothing of the refused start is held.
     const free = await actAs(OLD_FOLLOWER_TAB, () =>
-      browser.locks.request(`${MLS_HOST_TAB_LOCK_PREFIX}t`, { ifAvailable: true }, (lock) => lock)
+      browser.locks.request(`${MLS_HOST_TAB_LOCK_PREFIX}t:1`, { ifAvailable: true }, (lock) => lock)
     );
     expect(free).not.toBeNull();
   });
