@@ -73,7 +73,8 @@ describe('NotificationPreferencesController', () => {
       '1.6.10'
     );
     expect(r).toEqual({ disabled: ['posts', 'forms'], enabled: ['suggestions'] });
-    expect(merged()).toEqual(['u1', '["forms","posts"]', [], '["suggestions"]', true]);
+    // 1.6.10 draws no switch for the moderation notices (1.9.0): what is stored for it is kept.
+    expect(merged()).toEqual(['u1', '["forms","posts"]', ['moderation'], '["suggestions"]', true]);
   });
 
   it('a save without the enabled field never turns a push on, whatever its build (P3, 1.6.10-alpha.1)', async () => {
@@ -101,22 +102,22 @@ describe('NotificationPreferencesController', () => {
 
   it('keeps the stored choice for every category a headerless build (up to 1.6.9) cannot name', async () => {
     await controller.put('u1', { disabled: ['posts'], enabled: ['suggestions'] });
-    expect(merged()[2]).toEqual(['suggestions']);
+    expect(merged()[2]).toEqual(['suggestions', 'moderation']);
     // It cannot turn the push on: it never drew the switch.
     expect(merged()[3]).toEqual('[]');
   });
 
   it('keeps what a 1.6.8 build draws no switch for: birthdays and suggestions', async () => {
     await controller.put('u1', { disabled: [] }, '1.6.8');
-    expect(merged()[2]).toEqual(['birthdays', 'suggestions']);
+    expect(merged()[2]).toEqual(['birthdays', 'suggestions', 'moderation']);
   });
 
   it('a pre-release of 1.6.10 names suggestions; an unreadable build names only the oldest set', async () => {
     await controller.put('u1', { disabled: [] }, '1.6.10-alpha.1');
-    expect(merged()[2]).toEqual([]);
+    expect(merged()[2]).toEqual(['moderation']);
     manager.query.mockClear();
     await controller.put('u1', { disabled: [] }, 'latest');
-    expect(merged()[2]).toEqual(['follows', 'bookings', 'birthdays', 'suggestions']);
+    expect(merged()[2]).toEqual(['follows', 'bookings', 'birthdays', 'suggestions', 'moderation']);
   });
 
   it('refuses an unknown category rather than reporting it saved', async () => {

@@ -358,6 +358,13 @@ describe('SessionPushEndService', () => {
 
   it.each([
     ['a 5xx', Object.assign(new Error('fail'), { response: { status: 503 } }), 'HTTP 503'],
+    // The device purge met a concurrent seat change and rolled back whole
+    // (`DEVICE_PURGE_CONTENDED`): nothing was done, and the same call again is the cure.
+    [
+      'a 409 DEVICE_PURGE_CONTENDED',
+      Object.assign(new Error('conflict'), { response: { status: 409 } }),
+      'HTTP 409',
+    ],
     [
       'a transport failure',
       Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),

@@ -92,6 +92,7 @@ import { acceptedFollowSql } from '../follows/follow-status';
 import { sharesActivitySql, TREND_LIKES_SQL } from './engagement-sql';
 import { recipientsWithCategoryOn } from '../push/notification-category';
 import { readPostOpenVerdict, type OpenablePost } from './post-openable';
+import { MODERATION_NOTICE_TYPE } from '../moderation/moderation-notice';
 import { birthdayDateVisibleToSql } from '../birthdays/birthday-sql';
 import { BIRTHDAY_NOTIFICATION } from '../birthdays/birthday-notification';
 import {
@@ -509,6 +510,9 @@ export type SharedNoticeFields<RowInput> = Partial<
 >;
 
 /** Manages in-app notifications triggered by post interactions (comments, reactions, mentions). */
+/** A post id as the `posts.id` uuid column spells it: the only text a `::uuid` cast may be applied to. */
+const POST_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class PostNotificationsService {
   private readonly logger = new Logger(PostNotificationsService.name);
@@ -1336,6 +1340,7 @@ export class PostNotificationsService {
     await this.resolveTrendLikedBy(rows);
     await this.serveReplacedPartyNotices(rows);
     await this.withholdHiddenCommentText(rows);
+    await this.serveModerationNoticeOpenable(rows);
     const proposed = rows.filter((r) => r.type === 'repost_proposed' && r.text);
     if (proposed.length === 0) return rows;
     // A repost proposal's preview is re-asked here, at the read (`repostProposalTextWithheldSql`).
@@ -1351,6 +1356,42 @@ export class PostNotificationsService {
     );
     for (const row of rows) if (ids.has(row.id)) row.text = '';
     return rows;
+  }
+
+  /**
+   * A MODERATION NOTICE LINKS TO ITS POST ONLY WHILE THE POST STILL EXISTS AND IS HIDDEN. `meta.openable`
+   * is written with the act, but the post is deleted by its author, restored by a moderator or purged
+   * later: a link that was true at the write is judged again where the row is SERVED, so the bell never
+   * draws a dead link. The row stays and keeps its sentence (it is what the person was told); only
+   * `openable` turns false. A pure function of durable state, so no line per read (the bell is polled).
+   */
+  private async serveModerationNoticeOpenable(rows: PostNotification[]): Promise<void> {
+    const linked = rows.filter(
+      (r) => r.type === MODERATION_NOTICE_TYPE && r.meta?.openable === true
+    );
+    if (linked.length === 0) return;
+    // The post's primary key answers, never a cast of the notice's text column onto every post. Ids
+    // are compared in the lowercase form Postgres prints a uuid in.
+    const postIds = new Set<string>();
+    for (const row of linked) {
+      const id = row.postId.toLowerCase();
+      if (POST_ID_SHAPE.test(id)) postIds.add(id);
+      else
+        this.logger.debug(
+          `[NOTIF] moderation notice ${row.id} has no post id of a uuid shape (${row.postId.slice(0, 8)}): served not openable`
+        );
+    }
+    const hidden: { id: string }[] =
+      postIds.size === 0
+        ? []
+        : await this.notifRepo.manager.query(
+            `SELECT p.id FROM posts p WHERE p.id = ANY($1::uuid[]) AND p."hiddenByModeration" = true`,
+            [[...postIds]]
+          );
+    const stillOpen = new Set(hidden.map((r) => r.id));
+    for (const row of linked) {
+      if (!stillOpen.has(row.postId.toLowerCase())) row.meta = { ...row.meta, openable: false };
+    }
   }
 
   /**
@@ -1491,7 +1532,7 @@ export class PostNotificationsService {
       `SELECT n.id, u."displayName", u."firstName", u."lastName"
          FROM post_notifications n
          JOIN users u ON u.id = n.meta->'likedBy'->>'userId'
-         JOIN posts p ON p.id::text = n."postId"
+         JOIN posts p ON p.id = ${asUuidSql('n."postId"')}
         WHERE n.id = ANY($1::uuid[])
           AND u.id <> p."authorId"
           AND p.reactions ->> u.id IN (${TREND_LIKES_SQL})

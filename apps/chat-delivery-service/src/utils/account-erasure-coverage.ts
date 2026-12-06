@@ -25,6 +25,7 @@ export const DELETED_ACCOUNT = '[deleted]';
 /** `Entity.column` -> what the erasure does to it. */
 export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'DeviceGroupMembership.userId': { action: 'delete' },
+  'DeviceRoutesOwed.userId': { action: 'delete' },
   'DeviceSignatureKey.userId': { action: 'delete' },
   'Group.createdBy': { action: 'anonymise' },
   'GroupInvite.createdBy': { action: 'anonymise' },

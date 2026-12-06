@@ -85,6 +85,9 @@ export interface ModerationTarget {
 export const MODERATOR_REQUIRED = 'MODERATOR_REQUIRED';
 /** 403 `code`: editing another person's post, which no moderator may do (owner, 2026-11-02). */
 export const POST_EDIT_PUBLISHER_ONLY = 'POST_EDIT_PUBLISHER_ONLY';
+
+/** The 403 code of a write to a post moderation hid: its author may read it, never change it. */
+export const POST_HIDDEN_READ_ONLY = 'POST_HIDDEN_READ_ONLY';
 /** 403 `code`: editing another person's comment, which no moderator may do either (owner, 2026-11-02). */
 export const COMMENT_EDIT_AUTHOR_ONLY = 'COMMENT_EDIT_AUTHOR_ONLY';
 /**

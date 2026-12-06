@@ -248,6 +248,8 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, BellRowGate>> = {
   live_suspended: 'reader',
   live_withdrawn: 'reader',
   live_reinstated: 'reader',
+  // A moderation act on the reader's own content or account (decision 14): the very thing told.
+  moderation_notice: 'reader',
   // A new item in a global admin's queue (owner, 2026-11-18): shown while its reader is STILL a
   // global admin and the item STILL waits - so it clears for every admin the moment one of them
   // handles it (applied, refused, reviewed, dismissed), from the queue's own state, nothing else.

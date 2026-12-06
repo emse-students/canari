@@ -37,6 +37,7 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { DeviceRoutesOwed } from '../entities/device-routes-owed.entity';
 import { MessagingService } from '../services/messaging.service';
 import { AppController } from '../app.controller';
 import { tombstoneGroups } from './group-purge';
@@ -114,6 +115,7 @@ const ENTITIES = [
   SentFrameReceipt,
   UninvitedEntry,
   GroupLastMessage,
+  DeviceRoutesOwed,
 ];
 
 /** A throwaway schema on the test database, dropped afterwards. */
@@ -501,7 +503,10 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
   it('purging one device takes its record and leaves the others their payload', async () => {
     await send(KEY_GROUP);
 
-    const purged = await service.purgeDeviceFootprint(SEATS[2].userId, SEATS[2].deviceId);
+    const { purge: purged } = await service.purgeDeviceFootprintRows(
+      SEATS[2].userId,
+      SEATS[2].deviceId
+    );
     await (
       app as unknown as { cleanupExpiredQueuedMessages(): Promise<void> }
     ).cleanupExpiredQueuedMessages();

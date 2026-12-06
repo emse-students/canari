@@ -118,7 +118,10 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
         { provide: getRepositoryToken(MlsGroupInfo), useValue: emptyRepo() },
         { provide: getRepositoryToken(MlsCommitLog), useValue: emptyRepo() },
         { provide: 'REDIS_CLIENT', useValue: { srem: jest.fn(), keys: jest.fn() } },
-        { provide: MessagingService, useValue: { purgeDeviceFootprint: jest.fn() } },
+        {
+          provide: MessagingService,
+          useValue: { purgeDeviceFootprintRows: jest.fn(), retireOwedRoutes: jest.fn() },
+        },
       ],
     }).compile();
 

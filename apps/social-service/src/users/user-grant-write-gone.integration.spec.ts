@@ -33,6 +33,8 @@ import type { AssociationMember } from '../associations/entities/association-mem
 import type { Association } from '../associations/entities/association.entity';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
+import { settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -146,6 +148,13 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     await ds.initialize();
     await ds.synchronize();
     await createModerationJournal(ds);
+    await createNotificationPreferenceTable((sql) => ds.query(sql));
+    // A mute is told to the muted account (`moderation_notice`, decision 14).
+    await ds.query(
+      `CREATE TABLE IF NOT EXISTS post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
+         "recipientId" varchar, type varchar NOT NULL DEFAULT '', "actorId" varchar,
+         "actorName" varchar, meta jsonb, text varchar NOT NULL)`
+    );
     tags = ds.getRepository(UserTag);
     mutes = ds.getRepository(UserModeration);
     tagService = new UserTagService(tags);
@@ -192,9 +201,9 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('an unmute across a deletion of the record is refused and leaves no record', async () => {
     const userId = crypto.randomUUID();
-    await moderation.muteUser(userId, 'moderator', 'reason');
+    await moderation.muteUser(userId, 'moderator', 'reason', true);
     const ran = interleave(mutes, () => mutes.delete({ userId }), { transaction: true });
-    const outcome = await moderation.unmuteUser(userId, 'moderator').then(
+    const outcome = await moderation.unmuteUser(userId, 'moderator', true).then(
       () => 'unmuted',
       (e: unknown) => e
     );
@@ -212,14 +221,14 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('a mute and an unmute with nobody racing them write their columns', async () => {
     const userId = crypto.randomUUID();
-    await moderation.muteUser(userId, 'moderator', 'reason');
-    await moderation.muteUser(userId, 'moderator-2', 'again');
+    await moderation.muteUser(userId, 'moderator', 'reason', true);
+    await moderation.muteUser(userId, 'moderator-2', 'again', true);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
       isMuted: true,
       mutedBy: 'moderator-2',
       mutedReason: 'again',
     });
-    await moderation.unmuteUser(userId, 'moderator');
+    await moderation.unmuteUser(userId, 'moderator', true);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
       isMuted: false,
       mutedBy: null,
@@ -244,10 +253,10 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('two first mutes of one user leave ONE record holding the later mute', async () => {
     const userId = crypto.randomUUID();
-    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first'), {
+    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first', true), {
       transaction: true,
     });
-    await moderation.muteUser(userId, 'outer', 'second');
+    await moderation.muteUser(userId, 'outer', 'second', true);
     expect(ran()).toBe(true);
     expect(await mutes.count({ where: { userId } })).toBe(1);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
@@ -255,6 +264,95 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
       mutedBy: 'outer',
       mutedReason: 'second',
     });
+  });
+
+  /**
+   * Sessions waiting on `mute:<userId>`, read from `pg_locks` on the key itself (never the whole
+   * database) by `admin`, which is outside any transaction: inside one, the server's activity views
+   * are a snapshot frozen at the first read and the wait could never be seen.
+   */
+  const waitingOnMuteKey = async (userId: string): Promise<number> =>
+    (
+      await admin.query(
+        `SELECT count(*)::int AS n FROM pg_locks l, (SELECT hashtextextended($1, 0) AS h) k
+          WHERE l.locktype = 'advisory' AND NOT l.granted
+            AND l.classid = ((k.h >> 32) & 4294967295)::bigint::oid
+            AND l.objid = (k.h & 4294967295)::bigint::oid`,
+        [`mute:${userId}`]
+      )
+    ).rows[0].n as number;
+
+  /** A second session holding `mute:<userId>` until `release()`: a mute caught in the middle of its work. */
+  const holdMuteKey = async (userId: string) => {
+    const holder = new Client({ connectionString: URL });
+    await holder.connect();
+    await holder.query('BEGIN');
+    await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`mute:${userId}`]);
+    return {
+      release: async () => {
+        await holder.query('COMMIT');
+        await holder.end();
+      },
+    };
+  };
+
+  it('two CONCURRENT first mutes of one user tell them exactly once and journal both', async () => {
+    const userId = crypto.randomUUID();
+    const told = async () =>
+      (
+        await ds.query(
+          `SELECT count(*)::int AS n FROM post_notifications
+            WHERE "recipientId" = $1 AND type = 'moderation_notice'`,
+          [userId]
+        )
+      )[0].n as number;
+    // The overlap is FORCED: both mutes are parked on the user's lock before either may read.
+    const held = await holdMuteKey(userId);
+    try {
+      const first = moderation.muteUser(userId, 'one', 'first', true);
+      await untilWaiting({
+        what: 'the first mute',
+        waiting: () => waitingOnMuteKey(userId),
+        settled: settledFlag(first),
+        dump: async () => admin.query(`SELECT pid, state, wait_event_type FROM pg_stat_activity`),
+      });
+      const second = moderation.muteUser(userId, 'two', 'second', true);
+      await untilWaiting({
+        what: 'the second mute',
+        waiting: () => waitingOnMuteKey(userId),
+        atLeast: 2,
+        settled: settledFlag(second),
+        dump: async () => admin.query(`SELECT pid, state, wait_event_type FROM pg_stat_activity`),
+      });
+      await held.release();
+      await Promise.all([first, second]);
+    } finally {
+      await held.release().catch(() => undefined);
+    }
+    expect(await told()).toBe(1);
+    expect(await journaled(userId)).toHaveLength(2);
+    expect(await mutes.count({ where: { userId } })).toBe(1);
+  });
+
+  it('an UNMUTE waits for a mute in flight: it cannot commit between the mute read "muted" and its write', async () => {
+    const userId = crypto.randomUUID();
+    await moderation.muteUser(userId, 'first', 'first', true);
+    // `held` stands for a re-mute that has read "muted" and not yet written (told: nobody).
+    const held = await holdMuteKey(userId);
+    try {
+      const unmute = moderation.unmuteUser(userId, 'moderator', true);
+      const waited = await untilWaiting({
+        what: 'the unmute',
+        waiting: () => waitingOnMuteKey(userId),
+        settled: settledFlag(unmute),
+      });
+      expect(waited.outcome).toBe('waiting');
+      await held.release();
+      await unmute;
+    } finally {
+      await held.release().catch(() => undefined);
+    }
+    expect(await mutes.findOne({ where: { userId } })).toMatchObject({ isMuted: false });
   });
 
   const report = (): Promise<ContentReport> =>

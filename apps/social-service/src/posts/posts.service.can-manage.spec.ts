@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { PIN_SPACES_FOR_VIEWER_SQL } from './space-pins';
 import { Repository } from 'typeorm';
 import { PostsService } from './posts.service';
+import { READ_ONLY_CAPABILITIES } from './post-openable';
 import { Post } from './entities/post.entity';
 import { RedisService } from '../common/redis/redis.service';
 import { FollowsService } from '../follows/follows.service';
@@ -76,6 +77,8 @@ describe('PostsService post management rights', () => {
                 : []
             );
           }
+          // The own-content test of the read-only view (`viewerHoldsContent`): the author's door holds.
+          if (sql.includes('AS holds')) return Promise.resolve([{ holds: true }]);
           return Promise.resolve(sql.includes('AS visible') ? [{ visible: true }] : []);
         }),
       },
@@ -282,6 +285,64 @@ describe('PostsService post management rights', () => {
         canEdit: false,
         canPin: true,
       });
+    });
+
+    it('keeps the author the DELETE of their own hidden post and no pencil (principle 1, Art. 17)', async () => {
+      const hidden = { ...personalPost, hiddenByModeration: true } as never;
+      const { service, postRepo } = makeService(hidden, {});
+      await expect(service.deletePost('p2', 'someone', false)).resolves.toEqual({ ok: true });
+      expect(postRepo.remove).toHaveBeenCalled();
+      // What the read-only view serves: the pencil goes, the bin stays - `canManage` is the computed
+      // answer (`READ_ONLY_CAPABILITIES` does not carry it), the same test the delete just passed.
+      expect(await service.getById('p2', { viewerId: 'someone' })).toMatchObject({
+        hiddenReadOnly: true,
+        canManage: true,
+        canEdit: false,
+      });
+      expect(READ_ONLY_CAPABILITIES).not.toHaveProperty('canManage');
+    });
+
+    it('keeps a POST_AS_ASSO holder the bin of their association hidden post, and no pencil', async () => {
+      const hidden = { ...assoPost, hiddenByModeration: true } as never;
+      const { service } = makeService(hidden, { holder: [ASSO] });
+      expect(await service.getById('p1', { viewerId: 'holder' })).toMatchObject({
+        hiddenReadOnly: true,
+        canManage: true,
+        canEdit: false,
+      });
+      await expect(service.deletePost('p1', 'holder', false)).resolves.toEqual({ ok: true });
+    });
+
+    it('offers no bin on a hidden association post to an author who lost POST_AS_ASSO: the delete would answer 403', async () => {
+      const hidden = { ...assoPost, authorId: 'former', hiddenByModeration: true } as never;
+      const { service } = makeService(hidden, {});
+      const refusal = await service.deletePost('p1', 'former', false).catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      // The same test fills `canManage` on the served view, which `READ_ONLY_CAPABILITIES` leaves alone.
+      const served = await service.getById('p1', { viewerId: 'former' });
+      expect(served).toMatchObject({ hiddenReadOnly: true, canManage: false, canEdit: false });
+    });
+
+    it('draws no pencil on a hidden post to a moderator who wrote it either (the route would answer 403)', async () => {
+      const own = { ...personalPost, authorId: 'bde', hiddenByModeration: true } as never;
+      const { service } = makeService(own, {}, ['bde']);
+      const served = await service.getById('p2', { viewerId: 'bde' });
+      expect(served).toMatchObject({ canManage: true, canEdit: false });
+    });
+
+    it("refuses its author's edit of a post moderation hid, with the typed read-only 403", async () => {
+      const { service, postRepo } = makeService(
+        { ...personalPost, hiddenByModeration: true } as never,
+        {}
+      );
+      const refusal = await service
+        .updatePost('p2', 'someone', { markdown: 'corrected' })
+        .catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(ForbiddenException);
+      expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+        code: 'POST_HIDDEN_READ_ONLY',
+      });
+      expect(postRepo.save).not.toHaveBeenCalled();
     });
 
     it('has its delete accepted and its edit REFUSED with the typed 403', async () => {

@@ -14,6 +14,7 @@ export interface MemoryRedis {
   hscan(key: string, cursor: string, ...args: (string | number)[]): Promise<[string, string[]]>;
   smembers(key: string): Promise<string[]>;
   sadd(key: string, ...members: string[]): Promise<number>;
+  sismember(key: string, member: string): Promise<number>;
   srem(key: string, ...members: string[]): Promise<number>;
   hset(key: string, ...fieldValues: string[]): Promise<number>;
   hdel(key: string, ...fields: string[]): Promise<number>;
@@ -89,6 +90,9 @@ export function memoryRedis(pageSize = 2): MemoryRedis {
       const before = set.size;
       members.forEach((m) => set.add(m));
       return set.size - before;
+    },
+    async sismember(key, member) {
+      return sets.get(key)?.has(member) ? 1 : 0;
     },
     async srem(key, ...members) {
       const set = sets.get(key);

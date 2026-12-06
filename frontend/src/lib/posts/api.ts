@@ -237,6 +237,11 @@ export interface PostEntity {
    * Absent is true (an older server).
    */
   canParticipate?: boolean;
+  /**
+   * Moderation hid this post and its own writer (or the association's holder) is reading it: the page
+   * draws a banner and no control (decision 14, read-only). Absent on every other post.
+   */
+  hiddenReadOnly?: boolean;
   /** Clears `anonymous`, revealing the author again: a moderator of this post or a platform admin. */
   canUnmaskAnonymous?: boolean;
   /**

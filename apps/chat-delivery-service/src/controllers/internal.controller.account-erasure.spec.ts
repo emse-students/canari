@@ -66,6 +66,8 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       count: jest.fn().mockResolvedValue(0),
     });
     let keyPackageDeletes = 0;
+    /** The key packages' ordered lock, statement by statement (one per delete). */
+    const keyPackageLocks: string[] = [];
     const txQuery = jest.fn((_sql: string, _params?: unknown[]) => Promise.resolve([{ n: 1 }]));
     // The flagged 1:1s' rosters, read through a manager: seats and device rows, by group.
     const rosterSeats = [
@@ -94,16 +96,21 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
         rosterSeats.push({ groupId, userId });
       }
     };
+    // The key packages, deleted on their own before anything is read, and again by the sweep -
+    // each time in a transaction of its own, their rows locked in (userId, deviceId) order first.
+    const deleteKeyPackages = () => {
+      steps.push('keyPackages');
+      keyPackageDeletes += 1;
+      return Promise.resolve({
+        affected: keyPackageDeletes === 1 ? 2 : (opts.lateKeyPackages ?? 0),
+      });
+    };
     const manager = {
-      // The key packages, deleted on their own before anything is read, and again by the sweep.
       getRepository: (entity: unknown) => ({
         ...rosterRepo(entity),
         delete: () => {
-          steps.push(entity === KeyPackage ? 'keyPackages' : 'other');
-          keyPackageDeletes += 1;
-          return Promise.resolve({
-            affected: keyPackageDeletes === 1 ? 2 : (opts.lateKeyPackages ?? 0),
-          });
+          steps.push('other');
+          return Promise.resolve({ affected: 0 });
         },
       }),
       // The account's eviction rows when asked for them; every other statement is a raw DELETE.
@@ -128,9 +135,15 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
               if (entity === Group) steps.push(`tombstone ${where.id.value.join(',')}`);
               return { affected: 1 };
             }),
-            delete: jest.fn().mockResolvedValue({ affected: 0 }),
+            delete: jest.fn(() =>
+              entity === KeyPackage ? deleteKeyPackages() : Promise.resolve({ affected: 0 })
+            ),
           }),
           query: jest.fn((sql: string, params?: unknown[]) => {
+            if (sql.includes('FROM key_package')) {
+              keyPackageLocks.push(sql.replace(/\s+/g, ' '));
+              return Promise.resolve([]);
+            }
             if (sql.includes('pg_advisory_xact_lock')) {
               lockGranted(String(params?.[0]).replace(/^seat:/, ''));
               return Promise.resolve([]);
@@ -248,8 +261,30 @@ describe('InternalController - DELETE internal/users/:userId (account erasure)',
       redis as never,
       messagingService as never
     );
-    return { controller, repos, manager, txQuery, redis, messagingService, steps };
+    return {
+      controller,
+      repos,
+      manager,
+      txQuery,
+      redis,
+      messagingService,
+      steps,
+      keyPackageLocks,
+    };
   }
+
+  it('locks the key packages in (userId, deviceId) order before each of its two deletes', async () => {
+    // The order every `FOR SHARE` reader takes them in (`heldKeyPackages`): a bare delete locks in
+    // scan order, and a writer holding one and asking for another could wait on it in a cycle.
+    const { controller, keyPackageLocks, steps } = make();
+    await controller.deleteUserData(USER, SECRET);
+
+    expect(keyPackageLocks).toEqual([
+      'SELECT 1 FROM key_package WHERE "userId" = $1 ORDER BY "userId", "deviceId" FOR UPDATE',
+      'SELECT 1 FROM key_package WHERE "userId" = $1 ORDER BY "userId", "deviceId" FOR UPDATE',
+    ]);
+    expect(steps.filter((s) => s === 'keyPackages')).toHaveLength(2);
+  });
 
   it('deletes the push registrations in one transaction, locked in deviceId order first', async () => {
     // The order a push store locks them in: a bare delete locks in scan order and can deadlock

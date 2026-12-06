@@ -1008,7 +1008,7 @@ answer, so it held an epoch nobody else had and could not read the group's next 
   says, so a Welcome left behind would let it enter the epoch it was built for. The paths: a removal
   or self-leave (`removeGroupMember`), a key-group eviction - community kick, leave, salon removal -
   (`evictFromDistributionGroup`, whole queue), account erasure (`deleteUserData`, whole queue), a
-  deleted, revoked or collected device (`purgeDeviceFootprint`, whole queue), and the three device
+  deleted, revoked or collected device (`purgeDeviceFootprintRows`, whole queue), and the three device
   routes `DELETE device-memberships/...` and `force_leave`. Deliberately NOT: a kick back to
   `pending` and the cron's purge of a stale pending seat, where the person stays on the roster and a
   queued Welcome is the Add the device is owed. The helper refuses an empty or missing `userId`, and
@@ -1087,7 +1087,7 @@ record keeps every column. On a key-group fan-out its `proto` is NULL and `paylo
 **Why one collector is enough, and what would break it.** A payload's reference set only shrinks:
 all its records are inserted in the transaction that inserts it, and nothing ever adds a record to
 an existing payload. So "no record references it now" means no record ever will. Every path that
-deletes RECORDS (an ACK, `purgeDeviceFootprint`, the retention, an account erasure, the internal
+deletes RECORDS (an ACK, `purgeDeviceFootprintRows`, the retention, an account erasure, the internal
 deletes) never touches a payload. Whichever of them removes the last record, the next hourly pass
 takes the payload. The cost is that a payload can outlive its last record by up to an hour. **A
 future writer that points a new record at an existing payload breaks this argument** and must take
@@ -1143,7 +1143,7 @@ Pinned by `queued-payload.spec.ts` (the switch, the decision, the write shape, t
 `messaging.send-race.spec.ts` (the same fan-out OFF, ON, and a bad value refusing the boot) and
 `queued-payload.integration.spec.ts`. The integration spec runs against PostgreSQL through the
 service's own `sendMessage` (booted ON, and once OFF), `fetchMessages`, `acknowledgeMessages`,
-`purgeDeviceFootprint`, the retention cron and `reportQueueDepth`, and it is gated on
+`purgeDeviceFootprintRows`, the retention cron and `reportQueueDepth`, and it is gated on
 `CHAT_DELIVERY_IT_DATABASE_URL`.
 
 ### A roster seat is not a key, and only a Welcome tells the two apart

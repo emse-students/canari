@@ -345,6 +345,25 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     expect(await served('f2')).toEqual([]);
   });
 
+  it('a moderation notice links to its post only while the post still exists and is hidden', async () => {
+    const hidden = id(41);
+    const restored = id(42);
+    const gone = id(43);
+    await q(
+      `INSERT INTO posts (id, "authorId", "hiddenByModeration") VALUES ($1, 'mn1', true), ($2, 'mn1', false)`,
+      [hidden, restored]
+    );
+    for (const postId of [hidden, restored, gone]) {
+      await row('mn1', 'moderation_notice', postId, { action: 'hidden', openable: true });
+    }
+    const rows = await bell.getNotifications('mn1', 50, '1.9.0');
+    const byPost = new Map(rows.map((n) => [n.postId, n.meta?.openable]));
+    expect(byPost.get(hidden)).toBe(true);
+    expect(byPost.get(restored)).toBe(false);
+    expect(byPost.get(gone)).toBe(false);
+    expect(rows).toHaveLength(3);
+  });
+
   /** What `reader`'s bell serves, as the client receives it: the type and the facts. */
   const servedRows = async (reader: string) =>
     (await bell.getNotifications(reader, 50))

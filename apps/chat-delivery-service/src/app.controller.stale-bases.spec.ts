@@ -120,7 +120,10 @@ describe('AppController - reportStaleExternalJoinBases', () => {
         { provide: getRepositoryToken(MlsGroupInfo), useValue: groupInfoRepo },
         { provide: getRepositoryToken(MlsCommitLog), useValue: commitLogRepo },
         { provide: 'REDIS_CLIENT', useValue: { srem: jest.fn(), keys: jest.fn() } },
-        { provide: MessagingService, useValue: { purgeDeviceFootprint: jest.fn() } },
+        {
+          provide: MessagingService,
+          useValue: { purgeDeviceFootprintRows: jest.fn(), retireOwedRoutes: jest.fn() },
+        },
       ],
     }).compile();
 

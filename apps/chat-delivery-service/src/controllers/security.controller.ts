@@ -11,18 +11,19 @@ import {
   BadGatewayException,
   InternalServerErrorException,
   ForbiddenException,
+  HttpException,
   UseGuards,
   Headers,
   Logger,
 } from '@nestjs/common';
 import type { Response as ExpressResponse } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
-import { MessagingService } from '../services/messaging.service';
+import { MessagingService, type OwedRoutes } from '../services/messaging.service';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { UserThrottlerGuard } from '../guards/user-throttler.guard';
 import { sanitizeQueryValue, sanitizeOptionalQueryValue } from '../utils/sanitize';
@@ -55,6 +56,7 @@ import { TtlCache } from '../utils/ttl-cache';
 import { activeRevocationWhere } from '../utils/revocation';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
+import { takeEnrolmentLock } from '../utils/device-key-package';
 
 /** A preview we managed to build, or the fact that we could not. */
 type CachedPreview = { ok: true; payload: LinkPreviewPayload } | { ok: false; message: string };
@@ -116,6 +118,14 @@ const PIN_RESET_ATTEMPT = /^[0-9a-f]{64}$/;
  */
 export type PinResetOutcome = 'applied' | 'superseded' | 'fenced';
 
+/** What a reset deleted in its commit transaction. */
+interface ResetPurge {
+  /** The devices purged, each told after the commit (`pin_reset_elsewhere`) but the asking one. */
+  devices: string[];
+  /** The `device_routes_owed` rows written with them, settled after the commit. */
+  owed: OwedRoutes[];
+}
+
 /**
  * The first 32 hex of SHA-256(salt): what a reset attempt names the salt it was asked against by.
  * The client computes the same (`pinSaltFingerprint` in `pinReset.ts`). A salt is not secret - the
@@ -148,8 +158,6 @@ export class SecurityController {
     private pinVerifierRepo: Repository<PinVerifier>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @InjectRepository(KeyPackage)
-    private keyPackageRepo: Repository<KeyPackage>,
     private readonly messagingService: MessagingService
   ) {}
 
@@ -519,12 +527,31 @@ export class SecurityController {
    * MLS material encrypted under the old PIN and start fresh under a new one.
    *
    * Scope (intentional):
-   *   - Purges every device's MLS footprint (KeyPackages, one-time prekeys, push
-   *     tokens, queued messages, Redis membership, per-device group memberships).
    *   - Deletes the PinVerifier so the next login registers a brand-new PIN - ONLY when the salt is
    *     still the one the client's `attempt` was asked against, once per attempt
    *     ({@link applyResetAttempt}); a client older than the attempt resets unconditionally.
-   *   - Clears revocation markers so the same physical device can re-register.
+   *   - In THAT SAME TRANSACTION ({@link purgeAtCommitPoint}): clears the revocation markers, so the
+   *     same physical device can re-register, and deletes every database row of the MLS footprint
+   *     (KeyPackages, one-time prekeys, push tokens, queued messages, per-device group memberships)
+   *     of the devices that held a key package. The guarantee is an ORDER, not a PIN: the device
+   *     list is read under the account's enrolment lock (`takeEnrolmentLock`), which
+   *     `register-device` takes too, so a registration committed before the read is purged and one
+   *     after the commit survives - a new device, or the asking device set up again under its OWN
+   *     id - and none lands in between. The server cannot know which PIN a registering device's
+   *     state is sealed under: a device still holding state of the OLD PIN that republishes its key
+   *     package after the commit survives as well, and learns of the reset from the client's own
+   *     salt check (the account salt against the one its state is sealed under, on its next
+   *     reconnect) and from `pin_reset_elsewhere`. The locks follow the one order of
+   *     `utils/seat-eviction.ts`: the enrolment lock, the seat locks of every group the devices
+   *     hold, sorted, then their key packages in device order, then the rows device by device.
+   *   - In that same transaction, one `device_routes_owed` row per purged device: the Redis routes
+   *     the commit leaves behind are OWED, durably, with the groups the rows named. After the
+   *     commit the reset drops them in those groups (`MessagingService.dropOwedRoutes`, no scan,
+   *     each group under its seat lock, a route beside an active seat kept). A failure answers
+   *     5xx; the client then asks the attempt's fate (`pin-reset-fence`), and the fence reading
+   *     `applied` drops them again in those groups (`dropOwedRoutesOfUser`). Neither deletes a
+   *     row: the hourly stale-device GC's full walk retires it (`retireOwedRoutes`). The client
+   *     never asks the reset again, so no retry rests on it.
    *   - KEEPS GroupMember rows: the user stays a member of their groups/DMs and is
    *     re-invited automatically (re-add flow) once a fresh device registers.
    *
@@ -552,76 +579,87 @@ export class SecurityController {
     // THE VERIFIER GOES FIRST, AND ITS DELETION IS THE RESET'S COMMIT POINT (round 9 of the review of
     // #2919). The client settles a reset whose answer it lost from the attempt's fate
     // (`pin-reset-fence`) and the account's salt: the salt lives in this row, so "same salt" must
-    // prove that NOTHING was done. Purging the devices first broke that - a reset cut after the purge
-    // left the salt in place, and the client restored a state whose device footprint was already
-    // gone. The purge spans Redis and other tables, so it cannot share a transaction with this
-    // delete; it runs after it, per device, each failure accused, and the answer is a 5xx when one
-    // failed - which the client reads by the attempt's fate, `applied`, as a reset that happened.
+    // prove that NOTHING was done. Purging the devices first, in a separate step, broke that - a
+    // reset cut after the purge left the salt in place, and the client restored a state whose device
+    // footprint was already gone.
     //
-    // THE REVOCATIONS ONLY AFTER IT, never beside it (round 11): deleted together, a failed verifier
-    // delete beside a committed revocations delete UN-REVOKED a stolen device while the PIN stayed.
-    // A verifier delete that fails stops here, with nothing done; a revocations delete that fails
-    // after it keeps the devices revoked - the safe side - and is accused like a failed purge.
+    // THE REVOCATIONS AND THE DEVICE ROWS GO IN THE SAME TRANSACTION (2026-12-06,
+    // {@link purgeAtCommitPoint}): the salt is gone exactly when they are. Run after the commit, they
+    // raced every write the commit allowed - a device enrolled under the new PIN (a new one, or the
+    // asking device set up again under its own id after its request timed out) had its key package
+    // and push token purged by the reset that preceded it, and a revocation recorded since was
+    // cleared. A failure anywhere in it rolls the whole reset back: nothing done, 5xx, and the
+    // attempt's fence then reads `fenced` with the same salt. Only the Redis routes follow the
+    // commit, OWED by a row the transaction wrote: a failure keeps the row and answers 5xx, which
+    // the client reads by the attempt's fate - its fence reading `applied` drains the row.
+    let purged: ResetPurge;
     if (attempt === undefined) {
       // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
       this.logger.log(
         `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
       );
-      await this.pinVerifierRepo.delete({ userId: safeUserId });
-    } else {
-      const fate = await this.applyResetAttempt(safeUserId, attempt);
-      // A REPLAY IS ANSWERED BEFORE THE REVOCATIONS AND THE PURGE: they ran with the first
-      // application, and running them again would clear the revocations and purge the devices
-      // registered SINCE - a new device enrolled under the PIN chosen after the reset.
-      if (fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
-      if (fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: fate };
-    }
-    let failures = 0;
-    try {
-      await this.revokedDeviceRepo.delete({ userId: safeUserId });
-    } catch (e) {
-      failures++;
-      this.logger.error(
-        `[PIN_RESET] user=${safeUserId}: the PIN is reset but its device revocations were not cleared - those devices stay revoked: ${String(e)}`
+      purged = await this.accuseRollback(safeUserId, () =>
+        this.pinVerifierRepo.manager.transaction(async (manager) => {
+          await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
+          return this.purgeAtCommitPoint(manager, safeUserId);
+        })
       );
+    } else {
+      const applied = await this.accuseRollback(safeUserId, () =>
+        this.applyResetAttempt(safeUserId, attempt)
+      );
+      // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
+      // application, and running them again would clear the revocations and purge the devices
+      // registered SINCE - a new device enrolled under the PIN chosen after the reset. Routes the
+      // first left are owed by their rows, dropped by the fence and retired by the GC.
+      if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
+      purged = applied.purged;
     }
 
-    const devices = await this.keyPackageRepo.find({
-      where: { userId: safeUserId },
-      select: { deviceId: true },
-    });
-    const deviceIds = [...new Set(devices.map((d) => d.deviceId))];
-
-    let devicesPurged = 0;
-    let purgeFailures = 0;
-    for (const deviceId of deviceIds) {
-      try {
-        await this.messagingService.purgeDeviceFootprint(safeUserId, deviceId);
-        devicesPurged++;
-        if (deviceId !== askingDeviceId) {
-          // Best effort and logged inside. The durable half is the client's own check on its next
-          // reconnect (the account salt against the one its state is sealed under). Only devices
-          // holding a key package are listed here: one without is told by that check alone.
-          await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
-        }
-      } catch (e) {
-        purgeFailures++;
-        this.logger.error(
-          `[PIN_RESET] user=${safeUserId} device=${deviceId}: the PIN is reset but this device's footprint was not purged: ${String(e)}`
-        );
+    // The devices are told whatever the routes did: the reset is committed either way. A failed
+    // drop was accused in `dropOwedRoutes`; the rows stay for the GC walk either way.
+    const { failed } = await this.messagingService.dropOwedRoutes(purged.owed);
+    for (const deviceId of purged.devices) {
+      if (deviceId !== askingDeviceId) {
+        // Best effort and logged inside. The durable half is the client's own check on its next
+        // reconnect (the account salt against the one its state is sealed under). Only devices
+        // holding a key package are listed here: one without is told by that check alone.
+        await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
       }
     }
+    const devicesPurged = purged.devices.length;
 
     this.logger.log(
-      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} purgeFailures=${purgeFailures} (GroupMember rows kept for re-add)`
+      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routeDropsFailed=${failed} (GroupMember rows kept for re-add)`
     );
-    if (purgeFailures + failures > 0) {
+    if (failed > 0) {
+      // 5xx: the client settles it by the attempt's fate, and that fence drops the routes again.
       throw new InternalServerErrorException(
-        `the PIN is reset; ${purgeFailures} device footprint(s) could not be purged, revocations ${failures > 0 ? 'not cleared' : 'cleared'}`
+        'the PIN is reset; some routes are still owed - the attempt fence drops them'
       );
     }
 
     return { ok: true, devicesPurged, outcome: 'applied' };
+  }
+
+  /**
+   * Runs `reset` - the reset's one transaction - and accuses a failure as what it is: the
+   * transaction rolled back, so the verifier, the revocations and every device row are as they were.
+   * The client reads it by the attempt's fate (`fenced`, the same salt): nothing happened.
+   */
+  private async accuseRollback<T>(userId: string, reset: () => Promise<T>): Promise<T> {
+    try {
+      return await reset();
+    } catch (e) {
+      // A typed answer (a contended purge, a vanished attempt) was accused where it was thrown,
+      // with what only that site knows: one accusation per failure, never two.
+      if (e instanceof HttpException) throw e;
+      this.logger.error(
+        `[PIN_RESET] user=${userId}: the reset transaction failed and was rolled back, nothing done: ${String(e)}`
+      );
+      throw e;
+    }
   }
 
   /**
@@ -637,11 +675,18 @@ export class SecurityController {
    *
    * The primary key makes a concurrent `pin-reset-fence` of the same attempt wait for this
    * transaction, so the two can never both win.
+   *
+   * An `applied` attempt also purged, in this same transaction ({@link purgeAtCommitPoint}), and
+   * carries what went; every other fate did nothing.
    */
   private async applyResetAttempt(
     userId: string,
     attempt: string
-  ): Promise<PinResetOutcome | 'replayed'> {
+  ): Promise<
+    | { fate: 'applied'; purged: ResetPurge }
+    | { fate: Exclude<PinResetOutcome, 'applied'> | 'replayed' }
+  > {
+    let purged: ResetPurge | undefined;
     const outcome = await this.pinVerifierRepo.manager.transaction(async (manager) => {
       const inserted: unknown[] = await manager.query(
         `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'applied')
@@ -669,6 +714,7 @@ export class SecurityController {
         return 'superseded' as const;
       }
       await pins.delete({ id: pin.id });
+      purged = await this.purgeAtCommitPoint(manager, userId);
       return 'applied' as const;
     });
     if (outcome === 'vanished') {
@@ -681,27 +727,78 @@ export class SecurityController {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} asked again after it applied - nothing redone`
       );
-      return 'replayed';
+      return { fate: 'replayed' };
     }
     if (outcome === 'fenced') {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} arrived after its settle fenced it - nothing done`
       );
-    } else if (outcome === 'superseded') {
+      return { fate: 'fenced' };
+    }
+    if (outcome === 'superseded') {
       this.logger.log(
         `[PIN_RESET] attempt of ${userId} asked against a PIN already reset elsewhere - nothing done`
       );
-    } else {
-      this.logger.log(`[PIN_RESET] attempt of ${userId} applied - the verifier is deleted`);
+      return { fate: 'superseded' };
     }
-    return outcome;
+    if (!purged) {
+      // Unreachable: `applied` is returned only after the purge assigned it. A type guard, accused.
+      this.logger.error(`[PIN_RESET] attempt of ${userId} applied with no purge recorded`);
+      throw new InternalServerErrorException('pin reset applied with no purge');
+    }
+    this.logger.log(
+      `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${purged.devices.length} device(s) purged with it`
+    );
+    return { fate: 'applied', purged };
+  }
+
+  /**
+   * Everything a PIN reset deletes in the database, through `manager` - the transaction that deletes
+   * the verifier, and ONLY there: the account's revocation markers, then every database row of the
+   * footprint of each device holding a key package (`MessagingService.purgeDeviceRows`).
+   *
+   * WHY INSIDE IT. Every row a device writes once this transaction committed - its key packages,
+   * one-time prekeys, push token and seats, under a new device id or under the SAME id when it is
+   * the device that asked - is never deleted by it, and a revocation recorded after the commit is
+   * never cleared by it either. Run after the commit, each of those deletes raced those writes. The
+   * device list is read under the enrolment lock, so no registration lands between the read and
+   * the commit. Only the Redis routes cannot be in it: they are OWED by the rows it writes
+   * (`device_routes_owed`), settled after the commit ({@link ResetPurge.owed}).
+   *
+   * ALL THE DEVICES IN ONE CALL, so the purge takes its locks in the one order of
+   * `utils/seat-eviction.ts` across all of them: the seat locks of every group they hold, sorted,
+   * then their key packages in device order, then the rows device by device. Purged one device at a
+   * time, the transaction held one device's rows while it waited for the next one's, and an admit
+   * or an eviction holding the second could wait on the first: a cycle.
+   */
+  private async purgeAtCommitPoint(manager: EntityManager, userId: string): Promise<ResetPurge> {
+    // THE ACCOUNT'S ENROLMENT LOCK FIRST (`takeEnrolmentLock`), held to the commit: `register-device`
+    // writes a key package under it, so the device list below is exactly the devices holding one
+    // when the reset commits - a registration before is in it, one after waits for the commit.
+    await takeEnrolmentLock(manager, userId);
+    await manager.getRepository(RevokedDevice).delete({ userId });
+    const rows = await manager.getRepository(KeyPackage).find({
+      where: { userId },
+      select: { deviceId: true },
+    });
+    const deviceIds = [...new Set(rows.map((d) => d.deviceId))];
+    const purged = await this.messagingService.purgeDeviceRows(manager, userId, deviceIds);
+    const devices = [...purged.keys()];
+    this.logger.debug(
+      `[PIN_RESET] user=${userId}: revocations cleared and ${devices.length} device(s) purged in the commit transaction`
+    );
+    return { devices, owed: [...purged.values()].map((p) => p.owed) };
   }
 
   /**
    * Settles reset `attempt` for good: a client that lost the answer to its `pin-reset` asks this
    * BEFORE it decides anything, and the answer is final.
    *
-   * - `applied` - the attempt reset the PIN: the client commits its staged reset.
+   * - `applied` - the attempt reset the PIN: the client commits its staged reset. The account's
+   *   `device_routes_owed` routes are dropped here too, in the groups each row names, no scan
+   *   ({@link MessagingService.dropOwedRoutesOfUser}): a client reaches this fence exactly when it
+   *   lost the reset's answer - a 5xx after the commit included, which a drop that failed answers -
+   *   and it never asks the reset again. The rows stay for the hourly GC's full walk.
    * - `fenced` - it did not, and from now on it never will: a request still in flight is refused
    *   when it arrives ({@link applyResetAttempt}). The client then reads the salt: the same PIN
    *   rolls its state back; another or none means ANOTHER reset happened, and it commits.
@@ -736,6 +833,17 @@ export class SecurityController {
       throw new InternalServerErrorException('pin reset attempt has no fate');
     }
     this.logger.log(`[PIN_RESET] fence of an attempt of ${safeUserId}: ${row.state}`);
+    if (row.state === 'applied') {
+      // The fate is the answer and is given whatever the drop does: a group it cannot drop is
+      // accused in `dropOwedRoutes`, its row left to the hourly GC walk.
+      try {
+        await this.messagingService.dropOwedRoutesOfUser(safeUserId);
+      } catch (e) {
+        this.logger.error(
+          `[PIN_RESET] fence of ${safeUserId}: the owed routes could not be read - left for the hourly GC: ${String(e)}`
+        );
+      }
+    }
     return { state: row.state };
   }
 
