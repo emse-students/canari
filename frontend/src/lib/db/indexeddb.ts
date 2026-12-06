@@ -1,5 +1,4 @@
 import { RowRefusedError } from './rowWriteFailure';
-import { toBase64 } from '$lib/utils/hex';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -73,6 +72,7 @@ import {
   decodeGraineSession,
   encodeGraineSensitive,
   graineWriteRefusal,
+  sealedIvB64,
   graineClearColumns,
   toEncryptedGraineRow,
   type GraineClearColumns,
@@ -566,16 +566,6 @@ export async function closeOpenIndexedDbStores(): Promise<number> {
   const held = [...openConnections];
   await Promise.all(held.map((s) => s.close()));
   return held.length;
-}
-
-/**
- * A stored Graine row's IV as base64 - the identity of one seal, which is what a replacement of an
- * unreadable row is compared on (`GraineWriteExpectation`'s `unreadable`). Bytes as this store
- * writes them; a string as an imported row may carry them.
- */
-function sealedIvB64(iv: unknown): string {
-  if (typeof iv === 'string') return iv;
-  return iv instanceof Uint8Array ? toBase64(iv) : toBase64(new Uint8Array(iv as ArrayBuffer));
 }
 
 export class IndexedDbStorage implements IStorage {
@@ -2642,7 +2632,7 @@ export class IndexedDbStorage implements IStorage {
           // A received session's write (`expect`): its first save lands only on no row, the
           // replacement of an unreadable row only on that same row, a lower floor only on the row
           // still at the floor it was read at - see `graineWriteRefusal`.
-          const why = graineWriteRefusal(expect, held && { ...held, ivB64: sealedIvB64(held.iv) });
+          const why = graineWriteRefusal(expect, held);
           if (why === null) {
             store.put(row);
             return;
@@ -2701,12 +2691,18 @@ export class IndexedDbStorage implements IStorage {
       req.onerror = () => reject(req.error);
     });
     if (!row) return { kind: 'absent' };
+    const ivB64 = sealedIvB64(row.iv);
+    if (ivB64 === null) return { kind: 'unsealed' };
+    let payload: unknown;
     try {
-      const payload = await decryptData(row.cipherText, row.iv, deviceKeyB64);
-      return { kind: 'held', session: decodeGraineSession(row as GraineClearColumns, payload) };
-    } catch {
-      return { kind: 'unreadable', ivB64: sealedIvB64(row.iv) };
+      payload = await decryptData(row.cipherText, row.iv, deviceKeyB64);
+    } catch (e) {
+      // ONLY the permanent answer: anything else may pass, and `unreadable` lets a write replace
+      // the row. Rethrown as it is.
+      if (e instanceof PayloadUnreadableError) return { kind: 'unreadable', ivB64 };
+      throw e;
     }
+    return { kind: 'held', session: decodeGraineSession(row as GraineClearColumns, payload) };
   }
 
   async getGraineSessionsForWorkspace(

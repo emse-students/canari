@@ -1447,20 +1447,41 @@ export type GraineWriteExpectation =
 
 /**
  * What the store holds under one session id, told apart where {@link IStorage.getGraineSession}
- * folds two of them into null: no row at all, or a row this device's key cannot open (sealed under
- * a retired key). A write must know which, because replacing an unreadable row is not inserting a
- * new one ({@link GraineWriteExpectation}).
+ * folds them into null. A write must know which, because replacing an unreadable row is not
+ * inserting a new one ({@link GraineWriteExpectation}):
+ *
+ * - `absent`: no row;
+ * - `held`: the row, opened;
+ * - `unreadable`: a row that will NEVER open under this key - `decryptData`'s
+ *   `PayloadUnreadableError` and only that (a tag that does not verify, a plaintext that is not
+ *   JSON), with its seal's IV. A failure that may pass (the key import, the engine) is thrown, never
+ *   answered as this, because this answer lets a write replace the row;
+ * - `unsealed`: a row with no IV - no seal identity, so nothing may replace it by one; corrupt.
  */
 export type GraineSessionRead =
   | { kind: 'absent' }
   | { kind: 'held'; session: StoredGraineSession }
-  | { kind: 'unreadable'; ivB64: string };
+  | { kind: 'unreadable'; ivB64: string }
+  | { kind: 'unsealed' };
 
 /**
  * A write refused because the condition its caller wrote under no longer held at the write
  * (`IStorage.saveGraineSession`'s `onlyWhile`): nothing was written. Typed so the caller tells it
  * from a storage failure without reading a message.
  */
+/**
+ * A write the store neither made nor refused: the statement changed no row, yet the row read back
+ * still matches the condition it was written under - a driver whose count is not to be trusted, or a
+ * write that slipped between the statement and its read. Nothing re-runs on it (a re-run could meet
+ * the same answer for ever); the store accuses it at `error` where it is met.
+ */
+export class StoreWriteUnconfirmedError extends Error {
+  constructor(readonly what: string) {
+    super(`${what}: the write changed no row, yet the row still matches what it was written under`);
+    this.name = 'StoreWriteUnconfirmedError';
+  }
+}
+
 export class StoreWriteRefusedError extends Error {
   /**
    * @param why What the store found instead of the condition, when it can say - carried on the

@@ -15,6 +15,7 @@
  *    a minted session's rotation anchor, whose epoch fingerprint is derived from an MLS secret.
  */
 
+import { toBase64 } from '$lib/utils/hex';
 import type {
   EncryptedGraineRow,
   GraineDistributionFrame,
@@ -51,6 +52,20 @@ export function graineClearColumns(session: StoredGraineSession): GraineClearCol
 }
 
 /**
+ * A stored Graine row's IV as base64 - the identity of one seal, which a replacement of an
+ * unreadable row is compared on (`GraineWriteExpectation`'s `unreadable`) - or null for a row that
+ * carries none. ONE coercion for both backends and both sides of the comparison (the read that
+ * names the seal, the write that checks it), so one row never reads as two seals: SQLite keeps the
+ * base64 string, IndexedDB the bytes (or a string, on an imported row).
+ */
+export function sealedIvB64(iv: unknown): string | null {
+  if (typeof iv === 'string') return iv.length > 0 ? iv : null;
+  if (iv instanceof Uint8Array) return iv.length > 0 ? toBase64(iv) : null;
+  if (iv instanceof ArrayBuffer) return iv.byteLength > 0 ? toBase64(new Uint8Array(iv)) : null;
+  return null;
+}
+
+/**
  * A stored floor as a number, whatever the backend handed back: SQLite may answer a string or a
  * null, and `Number(null)` would be 0 by luck while `Number(undefined)` is NaN - a floor no
  * comparison ever matches. ONE coercion, used by the decoder and the write's judgement alike, so the
@@ -69,12 +84,12 @@ export function storedFirstIndex(value: unknown): number {
  * read that found nothing, the replacement of a row it could not open, and each lower floor after a
  * read of the row. Another writer landing in between would be overwritten - a higher floor put back
  * over a lower one, or a purged row brought back - so the write lands only while the row is what the
- * caller read. `held` is the row's clear columns and IV (base64) as the backend returned them
+ * caller read. `held` is the row's clear columns and IV as the backend returned them
  * (undefined: no row), coerced here so the two backends cannot disagree.
  */
 export function graineWriteRefusal(
   expect: GraineWriteExpectation,
-  held: { firstIndex?: unknown; sentCount?: unknown; ivB64?: string } | undefined
+  held: { firstIndex?: unknown; sentCount?: unknown; iv?: unknown } | undefined
 ): string | null {
   if (expect.kind === 'absent') {
     return held === undefined
@@ -83,7 +98,7 @@ export function graineWriteRefusal(
   }
   if (held === undefined) return 'the row is gone since it was read';
   if (expect.kind === 'unreadable') {
-    return held.ivB64 === expect.ivWas ? null : 'the row was rewritten since it was read';
+    return sealedIvB64(held.iv) === expect.ivWas ? null : 'the row was rewritten since it was read';
   }
   if (held.sentCount != null) return `the row now carries a sent count (${held.sentCount})`;
   const floor = storedFirstIndex(held.firstIndex);

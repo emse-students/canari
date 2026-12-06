@@ -6,7 +6,12 @@
  * (channel-encryption, WP-30: the orderings of `reserveOutboundSlot`).
  */
 import { SqliteStorage } from './sqlite';
-import { StoreWriteRefusedError, type IStorage, type StoredGraineSession } from './types';
+import {
+  StoreWriteRefusedError,
+  StoreWriteUnconfirmedError,
+  type IStorage,
+  type StoredGraineSession,
+} from './types';
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
 const OTHER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(8)));
@@ -15,7 +20,9 @@ let n = 0;
 /** A real `node:sqlite` engine behind the plugin's `execute`/`select`. */
 async function sqlite(
   /** A statement this driver claims to run but neither runs nor counts - a broken `rowsAffected`. */
-  skipped: (sql: string) => boolean = () => false
+  skipped: (sql: string) => boolean = () => false,
+  /** Run on the engine right after each statement - another writer landing in between. */
+  after: (sql: string, run: (sql: string) => void) => void = () => undefined
 ): Promise<IStorage> {
   // Reached through `process.getBuiltinModule`, never an `import`: the test environment is a
   // browser one, and Vite refuses to bundle a Node built-in named in an import.
@@ -26,6 +33,7 @@ async function sqlite(
     execute: async (sql: string, params: unknown[] = []) => {
       if (skipped(sql)) return {};
       const result = engine.prepare(positional(sql)).run(...(params as never[]));
+      after(sql, (other) => engine.prepare(other).run());
       return { rowsAffected: Number(result.changes) };
     },
     select: async (sql: string, params: unknown[] = []) =>
@@ -208,9 +216,63 @@ describe('Graine sessions in SQLite - what a received write was refused for, and
         floorWas: 50,
       }
     );
-    await expect(write).rejects.toThrow('neither made nor refused');
-    await expect(write).rejects.not.toBeInstanceOf(StoreWriteRefusedError);
+    await expect(write).rejects.toBeInstanceOf(StoreWriteUnconfirmedError);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('not to be trusted'));
+    error.mockRestore();
+  });
+});
+
+describe('Graine sessions in SQLite - a read that may pass, a row with no seal, a purge in between', () => {
+  it('answers a failure that may pass as a failure, never as a row it may replace', async () => {
+    const storage = await sqlite();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    const decrypt = vi
+      .spyOn(crypto.subtle, 'decrypt')
+      .mockRejectedValueOnce(new Error('the engine is busy'));
+    await expect(storage.readGraineSession('sess-1', KEY)).rejects.toThrow('the engine is busy');
+    decrypt.mockRestore();
+    expect((await storage.readGraineSession('sess-1', KEY)).kind).toBe('held');
+  });
+
+  it('answers a row with no IV as unsealed - no seal a replacement could name', async () => {
+    const storage = await sqlite();
+    await storage.importEncryptedGraineRow({
+      sessionId: 'sess-1',
+      workspaceId: 'w1',
+      channelId: 'c1',
+      senderId: 'u1',
+      firstIndex: 0,
+      createdAt: 1,
+      iv: new Uint8Array(0),
+      cipherText: new Uint8Array(8),
+    });
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'unsealed' });
+  });
+
+  it('refuses, as a race, an insert that met a row purged before its read-back', async () => {
+    const storage = await sqlite(
+      () => false,
+      (sql, run) => {
+        if (sql.trimStart().startsWith('INSERT INTO graine')) run('DELETE FROM graine');
+      }
+    );
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await storage.importEncryptedGraineRow({
+      sessionId: 'sess-1',
+      workspaceId: 'w1',
+      channelId: 'c1',
+      senderId: 'u1',
+      firstIndex: 10,
+      createdAt: 1,
+      iv: new Uint8Array(12).fill(1),
+      cipherText: new Uint8Array(8),
+    });
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, {
+        kind: 'absent',
+      })
+    ).rejects.toMatchObject({ why: expect.stringContaining('purged') });
+    expect(error).not.toHaveBeenCalled();
     error.mockRestore();
   });
 });

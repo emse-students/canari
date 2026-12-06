@@ -69,12 +69,12 @@ function minted(floor: number): IncomingSeed {
 }
 
 /** A write held between its tab's read and its put: `atWrite` resolves once it is held. */
-function heldWrite() {
+function heldWrite(when?: WriteGate['when']) {
   let resume!: () => void;
   const frozen = new Promise<void>((r) => (resume = r));
   let reached!: () => void;
   const atWrite = new Promise<void>((r) => (reached = r));
-  return { gate: { reached, frozen }, atWrite, resume };
+  return { gate: { reached, frozen, when }, atWrite, resume };
 }
 
 /** A copy of that session, as a repair or a relay delivers it, at `floor`. */
@@ -82,10 +82,14 @@ function copy(floor: number): IncomingSeed {
   return { channelId: 'chan-1', sessionId: 'sess-1', seed: SEED, firstIndex: floor, createdAt: 1 };
 }
 
-/** Where a tab is held: `reached` is called when its write is asked, which waits for `frozen`. */
+/**
+ * Where a tab is held: `reached` is called when its write is asked, which waits for `frozen`.
+ * `when` picks WHICH writes are held (every one when absent), by the arguments they are asked with.
+ */
 interface WriteGate {
   reached: () => void;
   frozen: Promise<void>;
+  when?: (args: Parameters<IStorage['saveGraineSession']>) => boolean;
 }
 
 /**
@@ -104,8 +108,10 @@ async function tab(dbName: string, gate?: WriteGate) {
     get(target, prop, receiver) {
       if (prop === 'saveGraineSession' && gate) {
         return async (...args: Parameters<IStorage['saveGraineSession']>) => {
-          gate.reached();
-          await gate.frozen;
+          if (!gate.when || gate.when(args)) {
+            gate.reached();
+            await gate.frozen;
+          }
           return target.saveGraineSession(...args);
         };
       }
@@ -121,6 +127,14 @@ async function tab(dbName: string, gate?: WriteGate) {
   });
   return {
     store: (seed: IncomingSeed) => storeIncomingSeed('ws-1', 'Carol', seed, 'g-1', SCOPE),
+    /** Signs this tab into another account: its runtime now names `next`. */
+    switchTo: (next: IStorage) =>
+      setGraineRuntime({
+        storage: next,
+        deviceKey: () => KEY,
+        userId: 'dave',
+        mlsService: {} as never,
+      }),
   };
 }
 
@@ -227,7 +241,7 @@ describe('one NEW session admitted by two tabs at two floors', () => {
     const only = await tab(dbName);
     expect((await only.store(minted(20))).outcome).toBe('stored');
     expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(20);
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('cannot be opened'));
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('never opens under'));
   });
 
   it.each([
@@ -278,5 +292,71 @@ describe('one NEW session admitted by two tabs at two floors', () => {
     expect(await shared.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
     // Admitted once before the purge, judged again after it: the replacement wrote nothing.
     expect(checkSeedEndorsement).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the replacement of a row this device cannot open', () => {
+  it('held at the REPLACING write while another tab replaces it lower, ends at the lower floor', async () => {
+    const dbName = 'graine-unreadable-replacing-write';
+    const shared = await database(dbName, 70, OTHER_KEY);
+
+    // Held on the write that REPLACES the unreadable row, and on that write only: the conditional
+    // replacement here, the plain put the earlier fallback made (asked with no condition).
+    const { gate, atWrite, resume } = heldWrite(
+      ([, , , , expect]) => expect === undefined || expect.kind === 'unreadable'
+    );
+    const late = await tab(dbName, gate);
+    const lateWrite = late.store(minted(50));
+    await atWrite;
+
+    const early = await tab(dbName);
+    expect((await early.store(minted(10))).outcome).toBe('stored');
+
+    resume();
+    await lateWrite;
+    expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+  });
+
+  it('is never decided by a failure that may pass: the row stays as it was', async () => {
+    const dbName = 'graine-unreadable-transient';
+    const shared = await database(dbName, 10);
+
+    const only = await tab(dbName);
+    const decrypt = vi
+      .spyOn(crypto.subtle, 'decrypt')
+      .mockRejectedValueOnce(new Error('the engine is busy'));
+    await expect(only.store(minted(50))).rejects.toThrow('the engine is busy');
+    decrypt.mockRestore();
+    // Readable, at its floor, untouched: the copy at 50 replaced nothing.
+    expect(await shared.getGraineSession('sess-1', KEY)).toEqual(held(10));
+  });
+});
+
+describe('a refused write in a tab whose account changed meanwhile', () => {
+  it("is never judged again into the next account's store", async () => {
+    const dbName = 'graine-refused-switched';
+    const shared = await database(dbName, 50);
+
+    const { gate, atWrite, resume } = heldWrite();
+    const late = await tab(dbName, gate);
+    const lateWrite = late.store(copy(40));
+    await atWrite;
+
+    // Another tab lowers the floor, so the late write will be refused...
+    const repairing = await tab(dbName);
+    expect((await repairing.store(copy(10))).outcome).toBe('stored');
+    // ...and the late tab's document signs into another account before it resumes.
+    const next = {
+      readGraineSession: vi.fn(),
+      getGraineSession: vi.fn(),
+      saveGraineSession: vi.fn(),
+    };
+    late.switchTo(next as unknown as IStorage);
+
+    resume();
+    await expect(lateWrite).rejects.toThrow('cannot judge seed sess-1 again');
+    expect(next.readGraineSession).not.toHaveBeenCalled();
+    expect(next.saveGraineSession).not.toHaveBeenCalled();
+    expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
   });
 });

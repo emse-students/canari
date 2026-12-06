@@ -2704,17 +2704,30 @@ at two floors, and whichever put landed last won, the higher floor included.
 
 **Every write of a received session is a compare-and-swap, the same shape as the count.**
 `storeIncomingSeed` reads the row through `readGraineSession`, which answers a TYPE
-(`GraineSessionRead`: `absent`, `held`, or `unreadable` - a row this device's key cannot open,
-with its IV), where `getGraineSession` folds "no row" and "cannot decrypt" into one null. The write
-then carries a `GraineWriteExpectation`, judged by ONE predicate both backends share
-(`graineWriteRefusal`, `graineCodec.ts`) inside the write's own IndexedDB transaction:
+(`GraineSessionRead`), where `getGraineSession` folds "no row" and "cannot decrypt" into one null:
+
+- `absent` - no row;
+- `held` - the row, opened;
+- `unreadable` - a row that will NEVER open under this key: `decryptData`'s `PayloadUnreadableError`
+  and ONLY that (a tag that does not verify, a plaintext that is not JSON), with its seal's IV. Any
+  other failure (the key import, an engine error that may pass) is THROWN, never answered as this,
+  because this answer carries write authority: it lets a copy replace the row, and a transient error
+  read as `unreadable` would let a copy at 50 replace a readable row at 10, or wipe a minted
+  `sentCount` (index reuse);
+- `unsealed` - a row with no IV: corrupt, with no seal identity a replacement could be compared on.
+  Nothing is written over it; the copy is `declined` and accused at `error`.
+
+The IV is coerced by ONE helper (`sealedIvB64`, `graineCodec.ts`) on both backends and on both sides
+of the comparison, so one row never reads as two seals. The write then carries a
+`GraineWriteExpectation`, judged by ONE predicate both backends share (`graineWriteRefusal`) inside
+the write's own IndexedDB transaction:
 
 - `absent` - the FIRST save, from `admitNewSession`: lands only while no row holds the session id
   (`INSERT ... ON CONFLICT(session_id) DO NOTHING` on SQLite);
-- `unreadable` - the replacement of a row sealed under a key this device no longer holds, by the
-  admitted copy: lands only while that SAME seal is still there (`ivWas`, its IV: a fresh random
-  one per seal, so a rewrite or a purge since the read changes or removes it; `UPDATE ... WHERE iv =
-  $n` on SQLite). Said at `warn` when chosen: an unreadable row is upstream of this;
+- `unreadable` - the replacement of an `unreadable` row by the admitted copy: lands only while that
+  SAME seal is still there (`ivWas`: a fresh random IV per seal, so a rewrite or a purge since the
+  read changes or removes it; `UPDATE ... WHERE iv = $n` on SQLite). Said at `warn` when chosen,
+  naming what is known (the tag does not verify, or the plaintext is not JSON);
 - `floor` - a lower floor on a held session: lands only while the row still exists, carries no
   `sentCount`, and has exactly the `firstIndex` the caller read (`UPDATE ... WHERE sent_count IS
   NULL AND first_index = $n` on SQLite).
@@ -2725,26 +2738,36 @@ alike, so a null column cannot read as `NaN` in one and `0` in the other.
 A refusal writes nothing and throws `StoreWriteRefusedError` carrying its reason (`why`); the store
 logs nothing, and the caller says ONE line at `info` (`[GRAINE] seed ... not written: <why> -
 judging the copy at <n> again`): not an accusation, two documents receiving one repair is the
-ordinary case. The caller evicts its cached seed and judges the copy again against what the store
-holds now, so a copy above the stored floor is `already-held` and one below it goes through the
-floor swap: **the lower floor wins whichever document writes first**, an unreadable row included.
-The re-run terminates: a refusal means another writer COMMITTED a change to this row after this
-call's read (an admission, a replacement, a lower floor, a purge), and each re-run is refused only
-once per such write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same
-way. **A row purged between the read and the write is never written back by that write**: the
-re-run finds no row, and the copy goes through the WHOLE admission again - scope
-(`seedOutsideScope`), endorsement (`checkSeedEndorsement`) - exactly as any new session does, so it
-is stored again only if it would have been stored had it arrived after the purge.
+ordinary case. Before judging again, the caller asserts that the account its write began under is
+STILL the one wired (`assertGraineRuntimeUnchanged`): a sign-out or switch during the refused write
+must never re-run the copy into the next account's store, cache or key. It then evicts its cached
+seed and judges the copy against what the store holds now, so a copy above the stored floor is
+`already-held` and one below it goes through the floor swap: **the lower floor wins whichever
+document writes first**, an unreadable row included. The re-run terminates: a refusal means another
+writer COMMITTED a change to this row after this call's read (an admission, a replacement, a lower
+floor, a purge), and each re-run is refused only once per such write. A STALE CACHE in one tab (the
+floor it read an hour ago) is refused the same way. **A row purged between the read and the write is
+never written back by that write**: the re-run finds no row, and the copy goes through the WHOLE
+admission again - scope (`seedOutsideScope`), endorsement (`checkSeedEndorsement`) - exactly as any
+new session does, so it is stored again only if it would have been stored had it arrived after the
+purge.
 
-On SQLite the refusal is READ BACK, never assumed from `rowsAffected`: a statement that changed
-nothing while the row still matches its expectation is a count the driver did not report, logged at
-`error` and thrown as a plain `Error` that nothing re-runs on, so a broken count cannot loop.
+On SQLite the refusal is READ BACK, never assumed from `rowsAffected`. An insert that met a row
+purged before the read-back is a race, refused like any other change (`why`: purged). A statement
+that changed nothing while the row read back still matches its expectation is a count the driver did
+not report: accused at `error` by the store and thrown as `StoreWriteUnconfirmedError`, which the
+caller answers `declined` - neither re-run (the same answer could come back for ever) nor thrown (one
+seed must not stop the key group's frames behind it); the row that needs the seed asks again through
+the missing-seed repair.
 
-Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one IndexedDB, the write held
+Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one IndexedDB, a write held
 between its read and its put: a floor lowered meanwhile, a stale cache, one session admitted at 50
-and at 10 in both orders, one unreadable row replaced at 50 and at 10 in both orders, a purge between
-the read and the replacement) and by each backend's half in `graineStore.test.ts` and
-`graineStoreSqlite.test.ts` (the SQLite one with a driver that reports no count).
+and at 10 in both orders, one unreadable row replaced at 50 and at 10 in both orders, the late tab
+held on its REPLACING write only while another replaces it lower - which fails on the plain-put
+fallback this replaced - a purge between the read and the replacement, a transient decrypt failure
+that must leave the row as it was, and an account switch during a refused write) and by each
+backend's half in `graineStore.test.ts` and `graineStoreSqlite.test.ts` (the SQLite one with a driver
+that reports no count, and a purge between an insert and its read-back).
 
 ### The creator prepared nothing, so the first message in a new community was refused - FIXED 2026-08-20
 

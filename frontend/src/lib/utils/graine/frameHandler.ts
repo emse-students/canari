@@ -2,6 +2,7 @@ import type { DistributionFrame } from '$lib/mls-client/IMlsService';
 import { UnhandleableFrameError } from '$lib/mls-client/keptKeyGroupFrames';
 import {
   StoreWriteRefusedError,
+  StoreWriteUnconfirmedError,
   type GraineWriteExpectation,
   type IStorage,
   type StoredGraineSession,
@@ -156,6 +157,13 @@ export async function storeIncomingSeed(
       cacheGraineSession(existing);
     } else if (read.kind === 'unreadable') {
       unreadableIvB64 = read.ivB64;
+    } else if (read.kind === 'unsealed') {
+      // A ROW WITH NO SEAL: corrupt, and with no IV nothing can name the one row a replacement may
+      // land on - so nothing is written over it, and the copy is not stored.
+      console.error(
+        `[GRAINE] seed ${seed.sessionId}: the row holding it carries no IV - corrupt, not replaced; the copy received at ${seed.firstIndex} is not stored`
+      );
+      return { outcome: 'declined' };
     }
   }
   if (existing) {
@@ -232,16 +240,27 @@ export async function storeIncomingSeed(
       ? { kind: 'unreadable', ivWas: unreadableIvB64 }
       : { kind: 'absent' };
   if (expect.kind === 'unreadable') {
-    // AN UNREADABLE ROW IS UPSTREAM OF THIS (a seed sealed under a key this device no longer
-    // holds): said at a level that is read, and the copy in hand makes the session readable again.
+    // AN UNREADABLE ROW IS UPSTREAM OF THIS: said at a level that is read, with what is KNOWN -
+    // the store answered `unreadable` only for `PayloadUnreadableError` - and the copy in hand
+    // makes the session readable again.
     console.warn(
-      `[GRAINE] seed ${seed.sessionId}: the row holding it cannot be opened with this device's key - replacing it with the copy received at ${seed.firstIndex}`
+      `[GRAINE] seed ${seed.sessionId}: the row holding it never opens under this device's key (its AES-GCM tag does not verify, or its plaintext is not JSON) - replacing that row with the copy received at ${seed.firstIndex}`
     );
   }
   try {
     await storage.saveGraineSession(session, deviceKey(), undefined, undefined, expect);
   } catch (err) {
+    if (err instanceof StoreWriteUnconfirmedError) {
+      // Accused at `error` by the store, where it was met. Not re-run (the same answer could come
+      // back for ever) and not thrown (one seed must not stop the frames behind it): declined, so
+      // the row that needs it asks again through the missing-seed repair.
+      return { outcome: 'declined' };
+    }
     if (!(err instanceof StoreWriteRefusedError)) throw err;
+    // THE SESSION THE WRITE WAS REFUSED FOR MUST STILL BE THE ONE WIRED: the re-run reads the
+    // store, the cache and the key of whatever is wired now, and must never judge this copy into
+    // the next account's store.
+    assertGraineRuntimeUnchanged(storingFor, `cannot judge seed ${seed.sessionId} again`);
     // Terminates: a refusal means another writer COMMITTED a change to this row after this call's
     // read (an admission, a replacement, a lower floor, a purge), and the re-run reads after it, so
     // a re-run is refused only once per write that landed in between - never by itself. A row

@@ -210,6 +210,31 @@ describe('Graine sessions in IndexedDB', () => {
     expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'absent' });
   });
 
+  it('answers a failure that may pass as a failure, never as a row it may replace', async () => {
+    const storage = await freshStorage();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
+    // The engine fails for a reason that is not the tag: the row is readable, the read is not done.
+    const decrypt = vi
+      .spyOn(crypto.subtle, 'decrypt')
+      .mockRejectedValueOnce(new Error('the engine is busy'));
+    await expect(storage.readGraineSession('sess-1', KEY)).rejects.toThrow('the engine is busy');
+    decrypt.mockRestore();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'held',
+      session: session({ firstIndex: 10 }),
+    });
+  });
+
+  it('answers a row with no IV as unsealed - no seal a replacement could name', async () => {
+    const storage = await freshStorage();
+    await storage.importEncryptedGraineRow({
+      ...graineClearColumns(session()),
+      iv: new Uint8Array(0),
+      cipherText: new Uint8Array(8),
+    });
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'unsealed' });
+  });
+
   it('round-trips the distribution frame a sender keeps with its session', async () => {
     const storage = await freshStorage();
     const s = session({

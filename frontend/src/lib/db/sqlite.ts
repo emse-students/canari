@@ -38,7 +38,12 @@ import type {
   PendingMutationReseal,
   PendingMutationWrite,
 } from './types';
-import { FeedPageUnreadableError, StoreWriteRefusedError, isPendingGroupExitKind } from './types';
+import {
+  FeedPageUnreadableError,
+  StoreWriteRefusedError,
+  StoreWriteUnconfirmedError,
+  isPendingGroupExitKind,
+} from './types';
 import {
   joinPendingMutation,
   pendingMessageTag,
@@ -76,6 +81,7 @@ import {
   decodeGraineSession,
   encodeGraineSensitive,
   graineWriteRefusal,
+  sealedIvB64,
   storedFirstIndex,
   graineClearColumns,
   toEncryptedGraineRow,
@@ -2497,16 +2503,19 @@ export class SqliteStorage implements IStorage {
       [c.sessionId]
     );
     const held = rows[0]
-      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count, ivB64: rows[0].iv }
+      ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count, iv: rows[0].iv }
       : undefined;
-    const why = graineWriteRefusal(expect, held);
+    // A row the statement met and that is gone by the read-back (a conflict, then a purge) is a
+    // race, not a broken count: refused like any other change, so the copy is judged afresh.
+    const why =
+      held === undefined && expect.kind === 'absent'
+        ? 'purged between the write that met it and its read-back'
+        : graineWriteRefusal(expect, held);
     if (why === null) {
       console.error(
         `[GRAINE] session ${c.sessionId}: the write changed no row, yet the row still matches what it was written under (rowsAffected ${String(result?.rowsAffected)}) - the driver's count is not to be trusted here`
       );
-      throw new Error(
-        `the Graine session ${c.sessionId}: a write the store neither made nor refused`
-      );
+      throw new StoreWriteUnconfirmedError(`the Graine session ${c.sessionId}`);
     }
     // Not logged here: another copy of the same seed was stored first. The reason rides on the
     // type, and the caller says it once, with what it does next.
@@ -2541,16 +2550,22 @@ export class SqliteStorage implements IStorage {
     ]);
     const row = rows[0];
     if (!row) return { kind: 'absent' };
+    const ivB64 = sealedIvB64(row.iv);
+    if (ivB64 === null) return { kind: 'unsealed' };
+    let payload: unknown;
     try {
-      const payload = await decryptData(
+      payload = await decryptData(
         base64ToUint8(row.cipher_text),
-        base64ToUint8(row.iv),
+        base64ToUint8(ivB64),
         deviceKeyB64
       );
-      return { kind: 'held', session: decodeGraineSession(this.graineRowColumns(row), payload) };
-    } catch {
-      return { kind: 'unreadable', ivB64: String(row.iv) };
+    } catch (e) {
+      // ONLY the permanent answer: anything else may pass, and `unreadable` lets a write replace
+      // the row. Rethrown as it is.
+      if (e instanceof PayloadUnreadableError) return { kind: 'unreadable', ivB64 };
+      throw e;
     }
+    return { kind: 'held', session: decodeGraineSession(this.graineRowColumns(row), payload) };
   }
 
   /** Every session of a community, newest first. See {@link IStorage.getGraineSessionsForWorkspace}. */
