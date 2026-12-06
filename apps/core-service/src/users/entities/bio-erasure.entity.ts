@@ -17,6 +17,8 @@ export type BioErasurePlace = { kind: string; name: string | null } | null;
  */
 @Entity('bio_erasures')
 @Index('IDX_bio_erasures_target_at', ['targetUserId', 'erasedAt'])
+// Migration 042 orders the owed rows `lastTriedAt NULLS FIRST`; a `TYPEORM_SYNCHRONIZE=1` boot cannot express
+// NULLS FIRST (as `post-notification.entity.ts` cannot say DESC) and builds the plain ascending index.
 @Index('IDX_bio_erasures_untold', ['lastTriedAt', 'erasedAt'], { where: '"toldAt" IS NULL' })
 @Check('CHK_bio_erasures_actor_role', `"actorRole" IN ('platform-admin', 'bde-moderator')`)
 export class BioErasure {

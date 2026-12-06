@@ -2260,3 +2260,7 @@ which is what every client did before the bound existed.
 Retired shims are not listed here. Each one's story is in `CHANGELOG.md` at the release that removed
 it - `history_bundle` with no `to` and `history_request` with no `withDigest` on 2026-08-12,
 `history_bundle` with no `since` on 2026-08-17.
+
+## Rolling production back below the bio-erasure notice (1.9.0)
+
+A production rollback below the release that carries `reasonShown` (core migration `042`), while `1.9.x` native builds are in the stores, makes a bio erasure answer `400 BIO_ERASURE_TAKES_NO_TEXT`: the older core refuses the unknown `reasonShown` field. It fails closed - nothing is erased and no reason is shown - until production rolls forward ([the notice](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06)).
