@@ -541,6 +541,59 @@ describe('removal rows', () => {
   });
 });
 
+describe('the snapshot written before an exit (liveness lost)', () => {
+  it('waits for the write in flight on the same temp files, and nothing is queued after it', async () => {
+    const file = tmpFile();
+    const index = await replica(new MemoryIndexBackend<Entry>(), file);
+    // Every write of the snapshot pair, start and end, and the queued writer held inside its write
+    // (the ES module namespace of fs-extra cannot be spied on; the pair's one writer can).
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const inFlight = new Promise<void>((resolve) => (entered = resolve));
+    const seam = index as unknown as { writeSnapshotFiles(state: unknown): Promise<void> };
+    const write = seam.writeSnapshotFiles.bind(index);
+    let writes = 0;
+    jest.spyOn(seam, 'writeSnapshotFiles').mockImplementation(async (state) => {
+      const n = ++writes;
+      events.push(`start ${n}`);
+      if (n === 1) {
+        entered();
+        await gate;
+      }
+      await write(state);
+      events.push(`end ${n}`);
+    });
+
+    await index.section(() => {
+      index.items[A] = { lastAccessAt: 1 };
+    });
+    await inFlight;
+    const exit = index.snapshotBeforeExit();
+    // A section committed after the loss queues no write of its own: the exit write carries it.
+    await index.section(() => {
+      index.items[B] = { lastAccessAt: 2 };
+    });
+    expect(logged.debug.some((line) => line.includes('snapshot not queued'))).toBe(true);
+    release();
+    await exit;
+    await index.flushSnapshots();
+
+    // Two writers, one after the other: never interleaved on the temp files, and no third.
+    expect(events).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+    const main = await fs.readJson(file);
+    expect(main).toEqual({
+      items: { [A]: { lastAccessAt: 1 }, [B]: { lastAccessAt: 2 } },
+      erasedOwners: {},
+      postgresSeq: index.watermark,
+    });
+    expect(await fs.readJson(baseFileOf(file))).toEqual(main);
+    expect(await fs.pathExists(`${file}.tmp`)).toBe(false);
+    expect(await fs.pathExists(`${baseFileOf(file)}.tmp`)).toBe(false);
+  });
+});
+
 describe('close', () => {
   it('awaits the sections in flight, then writes their snapshot', async () => {
     const file = tmpFile();

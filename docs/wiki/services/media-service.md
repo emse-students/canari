@@ -1375,7 +1375,10 @@ with no such ERROR is a process that was KILLED. Why this fact, checked against 
   ledger section finds its lock free, EXITS (`LivenessOptions.onLivenessLost`, after the ERROR line):
   `bootMediaIndex` first waits for the ONE section running then (bounded by its own `lock_timeout` and
   the server) and writes the rollback snapshot FILES of the committed state - local I/O only, never the
-  `snapshot` mark, which needs the database that may be restarting - then `process.exit(1)`; and
+  `snapshot` mark, which needs the database that may be restarting - then `process.exit(1)`. That
+  exit write is the LAST one: from the loss on, no snapshot write is queued, and the exit write is
+  chained behind the writes already queued (same temp files) and captures only once they settled, so
+  the pair on disk is always one capture (pinned in `media-index.spec.ts`); and
   `restart: always` boots it again under a new boot id. So "the lock is free" always means "the process
   is gone". Reconnecting under the same boot id was weighed and refused: after the restart the
   reconnecting replica and another replica's first section race, and either may go first - a live

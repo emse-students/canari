@@ -1086,6 +1086,14 @@ export class MediaIndex<E extends object> {
    * commit - so the file only ever holds committed state, under the watermark that names it.
    */
   private queueSnapshot(): void {
+    if (this.exiting) {
+      // The exit write is the last one: a write queued behind it would rewrite the same temp files
+      // after the process is gone, or race them while it goes.
+      this.logger.debug(
+        '[INDEX] snapshot not queued: the replica is exiting after a liveness loss'
+      );
+      return;
+    }
     if (this.snapshotQueued) return;
     this.snapshotQueued = true;
     this.snapshotWrites = this.snapshotWrites.then(async () => {
@@ -1099,6 +1107,9 @@ export class MediaIndex<E extends object> {
   }
 
   private snapshotQueued = false;
+
+  /** Set by {@link snapshotBeforeExit}: nothing is queued after the exit write. */
+  private exiting = false;
 
   /**
    * At shutdown: the sections in flight settle, then the snapshot writes they queued land (repeated
@@ -1141,17 +1152,31 @@ export class MediaIndex<E extends object> {
   }
 
   /**
-   * When this replica's liveness lock is lost: waits for the ONE section running now (bounded by its
-   * own `lock_timeout` and the server), then writes the rollback snapshot FILES of the committed state
-   * - local I/O only, never the `snapshot` mark, which needs a database that may be restarting. What
-   * the process owes a rollback before it exits; the exit itself is the caller's.
+   * When this replica's liveness lock is lost: refuses every later snapshot, waits for the ONE section
+   * running now (bounded by its own `lock_timeout` and the server), then writes the rollback snapshot
+   * FILES of the committed state - local I/O only, never the `snapshot` mark, which needs a database
+   * that may be restarting. The write is CHAINED behind the snapshot writes already queued, on the same
+   * temp files, and its state is captured only once they settled: two writers never interleave on
+   * `${file}.tmp` / `${base}.tmp`, and the pair left on disk is one capture. What the process owes a
+   * rollback before it exits; the exit itself is the caller's.
    */
   async snapshotBeforeExit(): Promise<void> {
+    this.exiting = true;
     await this.runningSection?.catch(() => undefined);
     if (!this.snapshotFile) return;
-    const state = this.capture();
+    const exitWrite = this.snapshotWrites
+      .catch(() => undefined)
+      .then(async () => {
+        const state = this.capture();
+        await this.writeSnapshotFiles(state);
+        return state;
+      });
+    this.snapshotWrites = exitWrite.then(
+      () => undefined,
+      () => undefined
+    );
     try {
-      await this.writeSnapshotFiles(state);
+      const state = await exitWrite;
       this.logger.log(
         `[INDEX] rollback snapshot written at seq ${state.postgresSeq} before the exit`
       );

@@ -127,6 +127,9 @@ export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: Pool
     database: env.DB_DATABASE,
     // Sections run one at a time per process; the second connection serves the boot's checks.
     max: 2,
+    // TCP keepalive: a half-open connection (a host gone without a FIN) fails a section instead of
+    // stalling it until the kernel gives up on its own.
+    keepAlive: true,
     idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS,
     ...extra,
   });
