@@ -41,3 +41,23 @@ export const CARD_GRID_MIN = '15rem';
  * `cardGrid.test.ts` asserts the two agree.
  */
 export const CARD_GRID = 'grid gap-4 grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]';
+
+/** The stated minimum of a shop tile, exported so the test can assert the literal below carries it. */
+export const SHOP_CARD_GRID_MIN = '24rem';
+
+/**
+ * The wall of SHOP tiles (`ProductCard`, `MembershipCard`), wider than `CARD_GRID` on purpose.
+ *
+ * A product tile carries a title, a members-only badge, a price or an amount picker (five chips
+ * on one row) and a full-width button: at the 15rem of `CARD_GRID` the title wrapped one word per
+ * line beside its badge and the chips fell onto two uneven rows (owner, 2026-12-06, the Le Cercle
+ * association page). 24rem less the tile's padding leaves room for the five chips on one row.
+ *
+ * `auto-fit` and not `auto-fill`, the opposite of `CARD_GRID`, because a shop wall holds one or
+ * two tiles far more often than a wall of associations: a lone product spans the full width
+ * instead of sitting in one track beside empty ones. `min(100%, ...)` lets a track shrink below
+ * the minimum on a phone narrower than 24rem instead of overflowing. Spelled out for the same
+ * Tailwind-scans-text reason as `CARD_GRID`; the name contains `CARD_GRID` so the
+ * "grid around every CardTile" guard in `cardGrid.test.ts` accepts it.
+ */
+export const SHOP_CARD_GRID = 'grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]';

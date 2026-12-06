@@ -1,6 +1,6 @@
 <script lang="ts">
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
-  import { CARD_GRID } from '$lib/components/layout/cardGrid';
+  import { SHOP_CARD_GRID } from '$lib/components/layout/cardGrid';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -280,7 +280,7 @@
                 </div>
 
                 <!-- One membership card with the tiers inside, then one card per other product -->
-                <div class={CARD_GRID}>
+                <div class={SHOP_CARD_GRID}>
                   {#if tiers.length > 0 || disabled}
                     <MembershipCard
                       {tiers}

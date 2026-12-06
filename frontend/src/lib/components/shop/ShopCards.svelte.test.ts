@@ -221,6 +221,19 @@ describe('ProductCard', () => {
     expect(text).not.toMatch(/\d\.\d{2}/);
   });
 
+  it('lets the members-only badge wrap below the title instead of squeezing it', () => {
+    cmp = mount(ProductCard, {
+      target: document.body,
+      props: { product: product({ name: 'Recharge du compte', membersOnly: true }) },
+    });
+    flushSync();
+    const title = document.querySelector('[data-product-card] p.font-semibold');
+    const header = title?.parentElement;
+    expect(header?.className).toContain('flex-wrap');
+    expect(title?.className).toContain('basis-40');
+    expect(title?.className).toContain('flex-1');
+  });
+
   it('blocks a members-only product when the viewer’s cotisant standing is not yet known', () => {
     cmp = mount(ProductCard, {
       target: document.body,
