@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PlatformConfig } from './entities/platform-config.entity';
+import { PlatformConfigChange } from './entities/platform-config-change.entity';
 import { PlatformAnnouncement } from './entities/platform-announcement.entity';
 import { PlatformAnnouncementSeen } from './entities/platform-announcement-seen.entity';
 import { HelpSeen } from './entities/help-seen.entity';
@@ -22,6 +23,7 @@ import { LydiaFeeScheduleController } from './lydia-fee-schedule.controller';
   imports: [
     TypeOrmModule.forFeature([
       PlatformConfig,
+      PlatformConfigChange,
       PlatformAnnouncement,
       PlatformAnnouncementSeen,
       HelpSeen,

@@ -15,6 +15,7 @@
   import { m } from '$lib/paraglide/messages';
   import Picker from '$lib/components/ui/Picker.svelte';
   import LydiaContractPanel from '$lib/components/admin/LydiaContractPanel.svelte';
+  import PlatformConfigJournal from '$lib/components/admin/PlatformConfigJournal.svelte';
   import RetentionAppliedNotice from '$lib/components/admin/RetentionAppliedNotice.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import {
@@ -926,5 +927,7 @@
     </form>
 
     <LydiaContractPanel />
+
+    <PlatformConfigJournal revision={retentionRevision} />
   {/if}
 </div>
