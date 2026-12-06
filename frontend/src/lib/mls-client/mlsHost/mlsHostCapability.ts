@@ -45,7 +45,7 @@ export function chooseMlsHostCapability(facts: MlsHostEngineFacts): MlsHostChoic
 }
 
 /** The facts of the engine running this document. */
-export function readMlsHostEngineFacts(): MlsHostEngineFacts {
+function readMlsHostEngineFacts(): MlsHostEngineFacts {
   return {
     tauri: isTauriRuntime(),
     sharedWorker: typeof SharedWorker === 'function',
@@ -72,9 +72,4 @@ export function mlsHostCapability(log: (line: string) => void): MlsHostCapabilit
     `[MLS-HOST] capability=${chosen.capability} (${chosen.reason}); facts=${JSON.stringify(facts)} engine="${engine}"`
   );
   return chosen.capability;
-}
-
-/** @internal Resets the memoised choice between Vitest cases. */
-export function resetMlsHostCapabilityForTests(): void {
-  chosen = null;
 }

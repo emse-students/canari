@@ -47,7 +47,7 @@ export const MLS_HOST_TAB_LOCK_PREFIX = 'canari-mls-tab-alive:';
  * - `lost`: the owner lock was taken from this worker (a steal it did not see coming). Terminal:
  *   nothing is written again by this worker.
  */
-export type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost';
+type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost';
 
 /** What a tab draws from. Grows with the slices (groups, readiness, unlock); versioned as a whole. */
 export interface MlsHostSnapshot {
