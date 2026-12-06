@@ -1,11 +1,5 @@
-let release;
-navigator.locks.request(
-  'spike-alive',
-  () =>
-    new Promise((r) => {
-      release = r;
-    })
-);
+// Held for the worker's whole life: the probe measures its release when the worker closes.
+navigator.locks.request('spike-alive', () => new Promise(() => {}));
 onconnect = (e) => {
   const port = e.ports[0];
   port.onmessage = (m) => {

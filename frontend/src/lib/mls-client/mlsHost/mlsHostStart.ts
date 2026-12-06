@@ -4,7 +4,7 @@ import { MlsHostConnection } from './mlsHostConnection';
 import { mlsHostWorkerName, type HostLocks, type HostPort } from './mlsHostProtocol';
 
 /** The slice of a `SharedWorker` the start needs: its port, and its load-failure event. */
-export interface MlsHostWorkerHandle {
+interface MlsHostWorkerHandle {
   port: HostPort;
   addEventListener(type: 'error', listener: (event: Event) => void): void;
 }

@@ -15,7 +15,7 @@
 export const MLS_HOST_PROTOCOL = 2;
 
 /** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
-export const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
+const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
 
 /**
  * The `SharedWorker` name of one account: one worker per account, so a tab of account B never
@@ -91,13 +91,7 @@ export const MLS_HOST_TAB_LOCK_PREFIX = 'canari-mls-tab-alive:';
  *   not even queue).
  *   Terminal; its tabs reload.
  */
-export type MlsHostPhase =
-  | 'waiting-for-lock'
-  | 'owner'
-  | 'lost'
-  | 'retiring'
-  | 'retired'
-  | 'superseded';
+type MlsHostPhase = 'waiting-for-lock' | 'owner' | 'lost' | 'retiring' | 'retired' | 'superseded';
 
 /** What a tab draws from. Grows with the slices (groups, readiness, unlock); versioned as a whole. */
 export interface MlsHostSnapshot {
