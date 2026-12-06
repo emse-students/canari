@@ -105,6 +105,14 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     sql: `UPDATE admin_flag_changes SET "actorId" = $2 WHERE "actorId" = $1`,
     replacement: DELETED_ACCOUNT,
   },
+  // The platform-setting journal (migration 045): no row is about a person, only the ADMIN who moved
+  // a setting is one - so the row stays as the platform's history without the admin's id, the same
+  // rule as `admin_flag_changes`.
+  {
+    label: 'platform_config_changes_actor',
+    sql: `UPDATE platform_config_changes SET "actorId" = $2 WHERE "actorId" = $1`,
+    replacement: DELETED_ACCOUNT,
+  },
   // The Alumni merges made INTO this account (D48, migrations 028-029): its history, gone with it -
   // found by its Canari id, or by its MiConnect uuid when it had no Canari account at the merge (read
   // from the `users` row, which this transaction deletes LAST). A CLOSED merge is deleted. An OPEN one

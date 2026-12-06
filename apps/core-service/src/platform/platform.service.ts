@@ -7,7 +7,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
   PlatformConfig,
@@ -21,6 +21,8 @@ import {
   type MailMode,
   type PushMode,
 } from './entities/platform-config.entity';
+import { PlatformConfigChange } from './entities/platform-config-change.entity';
+import { decodeJournalCursor, encodeJournalCursor } from '../users/admin-flag-journal';
 import { UpdatePlatformConfigDto } from './dto/update-platform-config.dto';
 import { RETENTION_SETTINGS, type RetentionDays } from './retention';
 import {
@@ -83,6 +85,22 @@ export const PLATFORM_ERROR_CODES = {
   PAYMENTS_DISABLED: 'PAYMENTS_DISABLED',
 } as const;
 
+/** One journal row as the route serves it: ids only, values as text, the time at microsecond precision. */
+export interface PlatformConfigJournalRow {
+  id: string;
+  actorId: string;
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  at: string;
+}
+
+/** One page, newest first, and the cursor of the next one (`null` on the last). */
+export interface PlatformConfigJournalPage {
+  rows: PlatformConfigJournalRow[];
+  next: string | null;
+}
+
 /** How many withheld products social-service put on sale, and how many associations it missed. */
 export type WithheldReleaseResult = { released: number; failed: number };
 
@@ -123,7 +141,8 @@ export class PlatformService implements OnModuleInit {
 
   constructor(
     @InjectRepository(PlatformConfig)
-    private readonly repo: Repository<PlatformConfig>
+    private readonly repo: Repository<PlatformConfig>,
+    private readonly dataSource: DataSource
   ) {}
 
   /** Ensures the singleton config row exists on service startup. */
@@ -394,14 +413,35 @@ export class PlatformService implements OnModuleInit {
     }
 
     if (Object.keys(changes).length > 0) {
-      const updated = await this.repo.update({ id: 1 }, changes);
-      if (updated.affected !== 1) {
-        // `ensureDefaults` made the row above, and nothing deletes it: a miss is a broken estate.
-        this.logger.error(
-          `Platform config update found no row affected=${updated.affected ?? 'unknown'}`
-        );
-        throw new Error('platform_config row missing');
-      }
+      // ONE transaction: the column UPDATE and a journal row per field that REALLY changed, so a
+      // row of `platform_config_changes` exists exactly when a value moved (migration 045). The
+      // "from" is read under a row lock inside the transaction, never from the read above: two
+      // administrators racing would otherwise both journal the same "from".
+      const journalled = await this.dataSource.transaction(async (manager) => {
+        const before = await manager.findOneOrFail(PlatformConfig, {
+          where: { id: 1 },
+          lock: { mode: 'pessimistic_write' },
+        });
+        const updated = await manager.update(PlatformConfig, { id: 1 }, changes);
+        if (updated.affected !== 1) {
+          // `ensureDefaults` made the row above, and nothing deletes it: a miss is a broken estate.
+          this.logger.error(
+            `Platform config update found no row affected=${updated.affected ?? 'unknown'}`
+          );
+          throw new Error('platform_config row missing');
+        }
+        const moved = diffConfigChanges(before, changes);
+        if (moved.length > 0) {
+          await manager.insert(
+            PlatformConfigChange,
+            moved.map((change) => ({ actorId: actor, ...change }))
+          );
+        }
+        return moved.length;
+      });
+      this.logger.debug(
+        `[PLATFORM_CONFIG] journal rows=${journalled} fields=${Object.keys(changes).join(',')} by=${by}`
+      );
     }
     // A read started before this write may still be in flight: no later caller may join it.
     this.configInFlight = null;
@@ -424,6 +464,40 @@ export class PlatformService implements OnModuleInit {
       }
     }
     return toPublic(saved);
+  }
+
+  /**
+   * One page of the journal of platform setting changes, newest first, ordered and paged on
+   * `(at, id)` like the admin-flag journal: a page costs the same at any depth and a row written
+   * meanwhile never shifts the next one. `limit` defaults to 50, at most 200; `cursor` is the
+   * previous page's `next`. The time is read as text at microsecond precision.
+   */
+  async listConfigChanges(
+    opts: { limit?: number; cursor?: string } = {}
+  ): Promise<PlatformConfigJournalPage> {
+    const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
+    const after = opts.cursor ? decodeJournalCursor(opts.cursor) : null;
+    this.logger.debug(`[PLATFORM_CONFIG] journal read take=${take} paged=${after !== null}`);
+    const params: unknown[] = [take + 1];
+    let where = '';
+    if (after) {
+      params.push(after.at, after.id);
+      where = 'WHERE ("at", id) < ($2::timestamptz, $3::uuid)';
+    }
+    const found: PlatformConfigJournalRow[] = await this.dataSource.query(
+      `SELECT id, "actorId", "field", "oldValue", "newValue",
+              to_char("at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "at"
+         FROM platform_config_changes ${where}
+        ORDER BY "at" DESC, id DESC
+        LIMIT $1`,
+      params
+    );
+    const rows = found.slice(0, take);
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next: found.length > take && last ? encodeJournalCursor({ at: last.at, id: last.id }) : null,
+    };
   }
 
   /**
@@ -490,6 +564,26 @@ export class PlatformService implements OnModuleInit {
   isAccessBlockedByMaintenance(config: PlatformConfigPublic, isGlobalAdmin: boolean): boolean {
     return config.maintenanceEnabled && !isGlobalAdmin;
   }
+}
+
+/**
+ * The fields of `changes` whose value differs from the row as it stood: the journal's rows. A field
+ * sent with the value it already holds is not a change and writes nothing. Values are kept as text
+ * (`null` stays `null`), so one column holds a switch, a number and a message alike.
+ */
+export function diffConfigChanges(
+  before: PlatformConfig,
+  changes: QueryDeepPartialEntity<PlatformConfig>
+): { field: string; oldValue: string | null; newValue: string | null }[] {
+  const asText = (value: unknown): string | null =>
+    value === null || value === undefined ? null : String(value);
+  const moved: { field: string; oldValue: string | null; newValue: string | null }[] = [];
+  for (const [field, next] of Object.entries(changes)) {
+    const oldValue = asText((before as unknown as Record<string, unknown>)[field]);
+    const newValue = asText(next);
+    if (oldValue !== newValue) moved.push({ field, oldValue, newValue });
+  }
+  return moved;
 }
 
 function toPublic(row: PlatformConfig): PlatformConfigPublic {
