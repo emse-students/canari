@@ -80,6 +80,7 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
+  alreadyHeldRefusal,
   graineWriteRefusal,
   sealedIvB64,
   storedFirstIndex,
@@ -2457,8 +2458,9 @@ export class SqliteStorage implements IStorage {
    *   met (another IV - the conflict proven, and that row's floor named, with no read-back to race a
    *   purge). The update on conflict changes nothing. No row back at all is a statement the driver
    *   dropped: {@link StoreWriteUnconfirmedError}, never a refusal to re-run on.
-   * - `unreadable`: `UPDATE ... WHERE iv = $n` - or, for a row with no IV, `WHERE iv IS NULL OR iv =
-   *   ''`; the first replacement gives it one, so a second is refused.
+   * - `unreadable`: `UPDATE ... WHERE iv = $n` - or, for a row with no IV (null, empty or not text,
+   *   as `sealedIvB64` reads it), `WHERE iv IS NULL OR iv = '' OR typeof(iv) <> 'text'`; the first
+   *   replacement gives it one, so a second is refused.
    * - `floor`: `UPDATE ... WHERE sent_count IS NULL AND first_index = $n`.
    *
    * An UPDATE's refusal is READ BACK, never assumed from `rowsAffected`. A row that still matches
@@ -2506,8 +2508,7 @@ export class SqliteStorage implements IStorage {
       // here; the reason rides on the type, and the caller says it once.
       throw new StoreWriteRefusedError(
         `the Graine session ${c.sessionId}`,
-        graineWriteRefusal(expect, { firstIndex: met.first_index, sentCount: met.sent_count }) ??
-          'the session is already held'
+        alreadyHeldRefusal({ firstIndex: met.first_index })
       );
     }
     const update = `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
@@ -2516,7 +2517,8 @@ export class SqliteStorage implements IStorage {
       expect.kind === 'unreadable'
         ? expect.ivWas === null
           ? await this.db.execute(
-              `${update} WHERE session_id = $1 AND (iv IS NULL OR iv = '')`,
+              // "No IV" exactly as `sealedIvB64` reads this column: null, empty, or not text.
+              `${update} WHERE session_id = $1 AND (iv IS NULL OR iv = '' OR typeof(iv) <> 'text')`,
               values
             )
           : await this.db.execute(`${update} WHERE session_id = $1 AND iv = $11`, [

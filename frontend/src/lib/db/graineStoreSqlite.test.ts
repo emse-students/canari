@@ -36,8 +36,21 @@ async function sqlite(
       const result = engine.prepare(positional(sql)).run(...(params as never[]));
       return { rowsAffected: Number(result.changes) };
     },
+    // A BLOB comes back as the plugin returns it over IPC, a JSON array of numbers - never as bytes.
     select: async (sql: string, params: unknown[] = []) =>
-      skipped(sql) ? [] : engine.prepare(positional(sql)).all(...(params as never[])),
+      skipped(sql)
+        ? []
+        : engine
+            .prepare(positional(sql))
+            .all(...(params as never[]))
+            .map((row: Record<string, unknown>) =>
+              Object.fromEntries(
+                Object.entries(row).map(([k, v]) => [
+                  k,
+                  v instanceof Uint8Array ? Array.from(v) : v,
+                ])
+              )
+            ),
     close: async () => undefined,
   };
   engineOfLast = engine;
@@ -274,6 +287,23 @@ describe('Graine sessions in SQLite - a read that may pass, a row with no IV, a 
       storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
     ).rejects.toMatchObject({ why: expect.stringContaining('rewritten') });
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+  });
+
+  it('reads an IV that is not text as no IV, on the read and on the replacement alike', async () => {
+    const storage = await sqlite();
+    await storage.saveGraineSession(session({ firstIndex: 70 }), KEY);
+    // A column holding no text (a blob; an integer would be stored as text by the column's TEXT
+    // affinity): what `sealedIvB64` reads as "no IV", the write must match too.
+    engineOfLast.prepare("UPDATE graine SET iv = x'0102'").run();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'unreadable',
+      ivB64: null,
+    });
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, {
+      kind: 'unreadable',
+      ivWas: null,
+    });
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 10 }));
   });
 
   it('takes the answer of a first save from the statement: a met row is a proven conflict', async () => {

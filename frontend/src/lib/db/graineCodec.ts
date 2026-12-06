@@ -76,6 +76,14 @@ export function storedFirstIndex(value: unknown): number {
 }
 
 /**
+ * Why a first save may not land on the row it met: always a reason, never null, since a row met IS
+ * the refusal - typed so, for the SQLite statement that proves the conflict by returning that row.
+ */
+export function alreadyHeldRefusal(held: { firstIndex?: unknown }): string {
+  return `the session is already held (floor ${storedFirstIndex(held.firstIndex)}) - another writer stored it since it was read`;
+}
+
+/**
  * Why a write of a received session may NOT land on the row the store holds now, or null when it
  * may - the one judgement both backends make inside the write's own transaction
  * ({@link GraineWriteExpectation}).
@@ -91,11 +99,7 @@ export function graineWriteRefusal(
   expect: GraineWriteExpectation,
   held: { firstIndex?: unknown; sentCount?: unknown; iv?: unknown } | undefined
 ): string | null {
-  if (expect.kind === 'absent') {
-    return held === undefined
-      ? null
-      : `the session is already held (floor ${storedFirstIndex(held.firstIndex)}) - another writer stored it since it was read`;
-  }
+  if (expect.kind === 'absent') return held === undefined ? null : alreadyHeldRefusal(held);
   if (held === undefined) return 'the row is gone since it was read';
   if (expect.kind === 'unreadable') {
     return sealedIvB64(held.iv) === expect.ivWas ? null : 'the row was rewritten since it was read';

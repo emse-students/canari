@@ -2726,7 +2726,8 @@ the write's own IndexedDB transaction:
 - `unreadable` - the replacement of an `unreadable` row by the admitted copy: lands only while that
   SAME seal is still there (`ivWas`: a fresh random IV per seal, so a rewrite or a purge since the
   read changes or removes it; `UPDATE ... WHERE iv = $n` on SQLite). A row with no IV is named by a
-  null `ivWas` and replaced only while it still has none (`WHERE iv IS NULL OR iv = ''`): the first
+  null `ivWas` and replaced only while it still has none (`WHERE iv IS NULL OR iv = '' OR
+  typeof(iv) <> 'text'`, "no IV" exactly as `sealedIvB64` reads the column): the first
   replacement gives it one, so a second writer is refused and the corruption is not a permanent
   wedge. Said at `warn` when chosen, naming what is known (no IV; or the tag does not verify, or the
   plaintext is not JSON);
