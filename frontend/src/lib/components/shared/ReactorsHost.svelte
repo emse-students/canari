@@ -120,11 +120,18 @@
   onHover={(inside) => (inside ? cancelGrace() : hidePreview())}
 />
 
-<ReactorsDialog
-  open={dialogOpen}
-  {groups}
-  initialKey={dialogKey}
-  {currentUserId}
-  {onRemove}
-  onClose={closeDialog}
-/>
+<!--
+  MOUNTED ONLY WHILE OPEN. Every bubble and every post card carries a host, and a `Modal` per host
+  is a closed overlay per bubble: the rule (`MessageBubble.overlaysOnIntent`) is that a bubble
+  mounts none until its first intent, which keeps a long conversation cheap.
+-->
+{#if dialogOpen}
+  <ReactorsDialog
+    open
+    {groups}
+    initialKey={dialogKey}
+    {currentUserId}
+    {onRemove}
+    onClose={closeDialog}
+  />
+{/if}
