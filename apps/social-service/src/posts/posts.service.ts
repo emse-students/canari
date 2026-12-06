@@ -2890,15 +2890,17 @@ export class PostsService {
       'post_hidden',
       `"hiddenByModeration" = true`,
       `"hiddenByModeration" = false`,
-      async (manager) => {
-        // D38: a hidden post loses every republication and pending repost proposal.
-        const dropped = await dropRepublicationsOf(manager, postId);
-        this.logger.log(
-          `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
-            `${dropped.proposals} pending proposal(s) removed`
-        );
-      },
-      reason
+      {
+        alsoOnChange: async (manager) => {
+          // D38: a hidden post loses every republication and pending repost proposal.
+          const dropped = await dropRepublicationsOf(manager, postId);
+          this.logger.log(
+            `[MODERATION] post ${postId} hidden: ${dropped.republications} republication(s), ` +
+              `${dropped.proposals} pending proposal(s) removed`
+          );
+        },
+        reason,
+      }
     );
     return { ok: true };
   }
@@ -2948,11 +2950,14 @@ export class PostsService {
     act: 'post_hidden' | 'post_unhidden' | 'post_unmasked',
     set: string,
     was: string,
-    /** What else the change does, in its transaction - run only when this call changed the row. */
-    alsoOnChange?: (manager: EntityManager) => Promise<void>,
-    /** The moderator's reason, `'<code>: <words>'` ({@link composeActReason}), journaled with the act. */
-    reason?: string
+    opts: {
+      /** What else the change does, in its transaction - run only when this call changed the row. */
+      alsoOnChange?: (manager: EntityManager) => Promise<void>;
+      /** The moderator's reason ({@link composeActReason}), journaled with the act. */
+      reason?: string;
+    } = {}
   ): Promise<void> {
+    const { alsoOnChange, reason } = opts;
     const changed = await this.postRepo.manager.transaction(async (manager) => {
       // THE POST'S LOCK FIRST (`FOR UPDATE`): a republication holds only `FOR KEY SHARE` while it
       // reads an audience, which a plain UPDATE never waits for - a hide that did not wait would

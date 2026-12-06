@@ -11,7 +11,7 @@ import ModerationActReasonDialog from './ModerationActReasonDialog.svelte';
 
 const mounted: (() => void)[] = [];
 
-function render() {
+function render(extra: Record<string, unknown> = {}) {
   const onConfirm = vi.fn();
   const target = document.createElement('div');
   document.body.append(target);
@@ -23,6 +23,7 @@ function render() {
       confirmLabel: 'CONFIRM',
       onClose: vi.fn(),
       onConfirm,
+      ...extra,
     },
   });
   flushSync();
@@ -75,5 +76,18 @@ describe('ModerationActReasonDialog', () => {
     flushSync();
     button('CONFIRM').click();
     expect(onConfirm).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('draws the refusal of the act inside the dialog', () => {
+    render({ error: 'Out of scope' });
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toBe('Out of scope');
+  });
+
+  it('ignores a confirm while the act is in flight', () => {
+    const { onConfirm, button } = render({ loading: true });
+    // Every control is disabled while loading; a click that still came through hands nothing back.
+    button('CONFIRM').removeAttribute('disabled');
+    button('CONFIRM').click();
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 });

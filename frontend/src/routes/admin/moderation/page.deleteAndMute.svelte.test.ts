@@ -6,7 +6,7 @@
  * the refusal in a bare `catch {}` and delete anyway: an institution moderator, who may mute
  * nobody, deleted the post and was told nothing while its writer stayed unmuted.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import { ModerationApiError } from '$lib/moderation/api';
@@ -51,6 +51,10 @@ vi.mock('$lib/posts/api', async (orig) => ({
 }));
 
 import Page from './+page.svelte';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+
+// The reason dialog's outro plays when a test ends with it open.
+afterAll(adoptTransitionAnimations());
 
 function hidden(canMuteAuthor: boolean | undefined): HiddenPost {
   return {
@@ -100,6 +104,18 @@ const deleteAndMute = () =>
     (b) => b.textContent?.trim() === m.moderation_supprimer_muter()
   );
 
+/**
+ * The control opens the reason dialog (decision 14); this confirms it. The hidden row's own Delete
+ * button shares the label, and the dialog is mounted after the list, so the LAST one is the dialog's.
+ */
+async function confirmInDialog() {
+  await settle();
+  const buttons = [...document.querySelectorAll('button')].filter(
+    (b) => b.textContent?.trim() === m.common_delete_button()
+  );
+  buttons[buttons.length - 1].click();
+}
+
 describe('Delete and mute on a hidden post', () => {
   it.each([false, undefined])('is not drawn when canMuteAuthor is %s', async (flag) => {
     await openWith(hidden(flag));
@@ -111,7 +127,8 @@ describe('Delete and mute on a hidden post', () => {
     api.deletePost.mockResolvedValue(undefined);
     await openWith(hidden(true));
     deleteAndMute()!.click();
-    await vi.waitFor(() => expect(api.deletePost).toHaveBeenCalledWith('post-1'));
+    await confirmInDialog();
+    await vi.waitFor(() => expect(api.deletePost).toHaveBeenCalledWith('post-1', undefined));
     expect(api.muteUser).toHaveBeenCalledWith('author-1');
   });
 
@@ -121,6 +138,7 @@ describe('Delete and mute on a hidden post', () => {
     );
     await openWith(hidden(true));
     deleteAndMute()!.click();
+    await confirmInDialog();
     await vi.waitFor(() =>
       expect(document.body.textContent).toContain(m.moderation_refusal_outside_own_institution())
     );
@@ -132,6 +150,7 @@ describe('Delete and mute on a hidden post', () => {
     api.muteUser.mockRejectedValue(new TypeError('Failed to fetch'));
     await openWith(hidden(true));
     deleteAndMute()!.click();
+    await confirmInDialog();
     await vi.waitFor(() => expect(document.body.textContent).toContain(m.moderation_mute_error()));
     expect(api.deletePost).not.toHaveBeenCalled();
   });

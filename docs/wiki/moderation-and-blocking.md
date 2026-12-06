@@ -377,10 +377,19 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   body, or empty fields, journals and notifies no reason - a removal is never blocked on the form.
   A publisher's own delete journals nothing, so a reason sent with it is dropped. The moderation
   page asks for it with `ModerationActReasonDialog` (code chips that can be taken back, a note field,
-  a confirm that is never disabled), which replaces the confirmation the deletes asked.
-  Proof: `moderation-notice.spec.ts` (compose and split agree), the controller specs (each route
-  hands the composed reason on, none when absent), `bde-moderation.integration.spec.ts` (a given
-  reason reaches the row and the notice, an absent one leaves both empty) and the client tests
+  a confirm that is never disabled, the act's refusal drawn inside it), which replaces the
+  confirmation the deletes asked. It serves the queue's hide, delete and comment delete AND the
+  hidden tab's delete and "delete and mute"; the dialog closes as soon as the act landed, before the
+  report is reviewed, so a failure after it can never offer a second confirm. **The exception**: the
+  FEED's moderator delete (`postDeletion.ts`, the post menu shared with the author) keeps its plain
+  confirmation and journals no reason - one control serves the author and the moderator, and a
+  reason form must not be asked of an author. A note given with no code is stored `: words` so it can
+  never read back as a code (`composeActReason`).
+  Proof: `moderation-notice.spec.ts` (compose and split agree), `moderation-act-reason.dto.spec.ts`
+  (an unknown code and a 501-character note are refused), the controller specs (each route hands the
+  composed reason on, none when absent), `moderation-act-reason.integration.spec.ts` (through the
+  services on PostgreSQL: the row and the notice carry a given reason, an absent one leaves both
+  empty, a publisher's own delete journals nothing), `bde-moderation.integration.spec.ts` and the client tests
   `actReason.test.ts` and `ModerationActReasonDialog.svelte.test.ts`.
   **A mute is told once**: the notice is written only when the call STARTS the mute (the row was not
   already muted). A retry, or a second moderator muting the already muted, adds its journal row

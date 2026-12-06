@@ -4,7 +4,9 @@ describe('composeActReason - the journal shape splitReason reads back', () => {
   it.each([
     ['harassment', 'said more', 'harassment: said more', 'harassment', 'said more'],
     ['spam', undefined, 'spam', 'spam', null],
-    [undefined, 'just words', 'just words', null, 'just words'],
+    [undefined, 'just words', ': just words', null, 'just words'],
+    // Words that start like a code are still words, never a code.
+    [undefined, 'other: x', ': other: x', null, 'other: x'],
     ['other', '   ', 'other', 'other', null],
   ])('%s + %s', (code, note, composed, readCode, readNote) => {
     expect(composeActReason(code, note)).toBe(composed);

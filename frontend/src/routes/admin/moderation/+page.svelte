@@ -386,60 +386,87 @@
     }
   }
 
-  /** The removal the reason dialog is open for; null while it is closed. */
-  type ActReasonTarget = { kind: 'hide' | 'delete-post' | 'delete-comment'; report: ContentReport };
+  /**
+   * The removal the reason dialog is open for; null while it is closed. A queue report names its own
+   * id (`reportId`, reviewed once the act has landed); a hidden-tab post has none. `authorId` is set
+   * for "delete and mute".
+   */
+  type ActReasonTarget = {
+    kind: 'hide' | 'delete-post' | 'delete-comment' | 'delete-hidden' | 'delete-mute-hidden';
+    contentId: string;
+    reportId?: string;
+    authorId?: string;
+  };
   let actReasonTarget = $state<ActReasonTarget | null>(null);
   let actReasonLoading = $state(false);
+  /** A refusal of the act, shown INSIDE the dialog: the page banner behind it would go unseen. */
+  let actReasonError = $state('');
 
   /**
-   * Opens the reason dialog for a hide, a delete or a comment delete (decision 14). It replaces the
-   * confirmation the deletes asked: the dialog confirms, and the reason it carries is optional.
+   * Opens the reason dialog for a hide or a delete (decision 14): from the queue (a post or a
+   * comment report) or from the hidden tab. It replaces the confirmation the deletes asked: the
+   * dialog confirms, and the reason it carries is optional.
    */
-  function askActReason(kind: ActReasonTarget['kind'], report: ContentReport) {
-    const fits = kind === 'delete-comment' ? 'comment' : 'post';
-    if (report.contentType !== fits) return;
-    actReasonTarget = { kind, report };
+  function askActReason(target: ActReasonTarget) {
+    actReasonError = '';
+    actReasonTarget = target;
+  }
+
+  function askForReport(kind: 'hide' | 'delete-post' | 'delete-comment', report: ContentReport) {
+    if (report.contentType !== (kind === 'delete-comment' ? 'comment' : 'post')) return;
+    askActReason({ kind, contentId: report.contentId, reportId: report.id });
   }
 
   function closeActReason() {
     if (actReasonLoading) return;
     actReasonTarget = null;
+    actReasonError = '';
   }
 
   async function confirmActReason(why: ModerationActReason | undefined) {
-    if (!actReasonTarget) return;
-    const { kind, report } = actReasonTarget;
+    if (actReasonLoading || !actReasonTarget) return;
+    const { kind, contentId, reportId, authorId } = actReasonTarget;
     actReasonLoading = true;
-    processingId = report.id;
-    error = '';
+    processingId = reportId ?? contentId;
+    actReasonError = '';
     Log.d(`admin.moderation.confirmActReason ${kind} reason=${why?.reason ?? 'none'}`);
     try {
-      if (kind === 'hide') {
-        await hidePost(report.contentId, why);
-        await handleReview(report.id, 'reviewed');
-        if (tab === 'hidden') void loadHidden();
-      } else if (kind === 'delete-post') {
-        await deletePost(report.contentId, why);
-        await handleReview(report.id, 'reviewed');
-        hiddenPosts = hiddenPosts.filter((p) => p.id !== report.contentId);
-      } else {
-        await deleteReportedComment(report.contentId, why);
-        await handleReview(report.id, 'reviewed');
+      if (kind === 'delete-mute-hidden' && authorId) {
+        // The mute comes FIRST and a refusal STOPS the run: the post is deleted only once its writer
+        // is muted, so the moderator is never told both happened when one did not.
+        try {
+          await muteUser(authorId);
+        } catch (e) {
+          Log.w('admin.moderation.confirmActReason: mute refused, post kept', e);
+          actReasonError = describeModerationRefusal(e) ?? m.moderation_mute_error();
+          return;
+        }
       }
-      actReasonTarget = null;
+      if (kind === 'hide') await hidePost(contentId, why);
+      else if (kind === 'delete-comment') await deleteReportedComment(contentId, why);
+      else await deletePost(contentId, why);
     } catch (e) {
       Log.d(`admin.moderation.confirmActReason ${kind} failed`, e);
       const fallback =
         kind === 'hide'
           ? m.moderation_hide_error()
-          : kind === 'delete-post'
-            ? m.moderation_delete_error()
-            : m.moderation_delete_comment_error();
-      error = describeModerationRefusal(e) ?? fallback;
-      processingId = null;
+          : kind === 'delete-comment'
+            ? m.moderation_delete_comment_error()
+            : m.moderation_delete_error();
+      actReasonError = describeModerationRefusal(e) ?? fallback;
+      return;
     } finally {
       actReasonLoading = false;
+      processingId = null;
     }
+    // The act landed: the dialog closes BEFORE anything else runs, so a failure after this point can
+    // never leave it up for a second confirm on a post that is already gone.
+    actReasonTarget = null;
+    if (kind === 'hide' && tab === 'hidden') void loadHidden();
+    if (kind === 'delete-post' || kind === 'delete-hidden' || kind === 'delete-mute-hidden') {
+      hiddenPosts = hiddenPosts.filter((p) => p.id !== contentId);
+    }
+    if (reportId) await handleReview(reportId, 'reviewed');
   }
 
   /** Clears the reported nickname (recourse), which reviews the report; the queue is then re-read. */
@@ -479,38 +506,6 @@
     } catch (e) {
       Log.d('admin.moderation.handleRestore failed', e);
       error = describeModerationRefusal(e) ?? m.moderation_restore_error();
-    } finally {
-      processingId = null;
-    }
-  }
-
-  /**
-   * "Delete and mute": the mute comes FIRST and a refusal STOPS the run - the post is deleted only
-   * once its writer is muted, so the moderator is never told both happened when one did not. A
-   * refusal is named by its CODE (`describeModerationRefusal`); muting an already-muted writer is
-   * not a refusal (the server upserts), so there is nothing to tolerate here.
-   */
-  async function handleDeleteAndMute(postId: string, authorId: string) {
-    processingId = postId;
-    try {
-      await muteUser(authorId);
-    } catch (e) {
-      Log.w('admin.moderation.handleDeleteAndMute: mute refused, post kept', e);
-      error = describeModerationRefusal(e) ?? m.moderation_mute_error();
-      processingId = null;
-      return;
-    }
-    await handleDeleteHidden(postId);
-  }
-
-  async function handleDeleteHidden(postId: string) {
-    processingId = postId;
-    try {
-      await deletePost(postId);
-      hiddenPosts = hiddenPosts.filter((p) => p.id !== postId);
-    } catch (e) {
-      Log.d('admin.moderation.handleDeleteHidden failed', e);
-      error = describeModerationRefusal(e) ?? m.moderation_delete_error();
     } finally {
       processingId = null;
     }
@@ -958,7 +953,7 @@
                   <Button
                     variant="secondary"
                     size="compact"
-                    onclick={() => askActReason('hide', report)}
+                    onclick={() => askForReport('hide', report)}
                     disabled={processingId === report.id}
                   >
                     <EyeOff size={13} />
@@ -967,7 +962,7 @@
                   <Button
                     variant="danger-outline"
                     size="compact"
-                    onclick={() => askActReason('delete-post', report)}
+                    onclick={() => askForReport('delete-post', report)}
                     disabled={processingId === report.id}
                   >
                     <Trash2 size={13} />
@@ -988,7 +983,7 @@
                 <Button
                   variant="danger-outline"
                   size="compact"
-                  onclick={() => askActReason('delete-comment', report)}
+                  onclick={() => askForReport('delete-comment', report)}
                   disabled={processingId === report.id}
                 >
                   <Trash2 size={13} />
@@ -1203,7 +1198,12 @@
               <Button
                 variant="danger-outline"
                 size="compact"
-                onclick={() => handleDeleteAndMute(post.id, post.authorId!)}
+                onclick={() =>
+                  askActReason({
+                    kind: 'delete-mute-hidden',
+                    contentId: post.id,
+                    authorId: post.authorId!,
+                  })}
                 disabled={processingId === post.id}
                 title={m.moderation_delete_mute_hint()}
               >
@@ -1215,7 +1215,7 @@
               variant="danger-outline"
               size="compact"
               class="ml-auto"
-              onclick={() => handleDeleteHidden(post.id)}
+              onclick={() => askActReason({ kind: 'delete-hidden', contentId: post.id })}
               disabled={processingId === post.id}
               title={m.moderation_delete_permanently_hint()}
             >
@@ -1336,15 +1336,18 @@
     : actReasonTarget?.kind === 'delete-comment'
       ? m.moderation_act_reason_delete_comment_title()
       : m.moderation_act_reason_delete_post_title()}
-  description={actReasonTarget?.kind === 'delete-post'
-    ? m.moderation_delete_post_confirm()
-    : actReasonTarget?.kind === 'delete-comment'
-      ? m.moderation_delete_comment_confirm()
-      : ''}
+  description={actReasonTarget?.kind === 'hide'
+    ? ''
+    : actReasonTarget?.kind === 'delete-mute-hidden'
+      ? m.moderation_delete_mute_hint()
+      : actReasonTarget?.kind === 'delete-comment'
+        ? m.moderation_delete_comment_confirm()
+        : m.moderation_delete_post_confirm()}
   confirmLabel={actReasonTarget?.kind === 'hide'
     ? m.moderation_act_reason_hide_confirm()
     : m.common_delete_button()}
   danger={actReasonTarget !== null && actReasonTarget.kind !== 'hide'}
+  error={actReasonError}
   loading={actReasonLoading}
   onClose={closeActReason}
   onConfirm={confirmActReason}

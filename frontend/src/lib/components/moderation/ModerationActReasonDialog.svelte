@@ -20,6 +20,8 @@
     /** Whether the act removes for good: the confirm button is drawn as a danger. */
     danger?: boolean;
     loading?: boolean;
+    /** The act's refusal, drawn inside the dialog so it is read where the moderator is looking. */
+    error?: string;
     onClose: () => void;
     /**
      * Called with the reason the moderator chose, or with none at all: the reason is OPTIONAL, so an
@@ -35,6 +37,7 @@
     confirmLabel,
     danger = false,
     loading = false,
+    error = '',
     onClose,
     onConfirm,
   }: Props = $props();
@@ -57,6 +60,7 @@
   }
 
   function confirm() {
+    if (loading) return;
     const words = note.trim();
     onConfirm(
       selected || words
@@ -95,6 +99,10 @@
       placeholder={m.moderation_act_reason_note_placeholder()}
       disabled={loading}
     />
+
+    {#if error}
+      <p class="text-sm text-red-600" role="alert">{error}</p>
+    {/if}
 
     <div class="flex justify-end gap-2 pt-1">
       <Button variant="ghost" onclick={onClose} disabled={loading}>

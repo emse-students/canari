@@ -75,12 +75,14 @@ export const REASON_CODES = ['spam', 'harassment', 'inappropriate', 'other'] as 
 /**
  * The journal reason of a hide, a delete or a comment delete: the code and the moderator's words in
  * the one shape {@link splitReason} reads back (`harassment: said more`, `spam`, or the words alone).
- * Both absent gives `undefined`, so a removal that was given no reason journals none.
+ * Both absent gives `undefined`, so a removal that was given no reason journals none. Words with no
+ * code are written `: words` (a leading colon), the one form {@link splitReason} never reads a code from.
  */
 export function composeActReason(code?: string | null, note?: string | null): string | undefined {
   const words = note?.trim();
   if (code && words) return `${code}: ${words}`;
-  return code || words || undefined;
+  if (code) return code;
+  return words ? `: ${words}` : undefined;
 }
 
 /**
@@ -90,6 +92,9 @@ export function composeActReason(code?: string | null, note?: string | null): st
 export function splitReason(reason: string | null): { code: string | null; note: string | null } {
   const text = reason?.trim();
   if (!text) return { code: null, note: null };
+  // `composeActReason` writes a note given with no code as `: words`, so a note that happens to start
+  // with a code ("other: x") is never read back as one.
+  if (text.startsWith(':')) return { code: null, note: text.slice(1).trim() || null };
   for (const code of REASON_CODES) {
     if (text === code) return { code, note: null };
     if (text.startsWith(`${code}:`)) {
