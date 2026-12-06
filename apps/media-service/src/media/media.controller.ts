@@ -64,6 +64,7 @@ import {
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnauthorizedException,
+  BadGatewayException,
   BadRequestException,
   UnprocessableEntityException,
   Logger,
@@ -1389,7 +1390,7 @@ export class MediaController {
   ): Promise<void> {
     this.verifyToken(req);
 
-    const result = await this.mediaService.downloadRange(id, req.headers.range);
+    const result = await this.mediaService.openDownload(id, req.headers.range);
     if (result.status === 'purged') {
       throw new GoneException(
         'Media supprime apres expiration de retention. Merci de demander un renvoi.'
@@ -1404,13 +1405,19 @@ export class MediaController {
       res.status(416).send();
       return;
     }
-    if (result.status !== 'ok' || !result.data) {
+    if (result.status !== 'ok') {
       throw new NotFoundException('Media not found');
     }
-    const data = result.data;
 
+    // The store stream failed between its opening and now: nothing has been sent, so this is an
+    // honest 502 (the service's listener has already logged the failure) rather than a head that
+    // promises a body which can never come.
+    if (result.stream.destroyed || result.stream.errored) {
+      result.stream.destroy();
+      throw new BadGatewayException('The media store could not be read');
+    }
     res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Length', data.length);
+    res.setHeader('Content-Length', result.length);
     if (result.range) {
       res.setHeader(
         'Content-Range',
@@ -1418,7 +1425,29 @@ export class MediaController {
       );
       res.status(206);
     }
-    res.send(data);
+    // A HEAD asks for the head only: the store's read is not started to be thrown away.
+    if (req.method === 'HEAD') {
+      result.stream.destroy();
+      res.end();
+      return;
+    }
+    // THE HEAD LEAVES NOW, the body follows as the store yields it: the client no longer waits for the
+    // server's read of the whole object before it knows the answer (and the status, the length and
+    // the range), and no object is held in memory per reader.
+    res.flushHeaders();
+    // `pipeline`, not `pipe`, for the reason of the live segments above: when the reader hangs up
+    // it destroys BOTH ends, so the store's read (a socket to the object store) is released instead
+    // of being left open until the whole object has been pulled for nobody.
+    pipeline(result.stream, res, (err) => {
+      if (!err) return;
+      if ((err as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE') {
+        this.logger.debug(
+          `media ${id}: the reader closed before the end - the store read is stopped`
+        );
+        return;
+      }
+      this.logger.warn(`media ${id}: the download stream failed after its head: ${String(err)}`);
+    });
   }
 
   // ---------------------------------------------------------------------------

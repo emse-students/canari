@@ -1,5 +1,5 @@
 /**
- * `MediaService.downloadRange` - one segment of a blob at a time (CanaReels R2).
+ * `MediaService.openDownload` - one segment of a blob at a time (CanaReels R2).
  *
  * What these cases hold: a part is read FROM THE STORE as a part (never the whole object sliced
  * here), a range past the end is how a truncated blob is seen, the retention tombstone answers a
@@ -8,6 +8,7 @@
  * clock is a second one that can fail without failing the read, and never revives an entry removed
  * while the bytes were read.
  */
+import { Readable } from 'stream';
 import { MediaService } from './media.service';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -38,12 +39,8 @@ type ServiceInternals = {
   };
 };
 
-function streamOf(bytes: Buffer) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield bytes;
-    },
-  };
+function streamOf(bytes: Buffer): Readable {
+  return Readable.from([bytes]);
 }
 
 const BLOB = Buffer.from(Array.from({ length: 100 }, (_, i) => i));
@@ -106,19 +103,53 @@ function serviceWith(items: Record<string, MetaEntry>) {
   };
 }
 
-describe('MediaService.downloadRange', () => {
+/** The opened download read to its end, in the shape these cases were written in. */
+async function downloadBuffered(service: MediaService, id: string, range: string | undefined) {
+  const opened = await service.openDownload(id, range);
+  if (opened.status !== 'ok') return opened;
+  const chunks: Buffer[] = [];
+  for await (const chunk of opened.stream as AsyncIterable<Buffer>) chunks.push(chunk);
+  return { ...opened, stream: undefined, data: Buffer.concat(chunks) };
+}
+
+describe('MediaService.openDownload', () => {
+  it('records the access BEFORE the store is opened, and logs a stream error nobody is piping yet', async () => {
+    const { service, internals, reads, sections } = serviceWith({
+      [UUID_A]: { createdAt: 1_000, lastAccessAt: 1_000 },
+    });
+    const warnings: string[] = [];
+    internals.logger.warn = (m: string) => void warnings.push(m);
+    const { PassThrough } = await import('stream');
+    const stream = new PassThrough();
+    let sectionsWhenOpened = -1;
+    internals.storage.get = async () => {
+      sectionsWhenOpened = sections.count;
+      reads.push({ kind: 'whole' });
+      return stream;
+    };
+    const sectionsBefore = sections.count;
+    const opened = await service.openDownload(UUID_A, undefined);
+    expect(opened.status).toBe('ok');
+    // The access clock's section ran before the object was opened.
+    expect(sectionsWhenOpened).toBeGreaterThan(sectionsBefore + 1);
+    // A store reset while nothing reads the stream yet: logged, and the process is still here.
+    stream.destroy(new Error('reset in the gap'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(warnings.some((w) => w.includes('reset in the gap'))).toBe(true);
+  });
+
   const OLD = 1_000;
 
   it('serves the whole object when no range is asked, as download always did', async () => {
     const { service } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
-    const result = await service.downloadRange(UUID_A, undefined);
+    const result = await downloadBuffered(service, UUID_A, undefined);
     expect(result).toMatchObject({ status: 'ok', size: 100, range: null });
     expect(result.status === 'ok' && result.data.equals(BLOB)).toBe(true);
   });
 
   it('reads a part from the store as a part, and names the whole size', async () => {
     const { service, reads } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
-    const result = await service.downloadRange(UUID_A, 'bytes=20-29');
+    const result = await downloadBuffered(service, UUID_A, 'bytes=20-29');
     expect(result).toMatchObject({ status: 'ok', size: 100, range: { start: 20, end: 29 } });
     expect(result.status === 'ok' && [...result.data]).toEqual(
       Array.from({ length: 10 }, (_, i) => 20 + i)
@@ -128,13 +159,13 @@ describe('MediaService.downloadRange', () => {
 
   it('clamps a range past the end - the reader opens with "header and a whole segment"', async () => {
     const { service } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
-    const result = await service.downloadRange(UUID_A, 'bytes=0-1048595');
+    const result = await downloadBuffered(service, UUID_A, 'bytes=0-1048595');
     expect(result).toMatchObject({ status: 'ok', range: { start: 0, end: 99 } });
   });
 
   it('answers unsatisfiable for a range that starts past the end - a truncated blob', async () => {
     const { service, reads } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
-    expect(await service.downloadRange(UUID_A, 'bytes=100-199')).toEqual({
+    expect(await downloadBuffered(service, UUID_A, 'bytes=100-199')).toEqual({
       status: 'unsatisfiable',
       size: 100,
     });
@@ -150,12 +181,12 @@ describe('MediaService.downloadRange', () => {
         purgeReason: 'retention_expired',
       },
     });
-    expect(await service.downloadRange(UUID_PURGED, 'bytes=0-9')).toEqual({ status: 'purged' });
+    expect(await downloadBuffered(service, UUID_PURGED, 'bytes=0-9')).toEqual({ status: 'purged' });
   });
 
   it('answers not found for an object the store does not hold', async () => {
     const { service } = serviceWith({});
-    expect(await service.downloadRange(UUID_MISSING, 'bytes=0-9')).toEqual({
+    expect(await downloadBuffered(service, UUID_MISSING, 'bytes=0-9')).toEqual({
       status: 'not_found',
     });
   });
@@ -180,18 +211,18 @@ describe('MediaService.downloadRange', () => {
     const { service, persisted, items } = serviceWith({
       [UUID_A]: { createdAt: OLD, lastAccessAt: OLD },
     });
-    await service.downloadRange(UUID_A, 'bytes=40-49');
+    await downloadBuffered(service, UUID_A, 'bytes=40-49');
     expect(items[UUID_A].lastAccessAt).toBe(OLD);
     expect(persisted()).toBe(0);
 
-    await service.downloadRange(UUID_A, 'bytes=0-9');
+    await downloadBuffered(service, UUID_A, 'bytes=0-9');
     expect(items[UUID_A].lastAccessAt).toBeGreaterThan(OLD);
     expect(persisted()).toBe(1);
   });
 
   it('refuses an id that is not a UUID before touching the store', async () => {
     const { service, reads } = serviceWith({});
-    await expect(service.downloadRange('../etc/passwd', 'bytes=0-9')).rejects.toThrow(
+    await expect(downloadBuffered(service, '../etc/passwd', 'bytes=0-9')).rejects.toThrow(
       'Invalid mediaId'
     );
     expect(reads).toEqual([]);
@@ -199,10 +230,10 @@ describe('MediaService.downloadRange', () => {
 
   it('judges its entry in ONE section, and moves the clock in one more', async () => {
     const { service, sections } = serviceWith({ [UUID_A]: { createdAt: OLD, lastAccessAt: OLD } });
-    await service.downloadRange(UUID_A, undefined);
+    await downloadBuffered(service, UUID_A, undefined);
     expect(sections.count).toBe(2);
     sections.count = 0;
-    await service.downloadRange(UUID_A, 'bytes=40-49');
+    await downloadBuffered(service, UUID_A, 'bytes=40-49');
     expect(sections.count).toBe(1);
     sections.count = 0;
     await service.download(UUID_A);
@@ -214,7 +245,7 @@ describe('MediaService.downloadRange', () => {
       [UUID_A]: { createdAt: OLD, lastAccessAt: OLD },
     });
     sections.refusingWrites = true;
-    const result = await service.downloadRange(UUID_A, undefined);
+    const result = await downloadBuffered(service, UUID_A, undefined);
     expect(result).toMatchObject({ status: 'ok', size: 100 });
     expect(items[UUID_A].lastAccessAt).toBe(OLD);
     expect(
