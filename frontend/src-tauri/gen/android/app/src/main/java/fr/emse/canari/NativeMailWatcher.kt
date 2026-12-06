@@ -119,7 +119,26 @@ object NativeMailWatcher {
 
     private val lock = ReentrantLock()
     private var watchRun: Run? = null
-    private var lastRunId = 0L
+
+    /** Where the last native run id is kept: ids are unique across processes ([nextRunId]). */
+    private const val RUN_IDS_PREFS = "canari_mail_watch_runs"
+    private const val KEY_LAST_RUN_ID = "last_run_id"
+
+    /**
+     * The next native run id, PERSISTED, so ids never repeat across processes: the `NativeEnded` of a
+     * run in a process that died (delivered to the restarted service with the other pending commands)
+     * can never carry the id of a run the new process started, and so never ends it by accident. Ids
+     * start at 1: the service's `currentRun` of 0 means "no run started in this process" (`ResumeLost`).
+     * Called under [lock], so two starts never read the same last id.
+     */
+    private fun nextRunId(app: Context): Long {
+        val prefs = app.getSharedPreferences(RUN_IDS_PREFS, Context.MODE_PRIVATE)
+        val id = prefs.getLong(KEY_LAST_RUN_ID, 0L) + 1
+        if (!prefs.edit().putLong(KEY_LAST_RUN_ID, id).commit()) {
+            Log.e(TAG, "ERROR: native run id $id was not persisted - a later process may give it again")
+        }
+        return id
+    }
 
     /**
      * The failure handler of the watcher's guarded body [op]: what threw is said at error - the op,
@@ -176,7 +195,7 @@ object NativeMailWatcher {
                 lock.withLock { if (watchRun === run) watchRun = null }
                 if (end != NativeRunEnd.STOPPED.name.lowercase()) ended.onEnded(run.id, end)
             }, "canari-mail-native")
-            val run = Run(++lastRunId, thread)
+            val run = Run(nextRunId(app), thread)
             holder[0] = run
             watchRun = run
             thread.start()

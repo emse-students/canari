@@ -92,10 +92,13 @@ sealed interface MailWatchEffect {
 
 /**
  * The one transition table. [armed] is whether a sealed copy exists (the user ticked "remember" AND
- * turned the switch on - the page arms it only then, and every forget path erases it). [currentRun]
- * is the id of the native run the service started last - `0` in a process that never started one
- * (run ids start at 1), which is how a command sent by a process that held the watch and died is
- * told from one this process already answered; [nativeAlive] whether a native run is
+ * turned the switch on - the page arms it only then, and every forget path erases it). [suspended]
+ * whether that copy is SUSPENDED ([nativeEndSuspendsCopy]: a run on it ended in a way a retry with the
+ * same copy would only repeat) - no command resumes a suspended copy, only the page's next arm clears
+ * it. [currentRun] is the id of the native run the service started last - `0` in a process that never
+ * started one (run ids are persisted and start at 1, so they never repeat across processes), which is
+ * how a command sent by a process that held the watch and died is told from one this process already
+ * answered; [nativeAlive] whether a native run is
  * going (a page that claimed it for its on-screen watch leaves NATIVE with none until the forget
  * that came with that claim lands - or the next page-gone starts one again).
  *
@@ -109,7 +112,8 @@ fun decideMailWatch(
     mode: MailWatchMode,
     command: MailWatchCommand,
     armed: Boolean,
-    currentRun: Long = 0,
+    suspended: Boolean,
+    currentRun: Long,
     nativeAlive: Boolean = true,
 ): MailWatchEffect = when (command) {
     MailWatchCommand.PageGone -> {
@@ -117,22 +121,24 @@ fun decideMailWatch(
         when (mode) {
             MailWatchMode.NATIVE -> when {
                 nativeAlive -> MailWatchEffect.Ignore("$what - the native watcher runs without it")
-                armed -> MailWatchEffect.HandToNative
+                armed && !suspended -> MailWatchEffect.HandToNative
+                armed -> MailWatchEffect.Leave("$what, no native run and the copy suspended")
                 else -> MailWatchEffect.Leave("$what, no native run and nothing sealed")
             }
             MailWatchMode.OFF ->
-                if (lostWithItsProcess(armed, currentRun)) MailWatchEffect.ResumeLost
+                if (lostWithItsProcess(armed, suspended, currentRun)) MailWatchEffect.ResumeLost
                 else MailWatchEffect.Ignore("$what with no watch held")
         }
     }
     is MailWatchCommand.Resume -> when {
         mode != MailWatchMode.OFF -> MailWatchEffect.Ignore("resume while already watching")
         !armed -> MailWatchEffect.Ignore("resume with nothing sealed")
+        suspended -> MailWatchEffect.Ignore("resume of a suspended copy - the page's next arm clears it")
         else -> MailWatchEffect.EnterForeground(command.spec)
     }
     is MailWatchCommand.Redraw -> when {
         mode == MailWatchMode.NATIVE -> MailWatchEffect.Refresh(command.spec)
-        lostWithItsProcess(armed, currentRun) -> MailWatchEffect.ResumeLost
+        lostWithItsProcess(armed, suspended, currentRun) -> MailWatchEffect.ResumeLost
         else -> MailWatchEffect.Ignore("redraw with no watch held")
     }
     is MailWatchCommand.NativeEnded -> when {
@@ -147,12 +153,15 @@ fun decideMailWatch(
 
 /**
  * Whether a command presupposing a held watch, found in OFF, was sent by a process that held it and
- * died: a copy sealed and no native run ever started in THIS process. Only a process holding the watch
+ * died, with a watch to resume: a copy sealed and not suspended (a run that ended unavailable or
+ * crashed writes the mark BEFORE its `NativeEnded`, so a swipe in that window must not resume it),
+ * and no native run ever started in THIS process. Only a process holding the watch
  * sends `PageGone` (`stopForPageGone` sends nothing in OFF) or `Redraw`, so in a process that never
  * held it the command is the dead one's. A process that held the watch and left it (`currentRun` set)
  * answered for itself: its late command is ignored, never a resume loop.
  */
-private fun lostWithItsProcess(armed: Boolean, currentRun: Long): Boolean = armed && currentRun == 0L
+private fun lostWithItsProcess(armed: Boolean, suspended: Boolean, currentRun: Long): Boolean =
+    armed && !suspended && currentRun == 0L
 
 /**
  * A command's name for the log. Spelled out, never `javaClass.simpleName`: R8 renames these classes

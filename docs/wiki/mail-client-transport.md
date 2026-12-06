@@ -1825,7 +1825,7 @@ mAh read 0 and is NOT a measurement. What the readings compare is the app's acti
 - **Lot 4b (step 6): FAILED, fixed after.** The swipe from Recents KILLED the process on this phone
   and the watch stopped: the restarted service got the dead process's `PageGone` in OFF and ignored
   it ([the fix](#as-built---lot-4b-the-native-android-watcher), `ResumeLost`). **Owed: lot 4b again on
-  the Mi 9T after the next alpha** - swipe the app away, then read `PageGone in OFF (armed=true) ->
+  the Mi 9T after the next alpha** - swipe the app away, then read `PageGone in OFF (armed=true, suspended=false) ->
   ResumeLost` and either `in the foreground: the native mail watch keeps its connection` (a mail sent
   then is notified) or `startForeground refused (<code>)` (the platform refuses a background restart
   on this phone: write which here).
@@ -1948,9 +1948,9 @@ page's own watcher, is gone with the page's background watch).
 | Event | OFF | NATIVE |
 | --- | --- | --- |
 | the page armed the copy and hands the watch over (`native`) | NATIVE if armed and on screen; off screen, resumed at the next `onResume` | `PageGone` below |
-| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | NATIVE if armed and this process never started a run (`ResumeLost`: the holder died with it pending, below); else ignored | ignored while a native run is alive; else NATIVE again if armed, else leave |
-| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed | ignored |
-| a return on screen with the watch held (`Redraw`) | NATIVE if armed and this process never started a run (`ResumeLost`); else ignored | notification redrawn in the app's language |
+| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | NATIVE if armed, not suspended, and this process never started a run (`ResumeLost`: the holder died with it pending, below); else ignored | ignored while a native run is alive; else NATIVE again if armed and not suspended, else leave |
+| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed and not suspended | ignored |
+| a return on screen with the watch held (`Redraw`) | NATIVE if armed, not suspended, and this process never started a run (`ResumeLost`); else ignored | notification redrawn in the app's language |
 | the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | leave |
 | the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | leave |
 
@@ -1966,7 +1966,17 @@ native run (`currentRun == 0`, run ids start at 1) with a copy sealed is the dea
 effect is `ResumeLost`, which enters the foreground with the resume text and starts the native
 watcher, exactly what the null intent's `Resume` does. A process that held the watch and LEFT it
 (`currentRun` set) answered for itself, so its own late `PageGone` stays ignored - no resume loop. A
-`NativeEnded` or `Forgotten` pending at the death ends nothing more: ignored. On a phone that keeps
+`NativeEnded` or `Forgotten` pending at the death ends nothing more: ignored.
+
+**No command resumes a SUSPENDED copy** (review of #4507). A run that ended unavailable or crashed
+writes the suspension mark BEFORE its `NativeEnded`, so a swipe that kills the process in that window
+delivers a `PageGone` with the copy suspended: `ResumeLost` requires armed AND not suspended, and so
+do the null intent's `Resume` (and `resumeIfArmed` at boot or an update, which does not even ask) and
+a NATIVE `PageGone` with no run left (it leaves). Only the page's next arm clears the mark. **Run ids
+are persisted** (`NativeMailWatcher.nextRunId`, a counter in the app's preferences starting at 1), so
+they never repeat across processes: a dead process's `NativeEnded` delivered to the restarted service
+can never carry the id of a run the new process started and end it by accident (with per-process ids
+from 1, the dead run 1 and the new run 1 matched). On a phone that keeps
 the process at a swipe, the service is still NATIVE with its run alive and `PageGone` is ignored, as
 before. The same field log read `n in OFF (armed=true) -> t`: the service logged
 `javaClass.simpleName`, which R8 renames in a release build; it now logs `logName`, a name spelled
