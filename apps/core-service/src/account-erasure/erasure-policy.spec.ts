@@ -123,6 +123,8 @@ describe('erasure policy', () => {
     // The admin-flag journal (migration 043) follows the same rule.
     expect(sql).toContain('DELETE FROM admin_flag_changes WHERE "targetId" = $1');
     expect(sql).toContain('UPDATE admin_flag_changes SET "actorId" = $2 WHERE "actorId" = $1');
+    // The platform-setting journal (migration 045) keeps its rows and blanks the acting admin.
+    expect(sql).toContain('UPDATE platform_config_changes SET "actorId" = $2 WHERE "actorId" = $1');
     // A moderator's erasure of a bio keeps the ERASED TEXT only as long as the account (migration 035).
     expect(sql).toContain('DELETE FROM bio_erasures WHERE "targetUserId" = $1');
     expect(sql).toContain('UPDATE bio_erasures SET "actorUserId" = $2 WHERE "actorUserId" = $1');

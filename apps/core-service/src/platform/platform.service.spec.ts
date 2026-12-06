@@ -1,7 +1,8 @@
 import { BadGatewayException, BadRequestException, Logger } from '@nestjs/common';
-import { PlatformService, PLATFORM_ERROR_CODES } from './platform.service';
+import { PlatformService, PLATFORM_ERROR_CODES, diffConfigChanges } from './platform.service';
 import type { PlatformConfig } from './entities/platform-config.entity';
-import type { Repository } from 'typeorm';
+import type { DataSource, Repository } from 'typeorm';
+import { PlatformConfigChange } from './entities/platform-config-change.entity';
 import { deployedVersion } from './deployed-version';
 import axios from 'axios';
 import { notifyMediaRetentionChanged, readMediaRetentionHeld } from './retention-notice';
@@ -22,6 +23,7 @@ const ADMIN = 'aaaaaaaa-1111-4111-8111-111111111111';
 
 describe('PlatformService', () => {
   let service: PlatformService;
+  let inserted: jest.Mock;
   let repo: jest.Mocked<
     Pick<Repository<PlatformConfig>, 'findOne' | 'findOneOrFail' | 'save' | 'update'>
   >;
@@ -40,7 +42,26 @@ describe('PlatformService', () => {
         return { affected: 1, raw: [], generatedMaps: [] };
       }) as never,
     };
-    service = new PlatformService(repo as unknown as Repository<PlatformConfig>);
+    inserted = jest.fn().mockResolvedValue(undefined);
+    // The write runs in a transaction whose manager acts on the same fake row as the repo.
+    const manager = {
+      findOneOrFail: jest.fn(async (_entity: unknown, opts: unknown) => {
+        const row = await repo.findOneOrFail(opts as never);
+        // A snapshot: the update below mutates the row the reads answer.
+        return { ...row };
+      }),
+      update: jest.fn((_entity: unknown, where: unknown, patch: unknown) =>
+        repo.update(where as never, patch as never)
+      ),
+      insert: inserted,
+    };
+    const dataSource = {
+      transaction: jest.fn(async (work: (m: unknown) => Promise<unknown>) => work(manager)),
+    };
+    service = new PlatformService(
+      repo as unknown as Repository<PlatformConfig>,
+      dataSource as unknown as DataSource
+    );
   });
 
   it('isAccessBlockedByMaintenance blocks non-admins when enabled', () => {
@@ -777,6 +798,65 @@ describe('PlatformService', () => {
         minClientVersion: row.minClientVersion,
       });
       expect(repo.findOne).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('the journal of setting changes', () => {
+    it('writes one row per field that changed, with the actor and both values', async () => {
+      const existing = rowWithMin('0.13.0');
+      existing.pushMode = 'full';
+      existing.retentionReelDays = 365;
+
+      await service.updateConfig({ pushMode: 'wake', retentionReelDays: 180 }, ADMIN);
+
+      expect(inserted).toHaveBeenCalledTimes(1);
+      expect(inserted).toHaveBeenCalledWith(PlatformConfigChange, [
+        { actorId: ADMIN, field: 'pushMode', oldValue: 'full', newValue: 'wake' },
+        { actorId: ADMIN, field: 'retentionReelDays', oldValue: '365', newValue: '180' },
+      ]);
+    });
+
+    it('keeps a cleared message as null, not as the text "null"', async () => {
+      const existing = rowWithMin('0.13.0');
+      existing.maintenanceMessage = 'Back soon';
+
+      await service.updateConfig({ maintenanceMessage: '   ' }, ADMIN);
+
+      expect(inserted).toHaveBeenCalledWith(PlatformConfigChange, [
+        { actorId: ADMIN, field: 'maintenanceMessage', oldValue: 'Back soon', newValue: null },
+      ]);
+    });
+
+    it('a PATCH that changes nothing writes no journal row', async () => {
+      const existing = rowWithMin('0.13.0');
+      existing.pushMode = 'wake';
+
+      await service.updateConfig({ pushMode: 'wake', minClientVersion: '0.13.0' }, ADMIN);
+
+      expect(inserted).not.toHaveBeenCalled();
+    });
+
+    it('a journal write that fails fails the update, inside the one transaction', async () => {
+      rowWithMin('0.13.0');
+      inserted.mockRejectedValueOnce(new Error('journal down'));
+
+      await expect(service.updateConfig({ mailMode: 'on' }, ADMIN)).rejects.toThrow('journal down');
+    });
+  });
+
+  describe('diffConfigChanges', () => {
+    it('lists only the fields whose value differs, as text', () => {
+      const before = { pushMode: 'full', retentionReelDays: 365, maintenanceMessage: null };
+      expect(
+        diffConfigChanges(before as unknown as PlatformConfig, {
+          pushMode: 'full',
+          retentionReelDays: 30,
+          maintenanceMessage: 'x',
+        })
+      ).toEqual([
+        { field: 'retentionReelDays', oldValue: '365', newValue: '30' },
+        { field: 'maintenanceMessage', oldValue: null, newValue: 'x' },
+      ]);
     });
   });
 });

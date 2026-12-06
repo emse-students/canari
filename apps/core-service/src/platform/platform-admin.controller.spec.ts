@@ -1,7 +1,9 @@
 import 'reflect-metadata';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { PlatformAdminController } from './platform-admin.controller';
+import { AdminFlagJournalQueryDto } from '../users/dto/user.dto';
 import type { PlatformService } from './platform.service';
 import type { AnnouncementService } from './announcement.service';
 import type { LydiaContractService } from './lydia-contract.service';
@@ -21,6 +23,10 @@ describe('PlatformAdminController - release withheld products', () => {
   it('is for a global admin, behind NginxAuthGuard - like the settings PATCH beside it', () => {
     expect(guardsOn('releaseWithheldProducts')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
     expect(guardsOn('updateConfig')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
+  });
+
+  it('the setting journal is for a global admin, behind NginxAuthGuard', () => {
+    expect(guardsOn('getConfigJournal')).toEqual([NginxAuthGuard, GlobalAdminGuard]);
   });
 
   it('the retention-applied read and its "Renvoyer" are for a global admin, behind NginxAuthGuard', () => {
@@ -55,5 +61,24 @@ describe('PlatformAdminController - release withheld products', () => {
       failed: 0,
     });
     expect(platform.releaseWithheldProducts).toHaveBeenCalledWith('admin-1');
+  });
+});
+
+describe('PlatformAdminController - the setting journal query', () => {
+  const pipe = new ValidationPipe({ whitelist: true, transform: true });
+
+  it('types the query with the journal DTO, so the global pipe validates it', () => {
+    const types = Reflect.getMetadata(
+      'design:paramtypes',
+      PlatformAdminController.prototype,
+      'getConfigJournal'
+    ) as unknown[];
+    expect(types).toEqual([AdminFlagJournalQueryDto]);
+  });
+
+  it('refuses a repeated cursor (?cursor=a&cursor=b reaches Express as an array) with a 400', async () => {
+    await expect(
+      pipe.transform({ cursor: ['a', 'b'] }, { type: 'query', metatype: AdminFlagJournalQueryDto })
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
