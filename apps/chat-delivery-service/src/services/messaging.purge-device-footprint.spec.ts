@@ -129,7 +129,13 @@ describe('MessagingService - purgeDeviceFootprint', () => {
   it('a seat admitted during the purge whose lock is busy rolls the purge back - nothing deleted', async () => {
     groupReads = [['g-a'], ['g-a', 'g-new']];
     tryLockFree = false;
-    await expect(service.purgeDeviceFootprint('bob', 'b1')).rejects.toBeInstanceOf(SeatLockBusy);
+    const refused = service.purgeDeviceFootprint('bob', 'b1');
+    await expect(refused).rejects.toBeInstanceOf(SeatLockBusy);
+    // An answer wherever it surfaces: 409, typed, nothing done, retryable as is.
+    await expect(refused).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'DEVICE_PURGE_CONTENDED' },
+    });
 
     expect(seatLocks).toEqual(['seat:g-a', 'key packages', 'try:seat:g-new']);
     expect(txDeletes).toEqual([]);

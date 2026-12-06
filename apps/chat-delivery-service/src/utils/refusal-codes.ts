@@ -137,6 +137,13 @@ export const RefusalCode = {
    * again.
    */
   SEAT_CHANGED: 'SEAT_CHANGED',
+  /**
+   * 409 - a device purge (a device delete, a visitor's device retirement, a PIN reset) met a seat
+   * admitted into one of the device's groups while it ran, and that group's seat lock was held:
+   * the purge does not wait for it (`MessagingService.purgeDeviceRows` says why), so it rolled back
+   * whole. Nothing was done; the same call again is the cure.
+   */
+  DEVICE_PURGE_CONTENDED: 'DEVICE_PURGE_CONTENDED',
 } as const;
 
 /** A stable refusal code of this service. */

@@ -15,6 +15,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { deleteKeyPackagesInOrder } from '../utils/seat-eviction';
 import { EntityManager, In, IsNull, MoreThanOrEqual, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
@@ -994,7 +995,8 @@ export class InternalController {
     // (`credentialsExpireAt`), and in that pass nothing can republish, so this delete holds.
     // Nothing is deleted by reading something an earlier step deleted, so a run interrupted at any
     // point leaves every row it had not cut still there for the retry.
-    const keyPackages = await manager.getRepository(KeyPackage).delete({ userId });
+    // In (userId, deviceId) order, the order every `FOR SHARE` reader takes them in.
+    const keyPackages = await deleteKeyPackagesInOrder(manager, userId);
 
     // Every group the account is still recorded in, through EITHER membership table - a Graine
     // distribution group carries device memberships and no `dm_group_members` row - or through an
@@ -1117,7 +1119,7 @@ export class InternalController {
     // eviction as above ({@link MessagingService.eraseSeats}), rows and routes together. A key
     // package republished after THIS delete is the final pass's: that pass starts once no token can
     // act as the account, so no republish can follow it.
-    const lateKeyPackages = await manager.getRepository(KeyPackage).delete({ userId });
+    const lateKeyPackages = await deleteKeyPackagesInOrder(manager, userId);
     const lateRows = await this.deviceGroupRepo.find({
       where: { userId },
       select: { groupId: true },

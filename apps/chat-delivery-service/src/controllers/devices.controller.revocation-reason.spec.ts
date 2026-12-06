@@ -23,7 +23,7 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { PushToken } from '../entities/push-token.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
-import { MessagingService } from '../services/messaging.service';
+import { MessagingService, SeatLockBusy } from '../services/messaging.service';
 import { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
 import { revocationReasonOf } from '../utils/revocation';
 import {
@@ -171,6 +171,17 @@ describe('DevicesController - the cause of a ban', () => {
       recorded = 'retired';
       await del('retired');
       expect(askedCause()).toBe('retired');
+    });
+
+    it('a purge that met a concurrent seat change answers 409 DEVICE_PURGE_CONTENDED, bans and ends nothing', async () => {
+      purge.mockRejectedValueOnce(new SeatLockBusy('g-1'));
+      const failure = await del(undefined).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(ConflictException);
+      expect((failure as ConflictException).getResponse()).toMatchObject({
+        code: 'DEVICE_PURGE_CONTENDED',
+      });
+      expect(query).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it("ends the device's sessions except the caller's own, then signals the device", async () => {

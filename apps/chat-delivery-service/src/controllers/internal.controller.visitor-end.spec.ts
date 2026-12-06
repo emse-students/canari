@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { InternalController } from './internal.controller';
@@ -15,7 +15,8 @@ import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
-import { MessagingService } from '../services/messaging.service';
+import { MessagingService, SeatLockBusy } from '../services/messaging.service';
+import { RefusalCode } from '../utils/refusal-codes';
 
 /**
  * The server half of "a sign-out ends the device's push registration": when core-service ends a
@@ -118,6 +119,18 @@ describe('InternalController - a passing-computer session ends its device', () =
     expect(sql).toContain('INSERT INTO revoked_device');
     expect(params.slice(1, 3)).toEqual(['user-1', 'web-visitor-1']);
     expect(params[4]).toBe('retired');
+  });
+
+  it('a purge that met a concurrent seat change answers 409 DEVICE_PURGE_CONTENDED, bans nothing - the outbox retries it', async () => {
+    messaging.purgeDeviceFootprint.mockRejectedValue(new SeatLockBusy('g-1'));
+    const refused = controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1');
+
+    await expect(refused).rejects.toBeInstanceOf(ConflictException);
+    await expect(refused).rejects.toMatchObject({
+      response: { code: RefusalCode.DEVICE_PURGE_CONTENDED },
+    });
+    expect(revokedQuery).not.toHaveBeenCalled();
+    expect(messaging.notifyDeviceRevoked).not.toHaveBeenCalled();
   });
 
   it('refuses a caller without the internal secret, and touches nothing', async () => {

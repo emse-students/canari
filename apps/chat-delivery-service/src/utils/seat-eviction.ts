@@ -1,4 +1,4 @@
-import type { EntityManager } from 'typeorm';
+import type { DeleteResult, EntityManager } from 'typeorm';
 import { KeyPackage } from '../entities/key-package.entity';
 
 /**
@@ -141,6 +141,26 @@ export async function heldKeyPackages(
     lock: { mode: 'pessimistic_read' },
   });
   return new Set(rows.map((r) => `${r.userId}:${r.deviceId}`));
+}
+
+/**
+ * Deletes every key package of `userId`, its rows locked first `FOR UPDATE` in (userId, deviceId)
+ * order - the order {@link heldKeyPackages} reads them `FOR SHARE` in - in one transaction of its
+ * own. A bare `DELETE` locks the rows in whatever order its scan meets them, so a writer holding one
+ * of them `FOR SHARE` and asking for another could each wait on the other. For the account erasure
+ * (`InternalController.deleteUserData`), whose delete goes first and alone.
+ */
+export async function deleteKeyPackagesInOrder(
+  manager: EntityManager,
+  userId: string
+): Promise<DeleteResult> {
+  return manager.transaction(async (m) => {
+    await m.query(
+      `SELECT 1 FROM key_package WHERE "userId" = $1 ORDER BY "userId", "deviceId" FOR UPDATE`,
+      [userId]
+    );
+    return m.getRepository(KeyPackage).delete({ userId });
+  });
 }
 
 /** What {@link claimSeat} read: the group's seat generation and the person's departure, as they stood. */

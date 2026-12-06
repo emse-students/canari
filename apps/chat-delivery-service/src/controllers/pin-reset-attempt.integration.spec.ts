@@ -38,7 +38,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { SecurityController } from './security.controller';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
@@ -504,6 +504,61 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       }
     }
   );
+
+  /**
+   * THE SEAT LOCKS COME FIRST, SO EVEN AN OUT-OF-ORDER READER CANNOT CLOSE A CYCLE. A second
+   * connection holds the seat lock of a group the devices hold and d2's key package `FOR SHARE`;
+   * the reset starts and is SEEN waiting on it (`pg_blocking_pids`); only then does the connection
+   * ask for d1. The reset waits at the seat lock, before it touches any key package, so d1 is free:
+   * the connection gets it, commits, and the reset completes - no deadlock, nothing left.
+   */
+  it('a connection holding the seat lock and d2, asking for d1 once the reset waits on it: no deadlock', async () => {
+    const user = 'u-interleave';
+    const salt = await withPin(user);
+    const home = randomUUID();
+    await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [home]);
+    await enrol(user, 'd1', home);
+    await enrol(user, 'd2', home);
+    let holding!: (pid: number) => void;
+    const holds = new Promise<number>((resolve) => (holding = resolve));
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const forShare = (m: EntityManager, deviceId: string) =>
+      m.query(
+        `SELECT "deviceId" FROM key_package WHERE "userId" = $1 AND "deviceId" = $2 FOR SHARE`,
+        [user, deviceId]
+      ) as Promise<unknown[]>;
+    const other = ds.transaction(async (m) => {
+      await takeSeatLock(m, home);
+      await forShare(m, 'd2');
+      const [{ pid }] = (await m.query(`SELECT pg_backend_pid() AS pid`)) as { pid: number }[];
+      holding(pid);
+      await released;
+      return (await forShare(m, 'd1')).length;
+    });
+    const otherPid = await holds;
+    const resetting = reset(user, attemptFor(salt));
+    let blocked = false;
+    while (!blocked) {
+      const rows = (await q(
+        `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
+        [otherPid]
+      )) as unknown[];
+      blocked = rows.length > 0;
+    }
+    release();
+    const [answer, d1Held] = await Promise.all([resetting, other]);
+    expect(answer).toEqual({ ok: true, devicesPurged: 2, outcome: 'applied' });
+    // The reset had touched no key package while it waited: d1 was still there to read.
+    expect(d1Held).toBe(1);
+    expect(await footprintOf(user)).toEqual({
+      keyPackages: [],
+      oneTimeKeyPackages: [],
+      pushTokens: [],
+      seats: [],
+      queued: [],
+    });
+  });
 
   it('the retention prune deletes only attempts past the window', async () => {
     const salt = await withPin('u-prune');

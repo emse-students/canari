@@ -1196,11 +1196,19 @@ const EMPTY_DEVICE_ROWS_PURGE: DeviceRowsPurge = {
 /**
  * Thrown inside {@link MessagingService.purgeDeviceRows} when a group whose seat was admitted during
  * the purge has its seat lock held: awaiting it could close a cycle with that admit, so the
- * transaction rolls back and nothing is done. A type, so no catch reads a message.
+ * transaction rolls back and nothing is done. A type, so no catch reads a message - and an ANSWER
+ * wherever it surfaces: `409 DEVICE_PURGE_CONTENDED`, nothing done, retryable as is (a device
+ * delete, a visitor's device retirement, a PIN reset).
  */
-export class SeatLockBusy extends Error {
+export class SeatLockBusy extends ConflictException {
   constructor(readonly groupId: string) {
-    super(`seat lock of group ${groupId} busy during a device purge`);
+    super(
+      refusalBody(
+        RefusalCode.DEVICE_PURGE_CONTENDED,
+        'the device purge met a concurrent seat change and was rolled back; retry',
+        { error: 'device_purge_contended' }
+      )
+    );
     this.name = 'SeatLockBusy';
   }
 }
@@ -3277,7 +3285,16 @@ export class MessagingService {
           // to an account that is going, or to a device its owner revoked while the Add was in flight
           // (DEV-3), so no one is owed a seat or a retry, and refusing the commit would stall every
           // other change it carries for the group. The committer is told (`refusedAdmits`).
-          const keyed = await heldKeyPackages(m, admitted);
+          //
+          // THE COMMITTER'S KEY PACKAGE IS READ IN THE SAME ORDERED STATEMENT when this commit writes
+          // its seat: every key package this transaction locks is then locked here, at once, in
+          // (userId, deviceId) order, and the committer's own read in `writeClaimedSeat` re-reads a
+          // row already held. Read in a later statement, it was a second lock taken after the first
+          // set - cycle-free only because MLS forbids an Add in an external commit.
+          const keyed = await heldKeyPackages(
+            m,
+            committerSeat ? [...admitted, { userId: committer, deviceId }] : admitted
+          );
           admitted = admitted.filter((a) => {
             if (keyed.has(`${a.userId}:${a.deviceId}`)) return true;
             this.logger.warn(
