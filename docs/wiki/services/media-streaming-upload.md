@@ -76,6 +76,14 @@ from a `File`/`Blob`, and sealing segment `i` needs only the CEK, the IV, the he
 
 ### 3.3 Session routes (media-service, additive - the old chunk routes stay untouched)
 
+**Since 2026-12-06 (slice 3 of moving media-service's state to Postgres) the staging below is no
+longer a file:** the session and its parts are rows (`media_upload_sessions`,
+`media_upload_session_parts`), each part is an object of its own under
+`upload-staging/<session>/<index>-<attempt>` in the object store, and `complete` concatenates them
+into the media object - so any replica serves any request of a session. The table keeps the original
+WP-S1 wording; what changed, and why, is in
+[media-service](media-service.md#slice-3-the-upload-sessions-built-2026-12-06).
+
 | Route | Behaviour |
 | --- | --- |
 | `POST /api/media/upload/session` `{retentionClass, totalBytes, partBytes, header}` | Validates `totalBytes <= ceiling`, that `header` (the 20 public header bytes, hex) parses and that `segmentedCiphertextLength(header.plaintextLength) == totalBytes` - a keyless structural check; reserves the `chat-reel` budget as today; creates a sparse staging file; returns `{uploadId, partBytes, expiresAt}` |
@@ -140,7 +148,7 @@ Progress is `received / totalParts`; cancel is `AbortController` plus the `DELET
 | --- | --- | --- |
 | Client upload | 2 parts in flight x (4 MiB plaintext + 4 MiB sealed) = 16 MiB worst, 8 MiB at concurrency 1 | yes |
 | Client download | 2 ciphertext parts + the plaintext Blob list (+ 8 MiB) | the plaintext, not the ciphertext, is held |
-| Server upload | 64 KiB stream buffers per open PUT; the staging file is on disk; no `Buffer` of a body | yes (was 1-2x the body) |
+| Server upload | ONE part per open PUT (at most 8 MiB) since slice 3: the part is stored as its own object, and the S3 client holds it whole to sign it (was 64 KiB stream buffers into a staging file) | bounded by the part, not the file |
 | Server download | the stream high-water mark per request (64 KiB) | yes (was 1x the object) |
 | Server `complete` | **`fPutObject` does NOT stream below 64 MiB** (9.3): `partSize` defaults to 64 MiB, so any object up to the 50 MB ceiling is read whole into a `Buffer` (~2x). Bounded only with `partSize` set (>= 5 MiB) on the client | S1 sets it on a streaming-only client; unproven on Garage |
 

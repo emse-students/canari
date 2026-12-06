@@ -135,25 +135,23 @@ export function expectedPartLength(totalBytes: number, partBytes: number, index:
 }
 
 /**
- * A mutex per key: a chain of promises. Operations on the same key run one after the other; different
- * keys never wait for each other.
+ * When a session stops being served: its absolute window, or - while it is UNTOUCHED, no part ever
+ * started and no `complete` - the short one, so an opener who never sends a byte holds neither a
+ * daily-budget reservation nor staging room for a day. ONE function, read by the service and by
+ * both session stores (and mirrored in SQL by the Postgres store's `expiredIds`).
  */
-export class KeyedMutex {
-  private readonly tails = new Map<string, Promise<void>>();
-
-  async run<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prior = this.tails.get(key) ?? Promise.resolve();
-    let release!: () => void;
-    const next = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.tails.set(key, next);
-    await prior;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (this.tails.get(key) === next) this.tails.delete(key);
-    }
-  }
+export function effectiveSessionExpiry(
+  session: { completed?: unknown; touched: boolean; expiresAt: number; createdAt: number },
+  emptyTtlMs: number
+): number {
+  if (session.completed || session.touched) return session.expiresAt;
+  return Math.min(session.expiresAt, session.createdAt + emptyTtlMs);
 }
+
+/**
+ * The `code` of the 409 that says ANOTHER replica is completing the session now: an answer the
+ * client reads by this field, never by the message. It is retried later with the session kept (a
+ * completion in flight on THIS replica is awaited instead and answers the memo's `mediaId`).
+ * `UPLOAD_COMPLETING` in `frontend/src/lib/utils/mediaErrors.ts` is the other copy of this string.
+ */
+export const UPLOAD_COMPLETING = 'upload-completing';

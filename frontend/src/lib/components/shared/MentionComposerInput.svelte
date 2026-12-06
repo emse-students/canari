@@ -92,6 +92,7 @@
   }: Props = $props();
 
   let editorEl = $state<HTMLDivElement | null>(null);
+  let rootEl = $state<HTMLDivElement | null>(null);
   let lastRenderedValue = $state('');
   let isComposing = $state(false);
   /** Suppresses input handlers while we replace editor HTML (prevents duplicate characters). */
@@ -571,6 +572,7 @@
 </script>
 
 <div
+  bind:this={rootEl}
   class="mention-composer relative w-full max-w-full min-w-0 {className}"
   role="group"
   ondragover={handleEditorDragOver}
@@ -581,6 +583,7 @@
     suggestions={mention.suggestions}
     selectedIdx={mention.selectedIdx}
     onSelect={mention.select}
+    anchor={rootEl}
   />
 
   {#if !editorHasContent && placeholder}

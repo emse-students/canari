@@ -7,10 +7,12 @@
 import * as fs from 'fs-extra';
 import * as os from 'os';
 import * as path from 'path';
+import { Readable } from 'stream';
 
 const created: Array<Record<string, unknown>> = [];
 const clients: Array<{
   putObject: jest.Mock;
+  getObject: jest.Mock;
   removeIncompleteUpload: jest.Mock;
 }> = [];
 
@@ -23,6 +25,7 @@ jest.mock('minio', () => ({
           for await (const _chunk of s as AsyncIterable<unknown>);
         return {};
       }),
+      getObject: jest.fn(),
       removeIncompleteUpload: jest.fn().mockResolvedValue(undefined),
     };
     clients.push(client);
@@ -110,6 +113,97 @@ describe('putFileStream', () => {
     clients[1].removeIncompleteUpload.mockRejectedValueOnce(new Error('abort failed'));
     await expect(svc.putFileStream('obj', file, 10)).rejects.toThrow('boom');
     while (!source?.closed) await new Promise((r) => setImmediate(r));
+  });
+});
+
+describe('putConcatenated', () => {
+  const KEYS = ['upload-staging/s/0-a', 'upload-staging/s/1-b'];
+
+  /** A staged part that yields one chunk and then stays open: a download that never ends. */
+  const hanging = () => {
+    const r = new Readable({ read() {} });
+    r.push(Buffer.alloc(4));
+    return r;
+  };
+
+  afterEach(() => {
+    delete process.env.MEDIA_STORE_STALL_MS;
+  });
+
+  it('concatenates the staged parts in order through the 5 MiB client', async () => {
+    const svc = quiet(new StorageService());
+    clients[0].getObject.mockImplementation(async (_b: string, key: string) =>
+      Readable.from([Buffer.from(key.endsWith('a') ? 'AA' : 'BB')])
+    );
+    const seen: string[] = [];
+    clients[1].putObject.mockImplementationOnce(
+      async (_b: string, _k: string, source: AsyncIterable<Buffer>) => {
+        for await (const chunk of source) seen.push(chunk.toString());
+      }
+    );
+    await svc.putConcatenated('obj', KEYS, 4);
+    expect(seen.join('')).toBe('AABB');
+  });
+
+  it('on a store failure destroys the staged part still being downloaded, and removes the incomplete upload', async () => {
+    const svc = quiet(new StorageService());
+    const parts: Readable[] = [];
+    clients[0].getObject.mockImplementation(async () => {
+      const part = hanging();
+      parts.push(part);
+      return part;
+    });
+    clients[1].putObject.mockImplementationOnce(
+      async (_b: string, _k: string, source: AsyncIterable<Buffer>) => {
+        for await (const _chunk of source) throw new Error('part 1 refused');
+      }
+    );
+    await expect(svc.putConcatenated('obj', KEYS, 8)).rejects.toThrow('part 1 refused');
+    expect(parts).toHaveLength(1);
+    expect(parts[0].destroyed).toBe(true);
+    expect(clients[1].removeIncompleteUpload).toHaveBeenCalledWith('canari-media', 'obj');
+  });
+
+  it('a download that goes silent ends the concatenation with an error instead of hanging for ever', async () => {
+    process.env.MEDIA_STORE_STALL_MS = '30';
+    const svc = quiet(new StorageService());
+    const parts: Readable[] = [];
+    clients[0].getObject.mockImplementation(async () => {
+      const part = hanging();
+      parts.push(part);
+      return part;
+    });
+    clients[1].putObject.mockImplementationOnce(
+      async (_b: string, _k: string, source: AsyncIterable<Buffer>) => {
+        for await (const _chunk of source);
+      }
+    );
+    await expect(svc.putConcatenated('obj', KEYS, 8)).rejects.toThrow('stalled');
+    expect(parts[0].destroyed).toBe(true);
+  });
+});
+
+describe('putConcatenated, a destination PUT that hangs', () => {
+  afterEach(() => {
+    delete process.env.MEDIA_STORE_STALL_MS;
+  });
+
+  it('fails with a stall error even though the stuck PUT never settles, and cleans up', async () => {
+    process.env.MEDIA_STORE_STALL_MS = '30';
+    const svc = quiet(new StorageService());
+    clients[0].getObject.mockImplementation(async () => Readable.from([Buffer.alloc(4)]));
+    // The S3 client took the first chunk and is stuck mid-PUT: it pulls nothing more and ignores
+    // the destroyed source - a promise that never settles.
+    clients[1].putObject.mockImplementationOnce(
+      async (_b: string, _k: string, source: AsyncIterable<Buffer>) => {
+        await source[Symbol.asyncIterator]().next();
+        await new Promise(() => undefined);
+      }
+    );
+    await expect(
+      svc.putConcatenated('obj', ['upload-staging/s/0-a', 'upload-staging/s/1-b'], 8)
+    ).rejects.toThrow('stalled');
+    expect(clients[1].removeIncompleteUpload).toHaveBeenCalledWith('canari-media', 'obj');
   });
 });
 

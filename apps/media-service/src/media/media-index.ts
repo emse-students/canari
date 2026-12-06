@@ -42,6 +42,7 @@ import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import { ERASED_OWNER_KEY_REGEX } from './erased-owners';
+import type { UploadSessionStore } from './upload-session-store';
 
 /** Thrown when the map is read or written outside a section: a programming error, never a state. */
 export class IndexOutsideSectionError extends Error {
@@ -107,6 +108,12 @@ export interface LedgerRow {
   bytes: number;
   /** `upload-in-flight` only: when the admitting credential was minted, ms; null when undated. */
   issuedAt: number | null;
+  /**
+   * The upload SESSION this reservation was granted to (slice 3), or null. Such a row belongs to the
+   * session, not to the boot that wrote it: it lives while the session is open, whichever replica
+   * serves it, and every ledger section deletes it once the session is gone or completed.
+   */
+  sessionId: string | null;
 }
 
 /** What a section writes to the ledger: the rows it reserved, and the ids released. */
@@ -129,6 +136,12 @@ export interface IndexChanges<E> extends IndexRows<E> {
   /** The live ledger, or `null` when the section did not ask for it ({@link SectionOptions}). */
   ledger: LedgerRow[] | null;
   reclaimed: LedgerRow[];
+  /**
+   * The rows of upload sessions that ended (gone or completed), deleted by the same transaction: how
+   * a session's reservation is released, whichever replica ended it (slice 3) - the ordinary path,
+   * not a death.
+   */
+  ended: LedgerRow[];
 }
 
 /** What a section asks of the store beyond the index. */
@@ -346,6 +359,8 @@ export interface BootResult<E> extends IndexState<E> {
  * (one instance shared by two replicas is how a spec proves they see each other).
  */
 export interface IndexBackend<E> {
+  /** The upload sessions' rows (slice 3), in the same database as the ledger that reads them. */
+  readonly sessions: UploadSessionStore;
   /**
    * Gives this replica a BOOT ID that no running process holds, and holds its liveness fact for the
    * life of the process: in Postgres, a session-level advisory lock on a connection of its own. A
@@ -626,6 +641,11 @@ export class MediaIndex<E extends object> {
     return this.bootId;
   }
 
+  /** The upload sessions' rows, in the store this index lives in (slice 3). */
+  get sessions(): UploadSessionStore {
+    return this.backend.sessions;
+  }
+
   /**
    * The live ledger rows of `kind` (of `ownerKey` when given), every replica's, as of this section -
    * the rows of a process that no longer runs already deleted. Inside a section only.
@@ -642,13 +662,15 @@ export class MediaIndex<E extends object> {
 
   /**
    * Writes one ledger row in the open section - in the SAME transaction as the check that granted it,
-   * so no replica can pass the same budget in between. Inside a section only.
+   * so no replica can pass the same budget in between. Inside a section only. `sessionId`: the upload
+   * session the reservation is granted to, whose end releases it ({@link LedgerRow.sessionId}).
    */
   reserve(
     kind: LedgerKind,
     ownerKey: string,
     bytes: number,
-    issuedAt: number | null
+    issuedAt: number | null,
+    sessionId: string | null = null
   ): LedgerHandle {
     if (!this.open) throw ledgerOutsideSection();
     if (!this.ledgerLoaded) throw new LedgerNotLoadedError();
@@ -660,6 +682,7 @@ export class MediaIndex<E extends object> {
       ownerKey,
       bytes,
       issuedAt,
+      sessionId,
     };
     this.sectionInserts.set(row.id, row);
     this.ledgerView.set(row.id, row);
@@ -672,6 +695,25 @@ export class MediaIndex<E extends object> {
         this.releaseLedgerRow(row.id);
       },
     };
+  }
+
+  /**
+   * Releases every ledger row granted to upload session `sessionId`, in the open section - so the
+   * release is written in the same transaction as whatever else the section writes (the entry a
+   * completing session registers). Inside a ledger section only.
+   *
+   * @returns how many rows were released
+   */
+  releaseSessionReservations(sessionId: string): number {
+    if (!this.open) throw ledgerOutsideSection();
+    if (!this.ledgerLoaded) throw new LedgerNotLoadedError();
+    let released = 0;
+    for (const row of this.ledgerView.values()) {
+      if (row.sessionId !== sessionId) continue;
+      this.releaseLedgerRow(row.id);
+      released += 1;
+    }
+    return released;
   }
 
   /** The one-way release of a {@link LedgerHandle}: in this section, or queued for the next one. */
@@ -906,6 +948,11 @@ export class MediaIndex<E extends object> {
             const boots = [...new Set(changes.reclaimed.map((r) => r.bootId))].join(', ');
             this.logger.warn(
               `[LEDGER] ${changes.reclaimed.length} ledger row(s) of boot(s) ${boots} released: their liveness lock is free, so the process that wrote them no longer runs - after a Postgres restart or a terminated session that boot logged "lost its liveness lock" and exited (the expected pair); without that line it was killed`
+            );
+          }
+          if (changes.ended.length > 0) {
+            this.logger.debug(
+              `[LEDGER] ${changes.ended.length} reservation(s) of ended upload session(s) released`
             );
           }
           if (changes.ledger) {

@@ -5,15 +5,49 @@
   } from '$lib/composables/useMentionAutocomplete.svelte';
   import { m } from '$lib/paraglide/messages';
   import { distinguishHomonyms } from '$lib/utils/users/distinguishHomonyms';
+  import { portal } from '$lib/actions/portal';
+  import { bindFixedPopover } from '$lib/actions/fixedPopover';
+  import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
+  import { Log } from '$lib/utils/Log';
 
   interface Props {
     open: boolean;
     suggestions: MentionUser[];
     selectedIdx: number;
     onSelect: (user: MentionUser) => void;
+    /** The composer the list points at; it is placed against this box, never inside it. */
+    anchor: HTMLElement | null;
   }
 
-  let { open, suggestions, selectedIdx, onSelect }: Props = $props();
+  let { open, suggestions, selectedIdx, onSelect, anchor }: Props = $props();
+
+  let listEl = $state<HTMLUListElement | null>(null);
+  const shown = $derived(open && suggestions.length > 0);
+  const layer = useOverlayLayer(() => shown, 'MentionDropdown');
+
+  /**
+   * The list is portalled into `<body>` as `position: fixed` and placed with the shared collision
+   * logic (below the field when there is no room above, always inside the viewport): the composer
+   * sits in modal bodies and cards that clip their overflow, and an absolutely positioned list
+   * above it lost its first rows under the modal header.
+   */
+  $effect(() => {
+    if (!listEl || !anchor) return;
+    Log.d('MentionDropdown', 'binding the fixed placement');
+    return bindFixedPopover(listEl, {
+      anchor: () => anchor,
+      matchAnchorWidth: true,
+      offset: 4,
+      estimatedHeight: 192,
+    });
+  });
+
+  // The keyboard moves the highlight; the row it lands on must be visible in the scrolling list.
+  $effect(() => {
+    if (!listEl || selectedIdx < 0) return;
+    const row = listEl.querySelectorAll('li')[selectedIdx];
+    row?.scrollIntoView?.({ block: 'nearest' });
+  });
 
   /** The promo or formation beside a row whose name another shown row shares (D56). */
   const homonymDetails = $derived(
@@ -21,9 +55,13 @@
   );
 </script>
 
-{#if open && suggestions.length > 0}
+{#if shown}
   <ul
-    class="bg-cn-surface absolute right-0 bottom-full left-0 z-50 mb-1 max-h-48 overflow-auto rounded-xl border border-black/10 shadow-xl dark:border-white/10"
+    bind:this={listEl}
+    use:portal
+    style:z-index={layer.z}
+    data-mention-list
+    class="bg-cn-surface fixed overflow-auto rounded-xl border border-black/10 shadow-xl dark:border-white/10"
   >
     {#each suggestions as user, i (user.id)}
       <li>

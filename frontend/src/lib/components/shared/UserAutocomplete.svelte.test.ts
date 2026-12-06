@@ -88,7 +88,13 @@ describe('the homonym detail in the person pickers (D56)', () => {
     mounted.push(
       mount(MentionDropdown, {
         target: document.body,
-        props: { open: true, suggestions: ROWS, selectedIdx: -1, onSelect: () => undefined },
+        props: {
+          open: true,
+          suggestions: ROWS,
+          selectedIdx: -1,
+          onSelect: () => undefined,
+          anchor: null,
+        },
       })
     );
     flushSync();
