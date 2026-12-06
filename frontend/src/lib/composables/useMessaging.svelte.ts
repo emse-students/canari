@@ -757,7 +757,7 @@ export function useMessaging() {
    * {@link isMessageCatchupActive}, and separating the two is the whole point.
    *
    * `isMessageCatchupActive` answers "is a multi-frame drain running", which is what the three
-   * concurrency guards that read it actually need (the FCM cache flush, its poll, and the media
+   * concurrency guards that read it actually need (the FCM cache flush, its on-screen take, and the media
    * send). This one answers "is there something worth telling the user about", and only that.
    *
    * They were one flag, decided at drain START from `pendingCount` - a count of CIPHERTEXTS. Nothing

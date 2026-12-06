@@ -233,7 +233,9 @@ describe('a tap reaches the page through durable state', () => {
     expect(q.indexOf('CanariTellPageOfNotificationTap();')).toBeGreaterThan(
       q.indexOf('writeToFile:path')
     );
-    const tell = body('static void CanariTellPage(NSString *event, NSString *what) {');
+    const tell = body(
+      'static void CanariTellPage(NSString *event, NSString *what, NSString *later) {'
+    );
     expect(tell.indexOf('dispatch_async(dispatch_get_main_queue()')).toBeLessThan(
       tell.indexOf('CanariFindWebView()')
     );
