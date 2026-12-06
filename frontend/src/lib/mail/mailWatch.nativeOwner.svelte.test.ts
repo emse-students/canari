@@ -46,6 +46,7 @@ vi.mock('$lib/mobile/androidMailWatch', () => ({
 }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   serverMailMode: () => 'on',
+  mailTabMode: () => 'on',
   serverMailModeKnown: () => true,
   isVersionVerdictSettled: () => true,
 }));
