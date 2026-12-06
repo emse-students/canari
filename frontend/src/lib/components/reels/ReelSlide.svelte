@@ -72,6 +72,11 @@
     viewportOrientation,
   } from '$lib/mobile/screenOrientation.svelte';
   import ReelSaveButton from './ReelSaveButton.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import MediaInfoPanel from '$lib/components/shared/MediaInfoPanel.svelte';
+  import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
+  import type { MediaViewerInfo } from '$lib/utils/mediaViewerInfo';
+  import { Info } from '@lucide/svelte';
   import ReelMediaPane from './ReelMediaPane.svelte';
   import ReplayPane from './ReplayPane.svelte';
   import { saveReplayFlow } from '$lib/live/replaySaveFlow';
@@ -206,7 +211,20 @@
   const overlayHideClass = $derived(
     `transition-[opacity,visibility] duration-150 motion-reduce:transition-none ${overlayHidden ? 'invisible opacity-0' : ''}`
   );
-  /** The visible media is a video: the rail carries its save and its sound. */
+  let infoOpen = $state(false);
+  function openInfo() {
+    console.debug('[reel-slide] information panel opened', post.id);
+    infoOpen = true;
+  }
+  /** Back closes the panel before the viewer, as it does the reaction drawer. */
+  const infoOverlay = bindHistoryOverlay(
+    () => infoOpen,
+    () => (infoOpen = false)
+  );
+  $effect(() => {
+    if (!active && infoOpen) infoOpen = false;
+  });
+  /** The visible media is a video: the rail carries its sound (its save and information are every media's). */
   const visibleIsVideo = $derived(panes[visibleIndex]?.kind === 'video');
   /**
    * The visible media of this page has SETTLED (its pane's `onReady`); it gates the strip's
@@ -230,6 +248,15 @@
     media?.width && media?.height ? media.width / media.height : REEL_FRAME_RATIO
   );
   const authorName = $derived(postAuthorName(post));
+  /** What the information panel says of the media on show: the post's publisher and day, the media's file. */
+  const mediaInfo = $derived<MediaViewerInfo>({
+    senderName: authorName,
+    sentAt: post.publishedAt,
+    fileName: panes[visibleIndex]?.ref.fileName,
+    sizeBytes: panes[visibleIndex]?.ref.size,
+    width: panes[visibleIndex]?.ref.width,
+    height: panes[visibleIndex]?.ref.height,
+  });
   const authorHref = $derived(postAuthorHref(post));
   /** As on the post card: "Anonyme" is the name, the author the reader was served is a small line. */
   const revealed = $derived(revealedPostAuthor(post));
@@ -277,7 +304,7 @@
     `padding-bottom: calc(${overlaysReachBottom ? 'var(--safe-area-inset-bottom, 0px) + ' : ''}${clearanceAboveSeekLineRem(CAPTION_TOGGLE_LINE_REM)}rem)`
   );
   /** The rail carries a reel's tools (save, sound) even when it carries no social action. */
-  const showRail = $derived(!!rail || page === 'reel' || page === 'replay' || visibleIsVideo);
+  const showRail = $derived(!!rail || page === 'replay' || panes.length > 0);
 
   function setExpanded(next: boolean) {
     console.debug(`[reel-viewer] caption ${next ? 'expanded' : 'folded'} on ${post.id}`);
@@ -334,6 +361,20 @@
     <ReelSaveButton reel={saveable} rail save={() => saveReplayFlow(post)} />
   {:else}
     <ReelSaveButton reel={saveable} rail />
+    <!-- THE INFORMATION BUTTON, UNDER THE SAVE (owner, 2026-11-26: one viewer for every post keeps
+         what the media viewer offered): sender, date, name, size and pixel dimensions of the media
+         on show (`MediaInfoPanel`, the lightbox's own). -->
+    <Button
+      variant="bare"
+      class="ui-icon-button rounded-full text-white"
+      aria-label={m.media_viewer_info()}
+      title={m.media_viewer_info()}
+      aria-expanded={infoOpen}
+      onclick={openInfo}
+      data-reel-info
+    >
+      <Info size={26} strokeWidth={2} class="drop-shadow-md" />
+    </Button>
   {/if}
 {/snippet}
 
@@ -523,7 +564,7 @@
         onReact={rail?.onReact}
         onComments={post.canSeeComments === false ? undefined : rail?.onComments}
         onSend={rail?.onSend}
-        tools={page === 'reel' || page === 'replay' || visibleIsVideo ? railTools : undefined}
+        tools={railTools}
         sound={page === 'reel' || page === 'replay' || visibleIsVideo}
         bind:drawerOpen={railDrawerOpen}
       />
@@ -617,6 +658,10 @@
 
   {#if detachedOverlays}
     {@render overlays()}
+  {/if}
+
+  {#if infoOpen}
+    <MediaInfoPanel info={mediaInfo} onClose={() => infoOverlay.dismissFromUi()} />
   {/if}
 
   {#if page === 'carousel' && panes.length > 1}

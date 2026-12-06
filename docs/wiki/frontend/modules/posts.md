@@ -1426,12 +1426,16 @@ longer a post viewer; it stays for a comment picture, the conversation and PDF s
   a "3/9" counter (`reels_carousel_counter`, `data-reel-carousel-counter`) beside the dots, which stay
   display-only: a swipe, an arrow key or a desktop chevron moves the position (owner's open question
   answered with the recommended option, reversible).
-- **What the unification costs, to schedule:** the grid viewer's Download of 1.8.3 and the photo
-  information panel were `MediaLightbox`'s. The CanaReels rail has no picture save
-  ([reels](reels.md)), so a picture opened from a post has no Download until the rail gets one.
+- **Nothing the lightbox offered is lost** (charter principle 2). The rail's tools hold, under the
+  send, THE SAVE for the media on show - a picture as well as a video (`saveReel`: a picture goes
+  through `saveBlobAs`, the function the lightbox's Download used, under the name it was posted with
+  or `canari-photo-<day>-<id>-<place>.<ext>`; only a video has the phone's gallery path) - then an
+  INFORMATION button (`data-reel-info`) opening `MediaInfoPanel`, the panel extracted from
+  `MediaLightbox` so both viewers draw the same lines (publisher, date, name, size, pixels), as a
+  bottom sheet that Back closes first.
 - Pinned by `fullScreenPost.test.ts` (`viewerPostOf`), `PostContent.gallery.svelte.test.ts` and
   `PostContent.reel.svelte.test.ts` (a lone picture, a picture cell, the "+N" over twelve, a video
-  beside a poll), `ReelViewer.carousel.svelte.test.ts` (the counter, the edge).
+  beside a poll), `ReelViewer.carousel.svelte.test.ts` (the counter, the edge, a picture's save and information, the panel), `saveReel.test.ts` (a picture's save).
 
 The chat has no equivalent grid (one attachment per message), and the composer's previews are
 already fixed `aspect-square` thumbnails in a scrolling row.

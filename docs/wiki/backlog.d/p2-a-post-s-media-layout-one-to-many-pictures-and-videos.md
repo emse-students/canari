@@ -6,7 +6,7 @@ _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-
 
 **Owner, 2026-11-26 - THE UNIFICATION, the reason being "Globalement, je veux une app homogene"** ([decisions](../decisions/owner-decisions-of-2026-11-26.md), items 1, 2, 3 and 5): the same thing looks and behaves the same everywhere. To build, in `1.9.0`:
 
-- **BUILT (2026-12-06, PR of the `post-single-viewer` branch) - ONE viewer for every post: CanaReels (`ReelViewer`)**, whatever is tapped - a photo, a video, the "+N". `MediaLightbox` is no longer used for a post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-owner-2026-11-26-built-in-190)). **Left on it: a Download for a picture opened from a post** (the 1.8.3 grid viewer had one; the reel rail has no picture save) and the photo information panel.
+- **BUILT (2026-12-06, PR of the `post-single-viewer` branch) - ONE viewer for every post: CanaReels (`ReelViewer`)**, whatever is tapped - a photo, a video, the "+N". `MediaLightbox` is no longer used for a post ([posts](../frontend/modules/posts.md#one-viewer-for-every-post-canareels-owner-2026-11-26-built-in-190)). The rail carries the picture's save and an information button (`MediaInfoPanel`, shared with the lightbox).
 - **ONE control set** in full screen: a thin draggable scrubber, tap = play or pause, long press = pause, the time shown while dragging. The conversation viewer takes it too, and keeps its own shell ([video-player](../frontend/modules/video-player.md): it is not folded into the reel pager).
 - **BUILT (2026-12-06) - Stop at the edge**: no wrap past the last or the first media; a "3/9" counter and dots showing the position, display only plus swipe (the recommended option, taken as reversible).
 - **Remove the duplicate paths** the inventory found: `MediaLightbox` for posts; the `lightbox` and `conversation` `VideoPlayer` variants converging on one; `BlurredBackdrop` against `ReelBackdrop` (one backdrop); `PostHeader` against the `ReelSlide` author line (one author-and-date line); `PostActions` against `ReelActionRail` (one placement of share).
@@ -44,7 +44,7 @@ To decide and build, against Instagram for the feed and the Messenger/Facebook n
 - the after-shots owed for: a lone image, 2, 3, 4 and 6 images, a mix of image and video, at 390 and
   1080 px.
 
-**Reading owed on both phones (the unification above):** tap a lone picture, a lone video, a grid cell and the "+N" of a 6-picture post and of a picture-plus-PDF-plus-poll post; swipe to both ends (no wrap), read the "3/9" counter and the dots on the media's bottom edge; close returns to the feed at the same place.
+**Reading owed on both phones (the unification above):** tap a lone picture, a lone video, a grid cell and the "+N" of a 6-picture post and of a picture-plus-PDF-plus-poll post; swipe to both ends (no wrap), read the "3/9" counter and the dots on the media's bottom edge; close returns to the feed at the same place; **the rail's save on a picture (a file lands in the gallery or Downloads, named as posted) and on a video (still the gallery), and the information button on a picture, a video and a carousel media (publisher, date, name, size, pixels), closed by its X and by Back before the viewer.**
 
 Reading owed with it, on both phones: the card zone of the first half (a lone link, a lone PDF, the
 combined post of the 2026-11-15 shots), feed and post page.

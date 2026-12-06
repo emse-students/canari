@@ -6,10 +6,13 @@
  * once it has settled, and the rail's save follows the visible media. The media layer is replaced
  * (`PostMedia`, `ReelPreload`); reduced motion makes every step land at once.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ReelViewer from './ReelViewer.svelte';
 import type { PostEntity, PostMediaRef } from '$lib/posts/api';
+import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+
+afterAll(adoptTransitionAnimations());
 
 const preloads: string[] = [];
 vi.mock('$lib/reels/reelPreload', () => ({
@@ -42,6 +45,7 @@ const ref = (type: 'image' | 'video', mediaId: string): PostMediaRef =>
     key: 'k',
     iv: 'i',
     mimeType: type === 'image' ? 'image/webp' : 'video/mp4',
+    fileName: `${mediaId}.jpg`,
     size: 1,
   }) as PostMediaRef;
 
@@ -365,11 +369,29 @@ describe('a carousel page in the reel viewer', () => {
     expect(tap.defaultPrevented).toBe(false);
   });
 
-  it("the rail's save follows the visible media: none on a picture, the video's on a video", async () => {
+  it("the rail's save and information are every media's: a picture has them as a video does", async () => {
     const { key } = await render();
-    const save = () => document.querySelector('[data-reel-slide="car"] [data-reel-save]');
-    expect(save()).toBeNull();
+    const tool = (name: string) => document.querySelector(`[data-reel-slide="car"] [${name}]`);
+    expect(tool('data-reel-save'), 'a picture offers its save').not.toBeNull();
+    expect(tool('data-reel-info'), 'and its information').not.toBeNull();
     await key('ArrowRight');
-    expect(save()).not.toBeNull();
+    expect(tool('data-reel-save'), 'a video keeps its save').not.toBeNull();
+    expect(tool('data-reel-info')).not.toBeNull();
+  });
+
+  it('the information button opens the lightbox panel for the media on show, and its close ends it', async () => {
+    await render();
+    const info = document.querySelector<HTMLButtonElement>('[data-reel-info]')!;
+    expect(info.getAttribute('aria-expanded')).toBe('false');
+    info.click();
+    await settle();
+    expect(info.getAttribute('aria-expanded')).toBe('true');
+    const panel = document.querySelector('[data-media-info-panel]');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain('p1.jpg');
+    panel!.querySelector<HTMLButtonElement>('button')!.click();
+    await settle();
+    // The panel leaves with a transition, so the button's state is what says it is closed.
+    expect(document.querySelector('[data-reel-info]')!.getAttribute('aria-expanded')).toBe('false');
   });
 });

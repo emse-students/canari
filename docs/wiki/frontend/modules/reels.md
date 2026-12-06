@@ -1187,11 +1187,10 @@ the lead's, taken 2026-11-06, reversible.
 - **The double tap.** A swipe makes no `click`, so the double tap (`doubleTapLike`) never sees one;
   the mouse case is the swallowed click above.
 - **What belongs to the POST, not a media:** the caption, the author line, the rail's reactions, the
-  comments and the send - they do not move with the strip. **The rail's save and sound follow the
-  VISIBLE media**: a video shows them, a picture shows neither, because **no picture save exists**
-  (a photo page has never had one); the save takes the visible video (`SaveableReel.mediaIndex`,
-  `savedMediaOf`) and names it with its place, `canari-video-<day>-<id>-2.mov`, so two videos of one
-  post differ.
+  comments and the send - they do not move with the strip. **The rail's save and information follow the
+  VISIBLE media** (a picture has both since 2026-11-26, [posts](posts.md#one-viewer-for-every-post-canareels-owner-2026-11-26-built-in-190)); the sound is a video's. The save takes the visible media (`SaveableReel.mediaIndex`,
+  `savedMediaOf`): a video is named with its place, `canari-video-<day>-<id>-2.mov`, so two videos of one
+  post differ; a picture keeps the name it was posted under, else `canari-photo-...`.
 - Pinned by `reelViewerNav.test.ts`, `fullScreenPost.test.ts`, `saveReel.test.ts` and
   `ReelViewer.carousel.svelte.test.ts` (the swipes, the per-post memory, the players, the
   preloads and the next post's kept preload, the keys and buttons, the mouse drag, its swallowed

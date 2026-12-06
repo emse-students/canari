@@ -55,7 +55,7 @@
     onSend?: () => void;
     /**
      * The reel's own tools, under the send (user, 2026-10-23): the save (`ReelSaveButton`, the
-     * caller's) and then THE SOUND, drawn here when `sound` is set. Not on a photo page.
+     * caller's, a picture's included since 2026-11-26), then the information button, then THE SOUND, drawn here when `sound` is set.
      */
     tools?: Snippet;
     /** Draws the sound button, the app's one answer (`videoSound`), under `tools`. */

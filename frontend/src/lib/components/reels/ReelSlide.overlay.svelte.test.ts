@@ -157,7 +157,7 @@ it('a single tap never pauses the video, and a press held still does', () => {
 it('a tap on a control of the overlay (the rail, the caption toggle, the author) never flips it', () => {
   const { target, onToggleOverlay } = mountSlide({});
   for (const el of target.querySelectorAll<HTMLElement>(
-    '[data-reel-rail] button:not([data-reel-save]), [data-reel-author], [data-video-controls]'
+    '[data-reel-rail] button:not([data-reel-save], [data-reel-info]), [data-reel-author], [data-video-controls]'
   )) {
     click(el);
   }
