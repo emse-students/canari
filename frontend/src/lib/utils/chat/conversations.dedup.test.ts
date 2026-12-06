@@ -1,4 +1,13 @@
 import { mergeDirectConversationDuplicates } from './conversations';
+import { registerFollowingOutbox } from '../../../test/groupFollowerFakes';
+// The outbox is the one follower of a re-key (`groupFollowers.ts`); with none registered the merge
+// keeps every duplicate it could not move queued entries off.
+let unregisterOutbox: () => void = () => undefined;
+beforeEach(() => {
+  unregisterOutbox = registerFollowingOutbox();
+});
+afterEach(() => unregisterOutbox());
+
 import type { ConversationMeta } from '$lib/db/types';
 import type { IStorage } from '$lib/db/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';

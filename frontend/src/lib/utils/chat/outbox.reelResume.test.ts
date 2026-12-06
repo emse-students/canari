@@ -237,6 +237,8 @@ function life(w: World, opts: LifeOptions = {}) {
       k: string
     ) => live(() => s.saveReelTake(t, sends, k)),
     getOutboxQueue: (k: string) => live(() => s.getOutboxQueue(k)),
+    getOutboxEntryGroup: (id: string) => live(() => s.getOutboxEntryGroup(id)),
+    getOwedRekeys: () => live(() => s.getOwedRekeys()),
     getReelTakeRecords: (k: string) => live(() => s.getReelTakeRecords(k)),
     getOutboxEntry: (id: string, k: string, o?: { withFile?: boolean }) =>
       live(async () => {

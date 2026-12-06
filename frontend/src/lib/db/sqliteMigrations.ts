@@ -374,6 +374,19 @@ export const DELETED_CONVERSATIONS_TABLE_STATEMENT = `
         `;
 
 /**
+ * The DM re-keys whose queued outbox entries are not all moved yet (`IStorage.recordOwedRekey`): one
+ * row per old group, so concurrent writers never lose each other's. Created by every open, fresh or
+ * not, like `deleted_conversations`; the file is the account's, so it goes with it.
+ */
+export const OWED_REKEYS_TABLE_STATEMENT = `
+            CREATE TABLE IF NOT EXISTS owed_rekeys (
+                from_id TEXT PRIMARY KEY,
+                to_id TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0
+            )
+        `;
+
+/**
  * The v18 column of `messages`: `rev`, the row's revision, raised by EVERY write - the compare half
  * of the compare-and-set every rewrite goes through (`messageCas.ts`). An existing row starts at 0.
  * Returns `null` when the column is there (a fresh file has it from `CREATE TABLE`), so the step is a

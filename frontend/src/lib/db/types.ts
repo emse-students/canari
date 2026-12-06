@@ -621,6 +621,14 @@ export type ParkedCause = 'server_error' | 'not_now';
  * ONE ROW PER GROUP, keyed on `groupId`: a second delete of the same group is the same decision, and
  * re-recording it must not queue a second call.
  */
+/** A DM re-key whose queued entries are not all moved yet (`IStorage.recordOwedRekey`). */
+export interface OwedRekey {
+  fromId: string;
+  toId: string;
+  /** Redo passes that ended without finishing it - the durable fact a long-owed record is reported from. */
+  attempts: number;
+}
+
 export interface PendingGroupExit {
   /** MLS groupId of the group being left or deleted. Primary key. */
   groupId: string;
@@ -889,8 +897,9 @@ export interface IStorage {
   /**
    * Whether this device deleted `id` and has not been in it since - the durable fact that tells a
    * native mirror line naming a conversation the member REMOVED from one naming a conversation not
-   * stored YET (a Welcome in flight). Optional: only the SQLite store, the one the native mirror runs
-   * beside, keeps it; absent reads as "not deleted".
+   * stored YET (a Welcome in flight), and that lets the outbox withdraw a deleted conversation's queued
+   * entries. Kept by both stores (IndexedDB as a `storeMeta` record); optional only for test doubles,
+   * where absent reads as "not deleted".
    */
   wasConversationDeleted?(id: string): Promise<boolean>;
   /** Delete all messages (and the mutations awaiting them) for a conversation, keeping its metadata row. */
@@ -1250,6 +1259,42 @@ export interface IStorage {
    * so a late patch never resurrects a withdrawn or sent row.
    */
   updateOutboxEntry(id: string, patch: Partial<OutboxEntry>, deviceKeyB64: string): Promise<void>;
+  /**
+   * The group a queued entry is CURRENTLY addressed to, read from its clear column alone (no payload
+   * decode, no decryption): `null` when no such row stands. What a send lane re-checks, with no await
+   * after it, before it claims the wire - a re-key moves entries and a removal deletes them from any
+   * tab, and neither waits for a lane.
+   */
+  getOutboxEntryGroup(id: string): Promise<string | null>;
+  /**
+   * Re-addresses every queued entry of group `fromId` to `toId`, ATOMICALLY (one statement on SQLite,
+   * one readwrite transaction on IndexedDB), clearing each one's held clock (`nextAttemptAt: 0`) so
+   * the next flush sends it. The clear columns carry the group and the payload names none, so nothing
+   * is decrypted and the entries keep their order (`sentAt` is untouched). The sibling of
+   * {@link moveMessages} for a DM re-keyed onto another group; idempotent - a second call finds
+   * nothing under `fromId`. A reel take's own `sends[].conversationId` is inside its payload and is
+   * rewritten by the outbox (`withTakeLock`).
+   *
+   * @returns the ids of the entries that were under `fromId`, in queue order
+   */
+  moveOutboxEntries(fromId: string, toId: string): Promise<string[]>;
+  /**
+   * Notes that the queued entries of group `fromId` are OWED to group `toId` (a DM re-keyed onto it):
+   * ONE record per `fromId`, so two writers recording different groups cannot lose each other's
+   * (a read-modify-write of a single blob did). Re-recording the same pair keeps its attempt count; a
+   * new target resets it. Dropped by {@link settleOwedRekey} once the move landed.
+   */
+  recordOwedRekey(fromId: string, toId: string): Promise<void>;
+  /** Every re-key still owed, with how many redo passes have not finished it. */
+  getOwedRekeys(): Promise<OwedRekey[]>;
+  /** Counts one redo pass that did not finish `fromId`'s re-key; returns the new count (0 if no record). */
+  bumpOwedRekeyAttempts(fromId: string): Promise<number>;
+  /**
+   * Drops the owed re-key of `fromId` - COMPARE-AND-DELETE: only where the stored target is still
+   * `toId`, so a pass that finished `A -> B` never erases a newer `A -> C` recorded meanwhile. Resolves
+   * whether it deleted.
+   */
+  settleOwedRekey(fromId: string, toId: string): Promise<boolean>;
   /** Remove a queued entry (after a confirmed send or a permanent failure). */
   deleteOutboxEntry(id: string): Promise<void>;
 

@@ -21,6 +21,7 @@ import type {
   MessageRowStanding,
   OutboxEntry,
   PageKey,
+  OwedRekey,
   PendingGroupExit,
   SealedPayload,
   SealedPayloadSwap,
@@ -103,6 +104,17 @@ const IDB_SCHEMA_VERSION = 16;
 
 /** The key/value store the message store's incarnation lives in (v16, `storeIncarnation.ts`). */
 const STORE_META = 'storeMeta';
+/**
+ * The `storeMeta` key prefix of a conversation this device DELETED (`wasConversationDeleted`): the
+ * durable "deleted here" fact the outbox's lane pass reads. A record, not a store, so no schema
+ * upgrade: `storeMeta` already exists on every database since v16.
+ */
+const DELETED_CONVERSATION_PREFIX = 'deleted-conversation:';
+/**
+ * The `storeMeta` key prefix of a DM re-key whose queued entries are not all moved (`recordOwedRekey`):
+ * one record per old group, `{ key, toId, attempts }`, so concurrent writers never lose each other's.
+ */
+const OWED_REKEY_PREFIX = 'owed-rekey:';
 
 /**
  * THE `messages` STORE IS KEYED BY ITS CONVERSATION (v15): a stored message is the pair
@@ -964,8 +976,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Upsert a conversation metadata row (uses IndexedDB put, which overwrites existing keys). */
   async saveConversation(conv: ConversationMeta): Promise<void> {
-    return this.transact('conversations', 'readwrite', (tx, resolve, reject) => {
+    return this.transact(['conversations', STORE_META], 'readwrite', (tx, resolve, reject) => {
       const store = tx.objectStore('conversations');
+      this.clearDeletedMarkInTransaction(tx, conv);
       if (typeof conv.localReadSeed === 'number') {
         store.put(conv);
       } else {
@@ -1095,13 +1108,32 @@ export class IndexedDbStorage implements IStorage {
     });
   }
 
+  /**
+   * A row written for a conversation that is not `removed` ends its "deleted here" mark: the member
+   * is in it again. The `removed` stub keeps it, as in the SQLite store.
+   */
+  private clearDeletedMarkInTransaction(tx: IDBTransaction, conv: ConversationMeta): void {
+    if (conv.lifecycle === 'removed') return;
+    tx.objectStore(STORE_META).delete(DELETED_CONVERSATION_PREFIX + conv.id);
+  }
+
+  /** See {@link IStorage.wasConversationDeleted}. */
+  async wasConversationDeleted(id: string): Promise<boolean> {
+    return this.transact<boolean>(STORE_META, 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore(STORE_META).get(DELETED_CONVERSATION_PREFIX + id);
+      req.onsuccess = () => resolve(req.result !== undefined);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
   /** Delete the conversation row and cascade-delete all associated messages via the byConversation index. */
   async deleteConversation(id: string): Promise<void> {
     return this.transact(
-      ['conversations', 'messages', PENDING_MUTATIONS],
+      ['conversations', 'messages', PENDING_MUTATIONS, STORE_META],
       'readwrite',
       (tx, resolve, reject) => {
         tx.objectStore('conversations').delete(id);
+        tx.objectStore(STORE_META).put({ key: DELETED_CONVERSATION_PREFIX + id, value: true });
         this.deleteMessagesInTransaction(tx, id);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
@@ -2127,10 +2159,13 @@ export class IndexedDbStorage implements IStorage {
 
   /** Non-destructive insert: write the conversation only if no row with this id already exists. */
   async mergeConversation(conv: ConversationMeta): Promise<void> {
-    return this.transact('conversations', 'readwrite', (tx, resolve, reject) => {
+    return this.transact(['conversations', STORE_META], 'readwrite', (tx, resolve, reject) => {
       // `add` throws ConstraintError when the key already exists; `put` would overwrite.
       const req = tx.objectStore('conversations').add(conv);
-      req.onsuccess = () => resolve();
+      req.onsuccess = () => {
+        this.clearDeletedMarkInTransaction(tx, conv);
+        resolve();
+      };
       req.onerror = (e) => {
         const err = (e.target as IDBRequest).error;
         if (err?.name === 'ConstraintError') {
@@ -2461,6 +2496,119 @@ export class IndexedDbStorage implements IStorage {
       return;
     }
     if (outboxBlobReleased(merged)) await deleteOutboxBlobQuietly(this.blobs, id);
+  }
+
+  /** See {@link IStorage.getOutboxEntryGroup}. */
+  async getOutboxEntryGroup(id: string): Promise<string | null> {
+    return this.transact<string | null>('outbox', 'readonly', (tx, resolve, reject) => {
+      const req = tx.objectStore('outbox').get(id);
+      req.onsuccess = () =>
+        resolve(
+          req.result ? String((req.result as { conversationId: string }).conversationId) : null
+        );
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** See {@link IStorage.moveOutboxEntries}: every row of the group in ONE readwrite transaction. */
+  async moveOutboxEntries(fromId: string, toId: string): Promise<string[]> {
+    if (fromId === toId) return [];
+    return this.transact<string[]>('outbox', 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore('outbox');
+      const req = store.index('byConversation').getAll(IDBKeyRange.only(fromId));
+      const moved: Array<{ id: string; sentAt: number }> = [];
+      req.onsuccess = () => {
+        for (const row of req.result as any[]) {
+          store.put({ ...row, conversationId: toId, nextAttemptAt: 0 });
+          moved.push({ id: String(row.id), sentAt: Number(row.sentAt) });
+        }
+      };
+      tx.oncomplete = () =>
+        resolve(
+          moved
+            .sort((a, b) => a.sentAt - b.sentAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .map((m) => m.id)
+        );
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  /** See {@link IStorage.recordOwedRekey}: ONE record per old group, in one transaction. */
+  async recordOwedRekey(fromId: string, toId: string): Promise<void> {
+    if (!fromId || !toId || fromId === toId) return;
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<void>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId?: string; attempts?: number } | undefined;
+        store.put({ key, toId, attempts: held?.toId === toId ? (held.attempts ?? 0) : 0 });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  /** See {@link IStorage.getOwedRekeys}. */
+  async getOwedRekeys(): Promise<OwedRekey[]> {
+    return this.transact<OwedRekey[]>(STORE_META, 'readonly', (tx, resolve, reject) => {
+      const req = tx
+        .objectStore(STORE_META)
+        .getAll(
+          IDBKeyRange.bound(OWED_REKEY_PREFIX, `${OWED_REKEY_PREFIX}` + String.fromCharCode(0xffff))
+        );
+      req.onsuccess = () =>
+        resolve(
+          (req.result as Array<{ key: string; toId: string; attempts: number }>)
+            .map((r) => ({
+              fromId: r.key.slice(OWED_REKEY_PREFIX.length),
+              toId: String(r.toId),
+              attempts: Number(r.attempts ?? 0),
+            }))
+            .sort((a, b) => (a.fromId < b.fromId ? -1 : a.fromId > b.fromId ? 1 : 0))
+        );
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** See {@link IStorage.bumpOwedRekeyAttempts}: get and put in ONE readwrite transaction. */
+  async bumpOwedRekeyAttempts(fromId: string): Promise<number> {
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<number>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      let attempts = 0;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId: string; attempts?: number } | undefined;
+        if (!held) return;
+        attempts = (held.attempts ?? 0) + 1;
+        store.put({ ...held, key, attempts });
+      };
+      tx.oncomplete = () => resolve(attempts);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  /** See {@link IStorage.settleOwedRekey}. */
+  async settleOwedRekey(fromId: string, toId: string): Promise<boolean> {
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<boolean>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      let deleted = false;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId?: string } | undefined;
+        if (held?.toId !== toId) return;
+        store.delete(key);
+        deleted = true;
+      };
+      tx.oncomplete = () => resolve(deleted);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
 
   /**
@@ -2924,11 +3072,20 @@ export class IndexedDbStorage implements IStorage {
         'distributionGroups',
         'feedPages',
         PENDING_MUTATIONS,
+        STORE_META,
       ],
       'readwrite'
     );
     const done = idbCommitted(tx);
     try {
+      // The conversations this account deleted go with it (see the SQLite twin); the rest of
+      // `storeMeta` (the messages incarnation) stays.
+      tx.objectStore(STORE_META).delete(
+        IDBKeyRange.bound(DELETED_CONVERSATION_PREFIX, `${DELETED_CONVERSATION_PREFIX}\uffff`)
+      );
+      tx.objectStore(STORE_META).delete(
+        IDBKeyRange.bound(OWED_REKEY_PREFIX, OWED_REKEY_PREFIX + String.fromCharCode(0xffff))
+      );
       tx.objectStore('conversations').clear();
       tx.objectStore('messages').clear();
       tx.objectStore('outbox').clear();

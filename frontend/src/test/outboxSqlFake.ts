@@ -86,6 +86,22 @@ export function fakeOutboxSql() {
       return { rowsAffected: 1 };
     },
     async select(sql: string, params: any[] = []) {
+      if (sql.includes('FROM owed_rekeys')) return [];
+      if (sql.includes('SELECT conversation_id FROM outbox WHERE id')) {
+        const r = rows.get(params[0]);
+        return r ? [{ conversation_id: r.conversation_id }] : [];
+      }
+      if (sql.includes('UPDATE outbox SET conversation_id = $2, next_attempt_at = 0')) {
+        // `moveOutboxEntries`: ONE statement re-addresses the group and names the rows it moved.
+        const moved: Array<{ id: string; sent_at: number }> = [];
+        for (const row of rows.values()) {
+          if (row.conversation_id !== params[0]) continue;
+          row.conversation_id = params[1];
+          row.next_attempt_at = 0;
+          moved.push({ id: row.id, sent_at: row.sent_at });
+        }
+        return moved;
+      }
       if (sql.includes('SELECT id FROM outbox WHERE id')) {
         return rows.has(params[0]) ? [{ id: params[0] }] : [];
       }
