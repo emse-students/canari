@@ -25,9 +25,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const BUILD = join(ROOT, 'build');
-const VERSION_FILE = join(BUILD, '_app', 'version.json');
-const IMMUTABLE = join(BUILD, '_app', 'immutable');
+/**
+ * Where the CLIENT half lands follows the adapter, which `kit.config.js` picks from `BUILD_WEB`:
+ * adapter-node (the web deploy, CI's `frontend-build`) writes it under `build/client`, adapter-static
+ * (Tauri, a bare local build) at `build/` itself. Read from the same variable the config reads, never
+ * guessed from whichever directory exists: a stale `build/_app` from an earlier static build would
+ * otherwise be checked in place of the one just made.
+ */
+const CLIENT = process.env.BUILD_WEB ? join(ROOT, 'build', 'client') : join(ROOT, 'build');
+const VERSION_FILE = join(CLIENT, '_app', 'version.json');
+const IMMUTABLE = join(CLIENT, '_app', 'immutable');
 const WORKERS = join(IMMUTABLE, 'workers');
 /** The worker chunk's file name stem, as Vite names the `?sharedworker` entry. */
 const WORKER_STEM = 'mlsHost.sharedworker';
