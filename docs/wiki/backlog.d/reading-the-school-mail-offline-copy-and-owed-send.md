@@ -30,3 +30,5 @@ iPhone 12:
 in memory (a restart forgets it), and an upload lives 15 minutes; neither was measured on Partage. The
 replay is logged at WARN when it happens, so a duplicate report can be matched to it; an answer that
 cannot be read is never replayed alone, it is shown "Envoi incertain".
+
+**2026-12-06, `1.9.0-alpha.6`, Mi 9T: FAIL.** An offline cold start shows no Mail tab and "La boîte mail de l'école n'est pas encore ouverte"; it does not recover when the network returns. A fix is in progress in a separate PR (branch `fix/mail-offline-cold-start`).

@@ -127,8 +127,14 @@ interface NativeMailPorts {
      */
     fun clearNotices(gone: List<Long>): MailGroupSummary
 
-    /** The ladder's pause: ends at [ms], when a network comes back, or by throwing on a stop. */
+    /**
+     * The ladder's pause: ends at [ms], when a VALIDATED network arrived since the last
+     * [attemptStarting] (at once, even if it arrived before the pause began), or by throwing on a stop.
+     */
     fun pause(ms: Long)
+
+    /** An attempt (a sign-in, a wait) is about to run: a network arrival before it is served by it. */
+    fun attemptStarting() {}
 
     /** Throws [NativeStopped] when a stop was asked. */
     fun checkStopped()
@@ -174,6 +180,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
         try {
             while (true) {
                 ports.checkStopped()
+                ports.attemptStarting()
                 try {
                     signIn()
                     val created = waitSetOf(call(nativeCreateWaitSetRequest(account!!)))
@@ -184,6 +191,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
                     var seq = created.seq
                     while (true) {
                         val asked = ports.elapsedMs()
+                        ports.attemptStarting()
                         val answer = waitAnswerOf(call(nativeWaitSetRequest(created.id, seq)))
                         // After EVERY wait: a copy erased while the run waited ends it now, with no
                         // other word to the server - not at the next change.
@@ -396,10 +404,7 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             return
         }
         val summary = ports.clearNotices(check.cancel)
-        ports.log(
-            "recheck: checked ${shown.size}, cancelled ${check.cancel.size} (${check.cancel.joinToString(",")}) " +
-                "read, deleted or moved - summary ${if (summary == MailGroupSummary.CANCEL) "cancelled" else "kept"}",
-        )
+        ports.log(recheckCancelledLine(shown.size, check.cancel, summary))
     }
 
     /** Releases the wait set best effort after a stop (short timeouts), never after a forget. */
@@ -417,4 +422,22 @@ class NativeMailRun(private val ports: NativeMailPorts) {
             ports.log("the wait set was not released (${e.javaClass.simpleName}) - it lapses by itself")
         }
     }
+}
+
+/**
+ * The line a recheck that cancelled notices logs. It names WHICH summary it speaks of: the group
+ * summary (`canari_mail_group`, the stack's header) is not the flood notice (`canari_mail_summary`,
+ * the one-notice stand-in for a flood), and a reader seeing "summary cancelled" while the flood notice
+ * stayed on screen (owner's reading, 2026-12-06) took the line for a lie. [summary] CANCEL means the
+ * list is now empty: the group summary went, and so did the flood notice when one stood.
+ */
+fun recheckCancelledLine(checked: Int, cancelled: List<Long>, summary: MailGroupSummary): String {
+    val ids = cancelled.joinToString(",")
+    val stillUnread = checked - cancelled.size
+    val tail = if (summary == MailGroupSummary.CANCEL) {
+        "none of its mails is unread in the inbox: group summary cancelled, flood notice cancelled if one stood"
+    } else {
+        "group summary kept, flood notice kept if one stands ($stillUnread of $checked still unread)"
+    }
+    return "recheck: checked $checked, cancelled ${cancelled.size} ($ids) read, deleted or moved - $tail"
 }

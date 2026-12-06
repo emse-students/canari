@@ -356,6 +356,45 @@ fun nativeBaselineOf(page: NativeInboxPage): Long =
 fun nativeNextHighest(cursor: NativeCursor, above: List<NativeInboxItem>): Long =
     above.mapNotNull { nativeItemNumber(it.id) }.fold(cursor.highest) { top, n -> maxOf(top, n) }
 
+/**
+ * THE NETWORK'S RETURN AS DURABLE STATE, NOT A SIGNAL (2026-12-06, owner's mail reading on the Mi 9T).
+ * The wifi came back 3 ms AFTER a failed attempt and BEFORE its pause began: a bare `signalAll` on the
+ * pause's condition reached nobody, and the run slept its whole 128 s backoff on a network that was
+ * already up. So the callback RECORDS that a validated network arrived ([onValidated]) and the pause
+ * READS it ([takePending]) before it waits, whichever came first.
+ *
+ * - Only the VALIDATED edge counts: `onAvailable` fires before the network can resolve a name
+ *   (`isAndroidValidated = false` in the same log), and a retry on it fails again and lengthens the ladder.
+ * - Only the edge counts, so a capability change on a network that stays validated never cuts a
+ *   backoff short: the ladder stays for failures WITH a network (a server fault, a refused session).
+ * - [attemptStarting] clears it: an arrival before the attempt that is about to run is already served by it.
+ *
+ * Pure (no Android), held by `NativeMailWatchTest`.
+ */
+class NetworkWake {
+    private var validated = false
+    private var pending = false
+
+    /** A callback said whether the default network is validated now; returns whether that is a new arrival. */
+    @Synchronized
+    fun onValidated(now: Boolean): Boolean {
+        val arrived = now && !validated
+        validated = now
+        if (arrived) pending = true
+        return arrived
+    }
+
+    /** Whether a validated network arrived since the last attempt started; consumes the answer. */
+    @Synchronized
+    fun takePending(): Boolean = pending.also { pending = false }
+
+    /** An attempt is about to run: whatever arrived before it is served by it. */
+    @Synchronized
+    fun attemptStarting() {
+        pending = false
+    }
+}
+
 /** The page's `retryDelayMs`: 2 s, doubling, at most 5 min. A RATE bound only. */
 fun nativeRetryDelayMs(failures: Int): Long {
     val exp = (failures - 1).coerceIn(0, 20)
