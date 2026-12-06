@@ -5091,10 +5091,17 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   that costs is what the live path already states for those events: a kill between a checkpoint and
   the end write loses that notice or bundle row here, and the reconcile re-asks it. A notice keeps its
   server time, so its place among the page's rows does not move.
-- **A walk that throws after decrypting in place still writes its buffers** (`catch`): the advance is
-  live, so the rows are written, the marks may follow, and the next replay skips those rows. If that
-  write fails, the buffer stays registered: every checkpoint retries it first and is refused until it
-  lands, and the first that stores it unregisters it.
+- **A walk that throws after decrypting still writes its buffers** (`catch`, any session - a worker's
+  advance is handed over at `finish`): the rows are written, the marks may follow, and the next replay
+  skips those rows. If that write fails, the buffer is registered (or stays so): every checkpoint
+  retries it first and is refused until it lands, and the first that stores it unregisters it.
+- **The mutations and the conversation row are rows too** (review of #4505). The post-save pass (an
+  edit, a deletion, a reaction, a bundle's patch onto a stored row) logged a failed write and went on,
+  and the conversation row carrying the replayed read watermarks and floor was saved with its failure
+  swallowed: the next checkpoint exported past both. A failed post-save pass is now said at ERROR and
+  THROWN, and the conversation save is tracked until it lands (`conversationUnsaved`: memory already
+  holds the merge, so a retry has nothing left to merge and must still write it). Either failure
+  fails the write, which the item above keeps for the checkpoints.
 - **The observer loops iterate a snapshot** (`holdRowsForExport`, `endBulkIngest`): a buffer unregisters
   itself from inside its own hold, and a splice during the loop would skip the observer after it.
 
@@ -5110,8 +5117,9 @@ as every row hold does.
 - `history.inPlaceRowsBeforeRatchet.test.ts`: a checkpoint mid-walk stores the decrypted page's rows
   before it exports; a checkpoint asked while the page decrypts waits for it; a notice whose name
   lookup hangs holds no checkpoint and still lands; a walk that throws writes what it decrypted; a
-  worker session takes no mark and registers nothing. Each case was mutation-checked against the
-  line it pins.
+  worker session takes no mark and registers nothing; a failed post-save pass, and a conversation
+  save that failed, stay registered until a checkpoint stores them; a worker walk whose write fails
+  registers its buffers too. Each case was mutation-checked against the line it pins.
 - `BaseMlsService.rowsBeforeRatchet.test.ts`, "addRowBuffer": stored after the owed rows and before
   the export; a failing buffer refuses at `rows`; a buffer that unregisters itself skips no observer.
 - `mlsDecryptSession.test.ts`: the sequential session says it advances the live state.

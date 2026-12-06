@@ -49,6 +49,14 @@ const text = (messageId: string): MlsBatchProcessResult => ({
   ok: true,
   plaintext: encodeAppMessage({ ...mkText(`body ${messageId}`), messageId }),
 });
+const systemFrame = (event: string, data: object, messageId: string): MlsBatchProcessResult => ({
+  ok: true,
+  plaintext: encodeAppMessage({
+    ...mkSystem(event, JSON.stringify(data)),
+    messageId,
+    sentAt: 1786655250941,
+  }),
+});
 const departure = (): MlsBatchProcessResult => ({
   ok: true,
   plaintext: encodeAppMessage({
@@ -111,10 +119,36 @@ function startWalk(opts: {
   pageRows: ReturnType<typeof archiveRow>[];
   decryptPage: () => Promise<MlsBatchProcessResult[]>;
   advancesLiveState: boolean;
+  /** A message the conversation shows and the store holds before the walk. */
+  shown?: boolean;
+  saveConversation?: (contactName: string) => Promise<void>;
 }) {
   const ledger = new RowsOwedLedger();
   const buffers: Array<() => Promise<void>> = [];
   const { rows, storage } = fakeStore();
+  let conversation: unknown = undefined;
+  if (opts.shown) {
+    rows.set('m-0', {
+      id: 'm-0',
+      conversationId: GROUP,
+      senderId: 'peer',
+      content: 'hello',
+      timestamp: 1786655250000,
+    } as StoredMessage);
+    conversation = {
+      id: GROUP,
+      name: 'peer',
+      messages: [
+        {
+          id: 'm-0',
+          senderId: 'peer',
+          content: 'hello',
+          timestamp: new Date(1786655250000),
+          isOwn: false,
+        },
+      ],
+    };
+  }
   const nextPage = deferred<HistoryPage>();
   const oweRow = vi.fn(() => ledger.owe());
   const addRowBuffer = vi.fn((store: () => Promise<void>) => {
@@ -143,8 +177,11 @@ function startWalk(opts: {
     userId: USER,
     deviceKey: () => 'device-key',
     storage: storage as never,
-    getConversation: () => undefined,
-    setConversation: () => undefined,
+    getConversation: () => conversation as never,
+    setConversation: (_name, next) => {
+      conversation = next;
+    },
+    ...(opts.saveConversation ? { saveConversation: opts.saveConversation } : {}),
     messageReactions: new ReactionsByConversation(),
     log: () => undefined,
     primedFirstPage: { rows: opts.pageRows, head: HEAD },
@@ -159,7 +196,18 @@ function startWalk(opts: {
       release();
     }
   };
-  return { walk, nextPage, checkpoint, buffers, rows, ledger, oweRow, addRowBuffer, decryptPage };
+  return {
+    walk,
+    nextPage,
+    checkpoint,
+    buffers,
+    rows,
+    storage,
+    ledger,
+    oweRow,
+    addRowBuffer,
+    decryptPage,
+  };
 }
 
 beforeEach(() => {
@@ -273,5 +321,82 @@ describe('a walk decrypting in place - rows before ratchet', () => {
     expect(w.oweRow).not.toHaveBeenCalled();
     expect(w.addRowBuffer).not.toHaveBeenCalled();
     expect(w.rows.has('m-1')).toBe(true);
+  });
+});
+
+/**
+ * THE POST-SAVE PASS AND THE CONVERSATION ROW ARE ROWS TOO (review of #4505): a deletion, an edit, a
+ * reaction or a read watermark the walk replayed is the effect of a frame whose advance the state
+ * holds. Their write used to be logged and dropped - the walk went on, and the next checkpoint
+ * exported past them. A failure now keeps the walk's buffers registered with every checkpoint, which
+ * retries them first and is refused until they land.
+ */
+describe('a walk whose mutations or conversation row could not be written', () => {
+  it('keeps a failed post-save pass for the checkpoints, and the next one stores it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: true,
+      shown: true,
+    });
+    const merge = w.storage.mergeMessages.getMockImplementation()!;
+    w.storage.mergeMessages
+      .mockRejectedValueOnce(new Error('store busy'))
+      .mockRejectedValueOnce(new Error('store busy'));
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.rows.get('m-0')?.isDeleted).toBeFalsy();
+    expect(w.buffers).toHaveLength(1);
+
+    w.storage.mergeMessages.mockImplementation(merge);
+    await w.checkpoint();
+
+    expect(w.rows.get('m-0')?.isDeleted).toBe(true);
+    expect(w.buffers).toHaveLength(0);
+  });
+
+  it('saves a merged read state until the save lands, though memory already holds it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const saveConversation = vi
+      .fn<(contactName: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('store busy'))
+      .mockRejectedValueOnce(new Error('store busy'))
+      .mockResolvedValue(undefined);
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('read_receipt', { messageIds: ['m-0'] }, 'rr-1')],
+      advancesLiveState: true,
+      shown: true,
+      saveConversation,
+    });
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    expect(w.buffers).toHaveLength(1);
+
+    await w.checkpoint();
+
+    expect(saveConversation).toHaveBeenCalledTimes(3);
+    expect(w.buffers).toHaveLength(0);
+  });
+
+  it('a worker walk whose write fails registers its buffers too: the install hands its advance over', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [systemFrame('delete_message', { messageId: 'm-0' }, 'del-1')],
+      advancesLiveState: false,
+      shown: true,
+    });
+    w.storage.mergeMessages.mockRejectedValue(new Error('store closed'));
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.buffers).toHaveLength(1);
+    await expect(w.checkpoint()).rejects.toThrow('store closed');
   });
 });

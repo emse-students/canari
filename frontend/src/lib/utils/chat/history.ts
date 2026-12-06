@@ -928,6 +928,17 @@ export async function replayConversationHistory(params: {
     unregisterRows?.();
     unregisterRows = null;
   };
+  /**
+   * Registers the walk's buffers with every checkpoint (`IMlsService.addRowBuffer`), once: each
+   * checkpoint stores them before it exports, and the first that stores them after the walk ended
+   * unregisters them.
+   */
+  const registerRowBuffer = (): void => {
+    unregisterRows ??= mlsService.addRowBuffer(async () => {
+      await writeWalkRows();
+      if (walkEnded) releaseRowBuffer();
+    });
+  };
   try {
     // Incremental fetch: only retrieve messages after the last processed stream ID.
     // This avoids re-delivering messages whose ratchet keys have already been consumed
@@ -1113,6 +1124,8 @@ export async function replayConversationHistory(params: {
     let rowsWrittenUpTo = 0;
     let walkedSettledUpTo = 0;
     let rowsRewriteEpoch = 0;
+    /** The conversation-level state merged into memory and not saved yet. */
+    let conversationUnsaved = false;
     /**
      * ONE WRITE OF WHAT THE WALK HOLDS AND HAS NOT WRITTEN: the queued rows, the conversation-level
      * state, the post-save mutation pass, then the deferred mutations. Idempotent - a row written
@@ -1206,8 +1219,14 @@ export async function replayConversationHistory(params: {
             ...(mergedServerWatermarks ? { serverReadWatermarks: mergedServerWatermarks } : {}),
             ...(mergedFloor !== null ? { historyFloor: mergedFloor } : {}),
           });
-          await saveConversation?.(contactName).catch(() => {});
+          conversationUnsaved = true;
         }
+      }
+      // SAVED UNTIL IT LANDS: memory already holds the merge, so a retry finds nothing to merge and
+      // must still write it. A failure is thrown - a checkpoint is refused at `rows` until it lands.
+      if (conversationUnsaved && saveConversation) {
+        await saveConversation(contactName);
+        conversationUnsaved = false;
       }
 
       // One post-save pass: what a replayed bundle may change, then reactions, deletions and edits,
@@ -1243,11 +1262,15 @@ export async function replayConversationHistory(params: {
             deviceKey()
           );
         } catch (err) {
-          console.warn(
+          // THROWN, NOT SWALLOWED (rows before ratchet): these mutations are the effect of frames
+          // whose advance the state holds, so the write that failed is retried - by every checkpoint,
+          // which is refused at `rows` until it lands - and never exported past.
+          console.error(
             `[HISTORY] The post-save mutation pass failed for ${id.slice(0, 8)} - ` +
               `${reactionUpdates.size} reaction, ${deletedMessages.size} delete and ` +
-              `${editedMessages.size} edit update(s) replayed from the archive were not stored: ${String(err)}`
+              `${editedMessages.size} edit update(s) replayed from the archive are not stored yet: ${String(err)}`
           );
+          throw err;
         }
       }
 
@@ -1274,12 +1297,7 @@ export async function replayConversationHistory(params: {
      */
     const openSession = async (): Promise<MlsDecryptSession> => {
       const opened = await mlsService.createDecryptSession(id);
-      if (opened.advancesLiveState) {
-        unregisterRows = mlsService.addRowBuffer(async () => {
-          await writeWalkRows();
-          if (walkEnded) releaseRowBuffer();
-        });
-      }
+      if (opened.advancesLiveState) registerRowBuffer();
       return opened;
     };
 
@@ -1878,16 +1896,19 @@ export async function replayConversationHistory(params: {
     settlePage();
     // Non-blocking: log the error and continue so other conversations still load
     log(`[WARN] History replay failed for ${contactName}: ${String(err)}`);
-    if (unregisterRows) {
-      // ROWS BEFORE RATCHET: the pages decrypted in place are in the live state, so what they left in
-      // the buffers is written now - the marks may then follow, and the next replay skips those rows.
+    if (session) {
+      // ROWS BEFORE RATCHET: what the walk decrypted is (in place) or is about to be (a worker's
+      // install at `finish`) in the live state, so what it left in the buffers is written now - the
+      // marks may then follow, and the next replay skips those rows. A write that fails stays
+      // registered with every checkpoint, which stores it first and is refused until it lands.
       try {
         await writeWalkRows();
         releaseRowBuffer();
         walkRowsWritten = true;
       } catch (writeErr) {
+        registerRowBuffer();
         console.error(
-          `[HISTORY] ${id.slice(0, 8)}... the rows of a walk decrypted in place could not be written - ` +
+          `[HISTORY] ${id.slice(0, 8)}... the rows and mutations of the walk could not be written - ` +
             `kept for the checkpoints, each of which stores them first and is refused until they are: ${String(writeErr)}`
         );
       }
