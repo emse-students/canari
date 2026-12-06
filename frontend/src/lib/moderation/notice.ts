@@ -11,9 +11,9 @@ import type { ReportReason } from './reasons';
  * bell's `moderation_notice`, in-app only.
  */
 
-export type ModerationNoticeAction = 'hidden' | 'deleted' | 'muted';
-export type ModerationNoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
-export type ModerationNoticePlaceKind = 'platform' | 'bde' | 'institution';
+type ModerationNoticeAction = 'hidden' | 'deleted' | 'muted';
+type ModerationNoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
+type ModerationNoticePlaceKind = 'platform' | 'bde' | 'institution';
 
 /** The facts a `moderation_notice` row stores in `meta`. */
 export interface ModerationNoticeMeta {
