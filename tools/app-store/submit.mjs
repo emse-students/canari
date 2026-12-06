@@ -803,7 +803,7 @@ export class ApiError extends Error {
  * @type {(mint: () => string) => (method: string, path: string, body?: unknown,
  *   opts?: {appleRefusesDuplicate?: boolean}) => Promise<any>}
  */
-const client =
+export const client =
   (mint) =>
   async (method, path, body, opts = {}) => {
     const { appleRefusesDuplicate = false } = opts;
