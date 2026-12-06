@@ -131,6 +131,10 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // A device's demotion of its own seat at a stamp the seat has since left (a join reported in
   // between) - read by `answeredBySeat` (`recovery.ts`), which asks again on its cadence; never worded.
   'SEAT_CHANGED',
+  // A device purge that met a concurrent seat change rolled back whole, nothing done: the device
+  // panel keeps the row listed for the user's retry, a PIN reset reads the 4xx as a refusal and
+  // rolls its stage back, the visitor-end outbox retries; no screen words it.
+  'DEVICE_PURGE_CONTENDED',
 ];
 
 /** Every code {@link describeRefusalCode} words. */

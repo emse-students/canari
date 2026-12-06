@@ -61,7 +61,7 @@ export class GroupMembershipInterval {
    * **WHY IT IS HERE, AND NOT READ FROM THE DEVICE ROWS** (review of #2226). A commit can admit an
    * invitee's device days before their enrolment opens this row (added = arrived, see
    * `withheldWindows`), and that device row was the only record of the real arrival. Revoking the
-   * device (`purgeDeviceFootprint`) deletes its rows, so the arrival moved later and the person's
+   * device (`purgeDeviceFootprintRows`) deletes its rows, so the arrival moved later and the person's
    * next device lost the span between the two. Copied here at enrolment, the arrival is a fact a
    * purge cannot reach.
    *

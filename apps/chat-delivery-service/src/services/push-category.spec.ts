@@ -173,7 +173,17 @@ describe('CATEGORY_MIN_CLIENT', () => {
       false
     );
     expect(categoriesNameableBy(undefined)).not.toContain('suggestions');
-    expect(categoriesNameableBy('1.6.10')).toEqual([...NOTIFICATION_CATEGORIES]);
+    // Moderation notices (decision 14) have their switch from 1.9.0: 1.6.10 names all the others.
+    expect(categoriesNameableBy('1.6.10')).toEqual(
+      NOTIFICATION_CATEGORIES.filter((c) => c !== 'moderation')
+    );
+    expect(categoriesNameableBy('1.9.0')).toEqual([...NOTIFICATION_CATEGORIES]);
+  });
+
+  it('gives the moderation notices a switch and NO push: no content key files under it', () => {
+    expect(NOTIFICATION_CATEGORIES).toContain('moderation');
+    expect(OPT_IN_CATEGORIES).not.toContain('moderation');
+    expect(effectiveDisabledCategories(null)).not.toContain('moderation');
   });
 
   it('names for each build what its settings screen drew (read from the release tags)', () => {

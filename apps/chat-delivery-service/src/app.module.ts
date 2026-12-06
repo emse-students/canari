@@ -35,6 +35,7 @@ import { UserDismissedGroup } from './entities/user-dismissed-group.entity';
 import { Group } from './entities/group.entity';
 import { PinVerifier } from './entities/pin-verifier.entity';
 import { PinResetAttempt } from './entities/pin-reset-attempt.entity';
+import { DeviceRoutesOwed } from './entities/device-routes-owed.entity';
 import { DeviceGroupMembership } from './entities/device-group-membership.entity';
 import { GroupInvite } from './entities/group-invite.entity';
 import { DeviceSignatureKey } from './entities/device-signature-key.entity';
@@ -111,6 +112,7 @@ class RedisShutdown implements OnModuleDestroy {
         Group,
         PinVerifier,
         PinResetAttempt,
+        DeviceRoutesOwed,
         DeviceGroupMembership,
         PushToken,
         RevokedDevice,

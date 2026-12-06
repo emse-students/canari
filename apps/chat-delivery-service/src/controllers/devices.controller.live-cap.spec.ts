@@ -65,15 +65,16 @@ describe('DevicesController - the cap counts live devices', () => {
       getRawOne: jest.fn(() => Promise.resolve({ n: '0' })),
     };
 
+    const keyPackageRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      createQueryBuilder: jest.fn(() => qb),
+    };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [DevicesController],
       providers: [
         {
           provide: getRepositoryToken(KeyPackage),
-          useValue: {
-            findOne: jest.fn().mockResolvedValue(null),
-            createQueryBuilder: jest.fn(() => qb),
-          },
+          useValue: keyPackageRepo,
         },
         { provide: getRepositoryToken(OneTimeKeyPackage), useValue: {} },
         { provide: getRepositoryToken(GroupMember), useValue: { find: jest.fn(() => []) } },
@@ -91,7 +92,15 @@ describe('DevicesController - the cap counts live devices', () => {
         // The key package row is written by ONE upsert statement (`upsertDeviceKeyPackage`).
         {
           provide: DataSource,
-          useValue: { query: jest.fn().mockResolvedValue([{ inserted: true }]) },
+          useValue: {
+            query: jest.fn().mockResolvedValue([{ inserted: true }]),
+            transaction: async (work: (m: unknown) => Promise<unknown>) =>
+              work({
+                query: jest.fn().mockResolvedValue([{ inserted: true }]),
+                // The cap is read through the transaction holding the enrolment lock.
+                getRepository: () => keyPackageRepo,
+              }),
+          },
         },
         { provide: MessagingService, useValue: {} },
         { provide: DeviceSignatureKeysService, useValue: { record: jest.fn() } },

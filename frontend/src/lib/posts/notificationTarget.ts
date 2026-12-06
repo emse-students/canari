@@ -189,6 +189,11 @@ export function notificationHref(
     case 'live_withdrawn':
     case 'live_reinstated':
       return null;
+    // A moderation notice (decision 14): a hidden post opens, READ-ONLY, for the person whose it is
+    // (`meta.openable`, written by the server only for that case); a deleted post or comment, or a
+    // mute, has nothing to open - `postId` is then a gone post or an account.
+    case 'moderation_notice':
+      return notif.meta?.openable === true ? postHref(notif.postId, null) : null;
     // The bookings' notices (WP-N): `postId` is the BOOKING, which has no page of its own - the
     // reader's bookings are listed on Reservations (a cancelled one there too, marked).
     case 'booking_cancelled':
@@ -268,6 +273,7 @@ export const KNOWN_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'live_suspended',
   'live_withdrawn',
   'live_reinstated',
+  'moderation_notice',
   'follow_request',
   'follow_accepted',
   'birthday',

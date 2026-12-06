@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { KeyPackage } from '../entities/key-package.entity';
 import { readKeyPackageLeaf } from '../utils/key-package-leaf';
@@ -39,12 +39,16 @@ export class DeviceSignatureKeysService {
    * before it reached a tree, and it did not look. MEASURED BEFORE REFUSED, 2026-09-29: every stored
    * package on both estates (production 38 525 over 870 devices, dev 38 177 over 857) parsed and
    * named its uploader, and every device carried exactly one key - so no shipped client trips it.
+   *
+   * `manager`, when given, is the caller's transaction (`register-device`, under the enrolment
+   * lock): the keys are written through it, never through a second pool connection.
    */
   async record(
     userId: string,
     deviceId: string,
     keyPackages: string[],
-    source: KeyPackageSource
+    source: KeyPackageSource,
+    manager?: EntityManager
   ): Promise<void> {
     const expected = `${userId}:${deviceId}`;
     const keys = new Set<string>();
@@ -71,7 +75,7 @@ export class DeviceSignatureKeysService {
       });
     }
 
-    const inserted = await this.keyRepo
+    const inserted = await (manager?.getRepository(DeviceSignatureKey) ?? this.keyRepo)
       .createQueryBuilder()
       .insert()
       .into(DeviceSignatureKey)

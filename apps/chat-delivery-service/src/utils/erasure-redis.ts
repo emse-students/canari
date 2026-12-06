@@ -120,6 +120,9 @@ export async function purgeErasedDmKeys(redis: Redis, userId: string): Promise<n
   return dmIds.length;
 }
 
+/** The prefix of every routing set: `group:members:<groupId>`. */
+const ROUTES_PREFIX = 'group:members:';
+
 /**
  * Every route of `userId` still in a routing set (`group:members:<g>`), by group - found with
  * `SSCAN MATCH` on the account's prefix, so no set is read whole.
@@ -131,11 +134,67 @@ export async function findRoutesOfUser(
   redis: Redis,
   userId: string
 ): Promise<Map<string, string[]>> {
-  const prefix = 'group:members:';
   const found = new Map<string, string[]>();
-  for (const key of await keysMatching(redis, `${prefix}*`)) {
+  for (const key of await keysMatching(redis, `${ROUTES_PREFIX}*`)) {
     const routes = await setMembersMatching(redis, key, devicesOf(userId));
-    if (routes.length > 0) found.set(key.slice(prefix.length), routes);
+    if (routes.length > 0) found.set(key.slice(ROUTES_PREFIX.length), routes);
+  }
+  return found;
+}
+
+/** Whose routes a lookup is for: one device of an account. */
+export interface RouteTarget {
+  userId: string;
+  deviceId: string;
+}
+
+/**
+ * The routes each of `targets` still holds, by target then by group - in ONE pass over the routing
+ * sets, whatever the number of targets.
+ *
+ * - `groupIds` given (the groups a purge's rows named, kept on its owed row): each target's exact
+ *   member is asked of each of those sets (`SISMEMBER`) - O(groups x targets), no set walked and no
+ *   keyspace scan. What a user's request (a PIN reset, its fence, a device delete) runs.
+ * - Otherwise the routing sets are listed ONCE (`SCAN MATCH group:members:*`) and each is walked
+ *   once, every member matched against all the targets together: the hourly GC's walk of a whole
+ *   table of owed rows costs one pass over the routing sets, not one per row.
+ *
+ * Only FOUND here: whether a route may go is decided under its group's seat lock
+ * (`MessagingService.withdrawUnseatedRoutes`).
+ */
+export async function findRoutesOfTargets(
+  redis: Redis,
+  targets: readonly RouteTarget[],
+  groupIds?: readonly string[]
+): Promise<Map<number, Map<string, string[]>>> {
+  const found = new Map<number, Map<string, string[]>>();
+  if (targets.length === 0) return found;
+  const byMember = new Map<string, number[]>();
+  targets.forEach((t, i) => {
+    const member = `${t.userId}:${t.deviceId}`;
+    byMember.set(member, [...(byMember.get(member) ?? []), i]);
+  });
+  const add = (i: number, groupId: string, member: string) => {
+    const byGroup = found.get(i) ?? new Map<string, string[]>();
+    found.set(i, byGroup);
+    byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), member]);
+  };
+  if (groupIds !== undefined) {
+    // The member is known exactly: asked, never searched for.
+    for (const groupId of new Set(groupIds)) {
+      for (const [member, indexes] of byMember) {
+        if ((await redis.sismember(`${ROUTES_PREFIX}${groupId}`, member)) === 1) {
+          indexes.forEach((i) => add(i, groupId, member));
+        }
+      }
+    }
+    return found;
+  }
+  for (const key of await keysMatching(redis, `${ROUTES_PREFIX}*`)) {
+    const groupId = key.slice(ROUTES_PREFIX.length);
+    for (const member of await setMembersMatching(redis, key, '*')) {
+      for (const i of byMember.get(member) ?? []) add(i, groupId, member);
+    }
   }
   return found;
 }

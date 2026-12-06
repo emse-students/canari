@@ -23,7 +23,7 @@ import { DeviceGroupMembership } from '../entities/device-group-membership.entit
 import { PushToken } from '../entities/push-token.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
-import { MessagingService } from '../services/messaging.service';
+import { MessagingService, SeatLockBusy } from '../services/messaging.service';
 import { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
 import { revocationReasonOf } from '../utils/revocation';
 import {
@@ -58,11 +58,15 @@ describe('DevicesController - the cause of a ban', () => {
   const recordKeys = jest.fn().mockResolvedValue(undefined);
   const notify = jest.fn().mockResolvedValue(false);
   const purge = jest.fn().mockResolvedValue({
-    groupsCleaned: 0,
-    keyPackagesDeleted: 0,
-    oneTimeKeyPackagesDeleted: 0,
-    queuedMessagesDeleted: 0,
+    purge: {
+      groupsCleaned: 0,
+      keyPackagesDeleted: 0,
+      oneTimeKeyPackagesDeleted: 0,
+      queuedMessagesDeleted: 0,
+    },
+    owed: { id: 'owed-1', userId: 'u1', deviceId: 'd1', groupIds: [] },
   });
+  const settleRoutes = jest.fn().mockResolvedValue({ failed: 0 });
 
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
@@ -99,10 +103,26 @@ describe('DevicesController - the cause of a ban', () => {
         },
         { provide: getRepositoryToken(RevokedDevice), useValue: revokedDeviceRepo },
         { provide: 'REDIS_CLIENT', useValue: {} },
-        { provide: DataSource, useValue: { query } },
+        {
+          provide: DataSource,
+          // The registration's key package is written under the account's enrolment lock, in a
+          // transaction (`takeEnrolmentLock`); the lock is not a statement these cases read.
+          useValue: {
+            query,
+            transaction: async (work: (m: unknown) => Promise<unknown>) =>
+              work({
+                query: (sql: string, params?: unknown[]) =>
+                  sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
+              }),
+          },
+        },
         {
           provide: MessagingService,
-          useValue: { purgeDeviceFootprint: purge, notifyDeviceRevoked: notify },
+          useValue: {
+            purgeDeviceFootprintRows: purge,
+            dropOwedRoutes: settleRoutes,
+            notifyDeviceRevoked: notify,
+          },
         },
         { provide: DeviceSignatureKeysService, useValue: { record: recordKeys } },
       ],
@@ -171,6 +191,17 @@ describe('DevicesController - the cause of a ban', () => {
       recorded = 'retired';
       await del('retired');
       expect(askedCause()).toBe('retired');
+    });
+
+    it('a purge that met a concurrent seat change answers 409 DEVICE_PURGE_CONTENDED, bans and ends nothing', async () => {
+      purge.mockRejectedValueOnce(new SeatLockBusy('g-1'));
+      const failure = await del(undefined).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(ConflictException);
+      expect((failure as ConflictException).getResponse()).toMatchObject({
+        code: 'DEVICE_PURGE_CONTENDED',
+      });
+      expect(query).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
     });
 
     it("ends the device's sessions except the caller's own, then signals the device", async () => {

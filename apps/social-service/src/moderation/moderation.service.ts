@@ -169,6 +169,15 @@ export interface LiveChatLineState {
 const MISMATCH_LOG_CAP = 1000;
 
 /** Handles content reports and user mute/unmute moderation actions. */
+/**
+ * Serialises every change of one person's mute (a mute AND an unmute) on a lock that always exists:
+ * a user with no `user_moderation` row has no row to `FOR UPDATE`. Held to the end of the
+ * transaction.
+ */
+async function lockMuteState(m: EntityManager, userId: string): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`mute:${userId}`]);
+}
+
 @Injectable()
 export class ModerationService {
   private readonly logger = new Logger(ModerationService.name);
@@ -1128,6 +1137,17 @@ export class ModerationService {
     // of the record to go stale, and two first mutes cannot both insert. A mute row keeps only its
     // last writer; the journal keeps every one (decision 13).
     const record = await this.muteRepo.manager.transaction(async (m) => {
+      // Whether this call STARTS the mute: only then is the person told (a retry, or a second
+      // moderator muting the already muted, changes the row's writer and says nothing new to them).
+      // Decided under a lock that ALWAYS exists: a user with no record yet has no row to `FOR UPDATE`,
+      // so two first mutes would both read "not muted" and tell the person twice. The advisory lock
+      // is taken on the user, held to the end of this transaction, and serialises the two calls.
+      await lockMuteState(m, userId);
+      const before = (await m.query(
+        `SELECT "isMuted" FROM user_moderation WHERE "userId" = $1 FOR UPDATE`,
+        [userId]
+      )) as { isMuted: boolean }[];
+      const startsTheMute = before[0]?.isMuted !== true;
       const rows = (await m.query(
         `INSERT INTO user_moderation ("userId", "isMuted", "mutedBy", "mutedAt", "mutedReason")
          VALUES ($1, true, $2, $3, $4)
@@ -1147,6 +1167,7 @@ export class ModerationService {
         actorId: mutedBy,
         target: { kind: 'user', id: userId },
         reason,
+        ...(startsTheMute ? {} : { told: [] }),
       });
       return row;
     });
@@ -1165,6 +1186,9 @@ export class ModerationService {
   ): Promise<UserModeration> {
     const cleared = { isMuted: false, mutedBy: null, mutedAt: null, mutedReason: null };
     await this.muteRepo.manager.transaction(async (m) => {
+      // The SAME key a mute takes: a re-mute that read "muted" must not write after an unmute that
+      // committed in between (the person would be muted again without being told).
+      await lockMuteState(m, userId);
       const updated = await m.update(UserModeration, { userId }, cleared);
       if (updated.affected !== 1) {
         this.logger.warn(
@@ -1273,6 +1297,8 @@ export class ModerationService {
         capacity: staffCapacity(actor.isGlobalAdmin),
         actorId: actor.userId,
         target: { kind: 'comment', id: commentId, postId },
+        // Every writer whose comment this delete takes is told (decision 14), the actor excepted.
+        told: rowsReleasedBy(planned).map((c) => c.userId),
       });
       return { next: planned.comments, result: planned };
     });

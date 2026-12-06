@@ -6,7 +6,7 @@ import { Entity, PrimaryColumn, CreateDateColumn, Index } from 'typeorm';
  *
  * **WHAT IT IS FOR: THE BINDING A PURGE CANNOT REACH.** `POST mls/groups/:groupId/revoked-leaves`
  * answers about a leaf only when its user is bound to the group, and a key group has no seats: the
- * binding is the user's device rows, which a revocation deletes (`purgeDeviceFootprint`). This row is
+ * binding is the user's device rows, which a revocation deletes (`purgeDeviceFootprintRows`). This row is
  * written in the SAME transaction as that delete, for the key groups the device held, so the exact
  * revoked leaf stays answerable after its rows are gone. It binds THAT device to THAT group and
  * nothing else - it is not a membership, and no route, seat or delivery reads it.

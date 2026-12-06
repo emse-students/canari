@@ -51,6 +51,13 @@ export const NOTIFICATION_CATEGORIES = [
    * sent a trend at all (social-service's client floor).
    */
   'suggestions',
+  /**
+   * THE NOTICE OF A MODERATION ACT (owner, 2026-11-15, decision 14; charter principles 3 and 6): which
+   * place hid or deleted the reader's content or muted them. ON by default, switched off in one
+   * gesture, and it has NO PUSH - nothing here files a content key under it: social-service writes
+   * the bell row only while the switch is on (`MODERATION_CATEGORY`, `noticeFromJournal`).
+   */
+  'moderation',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -130,6 +137,13 @@ export const CATEGORY_MIN_CLIENT: Readonly<Record<NotificationCategory, string |
   bookings: '1.5.1',
   birthdays: '1.6.9',
   suggestions: '1.6.10',
+  // `1.9.0` and not an alpha: `appVersionAtLeast` ignores a pre-release suffix BY DESIGN (a `1.6.10-alpha.1`
+  // build names suggestions, because that alpha drew the switch - pinned by the controller spec), so
+  // no floor can separate `1.9.0-alpha.3` from `1.9.0`. The closest deterministic answer: the floor is
+  // the release's core version. The three earlier 1.9.0 alphas (testers' dev track) draw no switch, and
+  // a save from one of them keeps the stored choice only until its next write; from the first alpha
+  // that draws it (the one that ships this change) every build names the category.
+  moderation: '1.9.0',
 };
 
 /** The categories a caller running `clientVersion` can name (undefined = a build up to 1.6.9). */

@@ -3,7 +3,7 @@
 /**
  * MIGRATION 041 AND THE PURGE THAT WRITES IT, AGAINST A REAL POSTGRESQL: the table lands and replays
  * as a no-op, the entity reads and writes it, and the real `INSERT ... SELECT` of
- * `purgeDeviceFootprint` records exactly the KEY groups a REVOKED device held - not its
+ * `purgeDeviceFootprintRows` records exactly the KEY groups a REVOKED device held - not its
  * conversations, not a device it never held, nothing for the GC - in the transaction that deletes
  * its rows. The group's end takes the rows with it (`deleteGroupOwnedRows`).
  *
@@ -46,6 +46,8 @@ const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
 const MIGRATION = readFileSync(join(__dirname, '041_revoked_device_groups.sql'), 'utf8');
+/** The table every purge writes its owed routes to, in its own transaction. */
+const MIGRATION_062 = readFileSync(join(__dirname, '062_device_routes_owed.sql'), 'utf8');
 
 /** Every table the purge and the group's end touch, as the estate holds them before 041. */
 const BEFORE_041 = [
@@ -128,6 +130,7 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     // Applied TWICE: the deploy ledger replays a file whose successor failed.
     await q(MIGRATION);
     await q(MIGRATION);
+    await q(MIGRATION_062);
 
     service = new MessagingService(
       ds.getRepository(QueuedMessage),
@@ -176,7 +179,9 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     await holds('bob', 'b2', KEY_GROUP);
     await holds('carol', 'c1', KEY_GROUP);
 
-    const purged = await service.purgeDeviceFootprint('bob', 'b1', { recordKeyGroupsHeld: true });
+    const { purge: purged } = await service.purgeDeviceFootprintRows('bob', 'b1', {
+      recordKeyGroupsHeld: true,
+    });
 
     expect(purged).toMatchObject({ groupsCleaned: 3, keyGroupsRecorded: 2 });
     expect(await bindings()).toEqual(['1:bob:b1', '2:bob:b1']);
@@ -192,21 +197,21 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
 
   it('records nothing for the stale-device GC, and replays a revocation as a no-op', async () => {
     await holds('dan', 'd1', KEY_GROUP);
-    await service.purgeDeviceFootprint('dan', 'd1');
+    await service.purgeDeviceFootprintRows('dan', 'd1');
     expect(await bindings()).toEqual([]);
 
     await holds('erin', 'e1', KEY_GROUP);
-    await service.purgeDeviceFootprint('erin', 'e1', { recordKeyGroupsHeld: true });
+    await service.purgeDeviceFootprintRows('erin', 'e1', { recordKeyGroupsHeld: true });
     // A second revocation of the same id: its rows are gone, and the key is not written twice.
     await holds('erin', 'e1', KEY_GROUP);
-    await service.purgeDeviceFootprint('erin', 'e1', { recordKeyGroupsHeld: true });
+    await service.purgeDeviceFootprintRows('erin', 'e1', { recordKeyGroupsHeld: true });
     expect(await bindings()).toEqual(['1:erin:e1']);
   });
 
   it("the group's end takes its bindings, and leaves another group's", async () => {
     await holds('fred', 'f1', KEY_GROUP);
     await holds('fred', 'f1', SALON_GROUP);
-    await service.purgeDeviceFootprint('fred', 'f1', { recordKeyGroupsHeld: true });
+    await service.purgeDeviceFootprintRows('fred', 'f1', { recordKeyGroupsHeld: true });
 
     const counts = await ds.transaction((m) => deleteGroupOwnedRows(m, [SALON_GROUP]));
 

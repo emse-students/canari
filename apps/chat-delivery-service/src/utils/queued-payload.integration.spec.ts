@@ -3,7 +3,7 @@
  * purge, the retention and the collector, through the service's own methods and SQL.
  *
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL`, which CI's `test-chat-delivery-integration` job sets (and which
- * refuses a skip); without it the file reports as skipped rather than passing. It builds its own throwaway schema (the
+ * refuses a skip); without it the file reports as skipped rather than passing. It builds its own throwaway database and schema (the
  * entities through `synchronize`, and migration 034 against a pre-034 table), so it needs nothing
  * else and touches nothing else. Redis is a stub: every device is OFFLINE, so every record is kept
  * for the pull, and Firebase is not initialised, so nothing is pushed.
@@ -37,10 +37,12 @@ import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
 import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
+import { DeviceRoutesOwed } from '../entities/device-routes-owed.entity';
 import { MessagingService } from '../services/messaging.service';
 import { AppController } from '../app.controller';
 import { tombstoneGroups } from './group-purge';
 import { PAYLOAD_RELATION, materializeDeliveries } from './queued-payload';
+import { isolatedSource, dropIsolatedDatabase } from '../testing/isolatedDatabase';
 import { mlsFrame } from '../testing/mlsFrameFixture';
 import { PENDING_FETCH_CHUNK_ROWS, RETENTION_WINDOW_MS } from '../retention.constants';
 
@@ -114,24 +116,12 @@ const ENTITIES = [
   SentFrameReceipt,
   UninvitedEntry,
   GroupLastMessage,
+  DeviceRoutesOwed,
 ];
 
-/** A throwaway schema on the test database, dropped afterwards. */
-async function schemaSource(schema: string, synchronize: boolean): Promise<DataSource> {
-  const admin = new DataSource({ type: 'postgres', url: URL });
-  await admin.initialize();
-  await admin.query(`CREATE SCHEMA ${schema}`);
-  await admin.destroy();
-  const ds = new DataSource({
-    type: 'postgres',
-    url: URL,
-    entities: synchronize ? ENTITIES : [],
-    synchronize,
-    extra: { options: `-c search_path=${schema}` },
-  });
-  await ds.initialize();
-  return ds;
-}
+/** A throwaway database and schema of their own, `synchronize`d when `synchronize` is set. */
+const schemaSource = (name: string, synchronize: boolean) =>
+  isolatedSource(URL as string, name, synchronize ? ENTITIES : undefined);
 
 maybe('migration 034 (queued_payload) against PostgreSQL', () => {
   const schema = `payload_mig_it_${Date.now()}`;
@@ -170,6 +160,7 @@ maybe('migration 034 (queued_payload) against PostgreSQL', () => {
   afterAll(async () => {
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
+    await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
   it('leaves the existing rows exactly as they were: inline proto, no payload', async () => {
@@ -317,6 +308,7 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     jest.restoreAllMocks();
     await ds?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await ds?.destroy();
+    await dropIsolatedDatabase(URL as string, schema);
   }, 60_000);
 
   beforeEach(async () => {
@@ -501,7 +493,10 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
   it('purging one device takes its record and leaves the others their payload', async () => {
     await send(KEY_GROUP);
 
-    const purged = await service.purgeDeviceFootprint(SEATS[2].userId, SEATS[2].deviceId);
+    const { purge: purged } = await service.purgeDeviceFootprintRows(
+      SEATS[2].userId,
+      SEATS[2].deviceId
+    );
     await (
       app as unknown as { cleanupExpiredQueuedMessages(): Promise<void> }
     ).cleanupExpiredQueuedMessages();

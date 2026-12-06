@@ -35,6 +35,10 @@
       label: m.settings_notif_suggestions_label,
       desc: m.settings_notif_suggestions_desc,
     },
+    moderation: {
+      label: m.settings_notif_moderation_label,
+      desc: m.settings_notif_moderation_desc,
+    },
   };
 
   let loadError = $state(false);
