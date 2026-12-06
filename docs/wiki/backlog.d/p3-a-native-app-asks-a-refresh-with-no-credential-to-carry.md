@@ -2,6 +2,8 @@
 
 target: 1.10.0
 
+_2026-12-06: the old-build half is answered at DEBUG by `isPreGuardNativeRefresh` ([sessions](../sessions.md#the-credential-a-client-carries-itself)); what remains is a build at or past `1.8.6-alpha.1` that asks with nothing, which still needs the client-side report below._
+
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
 _2026-11-22: moved to 1.8.0 when 1.7.3 shipped._

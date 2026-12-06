@@ -81,3 +81,5 @@ single-block kind) completing with its parts sent across a deploy; no `[SESSIONS
 `Upload staging ... not removed` WARN; the boot's `removed N file(s) of upload sessions` line once,
 then never again; the admin panel's `uploadStagingCount` back to 0 once the uploads settle; and the
 concatenation against Garage itself, the one call the specs stub.
+
+**Read on dev 2026-12-06, `1.9.0-alpha.5`, slice 3: PASS** ([sitting](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions)). A post photo went archive, single-block; a 10.7 MB chat video went ephemeral, segmented-v1, 11 parts, handed over, completed; no `[SESSIONS]` ERROR, no staging WARN. **Still owed:** the CanaReels chat-reel path, and the parts sent across a deploy.

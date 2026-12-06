@@ -1046,6 +1046,34 @@ describe('LydiaPaymentProvider.addBusinessHolder - the Responsable (lot 2)', () 
   });
 });
 
+describe('LydiaPaymentProvider - the log of a Lydia answer', () => {
+  it('logs a parsed success, never the raw payload whose error "0" any ERROR grep matches', async () => {
+    const lines: string[] = [];
+    const sink = (m: unknown) => void lines.push(String(m));
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(sink);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(sink);
+    mockedAxios.post
+      .mockResolvedValueOnce({ data: { error: '0', request_id: 'secret-id' } })
+      .mockResolvedValueOnce({ data: { weird: true } });
+    const provider = new LydiaPaymentProvider({
+      LYDIA_ENV: 'homologation',
+      LYDIA_PROVIDER_TOKEN: 'provider-token',
+    });
+    const post = (p: string, f: object) =>
+      (provider as unknown as { postForm(p: string, f: object): Promise<unknown> }).postForm(p, f);
+
+    await post('/request/state', {});
+    expect(lines.join(' | ')).toContain('/request/state -> ok (fields: request_id)');
+    expect(lines.join(' | ')).not.toMatch(/"error"/i);
+    expect(lines.join(' | ')).not.toContain('secret-id');
+
+    // A body that is neither a success nor a refusal is still dumped, redacted: the case the old
+    // line existed to make diagnosable.
+    await post('/request/state', {});
+    expect(lines.join(' | ')).toContain('unrecognised answer');
+  });
+});
+
 describe('LydiaPaymentProvider - cashier roles and removal (lot 3)', () => {
   const PRIVATE = 'provider-private';
   const PHONE = '+33612345678';

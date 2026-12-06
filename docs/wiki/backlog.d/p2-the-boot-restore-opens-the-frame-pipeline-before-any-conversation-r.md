@@ -19,10 +19,9 @@ accused at `error`, and a sign-out drops the leaving account's work list. Pinned
 boot is handled once, with its row, one pull, nothing left on the work list; mutation-checked) and
 `signOutDropsUnackedFrames.test.ts` (every sign-out and a revoked device drop the work list, a lost session keeps it; mutation-checked).
 
-**Readings owed (the lead's, the day the `1.9.0` alpha is installed)**: one cold start with a backlog
-waiting, on the Mi 9T and on the web - count, in the boot log, `Message for absent conversation`
-(expected 0), `[QUEUE] conversation rows seeded: re-fetching` (expected 0), `[PENDING] boot pull
-issued` (expected 1) and `INSIDE the row-seeding hold` (expected 0). Then delete this entry.
+**Read on 2026-12-06, `1.9.0-alpha.5`, the Mi 9T and the iPhone 12: PASS** ([sitting](../device-verification.md#the-readings-of-2026-12-06-190-alpha5-100900005-native-sqlite-354-the-boot-pull-the-mention-list-a-swipe-from-recents-the-media-sessions)). Seeded, then `boot pull issued` in the same millisecond; 0 absent-conversation, 0 re-fetching, 1 boot pull, 0 INSIDE the hold; the drain took 4 frames in 191 ms (Mi 9T) and 3 in 56 ms (iPhone).
+
+**Readings owed (the lead's)**: the WEB half only - one cold start with a backlog waiting, with the same four counts (0, 0, 1, 0). Then delete this entry.
 
 **Origin (production, 2026-10-30, `1.5.1`)**: one log of the owner's Pixel showed 425
 absent-conversation refusals and up to 124 unacked frames in one boot, every one handled twice;

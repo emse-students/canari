@@ -1436,7 +1436,7 @@ describe('AssociationsController - the subscription link is its holder (2026-11-
   });
 
   it('logs each legacy LINK once per process and day, with its shape and an 8-hex name', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     try {
       const { controller } = makeController();
       const assoc = signAgendaSelection({ campus: null, formation: null, associationId: ASSO });

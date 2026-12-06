@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { relativeTo, sourceFiles } from '../../../test/sourceTree';
-import { CARD_GRID, CARD_GRID_MIN } from './cardGrid';
+import { CARD_GRID, CARD_GRID_MIN, SHOP_CARD_GRID, SHOP_CARD_GRID_MIN } from './cardGrid';
 
 /**
  * A line that opens an element carrying a grid class, whatever else it carries.
@@ -192,5 +192,29 @@ describe('CARD_GRID', () => {
       const [found] = resolveCardTileGrids([child, pageWithoutWall]);
       expect(found.grid).toBeNull();
     });
+  });
+});
+
+describe('SHOP_CARD_GRID', () => {
+  it('spells out the wider minimum the constant states', () => {
+    expect(SHOP_CARD_GRID).toContain(`minmax(min(100%,${SHOP_CARD_GRID_MIN}),1fr)`);
+    expect(parseFloat(SHOP_CARD_GRID_MIN)).toBeGreaterThan(parseFloat(CARD_GRID_MIN));
+  });
+
+  it('collapses empty tracks so a lone product spans the full width', () => {
+    expect(SHOP_CARD_GRID).toContain('auto-fit');
+    expect(SHOP_CARD_GRID).not.toContain('auto-fill');
+  });
+
+  it('is what both shop walls use', () => {
+    for (const file of [
+      'src/lib/components/associations/AssociationDetailView.svelte',
+      'src/routes/shop/+page.svelte',
+    ]) {
+      const text = sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'include' }).find(
+        (f) => f.path.split('\\').join('/').endsWith(file.replace('src/', ''))
+      )?.text;
+      expect(text, file).toContain('class={SHOP_CARD_GRID}');
+    }
   });
 });

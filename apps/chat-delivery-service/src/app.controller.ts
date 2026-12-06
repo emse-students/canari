@@ -614,6 +614,13 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   private async reportQueueDepth() {
     const total = await this.queuedMessageRepo.count();
     if (total === 0) {
+      await settleAccusations(
+        this.queuedMessageRepo.manager,
+        REPORT_KINDS.deepQueue,
+        [],
+        this.logger,
+        '[CRON] reportQueueDepth'
+      );
       this.logger.log('[CRON] reportQueueDepth: queue empty');
       return;
     }
@@ -651,24 +658,42 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         Number(r.depth) >= QUEUE_DEPTH_WARN_PER_DEVICE ||
         Number(r.bytes) >= QUEUE_BYTES_WARN_PER_DEVICE
     );
-    if (runaway.length === 0) return;
+
+    // EACH DEVICE IS ACCUSED ONCE PER EPISODE (ledger: {@link settleAccusations}). A device whose
+    // queue stays deep used to be re-accused every hour with an unchanged story; now the WARN fires
+    // when it crosses the threshold and one LOG line fires when it leaves the report (cleared, or
+    // pushed out of the top N by a heavier one). The state is constant: depth and size move while
+    // the episode stands still and must not re-accuse. Always settled, even with no runaway, so a
+    // cleared episode is released.
+    const { fresh, known } = await settleAccusations(
+      this.queuedMessageRepo.manager,
+      REPORT_KINDS.deepQueue,
+      runaway.map((r) => ({ id: r.deviceId, state: 'deep', row: r })),
+      this.logger,
+      '[CRON] reportQueueDepth'
+    );
+    this.logger.debug(
+      `[CRON] reportQueueDepth: ${fresh.length} fresh, ${known.length} known runaway queue(s)`
+    );
+    if (fresh.length === 0) return;
 
     // One extra query rather than one per offender: the WARN list is capped at TOP_N, so this is
     // a single `IN` over at most a handful of ids.
     const liveness = await this.keyPackageRepo.find({
-      where: { deviceId: In(runaway.map((r) => r.deviceId)) },
+      where: { deviceId: In(fresh.map((f) => f.id)) },
       select: { deviceId: true, createdAt: true },
     });
     const lastSeen = new Map(liveness.map((kp) => [kp.deviceId, kp.createdAt]));
 
-    for (const r of runaway) {
+    for (const { row: r } of fresh) {
       const seen = lastSeen.get(r.deviceId);
       this.logger.warn(
         `[CRON] reportQueueDepth: device=${r.deviceId} depth=${r.depth} size=${mb(r.bytes)} ` +
           `oldest=${new Date(r.oldest).toISOString()} ` +
           `lastKeyPackage=${seen ? seen.toISOString() : 'none'} ` +
           `(>= ${QUEUE_DEPTH_WARN_PER_DEVICE} frames or ${QUEUE_BYTES_WARN_PER_DEVICE / 1024 / 1024}MB: ` +
-          `a live device is falling behind, a stale one is debris)`
+          `a live device is falling behind, a stale one is debris; accused once per episode, ` +
+          `${known.length} other device(s) accused earlier, unchanged)`
       );
     }
   }
@@ -1392,6 +1417,18 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
         prefix: '[CRON] reportStaleExternalJoinBases',
         items: 'group(s) publishing a stale base',
       },
+      [REPORT_KINDS.expiredLastResort]: {
+        prefix: '[CRON] reclaimExpiredKeyPackages',
+        items: 'device(s) holding an expired last-resort package',
+      },
+      [REPORT_KINDS.pushSecretRefused]: {
+        prefix: '[PUSH_SECRET]',
+        items: 'device(s) refused for want of a push row after their session ended',
+      },
+      [REPORT_KINDS.deepQueue]: {
+        prefix: '[CRON] reportQueueDepth',
+        items: 'device(s) with a runaway undelivered queue',
+      },
     };
     await summarizeAccusations(this.groupRepo.manager, this.logger, labels);
   }
@@ -1808,32 +1845,54 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       .orderBy('kp."notAfter"', 'ASC', 'NULLS LAST')
       .limit(20)
       .getRawMany<{ userId: string; deviceId: string; notAfter: Date | null; createdAt: Date }>();
-    if (staleFallbacks.length > 0) {
-      // NAMED, not counted: the repair is per device and a total tells nobody which one to look at.
-      // The cap is what keeps a bad day from being a log flood; the count above it says how bad.
-      const total = await this.keyPackageRepo
-        .createQueryBuilder('kp')
-        .where(
-          `(kp."notAfter" IS NOT NULL AND kp."notAfter" <= now())
-           OR (kp."notAfter" IS NULL AND (kp."createdAt" AT TIME ZONE 'UTC') + interval '${KEY_PACKAGE_LIFETIME_DAYS} days' <= now())`
-        )
-        .getCount();
-      this.logger.warn(
-        `[CRON] reclaimExpiredKeyPackages: ${total} device(s) hold an EXPIRED last-resort package - ` +
-          'every join addressed to one is refused until its owner reconnects and republishes. ' +
-          staleFallbacks
-            .map((r) => {
-              // WHICH ARM NAMED IT, because the repair differs: a reported date is the package's
-              // own, where a proven one is only the bound that outlived it.
-              const d = lastResortDeadline({
-                notAfter: r.notAfter,
-                createdAt: new Date(r.createdAt),
-              });
-              return `${r.userId}/${r.deviceId}@${d ? `${d.reason}:${d.at.toISOString()}` : 'unknown'}`;
-            })
-            .join(' ')
-      );
-    }
+    // EACH DEVICE IS ACCUSED ONCE (ledger: {@link settleAccusations}). The state is permanent until
+    // the owner reconnects, so the hourly run and every boot used to repeat the same names; now a
+    // device is named when it first holds an expired package and leaves the ledger, with one LOG
+    // line, when it stops (republished, or gone). The state is the ARM that named it, never a date
+    // or a clock. Always settled, even with none, so a healed device is released.
+    const named = staleFallbacks.map((r) => ({
+      id: `${r.userId}/${r.deviceId}`,
+      state:
+        lastResortDeadline({ notAfter: r.notAfter, createdAt: new Date(r.createdAt) })?.reason ??
+        'unknown',
+      row: r,
+    }));
+    const { fresh, known } = await settleAccusations(
+      this.keyPackageRepo.manager,
+      REPORT_KINDS.expiredLastResort,
+      named,
+      this.logger,
+      '[CRON] reclaimExpiredKeyPackages'
+    );
+    this.logger.debug(
+      `[CRON] reclaimExpiredKeyPackages: ${fresh.length} fresh, ${known.length} known expired last-resort package(s)`
+    );
+    if (fresh.length === 0) return;
+    // NAMED, not counted: the repair is per device and a total tells nobody which one to look at.
+    // The cap is what keeps a bad day from being a log flood; the count above it says how bad.
+    const total = await this.keyPackageRepo
+      .createQueryBuilder('kp')
+      .where(
+        `(kp."notAfter" IS NOT NULL AND kp."notAfter" <= now())
+         OR (kp."notAfter" IS NULL AND (kp."createdAt" AT TIME ZONE 'UTC') + interval '${KEY_PACKAGE_LIFETIME_DAYS} days' <= now())`
+      )
+      .getCount();
+    this.logger.warn(
+      `[CRON] reclaimExpiredKeyPackages: ${total} device(s) hold an EXPIRED last-resort package - ` +
+        'every join addressed to one is refused until its owner reconnects and republishes. ' +
+        `Newly named (${known.length} named earlier, unchanged): ` +
+        fresh
+          .map((f) => {
+            // WHICH ARM NAMED IT, because the repair differs: a reported date is the package's
+            // own, where a proven one is only the bound that outlived it.
+            const d = lastResortDeadline({
+              notAfter: f.row.notAfter,
+              createdAt: new Date(f.row.createdAt),
+            });
+            return `${f.id}@${d ? `${d.reason}:${d.at.toISOString()}` : 'unknown'}`;
+          })
+          .join(' ')
+    );
   }
 
   /**

@@ -566,6 +566,31 @@ export class LydiaPaymentProvider implements PaymentProvider {
   }
 
   /**
+   * Logs the PARSED outcome of one Lydia call, never the raw payload. Lydia answers success as
+   * `{"error":"0", ...}`, so logging the body put `"error":"0"` in every success line and any
+   * `ERROR` grep matched them. A success says so with the field NAMES it carried (values can be
+   * tokens, and the names are what shows a changed shape); a refusal is logged by the caller with
+   * its code and message; only a body that is NEITHER - no `error` and no `status` key, or not an
+   * object - is dumped, redacted, because that is the case the old line existed to make
+   * diagnosable and a parsed outcome cannot describe it.
+   */
+  private logLydiaOutcome(path: string, data: unknown, errorCode: string | null): void {
+    if (data && typeof data === 'object' && ('error' in data || 'status' in data)) {
+      this.logger.log(
+        errorCode
+          ? `${path} -> refused (code ${errorCode})`
+          : `${path} -> ok (fields: ${Object.keys(data)
+              .filter((k) => k !== 'error')
+              .join(',')})`
+      );
+      return;
+    }
+    const loggable =
+      data && typeof data === 'object' ? redactForLog(data as Record<string, unknown>) : data;
+    this.logger.warn(`${path} -> unrecognised answer: ${JSON.stringify(loggable)}`);
+  }
+
+  /**
    * POSTs a form to Lydia and throws a `PAYMENT_PROVIDER_REFUSED` 400 on any error code - except the
    * codes listed in `answers`, which the CALLER knows to be an answer rather than a refusal (the
    * cancel call's "already cancelled or expired", error 2). Those come back as the raw body, so the
@@ -621,12 +646,6 @@ export class LydiaPaymentProvider implements PaymentProvider {
       );
       throw err;
     }
-    // Every call through here was previously unlogged, so a response that was neither the
-    // expected shape NOR a recognized error left no trace anywhere - the caller silently got back
-    // whatever fields WERE there and nothing else. Logging the body (redacted) is what makes that
-    // case diagnosable instead of just absent.
-    const loggable = res.data && typeof res.data === 'object' ? redactForLog(res.data) : res.data;
-    this.logger.log(`${path} -> ${JSON.stringify(loggable)}`);
     // TWO error shapes, confirmed in homologation, and a single check missed the second one
     // entirely: `request/do`/`request/state`/a successful `business/create` all use
     // `{error: "0" | "<code>", message}`, but a REJECTED `business/create` (observed: an unknown
@@ -641,6 +660,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
         : null;
     const statusError = res.data?.status === 'error' ? (res.data.code ?? 'unknown') : null;
     const errorCode = numericError ?? statusError;
+    this.logLydiaOutcome(path, res.data, errorCode);
     if (errorCode && answers.includes(String(errorCode))) {
       this.logger.debug(`${path} answered error ${errorCode}, which the caller reads as an answer`);
       return res.data;
