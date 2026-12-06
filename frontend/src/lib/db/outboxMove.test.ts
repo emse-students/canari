@@ -144,3 +144,54 @@ describe('IndexedDB - the durable "deleted here" mark', () => {
     }
   });
 });
+
+describe.each([
+  ['SQLite', sqlite],
+  ['IndexedDB', indexedDb],
+] as const)('%s - the owed re-key records', (_name, open) => {
+  afterEach(() => {
+    vi.doUnmock('@tauri-apps/plugin-sql');
+  });
+
+  it('two records written at once both survive, each under its own key', async () => {
+    const storage = await open();
+    await Promise.all([
+      storage.recordOwedRekey('g1', 'g2'),
+      storage.recordOwedRekey('g3', 'g4'),
+      storage.recordOwedRekey('g5', 'g6'),
+    ]);
+    expect(await storage.getOwedRekeys()).toEqual([
+      { fromId: 'g1', toId: 'g2', attempts: 0 },
+      { fromId: 'g3', toId: 'g4', attempts: 0 },
+      { fromId: 'g5', toId: 'g6', attempts: 0 },
+    ]);
+  });
+
+  it('counts attempts per record, keeps them on a re-record of the same pair and resets them for a new target', async () => {
+    const storage = await open();
+    await storage.recordOwedRekey('g1', 'g2');
+    expect(await storage.bumpOwedRekeyAttempts('g1')).toBe(1);
+    expect(await storage.bumpOwedRekeyAttempts('g1')).toBe(2);
+    expect(await storage.bumpOwedRekeyAttempts('nobody')).toBe(0);
+    await storage.recordOwedRekey('g1', 'g2');
+    expect((await storage.getOwedRekeys())[0].attempts).toBe(2);
+    await storage.recordOwedRekey('g1', 'g9');
+    expect(await storage.getOwedRekeys()).toEqual([{ fromId: 'g1', toId: 'g9', attempts: 0 }]);
+  });
+
+  it('settles one record and leaves the others; an account reset wipes them all', async () => {
+    const storage = await open();
+    await storage.recordOwedRekey('g1', 'g2');
+    await storage.recordOwedRekey('g3', 'g4');
+    await storage.settleOwedRekey('g1');
+    expect((await storage.getOwedRekeys()).map((r) => r.fromId)).toEqual(['g3']);
+    await storage.clear();
+    expect(await storage.getOwedRekeys()).toEqual([]);
+  });
+
+  it('ignores a record that names the same group twice', async () => {
+    const storage = await open();
+    await storage.recordOwedRekey('g1', 'g1');
+    expect(await storage.getOwedRekeys()).toEqual([]);
+  });
+});

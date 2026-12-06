@@ -21,6 +21,7 @@ import type {
   MessageRowStanding,
   OutboxEntry,
   PageKey,
+  OwedRekey,
   PendingGroupExit,
   SealedPayload,
   SealedPayloadSwap,
@@ -109,6 +110,11 @@ const STORE_META = 'storeMeta';
  * upgrade: `storeMeta` already exists on every database since v16.
  */
 const DELETED_CONVERSATION_PREFIX = 'deleted-conversation:';
+/**
+ * The `storeMeta` key prefix of a DM re-key whose queued entries are not all moved (`recordOwedRekey`):
+ * one record per old group, `{ key, toId, attempts }`, so concurrent writers never lose each other's.
+ */
+const OWED_REKEY_PREFIX = 'owed-rekey:';
 
 /**
  * THE `messages` STORE IS KEYED BY ITS CONVERSATION (v15): a stored message is the pair
@@ -2528,6 +2534,73 @@ export class IndexedDbStorage implements IStorage {
     });
   }
 
+  /** See {@link IStorage.recordOwedRekey}: ONE record per old group, in one transaction. */
+  async recordOwedRekey(fromId: string, toId: string): Promise<void> {
+    if (!fromId || !toId || fromId === toId) return;
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<void>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId?: string; attempts?: number } | undefined;
+        store.put({ key, toId, attempts: held?.toId === toId ? (held.attempts ?? 0) : 0 });
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  /** See {@link IStorage.getOwedRekeys}. */
+  async getOwedRekeys(): Promise<OwedRekey[]> {
+    return this.transact<OwedRekey[]>(STORE_META, 'readonly', (tx, resolve, reject) => {
+      const req = tx
+        .objectStore(STORE_META)
+        .getAll(
+          IDBKeyRange.bound(OWED_REKEY_PREFIX, `${OWED_REKEY_PREFIX}` + String.fromCharCode(0xffff))
+        );
+      req.onsuccess = () =>
+        resolve(
+          (req.result as Array<{ key: string; toId: string; attempts: number }>)
+            .map((r) => ({
+              fromId: r.key.slice(OWED_REKEY_PREFIX.length),
+              toId: String(r.toId),
+              attempts: Number(r.attempts ?? 0),
+            }))
+            .sort((a, b) => (a.fromId < b.fromId ? -1 : a.fromId > b.fromId ? 1 : 0))
+        );
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** See {@link IStorage.bumpOwedRekeyAttempts}: get and put in ONE readwrite transaction. */
+  async bumpOwedRekeyAttempts(fromId: string): Promise<number> {
+    const key = OWED_REKEY_PREFIX + fromId;
+    return this.transact<number>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      const store = tx.objectStore(STORE_META);
+      let attempts = 0;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const held = read.result as { toId: string; attempts?: number } | undefined;
+        if (!held) return;
+        attempts = (held.attempts ?? 0) + 1;
+        store.put({ ...held, key, attempts });
+      };
+      tx.oncomplete = () => resolve(attempts);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  /** See {@link IStorage.settleOwedRekey}. */
+  async settleOwedRekey(fromId: string): Promise<void> {
+    return this.transact<void>(STORE_META, 'readwrite', (tx, resolve, reject) => {
+      tx.objectStore(STORE_META).delete(OWED_REKEY_PREFIX + fromId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   /**
    * Remove a queued entry (after a confirmed send or a permanent failure), and its blob. The row
    * goes first: a kill between the two leaves a blob with no row, which the boot sweep removes.
@@ -2999,6 +3072,9 @@ export class IndexedDbStorage implements IStorage {
       // `storeMeta` (the messages incarnation) stays.
       tx.objectStore(STORE_META).delete(
         IDBKeyRange.bound(DELETED_CONVERSATION_PREFIX, `${DELETED_CONVERSATION_PREFIX}\uffff`)
+      );
+      tx.objectStore(STORE_META).delete(
+        IDBKeyRange.bound(OWED_REKEY_PREFIX, OWED_REKEY_PREFIX + String.fromCharCode(0xffff))
       );
       tx.objectStore('conversations').clear();
       tx.objectStore('messages').clear();

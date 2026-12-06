@@ -621,6 +621,14 @@ export type ParkedCause = 'server_error' | 'not_now';
  * ONE ROW PER GROUP, keyed on `groupId`: a second delete of the same group is the same decision, and
  * re-recording it must not queue a second call.
  */
+/** A DM re-key whose queued entries are not all moved yet (`IStorage.recordOwedRekey`). */
+export interface OwedRekey {
+  fromId: string;
+  toId: string;
+  /** Redo passes that ended without finishing it - the durable fact a long-owed record is reported from. */
+  attempts: number;
+}
+
 export interface PendingGroupExit {
   /** MLS groupId of the group being left or deleted. Primary key. */
   groupId: string;
@@ -1270,6 +1278,19 @@ export interface IStorage {
    * @returns the ids of the entries that were under `fromId`, in queue order
    */
   moveOutboxEntries(fromId: string, toId: string): Promise<string[]>;
+  /**
+   * Notes that the queued entries of group `fromId` are OWED to group `toId` (a DM re-keyed onto it):
+   * ONE record per `fromId`, so two writers recording different groups cannot lose each other's
+   * (a read-modify-write of a single blob did). Re-recording the same pair keeps its attempt count; a
+   * new target resets it. Dropped by {@link settleOwedRekey} once the move landed.
+   */
+  recordOwedRekey(fromId: string, toId: string): Promise<void>;
+  /** Every re-key still owed, with how many redo passes have not finished it. */
+  getOwedRekeys(): Promise<OwedRekey[]>;
+  /** Counts one redo pass that did not finish `fromId`'s re-key; returns the new count (0 if no record). */
+  bumpOwedRekeyAttempts(fromId: string): Promise<number>;
+  /** Drops the owed re-key of `fromId`: its entries moved and everything that follows landed. */
+  settleOwedRekey(fromId: string): Promise<void>;
   /** Remove a queued entry (after a confirmed send or a permanent failure). */
   deleteOutboxEntry(id: string): Promise<void>;
 

@@ -1626,11 +1626,12 @@ ordering above is what holds there.
   "deleted here" mark (`wasConversationDeleted`), and the decisions that read feeds are followed by
   the `inFlight` claim with no await in between. An entry that is gone, or no longer addressed to the
   lane's group, is skipped and logged; one id is never on the wire from two lanes. Only the LEADER
-  tab moves rows (below), so the lane's re-read and claim cannot interleave with a tab-local move;
-  the one send that can still go to the old group is a lane that claimed from a read older than the
-  leader's own move, accused at WARN by the move (`already in flight for the old group`), and the
-  boot merge keeps the old group unless the move fully followed, so that send is never lost with it.
-  An entry whose store row now names ANOTHER group answers `moved` (not `gone`): it is not settled,
+  tab moves rows (below), and the leader's own move cannot race its own lane either: the group is in
+  `moving` from before the storage write until everything after it landed, the lane reads the entry's
+  group LAST and checks `moving` synchronously before it claims (a read older than the commit is
+  answered `moved`, not sent), and a moved entry a lane had ALREADY claimed is detected after the
+  write (`already in flight for the old group`, WARN): the re-key then stays owed and the old group
+  is kept (`follow-failed`) until that send settles, carried across redo passes. An entry whose store row now names ANOTHER group answers `moved` (not `gone`): it is not settled,
   its waiters stay, and the lane of the group it belongs to settles it (a notification reply is told
   the truth, not "failed").
   - **a DM re-key moves the entries, in the leader only, from a durable record.**
@@ -1638,26 +1639,35 @@ ordering above is what holds there.
     boot merge of a crossed pair run - announces the re-key (`groupFollowers.ts`, a listener seam
     because `outbox.ts` imports `conversations.ts`) and reads the OUTCOME, a type, never a boolean:
     `followed`, `forwarded`, `storage-failed`, `follow-failed`, `unfollowed`. The outbox's follower
-    first WRITES the re-key as an owed record (`owedRekeys.ts`: old group -> new group, per account in
-    `localStorage`, shared by the tabs). A follower tab then asks the leader for a flush and answers
-    `forwarded`; the leader calls `IStorage.moveOutboxEntries(from, to)` - ONE statement (SQLite,
-    `UPDATE ... RETURNING`, so the ids are exactly the rows moved) or ONE readwrite transaction
-    (IndexedDB), rewriting `conversationId` and clearing the held clock (`nextAttemptAt: 0`), nothing
-    decrypted, `sentAt` untouched so the order is kept, idempotent - and then what only the page keeps:
-    a reel take's `sends[].conversationId` under `withTakeLock` (a live take and a sent record alike;
-    the readers are "Supprimer partout", the failure notice and the bubble statuses), an upload
-    task's lane list (a finished upload wakes the group the entry is NOW queued for), the in-memory
-    holds, and the native mirror, rewritten BEFORE the moved entries are sent: they are held
+    first WRITES the re-key as an owed record in the outbox's OWN store, one record per old group
+    (`IStorage.recordOwedRekey`: a `storeMeta` key `owed-rekey:<from>` on IndexedDB, the `owed_rekeys`
+    table on SQLite, created by every open like `deleted_conversations` so no schema version moves;
+    both per account and wiped with it). Per-key records, not one JSON blob, because a read-modify-write
+    of one object from several tabs loses updates and a WebView flushes `localStorage` lazily. The
+    record is resolved to its FINAL target through the records already owed (A -> B then B -> C owes
+    C for A; `finalRekeyTarget`), at record time and again at redo. A follower tab then asks the leader
+    for a flush and answers `forwarded`; the leader calls `IStorage.moveOutboxEntries(from, to)` - ONE
+    statement (SQLite, `UPDATE ... RETURNING`, so the ids are exactly the rows moved) or ONE readwrite
+    transaction (IndexedDB), rewriting `conversationId` and clearing the held clock (`nextAttemptAt:
+    0`), nothing decrypted, `sentAt` untouched so the order is kept, idempotent - and then what only
+    the page keeps: a reel take's `sends[].conversationId` under `withTakeLock` (a live take and a sent
+    record alike; the readers are "Supprimer partout", the failure notice and the bubble statuses), an
+    upload task's lane list (a finished upload wakes the group the entry is NOW queued for), the
+    in-memory holds, and the native mirror, rewritten BEFORE the moved entries are sent: they are held
     `unclaimed` until a mirror write that holds them lands, so the Android background drain can never
     send the stale line under the old group (the hand-off does not rewrite the mirror). Only the
     leader writes take rows, so a follower's rewrite can never overwrite a `sent` mark the leader
-    just wrote. The owed record is dropped only when the move AND everything after it landed; **the
-    start of every leader flush redoes the records still owed** (`redoOwedRekeys`), so a refused
-    storage write, a follower's hand-off and a kill in between are all finished by the next flush with
-    no help from the writer. The two failures are told apart: `storage-failed` (the entries did NOT
-    move) and `follow-failed` (they DID; a take or the mirror did not follow), each with its own log
-    line. **The boot merge never deletes the loser (server delete, row) unless the outcome is
-    `followed`.**
+    just wrote. The owed record is dropped only when the move AND everything after it landed;
+    **every leader flush redoes the records still owed** (`redoOwedRekeys`), AFTER the hand-off check
+    (never while the native drain owns the queue), so a refused storage write, a follower's hand-off
+    and a kill in between are all finished by the next flush with no help from the writer. Each redo
+    that does not finish a record bumps its stored attempt count, and the record is reported once, at
+    WARN, when the count reaches five - from the durable count, never a clock. The two failures are
+    told apart: `storage-failed` (the entries did NOT move) and `follow-failed` (they DID; a take, the
+    mirror or a send already on the wire did not settle), each with its own log line. **The boot merge
+    never deletes the loser (server delete, row) unless the outcome is `followed`.** Not covered: a
+    chain whose later link settled before the earlier one was recorded (B -> C dropped, then A -> B
+    recorded) leaves A's entries on B.
   - **every remover withdraws, and the store remembers.** `purgeConversation` and
     `purgeLocalConversationRecord` each announce the group id they remove (the key itself when neither
     the parameter nor the row names one), AFTER the map delete so the removal stays visible at once:
@@ -1684,8 +1694,8 @@ ordering above is what holds there.
   Held by `outbox.test.ts` ("entries follow their conversation": a re-key inside the drain, a
   follower tab's forwarded re-key, a follower during a leader attempt, a waiter across a move, a
   storage failure redone by the next flush, a follow failure, a take, the upload wake, the mirror hold,
-  each purge and the lane's mark), `outboxMove.test.ts` (`moveOutboxEntries` and `getOutboxEntryGroup`
-  on SQLite and IndexedDB, and the IndexedDB deleted mark), `owedRekeys.test.ts`,
+  each purge and the lane's mark), `outboxMove.test.ts` (`moveOutboxEntries`, `getOutboxEntryGroup` and the owed records on SQLite and
+  IndexedDB, and the IndexedDB deleted mark), `owedRekeys.test.ts` (the chain resolution),
   `conversations.crossedPair.test.ts` (the merge moves entries before it deletes, keeps the loser
   while some remain), `setupMessageHandler.test.ts` (the Welcome path), and one case per remover that
   announces (`recovery.test.ts`, `useConversations.exitGroup.svelte.test.ts`,

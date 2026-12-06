@@ -133,7 +133,6 @@ import type { StoredMessage } from '$lib/db/types';
 import { drainPendingGroupExits } from './pendingGroupExits';
 import { toBase64 } from '$lib/utils/hex';
 import { moveDirectConversationRows, purgeConversation } from './conversations';
-import { readOwedRekeys } from './owedRekeys';
 import { purgeLocalConversationRecord } from './groupActions';
 import type { Conversation } from '$lib/types';
 
@@ -177,6 +176,7 @@ function makeStorage(seed: OutboxEntry[] = []) {
   const rows = new Map<string, StoredMessage>();
   const storageSink = vi.fn().mockResolvedValue(undefined);
   const deleted = new Set<string>();
+  const owed = new Map<string, { toId: string; attempts: number }>();
   return {
     _map: map,
     _exits: exits,
@@ -250,6 +250,24 @@ function makeStorage(seed: OutboxEntry[] = []) {
         .sort((x, y) => x.sentAt - y.sentAt || x.id.localeCompare(y.id));
       for (const e of moving) map.set(e.id, { ...e, conversationId: to, nextAttemptAt: 0 });
       return moving.map((e) => e.id);
+    }),
+    // The owed re-keys, one record per old group (a `storeMeta` key / a table row in the real stores).
+    _owed: owed,
+    recordOwedRekey: vi.fn(async (from: string, to: string) => {
+      const held = owed.get(from);
+      owed.set(from, { toId: to, attempts: held?.toId === to ? held.attempts : 0 });
+    }),
+    getOwedRekeys: vi.fn(async () =>
+      [...owed].map(([fromId, r]) => ({ fromId, toId: r.toId, attempts: r.attempts }))
+    ),
+    bumpOwedRekeyAttempts: vi.fn(async (from: string) => {
+      const held = owed.get(from);
+      if (!held) return 0;
+      owed.set(from, { ...held, attempts: held.attempts + 1 });
+      return held.attempts + 1;
+    }),
+    settleOwedRekey: vi.fn(async (from: string) => {
+      owed.delete(from);
     }),
     // The durable "deleted here" mark (SQLite): only what a test marks.
     _deleted: deleted,
@@ -6810,8 +6828,6 @@ describe('outbox - a file queued at the tap', () => {
  */
 describe('outbox - entries follow their conversation', () => {
   beforeEach(() => {
-    // The owed re-keys are durable (localStorage): none may leak from a test to the next.
-    localStorage.clear();
     decidedMock.promise = Promise.resolve('leader');
     connectivity.reset();
     isTabLeaderMock.mockReturnValue(true);
@@ -6930,6 +6946,10 @@ describe('outbox - entries follow their conversation', () => {
     expect(storage._map.size).toBe(0);
   });
 
+  /** The owed re-keys of a test storage, old group -> target. */
+  const owedOf = (storage: { _owed: Map<string, { toId: string }> }) =>
+    Object.fromEntries([...storage._owed].map(([from, r]) => [from, r.toId]));
+
   /** This page is a follower tab (`writesTakesHere()` answers false), the lane gate unchanged. */
   function asFollowerTab(): () => void {
     const before = decidedMock.promise;
@@ -6948,7 +6968,7 @@ describe('outbox - entries follow their conversation', () => {
 
     expect(moved.outbox).toBe('forwarded');
     expect(storage._map.get('m1')!.conversationId).toBe('g1');
-    expect(readOwedRekeys('u')).toEqual({ g1: 'g2' });
+    expect(owedOf(storage)).toEqual({ g1: 'g2' });
     expect(tabOutboxMock.requestLeaderOutboxFlush).toHaveBeenCalled();
     outbox.dispose();
   });
@@ -6966,7 +6986,7 @@ describe('outbox - entries follow their conversation', () => {
     expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
       ['g2', 'm1'],
     ]);
-    expect(readOwedRekeys('u')).toEqual({});
+    expect(owedOf(storage)).toEqual({});
     expect(storage._map.size).toBe(0);
   });
 
@@ -7072,7 +7092,7 @@ describe('outbox - entries follow their conversation', () => {
 
     expect(moved.outbox).toBe('storage-failed');
     expect(storage._map.get('m1')!.conversationId).toBe('g1');
-    expect(readOwedRekeys('u')).toEqual({ g1: 'g2' });
+    expect(owedOf(storage)).toEqual({ g1: 'g2' });
     expect(error).toHaveBeenCalled();
 
     // The next flush of the leader finds the owed record and moves, with no help from the writer.
@@ -7082,7 +7102,7 @@ describe('outbox - entries follow their conversation', () => {
     expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
       ['g2', 'm1'],
     ]);
-    expect(readOwedRekeys('u')).toEqual({});
+    expect(owedOf(storage)).toEqual({});
     error.mockRestore();
   });
 
@@ -7106,7 +7126,7 @@ describe('outbox - entries follow their conversation', () => {
     const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
     expect(moved.outbox).toBe('follow-failed');
     expect(storage._map.get('m1')!.conversationId).toBe('g2');
-    expect(readOwedRekeys('u')).toEqual({ g1: 'g2' });
+    expect(owedOf(storage)).toEqual({ g1: 'g2' });
     outbox.dispose();
   });
 
@@ -7157,6 +7177,115 @@ describe('outbox - entries follow their conversation', () => {
     await vi.waitFor(() => expect(mlsService.sendMessage).toHaveBeenCalledTimes(1));
     expect(mlsService.sendMessage.mock.calls[0][0]).toBe('g2');
     clearAllUploads();
+  });
+
+  it('a lane that read the entry under g1 and resumes AFTER the move committed does not post on g1: the group is being re-keyed, the entry is moved', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    sendable.add('g1');
+    sendable.add('g2');
+    // The lane's store read is held; it will answer the STALE group, after the move's commit.
+    let answerStale!: (group: string | null) => void;
+    const staleRead = new Promise<string | null>((resolve) => {
+      answerStale = resolve;
+    });
+    vi.spyOn(storage, 'getOutboxEntryGroup').mockImplementationOnce(() => staleRead);
+    const realMove = storage.moveOutboxEntries;
+    storage.moveOutboxEntries = vi.fn(async (from: string, to: string) => {
+      const ids = await realMove(from, to);
+      // The read resumes the moment the write has committed, inside the move.
+      answerStale('g1');
+      return ids;
+    }) as any;
+
+    void outbox.flush();
+    await outboxIdle();
+    const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await outboxIdle();
+
+    expect(mlsService.sendMessage.mock.calls.filter((c: unknown[]) => c[0] === 'g1')).toEqual([]);
+    expect(moved.outbox).toBe('followed');
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]])).toEqual([
+      ['g2', 'm1'],
+    ]);
+  });
+
+  it('an entry already on the wire for g1 when its group is re-keyed keeps the re-key owed (follow-failed): the old group is kept until that send settles', async () => {
+    let deliver!: () => void;
+    const { storage, mlsService, outbox } = heldOnG1([textEntry('m1', 'g1', 100)], {
+      send: () =>
+        new Promise<void>((resolve) => {
+          deliver = resolve;
+        }),
+    });
+    sendable.add('g1');
+    sendable.add('g2');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    void outbox.flush();
+    await vi.waitFor(() => expect(mlsService.sendMessage).toHaveBeenCalledTimes(1));
+    expect(mlsService.sendMessage.mock.calls[0][0]).toBe('g1');
+
+    const moved = await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+
+    expect(moved.outbox).toBe('follow-failed');
+    expect(owedOf(storage)).toEqual({ g1: 'g2' });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('already in flight for the old group')
+    );
+    deliver();
+    await outboxIdle();
+    // The send settled; the next flush finds nothing left under g1 and finishes the re-key.
+    await outbox.flush();
+    await outboxIdle();
+    expect(owedOf(storage)).toEqual({});
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('a chain A -> B then B -> C moves the entries of A straight to C, however the records are ordered', async () => {
+    const { storage, mlsService, outbox } = heldOnG1([
+      textEntry('mA', 'g1', 100),
+      textEntry('mB', 'g2', 101),
+    ]);
+    sendable.add('g3');
+    // g1 -> g2 is owed first (no leader: nothing moves yet), then g2 -> g3.
+    const restore = asFollowerTab();
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(storage), 'device-key');
+    await moveDirectConversationRows('g2', 'g3', rowsStorage(storage), 'device-key');
+    restore();
+    expect(owedOf(storage)).toEqual({ g1: 'g2', g2: 'g3' });
+
+    await outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]]).sort()).toEqual([
+      ['g3', 'mA'],
+      ['g3', 'mB'],
+    ]);
+    expect(owedOf(storage)).toEqual({});
+  });
+
+  it('a re-key that stays owed is counted durably and reported once at five flushes', async () => {
+    const { storage, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    storage.moveOutboxEntries = vi.fn().mockRejectedValue(new Error('disk')) as any;
+    await storage.recordOwedRekey('g1', 'g2');
+    for (let i = 0; i < 7; i++) await outbox.flush();
+    expect(storage._owed.get('g1')!.attempts).toBe(7);
+    const reported = warn.mock.calls.filter((c) => String(c[0]).includes('still owed after 5'));
+    expect(reported).toHaveLength(1);
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('the owed re-keys are redone only after the hand-off check: nothing moves while the native drain owns the queue', async () => {
+    const { storage, outbox } = heldOnG1([textEntry('m1', 'g1', 100)]);
+    await storage.recordOwedRekey('g1', 'g2');
+    await outbox.handOff();
+    await outbox.flush();
+    expect(storage._map.get('m1')!.conversationId).toBe('g1');
+    expect(owedOf(storage)).toEqual({ g1: 'g2' });
   });
 
   it('a reel take whose sends move names the joined group for them, in the live take and in a sent record', async () => {

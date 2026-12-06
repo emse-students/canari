@@ -8,6 +8,7 @@ import { mergeStoredMessage } from '$lib/db/messagePayload';
 import { editSupersedes } from './editPrecedence';
 import type {
   OutboxAdoptedUpload,
+  OwedRekey,
   OutboxReelTakeSend,
   OutboxResumableUpload,
   ParkedCause,
@@ -78,7 +79,7 @@ import {
 } from '$lib/utils/chat/outboxMirror';
 import { onConversationStored } from '$lib/db/conversationStored';
 import { registerGroupFollower, type RekeyOutcome } from './groupFollowers';
-import { readOwedRekeys, recordOwedRekey, settleOwedRekey } from './owedRekeys';
+import { finalRekeyTarget } from './owedRekeys';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -897,6 +898,9 @@ export type ReelTakeAdoption = 'adopted' | 'declined' | 'forwarded';
  * Result of attempting to flush a single entry. `uploading`: an attachment whose UPLOAD is running
  * or owed (WP-OFF-9) - it holds back only what depends on it, never the rest of its conversation.
  */
+/** Redo passes after which a re-key still owed is reported (`redoOwedRekeys`), counted durably. */
+const OWED_REKEY_WARN_AT = 5;
+
 /**
  * `moved` is an entry the store now addresses to ANOTHER group (its DM was re-keyed): not sent from
  * this lane, and NOT settled - the message is still on its way, so its waiters stay for the lane of
@@ -1118,6 +1122,17 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
   const unclaimed = new Set<string>();
   /** The moved entries of a re-key held in `unclaimed` until a mirror write that holds them lands. */
   const rekeyHeld = new Set<string>();
+  /**
+   * The groups whose entries this page is MOVING right now (`performRekey`, from before its storage
+   * write until everything after it landed). A lane that read its entry under such a group does not
+   * claim it - read synchronously, with no await before the claim, so it needs no lock and no wait.
+   */
+  const moving = new Set<string>();
+  /**
+   * Per old group: the moved entries a lane had ALREADY claimed (on the wire for the old group) when the
+   * move committed. Carried to the redo, which must not close the re-key while any is still in flight.
+   */
+  const rekeyRacing = new Map<string, Set<string>>();
   /** The claims the mirror adoption keeps here ({@link adoptOrphanedMirrorEntries}). */
   const claims: MirrorClaims = {
     hold: (id) => unclaimed.add(id),
@@ -3523,8 +3538,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       let deletedHere = false;
       if (storage) {
         try {
-          storedGroup = await storage.getOutboxEntryGroup(entry.id);
+          // THE GROUP IS READ LAST: the claim below follows this read with no await, and a move that
+          // committed before the read shows in it.
           deletedHere = (await storage.wasConversationDeleted?.(terminalId)) === true;
+          storedGroup = await storage.getOutboxEntryGroup(entry.id);
         } catch (err) {
           // A read failure is a retry like any other: the backoff is written, never a hot loop.
           return holdForRetry(
@@ -3543,6 +3560,16 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
         if (storedGroup !== terminalId) {
           log(
             `[OUTBOX] ${entry.id.slice(0, 8)}... now queued for ${storedGroup.slice(0, 8)}... (its conversation was re-keyed) - not sent from ${terminalId.slice(0, 8)}..., that group's lane sends it`
+          );
+          return 'moved';
+        }
+        // A MOVE OF THIS GROUP'S ENTRIES IS IN PROGRESS HERE: the read above may predate its commit
+        // (the store answered before the write landed), so it cannot be trusted to say the entry still
+        // stands in this group. Checked synchronously and answered `moved` - not settled, and the next
+        // flush sends whatever the move left (a failed move leaves its owed record for that flush).
+        if (moving.has(terminalId)) {
+          log(
+            `[OUTBOX] ${entry.id.slice(0, 8)}... its group ${terminalId.slice(0, 8)}... is being re-keyed right now - not sent from it`
           );
           return 'moved';
         }
@@ -4095,9 +4122,6 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       });
       return;
     }
-    // THE RE-KEYS STILL OWED are redone first, by the leader alone (a storage error, a follower's
-    // hand-off, a kill in between): the queue below is then read under the groups it belongs to.
-    await redoOwedRekeys();
     // THE TAKE RECORDS ARE THE LEADER'S, kept once per page life at its first flush (L2, L3).
     if (!takeRecordsMaintained) {
       takeRecordsMaintained = true;
@@ -4111,6 +4135,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     // wasted - every entry takes a failed attempt and a longer backoff for a send that never had a
     // chance, so the queue is slowest exactly when connectivity returns.
     if (heldForHandOff('Flush')) return;
+    // THE RE-KEYS STILL OWED are redone here, by the leader alone and never while the native drain owns
+    // the queue (a storage error, a follower's hand-off, a kill in between): the queue below is then
+    // read under the groups it belongs to. Local storage only, so no network is needed.
+    await redoOwedRekeys();
     if (connectivity.isOffline) {
       log('[OUTBOX] Flush skipped - offline; the queue is kept intact for the next reconnect.');
       return;
@@ -4345,29 +4373,49 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
    * (`flushOne`), and a move by another tab would interleave with that claim - the leader could send
    * once on the old group, which the merge then deletes (the sender's own message vanishing from the
    * thread), and a follower's take rewrite could overwrite a `sent` mark the leader just wrote (the
-   * take settling as "none went" while a send left). So the re-key is first WRITTEN as a durable owed
-   * record (`owedRekeys.ts`, shared by the tabs); a follower then asks the leader for a flush and
-   * answers `forwarded`, the leader moves at once ({@link performRekey}) and the flush's start redoes
-   * any record still owed ({@link redoOwedRekeys}). No Web Lock, no wait on a lane.
+   * take settling as "none went" while a send left). So the re-key is first WRITTEN as an owed record
+   * in the outbox's own store (`IStorage.recordOwedRekey`, one record per old group, so tabs cannot
+   * lose each other's), resolved to its final target through the records already owed (A -> B then
+   * B -> C owes C for A); a follower then asks the leader for a flush and answers `forwarded`, the
+   * leader moves at once ({@link performRekey}) and the flush's start redoes any record still owed
+   * ({@link redoOwedRekeys}). No Web Lock, no wait on a lane.
    */
   async function followRekey(fromId: string, toId: string): Promise<RekeyOutcome> {
     if (disposed || fromId === toId) return 'followed';
     if (!storage) return 'unfollowed';
     const tag = `[OUTBOX] re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
-    recordOwedRekey(deps.userId, fromId, toId);
+    let target = toId;
+    let recorded = true;
+    try {
+      const owed = await storage.getOwedRekeys();
+      target = finalRekeyTarget([...owed, { fromId, toId, attempts: 0 }], fromId);
+      if (target === fromId) {
+        log(`${tag}: the owed re-keys loop back onto the old group - nothing to move`);
+        return 'followed';
+      }
+      await storage.recordOwedRekey(fromId, target);
+    } catch (e) {
+      recorded = false;
+      console.error(`${tag}: the re-key could not be recorded durably: ${String(e)}`);
+    }
     if (!(await writesTakesHere())) {
+      // A follower that could not even record the hand-off has handed nothing over.
+      if (!recorded) return 'storage-failed';
       log(`${tag}: this tab does not lead - owed, the leader tab moves the entries`);
       requestLeaderOutboxFlush();
       return 'forwarded';
     }
-    return performRekey(fromId, toId, tag);
+    return performRekey(fromId, target, tag);
   }
 
   /**
    * The LEADER's move: one atomic storage move of the group's entries (`IStorage.moveOutboxEntries`,
-   * idempotent, so a redo finds nothing left), then {@link followMoved}. The owed record is dropped
-   * only when both landed; a storage failure and a failed follow-up are told apart in the outcome
-   * (`storage-failed`: the entries did NOT move; `follow-failed`: they DID).
+   * idempotent, so a redo finds nothing left), then {@link followMoved}. The group is in `moving` from
+   * before the write until everything after it landed, so a lane that read its entry from a store
+   * answer older than the commit does not claim it (`flushOne`). The owed record is dropped only when
+   * both landed AND no moved entry was already on the wire for the old group; a storage failure and a
+   * failed follow-up are told apart in the outcome (`storage-failed`: the entries did NOT move;
+   * `follow-failed`: they DID).
    */
   async function performRekey(
     fromId: string,
@@ -4376,41 +4424,75 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     redo = false
   ): Promise<RekeyOutcome> {
     if (!storage || disposed) return 'unfollowed';
-    let movedIds: string[];
+    moving.add(fromId);
     try {
-      movedIds = await storage.moveOutboxEntries(fromId, toId);
-    } catch (e) {
-      console.error(
-        `${tag}: the queued entries were NOT moved (the storage refused) - they stay under the old group, owed: ${String(e)}`
-      );
-      return 'storage-failed';
+      let movedIds: string[];
+      try {
+        movedIds = await storage.moveOutboxEntries(fromId, toId);
+      } catch (e) {
+        console.error(
+          `${tag}: the queued entries were NOT moved (the storage refused) - they stay under the old group, owed: ${String(e)}`
+        );
+        return 'storage-failed';
+      }
+      // An entry a lane had already claimed is on the wire for the old group: it cannot be called
+      // back. The record and the old group are KEPT (follow-failed) until that send settles - the
+      // next flush finds nothing left to move and finishes - and the line accuses it.
+      const racingNow = new Set([...(rekeyRacing.get(fromId) ?? []), ...movedIds]);
+      const racing = [...racingNow].filter((id) => inFlight.has(id));
+      if (racing.length > 0) rekeyRacing.set(fromId, new Set(racing));
+      else rekeyRacing.delete(fromId);
+      if (racing.length > 0) {
+        console.warn(
+          `${tag}: ${racing.length} moved entr${racing.length === 1 ? 'y was' : 'ies were'} already in flight for the old group - the old group is KEPT and the re-key stays owed until that send settles`
+        );
+      }
+      const followed = await followMoved(fromId, toId, movedIds, tag, redo);
+      if (!followed || racing.length > 0) return 'follow-failed';
+      await storage.settleOwedRekey(fromId).catch((e: unknown) => {
+        log(
+          `${tag}: the owed record could not be dropped (the next flush redoes a no-op): ${String(e)}`
+        );
+      });
+      return 'followed';
+    } finally {
+      moving.delete(fromId);
     }
-    // An entry a lane claimed from a read that predates this move is on the wire for the old group:
-    // it cannot be called back, so it is accused rather than left silent.
-    const racing = movedIds.filter((id) => inFlight.has(id));
-    if (racing.length > 0) {
-      console.warn(
-        `${tag}: ${racing.length} moved entr${racing.length === 1 ? 'y was' : 'ies were'} already in flight for the old group - that send went there`
-      );
-    }
-    const followed = await followMoved(fromId, toId, movedIds, tag, redo);
-    if (!followed) return 'follow-failed';
-    settleOwedRekey(deps.userId, fromId);
-    return 'followed';
   }
 
   /**
    * Every re-key still owed, redone by the leader at the start of a flush: a storage error, a
-   * follower's hand-off and a kill all leave the record, and this is the one place that reads it.
-   * Never throws into the flush.
+   * follower's hand-off and a kill all leave the record, and this is the one place that reads it. Each
+   * is moved to its FINAL target (a chain A -> B, B -> C moves A's entries to C). A record that a pass
+   * did not finish counts it, durably, and is reported once at {@link OWED_REKEY_WARN_AT} passes - from
+   * the stored count, never a clock. Never throws into the flush.
    */
   async function redoOwedRekeys(): Promise<void> {
-    const owed = Object.entries(readOwedRekeys(deps.userId));
-    for (const [fromId, toId] of owed) {
-      const tag = `[OUTBOX] owed re-key ${fromId.slice(0, 8)}... -> ${toId.slice(0, 8)}...`;
+    if (!storage) return;
+    let owed: OwedRekey[];
+    try {
+      owed = await storage.getOwedRekeys();
+    } catch (e) {
+      log(`[OUTBOX] the owed re-keys could not be read - none redone this flush: ${String(e)}`);
+      return;
+    }
+    for (const record of owed) {
+      const target = finalRekeyTarget(owed, record.fromId);
+      const tag = `[OUTBOX] owed re-key ${record.fromId.slice(0, 8)}... -> ${target.slice(0, 8)}...`;
       try {
-        const outcome = await performRekey(fromId, toId, tag, true);
+        if (target === record.fromId) {
+          await storage.settleOwedRekey(record.fromId);
+          continue;
+        }
+        const outcome = await performRekey(record.fromId, target, tag, true);
         log(`${tag}: redone by the flush - ${outcome}`);
+        if (outcome === 'followed') continue;
+        const attempts = await storage.bumpOwedRekeyAttempts(record.fromId);
+        if (attempts === OWED_REKEY_WARN_AT) {
+          console.warn(
+            `${tag}: still owed after ${attempts} flushes (${outcome}) - queued messages of the old group are not all under the new one`
+          );
+        }
       } catch (e) {
         log(`${tag}: redo failed - stays owed: ${String(e)}`);
       }

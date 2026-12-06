@@ -86,6 +86,7 @@ export function fakeOutboxSql() {
       return { rowsAffected: 1 };
     },
     async select(sql: string, params: any[] = []) {
+      if (sql.includes('FROM owed_rekeys')) return [];
       if (sql.includes('SELECT conversation_id FROM outbox WHERE id')) {
         const r = rows.get(params[0]);
         return r ? [{ conversation_id: r.conversation_id }] : [];
