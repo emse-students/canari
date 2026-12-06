@@ -72,8 +72,10 @@ describe('core-service refusal codes', () => {
     });
 
     it('a removal ends every session of the person; a grant ends none', async () => {
-      const { controller, sessions } = make();
+      const { controller, sessions, users } = make();
       await controller.setAdmin('target', 'other', { admin: false });
+      // The journal row names the AUTHENTICATED caller, never a body field.
+      expect(users.setAdmin).toHaveBeenCalledWith('target', false, 'other');
       expect(sessions.revokeOthers).toHaveBeenCalledWith('target', null);
       sessions.revokeOthers.mockClear();
       await controller.setAdmin('target', 'other', { admin: true });

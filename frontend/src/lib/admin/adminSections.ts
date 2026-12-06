@@ -44,7 +44,13 @@ export interface AdminTiers {
   isEventValidator: boolean;
 }
 
-export type AdminGroupKey = 'moderation' | 'community' | 'platform' | 'shortcuts';
+export type AdminGroupKey =
+  | 'todo'
+  | 'people'
+  | 'community'
+  | 'observatory'
+  | 'config'
+  | 'shortcuts';
 
 interface AdminEntry {
   key: string;
@@ -53,8 +59,11 @@ interface AdminEntry {
   group: AdminGroupKey;
   /** The name in the breadcrumb and on the row. */
   label: () => string;
-  /** The line under the label, where the app already has one. */
-  summary?: () => string;
+  /**
+   * The line under the label, REQUIRED (owner, 2026-12-06): one short sentence in the infinitive
+   * saying what the admin can DO there, so a new row without one fails the type check.
+   */
+  summary: () => string;
   icon: Component<{ size?: number }>;
   may: (t: AdminTiers) => boolean;
 }
@@ -67,7 +76,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'agenda',
     href: '/admin/agenda',
-    group: 'moderation',
+    group: 'todo',
     label: () => m.admin_pending_agenda_label(),
     summary: () => m.admin_card_agenda_desc(),
     icon: CalendarClock,
@@ -76,7 +85,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'moderation',
     href: '/admin/moderation',
-    group: 'moderation',
+    group: 'todo',
     label: () => m.admin_reported_posts_label(),
     summary: () => m.admin_card_moderation_desc(),
     icon: ShieldAlert,
@@ -87,6 +96,7 @@ const ENTRIES: readonly AdminEntry[] = [
     href: '/admin/spaces',
     group: 'community',
     label: () => m.admin_spaces_label(),
+    summary: () => m.admin_card_spaces_desc(),
     icon: Layers,
     may: GLOBAL,
   },
@@ -111,7 +121,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'platform',
     href: '/admin/platform',
-    group: 'platform',
+    group: 'config',
     label: () => m.admin_platform_label(),
     summary: () => m.admin_card_platform_desc(),
     icon: Wrench,
@@ -120,7 +130,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'users',
     href: '/admin/users',
-    group: 'platform',
+    group: 'people',
     label: () => m.admin_card_users_label(),
     summary: () => m.admin_card_users_desc(),
     icon: UserCog,
@@ -129,7 +139,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'profile-corrections',
     href: '/admin/profile-corrections',
-    group: 'platform',
+    group: 'todo',
     label: () => m.profile_corrections_nav_label(),
     summary: () => m.profile_corrections_card_desc(),
     icon: UserPen,
@@ -138,25 +148,27 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'alumni-duplicates',
     href: '/admin/alumni-duplicates',
-    group: 'platform',
+    group: 'todo',
     label: () => m.alumni_duplicates_nav_label(),
     summary: () => m.alumni_duplicates_card_desc(),
     icon: UsersRound,
     may: GLOBAL,
   },
   {
-    key: 'status',
+    // PLACEHOLDER until the observatory page (PR #4513) merges: its one row
+    // will replace this key, usage and storage; until then it opens the status page.
+    key: 'observatory',
     href: '/admin/status',
-    group: 'platform',
-    label: () => m.admin_presence_connections_label(),
-    summary: () => m.admin_card_status_desc(),
+    group: 'observatory',
+    label: () => m.admin_observatory_label(),
+    summary: () => m.admin_card_observatory_desc(),
     icon: Activity,
     may: GLOBAL,
   },
   {
     key: 'usage',
     href: '/admin/usage',
-    group: 'platform',
+    group: 'observatory',
     label: () => m.admin_usage_label(),
     summary: () => m.admin_card_usage_desc(),
     icon: ChartColumn,
@@ -165,15 +177,16 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'cercle',
     href: '/admin/cercle',
-    group: 'platform',
+    group: 'config',
     label: () => m.admin_cercle_label(),
+    summary: () => m.admin_card_cercle_desc(),
     icon: Wallet,
     may: GLOBAL,
   },
   {
     key: 'storage',
     href: '/admin/storage',
-    group: 'platform',
+    group: 'observatory',
     label: () => m.admin_storage_label(),
     summary: () => m.admin_card_storage_desc(),
     icon: HardDrive,
@@ -182,7 +195,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'database',
     href: '/admin/database',
-    group: 'platform',
+    group: 'config',
     label: () => m.admin_database_label(),
     summary: () => m.admin_card_database_desc(),
     icon: Database,
@@ -191,7 +204,7 @@ const ENTRIES: readonly AdminEntry[] = [
   {
     key: 'legacy-cotisations',
     href: '/admin/legacy-cotisations',
-    group: 'platform',
+    group: 'config',
     label: () => m.admin_legacy_label(),
     summary: () => m.admin_card_legacy_desc(),
     icon: History,
@@ -203,7 +216,7 @@ const ENTRIES: readonly AdminEntry[] = [
     href: '/directory',
     group: 'shortcuts',
     label: () => m.directory_heading(),
-    summary: () => m.directory_subtitle(),
+    summary: () => m.admin_card_directory_desc(),
     icon: BookUser,
     may: () => true,
   },
@@ -241,9 +254,11 @@ const GROUPS: readonly {
   label: () => string;
   icon: Component<{ size?: number }>;
 }[] = [
-  { key: 'moderation', label: () => m.admin_group_moderation_label(), icon: ShieldAlert },
+  { key: 'todo', label: () => m.admin_group_todo_label(), icon: ShieldAlert },
+  { key: 'people', label: () => m.admin_group_people_label(), icon: UserCog },
   { key: 'community', label: () => m.admin_group_community_label(), icon: Building2 },
-  { key: 'platform', label: () => m.admin_group_platform_label(), icon: Wrench },
+  { key: 'observatory', label: () => m.admin_group_observatory_label(), icon: Activity },
+  { key: 'config', label: () => m.admin_group_config_label(), icon: Wrench },
   { key: 'shortcuts', label: () => m.admin_group_shortcuts_label(), icon: BookUser },
 ];
 
@@ -291,7 +306,7 @@ export function adminHubGroups(
       key: e.key,
       href: e.href,
       label: e.label(),
-      summary: e.summary?.(),
+      summary: e.summary(),
       icon: e.icon,
       ...pendingBadge(pending[e.key]),
     })),

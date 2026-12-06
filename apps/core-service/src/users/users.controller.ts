@@ -35,6 +35,7 @@ import {
   DirectoryQueryDto,
   BlockUserDto,
   SetAdminDto,
+  AdminFlagJournalQueryDto,
 } from './dto/user.dto';
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
@@ -676,6 +677,19 @@ export class UsersController {
     return this.usersService.toPublicDto(user);
   }
 
+  /**
+   * The journal of who granted or removed the platform-admin flag to whom, newest first (owner
+   * decision 3, 2026-12-06). Global admin only; ids, never names.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/flag-journal')
+  adminFlagJournal(@Query() query: AdminFlagJournalQueryDto) {
+    return this.usersService.listAdminFlagChanges({
+      limit: query.limit,
+      cursor: query.cursor || undefined,
+    });
+  }
+
   /** Returns all users with their admin status; requires global admin. */
   @UseGuards(NginxAuthGuard, GlobalAdminGuard)
   @Get('admin/list')
@@ -886,7 +900,7 @@ export class UsersController {
             )
       );
     }
-    await this.usersService.setAdmin(targetId, body.admin);
+    await this.usersService.setAdmin(targetId, body.admin, callerId);
     // EVERY removal ends the sessions, a removal of a flag already off included: a retry after a
     // failure between the update and this line still ends them.
     if (!body.admin) {

@@ -4,6 +4,7 @@ import { InvalidUserIdError } from './user-id';
 import { UsersService } from './users.service';
 import type { UserBlocksService } from './user-blocks.service';
 import { User } from './entities/user.entity';
+import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { UserRowGoneError } from './user-write';
 import { BioErasureAccountBeingErasedError } from './bio-erasure.errors';
 import {
@@ -262,24 +263,52 @@ describe('UsersService notepad', () => {
   });
 });
 
-/** The admin flag is ONE column update: nothing read, nothing else written. */
+/** The admin flag is ONE column update plus its journal row, in one transaction. */
 describe('UsersService.setAdmin', () => {
-  it('updates the flag alone, keyed by the id, and answers 404 for a row that is gone', async () => {
+  const make = () => {
     const update = jest
       .fn()
       .mockResolvedValueOnce({ affected: 1 })
       .mockResolvedValueOnce({ affected: 0 });
     const findOne = jest.fn();
     const save = jest.fn();
-    const userRepository = { update, findOne, save } as unknown as Repository<User>;
-    const service = new UsersService(userRepository, {} as DataSource, makeBlocksStub());
+    const insert = jest.fn().mockResolvedValue(undefined);
+    const manager = {
+      getRepository: () => ({ update, findOne, save }),
+      insert,
+    };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    const service = new UsersService({} as Repository<User>, dataSource, makeBlocksStub());
+    return { service, update, findOne, save, insert };
+  };
+
+  it('updates the flag alone, keyed by the id, and answers 404 for a row that is gone', async () => {
+    const { service, update, findOne, save } = make();
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
-    await service.setAdmin('u1', false);
+    await service.setAdmin('u1', false, 'a1');
     expect(update).toHaveBeenCalledWith({ id: 'u1' }, { admin: false });
-    await expect(service.setAdmin('u2', true)).rejects.toBeInstanceOf(UserRowGoneError);
+    await expect(service.setAdmin('u2', true, 'a1')).rejects.toBeInstanceOf(UserRowGoneError);
     expect(findOne).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('journals the change with the actor, and journals nothing for a row that is gone', async () => {
+    const { service, insert } = make();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    await service.setAdmin('u1', false, 'a1');
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledWith(AdminFlagChange, {
+      actorId: 'a1',
+      targetId: 'u1',
+      action: 'removed',
+    });
+    await expect(service.setAdmin('u2', true, 'a1')).rejects.toBeInstanceOf(UserRowGoneError);
+    expect(insert).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 });
