@@ -1320,16 +1320,23 @@ inserts the row in the transaction of the section whose body judged the budget
 (`ledgerRows(kind, ownerKey)` read inside it, every replica's), so the argument slice 1 made for the
 index holds here too: two replicas' sections never interleave, so one budget is judged as one process
 would judge it - the integration spec races two replicas through the real
-`MediaService.reserveUploadBudget` and exactly one passes. The ledger is read WHOLE at every section
-(it only ever holds what is in flight; one statement, below), never as a seq delta, and its rows are
-deleted for real, so it needs no removal rows and no reap. That statement is one more round trip in
-EVERY section, downloads included: inside the `GET /api/media/:id` p95 reading slice 1 already owes.
+`MediaService.reserveUploadBudget` and exactly one passes. The ledger is read WHOLE (it only ever
+holds what is in flight; one statement, below), never as a seq delta, and its rows are deleted for real,
+so it needs no removal rows and no reap. **Only a section that asks reads it** -
+`meta.section(body, { ledger: true })`: the budget checks, `admitUploader`, the chat hold's charge
+and the sweep's trim of the erased-owner records (review of #4500). Every other section - every
+download, `downloadRange`, `downloadPublic`, the access clock - reads neither the ledger nor
+`pg_locks`, and `ledgerRows` / `reserve` THROW (`LedgerNotLoadedError`) in a section that did not ask,
+so a check that forgot the option is a failed call, never a judgement on an empty ledger. A section
+with releases pending reads it too (below). A release needs no read: a section that only releases
+writes its delete whether it read the ledger or not.
 
 **Release is a one-way intent, never lost.** `LedgerHandle.release()` is idempotent: inside a section
 that section deletes the row; outside one (an upload's `finally`, a session disposed) the id joins the
-replica's pending releases and a section is queued to write them - and every section of the replica
-writes ALL pending ids until one commits, so a failed section leaves the release to the next one
-(ERROR line), never forgotten. The releasing replica counts the row as gone at once; the other replicas
+replica's pending releases and ONE section is queued to write them - no second one while it has not
+started, since it writes every id pending when it runs (coalesced: N releases in a burst cost one
+section) - and every section of the replica writes ALL pending ids until one commits, so a failed
+section leaves the release to the next one (ERROR line), never forgotten. The releasing replica counts the row as gone at once; the other replicas
 count it until that commit (the safe direction: a budget judged tighter, a record kept longer). An
 insert whose section failed joins the pending releases too: its commit may have landed with the answer
 lost, and a delete of a row that never landed is a no-op.
@@ -1339,12 +1346,22 @@ At boot each replica takes the next value of `media_replica_boot_seq` and holds 
 advisory lock on `(MEDIA_LIVENESS_LOCK_NAMESPACE, boot id)` - the two-int4 key form, `objsubid = 2`
 in `pg_locks`, a space apart from the one-bigint keys every other lock in this repository takes - on a
 `pg.Client` of its own, outside the pool, for its whole life (`pg_try_advisory_lock`: an id already
-held takes the next one, each attempt consuming an id, so it ends). Every section starts with ONE
-statement that deletes the ledger rows whose boot's lock no session holds (`NOT EXISTS` in `pg_locks`,
-granted, this database) and reads the rest - the rows handed to the body are exactly what survived, and
-the deletion commits with the section. A row so released is one `[LEDGER] ... released` WARN naming the
-boots: an orderly stop deletes its own rows first (`releaseBoot`, from `MediaIndex.close`), so that line
-only ever means a process died uncleanly. Why this fact, checked against how the estate runs:
+held takes the next one, each attempt consuming an id, so it ends). That session has
+`idle_session_timeout` and `statement_timeout` set to 0 on its own connection, so no server or role
+setting ever ends it for idling. Every ledger section first reads whether THIS replica's own lock is
+still held: if not, the section REFUSES (`LivenessLostError`, rolled back) and the replica is told -
+a fact checked at every section that writes the ledger, never only a connection event that may come
+late or not at all (the integration spec frees the lock through its own session, which fires no
+event). Then ONE statement deletes the ledger rows whose boot's lock no session holds (`NOT EXISTS`
+in `pg_locks`, granted, this database) and reads the rest - the rows handed to the body are exactly
+what survived, and the deletion commits with the section. A row so released is one
+`[LEDGER] ... released` WARN naming the boots: an orderly stop deletes its own rows first (the SIGTERM
+drain stops the hourly sweep, then `MediaIndex.close` runs `releaseBoot`), so that line only ever means
+a process died uncleanly. **The expected signature of a Postgres restart is a PAIR**, and each line
+says so itself: on the replica that lost its lock, `[LEDGER] boot N lost its liveness lock (...) -
+expected after a Postgres restart or a terminated session ...` at ERROR, then its exit; on the next
+replica to read the ledger, the reclaim WARN, which names that ERROR as its other half. A reclaim WARN
+with no such ERROR is a process that was KILLED. Why this fact, checked against how the estate runs:
 
 - **Pooling.** media-service connects straight to the `postgres` service (`DB_HOST: postgres` in both
   compose files); no PgBouncer or other pooler stands anywhere in front of `auth_db`. The lock is taken
@@ -1354,8 +1371,11 @@ only ever means a process died uncleanly. Why this fact, checked against how the
   mode. Named here because nothing would fail loudly: rows of dead boots would simply be counted on.
 - **A Postgres restart.** Every session ends and every lock is freed - including the locks of replicas
   that are still running. The fact stays exact because its converse is ENFORCED: a replica whose lock
-  connection ends (a restart, an administrator's `pg_terminate_backend`, a dropped socket) EXITS at once
-  (`LivenessOptions.onLivenessLost`, default: one ERROR line and `process.exit(1)`), and
+  connection ends (a restart, an administrator's `pg_terminate_backend`, a dropped socket), or whose
+  ledger section finds its lock free, EXITS (`LivenessOptions.onLivenessLost`, after the ERROR line):
+  `bootMediaIndex` first waits for the ONE section running then (bounded by its own `lock_timeout` and
+  the server) and writes the rollback snapshot FILES of the committed state - local I/O only, never the
+  `snapshot` mark, which needs the database that may be restarting - then `process.exit(1)`; and
   `restart: always` boots it again under a new boot id. So "the lock is free" always means "the process
   is gone". Reconnecting under the same boot id was weighed and refused: after the restart the
   reconnecting replica and another replica's first section race, and either may go first - a live
@@ -1364,7 +1384,8 @@ only ever means a process died uncleanly. Why this fact, checked against how the
   Postgres is down, and the uploads in flight at that moment die with the reservations they held.
 - **A process killed.** On one host the kernel closes a killed process's socket, Postgres ends the
   session at once, the lock is free when the backend is gone. A peer that vanished without a FIN is
-  found by TCP keepalive (on for this connection), and the slow case - a lock held after its process
+  found by TCP keepalive, on for this connection with its first probe after 60 s idle (the OS default is
+  two hours) - a bound on NOTICING, never a decision - and the slow case - a lock held after its process
   died - errs the safe way: rows counted longer. A FROZEN process (SIGSTOP) keeps its lock and its rows
   count: also the safe way.
 - **The alternatives.** `pg_stat_activity` (a boot recorded with its connection's `pid` and
@@ -1383,7 +1404,10 @@ boot) is unchanged. The upload sessions themselves are still per replica until s
 restored at boot puts its reservation back as a row of the NEW boot, and the old boot's rows are
 released by the fact above.
 
-**Tests.** `media-index.spec.ts` (the ledger refused outside a section and under a non-pseudonym key,
+**Tests.** `media-index.spec.ts` (the ledger refused outside a section, in a section that did not
+load it, and under a non-pseudonym key; only a ledger section - or one with releases pending - reading
+it; a burst of releases written by ONE queued section; a replica whose own lock is free refusing its
+ledger sections while plain ones run;
 two replicas over one store judging one budget, a release inside the reserving section writing
 nothing, one outside queuing its own, a release whose section failed written by the next, an insert
 whose commit landed with its answer lost deleted by the next section, a killed boot's rows released by
@@ -1394,7 +1418,13 @@ one passes, its row carrying its boot and the pseudonym; the server terminating 
 session - `pg_terminate_backend(pid, 10000)` waits for the backend to be gone, a fact, not a delay -
 after which the other replica's next section deletes its rows with the WARN, and the dead one is told
 ONCE; an orderly stop deleting its own rows with no WARN; a release outside a section written by the
-section it queues); `media.service.erased-owner.spec.ts` (a record kept while an upload admitted by
+section it queues; a lock freed through its own session - no connection event - found by the next
+ledger section, which refuses, says the ERROR of the pair and tells the replica once, while a plain
+section still commits; the liveness session's `idle_session_timeout` and `statement_timeout` read as 0;
+every wait for a parked section bounded, so a regression fails instead of hanging);
+`media.service.member-budget.spec.ts` and `upload-session.service.spec.ts` assert the reservations on
+the STORE's ledger once every queued section committed (and that the replica's view agrees);
+`media.service.erased-owner.spec.ts` (a record kept while an upload admitted by
 ANOTHER replica runs, dropped once that process is gone); the boot spec round-trips a ledger row.
 
 ### The slices after it, in order

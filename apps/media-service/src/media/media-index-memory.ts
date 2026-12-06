@@ -21,6 +21,7 @@ import {
   type IndexWrites,
   type LedgerRow,
   type UnstampedFile,
+  LivenessLostError,
 } from './media-index';
 
 /** One stored row: its value (NULL a removal), its seq, and when it was last written (ms). */
@@ -153,7 +154,7 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
       this.ledger.delete(id);
       released += 1;
     }
-    this.liveBoots.delete(bootId);
+    // The boot stays live until `close`, as the Postgres lock lives until its connection ends.
     return released;
   }
 
@@ -177,14 +178,18 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     return reaped;
   }
 
-  async close(): Promise<void> {
-    // Nothing held.
+  async close(bootId: number): Promise<void> {
+    // The liveness lock goes with the connection, as in Postgres.
+    this.liveBoots.delete(bootId);
   }
 
   async transact(
     since: number,
-    body: (changes: IndexChanges<E>) => IndexWrites<E>
+    body: (changes: IndexChanges<E>) => IndexWrites<E>,
+    ledgerOf: number | null
   ): Promise<number> {
+    // A boot whose own lock is free writes nothing more to the ledger: the others read it as dead.
+    if (ledgerOf !== null && !this.liveBoots.has(ledgerOf)) throw new LivenessLostError(ledgerOf);
     const items: Array<IndexRow<E>> = [];
     const erasedOwners: Array<IndexRow<number>> = [];
     // Below the reaped mark, a removal this replica never read may be gone: every live row instead.
@@ -195,14 +200,20 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     const watermark = Math.max(since, this.maxSeq());
     // The rows of a boot whose lock is free are deleted by this section (with its commit, as the
     // Postgres DELETE is), and never handed to the body.
-    const reclaimed = [...this.ledger.values()].filter((row) => !this.liveBoots.has(row.bootId));
+    const reclaimed =
+      ledgerOf === null
+        ? []
+        : [...this.ledger.values()].filter((row) => !this.liveBoots.has(row.bootId));
     const writes = body({
       items,
       erasedOwners,
       whole,
-      ledger: [...this.ledger.values()]
-        .filter((row) => this.liveBoots.has(row.bootId))
-        .map((row) => ({ ...row })),
+      ledger:
+        ledgerOf === null
+          ? null
+          : [...this.ledger.values()]
+              .filter((row) => this.liveBoots.has(row.bootId))
+              .map((row) => ({ ...row })),
       reclaimed,
     });
     for (const row of reclaimed) this.ledger.delete(row.id);

@@ -30,7 +30,7 @@ import * as path from 'path';
 import { randomBytes } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
-import { MediaIndex, baseFileOf } from './media-index';
+import { LivenessLostError, MediaIndex, baseFileOf } from './media-index';
 import { MEDIA_INDEX_LOCK, PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { MEMBER_UPLOAD_OVER_BUDGET, MediaService } from './media.service';
 import { erasedOwnerKey } from './erased-owners';
@@ -45,6 +45,9 @@ const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
 const D = '44444444-4444-4444-8444-444444444444';
 const DIGEST = 'b'.repeat(64);
+/** How many reads of `pg_locks` a case waits for a parked section before it fails. */
+const PARK_READS = 5_000;
+const LEDGER = { ledger: true } as const;
 
 maybe('the media index on PostgreSQL', () => {
   const schema = `media_it_${randomBytes(6).toString('hex')}`;
@@ -109,17 +112,22 @@ maybe('the media index on PostgreSQL', () => {
     return path.join(dir, 'media_metadata.json');
   }
 
-  /** Resolves once a session is parked waiting for the index lock (read, never slept on). */
-  async function untilParkedOnTheLock(): Promise<void> {
-    for (;;) {
+  /**
+   * Resolves once `count` sessions are parked waiting for the index lock (read, never slept on). The
+   * reads are BOUNDED: a regression that never parks fails the case with a reason instead of hanging
+   * until jest's timeout.
+   */
+  async function untilParkedOnTheLock(count = 1): Promise<void> {
+    for (let read = 0; read < PARK_READS; read += 1) {
       const { rows } = await admin.query<{ n: string }>(
         `SELECT count(*) AS n FROM pg_locks
          WHERE locktype = 'advisory' AND NOT granted
            AND ((classid::bigint << 32) | objid::bigint) = $1::bigint`,
         [MEDIA_INDEX_LOCK]
       );
-      if (Number(rows[0].n) > 0) return;
+      if (Number(rows[0].n) >= count) return;
     }
+    throw new Error(`${count} section(s) never parked on the index lock in ${PARK_READS} reads`);
   }
 
   /** A raw client holding the index lock in an open transaction, as a frozen replica would. */
@@ -146,7 +154,7 @@ maybe('the media index on PostgreSQL', () => {
     // Every liveness connection first (a closed backend ignores its own end), then the pools; a
     // replica a case closed has ended its own already.
     for (const made of backends) {
-      await made.close().catch(() => undefined);
+      await made.close(0).catch(() => undefined);
     }
     for (const p of pools) if (!p.ended) await p.end();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -638,14 +646,7 @@ maybe('the media index on PostgreSQL', () => {
           (err: { response?: { code?: string } }) => err.response?.code ?? String(err)
         )
     );
-    for (;;) {
-      const { rows } = await admin.query<{ n: string }>(
-        `SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-           AND ((classid::bigint << 32) | objid::bigint) = $1::bigint`,
-        [MEDIA_INDEX_LOCK]
-      );
-      if (Number(rows[0].n) === 2) break;
-    }
+    await untilParkedOnTheLock(2);
     await held.release();
     const results = await Promise.all(racing);
     expect([...results].sort()).toEqual(['granted', MEMBER_UPLOAD_OVER_BUDGET]);
@@ -665,14 +666,15 @@ maybe('the media index on PostgreSQL', () => {
     await truncate();
     const one = await replica();
     const two = await replica();
-    const reservation = await one.section(() =>
-      one.reserve('member-upload', erasedOwnerKey('member'), 1000, null)
+    const reservation = await one.section(
+      () => one.reserve('member-upload', erasedOwnerKey('member'), 1000, null),
+      LEDGER
     );
     expect(reservation.id).toMatch(/^[0-9a-f-]{36}$/);
     // Alive: the other replica reads the row, and leaves it.
-    expect(await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes))).toEqual([
-      1000,
-    ]);
+    expect(
+      await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes), LEDGER)
+    ).toEqual([1000]);
     expect(await ledgerRows()).toHaveLength(1);
 
     // The process of `one` dies: the server ends the session holding its liveness lock (waiting
@@ -685,7 +687,7 @@ maybe('the media index on PostgreSQL', () => {
     );
     expect(killed).toEqual([{ ok: true }]);
 
-    expect(await two.section(() => two.ledgerRows('member-upload'))).toEqual([]);
+    expect(await two.section(() => two.ledgerRows('member-upload'), LEDGER)).toEqual([]);
     expect(await ledgerRows()).toEqual([]);
     expect(logged.warn).toContainEqual(
       expect.stringContaining(`ledger row(s) of boot(s) ${one.liveBootId} released`)
@@ -701,24 +703,77 @@ maybe('the media index on PostgreSQL', () => {
     await truncate();
     const one = await replica();
     const two = await replica();
-    await one.section(() => one.reserve('upload-in-flight', erasedOwnerKey('member'), 0, 42));
+    await one.section(
+      () => one.reserve('upload-in-flight', erasedOwnerKey('member'), 0, 42),
+      LEDGER
+    );
     expect(await ledgerRows()).toHaveLength(1);
     await one.close();
     expect(await ledgerRows()).toEqual([]);
-    expect(await two.section(() => two.ledgerRows('upload-in-flight'))).toEqual([]);
+    expect(await two.section(() => two.ledgerRows('upload-in-flight'), LEDGER)).toEqual([]);
     expect(logged.warn.filter((line) => line.includes('[LEDGER]'))).toEqual([]);
   });
 
   it('a release outside a section is written by the section it queues', async () => {
     await truncate();
     const one = await replica();
-    const handle = await one.section(() =>
-      one.reserve('chat-reel', erasedOwnerKey('member'), 7, null)
+    const handle = await one.section(
+      () => one.reserve('chat-reel', erasedOwnerKey('member'), 7, null),
+      LEDGER
     );
     expect(await ledgerRows()).toHaveLength(1);
     handle.release();
     handle.release();
     await one.flushSnapshots();
     expect(await ledgerRows()).toEqual([]);
+  });
+
+  it('a replica whose OWN lock is free refuses its ledger sections (rolled back), told once; plain sections run', async () => {
+    await truncate();
+    const one = await replica();
+    const store = backendOf.get(one) as PostgresIndexBackend<Entry>;
+    // The lock is freed WITHOUT ending its connection (unlocked through that very session), so no
+    // connection event fires: only the FACT read by the next ledger section can find it.
+    const liveness = (store as unknown as { liveness: Client }).liveness;
+    await liveness.query('SELECT pg_advisory_unlock($1::integer, $2::integer)', [
+      NS,
+      one.liveBootId,
+    ]);
+    expect(lost.get(store)).toBeUndefined();
+    await expect(
+      one.section(() => one.reserve('member-upload', erasedOwnerKey('member'), 1, null), LEDGER)
+    ).rejects.toThrow(LivenessLostError);
+    expect(await ledgerRows()).toEqual([]);
+    expect(lost.get(store)).toHaveLength(1);
+    expect(logged.error).toContainEqual(
+      expect.stringContaining('expected after a Postgres restart or a terminated session')
+    );
+    // The index itself is still served: a download's section reads neither the ledger nor pg_locks.
+    await one.section(() => {
+      one.items[A] = { ownerId: 'alice' };
+    });
+    expect((await replica()).committedCopy().items[A]).toEqual({ ownerId: 'alice' });
+  });
+
+  it('the liveness session is never ended for idling: its own timeouts are off', async () => {
+    await truncate();
+    const one = await replica();
+    const { rows } = await admin.query<{ pid: number }>(
+      `SELECT pid FROM pg_locks
+       WHERE locktype = 'advisory' AND granted AND objsubid = 2
+         AND classid = $1::integer::oid AND objid = $2::integer::oid`,
+      [NS, one.liveBootId]
+    );
+    expect(rows).toHaveLength(1);
+    // Read from the session itself through the backend's private client: its settings, not the pool's.
+    const liveness = (backendOf.get(one) as unknown as { liveness: Client }).liveness;
+    const idle = await liveness.query<{ idle_session_timeout: string }>(
+      'SHOW idle_session_timeout'
+    );
+    const statement = await liveness.query<{ statement_timeout: string }>('SHOW statement_timeout');
+    expect([idle.rows[0], statement.rows[0]]).toEqual([
+      { idle_session_timeout: '0' },
+      { statement_timeout: '0' },
+    ]);
   });
 });

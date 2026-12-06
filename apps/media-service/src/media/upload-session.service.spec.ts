@@ -30,7 +30,7 @@ import {
 } from '@nestjs/common';
 import { PART_MAX_BYTES } from './upload-session';
 import { erasedOwnerKey } from './erased-owners';
-import { memoryIndex } from './media-index-memory';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
 
 process.env.MEDIA_CHAT_REEL_DAILY_BYTES = '100000';
@@ -103,7 +103,9 @@ function rig(existingDir?: string, sharedMedia?: InstanceType<typeof MediaServic
     sharedMedia ?? (Object.create(MediaService.prototype) as InstanceType<typeof MediaService>);
   if (!sharedMedia) {
     const m = media as unknown as Record<string, unknown>;
-    m.meta = memoryIndex(Object.create(null));
+    const store = new MemoryIndexBackend<object>();
+    m.meta = memoryIndex(Object.create(null), {}, store);
+    stores.set(m.meta as object, store);
     m.logger = { log: () => {}, warn: recordWarn, error: () => {}, debug: () => {} };
     // The object store as the erasure and a refused registration reach it: a delete drops the copy.
     m.storage = {
@@ -369,10 +371,10 @@ describe('complete', () => {
     }
     r.failStore.value = true;
     await expect(r.svc.complete('alice', s.uploadId)).rejects.toThrow(HttpException);
-    expect(reserved(r)).toBe(s.blob.length);
+    expect(await reserved(r)).toBe(s.blob.length);
     r.failStore.value = false;
     await expect(r.svc.complete('alice', s.uploadId)).resolves.toBeDefined();
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
   });
 
   it('refuses another member on every route (403) and an unknown session (404)', async () => {
@@ -398,7 +400,7 @@ describe('the account erasure', () => {
     const a2 = await open(r, 'alice', 2000, 1024, 'chat-reel');
     const b1 = await open(r, 'bob', 2000, 1024, 'chat-reel');
     expect(await r.svc.cancelAllOwnedBy('alice')).toBe(2);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     await expect(r.svc.status('alice', a1.uploadId)).rejects.toThrow(NotFoundException);
     await expect(r.svc.status('alice', a2.uploadId)).rejects.toThrow(NotFoundException);
     await expect(r.svc.status('bob', b1.uploadId)).resolves.toBeDefined();
@@ -469,7 +471,7 @@ describe('an upload session of an erased owner', () => {
   it('a complete arriving between the two halves of the erasure is refused, stores nothing and cleans its parts', async () => {
     const r = rig();
     const s = await filled(r, 'alice', 'chat-reel');
-    expect(reserved(r)).toBe(s.blob.length);
+    expect(await reserved(r)).toBe(s.blob.length);
 
     await r.media.removeAllOwnedBy('alice'); // the record is written; the sessions are not ended yet
 
@@ -480,7 +482,7 @@ describe('an upload session of an erased owner', () => {
     expect(r.stored).toEqual([]);
     expect(r.registered).toEqual([]);
     await expectNoStagingLeft(r);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     expect(naming(r, 'alice')).toEqual([]);
     // The second half finds nothing left to end.
     expect(await r.svc.cancelAllOwnedBy('alice')).toBe(0);
@@ -511,7 +513,7 @@ describe('an upload session of an erased owner', () => {
   async function expectNothingOfAlice(r: Rig) {
     expect(r.stored).toEqual([]);
     await expectNoStagingLeft(r);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     expect(naming(r, 'alice')).toEqual([]);
   }
 
@@ -608,14 +610,27 @@ function committed(r: Rig) {
   return (r.media as unknown as { meta: MediaIndex<{ ownerId?: string }> }).meta.committedCopy();
 }
 
-/** Bytes the member has reserved and not yet registered, read from the real machinery. */
-function reserved(r: Rig, owner = 'alice'): number {
+/** The store behind each rig's index: what the ledger assertions read. */
+const stores = new WeakMap<object, MemoryIndexBackend<object>>();
+
+/**
+ * Bytes the member has reserved and not yet registered, as the STORE holds them once every queued
+ * section (a release's among them) has committed - what another replica would read - and as this
+ * replica sees them, which must agree.
+ */
+async function reserved(r: Rig, owner = 'alice'): Promise<number> {
+  const meta = (r.media as unknown as { meta: MediaIndex<object> }).meta;
+  await meta.flushSnapshots();
   const key = erasedOwnerKey(owner);
-  let total = 0;
-  for (const row of (r.media as unknown as { meta: MediaIndex<object> }).meta.ledgerCopy()) {
-    if (row.kind === 'chat-reel' && row.ownerKey === key) total += row.bytes;
-  }
-  return total;
+  const sum = (rows: Iterable<{ kind: string; ownerKey: string; bytes: number }>) => {
+    let total = 0;
+    for (const row of rows)
+      if (row.kind === 'chat-reel' && row.ownerKey === key) total += row.bytes;
+    return total;
+  };
+  const stored = sum((stores.get(meta) as MemoryIndexBackend<object>).ledger.values());
+  expect(sum(meta.ledgerCopy())).toBe(stored);
+  return stored;
 }
 
 describe('the budget: reserved ONCE at init, released by every ending', () => {
@@ -625,17 +640,17 @@ describe('the budget: reserved ONCE at init, released by every ending', () => {
       status: 429,
     });
     expect(await fs.readdir(r.dir)).toEqual([]);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
   });
 
   it('holds the reservation across parts, a retried part and a status call, never counting twice', async () => {
     const r = rig();
     const s = await open(r, 'alice', 20_000, 4096, 'chat-reel');
-    expect(reserved(r)).toBe(s.blob.length);
+    expect(await reserved(r)).toBe(s.blob.length);
     await put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 4096, 0));
     await put(r, 'alice', s.uploadId, 0, sliceOf(s.blob, 4096, 0));
     await r.svc.status('alice', s.uploadId);
-    expect(reserved(r)).toBe(s.blob.length);
+    expect(await reserved(r)).toBe(s.blob.length);
     // The member's other session sees the first one's reservation: 20k + 20k + 85k > 100k.
     await expect(open(r, 'alice', 85_000, 4096, 'chat-reel')).rejects.toMatchObject({
       status: 429,
@@ -649,7 +664,7 @@ describe('the budget: reserved ONCE at init, released by every ending', () => {
       await put(r, 'alice', s.uploadId, i, sliceOf(s.blob, 1024, i));
     }
     await r.svc.complete('alice', s.uploadId);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     // Counted as an entry now: it still weighs on the day's total.
     await expect(open(r, 'alice', 99_000, 4096, 'chat-reel')).rejects.toMatchObject({
       status: 429,
@@ -664,7 +679,7 @@ describe('the budget: reserved ONCE at init, released by every ending', () => {
     await new Promise((resolve) => setImmediate(resolve));
     await r.svc.cancel('alice', s.uploadId);
     await expect(inflight).rejects.toThrow(ConflictException);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     expect(await fs.readdir(r.dir)).toEqual([]);
     await expect(r.svc.status('alice', s.uploadId)).rejects.toThrow(NotFoundException);
   });
@@ -675,7 +690,7 @@ describe('the budget: reserved ONCE at init, released by every ending', () => {
     const internals = r.svc as unknown as { sessions: Map<string, { expiresAt: number }> };
     internals.sessions.get(s.uploadId)!.expiresAt = Date.now() - 1;
     expect(await r.svc.sweep()).toBe(1);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     expect(await fs.readdir(r.dir)).toEqual([]);
     await expect(put(r, 'alice', s.uploadId, 0, Buffer.alloc(1024))).rejects.toThrow(
       NotFoundException
@@ -691,7 +706,7 @@ describe('the budget: reserved ONCE at init, released by every ending', () => {
     await expect(r.svc.status('alice', s.uploadId)).rejects.toThrow(NotFoundException);
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
   });
 
   it('removes staging no session claims (a crash between the two writes)', async () => {
@@ -713,7 +728,7 @@ describe('a restart does not forget the session', () => {
     // A new process: same directory, a fresh service, a fresh budget map.
     const second = rig(first.dir);
     expect((await second.svc.status('alice', s.uploadId)).received).toEqual([0, 2]);
-    expect(reserved(second)).toBe(s.blob.length);
+    expect(await reserved(second)).toBe(s.blob.length);
     for (const i of [1, 3, 4].filter((i) => i < s.totalParts)) {
       await put(second, 'alice', s.uploadId, i, sliceOf(s.blob, 1024, i));
     }
@@ -733,7 +748,7 @@ describe('a restart does not forget the session', () => {
     // Another reservation already fills the day in the NEW process.
     await second.media.reserveUploadBudget('chat-reel', 'alice', 90_000);
     await expect(second.svc.status('alice', s.uploadId)).resolves.toBeDefined();
-    expect(reserved(second)).toBe(90_000 + s.blob.length);
+    expect(await reserved(second)).toBe(90_000 + s.blob.length);
   });
 });
 
@@ -913,7 +928,7 @@ describe('abuse: a session costs something even when no byte is sent', () => {
     expect(await fs.pathExists(path.join(r.dir, `${empty.uploadId}.data`))).toBe(false);
     // The one that holds a part keeps the full window and its reservation.
     await expect(r.svc.status('alice', started.uploadId)).resolves.toBeDefined();
-    expect(reserved(r)).toBe(started.blob.length);
+    expect(await reserved(r)).toBe(started.blob.length);
   });
 });
 
@@ -996,7 +1011,7 @@ describe('complete and a PUT never overlap', () => {
     const { mediaId } = await done;
     expect(await cancelled).toBeInstanceOf(ConflictException);
     expect(await r.svc.status('alice', s.uploadId)).toMatchObject({ mediaId });
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
   });
 });
 
@@ -1034,7 +1049,7 @@ describe('crash windows inside complete', () => {
     const second = rig(first.dir);
     expect(await second.svc.complete('alice', s.uploadId)).toEqual({ mediaId });
     expect(second.stored.map((x) => x.id)).toEqual([mediaId]);
-    expect(reserved(second)).toBe(0);
+    expect(await reserved(second)).toBe(0);
   });
 });
 
@@ -1262,7 +1277,7 @@ describe('the client resume protocol of a chat reel (reels-in-chat RC-5), walked
       put(third, 'alice', s.uploadId, 0, sliceOf(s.blob, 1024, 0))
     ).rejects.toBeInstanceOf(ConflictException);
     expect(third.stored).toHaveLength(0);
-    expect(reserved(third)).toBe(0);
+    expect(await reserved(third)).toBe(0);
   });
 
   it('another member cannot read the status of, resume or complete the session (403)', async () => {
@@ -1279,10 +1294,10 @@ describe('the client resume protocol of a chat reel (reels-in-chat RC-5), walked
     const r = rig();
     const s = await open(r, 'alice', 3000, 1024, 'chat-reel');
     await r.svc.cancel('alice', s.uploadId);
-    expect(reserved(r)).toBe(0);
+    expect(await reserved(r)).toBe(0);
     await expect(r.svc.status('alice', s.uploadId)).rejects.toBeInstanceOf(NotFoundException);
     const again = await open(r, 'alice', 3000, 1024, 'chat-reel');
-    expect(reserved(r)).toBe(again.blob.length);
+    expect(await reserved(r)).toBe(again.blob.length);
   });
 });
 

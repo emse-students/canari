@@ -60,4 +60,5 @@ restart, a dropped connection) exits, so a free lock always means a gone process
 connection, no pooler; a reconnect under the same boot id was refused as a race). Left: slices 3, 4, 5.
 Reading owed on the first release carrying it, on dev: the boot's `[LEDGER] boot N holds its liveness
 lock`, no `[LEDGER] ... released` WARN across an ordinary deploy (the old replica's orderly stop deletes
-its own rows), and the same `GET /api/media/:id` p95 reading, now with the ledger's statement in it.
+its own rows), and the same `GET /api/media/:id` p95 reading (a download's section reads neither the
+ledger nor `pg_locks`: only the sections that judge a budget or an upload in flight do).

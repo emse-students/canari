@@ -18,7 +18,8 @@
  * whole life. Every section deletes the ledger rows whose boot's lock no session holds (`pg_locks`):
  * the process that wrote them is gone, and what it reserved died with it. The fact is EXACT because
  * the converse is enforced: a replica whose lock connection ends - its socket closed, a Postgres
- * restart, an administrator's `pg_terminate_backend` - exits at once ({@link LivenessOptions}), so a
+ * restart, an administrator's `pg_terminate_backend` - exits at once ({@link LivenessOptions}), and
+ * a ledger section that finds its own lock free refuses and does the same, so a
  * free lock never belongs to a process still running. Direct connection to Postgres, no pooler: a
  * session lock under a transaction-pooling PgBouncer would follow a server connection, not a process.
  */
@@ -38,6 +39,7 @@ import {
   type IndexWrites,
   type LedgerKind,
   type LedgerRow,
+  LivenessLostError,
   type StoredRowView,
   type UnstampedFile,
 } from './media-index';
@@ -56,6 +58,13 @@ export const MEDIA_INDEX_LOCK = '7882834937584575608';
  */
 export const MEDIA_LIVENESS_LOCK_NAMESPACE = 0x6d6c6976;
 
+/**
+ * The first keepalive probe on the liveness connection, after this long idle (the OS default is two
+ * hours). Not a clock any decision reads: it bounds how soon the kernel reports a peer that vanished
+ * without closing its socket.
+ */
+const LIVENESS_KEEPALIVE_DELAY_MS = 60_000;
+
 /** The relations the boot checks, each with the migration file that creates it. */
 const RELATIONS: ReadonlyArray<readonly [name: string, file: string]> = [
   ['media_index_entries', '001_media_index.sql'],
@@ -73,10 +82,11 @@ export interface LivenessOptions {
    */
   lockNamespace?: number;
   /**
-   * Called ONCE when the lock's connection ends while the replica runs. Every other replica now
+   * Called ONCE, after the backend's ERROR line, when the lock is lost while the replica runs: its
+   * connection ended, or a ledger section found the lock no longer held. Every other replica now
    * reads this boot as dead and deletes its rows, so the process must not go on acting on them: the
-   * default logs at ERROR and EXITS (the container's `restart: always` boots a new replica under a
-   * new boot id). A spec records the call instead.
+   * default EXITS (the container's `restart: always` boots a new replica under a new boot id);
+   * `bootMediaIndex` writes the rollback snapshot first. A spec records the call instead.
    */
   onLivenessLost?: (err: Error) => void;
 }
@@ -137,41 +147,60 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   /** The connection holding this replica's liveness lock, from {@link acquireBoot} to {@link close}. */
   private liveness: Client | null = null;
   private closing = false;
+  /** This replica's boot, once {@link acquireBoot} took its lock. */
+  private bootId: number | null = null;
+  /** Set once the lock is known lost: {@link onLivenessLost} is called once, and only once. */
+  private livenessLost = false;
+  /** Set when the liveness connection has ended: {@link close} must not wait on it again. */
+  private livenessEnded = false;
 
   constructor(
     private readonly pool: Pool,
     options: LivenessOptions = {}
   ) {
     this.lockNamespace = options.lockNamespace ?? MEDIA_LIVENESS_LOCK_NAMESPACE;
-    this.onLivenessLost =
-      options.onLivenessLost ??
-      ((err) => {
-        this.logger.error(
-          `[LEDGER] the liveness lock's connection ended (${err.message}): every other replica now reads this boot as dead and releases its ledger rows, so this process exits rather than act on them`
-        );
-        process.exit(1);
-      });
+    this.onLivenessLost = options.onLivenessLost ?? (() => process.exit(1));
   }
 
   /**
-   * Takes the next boot id and its liveness lock on a connection of its own (TCP keepalive on, so a
-   * peer that vanished is found by the kernel, never by a timer of ours). `pg_try_advisory_lock`, not
-   * the blocking form: a lock already held (a session in another schema of the same database, in a
-   * spec) makes this boot take the NEXT id - each attempt consumes one, so it ends.
+   * The lock is lost: one ERROR that says what it means - EXPECTED after a Postgres restart or a
+   * terminated session, and paired with the reclaim WARN of the next replica that reads the ledger -
+   * then the owner's handler, once.
+   */
+  private loseLiveness(err: Error): void {
+    if (this.closing || this.livenessLost) return;
+    this.livenessLost = true;
+    this.logger.error(
+      `[LEDGER] boot ${this.bootId ?? 'unassigned'} lost its liveness lock (${err.message}) - expected after a Postgres restart or a terminated session: every other replica now reads this boot as dead and releases its ledger rows (their "[LEDGER] ... released" WARN is the other half of this pair), so this process exits rather than act on them`
+    );
+    this.onLivenessLost(err);
+  }
+
+  /**
+   * Takes the next boot id and its liveness lock on a connection of its own. That session must never
+   * be ended for idling: `idle_session_timeout` and `statement_timeout` are set to 0 on it, whatever
+   * the server or the role says. TCP keepalive is on, its first probe after
+   * {@link LIVENESS_KEEPALIVE_DELAY_MS} idle: how soon the kernel finds a peer that vanished without
+   * closing its socket - a bound on noticing, never a decision (a dead peer noticed later errs the
+   * safe way: this replica exits later, another one counts its rows longer).
+   * `pg_try_advisory_lock`, not the blocking form: a lock already held (a session in another schema
+   * of the same database, in a spec) makes this boot take the NEXT id - each attempt consumes one, so
+   * it ends.
    */
   async acquireBoot(): Promise<number> {
-    const client = new Client({ ...this.pool.options, keepAlive: true });
+    const client = new Client({
+      ...this.pool.options,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: LIVENESS_KEEPALIVE_DELAY_MS,
+      options:
+        `${this.pool.options.options ?? ''} -c idle_session_timeout=0 -c statement_timeout=0`.trim(),
+    });
     await client.connect();
-    let lost = false;
-    const lose = (err: Error) => {
-      if (this.closing || lost) return;
-      lost = true;
-      // Ended already: `close` must not wait on it.
-      if (this.liveness === client) this.liveness = null;
-      this.onLivenessLost(err);
-    };
-    client.on('error', lose);
-    client.on('end', () => lose(new Error('the connection was closed')));
+    client.on('error', (err: Error) => this.loseLiveness(err));
+    client.on('end', () => {
+      this.livenessEnded = true;
+      this.loseLiveness(new Error('the connection was closed'));
+    });
     for (;;) {
       const next = await client.query<{ id: number }>(
         `SELECT nextval('media_replica_boot_seq')::integer AS id`
@@ -183,6 +212,7 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
       );
       if (got.rows[0].ok) {
         this.liveness = client;
+        this.bootId = id;
         return id;
       }
       this.logger.warn(
@@ -239,9 +269,10 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
   }
 
   /** Ends the liveness connection (its lock with it: this boot is over) and the pool. */
-  async close(): Promise<void> {
+  async close(_bootId: number): Promise<void> {
     this.closing = true;
-    if (this.liveness) {
+    // A connection that ended already (the server ended it) is not waited on: its end has happened.
+    if (this.liveness && !this.livenessEnded) {
       await this.liveness.end().catch((err: unknown) => {
         this.logger.error(`[LEDGER] the liveness connection did not end cleanly: ${String(err)}`);
       });
@@ -255,8 +286,25 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
    * and reads the rest - one statement, so what is handed to the section is exactly what survived.
    */
   private async readLedger(
-    client: PoolClient
+    client: PoolClient,
+    bootId: number
   ): Promise<{ ledger: LedgerRow[]; reclaimed: LedgerRow[] }> {
+    // THIS replica's own lock first: a FACT read at every section that writes the ledger for a
+    // reason of its own, not a late event. Free, every other replica reads this boot as dead - the
+    // section refuses (its transaction rolls back) and the owner is told.
+    const own = await client.query<{ held: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_locks l
+         WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
+           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND l.classid = $1::integer::oid AND l.objid = $2::integer::oid) AS held`,
+      [this.lockNamespace, bootId]
+    );
+    if (!own.rows[0].held) {
+      const err = new LivenessLostError(bootId);
+      this.loseLiveness(err);
+      throw err;
+    }
     const { rows } = await client.query<{
       fate: 'dead' | 'live';
       id: string;
@@ -579,7 +627,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
 
   async transact(
     since: number,
-    body: (changes: IndexChanges<E>) => IndexWrites<E>
+    body: (changes: IndexChanges<E>) => IndexWrites<E>,
+    ledgerOf: number | null
   ): Promise<number> {
     return this.inLock(async (client) => {
       const reaped = await client.query<{ seq: string }>(
@@ -615,7 +664,10 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         return [r.owner_key, r.erased_at === null ? null : seqOf(r.erased_at)];
       });
 
-      const { ledger, reclaimed } = await this.readLedger(client);
+      const { ledger, reclaimed } =
+        ledgerOf === null
+          ? { ledger: null, reclaimed: [] }
+          : await this.readLedger(client, ledgerOf);
 
       const writes = body({ items, erasedOwners, whole, ledger, reclaimed });
       if (writes.ledger.deletes.length > 0) {

@@ -126,8 +126,33 @@ export interface LedgerWrites {
  */
 export interface IndexChanges<E> extends IndexRows<E> {
   whole: boolean;
-  ledger: LedgerRow[];
+  /** The live ledger, or `null` when the section did not ask for it ({@link SectionOptions}). */
+  ledger: LedgerRow[] | null;
   reclaimed: LedgerRow[];
+}
+
+/** What a section asks of the store beyond the index. */
+export interface SectionOptions {
+  /**
+   * Reads the upload ledger (and checks this replica's own liveness lock): only the sections that
+   * judge a budget or an upload in flight. Every other section - every download among them - pays
+   * neither the read nor the `pg_locks` anti-join.
+   */
+  ledger?: boolean;
+}
+
+/**
+ * Thrown by a section that reads the ledger when THIS replica's own liveness lock is no longer held:
+ * every other replica already reads its rows as a dead process's, so it must not write one more. The
+ * transaction rolls back; the store has told its owner (`onLivenessLost`).
+ */
+export class LivenessLostError extends Error {
+  constructor(bootId: number) {
+    super(
+      `[LEDGER] boot ${bootId} no longer holds its liveness lock - refusing the section rather than write as a process the other replicas read as dead`
+    );
+    this.name = 'LivenessLostError';
+  }
 }
 
 /** What a section writes: one row per key its body changed, in no particular order, and its ledger rows. */
@@ -352,14 +377,23 @@ export interface IndexBackend<E> {
   reapRemovals(olderThanMs: number): Promise<number>;
   /**
    * ONE SECTION: under the index lock, reads the rows committed after `since` (every live row,
-   * `whole`, when `since` is below the `reaped` mark), deletes the ledger rows of dead boots and
-   * reads the rest, hands them to `body` (synchronous), writes the index rows it returns with fresh
-   * `seq` values and its ledger rows, commits. Returns the new watermark. A throw from `body` rolls
-   * back and is rethrown.
+   * `whole`, when `since` is below the `reaped` mark); when `ledgerOf` is given, checks that boot's
+   * own liveness lock ({@link LivenessLostError} if it is free), deletes the ledger rows of dead boots
+   * and reads the rest; hands them to `body` (synchronous), writes the index rows it returns with
+   * fresh `seq` values and its ledger rows (deletes even when the ledger was not read: a release
+   * needs no read), commits. Returns the new watermark. A throw from `body` rolls back and is
+   * rethrown.
    */
-  transact(since: number, body: (changes: IndexChanges<E>) => IndexWrites<E>): Promise<number>;
-  /** Releases what the store holds (the pool); the replica is not used afterwards. */
-  close(): Promise<void>;
+  transact(
+    since: number,
+    body: (changes: IndexChanges<E>) => IndexWrites<E>,
+    ledgerOf: number | null
+  ): Promise<number>;
+  /**
+   * Releases what the store holds (the pool, and `bootId`'s liveness lock with its connection); the
+   * replica is not used afterwards.
+   */
+  close(bootId: number): Promise<void>;
 }
 
 /** Freezes a plain value and everything it holds, so no part of a stored entry can change in place. */
@@ -400,6 +434,16 @@ export interface LedgerHandle {
 /** Thrown when the ledger is read or written outside a section, as the map is. */
 function ledgerOutsideSection(): Error {
   return new IndexOutsideSectionError('(upload ledger)');
+}
+
+/** Thrown when a section that did not ask for the ledger touches it: a programming error. */
+export class LedgerNotLoadedError extends Error {
+  constructor() {
+    super(
+      'the upload ledger was touched in a section that did not load it - pass { ledger: true } to MediaIndex.section'
+    );
+    this.name = 'LedgerNotLoadedError';
+  }
 }
 
 /** Absent marker for the undo log: the key held no value before the section changed it. */
@@ -528,6 +572,12 @@ export class MediaIndex<E extends object> {
    * section failed joins them: its commit may have landed with the answer lost.
    */
   private readonly pendingReleases = new Set<string>();
+  /** Whether the open section read the ledger: {@link ledgerRows} and {@link reserve} need it. */
+  private ledgerLoaded = false;
+  /** A section that writes the pending releases is queued and has not started: no second one. */
+  private flushQueued = false;
+  /** The section running now, if any: what {@link snapshotBeforeExit} waits for, and only that. */
+  private runningSection: Promise<unknown> | null = null;
 
   /** Every object's entry, by media id. Touchable inside {@link section} only. */
   readonly items: Record<string, E>;
@@ -582,6 +632,7 @@ export class MediaIndex<E extends object> {
    */
   ledgerRows(kind: LedgerKind, ownerKey?: string): LedgerRow[] {
     if (!this.open) throw ledgerOutsideSection();
+    if (!this.ledgerLoaded) throw new LedgerNotLoadedError();
     const out: LedgerRow[] = [];
     for (const row of this.ledgerView.values()) {
       if (row.kind === kind && (ownerKey === undefined || row.ownerKey === ownerKey)) out.push(row);
@@ -600,6 +651,7 @@ export class MediaIndex<E extends object> {
     issuedAt: number | null
   ): LedgerHandle {
     if (!this.open) throw ledgerOutsideSection();
+    if (!this.ledgerLoaded) throw new LedgerNotLoadedError();
     if (!ERASED_OWNER_KEY_REGEX.test(ownerKey)) throw new IndexKeyError('ledger owner', ownerKey);
     const row: LedgerRow = {
       id: randomUUID(),
@@ -628,10 +680,13 @@ export class MediaIndex<E extends object> {
     this.ledgerView.delete(id);
     this.pendingReleases.add(id);
     if (this.open) return;
-    // Outside a section: the next one writes it. Queued now, so it does not wait for unrelated work.
-    this.section(() => undefined).catch((err: unknown) => {
+    // Outside a section: the next one writes it. ONE flushing section is queued at a time - every
+    // section writes every pending id, so releases asked before it starts all ride on it.
+    if (this.flushQueued) return;
+    this.flushQueued = true;
+    this.enqueue(() => undefined, { ledger: true, flush: true }).catch((err: unknown) => {
       this.logger.error(
-        `[LEDGER] ledger row ${id.slice(0, 8)} released, but the section writing it failed - the next section of this replica writes it: ${
+        `[LEDGER] ${this.pendingReleases.size} released ledger row(s) not written: the section writing them failed - the next section of this replica writes them: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
@@ -815,64 +870,89 @@ export class MediaIndex<E extends object> {
    *
    * @throws whatever `body` throws, or the store's failure - in both cases nothing it changed is kept
    */
-  section<T>(body: () => T): Promise<T> {
-    const run = this.queue.then(() => this.runSection(body));
+  section<T>(body: () => T, options: SectionOptions = {}): Promise<T> {
+    return this.enqueue(body, options);
+  }
+
+  /** The queue behind {@link section}; `flush` marks the one section a release queued. */
+  private enqueue<T>(body: () => T, options: SectionOptions & { flush?: boolean }): Promise<T> {
+    const run = this.queue.then(() => {
+      const running = this.runSection(body, options);
+      this.runningSection = running;
+      return running;
+    });
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private async runSection<T>(body: () => T): Promise<T> {
+  private async runSection<T>(
+    body: () => T,
+    options: SectionOptions & { flush?: boolean }
+  ): Promise<T> {
+    if (options.flush) this.flushQueued = false;
     let result!: T;
     let wrote = 0;
     let releasing: string[] = [];
+    // Pending releases are written by any section; reading the ledger with them keeps this replica's
+    // own liveness checked at every section that writes the ledger for a reason of its own.
+    const readLedger = options.ledger === true || this.pendingReleases.size > 0;
     try {
-      this.seq = await this.backend.transact(this.seq, (changes) => {
-        if (changes.reclaimed.length > 0) {
-          // A process that held these rows no longer runs (its liveness lock is free): what it
-          // reserved or counted as running died with it. A crash or a kill, never an orderly stop.
-          const boots = [...new Set(changes.reclaimed.map((r) => r.bootId))].join(', ');
-          this.logger.warn(
-            `[LEDGER] ${changes.reclaimed.length} ledger row(s) of boot(s) ${boots} released: their liveness lock is free, so the process that wrote them no longer runs`
-          );
-        }
-        this.ledgerView = new Map(changes.ledger.map((row) => [row.id, row]));
-        for (const id of this.pendingReleases) this.ledgerView.delete(id);
-        if (changes.whole) {
-          // Removal rows this replica had not read were reaped: a delta would miss them.
-          this.logger.warn(
-            `[INDEX] watermark ${this.seq} is below the reaped removals: reloading the whole index (${changes.items.length} entries)`
-          );
-          this.itemTable.replace(liveOf(changes.items));
-          this.erasedTable.replace(liveOf(changes.erasedOwners));
-        } else {
-          this.itemTable.apply(changes.items);
-          this.erasedTable.apply(changes.erasedOwners);
-        }
-        if (!changes.whole && changes.items.length + changes.erasedOwners.length > 0) {
-          this.logger.debug(
-            `[INDEX] ${changes.items.length} entry row(s) and ${changes.erasedOwners.length} erased-owner row(s) applied from other writers`
-          );
-        }
-        this.open = true;
-        try {
-          result = body();
-        } finally {
-          this.open = false;
-        }
-        if (isThenable(result)) {
-          throw new Error(
-            'a media index section must be synchronous - its body returned a promise'
-          );
-        }
-        releasing = [...this.pendingReleases];
-        const writes: IndexWrites<E> = {
-          items: this.itemTable.writes(),
-          erasedOwners: this.erasedTable.writes(),
-          ledger: { inserts: [...this.sectionInserts.values()], deletes: releasing },
-        };
-        wrote = writes.items.length + writes.erasedOwners.length;
-        return writes;
-      });
+      const transacted = this.backend.transact(
+        this.seq,
+        (changes) => {
+          if (changes.reclaimed.length > 0) {
+            // A process that held these rows no longer runs (its liveness lock is free): what it
+            // reserved or counted as running died with it. Never an orderly stop, which deletes its own.
+            const boots = [...new Set(changes.reclaimed.map((r) => r.bootId))].join(', ');
+            this.logger.warn(
+              `[LEDGER] ${changes.reclaimed.length} ledger row(s) of boot(s) ${boots} released: their liveness lock is free, so the process that wrote them no longer runs - after a Postgres restart or a terminated session that boot logged "lost its liveness lock" and exited (the expected pair); without that line it was killed`
+            );
+          }
+          if (changes.ledger) {
+            this.ledgerView = new Map(changes.ledger.map((row) => [row.id, row]));
+            for (const id of this.pendingReleases) this.ledgerView.delete(id);
+          }
+          this.ledgerLoaded = changes.ledger !== null;
+          if (changes.whole) {
+            // Removal rows this replica had not read were reaped: a delta would miss them.
+            this.logger.warn(
+              `[INDEX] watermark ${this.seq} is below the reaped removals: reloading the whole index (${changes.items.length} entries)`
+            );
+            this.itemTable.replace(liveOf(changes.items));
+            this.erasedTable.replace(liveOf(changes.erasedOwners));
+          } else {
+            this.itemTable.apply(changes.items);
+            this.erasedTable.apply(changes.erasedOwners);
+          }
+          if (!changes.whole && changes.items.length + changes.erasedOwners.length > 0) {
+            this.logger.debug(
+              `[INDEX] ${changes.items.length} entry row(s) and ${changes.erasedOwners.length} erased-owner row(s) applied from other writers`
+            );
+          }
+          this.open = true;
+          try {
+            result = body();
+          } finally {
+            this.open = false;
+            this.ledgerLoaded = false;
+          }
+          if (isThenable(result)) {
+            throw new Error(
+              'a media index section must be synchronous - its body returned a promise'
+            );
+          }
+          releasing = [...this.pendingReleases];
+          const writes: IndexWrites<E> = {
+            items: this.itemTable.writes(),
+            erasedOwners: this.erasedTable.writes(),
+            ledger: { inserts: [...this.sectionInserts.values()], deletes: releasing },
+          };
+          wrote = writes.items.length + writes.erasedOwners.length;
+          return writes;
+        },
+        readLedger ? this.bootId : null
+      );
+      this.seq = await transacted;
     } catch (err) {
       this.itemTable.rollback();
       this.erasedTable.rollback();
@@ -896,6 +976,16 @@ export class MediaIndex<E extends object> {
   }
 
   // --- The rollback snapshot (the JSON file a build without Postgres reads) ---
+
+  /** The pair's two files, temp then rename, the main file FIRST ({@link writeSnapshot}). */
+  private async writeSnapshotFiles(state: Required<SnapshotFile<E>>): Promise<void> {
+    const file = this.snapshotFile as string;
+    const base = this.baseFile;
+    await fs.writeJson(`${file}.tmp`, state, { spaces: 2 });
+    await fs.writeJson(`${base}.tmp`, state, { spaces: 2 });
+    await fs.rename(`${file}.tmp`, file);
+    await fs.rename(`${base}.tmp`, base);
+  }
 
   /**
    * What the JSON file is: absent, stamped (a Postgres build wrote it), or unstamped (a build without
@@ -1046,8 +1136,32 @@ export class MediaIndex<E extends object> {
         }`
       );
     }
-    await this.backend.close();
+    await this.backend.close(this.bootId);
     this.logger.log('[INDEX] closed');
+  }
+
+  /**
+   * When this replica's liveness lock is lost: waits for the ONE section running now (bounded by its
+   * own `lock_timeout` and the server), then writes the rollback snapshot FILES of the committed state
+   * - local I/O only, never the `snapshot` mark, which needs a database that may be restarting. What
+   * the process owes a rollback before it exits; the exit itself is the caller's.
+   */
+  async snapshotBeforeExit(): Promise<void> {
+    await this.runningSection?.catch(() => undefined);
+    if (!this.snapshotFile) return;
+    const state = this.capture();
+    try {
+      await this.writeSnapshotFiles(state);
+      this.logger.log(
+        `[INDEX] rollback snapshot written at seq ${state.postgresSeq} before the exit`
+      );
+    } catch (err) {
+      this.logger.error(
+        `[INDEX] the rollback snapshot could not be written before the exit (Postgres holds the index): ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
   }
 
   /** The sections in flight and the snapshot writes they queued, settled (specs, orderly stop). */
@@ -1071,12 +1185,8 @@ export class MediaIndex<E extends object> {
    */
   private async writeSnapshot(state: Required<SnapshotFile<E>>): Promise<void> {
     const file = this.snapshotFile as string;
-    const base = this.baseFile;
     try {
-      await fs.writeJson(`${file}.tmp`, state, { spaces: 2 });
-      await fs.writeJson(`${base}.tmp`, state, { spaces: 2 });
-      await fs.rename(`${file}.tmp`, file);
-      await fs.rename(`${base}.tmp`, base);
+      await this.writeSnapshotFiles(state);
     } catch (err) {
       this.logger.error(
         `[INDEX] the rollback snapshot ${file} or its base could not be written (Postgres holds the index; a rollback to a build without Postgres would read an older file): ${

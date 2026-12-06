@@ -43,6 +43,13 @@ const CHUNK_DIR = path.join(process.cwd(), 'chunks_temp');
 const MEDIA_DATA_DIR = path.join(process.cwd(), 'media_meta');
 const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
 
+/**
+ * The options of a section that reads the upload ledger (a budget's check, an upload counted as
+ * running, the sweep's trim of the erased-owner records). Every other section - every download -
+ * reads neither the ledger nor `pg_locks`.
+ */
+const LEDGER = { ledger: true } as const;
+
 /** The Nest token of the booted {@link MediaIndex} the service reads and writes through. */
 export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
 
@@ -52,19 +59,32 @@ export const MEDIA_INDEX = Symbol('MEDIA_INDEX');
  * refuses the boot - a media-service with no index would answer every read as absent.
  */
 export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
+  // Every reservation keys its owner under a key derived from JWT_SECRET (`erasedOwnerKey`): without
+  // it every upload would fail in its section, so the boot refuses instead of answering 500s.
+  if (!process.env.JWT_SECRET) {
+    throw new Error(
+      'JWT_SECRET is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start'
+    );
+  }
   fs.ensureDirSync(MEDIA_DATA_DIR);
   const pool = mediaIndexPool();
   pool.on('error', (err) => {
     // An idle connection the server closed: the pool replaces it; a section in flight fails on its own.
     new Logger('MediaIndexPool').error(`[INDEX] idle Postgres connection lost: ${err.message}`);
   });
-  // Default liveness options: the estate's lock namespace, and an EXIT when the liveness lock is lost
-  // (media-index-postgres.ts) - every other replica then reads this boot as dead.
-  const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
+  // The estate's lock namespace, and an EXIT when the liveness lock is lost (media-index-postgres.ts):
+  // every other replica then reads this boot as dead. Before it, the rollback snapshot of the
+  // committed state - local I/O only, after the one section running now settles.
+  let index: MediaIndex<MediaMetaEntry> | undefined;
+  const backend = new PostgresIndexBackend<MediaMetaEntry>(pool, {
+    onLivenessLost: () => {
+      void (index?.snapshotBeforeExit() ?? Promise.resolve()).finally(() => process.exit(1));
+    },
+  });
   await backend.prepareSchema();
   // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
   // roll-forward merge, as a NULL row does (media-index.ts, mergeRows).
-  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
+  index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
     Boolean(entry.purgedAt)
   );
   await index.boot();
@@ -931,10 +951,26 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       void this.purgeExpiredMedia();
     }, sweepMs);
     timer.unref();
+    this.sweepTimer = timer;
   }
 
-  /** The pending rollback snapshot is written, then the pool is closed. */
+  /** The sweep's interval, cleared by {@link stopSweep}. */
+  private sweepTimer?: NodeJS.Timeout;
+
+  /**
+   * Stops the hourly sweep and waits for a run in flight: what the drain does before it closes the
+   * index, so no sweep section starts on a closing pool.
+   */
+  async stopSweep(): Promise<void> {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    await this.sweeping?.catch(() => undefined);
+    this.logger.log('[SWEEP] stopped for the shutdown');
+  }
+
+  /** The sweep stopped, the pending rollback snapshot written, then the pool closed. */
   async onModuleDestroy(): Promise<void> {
+    await this.stopSweep();
     await this.meta.close();
   }
 
@@ -1013,7 +1049,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       if (refusal) throw refusal;
       if (!ownerId) return null;
       return this.meta.reserve('upload-in-flight', erasedOwnerKey(ownerId), 0, issuedAt ?? null);
-    });
+    }, LEDGER);
     if (!running) return run();
     try {
       return await run();
@@ -1172,8 +1208,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       // Read BEFORE the bytes are stored: an unreadable duration refuses the upload, never a file
       // kept under a window nobody chose.
       const stamp = this.retentionStampFor(retentionClass);
-      const release = await this.meta.section(() =>
-        this.reserveUploadBudgets(retentionClass, ownerId, encryptedBytes.length)
+      const release = await this.meta.section(
+        () => this.reserveUploadBudgets(retentionClass, ownerId, encryptedBytes.length),
+        LEDGER
       );
       const mediaId = uuidv4();
       try {
@@ -2474,7 +2511,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         release();
       }
       return this.meta.items[mediaId];
-    });
+    }, LEDGER);
     if ('status' in placed) return placed;
     this.logger.log(
       `Chat hold on ${mediaId} by its owner: ${size} bytes charged, due ${new Date(dueAt).toISOString()}, class ${placed.retentionClass}`
@@ -2684,8 +2721,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     bytes: number,
     restore = false
   ): Promise<() => void> {
-    return this.meta.section(() =>
-      this.reserveUploadBudgets(retentionClass, ownerId, bytes, restore)
+    return this.meta.section(
+      () => this.reserveUploadBudgets(retentionClass, ownerId, bytes, restore),
+      LEDGER
     );
   }
 
@@ -3240,8 +3278,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       if (maxBytes !== undefined && (totalBytes as number) > maxBytes) {
         throw new PayloadTooLargeException('Chunked upload exceeds 100 MB policy');
       }
-      const release = await this.meta.section(() =>
-        this.reserveUploadBudgets(retentionClass, ownerId, totalBytes as number)
+      const release = await this.meta.section(
+        () => this.reserveUploadBudgets(retentionClass, ownerId, totalBytes as number),
+        LEDGER
       );
       (this.chunkSessions ??= new Map()).set(uploadId, {
         ownerId: ownerId as string,
@@ -3455,8 +3494,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           // No declaration at init (or another class): checked here, at assembly. A declared
           // session is already covered by its own reservation, appends being capped to it.
           try {
-            release = await this.meta.section(() =>
-              this.reserveUploadBudgets(retentionClass, ownerId, stat.size)
+            release = await this.meta.section(
+              () => this.reserveUploadBudgets(retentionClass, ownerId, stat.size),
+              LEDGER
             );
           } catch (err) {
             // The member is over their daily budget: the staged bytes are of no use to anyone.
@@ -3932,7 +3972,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
       return { trimmedCount: trimmed, forgottenOwners: this.forgetLapsedErasedOwners(now) };
-    });
+    }, LEDGER);
     const deletesConfirmed = await this.retryPendingDeletes();
     await this.meta.reapRemovals(REMOVAL_ROW_KEPT_MS);
 
