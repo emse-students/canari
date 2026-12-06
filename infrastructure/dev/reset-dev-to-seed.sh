@@ -164,7 +164,9 @@ DEV_APPS=$(docker ps --filter "label=com.docker.compose.project=${DEV_PROJECT}" 
 restart_dev_apps() {
   if [ -n "$DEV_APPS" ] && [ "$DRY_RUN" -eq 0 ]; then
     log "restarting dev services"
-    xargs -r docker start >/dev/null <<<"$DEV_APPS" || log "WARNING: a dev service did not restart - check 'docker ps -a' for project $DEV_PROJECT"
+    # An array, not xargs: MSYS xargs aborts on its own ARG_MAX assertion (Windows Git Bash).
+    mapfile -t apps <<<"$DEV_APPS"
+    docker start "${apps[@]}" >/dev/null || log "WARNING: a dev service did not restart - check 'docker ps -a' for project $DEV_PROJECT"
   fi
 }
 
@@ -174,7 +176,8 @@ if [ -n "$DEV_APPS" ]; then
   else
     log "stopping dev services: $(echo "$DEV_APPS" | tr '\n' ' ')"
     trap restart_dev_apps EXIT
-    xargs -r docker stop >/dev/null <<<"$DEV_APPS"
+    mapfile -t apps <<<"$DEV_APPS"
+    docker stop "${apps[@]}" >/dev/null
   fi
 else
   log "no dev application services running"
