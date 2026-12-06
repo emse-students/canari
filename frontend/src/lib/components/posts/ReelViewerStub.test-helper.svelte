@@ -16,7 +16,7 @@
     loadPage,
     orderChoice,
   }: {
-    startPost: { id: string; media?: { mediaId: string }[] };
+    startPost: { id: string; media?: { mediaId: string }[]; polls?: unknown[] };
     startMediaIndex?: number;
     onClose?: () => void;
     loadPage?: (offset: number, limit: number) => Promise<unknown[]>;
@@ -32,6 +32,8 @@
 <div
   data-reel-viewer-stub={startPost.id}
   data-start-media-index={startMediaIndex}
+  data-media-count={startPost.media?.length ?? 0}
+  data-poll-count={startPost.polls?.length ?? 0}
   data-order={orderChoice?.value}
 >
   <Button data-reel-viewer-close onclick={() => onClose?.()}>close</Button>

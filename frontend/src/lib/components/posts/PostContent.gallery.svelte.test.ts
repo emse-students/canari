@@ -11,8 +11,8 @@ import PostContent from './PostContent.svelte';
 vi.mock('./PostMedia.svelte', async () => ({
   default: (await import('./PostMediaOpenStub.test-helper.svelte')).default,
 }));
-vi.mock('$lib/components/shared/MediaLightbox.svelte', async () => ({
-  default: (await import('./MediaLightboxStub.test-helper.svelte')).default,
+vi.mock('$lib/components/reels/ReelViewer.svelte', async () => ({
+  default: (await import('./ReelViewerStub.test-helper.svelte')).default,
 }));
 
 const mounted: (() => void)[] = [];
@@ -84,8 +84,8 @@ function cells(target: HTMLElement) {
 }
 
 function openedAt(target: HTMLElement) {
-  const box = target.ownerDocument.querySelector<HTMLElement>('[data-lightbox]');
-  return box ? { index: box.dataset.dotIndex, count: box.dataset.dotCount } : null;
+  const box = target.ownerDocument.querySelector<HTMLElement>('[data-reel-viewer-stub]');
+  return box ? { index: box.dataset.startMediaIndex, count: box.dataset.mediaCount } : null;
 }
 
 describe('PostContent gallery', () => {
@@ -201,38 +201,18 @@ describe('PostContent duplicate media', () => {
   });
 });
 
-const downloadDecryptedFile = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock('$lib/utils/fileDownload', async (orig) => ({
-  ...(await orig<typeof import('$lib/utils/fileDownload')>()),
-  downloadDecryptedFile,
-}));
-
-describe("PostContent gallery's viewer", () => {
-  function openFirst(target: HTMLElement) {
-    cells(target)[0].querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
+describe('PostContent gallery viewer: one viewer for every media', () => {
+  it('a lone picture opens the CanaReels viewer too, never a second viewer', () => {
+    const target = render([image(0)]);
+    target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
-  }
-
-  it('offers no download until the opened media is decrypted, then saves THAT file', () => {
-    downloadDecryptedFile.mockClear();
-    const target = render(images(3));
-    openFirst(target);
-    expect(document.querySelector('[data-lightbox-download]')).toBeNull();
-
-    document.querySelector<HTMLButtonElement>('[data-lightbox] [data-post-media-loaded]')!.click();
-    flushSync();
-    document.querySelector<HTMLButtonElement>('[data-lightbox-download]')!.click();
-    expect(downloadDecryptedFile).toHaveBeenCalledWith('blob:loaded', 'image');
+    expect(openedAt(target)).toEqual({ index: '0', count: '1' });
   });
 
-  it("never offers the previous media's file after a swipe to the next", () => {
-    const target = render(images(3));
-    openFirst(target);
-    document.querySelector<HTMLButtonElement>('[data-lightbox] [data-post-media-loaded]')!.click();
+  it('a post of more than ten pictures opens the viewer over all of them', () => {
+    const target = render(images(12));
+    target.querySelector<HTMLButtonElement>('[data-gallery-more]')!.click();
     flushSync();
-    expect(document.querySelector('[data-lightbox-download]')).not.toBeNull();
-    document.querySelector<HTMLButtonElement>('[data-lightbox-next]')!.click();
-    flushSync();
-    expect(document.querySelector('[data-lightbox-download]')).toBeNull();
+    expect(openedAt(target)).toEqual({ index: '3', count: '12' });
   });
 });

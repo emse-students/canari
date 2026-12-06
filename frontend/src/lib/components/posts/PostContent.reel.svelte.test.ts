@@ -133,12 +133,12 @@ describe('PostContent, a tap on a feed video', () => {
     expect(viewer()?.getAttribute('data-start-media-index')).toBe('1');
   });
 
-  it('a picture cell of a grid keeps the media viewer', async () => {
+  it('a picture cell of a grid opens the same viewer, on that picture', async () => {
     const picture = { ...video, type: 'image', mediaId: 'img', mimeType: 'image/webp' };
     const target = await renderPost({ media: [picture, { ...video, mediaId: 'm-2' }] });
     target.querySelector<HTMLButtonElement>('[data-media-id="img"]')!.click();
     flushSync();
-    expect(viewer()).toBeNull();
+    expect(viewer()?.getAttribute('data-start-media-index')).toBe('0');
   });
 
   /**
@@ -160,13 +160,14 @@ describe('PostContent, a tap on a feed video', () => {
     expect(got, 'then the wait was over').toEqual([9]);
   });
 
-  it('a video beside a poll is not a CanaReels page: no viewer is opened from it', async () => {
+  it('a video beside a poll opens the viewer on the video alone: the poll stays on the card', async () => {
     const target = await renderPost({
       media: [video],
       polls: [{ id: 'q', question: 'q', options: [] }],
     });
     target.querySelector<HTMLButtonElement>('[data-post-media-open]')!.click();
     flushSync();
-    expect(viewer()).toBeNull();
+    expect(viewer()?.getAttribute('data-media-count')).toBe('1');
+    expect(viewer()?.getAttribute('data-poll-count')).toBe('0');
   });
 });

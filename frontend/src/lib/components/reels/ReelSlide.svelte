@@ -72,6 +72,12 @@
     viewportOrientation,
   } from '$lib/mobile/screenOrientation.svelte';
   import ReelSaveButton from './ReelSaveButton.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import MediaInfoPanel from '$lib/components/shared/MediaInfoPanel.svelte';
+  import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
+  import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
+  import type { MediaViewerInfo } from '$lib/utils/mediaViewerInfo';
+  import { Info } from '@lucide/svelte';
   import ReelMediaPane from './ReelMediaPane.svelte';
   import ReplayPane from './ReplayPane.svelte';
   import { saveReplayFlow } from '$lib/live/replaySaveFlow';
@@ -85,7 +91,7 @@
     fullScreenMediaKindOf,
     fullScreenMediaListOf,
     fullScreenMediaOf,
-    fullScreenPageOf,
+    viewerPageOf,
   } from '$lib/reels/fullScreenPost';
   import { carouselMediaRole } from '$lib/reels/reelViewerNav';
   import { GESTURE } from '$lib/utils/viewerGestures';
@@ -142,6 +148,12 @@
     overlayHidden?: boolean;
     /** A single tap on the picture: the viewer hides or shows its overlay. Absent, a tap does nothing. */
     onToggleOverlay?: () => void;
+    /**
+     * The information panel is open on THIS slide, if it is on show. BINDABLE because the viewer
+     * must know: with the panel open the keyboard and the pager belong to it (Escape closes the
+     * panel, not the viewer), and a page change closes it.
+     */
+    infoOpen?: boolean;
   }
 
   let {
@@ -160,6 +172,7 @@
     onMediaStep,
     overlayHidden = false,
     onToggleOverlay,
+    infoOpen = $bindable(false),
   }: Props = $props();
 
   /**
@@ -167,7 +180,7 @@
    * or a conversation built it) is drawn as a reel - the page it was before photos joined - and
    * said once in the log below.
    */
-  const page = $derived(fullScreenPageOf(post) ?? 'reel');
+  const page = $derived(viewerPageOf(post) ?? 'reel');
   /** The reader's own reaction on the post, which the rail's heart draws. */
   const readerReaction = $derived((rail && post.reactions?.[rail.readerId]) || null);
 
@@ -206,7 +219,54 @@
   const overlayHideClass = $derived(
     `transition-[opacity,visibility] duration-150 motion-reduce:transition-none ${overlayHidden ? 'invisible opacity-0' : ''}`
   );
-  /** The visible media is a video: the rail carries its save and its sound. */
+  /** The size measured on the element on show, which wins over the declared one (the lightbox's rule). */
+  let measuredSize = $state<{ width: number; height: number } | null>(null);
+  /** Reads the pixel size off the picture or video the slide shows; `null` before it has loaded. */
+  function measureShown(): { width: number; height: number } | null {
+    const scope = slideEl?.querySelector('[data-reel-media-active]') ?? slideEl;
+    const el = scope?.querySelector<HTMLImageElement | HTMLVideoElement>('img, video');
+    if (el instanceof HTMLImageElement && el.naturalWidth > 0) {
+      return { width: el.naturalWidth, height: el.naturalHeight };
+    }
+    if (el instanceof HTMLVideoElement && el.videoWidth > 0) {
+      return { width: el.videoWidth, height: el.videoHeight };
+    }
+    return null;
+  }
+  function openInfo() {
+    measuredSize = measureShown();
+    console.debug('[reel-slide] information panel opened', post.id, measuredSize);
+    infoOpen = true;
+  }
+  /** The panel is THIS slide's only while the slide is on show (the flag is shared by the viewer's slides). */
+  const infoShown = $derived(infoOpen && active);
+  /** Back closes the panel before the viewer, as it does the reaction drawer. */
+  const infoOverlay = bindHistoryOverlay(
+    () => infoShown,
+    () => (infoOpen = false)
+  );
+  /**
+   * THE PANEL IS AN OVERLAY LIKE THE REACTION DRAWER: registered with the overlay stack, so its place
+   * is its open order and the surfaces opened after it (the comments, the share sheet) sit above it.
+   */
+  const infoLayer = useOverlayLayer(() => infoShown, 'ReelInfoPanel');
+  /**
+   * ESCAPE PEELS THE PANEL FIRST, WHEREVER THE FOCUS IS: in the capture phase, so the viewer's own
+   * Escape (which closes the whole viewer) never sees the key. A reel has no zoom to peel; the order
+   * is the panel, then the viewer, as the lightbox's was the panel, the zoom, then the viewer.
+   */
+  function onInfoKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    infoOverlay.dismissFromUi();
+  }
+  $effect(() => {
+    if (!infoShown) return;
+    window.addEventListener('keydown', onInfoKeydown, true);
+    return () => window.removeEventListener('keydown', onInfoKeydown, true);
+  });
+  /** The visible media is a video: the rail carries its sound (its save and information are every media's). */
   const visibleIsVideo = $derived(panes[visibleIndex]?.kind === 'video');
   /**
    * The visible media of this page has SETTLED (its pane's `onReady`); it gates the strip's
@@ -230,6 +290,15 @@
     media?.width && media?.height ? media.width / media.height : REEL_FRAME_RATIO
   );
   const authorName = $derived(postAuthorName(post));
+  /** What the information panel says of the media on show: the post's publisher and day, the media's file. */
+  const mediaInfo = $derived<MediaViewerInfo>({
+    senderName: authorName,
+    sentAt: post.publishedAt,
+    fileName: panes[visibleIndex]?.ref.fileName,
+    sizeBytes: panes[visibleIndex]?.ref.size,
+    width: panes[visibleIndex]?.ref.width,
+    height: panes[visibleIndex]?.ref.height,
+  });
   const authorHref = $derived(postAuthorHref(post));
   /** As on the post card: "Anonyme" is the name, the author the reader was served is a small line. */
   const revealed = $derived(revealedPostAuthor(post));
@@ -277,7 +346,7 @@
     `padding-bottom: calc(${overlaysReachBottom ? 'var(--safe-area-inset-bottom, 0px) + ' : ''}${clearanceAboveSeekLineRem(CAPTION_TOGGLE_LINE_REM)}rem)`
   );
   /** The rail carries a reel's tools (save, sound) even when it carries no social action. */
-  const showRail = $derived(!!rail || page === 'reel' || page === 'replay' || visibleIsVideo);
+  const showRail = $derived(!!rail || page === 'replay' || panes.length > 0);
 
   function setExpanded(next: boolean) {
     console.debug(`[reel-viewer] caption ${next ? 'expanded' : 'folded'} on ${post.id}`);
@@ -316,7 +385,7 @@
    * seam. Once per row, as above.
    */
   $effect(() => {
-    if (active && fullScreenPageOf(post) === null && !reportedOutOfRule.has(post.id)) {
+    if (active && viewerPageOf(post) === null && !reportedOutOfRule.has(post.id)) {
       reportedOutOfRule.add(post.id);
       console.error(
         `[reel-viewer] post ${post.id} is neither a reel nor one picture or video - the server listed a row the client keeps out`
@@ -334,6 +403,20 @@
     <ReelSaveButton reel={saveable} rail save={() => saveReplayFlow(post)} />
   {:else}
     <ReelSaveButton reel={saveable} rail />
+    <!-- THE INFORMATION BUTTON, UNDER THE SAVE (owner, 2026-11-26: one viewer for every post keeps
+         what the media viewer offered): sender, date, name, size and pixel dimensions of the media
+         on show (`MediaInfoPanel`, the lightbox's own). -->
+    <Button
+      variant="bare"
+      class="ui-icon-button rounded-full text-white"
+      aria-label={m.media_viewer_info()}
+      title={m.media_viewer_info()}
+      aria-expanded={infoShown}
+      onclick={openInfo}
+      data-reel-info
+    >
+      <Info size={26} strokeWidth={2} class="drop-shadow-md" />
+    </Button>
   {/if}
 {/snippet}
 
@@ -375,21 +458,30 @@
            margins undo the block's side padding so the row is centred on the MEDIA, not on the
            room the rail leaves; the dots are far narrower than that room. Pointer-transparent. -->
       <div
-        class="pointer-events-none mb-2 -ml-4 flex shrink-0 justify-center gap-1 self-stretch {showRail
+        class="pointer-events-none mb-2 -ml-4 flex shrink-0 items-center justify-center gap-2 self-stretch {showRail
           ? '-mr-16'
           : '-mr-4'}"
         role="img"
         aria-label={m.reels_carousel_position({ index: visibleIndex + 1, total: panes.length })}
         data-reel-carousel-dots
       >
-        {#each panes as _pane, i (i)}
-          <span
-            class="size-1.5 rounded-full drop-shadow-sm {i === visibleIndex
-              ? 'bg-white'
-              : 'bg-white/40'}"
-            data-reel-carousel-dot={i === visibleIndex ? 'current' : ''}
-          ></span>
-        {/each}
+        <!-- DISPLAY ONLY (owner, 2026-11-26): the position is shown, a swipe or an arrow moves it. -->
+        <span class="flex gap-1" aria-hidden="true">
+          {#each panes as _pane, i (i)}
+            <span
+              class="size-1.5 rounded-full drop-shadow-sm {i === visibleIndex
+                ? 'bg-white'
+                : 'bg-white/40'}"
+              data-reel-carousel-dot={i === visibleIndex ? 'current' : ''}
+            ></span>
+          {/each}
+        </span>
+        <span
+          class="text-2xs font-semibold text-white tabular-nums drop-shadow-sm"
+          aria-hidden="true"
+          data-reel-carousel-counter
+          >{m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}</span
+        >
       </div>
     {/if}
     <div class="flex min-w-0 shrink-0 items-center gap-2">
@@ -514,7 +606,7 @@
         onReact={rail?.onReact}
         onComments={post.canSeeComments === false ? undefined : rail?.onComments}
         onSend={rail?.onSend}
-        tools={page === 'reel' || page === 'replay' || visibleIsVideo ? railTools : undefined}
+        tools={railTools}
         sound={page === 'reel' || page === 'replay' || visibleIsVideo}
         bind:drawerOpen={railDrawerOpen}
       />
@@ -608,6 +700,17 @@
 
   {#if detachedOverlays}
     {@render overlays()}
+  {/if}
+
+  {#if infoShown}
+    <MediaInfoPanel
+      info={mediaInfo}
+      measured={measuredSize}
+      column="overlay"
+      isolate
+      zIndex={infoLayer.z}
+      onClose={() => infoOverlay.dismissFromUi()}
+    />
   {/if}
 
   {#if page === 'carousel' && panes.length > 1}
