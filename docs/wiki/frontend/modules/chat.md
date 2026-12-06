@@ -4888,11 +4888,10 @@ Two ways to cover that were refused:
   hung request would stop every checkpoint and every live decrypt.
 - **Refusing checkpoints during the walk.** It would refuse commits and joins too.
 
-So a checkpoint mid-walk may still make that advance durable without its rows. With the marks
-deferred, a kill there costs a RE-ACCUSATION, not a silent loss. The next replay finds those frames
-spent and says `frame never read here and unreadable for good`. `escalateReconciliation` then asks a
-peer, which re-sends what this device lacks. If a reading shows it matters, the way to close it is to
-write the rows per PAGE ([backlog](../../backlog.d/p2-rows-before-ratchet-history-catch-up-decrypt.md)).
+So a checkpoint mid-walk could still make that advance durable without its rows, and a kill there
+cost a re-accusation and a reconcile. **Closed 2026-12-06** without either refused option: the mark is
+per PAGE and spans no request, and the walk's buffers are stored by every checkpoint
+([the walk decrypting in place](#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
 
 **3. The rate, on the server.** The withheld-ack episodes and the poison rows used to show only in the
 device's console and in `logMlsMetric` (behind `canari_mls_debug`). Both now reach
@@ -5056,6 +5055,67 @@ received.
 - `checkpointTurns.test.ts`: two queued re-seals run one after the other, and a checkpoint and a
   re-seal woken by the same release never overlap.
 
+#### Rows before ratchet: the walk decrypting in place (2026-12-06)
+
+The last hole of the reviews of #3851. A SEQUENTIAL decrypt session (Tauri, the web fallback) advances
+the LIVE client's ratchet at `decryptPage`, and the archive walk wrote its rows once, at its end. A
+checkpoint taken in between (a live drain's close, a commit, a join) exported advances whose rows were
+only in memory; a kill there left the frames spent, and the next replay re-accused them
+(`frame never read here and unreadable for good`) and asked a peer. The walk's marks were already
+deferred ([above](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)),
+so it was a re-accusation and not a silent loss - a race that heals, which is still a defect.
+
+**The rule, one for every decrypt that advances the live state:** it is marked owed immediately before
+it (`oweRow`), and the mark settles once its rows are stored or in a buffer every checkpoint stores
+first. The live handler and the Welcome's replay already kept it. The walk now keeps it too:
+
+- **The session says whether it decrypts in place** (`MlsDecryptSession.advancesLiveState`: `true` for
+  the sequential session, `false` for the crypto-worker one, whose advance reaches the live client
+  only at `finish`, after the rows). Only an in-place session takes what follows.
+- **One mark per PAGE** (`settlePage`), taken right before `decryptPage` with nothing awaited between
+  the two, and settled once every frame of the page has left its local effect in the walk's buffers.
+  The `catch` and the `finally` settle it on every other way out.
+- **The walk's buffers are a row buffer of every checkpoint** (`IMlsService.addRowBuffer`, a
+  row-holding observer with no window: `holdRowsForExport` stores it after the owed rows and before
+  the export, and refuses the checkpoint at `rows` when it cannot). The write is `writeWalkRows`, the
+  walk's end write factored out: the queued rows (written incrementally, by index), the
+  conversation-level state, the post-save mutation pass, then the deferred mutations (by index).
+  Idempotent - a row written twice is merged onto itself - and serialised, so the walk's end and a
+  checkpoint never write at once. A replayed `history_bundle` may rewrite a queued row in place, so
+  it makes the next write rewrite every queued row.
+- **A mark never spans a request.** That was the reason the session-long mark was refused, and it
+  holds per page too: a notice resolves display names, a bundle reads the group's exclusions. So a
+  system event OFF `SYSTEM_EVENTS_OWING_THEIR_ROW` (now in its own module,
+  `systemEventsOwingTheirRow.ts`, read by both paths) is applied AFTER the page's mark settled
+  (`deferredEvents`), the line the live handler draws at the same events for the same reason. What
+  that costs is what the live path already states for those events: a kill between a checkpoint and
+  the end write loses that notice or bundle row here, and the reconcile re-asks it. A notice keeps its
+  server time, so its place among the page's rows does not move.
+- **A walk that throws after decrypting in place still writes its buffers** (`catch`): the advance is
+  live, so the rows are written, the marks may follow, and the next replay skips those rows. If that
+  write fails, the buffer stays registered: every checkpoint retries it first and is refused until it
+  lands, and the first that stores it unregisters it.
+- **The observer loops iterate a snapshot** (`holdRowsForExport`, `endBulkIngest`): a buffer unregisters
+  itself from inside its own hold, and a splice during the loop would skip the observer after it.
+
+**What it costs.** On Tauri the live drain runs beside the walk (the sequential session takes no MLS
+lock), so a checkpoint asked during a page waits for that page's decrypt and local pass, and a decrypt
+asked during a checkpoint waits at the gate as for any checkpoint. A checkpoint mid-walk writes the
+rows the walk decrypted so far, which the walk's end then does not write again (the post-save maps
+are merged again, a no-op). No timeout anywhere: a row write that never settles holds the checkpoint,
+as every row hold does.
+
+**Pinned by:**
+
+- `history.inPlaceRowsBeforeRatchet.test.ts`: a checkpoint mid-walk stores the decrypted page's rows
+  before it exports; a checkpoint asked while the page decrypts waits for it; a notice whose name
+  lookup hangs holds no checkpoint and still lands; a walk that throws writes what it decrypted; a
+  worker session takes no mark and registers nothing. Each case was mutation-checked against the
+  line it pins.
+- `BaseMlsService.rowsBeforeRatchet.test.ts`, "addRowBuffer": stored after the owed rows and before
+  the export; a failing buffer refuses at `rows`; a buffer that unregisters itself skips no observer.
+- `mlsDecryptSession.test.ts`: the sequential session says it advances the live state.
+
 #### A poison row is dropped, not kept (2026-11-19)
 
 **The defect (review of #3851).** A kept write is retried by every checkpoint's hold, and while it
@@ -5129,7 +5189,7 @@ the message as a batch that threw (`unstoredBatches`, origin `dispatch`), then r
 withheld (`framesLeftUnstored`), the next store of either kind runs the message again, and every
 checkpoint's hold is refused while it cannot be written - so the advance never becomes durable
 without its row. What is left - a dispatch of a frame carrying NO message (a reaction, a system event,
-a call signal) that throws - is [a backlog entry](../../backlog.d/p2-rows-before-ratchet-dispatch-throw-redelivery-reads-as-duplicate.md).
+a call signal) that throws - is [closed since #4382](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02).
 
 **The row is written or kept BEFORE any effect that may throw** (third review of #3851). The live add
 rendered the message, then announced it to the other tabs, signalled a salon read, played the tone and
@@ -5195,7 +5255,7 @@ hold, what stays stuck is said, and the checkpoint goes through.
 
 **A mutation with no server time is not parked, and its frame is acknowledged** (`parkPendingMutation`,
 said at ERROR). Withholding that frame would not keep the act: its generation is spent, so the
-redelivered copy reads as a duplicate ([the entry above](../../backlog.d/p2-rows-before-ratchet-dispatch-throw-redelivery-reads-as-duplicate.md)).
+redelivered copy reads as a duplicate ([the redelivered dispatch](#rows-before-ratchet-the-redelivered-dispatch-the-walks-marks-and-the-rate-2026-12-02)).
 It is not reached by a queued frame: the time is `queued_message.createdAt`, a NOT NULL column the
 gateway forwards on every live frame and refuses at ERROR when its type is unexpected
 (`apps/chat-gateway/src/subscribers.rs`), and a pull carries it from the same row - so the branch
@@ -5204,9 +5264,12 @@ names a defect upstream, where it is said, rather than an ordinary path.
 **Left outside the ledger, filed** (review of #3851): a community key frame's seed (closed
 2026-11-25 by keeping the plaintext in the decrypt's own mutation, no owed-row mark needed:
 [mls-desync-prevention section 11](../../protocols/mls-desync-prevention.md#11-client---a-key-group-frame-is-kept-until-its-handler-succeeds-2026-11-25)), the Tauri resume's
-live-ahead persist ([entry](../../backlog.d/p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md)),
-`changeDeviceKey` ([entry](../../backlog.d/p2-rows-before-ratchet-change-device-key.md)) and the history
-catch-up decrypt sessions ([entry](../../backlog.d/p2-rows-before-ratchet-history-catch-up-decrypt.md)).
+live-ahead persist and `changeDeviceKey` (closed 2026-12-02, [the re-seal and the resume
+write](#rows-before-ratchet-the-re-seal-and-the-resume-write-2026-12-02); their phone readings are owed
+in [the tauri resume entry](../../backlog.d/p2-rows-before-ratchet-tauri-resume-live-ahead-persist.md)
+and [the device-key entry](../../backlog.d/p2-rows-before-ratchet-change-device-key.md)) and the history
+catch-up decrypt sessions (closed 2026-12-06, [the walk decrypting in
+place](#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06)).
 
 ### Forwarding
 

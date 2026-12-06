@@ -1,0 +1,277 @@
+// @vitest-environment happy-dom
+/**
+ * ROWS BEFORE RATCHET, THE WALK DECRYPTING IN PLACE (2026-12-06, the last hole of the reviews of
+ * #3851).
+ *
+ * A sequential decrypt session (Tauri, the web fallback) advances the LIVE ratchet at `decryptPage`,
+ * and the walk wrote its rows once, at its end: a checkpoint taken mid-walk exported advances whose
+ * rows existed only in memory, and a kill there lost them (the next replay found the frames spent).
+ * Now the page is a live decrypt: marked owed before its decrypt (`oweRow`) and settled once its
+ * frames are in the walk's buffers, which every checkpoint stores before it exports
+ * (`addRowBuffer`). The system events that may await the network are applied after the settle.
+ *
+ * The checkpoint below is the order `persistCheckpoint` keeps: hold the owed rows, store every row
+ * buffer, then export - what is stored at the export is what a kill right after it keeps.
+ */
+const names = vi.hoisted(() => ({ release: null as null | (() => void), hang: false }));
+vi.mock('$lib/utils/users/displayName', () => ({
+  resolveDisplayNames: vi.fn(async () => {
+    if (names.hang) await new Promise<void>((resolve) => (names.release = resolve));
+    return (id: string) => id;
+  }),
+}));
+vi.mock('$lib/utils/chat/historyReconcile', () => ({
+  escalateReconciliation: vi.fn().mockResolvedValue(true),
+}));
+
+import type { StoredMessage } from '$lib/db/types';
+import type { HistoryPage } from '$lib/mls-client/historyTypes';
+import type { MlsBatchProcessResult } from '$lib/mls-client/IMlsService';
+import { RowsOwedLedger } from '$lib/mls-client/rowsOwed';
+import { createMlsServiceStub } from '$lib/mls-client/test/fixtures/mlsServiceStub';
+import { encodeAppMessage, mkSystem, mkText } from '$lib/proto/codec';
+import { hydrateStateLedgers, resetStateLedgersForTests } from '$lib/mls-client/stateLedgers';
+import { toBase64 } from '$lib/utils/hex';
+import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { replayConversationHistory, resetSeenCipherCacheForTests } from './history';
+
+const USER = 'user-walk';
+const GROUP = 'group-walk';
+const HEAD = '1786655259999-0';
+
+const archiveRow = (n: number) => ({
+  id: `178665525094${n}-0`,
+  sender_id: 'peer',
+  content: toBase64(new Uint8Array([0x40 + n, 0x41, 0x42, n])),
+  timestamp: String(1786655250940 + n),
+});
+const text = (messageId: string): MlsBatchProcessResult => ({
+  ok: true,
+  plaintext: encodeAppMessage({ ...mkText(`body ${messageId}`), messageId }),
+});
+const departure = (): MlsBatchProcessResult => ({
+  ok: true,
+  plaintext: encodeAppMessage({
+    ...mkSystem('memberLeft', JSON.stringify({ userId: 'peer' })),
+    messageId: 'notice-1',
+    sentAt: 1786655250941,
+  }),
+});
+
+/** A promise and its resolution, for the steps the case drives. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets every pending turn run: the walk reaches its next real wait. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** A store of rows by id, with the reads and writes the walk makes. */
+function fakeStore() {
+  const rows = new Map<string, StoredMessage>();
+  const storage = {
+    getMessagesByIds: vi.fn(async (_c: string, ids: readonly string[]) => ({
+      rows: new Map(ids.filter((i) => rows.has(i)).map((i) => [i, rows.get(i)!])),
+      unreadable: new Set<string>(),
+    })),
+    saveMessagesIfAbsent: vi.fn(async (list: StoredMessage[]) => {
+      for (const row of list) if (!rows.has(row.id)) rows.set(row.id, row);
+      return new Set(list.map((row) => row.id));
+    }),
+    mergeMessages: vi.fn(
+      async (
+        _c: string,
+        ids: readonly string[],
+        merge: (row: StoredMessage) => StoredMessage | null
+      ) => {
+        for (const i of ids) {
+          const current = rows.get(i);
+          const next = current ? merge(current) : null;
+          if (next) rows.set(i, next);
+        }
+        return new Set(ids);
+      }
+    ),
+    getPendingMutations: vi.fn().mockResolvedValue({ entries: [], removedUnreadable: 0 }),
+  };
+  return { rows, storage };
+}
+
+/**
+ * One walk over a first page of `pageRows`, whose next page is the case's to answer, with a real
+ * owed-rows ledger and the row buffers it registers.
+ */
+function startWalk(opts: {
+  pageRows: ReturnType<typeof archiveRow>[];
+  decryptPage: () => Promise<MlsBatchProcessResult[]>;
+  advancesLiveState: boolean;
+}) {
+  const ledger = new RowsOwedLedger();
+  const buffers: Array<() => Promise<void>> = [];
+  const { rows, storage } = fakeStore();
+  const nextPage = deferred<HistoryPage>();
+  const oweRow = vi.fn(() => ledger.owe());
+  const addRowBuffer = vi.fn((store: () => Promise<void>) => {
+    buffers.push(store);
+    return () => {
+      const at = buffers.indexOf(store);
+      if (at >= 0) buffers.splice(at, 1);
+    };
+  });
+  const decryptPage = vi.fn(opts.decryptPage);
+  const mlsService = createMlsServiceStub({
+    getLocalGroups: vi.fn().mockReturnValue([GROUP]),
+    oweRow,
+    addRowBuffer,
+    createDecryptSession: vi.fn().mockResolvedValue({
+      advancesLiveState: opts.advancesLiveState,
+      decryptPage,
+      finish: vi.fn().mockResolvedValue(true),
+    }),
+    fetchHistory: vi.fn(() => nextPage.promise),
+  });
+  const walk = replayConversationHistory({
+    mlsService,
+    id: GROUP,
+    contactName: 'peer',
+    userId: USER,
+    deviceKey: () => 'device-key',
+    storage: storage as never,
+    getConversation: () => undefined,
+    setConversation: () => undefined,
+    messageReactions: new ReactionsByConversation(),
+    log: () => undefined,
+    primedFirstPage: { rows: opts.pageRows, head: HEAD },
+  });
+  /** `persistCheckpoint`'s order: the owed rows, then every row buffer, then the export. */
+  const checkpoint = async (): Promise<Set<string>> => {
+    const release = await ledger.hold();
+    try {
+      for (const store of buffers.slice()) await store();
+      return new Set(rows.keys()); // what the export claims, and a kill right after it keeps
+    } finally {
+      release();
+    }
+  };
+  return { walk, nextPage, checkpoint, buffers, rows, ledger, oweRow, addRowBuffer, decryptPage };
+}
+
+beforeEach(() => {
+  resetSeenCipherCacheForTests();
+  resetStateLedgersForTests();
+  hydrateStateLedgers(USER, {});
+  names.hang = false;
+  names.release = null;
+  vi.clearAllMocks();
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'debug').mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('a walk decrypting in place - rows before ratchet', () => {
+  it('a checkpoint mid-walk stores the rows of the pages already decrypted before it exports', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-1')],
+      advancesLiveState: true,
+    });
+    // Page 1 is decrypted - its advance is in the live state - and the walk awaits page 2.
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    await settle();
+
+    const atExport = await w.checkpoint();
+
+    expect(atExport.has('m-1')).toBe(true);
+
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    // Written, so the buffer leaves every checkpoint.
+    expect(w.buffers).toHaveLength(0);
+  });
+
+  it('a checkpoint asked while the page decrypts waits for it, then stores its rows', async () => {
+    const page = deferred<MlsBatchProcessResult[]>();
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: () => page.promise,
+      advancesLiveState: true,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    expect(w.ledger.owedCount).toBe(1);
+
+    let exported: Set<string> | null = null;
+    const taken = w.checkpoint().then((rows) => (exported = rows));
+    await settle();
+    // The export would claim an advance whose row is nowhere yet: it waits.
+    expect(exported).toBeNull();
+
+    page.resolve([text('m-1')]);
+    await taken;
+    expect(exported!.has('m-1')).toBe(true);
+
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+  });
+
+  it('a notice that awaits the network is applied after the mark settled, so it holds no checkpoint', async () => {
+    names.hang = true;
+    const w = startWalk({
+      pageRows: [archiveRow(1), archiveRow(2)],
+      decryptPage: async () => [departure(), text('m-2')],
+      advancesLiveState: true,
+    });
+    await vi.waitFor(() => expect(names.release).not.toBeNull());
+    expect(w.ledger.owedCount).toBe(0);
+
+    let exported: Set<string> | null = null;
+    void w.checkpoint().then((rows) => (exported = rows));
+    await settle();
+    // The name lookup still hangs, and the checkpoint went through with the page's message stored.
+    expect(exported).not.toBeNull();
+    expect(exported!.has('m-2')).toBe(true);
+
+    names.release!();
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+    // The notice still lands, at the walk's end.
+    expect(w.rows.has('notice-1')).toBe(true);
+  });
+
+  it('a walk that throws after decrypting in place still writes what it decrypted', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-1')],
+      advancesLiveState: true,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    await settle();
+
+    w.nextPage.reject(new Error('page 2 unreachable'));
+    await w.walk;
+
+    expect(w.rows.has('m-1')).toBe(true);
+    expect(w.buffers).toHaveLength(0);
+  });
+
+  it('a worker session, whose advance is installed only at its end, takes no mark and registers no buffer', async () => {
+    const w = startWalk({
+      pageRows: [archiveRow(1)],
+      decryptPage: async () => [text('m-1')],
+      advancesLiveState: false,
+    });
+    await vi.waitFor(() => expect(w.decryptPage).toHaveBeenCalled());
+    w.nextPage.resolve({ rows: [] });
+    await w.walk;
+
+    expect(w.oweRow).not.toHaveBeenCalled();
+    expect(w.addRowBuffer).not.toHaveBeenCalled();
+    expect(w.rows.has('m-1')).toBe(true);
+  });
+});

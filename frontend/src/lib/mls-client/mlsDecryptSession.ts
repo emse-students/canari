@@ -15,6 +15,15 @@ import type { IMlsService, MlsBatchProcessResult } from './IMlsService';
  *   whether the session succeeded or a page rejected.
  */
 export interface MlsDecryptSession {
+  /**
+   * WHETHER {@link decryptPage} ADVANCES THE LIVE CLIENT'S RATCHET - `true` for the sequential
+   * session (Tauri, the web fallback), `false` for the crypto-worker one, whose advance reaches the
+   * live client only at {@link finish}. A page decrypted in place is a live decrypt for the rows
+   * before ratchet order: the walk marks it owed (`IMlsService.oweRow`) and registers its buffered
+   * rows with every checkpoint (`IMlsService.addRowBuffer`), so no export claims that advance before
+   * its rows are stored (docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-walk-decrypting-in-place-2026-12-06).
+   */
+  readonly advancesLiveState: boolean;
   /** Decrypts one page of ciphertexts in order, returning a per-message outcome. */
   decryptPage(messageBytesList: Uint8Array[]): Promise<MlsBatchProcessResult[]>;
   /**
@@ -40,6 +49,7 @@ export function createSequentialDecryptSession(
   groupId: string
 ): MlsDecryptSession {
   return {
+    advancesLiveState: true,
     async decryptPage(messageBytesList: Uint8Array[]): Promise<MlsBatchProcessResult[]> {
       if (messageBytesList.length === 0) return [];
       if (service.processIncomingMessagesBatch) {

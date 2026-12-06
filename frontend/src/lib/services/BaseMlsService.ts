@@ -1091,6 +1091,28 @@ export abstract class BaseMlsService implements IMlsService {
   }
 
   /**
+   * See {@link IMlsService.addRowBuffer}. A row-holding observer with no window of its own: the
+   * checkpoint's {@link holdRowsForExport} stores it with the others, in the same order and with the
+   * same refusal. No release is needed - while that checkpoint holds the decrypt gate, the walk's
+   * next page waits at it ({@link oweRow}), so nothing joins the buffer meanwhile.
+   */
+  addRowBuffer(store: () => Promise<void>): () => void {
+    const observer: BulkIngestObserver = {
+      onBulkIngestStart: () => {},
+      onBulkIngestEnd: () => {},
+      holdRowsForCheckpoint: async () => {
+        await store();
+        return () => {};
+      },
+    };
+    this.bulkIngestObservers.push(observer);
+    return () => {
+      const at = this.bulkIngestObservers.indexOf(observer);
+      if (at >= 0) this.bulkIngestObservers.splice(at, 1);
+    };
+  }
+
+  /**
    * Open windows by handle, so {@link endBulkIngest} replays the exact phase ITS open used. A map
    * and not a stack: windows overlap without nesting (see `IMlsService.endBulkIngest`).
    */
@@ -2185,8 +2207,9 @@ export abstract class BaseMlsService implements IMlsService {
       // forever: `messageCatchupDepth` never comes back down (the sync banner stays up for the rest
       // of the session) and `bulkIngestActive` stays raised, so every later inbound message is
       // buffered instead of rendered and is then discarded by the next drain. A failed disk write
-      // must cost a checkpoint, never the message pipeline.
-      for (const observer of this.bulkIngestObservers) {
+      // must cost a checkpoint, never the message pipeline. A SNAPSHOT, because a close awaits
+      // checkpoints, and a walk's row buffer unregisters itself from inside one (`addRowBuffer`).
+      for (const observer of this.bulkIngestObservers.slice()) {
         try {
           await observer.onBulkIngestEnd(phase);
         } catch (e) {
@@ -6256,6 +6279,7 @@ export abstract class BaseMlsService implements IMlsService {
       throw e;
     }
     return {
+      advancesLiveState: session.advancesLiveState,
       decryptPage: (msgs) => session.decryptPage(msgs),
       finish: async () => {
         try {
@@ -6605,7 +6629,9 @@ export abstract class BaseMlsService implements IMlsService {
         }
       }
     };
-    for (const observer of this.bulkIngestObservers) {
+    // A SNAPSHOT: a walk's row buffer unregisters itself from inside its hold (`addRowBuffer`), and
+    // a splice during the loop would skip the observer after it.
+    for (const observer of this.bulkIngestObservers.slice()) {
       if (!observer.holdRowsForCheckpoint) continue;
       try {
         releases.push(await observer.holdRowsForCheckpoint());
