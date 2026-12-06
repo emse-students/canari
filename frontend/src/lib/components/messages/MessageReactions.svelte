@@ -1,6 +1,7 @@
 <script lang="ts">
   import EmojiText from '../shared/EmojiText.svelte';
-  import ReactorsPanel from '$lib/components/shared/ReactorsPanel.svelte';
+  import ReactorsHost from '$lib/components/shared/ReactorsHost.svelte';
+  import type { ReactorGroup } from '$lib/utils/reactors';
   import { reactorsTrigger } from '$lib/actions/reactorsTrigger';
   import { m } from '$lib/paraglide/messages';
 
@@ -27,23 +28,15 @@
    * people; in a group the badge was a count with no roster behind it.
    *
    * **POSTS HAD ALREADY ANSWERED THIS QUESTION, SO THE ANSWER IS A COMPONENT AND NOT A DESIGN.**
-   * `ReactorsPanel` is the panel the posts feed opens on its own badges, extracted so the two cannot
+   * `ReactorsHost` is what the posts feed uses on its own badges (the hover preview and the full dialog), shared so the two cannot
    * drift: one placement, one set of dismissals, one name resolver. Growing a second one here would
    * have been the third copy of the eight lines `userDisplayNames` exists to end.
    */
-  let openEmoji = $state<string | null>(null);
-  let anchorEl = $state<HTMLElement | null>(null);
-  const panelId = $props.id();
+  let host = $state<ReactorsHost | null>(null);
 
-  function openPanel(emoji: string, anchor: HTMLElement) {
-    anchorEl = anchor;
-    openEmoji = emoji;
-  }
-
-  function closePanel() {
-    openEmoji = null;
-    anchorEl = null;
-  }
+  const groups = $derived<ReactorGroup[]>(
+    Object.entries(groupedReactions).map(([emoji, userIds]) => ({ key: emoji, emoji, userIds }))
+  );
 
   /**
    * A MESSAGE WITH MANY KINDS OF REACTION SHOWS ITS MOST CHOSEN ONES AND A COUNT OF THE REST.
@@ -107,11 +100,12 @@
           onReact?.(emoji);
         }}
         use:reactorsTrigger={{
-          open: (anchor) => openPanel(emoji, anchor),
-          close: closePanel,
+          open: (anchor, source) => host?.show(emoji, anchor, source),
+          close: () => host?.hidePreview(),
         }}
         aria-pressed={hasReacted}
-        aria-describedby={openEmoji === emoji ? panelId : undefined}
+        aria-describedby={host?.describedBy(emoji)}
+        aria-keyshortcuts="Shift+Enter"
         aria-label={users.length === 1
           ? m.msg_reaction_aria_label_one({ emoji })
           : m.msg_reaction_aria_label({ emoji, count: users.length })}
@@ -138,10 +132,4 @@
   </div>
 {/if}
 
-<ReactorsPanel
-  anchor={anchorEl}
-  id={panelId}
-  emoji={openEmoji}
-  userIds={openEmoji ? (groupedReactions[openEmoji] ?? []) : []}
-  onClose={closePanel}
-/>
+<ReactorsHost bind:this={host} {groups} {currentUserId} onRemove={(emoji) => onReact?.(emoji)} />
