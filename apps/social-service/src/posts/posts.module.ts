@@ -1,3 +1,4 @@
+import { CommentClaimsBackfill } from './comment-claims-backfill.service';
 import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { ConfigModule } from '@nestjs/config';
@@ -72,6 +73,7 @@ import { ModerationModule } from '../moderation/moderation.module';
     SpacePinsService,
     PostInteractionsService,
     CommentIdentityService,
+    CommentClaimsBackfill,
     PostNotificationsService,
     PostPreviewService,
     PostAnnounceScheduler,

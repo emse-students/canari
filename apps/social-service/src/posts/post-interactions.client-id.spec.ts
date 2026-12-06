@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, GoneException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  GoneException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import { lockedCommentsManager } from './locked-comments.it-fixture';
 import { PostInteractionsService } from './post-interactions.service';
@@ -203,6 +208,20 @@ describe('withdrawComment', () => {
     expect(out).toEqual({ ok: true, deleted: false });
     expect(claims.get(ID)?.deletedAt).toBeInstanceOf(Date);
     expect(retention.deleteWithdrawnMedia).toHaveBeenCalledWith('w', ['m1']);
+  });
+
+  it('a comment (or its post) gone between the lock and the delete is an ANSWER, never a 404 the client reads as a missing route', async () => {
+    const { service, claims } = make([{ id: ID, userId: 'w', text: 'a', likes: [] }], {
+      claims: { [ID]: live() },
+    });
+    jest
+      .spyOn(service, 'deleteComment')
+      .mockRejectedValue(new NotFoundException('Comment not found'));
+    await expect(service.withdrawComment('p1', ID, 'w')).resolves.toEqual({
+      ok: true,
+      deleted: true,
+    });
+    expect(claims.get(ID)?.deletedAt).toBeInstanceOf(Date);
   });
 
   it("deletes the writer's landed comment and keeps the id retired", async () => {

@@ -1856,10 +1856,17 @@ client the routes exist.
   `ON CONFLICT DO NOTHING`, idempotent). That makes "does another post hold this id" the primary
   key's answer: the earlier `comments @> ...` scan of every post under the post's lock is gone, and
   with it the choice between a GIN index on `posts.comments` (write amplification on every comment
-  of every post, for a check that is a key lookup once the table is complete) and a scan. One
-  window is accepted and bounded: a comment the PREVIOUS server version wrote between the backfill
-  and the container swap of the deploy is unclaimed (its id is a random v4 uuid, and reaching it
-  takes knowing it inside that window); the next write of its id still finds it on its own post.
+  of every post, for a check that is a key lookup once the table is complete) and a scan. A
+  comment the PREVIOUS server version writes after the migration (the window before the container
+  swap, or the days of a rollback) would stay unclaimed for good, so **the same idempotent backfill
+  runs at EVERY social-service boot** (`CommentClaimsBackfill`, `claimUnclaimedComments`): durable
+  state, no clock - whatever an older server wrote is claimed by the next one that starts. The posts
+  it claims for are locked `FOR KEY SHARE` in the same statement, so a post a delete takes meanwhile
+  gets no claim. It logs `[COMMENT-CLAIM] boot backfill: N comment(s) had no claim` at WARN when N is
+  not zero (that names comments an older server wrote), debug when zero, and ERROR if the statement
+  fails (the boot goes on; the hole stays until the next start). A cleaner shape would claim in the
+  database at write time (a trigger on `posts.comments`), which would also cover an older server, but
+  it would run a jsonb diff inside every comment write for a hole the boot already closes.
 - **A comment that went stays gone** (`deletedAt`). `writeComments` itself retires the claim of every
   comment that leaves the array (`retireCommentIds`, in the same transaction): the writer's delete, a
   withdrawal, a moderator's removal (`deleteCommentById`) and the prune of an emptied moderation
@@ -1888,16 +1895,18 @@ client the routes exist.
   - A resend of an applied edit is answered from the post (nothing applied twice); another writer's or
     another post's edit id is `409`; a `PATCH` that fails leaves no claim behind (its transaction
     rolls back), so the queue may send it again.
-  - **ONE TRANSACTION, ONE CONNECTION, FOR EVERY EDIT** (`PostsService.updatePost`, queued or not):
-    the post row is locked (`FOR UPDATE`) first, then the claim is taken, then the whole edit runs on
+  - **ONE TRANSACTION, ONE CONNECTION, FOR EVERY EDIT** (`PostsService.updatePost`, queued or not).
+    What does not depend on the lock is asked BEFORE it (`assertEditProofs`, on the pool: the
+    editor's right, `assertMayEdit`, and the ownership of the media the edit adds, `assertOwnMedia`,
+    an HTTP call to the media service), so the post row is never held across another service's
+    answer. Then the post row is locked (`FOR UPDATE`),
+    then the claim is taken, then the whole edit runs on
     that transaction's manager - the post read, `assertEditBase`, the form and reach checks, the event
     link's `FOR SHARE` (`saveWithEventLink`), the save - and `appliedAt` is written last. The claim,
     the edit and `appliedAt` therefore commit or roll back together: a failure after the save never
     leaves an edit landed with its id unclaimed (a resend would be `409 POST_EDIT_STALE` and a Delete
     would say `landed: false` over an edit the post holds), and no request holds one pooled
-    connection while asking for a second. The reads of other services (`mayAct`, the media service's
-    ownership check) stay on theirs: they take no lock a holder of the post row could wait on. The
-    list cache is dropped and the post served AFTER the commit, so a failure there cannot undo a
+    connection while asking for a second. The list cache is dropped and the post served AFTER the commit, so a failure there cannot undo a
     saved edit. **The lock order is the post row, then the claim row, for EVERY writer** - the
     withdrawal takes the post `FOR KEY SHARE` before its claim, and writes nothing for a post that
     is gone - so the pair cannot deadlock; it is also why the claims are not a foreign key to
@@ -1919,7 +1928,18 @@ client the routes exist.
   delete) and `userId` (the erasure). The erasure of the writer's account empties `userId` and keeps
   the row while the post stands (`account-erasure.ts`), so the id stays unique and stays retired. A
   late `PATCH` of a deleted post is `404` and a late withdrawal writes nothing, so no claim is ever
-  written for a post that is gone. The privacy register's row C5 states this.
+  written for a post that is gone. **The account erasure obeys the same order**: it anonymises the
+  claims (`ERASURE_CLAIM_STATEMENTS`) AFTER the scrub, and `CANDIDATE_POSTS_SQL` locks, in id order,
+  every post naming one of the account's claims, so each claim row it writes is under its post's
+  lock. Run first, those updates held a claim while waiting for its post, the delete of the post
+  holding it while its trigger waited for the claim: a deadlock (proven in
+  `comment-write.integration.spec.ts`, which fails with `deadlock detected` under the old order).
+  **The migration is HELD for the owner** (`-- canari:hold-for-owner`: the trigger body deletes, and
+  `CREATE TRIGGER` holds SHARE ROW EXCLUSIVE on `posts` until COMMIT - through the whole backfill,
+  the trigger being created first so a post deleted in between leaves no orphan claim - so every
+  write to `posts` waits for it). Its cost is to be measured on dev, on the prod copy, before any
+  stable. Its backfill gives the comments of erased writers a claim carrying the deleted-account
+  sentinel, not NULL. The privacy register's row C5 states this.
 - **Capability `queuedWrites`** in core-service's `/api/version`, always `true` from this release:
   an older estate drops the ids and answers the routes `404`, so the client queues a comment or an edit
   only once it reads `true` (until then it uploads from the composer, as before).

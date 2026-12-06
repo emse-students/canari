@@ -28,6 +28,7 @@ import {
   type PublishUploadArgs,
   type PublishView,
 } from './publishQueue';
+import type { ServedPostFacts } from './queuedWrite';
 import { MediaUploadError } from '$lib/utils/mediaErrors';
 import { TokenAccountChangedError } from '$lib/utils/renewOn401';
 import {
@@ -146,6 +147,8 @@ interface Rig {
   landedEdits: unknown[];
   /** When set, the withdrawal routes of an edit and a comment refuse with it. */
   withdrawRefusal: ApiRefusalError | null;
+  /** What a re-read of the post answers (`readPost`): `null` is a post that is gone. */
+  servedPost: ServedPostFacts | null;
   /** How often the queue asked the estate's capabilities again (`onQueuedWritesAbsent`). */
   capabilityAsked: number;
   /** The account the session would carry the next request as. */
@@ -209,6 +212,7 @@ function rig(
     landedEdits: [] as unknown[],
     withdrawRefusal: null as ApiRefusalError | null,
     capabilityAsked: 0,
+    servedPost: null as ServedPostFacts | null,
     sessionUser: 'alice',
     payloads: [] as Array<Record<string, unknown>>,
     rule: { maxDurationMs: 90_000, maxAspectRatio: 0.8 },
@@ -324,6 +328,10 @@ function rig(
         landed: r.editLanded,
         post: r.editLanded ? { id: postId, markdown: 'as the server holds it' } : null,
       };
+    },
+    readPost: async (postId) => {
+      r.calls.push(`read-post:${postId}`);
+      return r.servedPost;
     },
     serverReady: () => r.serverReady,
     serverWrites: () => r.serverWrites,
@@ -1665,36 +1673,96 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
     expect(r.published).toEqual([]);
   });
 
-  it('a 404 on the withdrawal route of an edit or a comment is the estate having lost queuedWrites: accused, asked again, read as never online', async () => {
+  /** An edit or a comment whose withdrawal route is missing (a bare 404), then Deleted. */
+  async function deleteWithMissingRoute(
+    record: (store: ReturnType<typeof memoryStore>) => void,
+    id: string,
+    served: ServedPostFacts | null,
+    refusal = new ApiRefusalError(404, null, 'Cannot POST')
+  ) {
+    const r = rig();
+    record(r.store);
+    r.onCheckpoint = () => {
+      if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
+    };
+    await r.queue.drain();
+    r.onCheckpoint = null;
+    r.sessionUser = 'alice';
+    r.withdrawRefusal = refusal;
+    r.servedPost = served;
+    await r.queue.remove(id);
+    await r.queue.drain();
+    return r;
+  }
+
+  it('a bare 404 on an EDIT withdrawal is an UNKNOWN outcome, decided by re-reading the post: not on it', async () => {
     const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      for (const record of [
-        (store: ReturnType<typeof memoryStore>) => queueEditRecord(store, 'w-1', 1),
-        (store: ReturnType<typeof memoryStore>) => queueCommentRecord(store, 'w-1'),
-      ]) {
-        const r = rig();
-        record(r.store);
-        r.onCheckpoint = () => {
-          if (r.calls.some((c) => c.startsWith('upload:'))) r.sessionUser = 'bob';
-        };
-        await r.queue.drain();
-        r.onCheckpoint = null;
-        r.sessionUser = 'alice';
-        r.withdrawRefusal = new ApiRefusalError(404, null, 'Cannot POST');
-        await r.queue.remove('w-1');
-        await r.queue.drain();
-        // The record is gone (not retried for ever against a missing route) and nothing is shown as saved.
-        expect(r.store.posts.size).toBe(0);
-        expect(r.landedEdits).toEqual([]);
-        expect(r.capabilityAsked).toBe(1);
-      }
-      const accusations = accused.mock.calls
-        .map((c) => String(c[0]))
-        .filter((line) => line.includes('no longer serves queuedWrites'));
-      expect(accusations).toHaveLength(2);
+      const r = await deleteWithMissingRoute((store) => queueEditRecord(store, 'w-1', 1), 'w-1', {
+        markdown: 'text before',
+        media: [{ mediaId: 'old-1' }],
+      });
+      expect(r.calls).toContain('read-post:post-9');
+      expect(r.store.posts.size).toBe(0);
+      expect(r.landedEdits).toEqual([]);
+      expect(r.capabilityAsked).toBe(1);
+      expect(
+        accused.mock.calls.filter((c) => String(c[0]).includes('no longer serves queuedWrites'))
+      ).toHaveLength(1);
     } finally {
       accused.mockRestore();
     }
+  });
+
+  it('a bare 404 on an EDIT withdrawal, the older server having APPLIED it: decided landed, shown as saved, never cancelled', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const served = {
+        markdown: 'edited text',
+        media: [{ mediaId: 'old-1' }, { mediaId: 'm-e0.webp-1' }],
+      };
+      const r = await deleteWithMissingRoute(
+        (store) => queueEditRecord(store, 'w-1', 1),
+        'w-1',
+        served
+      );
+      expect(r.landedEdits).toEqual([served]);
+      expect(r.store.posts.size).toBe(0);
+      expect(r.capabilityAsked).toBe(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a bare 404 on a COMMENT withdrawal is accused and asked again; it cannot be decided, so it is read as not landed', async () => {
+    const accused = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const r = await deleteWithMissingRoute(
+        (store) => queueCommentRecord(store, 'w-2'),
+        'w-2',
+        null
+      );
+      expect(r.store.posts.size).toBe(0);
+      expect(r.capabilityAsked).toBe(1);
+      expect(
+        accused.mock.calls.filter((c) => String(c[0]).includes('under another id'))
+      ).toHaveLength(1);
+    } finally {
+      accused.mockRestore();
+    }
+  });
+
+  it('a 404 that CARRIES a refusal code is the server answering about its target, not a missing route: no accusation, no re-read', async () => {
+    const r = await deleteWithMissingRoute(
+      (store) => queueEditRecord(store, 'w-3', 1),
+      'w-3',
+      null,
+      new ApiRefusalError(404, 'POST_GONE', 'gone')
+    );
+    expect(r.capabilityAsked).toBe(0);
+    expect(r.calls).not.toContain('read-post:post-9');
+    // Not taken as gone: the pass failed the withdrawal and keeps the record.
+    expect(r.store.posts.size).toBe(1);
   });
 
   it('M3: Delete of an EDIT the server says LANDED shows the post as the server holds it, never "cancelled"', async () => {

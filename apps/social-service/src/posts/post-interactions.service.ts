@@ -715,6 +715,9 @@ export class PostInteractionsService {
    * @returns `deleted: true` when a comment was removed, `false` when there was none.
    * @throws ConflictException when the id is another writer's or another post's (nothing is retired).
    * @throws GoneException when moderation already removed the comment: there is nothing to take back.
+   *
+   * NEVER A 404: a post or a comment that is gone is answered `ok`, never refused. The client reads a BARE
+   * 404 on this route as "the estate does not serve it" (`takeBackQueuedWrite`).
    */
   async withdrawComment(
     postId: string,
@@ -764,7 +767,20 @@ export class PostInteractionsService {
       this.logger.log(`[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: its post is gone`);
       row = null;
     }
-    if (row) await this.deleteComment(postId, commentId, userId, false);
+    if (row) {
+      try {
+        await this.deleteComment(postId, commentId, userId, false);
+      } catch (e) {
+        // The delete is a second transaction: the comment (its writer deleted it) or its post went in
+        // between. Either way the row this call saw is gone, which is what the withdrawal asked for -
+        // an answer, never a 404, which the client reads as "this route is not served" (a rolled-back
+        // estate). Anything else is the failure it is.
+        if (!(e instanceof NotFoundException)) throw e;
+        this.logger.log(
+          `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: gone before its delete ran (${e.message})`
+        );
+      }
+    }
     const media = await this.mediaRetention.deleteWithdrawnMedia(userId, mediaIds);
     this.logger.log(
       `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: ${row ? 'deleted' : 'no row'}, the id is retired; media ${media.deleted} deleted, ${media.absent} gone, ${media.cited} cited, ${media.refused} refused`

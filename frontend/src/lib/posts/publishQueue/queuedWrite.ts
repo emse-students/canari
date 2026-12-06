@@ -92,6 +92,21 @@ export interface TakenBack {
   post?: unknown;
 }
 
+/** What the queue reads of a post to decide whether an edit is on it. */
+export interface ServedPostFacts {
+  markdown?: string | null;
+  media?: Array<{ mediaId: string }> | null;
+  images?: Array<{ mediaId: string }> | null;
+}
+
+/** Whether `edit` (a queued edit) is on `served`: its text, and every media it uploaded. */
+function editIsOn(edit: QueuedPost, served: ServedPostFacts, uploaded: string[]): boolean {
+  const payload = (edit as { payload?: { markdown?: string } }).payload;
+  if (!payload || (served.markdown ?? '') !== (payload.markdown ?? '')) return false;
+  const held = new Set((served.media ?? served.images ?? []).map((r) => r.mediaId));
+  return uploaded.every((id) => held.has(id));
+}
+
 /**
  * Takes `post`'s write back everywhere (the member's Delete), idempotently: a post is withdrawn (its
  * id retired, the row deleted if it landed, its uncited media deleted), a comment likewise, and an
@@ -100,30 +115,36 @@ export interface TakenBack {
  * its media - and the caller shows the post as the server holds it; when it did not, it never will,
  * and its uploaded media are deleted. A landed edit is never reported as cancelled.
  *
- * A `404` from an edit's or a comment's withdrawal route is the ESTATE having lost the capability (a
- * server rolled back after the app cached `queuedWrites: true`): the route is not there, so the
- * server holds nothing the queue could take back. It is ACCUSED (error level), the capability is
- * asked again (`onQueuedWritesAbsent`), and the write is read as never online - never retried for
- * ever against a route that does not exist.
+ * A BARE `404` (no refusal code: the server's own handlers never answer a 404 on these routes, a
+ * target that is gone is answered ok) from an edit's or a comment's withdrawal route is the
+ * ESTATE having lost the capability (a server rolled back after the app cached `queuedWrites:
+ * true`). It is ACCUSED (error level) and the capability is asked again (`onQueuedWritesAbsent`),
+ * but the OUTCOME IS UNKNOWN, never "not landed": the older server ignores the edit's id and applies
+ * the PATCH, so an edit may well be on the post. An edit's outcome is DECIDED by re-reading the post
+ * (`readPost`): it landed when the post now holds the edit's text and every media it uploaded. A
+ * comment's cannot be decided - the older server dropped its id, so nothing identifies it and the
+ * withdrawal route that could delete it is missing - and is read as not landed, said at error level.
  *
  * @param mediaIds the `archive` blobs this write uploaded.
  */
 export async function takeBackQueuedWrite(
   deps: Pick<
     PublishQueueDeps,
-    'withdrawPost' | 'withdrawComment' | 'withdrawEdit' | 'onQueuedWritesAbsent'
+    'withdrawPost' | 'withdrawComment' | 'withdrawEdit' | 'onQueuedWritesAbsent' | 'readPost'
   >,
   post: QueuedPost,
   mediaIds: string[]
 ): Promise<TakenBack> {
-  const absent = (error: unknown): TakenBack | null => {
-    if (!(error instanceof ApiRefusalError) || error.status !== 404) return null;
+  const routeMissing = (error: unknown): boolean => {
+    if (!(error instanceof ApiRefusalError) || error.status !== 404 || error.code !== null) {
+      return false;
+    }
     console.error(
-      `[PUBLISH-QUEUE] ${post.id} the withdrawal route of a queued ${queuedWriteKind(post)} answered 404: the estate no longer serves queuedWrites`,
+      `[PUBLISH-QUEUE] ${post.id} the withdrawal route of a queued ${queuedWriteKind(post)} answered 404: the estate no longer serves queuedWrites, the outcome is unknown`,
       error
     );
     deps.onQueuedWritesAbsent();
-    return { landed: false };
+    return true;
   };
   switch (post.kind) {
     case 'edit': {
@@ -131,18 +152,25 @@ export async function takeBackQueuedWrite(
         const out = await deps.withdrawEdit(post.postId, post.id, mediaIds);
         return { landed: out.landed, post: out.post };
       } catch (error) {
-        const taken = absent(error);
-        if (taken) return taken;
-        throw error;
+        if (!routeMissing(error)) throw error;
+        // UNKNOWN: decided by what the post holds now, never assumed.
+        const served = await deps.readPost(post.postId);
+        const landed = served !== null && editIsOn(post, served, mediaIds);
+        console.error(
+          `[PUBLISH-QUEUE] ${post.id} unknown edit outcome decided by re-reading the post: ${landed ? 'it landed' : 'it did not land'}`
+        );
+        return { landed, post: landed ? served : null };
       }
     }
     case 'comment':
       try {
         return { landed: (await deps.withdrawComment(post.postId, post.id, mediaIds)).deleted };
       } catch (error) {
-        const taken = absent(error);
-        if (taken) return taken;
-        throw error;
+        if (!routeMissing(error)) throw error;
+        console.error(
+          `[PUBLISH-QUEUE] ${post.id} a queued comment may be on the post under another id: it cannot be taken back`
+        );
+        return { landed: false };
       }
     default:
       return { landed: (await deps.withdrawPost(post.id, mediaIds)).deleted };

@@ -101,6 +101,7 @@ import {
   sendQueuedWrite,
   takeBackQueuedWrite,
   type QueuedWriteKind,
+  type ServedPostFacts,
 } from './queuedWrite';
 
 /** The rungs of the wait after a failure with no answer, in ms; the last one repeats. */
@@ -226,6 +227,11 @@ export interface PublishQueueDeps {
     editId: string,
     mediaIds: string[]
   ) => Promise<{ landed: boolean; post: unknown }>;
+  /**
+   * The post as the server holds it now, `null` when it is gone: what an edit's UNKNOWN outcome is
+   * decided from (a withdrawal route missing on a rolled-back estate, `takeBackQueuedWrite`).
+   */
+  readPost: (postId: string) => Promise<ServedPostFacts | null>;
   /**
    * Whether the estate serves what the queue sends (`publishQueue` in `/api/version`): `true`, or
    * `false`/`null` (an older estate, or not known yet) - then nothing is sent and the rows wait.

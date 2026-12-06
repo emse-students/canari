@@ -1,4 +1,6 @@
-import { ConflictException, GoneException } from '@nestjs/common';
+import { ConflictException, GoneException, Logger } from '@nestjs/common';
+
+const logger = new Logger('CommentClaim');
 
 /**
  * A COMMENT SENT TWICE IS ONE COMMENT: the id is the client's, so a resend is recognised by DURABLE
@@ -100,9 +102,15 @@ export async function claimCommentId(
     [id, postId, userId]
   )) as unknown[];
   if (inserted.length > 0) return null;
-  // Gone between the two statements is impossible (no delete path), but a missing row must not
-  // read as "free": it is the claim of nobody, so it names another post and another writer.
-  return (await readCommentClaim(m, id)) ?? { postId: '', userId: null, deletedAt: null };
+  // A row gone between the two statements: its post was deleted and the trigger took it (the post
+  // is locked by the caller, so this is not expected). It must not read as "free": it is the claim
+  // of nobody, so it names another post and another writer - and it is said, never silent.
+  const claim = await readCommentClaim(m, id);
+  if (claim) return claim;
+  logger.warn(
+    `[COMMENT-CLAIM] the claim of ${id.slice(0, 8)} was there, then gone: refused as taken`
+  );
+  return { postId: '', userId: null, deletedAt: null };
 }
 
 /** The claim row of `id`, or `null` when none was ever written. */
@@ -142,4 +150,37 @@ export async function retireCommentIds(
 /** Whether `id` may be a claim's id: the table's column is a uuid, and a comment route's id is opaque. */
 export function isClaimableCommentId(id: string): boolean {
   return UUID_SHAPE.test(id);
+}
+
+/**
+ * Claims every comment no claim names yet (the migration's backfill, run again). THE MIGRATION
+ * CANNOT CLOSE THE HOLE ALONE: a comment the previous server version writes between the migration
+ * and the swap (or after a rollback) is never claimed, and its public id could then be claimed by
+ * another writer on another post. Run at every boot (`CommentClaimsBackfill`), it is idempotent
+ * durable logic, not a clock: whatever an older server wrote is claimed by the next one that starts.
+ *
+ * The posts to claim for are locked `FOR KEY SHARE` in the same statement: a post a delete takes
+ * meanwhile is skipped (its trigger already ran), so no claim is written for a post that is gone.
+ *
+ * @returns how many claims were written - non-zero names comments an OLDER server wrote.
+ */
+export async function claimUnclaimedComments(m: ClaimQuery): Promise<number> {
+  const rows = (await m.query(
+    `WITH wanted AS (
+       SELECT (c->>'id')::uuid AS id, p.id AS post, c->>'userId' AS u
+         FROM posts p
+         CROSS JOIN LATERAL jsonb_array_elements(
+           CASE WHEN jsonb_typeof(p.comments) = 'array' THEN p.comments ELSE '[]'::jsonb END
+         ) AS c
+        WHERE c->>'id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND NOT EXISTS (SELECT 1 FROM comment_client_ids x WHERE x.id = (c->>'id')::uuid)
+     ), held AS (
+       SELECT id FROM posts WHERE id IN (SELECT post FROM wanted) FOR KEY SHARE
+     )
+     INSERT INTO comment_client_ids (id, "postId", "userId")
+     SELECT w.id, w.post, w.u FROM wanted w JOIN held h ON h.id = w.post
+     ON CONFLICT (id) DO NOTHING
+     RETURNING id`
+  )) as unknown[];
+  return rows.length;
 }

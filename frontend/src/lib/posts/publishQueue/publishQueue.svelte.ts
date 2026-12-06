@@ -19,6 +19,7 @@ import {
   addComment,
   createPost,
   withdrawEdit,
+  getPost,
   getReelLimits,
   updatePost,
   withdrawComment,
@@ -203,6 +204,15 @@ export function startPublishQueue(userId: string): void {
     withdrawPost: (postId, mediaIds) => withdrawPost(postId, mediaIds),
     withdrawComment: (postId, commentId, mediaIds) => withdrawComment(postId, commentId, mediaIds),
     withdrawEdit: (postId, editId, mediaIds) => withdrawEdit(postId, editId, mediaIds),
+    readPost: async (postId) => {
+      try {
+        return await getPost(postId);
+      } catch (error) {
+        // A post that is gone is an answer ("not on it"); anything else is retried by the pass.
+        if (error instanceof ApiRefusalError && error.status === 404) return null;
+        throw error;
+      }
+    },
     serverReady: serverPublishQueue,
     serverWrites: serverQueuedWrites,
     assertNotMuted,

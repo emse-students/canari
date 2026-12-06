@@ -23,6 +23,14 @@ import { ModerationService } from '../moderation/moderation.service';
 import { Post } from './entities/post.entity';
 import { PostInteractionsService } from './post-interactions.service';
 import { PostsService } from './posts.service';
+import { claimUnclaimedComments } from './comment-client-id';
+import {
+  CANDIDATE_POSTS_SQL,
+  ERASURE_CLAIM_STATEMENTS,
+  WRITE_SCRUBBED_POST_SQL,
+  eraseSocialRows,
+  type ErasureDb,
+} from '../internal/account-erasure';
 import { enterEdit, markEditApplied, retireEdit } from './queued-edit';
 import type { CommentViewer, StoredComment } from './comment-identity';
 import { ACTIVITY_DUMP_SQL, untilWaiting } from '../common/lock-wait.it-fixture';
@@ -855,6 +863,163 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
         landed: false,
       });
       expect(await claimRow(editId)).toBeUndefined();
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // THE ORDER OF EVERY LOCK IS THE POST, THEN THE CLAIM - THE ACCOUNT ERASURE INCLUDED (round 3).
+  // ---------------------------------------------------------------------------------------------
+  describe('the account erasure takes the post before the claim', () => {
+    const ERASED = 'erased-user';
+    const EP = (n: string) => `40000000-0000-4000-8000-0000000002${n}`;
+
+    /**
+     * The REAL `eraseSocialRows`, with only the statements that touch posts and claims sent to
+     * PostgreSQL (the other tables of the erasure are not in this schema): the candidate read and
+     * lock, the scrub write and the claims' anonymisation, in the order the function runs them.
+     * `afterClaims` runs right after the claims' statements ran - the point where the old order held
+     * the claim rows and had not locked the post yet.
+     */
+    const eraseWith = async (afterClaims: () => Promise<void>) => {
+      const conn = new Client({ connectionString: URL });
+      await conn.connect();
+      try {
+        await conn.query(`SET search_path TO ${schema}, public`);
+        await conn.query('BEGIN');
+        const claimSql = new Set(ERASURE_CLAIM_STATEMENTS.map((s) => s.sql));
+        const db: ErasureDb = {
+          write: async (sql, params) => {
+            if (!claimSql.has(sql) && sql !== WRITE_SCRUBBED_POST_SQL) return 0;
+            const n = (await conn.query(sql, params)).rowCount ?? 0;
+            if (claimSql.has(sql)) await afterClaims();
+            return n;
+          },
+          read: async <T>(sql: string, params: unknown[]) =>
+            sql === CANDIDATE_POSTS_SQL ? ((await conn.query(sql, params)).rows as T[]) : [],
+        };
+        await eraseSocialRows(db, ERASED);
+        await conn.query('COMMIT');
+      } catch (e) {
+        await conn.query('ROLLBACK');
+        throw e;
+      } finally {
+        await conn.end();
+      }
+    };
+
+    /** A post holding the erased user's comment, and that comment's claim. */
+    const seedErased = async (postId: string, commentId: string) => {
+      await seed(postId, [{ id: commentId, userId: ERASED, text: 'mine', parentId: null }]);
+      await client.query(
+        `INSERT INTO comment_client_ids (id, "postId", "userId") VALUES ($1, $2, $3)`,
+        [commentId, postId, ERASED]
+      );
+    };
+
+    it('a post delete queued behind the erasure meets no deadlock: both finish, no claim is left', async () => {
+      const postId = EP('01');
+      const commentId = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5e01';
+      await seedErased(postId, commentId);
+      let contender!: Promise<unknown>;
+      await eraseWith(async () => {
+        contender = ds.query(`DELETE FROM posts WHERE id = $1`, [postId]);
+        await queuedOnLock(1);
+      });
+      await contender;
+      expect(await claimOf(commentId)).toBeUndefined();
+    });
+
+    it('a comment delete queued behind the erasure meets no deadlock either', async () => {
+      const postId = EP('02');
+      const commentId = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5e02';
+      await seedErased(postId, commentId);
+      standing = { viewerId: ERASED };
+      let contender!: Promise<unknown>;
+      await eraseWith(async () => {
+        contender = interactions.deleteComment(postId, commentId, ERASED).catch((e: unknown) => e);
+        await queuedOnLock(1);
+      });
+      // The erasure removed the comment first, so the delete finds nothing: an answer, not a 40P01.
+      expect(await contender).toBeInstanceOf(NotFoundException);
+      // The erased writer's claim is anonymised.
+      expect((await claimOf(commentId))?.userId ?? null).toBeNull();
+    });
+
+    it('the claim of a comment the account already deleted is anonymised under its post lock', async () => {
+      const postId = EP('03');
+      const commentId = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5e03';
+      await seed(postId, []);
+      await client.query(
+        `INSERT INTO comment_client_ids (id, "postId", "userId", "deletedAt") VALUES ($1, $2, $3, now())`,
+        [commentId, postId, ERASED]
+      );
+      let contender!: Promise<unknown>;
+      await eraseWith(async () => {
+        // A writer of the post (holding its lock first, as everyone does) queues behind the erasure.
+        contender = interactions
+          .addComment(postId, { userId: 'u9', text: 'hi' })
+          .catch((e: unknown) => e);
+        await queuedOnLock(1);
+      });
+      await contender;
+      expect((await claimOf(commentId))?.userId ?? null).toBeNull();
+    });
+  });
+
+  describe('the boot backfill claims what an older server wrote', () => {
+    it('claims an unclaimed comment once, and finds nothing the second time', async () => {
+      const postId = '40000000-0000-4000-8000-000000000301';
+      const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5f01';
+      await seed(postId, [{ id, userId: 'u1', text: 'by an older server', parentId: null }]);
+      expect(await claimOf(id)).toBeUndefined();
+      expect(await claimUnclaimedComments(ds.manager)).toBeGreaterThanOrEqual(1);
+      expect(await claimOf(id)).toMatchObject({ postId, userId: 'u1', deletedAt: null });
+      expect(await claimUnclaimedComments(ds.manager)).toBe(0);
+    });
+
+    it('one id held by two posts is claimed once, for one of them', async () => {
+      const a = '40000000-0000-4000-8000-000000000302';
+      const b = '40000000-0000-4000-8000-000000000303';
+      const id = '0b6a3c1e-8f2d-4a5b-9c7d-1e2f3a4b5f02';
+      await seed(a, [{ id, userId: 'u1', text: 'first', parentId: null }]);
+      await seed(b, [{ id, userId: 'u2', text: 'copy', parentId: null }]);
+      await claimUnclaimedComments(ds.manager);
+      expect([a, b]).toContain((await claimOf(id))!.postId);
+    });
+  });
+
+  describe('a withdrawal that commits first, through PostsService', () => {
+    it('answers not landed and makes the PATCH of that id a 410 that applies nothing', async () => {
+      const posts = new PostsService(
+        ds.getRepository(Post),
+        { setex: jest.fn(), get: jest.fn(), incr: jest.fn(), deleteByPattern: jest.fn() } as never,
+        {} as never,
+        {} as never,
+        { resolveMentionedUserIds: () => [] } as never,
+        {
+          assertOwnMedia: jest.fn(() => Promise.resolve()),
+          deleteWithdrawnMedia: jest.fn(() =>
+            Promise.resolve({ deleted: 1, absent: 0, cited: 0, refused: 0, notTaken: [] })
+          ),
+        } as never
+      );
+      const postId = '40000000-0000-4000-8000-000000000304';
+      const editId = '6b2f9c7e-4e8d-4a1b-8c23-7e8f90123b01';
+      await client.query(
+        `INSERT INTO posts (id, "authorId", markdown, comments) VALUES ($1, 'u1', 'before', '[]')`,
+        [postId]
+      );
+      expect(await posts.withdrawEdit(postId, editId, 'u1', ['up-1'])).toEqual({
+        ok: true,
+        landed: false,
+        post: null,
+      });
+      await expect(
+        posts.updatePost(postId, 'u1', { markdown: 'after', editId })
+      ).rejects.toBeInstanceOf(GoneException);
+      expect(
+        (await client.query(`SELECT markdown FROM posts WHERE id = $1`, [postId])).rows[0].markdown
+      ).toBe('before');
     });
   });
 });

@@ -28,13 +28,25 @@
 --    deadlock PostgreSQL resolves by killing one of them.
 --
 -- No content, no text: an id, the post it names, who wrote it and when. `userId` is emptied by the
--- erasure of the account (the row stays while the post does, so an id stays unique and retired).
+-- erasure of the account (the row stays while the post does, so an id stays unique and retired). The
+-- backfill below claims the comments of ERASED writers too: their stored `userId` is the
+-- deleted-account sentinel, so the claim carries that sentinel, not NULL.
 --
--- ADDITIVE: two new tables, their indexes, a function and a trigger; the backfill only READS `posts`
--- and writes the new table. Idempotent for CD: IF NOT EXISTS, CREATE OR REPLACE, DROP TRIGGER IF
--- EXISTS before CREATE TRIGGER, and the backfill is `ON CONFLICT DO NOTHING`.
--- LOCKS: CREATE TRIGGER takes SHARE ROW EXCLUSIVE on `posts` for the catalogue change alone (reads
--- go on, writes wait for it), released at COMMIT; the migration gives up after 5 s rather than queue.
+-- canari:hold-for-owner: a trigger body that DELETEs, and a write lock on `posts` held for the whole
+-- backfill (see LOCKS). Held until the cost is measured on dev, on the prod copy, before any stable.
+--
+-- ADDITIVE IN WHAT IT CHANGES, NOT IN WHAT IT COSTS: two new tables, their indexes, a function and a
+-- trigger; the backfill only READS `posts` and writes the new table. Idempotent for CD: IF NOT EXISTS,
+-- CREATE OR REPLACE, DROP TRIGGER IF EXISTS before CREATE TRIGGER, and the backfill is
+-- `ON CONFLICT DO NOTHING`. The trigger body DELETEs claim rows (only ever the ones naming the deleted
+-- post), which is why the hold library judges the file non-additive.
+-- LOCKS, STATED PLAINLY: CREATE TRIGGER takes SHARE ROW EXCLUSIVE on `posts` (reads go on, EVERY write
+-- to `posts` waits) and it is released only at COMMIT. The trigger is created BEFORE the backfill, in
+-- the same transaction, on purpose: a post deleted between the two would otherwise leave a claim
+-- nobody removes. So the lock is held through the WHOLE backfill - one pass over every post's
+-- comments - and posts are not writable until it ends. The cost is proportional to the size of
+-- `posts.comments` and is to be MEASURED on dev (the prod copy) before any stable. The migration gives
+-- up after 5 s rather than queue behind a long transaction (`lock_timeout`).
 
 SET lock_timeout = '5s';
 

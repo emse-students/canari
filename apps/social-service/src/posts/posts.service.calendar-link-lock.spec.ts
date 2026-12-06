@@ -117,6 +117,8 @@ describe('PostsService: a post links an agenda event under the event lock', () =
       const row = { id: 'p1', kind: 'post', authorId: 'officer', markdown: 'Soiree', ...stored };
       // An edit reads and writes the post on ITS transaction's manager (one connection).
       Object.assign(made.txRepo, { findOne: jest.fn(async () => row) });
+      // The proofs asked before the lock read the post on the pool (`assertEditProofs`).
+      Object.assign(made.postRepo, { findOne: jest.fn(async () => row) });
       Object.assign(made.service, {
         assertMayEdit: jest.fn(async () => undefined),
         applyStudentsOnly: jest.fn(async () => undefined),
@@ -164,6 +166,28 @@ describe('PostsService: a post links an agenda event under the event lock', () =
       });
       expect(resolve).toHaveBeenCalledWith(ASSO, 'ev-2', txManager);
       expect(txRepo.save).toHaveBeenCalled();
+      expect(postRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('a queued edit with a CHANGED link claims, locks, resolves and saves on ONE connection', async () => {
+      const { service, resolve, postRepo, txRepo, txManager } = editable({
+        associationId: ASSO,
+        linkedCalendarEventId: 'ev-1',
+      });
+      await service.updatePost('p1', 'officer', {
+        markdown: 'Soiree',
+        linkedCalendarEventId: 'ev-2',
+        editId: '2d8b5e3a-0a4f-4c7d-8e9f-3a4b5c6d7e8f',
+      });
+      // One transaction for the claim, the event's lock and the save - never a second connection.
+      expect(postRepo.manager.transaction).toHaveBeenCalledTimes(1);
+      expect(resolve).toHaveBeenCalledWith(ASSO, 'ev-2', txManager);
+      expect(txRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ linkedCalendarEventId: 'ev-2' })
+      );
+      const sql = txManager.query.mock.calls.map((c) => String((c as unknown[])[0]));
+      expect(sql.some((q) => q.includes('INSERT INTO queued_edit_ids'))).toBe(true);
+      expect(sql.some((q) => q.includes('SET "appliedAt"'))).toBe(true);
       expect(postRepo.save).not.toHaveBeenCalled();
     });
 

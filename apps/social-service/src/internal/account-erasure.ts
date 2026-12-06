@@ -783,14 +783,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   // ({@link ERASED_PINS_SQL}) BEFORE this runs, so the salons can be told their pin is gone.
   { label: 'channel_messages', sql: `DELETE FROM channel_messages WHERE "authorId" = $1` },
   {
-    label: 'comment_client_ids',
-    sql: `UPDATE comment_client_ids SET "userId" = NULL WHERE "userId" = $1`,
-  },
-  {
-    label: 'queued_edit_ids',
-    sql: `UPDATE queued_edit_ids SET "userId" = NULL WHERE "userId" = $1`,
-  },
-  {
     label: 'channel_message_client_tombstones',
     sql: `DELETE FROM channel_message_client_tombstones WHERE "authorId" = $1`,
   },
@@ -1117,9 +1109,29 @@ export const ERASURE_LIVES_LOCK_SQL = `SELECT l.id FROM lives l WHERE l."broadca
   ORDER BY l.id
   FOR UPDATE OF l`;
 
+/**
+ * The claims of queued comments and edits (migration 199), anonymised AFTER the scrub: every other
+ * writer of a claim holds its POST first and the claim second (an edit, a withdrawal, a comment, the
+ * delete of a post through its trigger), so the erasure must hold the posts naming the account's
+ * claims before it touches a claim row ({@link CANDIDATE_POSTS_SQL} locks them with the posts it
+ * scrubs). Run first, these updates held claim X while waiting for post Q, the delete of Q holding Q
+ * while its trigger waited for X: a deadlock PostgreSQL ends by killing one of them.
+ */
+export const ERASURE_CLAIM_STATEMENTS: readonly ErasureStatement[] = [
+  {
+    label: 'comment_client_ids',
+    sql: `UPDATE comment_client_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+  {
+    label: 'queued_edit_ids',
+    sql: `UPDATE queued_edit_ids SET "userId" = NULL WHERE "userId" = $1`,
+  },
+];
+
 /** Every statement, in the order {@link eraseSocialRows} runs them around the scrub. */
 export const ERASURE_STATEMENTS: readonly ErasureStatement[] = [
   ...ERASURE_ROW_STATEMENTS,
+  ...ERASURE_CLAIM_STATEMENTS,
   ...ERASURE_PROPOSAL_STATEMENTS,
 ];
 
@@ -1153,11 +1165,17 @@ export const KEPT_POST_MEDIA_SQL = `SELECT m->>'mediaId' AS "mediaId"
 // -- What the account left on OTHER people's posts, inside the JSONB columns ----------------------
 
 /**
- * The posts whose comments or polls may hold the account, read and LOCKED for the scrub. `$1` is
- * {@link jsonStringLikePattern} - a candidate filter only; the scrub functions decide.
+ * The posts whose comments or polls may hold the account, read and LOCKED for the scrub, in id order.
+ * `$1` is {@link jsonStringLikePattern} - a candidate filter only; the scrub functions decide. `$3`
+ * is the account itself: the posts naming one of ITS claims are locked too, though they have
+ * nothing to scrub (a comment it deleted), so every claim row the erasure then writes is under its
+ * post's lock ({@link ERASURE_CLAIM_STATEMENTS}).
  */
 export const CANDIDATE_POSTS_SQL = `SELECT id, comments, polls FROM posts
   WHERE comments::text LIKE $1 OR polls::text LIKE $1 OR comments::text ILIKE $2
+     OR id IN (SELECT "postId" FROM comment_client_ids WHERE "userId" = $3
+               UNION SELECT "postId" FROM queued_edit_ids WHERE "userId" = $3)
+  ORDER BY id
   FOR UPDATE`;
 
 /**
@@ -1651,7 +1669,7 @@ export async function eraseSocialRows(
   let postsScrubbed = 0;
   const candidates = await db.read<{ id: string; comments: unknown; polls: unknown }>(
     CANDIDATE_POSTS_SQL,
-    [jsonStringLikePattern(userId), mentionLikePattern(userId)]
+    [jsonStringLikePattern(userId), mentionLikePattern(userId), userId]
   );
   for (const post of candidates) {
     const params = scrubbedPostParams(post, userId);
@@ -1659,6 +1677,8 @@ export async function eraseSocialRows(
     await db.write(WRITE_SCRUBBED_POST_SQL, params);
     postsScrubbed += 1;
   }
+  // The claims of its queued comments and edits, under the post locks taken just above.
+  Object.assign(counts, await runErasureStatements(db, ERASURE_CLAIM_STATEMENTS, userId));
   // The maps naming the account: its cards and roster entries leave the published carte and the
   // layouts, its roster lines are re-derived, and EVERY legacy line of every map is
   // withheld (names, no ids: it cannot be scrubbed).

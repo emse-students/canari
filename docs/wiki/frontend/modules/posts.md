@@ -744,9 +744,14 @@ branches on a kind anywhere else:
 
 [Server side](../../services/social-service.md#a-queued-comment-or-edit-is-the-same-write-twice-2026-12-06):
 the claim tables (`comment_client_ids`, `queued_edit_ids`, migration 199), the two withdraw routes
-above. **A queued write's Delete answered `404`** (a server rolled back after the app cached
-`queuedWrites: true`) is read as the capability gone: logged at error level, `/api/version` asked
-again (`onQueuedWritesAbsent`), the write taken as never online. **Every edit names what it started
+above. **A queued write's Delete answered with a BARE `404`** (no refusal code - the server's own
+handlers never answer a 404 on these routes - so a rolled-back estate whose cached `queuedWrites` is
+still `true`) is the capability gone, and the outcome is UNKNOWN, not "not landed": logged at error
+level, `/api/version` asked again (`onQueuedWritesAbsent`), and for an edit DECIDED by re-reading the
+post (`readPost`: it landed when the post holds the edit's text and every media it uploaded; the older
+server ignores the edit id and applies the PATCH). A comment's cannot be decided (the older server
+dropped its id) and is read as not landed, said at error level. A 404 that carries a code is the
+server's answer about its target, not a missing route. **Every edit names what it started
 from** (`base`: the text and the media ids), the direct one too, and a `409 POST_EDIT_STALE` is a
 FINAL refusal (no Retry). **Release order**: `/api/version` carries `queuedWrites: true` (`serverQueuedWrites()`), and
 the pass sends an edit or a comment only once the estate says so, per post (`queuedWriteReady`) - a

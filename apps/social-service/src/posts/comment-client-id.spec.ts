@@ -1,5 +1,5 @@
-import { ConflictException, GoneException } from '@nestjs/common';
-import { commentClientIdVerdict } from './comment-client-id';
+import { ConflictException, GoneException, Logger } from '@nestjs/common';
+import { claimCommentId, commentClientIdVerdict } from './comment-client-id';
 
 const live = { postId: 'p1', userId: 'alice', deletedAt: null };
 
@@ -55,5 +55,19 @@ describe('commentClientIdVerdict - a resend of a queued comment is one comment',
     expect(() =>
       commentClientIdVerdict({ claim: null, held: { userId: 'bob' } }, 'p1', 'alice')
     ).toThrow(ConflictException);
+  });
+});
+
+describe('claimCommentId - a claim row that vanished', () => {
+  it('reads as taken by nobody, and says so at warn', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const m = { query: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]) };
+      const claim = await claimCommentId(m, 'a1b2c3d4-0000-4000-8000-000000000000', 'p1', 'alice');
+      expect(claim).toEqual({ postId: '', userId: null, deletedAt: null });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('was there, then gone'));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

@@ -3293,6 +3293,11 @@ export class PostsService {
    */
   async updatePost(postId: string, userId: string, data: PostUpdateData, isGlobalAdmin = false) {
     const { editId } = data;
+    // WHAT DOES NOT DEPEND ON THE LOCK IS ASKED BEFORE IT: the editor's right (the post's author and
+    // association never change) and the ownership of the media the edit adds (an HTTP call to the
+    // media service) run on the pool, so the post row is never held across another service's answer
+    // and no request holds one pooled connection while asking for a second.
+    await this.assertEditProofs(postId, userId, data, isGlobalAdmin);
     // ONE TRANSACTION, ONE CONNECTION: the claim, the post row lock, the save and the claim's
     // `appliedAt` commit or roll back together, so a failure after the save never leaves an edit
     // landed with its id unclaimed (a resend would 409 and a delete would say `landed: false`).
@@ -3316,6 +3321,31 @@ export class PostsService {
     // After the commit: a cache drop or a presentation failure must not undo a saved edit.
     if (outcome.applied) await this.invalidateListCache();
     return this.serveToReader(outcome.post, { viewerId: userId, isGlobalAdmin });
+  }
+
+  /**
+   * The proofs an edit owes that need no lock, read from the post as it stands (unlocked): 404 for
+   * a post that is not there, 403 `POST_EDIT_PUBLISHER_ONLY` (`assertMayEdit`), and for a post's own
+   * edit (a reel's is its caption alone) the media it ADDS are the editor's (`assertOwnMedia`). The
+   * media the post already cites need no proof, so a post that changed meanwhile only makes this
+   * stricter, never laxer; the row itself is re-read under the lock by `applyPostUpdate`.
+   */
+  private async assertEditProofs(
+    postId: string,
+    userId: string,
+    data: PostUpdateData,
+    isGlobalAdmin: boolean
+  ): Promise<void> {
+    const post = await this.postRepo.findOne({ where: { id: postId } });
+    if (!post) throw new NotFoundException('Post not found');
+    await this.assertMayEdit(post, userId, isGlobalAdmin);
+    if (post.kind === 'reel' || post.kind === 'replay') return;
+    const nextMedia = data.media ?? data.images;
+    if (nextMedia === undefined) return;
+    assertWithinPostAttachmentCap(nextMedia.length);
+    const already = new Set(postMediaIds(post));
+    const added = postMediaIds({ media: nextMedia }).filter((id) => !already.has(id));
+    await this.mediaRetention.assertOwnMedia(userId, added, 'post');
   }
 
   /**
@@ -3364,7 +3394,7 @@ export class PostsService {
     isGlobalAdmin: boolean
   ): Promise<Post> {
     const repo = m.getRepository(Post);
-    await this.assertMayEdit(post, userId, isGlobalAdmin);
+    // The editor's right and the proof of the media were asked before the lock (`assertEditProofs`).
     assertEditBase(post, data.base);
     await this.applyStudentsOnly(post, data.studentsOnly, m);
     await this.applyInstitutionReach(post, data.reach, m);
@@ -3384,11 +3414,6 @@ export class PostsService {
     const nextMedia = data.media ?? data.images;
     if (nextMedia !== undefined) {
       assertWithinPostAttachmentCap(nextMedia.length);
-      // Only what THIS edit adds is the editor's to prove: the edit form sends back the media the
-      // post already carries, and those were checked when they were added.
-      const already = new Set(postMediaIds(post));
-      const added = postMediaIds({ media: nextMedia }).filter((id) => !already.has(id));
-      await this.mediaRetention.assertOwnMedia(userId, added, 'post');
       post.media = nextMedia;
     }
 
