@@ -1525,13 +1525,17 @@ the part, not the file; the 50 MiB streaming test of the old design is gone with
 and released when it is stored, counting twice the part (its chunks, then the joined copy). A part over
 the budget waits unread - TCP holds the sender back - and is woken by a release, in arrival order; no
 timer. So the heap of the parts in flight is at most that budget, whatever the number of clients.
+**The bound on how long a part holds its room:** a slow client keeps its part's share until the body ends or Node's default request timeout closes the connection (about 300 s; media-service sets no `requestTimeout`). So up to eight slow clients, each sending an 8 MiB part (16 MiB counted), can hold the whole 128 MiB for that long, and other parts then wait unread behind them (a wait, never a failure, and never more heap). That is accepted: the bound on memory is what matters, and a part cut earlier by the client releases its room at once.
 
 **A `complete` cannot hang for ever on a dead store connection.** `putConcatenated` carries a progress
 watchdog (`STORE_STALL_MS`, `MEDIA_STORE_STALL_MS`, default 60 s): re-armed by every chunk read from a
 staged part and every pull of the uploader, so a slow transfer never trips it, and on silence it
-destroys the source and the downloads in flight, which fails the `complete` (retryable, claim given
-back). A timer is the one signal here: an S3 peer that died holding its socket open sends neither a byte
-nor an error, and neither minio-js nor Node ends such a request. On any failure the `getObject` streams
+destroys the source and the downloads in flight and fails the `complete` itself (retryable, claim
+given back): a PUT stuck mid-request pulls nothing and may never settle, and minio-js 8 has no abort
+signal, so the failure is raised by racing the PUT against the watchdog and the abandoned request is
+left to die with its socket. A timer, because TCP keepalive (not enabled by minio-js or Node's default
+agent) would catch a dead host but not a live peer that simply stops answering; progress is the only
+thing that tells a slow transfer from a stuck one. On any failure the `getObject` streams
 still open are destroyed explicitly.
 
 **The volume.** Nothing writes `media_upload_sessions` any more. At boot the service removes the

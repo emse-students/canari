@@ -56,10 +56,18 @@ function assertBackedUpKey(objectId: string): void {
 /**
  * How long a concatenation may go with NO progress at all (no byte read from a staged part, no
  * pull by the uploader) before it is ended with an error. Not a deadline on the work: the clock is
- * re-armed by every chunk, so a slow transfer never trips it. It exists because an S3 peer that
- * died holding its socket open sends neither bytes nor an error, and neither the client library nor
- * Node ever ends such a request - the `complete` would hold its claim for ever. A silent socket is
- * the one signal there is, so a progress watchdog is the justified use of a timer here.
+ * re-armed by every chunk, so a slow transfer never trips it.
+ *
+ * WHY A TIMER AT ALL. TCP keepalive (which neither minio-js nor Node's default agent enables) would
+ * catch a peer whose HOST is gone - the kernel's probes go unanswered and the socket errors - but not
+ * a peer that is alive and simply stops reading or answering: its kernel keeps acknowledging probes
+ * while the request sits for ever, and neither the client library nor Node ends it, so the
+ * `complete` would hold its claim for ever. Progress is the one signal that separates a slow
+ * transfer from a stuck one, hence a progress watchdog rather than a deadline.
+ *
+ * minio-js 8 offers no abort signal, so on a stall the failure is raised by this service itself
+ * (`putConcatenated` races the PUT against the watchdog): the abandoned request is left to die with
+ * its socket, and the incomplete multipart upload is removed.
  */
 export function storeStallMs(): number {
   return Number.parseInt(process.env.MEDIA_STORE_STALL_MS ?? '', 10) || 60_000;
@@ -182,6 +190,11 @@ export class StorageService implements OnModuleInit {
     const stallMs = storeStallMs();
     const reading = new Set<Readable>();
     let stalled: NodeJS.Timeout | undefined;
+    // Rejected by the watchdog: a PUT stuck mid-request pulls nothing and may never reject once the
+    // source is destroyed, so the failure cannot rely on the client noticing.
+    let tripped!: (err: Error) => void;
+    const stall = new Promise<never>((_resolve, reject) => (tripped = reject));
+    stall.catch(() => undefined);
     const progress = () => {
       clearTimeout(stalled);
       stalled = setTimeout(() => {
@@ -191,6 +204,7 @@ export class StorageService implements OnModuleInit {
         const err = new Error(`concatenation of ${objectId} stalled`);
         source.destroy(err);
         for (const part of reading) part.destroy(err);
+        tripped(err);
       }, stallMs);
       stalled.unref();
     };
@@ -218,10 +232,13 @@ export class StorageService implements OnModuleInit {
       })()
     );
     try {
-      await this.streamClient.putObject(this.bucket, objectId, source, size, {
-        'Content-Type': 'application/octet-stream',
-        'x-amz-meta-encrypted': 'true',
-      });
+      await Promise.race([
+        this.streamClient.putObject(this.bucket, objectId, source, size, {
+          'Content-Type': 'application/octet-stream',
+          'x-amz-meta-encrypted': 'true',
+        }),
+        stall,
+      ]);
       clearTimeout(stalled);
     } catch (err) {
       this.logger.error(`Concatenated store of ${objectId} failed, aborting it: ${String(err)}`);

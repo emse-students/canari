@@ -183,6 +183,30 @@ describe('putConcatenated', () => {
   });
 });
 
+describe('putConcatenated, a destination PUT that hangs', () => {
+  afterEach(() => {
+    delete process.env.MEDIA_STORE_STALL_MS;
+  });
+
+  it('fails with a stall error even though the stuck PUT never settles, and cleans up', async () => {
+    process.env.MEDIA_STORE_STALL_MS = '30';
+    const svc = quiet(new StorageService());
+    clients[0].getObject.mockImplementation(async () => Readable.from([Buffer.alloc(4)]));
+    // The S3 client took the first chunk and is stuck mid-PUT: it pulls nothing more and ignores
+    // the destroyed source - a promise that never settles.
+    clients[1].putObject.mockImplementationOnce(
+      async (_b: string, _k: string, source: AsyncIterable<Buffer>) => {
+        await source[Symbol.asyncIterator]().next();
+        await new Promise(() => undefined);
+      }
+    );
+    await expect(
+      svc.putConcatenated('obj', ['upload-staging/s/0-a', 'upload-staging/s/1-b'], 8)
+    ).rejects.toThrow('stalled');
+    expect(clients[1].removeIncompleteUpload).toHaveBeenCalledWith('canari-media', 'obj');
+  });
+});
+
 describe('the live segment prefix (live replays WP-R3, D2)', () => {
   it('is refused by put() and putFileStream(): live segments never enter the backed-up store', async () => {
     const file = path.join(dir, 'f.bin');

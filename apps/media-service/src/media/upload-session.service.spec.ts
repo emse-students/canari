@@ -753,12 +753,20 @@ describe('an upload session of an erased owner', () => {
   }
   const live = (r: Rig) => Object.values(committed(r).items);
   const naming = (r: Rig, owner: string) => live(r).filter((e) => e.ownerId === owner);
+  // The clock is explicit: the erasure that follows an opening must be dated AFTER it, to the
+  // millisecond `openedBeforeTheErasure` compares, so `filled` moves a fake clock forward by a fixed
+  // step instead of sleeping and hoping the machine ticks.
+  let skewMs = 0;
+  beforeEach(() => {
+    skewMs = 0;
+    const realNow = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + skewMs);
+  });
+  afterEach(() => jest.restoreAllMocks());
   async function filled(r: Rig, owner: string, cls?: 'chat-reel') {
     const s = await open(r, owner, 3000, 1024, cls);
     await fillAll(r, s, owner);
-    // The erasure that follows must be dated AFTER the opening, to the millisecond that
-    // `openedBeforeTheErasure` compares: a tick of real time orders them, whatever the machine's speed.
-    await new Promise((resolve) => setTimeout(resolve, 3));
+    skewMs += 1000;
     return s;
   }
   /** A staging removal that failed is a WARN: asserted first, so it is what fails. */
