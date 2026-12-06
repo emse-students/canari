@@ -103,6 +103,7 @@
     conflictCodeMessage,
     editorOptionState,
     formConflictMessage,
+    paymentMayBeEnabled,
   } from '$lib/forms/formOptionConflict';
   import { Log } from '$lib/utils/Log';
   import { CircleAlert, ExternalLink, FileText, ImagePlus, Users, X } from '@lucide/svelte';
@@ -501,6 +502,9 @@
       allowAnswerEdit,
     })
   );
+
+  /** Whether the linked association's KIND sells at all: the payment switch and the options' price offer both read it. */
+  const associationSells = $derived(!association || kindHasSection(association.type, 'payments'));
 
   /** A save refused on a question opens that question: a folded card hides its own error. */
   let reveal = $state<{ id: string } | null>(null);
@@ -1048,14 +1052,16 @@
       bind:items
       associationName={association?.name ?? ''}
       {associationCanBePaid}
-      associationSells={!association || kindHasSection(association.type, 'payments')}
+      {associationSells}
     />
 
     <!-- 3. Questions -->
     <FormQuestionsSection
       bind:items
       {reveal}
-      {requiresPayment}
+      bind:requiresPayment
+      canEnablePayment={paymentMayBeEnabled(optionState, associationSells)}
+      previewBasePrice={requiresPayment && !priceMatrix ? basePrice : null}
       {gridQuestionIds}
       {tiers}
       {formations}

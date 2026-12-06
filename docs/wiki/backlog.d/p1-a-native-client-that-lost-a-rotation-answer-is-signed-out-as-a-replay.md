@@ -4,6 +4,22 @@ target: 1.9.0
 
 _2026-12-05: moved to 1.9.0 when 1.8.7 shipped._
 
+**2026-12-06: the rule now judges EVERY client; the declaration is a label.** Production's first 35 h on
+`1.8.7` (read-only): six `presented=previous` replays, every one `protocol=clock
+currentReceivedAgo=never` from a native device (`rotatedAgo` 1788 s to 56375 s), none `protocol=receipt`,
+no `answered from the previous token` line yet - the lost answer, from builds older than `1.8.7` that the
+declaration-gated rule never reached. With the 60 s floor, the receipt rule differs from the clock only
+by answering an UNRECEIVED previous token past 60 s, which anyone sending `receipt=1` already gets, so
+`isPreviousTokenAnswerable` no longer takes the protocol
+([sessions](../sessions.md#one-rule-for-every-client-the-declaration-is-a-label-2026-12-06)). The
+false P3 line below is fixed in the same change: each answering arm names itself. **Reading owed after
+the stable carrying it (production, read-only):** `grep 'replay detected.*presented=previous'` over two
+days - a `protocol=clock currentReceivedAgo=never` line there reopens this entry (it is exactly what
+this change answers); `protocol=clock currentReceivedAgo=<s>` lines are old builds whose receipt preceded
+their write, fixed only by updating; and the count of `Refresh answered from the previous token` lines
+FILTERED to `rotatedAgo` over 60 s (inside it, the line also marks an old-bundle sibling race), split by
+`protocol=`.
+
 Built 2026-12-02 ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)):
 the previous `jti` is answered with the CURRENT token, rotating nothing, until the current one is
 proven RECEIVED - the first use of the access token minted beside it, which now carries `rti` (the
@@ -12,13 +28,13 @@ additive, `lock_timeout`, idempotent; migration 039 backfills rotations older th
 keeps today's verdict for them; 038 is plain, 039 is HELD for the owner's line after a dev pass), and the rotation clears it in
 the statement that changes `tokenId`. On the web, one refresh runs across tabs under a Web Lock, so a
 second tab presents the cookie the first one left, never the previous token. The client publishes the access token only after the awaited
-store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is now `LEGACY_ROTATION_GRACE_SECONDS`, read only for a client that does not declare the receipt.
+store write and the Android flush, so "received" means durable. `ROTATION_GRACE_SECONDS` is now `LEGACY_ROTATION_GRACE_SECONDS` - since 2026-12-06 the 60 s FLOOR of the one rule, for every client.
 A repeated presentation of the previous token gets the SAME current `jti`, never a newly minted one.
-The rule applies to a client that DECLARES it (`receipt=1` on the refresh, from this bundle on); a
-web tab still on the bundle loaded before the deploy (never reloaded on its own) and an old native
-build keep exactly the 60 s clock, so the old-tab race with a new tab that proved receipt is not a
-sign-out (review of #4394); and the receipt rule is never shorter than that clock, so neither is its
-mirror, a declaring tab racing an old tab that rotated and used its answer.
+_History, 2026-12-02 to 2026-12-06 (superseded at the top):_ the rule applied to a client that
+DECLARES it (`receipt=1` on the refresh); a web tab still on the bundle loaded before the deploy and an
+old native build kept exactly the 60 s clock (review of #4394). Since 2026-12-06 every client is judged
+by the receipt rule with its 60 s floor, which is what keeps the old-tab race with a new tab that proved
+receipt - and its mirror - from being a sign-out.
 Server specs (unit and PostgreSQL 18 integration), a client spec. What remains is the reading below,
 after the stable.
 
@@ -69,14 +85,12 @@ the rotation with the current never used is answered with the current token and 
 current used once, then the `previous`: answered inside 60 s, revoked past them; `refresh-receipt.integration.spec.ts`
 on PostgreSQL 18: the migration over a live table, twice, and a receipt racing a rotation never marking
 the token it issued) and one production reading after the stable: `grep -c 'presented=previous'` over
-two days against the nine above, and the count of `Refresh answered from the previous token` lines with
-`rotatedAgo` over 60 s - each a sign-out the clock would have caused - and the `presented=previous
-protocol=receipt` replay lines whose `currentReceivedAgo` is small (seconds): a refresh abandoned at
-its deadline that reached the server after its re-send rotated and was used
-([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)) -
-the case the rule now revokes where the clock answered it. A count well above zero reopens the
-design. `protocol=clock` lines are old web bundles and old native builds, still judged by the 60 s
-clock.
+two days against the nine above, and the count of `Refresh answered from the previous token` lines
+FILTERED to `rotatedAgo` over 60 s - each a sign-out the clock would have caused (inside 60 s the line
+also marks an old-bundle sibling race). A refresh abandoned at its deadline that reached the server
+seconds after its re-send rotated and was used is ANSWERED by the 60 s floor; only one past 60 s is a
+replay ([sessions](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02)). `protocol=clock` lines are old web bundles and old native
+builds, judged by the same rule since 2026-12-06 and labelled only.
 
 **Read on dev, `1.8.7-alpha.1`, desktop Chrome, 2026-12-04 (web half; the production reading above is
 still owed after the stable).**
@@ -91,7 +105,7 @@ still owed after the stable).**
 - The previous token presented with `receipt=1` 70 s after the rotation, its token used: `Refresh token
   replay detected ... presented=previous protocol=receipt rotatedAgo=70s currentReceivedAgo=70s -
   session revoked`, 401.
-- **A false line, P3:** the `receipt=1` presentation answered by the floor logged `Refresh answered
+- **A false line, P3 (fixed 2026-12-06, see the top):** the `receipt=1` presentation answered by the floor logged `Refresh answered
   from the previous token ... rotatedAgo=12s - the current one was never used, so its answer was lost
   or is still in flight` ELEVEN seconds after core had logged the current token's receipt
   (`recorded=yes`). The branch in `auth-sessions.service.ts` (the `log` after the `protocol ===

@@ -96,12 +96,13 @@ export function usesBodyRefreshTransport(
  */
 export const REFRESH_RECEIPT_PARAM = 'receipt';
 
-/** The value a declaring client sends; anything else, absence included, is the `clock` rule. */
+/** The value a declaring client sends; anything else, absence included, is labelled `clock`. */
 export const REFRESH_RECEIPT_VALUE = '1';
 
 /**
- * The rule a refresh's previous token is judged by, from the declaration alone. Absent or any other
- * value is `clock`: the narrower rule is what an undeclared client gets, never the wider one.
+ * The label a refresh's lines carry, from the declaration alone: exactly `1` is `receipt`, absent or
+ * any other value `clock`. It decides no answer since 2026-12-06 - one rule judges every client
+ * (`isPreviousTokenAnswerable`) - and only says which builds a line came from.
  */
 export function refreshProtocolOf(declared: string | undefined): RefreshProtocol {
   return declared === REFRESH_RECEIPT_VALUE ? 'receipt' : 'clock';

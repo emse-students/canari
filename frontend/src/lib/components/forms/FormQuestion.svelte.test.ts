@@ -15,6 +15,7 @@ import { m } from '$lib/paraglide/messages';
 import { ANSWER_MAX_TEXT_LENGTH } from '$lib/forms/answerBounds';
 import { SocialApiError } from '$lib/associations/api';
 import { OWNER_ERASED } from '$lib/utils/mediaErrors';
+import { visibleAnswers } from '$lib/forms/fillAnswers';
 import FormQuestionHarness from './FormQuestionHarness.test.svelte';
 
 vi.mock('$lib/forms/api', async (importOriginal) => ({
@@ -377,5 +378,91 @@ describe('FormQuestion - a file on its way', () => {
       expect(input(short({ format: 'email' })).type).toBe('email');
       expect(input(short({})).type).toBe('text');
     });
+  });
+});
+
+/**
+ * "EFFACER MA REPONSE" (owner, 2026-12-06): a ticked radio can only move to another answer, so an
+ * optional single-answer question had no way back to "unanswered". The button clears the value the
+ * send reads, and only when the question is optional and has an answer.
+ */
+describe('FormQuestion - clearing an answer', () => {
+  const clearButton = (target: HTMLElement) =>
+    target.querySelector<HTMLButtonElement>('[data-testid="clear-answer"]');
+  const optional = (type: string): FormItem => ({ ...choice(type), required: false });
+
+  it('clears an optional single choice, which then submits as unanswered', () => {
+    const item = optional('single_choice');
+    const { target, state } = render(item, 'b');
+    expect(clearButton(target)?.textContent).toContain(m.form_clear_answer());
+    clearButton(target)!.click();
+    flushSync();
+    expect(state.value).toBe('');
+    expect(visibleAnswers([item], { [item.id]: state.value })).toEqual({});
+    expect(clearButton(target)).toBeNull();
+  });
+
+  it('clears a scale and every row of an optional matrix', () => {
+    const scale: FormItem = { ...optional('linear_scale'), scale: { min: 1, max: 3 } };
+    const a = render(scale, 2);
+    clearButton(a.target)!.click();
+    flushSync();
+    expect(a.state.value).toBe('');
+
+    const matrix: FormItem = { ...optional('matrix_single'), rows: ['r1', 'r2'] };
+    const b = render(matrix, { r1: 'a', r2: 'b' });
+    clearButton(b.target)!.click();
+    flushSync();
+    expect(b.state.value).toEqual({ r1: '', r2: '' });
+    expect(visibleAnswers([matrix], { [matrix.id]: b.state.value })).toEqual({});
+  });
+
+  it('is a real button, reachable by keyboard', () => {
+    const { target } = render(optional('single_choice'), 'a');
+    const button = clearButton(target)!;
+    expect(button.tagName).toBe('BUTTON');
+    expect(button.type).toBe('button');
+    expect(button.tabIndex).toBe(0);
+  });
+
+  it('is named for a screen reader by the question it clears', () => {
+    const { target } = render(optional('single_choice'), 'a');
+    expect(clearButton(target)!.getAttribute('aria-label')).toBe(
+      m.form_clear_answer_aria({ label: 'Menu' })
+    );
+  });
+
+  it('is offered on a half-filled optional matrix, whatever requireEveryRow says', () => {
+    const matrix: FormItem = {
+      ...optional('matrix_single'),
+      rows: ['r1', 'r2'],
+      requireEveryRow: true,
+    };
+    const { target, state } = render(matrix, { r1: 'a', r2: '' });
+    expect(clearButton(target)).not.toBeNull();
+    clearButton(target)!.click();
+    flushSync();
+    expect(state.value).toEqual({ r1: '', r2: '' });
+  });
+
+  it('clears the comment and the "Autre" text written beside the answer', () => {
+    const item: FormItem = { ...optional('single_choice'), allowComment: true };
+    const notes: { other: unknown; comment: unknown }[] = [];
+    const { target } = render(item, 'a', {
+      onNotes: (n: { other: unknown; comment: unknown }) => notes.push(n),
+    });
+    const box = target.querySelector<HTMLTextAreaElement>('[data-testid="choice-comment"]')!;
+    box.value = 'for my friend';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(notes.at(-1)?.comment).toBe('for my friend');
+    clearButton(target)!.click();
+    flushSync();
+    expect(notes.at(-1)?.comment).toBe('');
+  });
+
+  it('is not offered on a required question, nor before any answer', () => {
+    expect(clearButton(render(choice('single_choice'), 'a').target)).toBeNull();
+    expect(clearButton(render(optional('single_choice'), '').target)).toBeNull();
   });
 });

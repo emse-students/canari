@@ -31,38 +31,31 @@ export function sessionTtlSeconds(visitor: boolean): number {
 }
 
 /**
- * Which rule answers the previous token, decided by what the CLIENT declares on its refresh - never by
- * a version it is guessed to run (docs/wiki/sessions.md, "A client that does not declare the receipt
- * keeps the 60 s clock").
+ * What the CLIENT declares on its refresh (`receipt=1`), read as a LABEL on every answer and replay
+ * line - never as a rule. Since 2026-12-06 both are judged by one rule ({@link isPreviousTokenAnswerable}),
+ * and the label says which builds a line came from (docs/wiki/sessions.md, "One rule for every client").
  *
  * - `receipt`: the client publishes its access token only once the rotated refresh token is durable,
  *   and its web tabs refresh one at a time under a Web Lock, so the use of that access token PROVES
- *   the receipt, and the previous token is answered until then, and never for less than the clock
- *   ({@link isPreviousTokenAnswerable}).
- * - `clock`: a client that does not declare it - a web tab still running the bundle loaded before the
- *   deploy, which is never reloaded on its own, or a native build older than the protocol. It neither
- *   holds the lock nor waits for its write, so a receipt proven by a sibling tab says nothing about
- *   it: it keeps the rule it was built against, EXACTLY - the previous token answered for
- *   {@link LEGACY_ROTATION_GRACE_SECONDS} after the rotation, whatever the receipt, and never longer.
+ *   the receipt.
+ * - `clock`: a client that does not declare it - a web tab still running a bundle loaded before
+ *   1.8.7, or a native build older than it. Named after the 60 s clock it was once judged by alone.
+ *   For such a build a use of the access token proves RECEIPT, not durability: it published the token
+ *   before its awaited write, so a receipt followed by a lost write is a replay past the floor.
  */
 export type RefreshProtocol = 'receipt' | 'clock';
 
 /**
- * The window a `clock` client's previous token is answered for after the rotation: the rule every
- * release before the receipt protocol applied to every client, kept for those that do not declare it.
- * Not a timer on the receipt path - the receipt rule never reads it.
+ * The FLOOR of the previous token's answer: for this long after the rotation it is answered whatever
+ * the receipt - the window every release before the receipt answered, so no client, declaring or not,
+ * is ever judged more strictly than it was then. Past it, only the receipt decides.
  */
 export const LEGACY_ROTATION_GRACE_SECONDS = 60;
 
 /**
- * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered under
- * the rule the client declared ({@link RefreshProtocol}). ONE predicate for every caller that accepts
- * that token: the refresh itself, and a restore-key registration racing it (docs/wiki/account-restore.md).
- *
- * NEVER WIDER THAN EITHER RULE, so dropping or adding the declaration buys a holder of a stolen
- * previous token nothing beyond what that rule gives the legitimate client: without it, at most the
- * 60 s every release gave; with it, until the current token is used (which the owner's next request
- * does) and never less than those same 60 s - the union of two rules anyone may already pick.
+ * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered. ONE
+ * predicate for every caller that accepts that token: the refresh itself, and a restore-key
+ * registration racing it (docs/wiki/account-restore.md).
  *
  * THE GRACE ENDS ON A FACT, NEVER ON A CLOCK (docs/wiki/sessions.md, "The previous token is answered
  * until the current one is proven received"). A rotation's answer can be lost - a phone suspended with
@@ -72,11 +65,17 @@ export const LEGACY_ROTATION_GRACE_SECONDS = 60;
  * token minted beside it), nobody is known to hold it, and the previous token's holder is answered with
  * it. From that use on - and once the 60 s every release answered have passed - a second holder of
  * the previous token is a fork, and a replay as before.
+ *
+ * ONE RULE WHATEVER THE CLIENT DECLARES (2026-12-06). Until then an undeclared client kept the bare
+ * 60 s clock, and production's first 35 h on 1.8.7 measured what that cost: six sign-outs, every one
+ * `protocol=clock currentReceivedAgo=never` from a native build older than the protocol - the lost
+ * answer this rule exists for. The rule is never stricter than the clock (the floor), so no undeclared
+ * client loses an answer it had; and it is no wider than what ANY holder already gets by sending
+ * `receipt=1`, so applying it to all buys a holder of a stolen previous token nothing.
  */
 export function isPreviousTokenAnswerable(
   row: Pick<AuthSession, 'previousTokenId' | 'tokenReceivedAt' | 'rotatedAt'>,
   presented: string,
-  protocol: RefreshProtocol,
   now: Date
 ): boolean {
   if (row.previousTokenId === null || row.previousTokenId === undefined) return false;
@@ -85,12 +84,10 @@ export function isPreviousTokenAnswerable(
     row.rotatedAt !== null &&
     row.rotatedAt !== undefined &&
     now.getTime() - row.rotatedAt.getTime() <= LEGACY_ROTATION_GRACE_SECONDS * 1000;
-  // NEVER SHORTER THAN THE CLOCK, the mirror of the old-bundle race: an undeclared tab (no lock) may
-  // rotate and USE its answer while a declaring tab, inside its own lock, presents the same previous
-  // token. The receipt alone would call that a replay where every release answered it; a thief gains
-  // nothing, since anyone may choose either rule.
-  if (protocol === 'receipt') return !isCurrentTokenReceived(row) || insideClock;
-  return insideClock;
+  // NEVER SHORTER THAN THE CLOCK: a tab that does not refresh under the lock (an old bundle) may rotate
+  // and USE its answer while another tab presents the same previous token. The receipt alone would call
+  // that a replay where every release answered it.
+  return !isCurrentTokenReceived(row) || insideClock;
 }
 
 /**
@@ -392,25 +389,32 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
 
     // AN ANSWER, NOT A WRITE: the row is not touched, so the classification above and a receipt
     // recorded at the same instant serialize either way - this answer is then the one that came first.
-    if (isPreviousTokenAnswerable(row, presentedTokenId, protocol, now)) {
-      if (protocol === 'clock') {
-        // The rule every release applied before the receipt: a concurrent refresh inside the window.
-        this.logger.debug(
-          `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s window) rotatedAgo=${secondsSince(row.rotatedAt, now)}`
+    if (isPreviousTokenAnswerable(row, presentedTokenId, now)) {
+      // TWO ARMS ANSWER HERE, AND THE LINE NAMES WHICH (dev reading of 2026-12-04: one line for both
+      // asserted "never used" eleven seconds after the receipt was recorded).
+      if (!isCurrentTokenReceived(row)) {
+        // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
+        // the answer of its last rotation and would have been signed out by the 60 s clock this
+        // replaced - the count of these lines is what the fix is measured by, and `protocol=` says
+        // whether the client was an old build the bare clock judged until 2026-12-06.
+        this.logger.log(
+          `Refresh answered from the previous token sid=${sessionId} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current one was never used, so its answer was lost or is still in flight`
         );
-        return {
-          status: 'reissued',
-          tokenId: row.tokenId,
-          expiresAt: row.expiresAt,
-          visitor: row.visitor === true,
-        };
+      } else if (protocol === 'clock') {
+        // The FLOOR, for a client that refreshes without the lock: an old tab racing a sibling that
+        // already used its answer, inside the window every release answered.
+        this.logger.debug(
+          `Concurrent refresh accepted sid=${sessionId} protocol=clock (60 s floor) rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)}`
+        );
+      } else {
+        // The FLOOR, for a declaring client: the current token WAS used - by an undeclared sibling tab,
+        // or by this client's own re-send of a refresh abandoned at its deadline that arrived after.
+        // Said at `log`: a declaring client refreshes under the lock, so this is a race the lock did not
+        // cover, and the count of these lines is what says whether the floor still earns its keep.
+        this.logger.log(
+          `Concurrent refresh accepted sid=${sessionId} protocol=receipt (60 s floor) rotatedAgo=${secondsSince(row.rotatedAt, now)} currentReceivedAgo=${secondsSince(row.tokenReceivedAt, now)} - the current one was used, and another holder of the previous token raced it`
+        );
       }
-      // Said at `log`, not `debug`: past a race of two tabs (milliseconds) this is a client that lost
-      // the answer of its last rotation and would have been signed out by the 60 s clock this replaced -
-      // the count of these lines is what the fix is measured by.
-      this.logger.log(
-        `Refresh answered from the previous token sid=${sessionId} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current one was never used, so its answer was lost or is still in flight`
-      );
       return {
         status: 'reissued',
         tokenId: row.tokenId,

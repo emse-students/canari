@@ -81,6 +81,7 @@ const mustReplay = {
   'a table, an index and a column': 'CREATE TABLE IF NOT EXISTS t (a int); CREATE UNIQUE INDEX IF NOT EXISTS i ON t (a); ALTER TABLE t ADD COLUMN IF NOT EXISTS b int NOT NULL DEFAULT 0;',
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
   'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',
+  'a sequence': 'CREATE SEQUENCE IF NOT EXISTS s AS integer NO CYCLE;',
   'a constraint dropped if it exists': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS t_name_check;',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);

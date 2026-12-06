@@ -91,8 +91,8 @@
   //
   // As the app's web refresh does (`frontend/src/lib/stores/auth.ts`): inside its cross-tab lock
   // (`canari-refresh`), the token read before the lock is released, and only then declaring
-  // `receipt=1`; a page without `navigator.locks` declares nothing and is judged by the 60 s clock
-  // (docs/wiki/sessions.md, "A client that does not declare the receipt keeps the 60 s clock").
+  // `receipt=1`; a page without `navigator.locks` declares nothing, and its server lines read
+  // `protocol=clock` - a label, one rule judges both (docs/wiki/sessions.md, "One rule for every client").
   async function selfRefresh() {
     const mint = async (declared) => {
       const r = await rawFetch(`${C.api}/api/auth/refresh${declared ? '?receipt=1' : ''}`, {

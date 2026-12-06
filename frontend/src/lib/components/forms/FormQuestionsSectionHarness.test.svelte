@@ -13,6 +13,11 @@
     gridFault?: { itemId: string; message: string } | null;
     offerBlocks?: boolean;
     imageUploadFn?: (file: File) => Promise<string>;
+    /** Whether the form charges at the start; the section may turn it on (the options' price offer). */
+    paymentOn?: boolean;
+    canEnablePayment?: boolean;
+    previewBasePrice?: number | null;
+    onPayment?: (on: boolean) => void;
     transmittedFields?: ('lastName' | 'firstName' | 'email' | 'cursus' | 'status' | 'campus')[];
   }
 
@@ -26,15 +31,23 @@
     gridFault = null,
     offerBlocks = true,
     imageUploadFn,
+    paymentOn = false,
+    canEnablePayment = false,
+    previewBasePrice = null,
+    onPayment,
     transmittedFields = [],
   }: Props = $props();
+  let requiresPayment = $state(untrack(() => paymentOn));
+  $effect(() => onPayment?.(requiresPayment));
   let items = $state(untrack(() => initial));
   $effect(() => onItems($state.snapshot(items)));
 </script>
 
 <FormQuestionsSection
   bind:items
-  requiresPayment={false}
+  bind:requiresPayment
+  {canEnablePayment}
+  {previewBasePrice}
   {reveal}
   {offerPricedGrid}
   {onPricedGridAdded}

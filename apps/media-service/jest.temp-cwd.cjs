@@ -16,6 +16,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+/**
+ * EVERY UPLOAD KEYS ITS OWNER. Since slice 2 of the move to Postgres, a reservation and an upload
+ * in flight are ledger rows keyed by the owner's pseudonym (`erasedOwnerKey`, derived from
+ * `JWT_SECRET`), so a spec that uploads needs the secret the estate always has. A spec about an
+ * unset secret deletes it itself.
+ */
+process.env.JWT_SECRET ??= 'test-erasure-key';
+
 const previous = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-service-test-'));
 process.chdir(dir);
