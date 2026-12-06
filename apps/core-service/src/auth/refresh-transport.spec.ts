@@ -3,6 +3,7 @@
 import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
 import {
   BODY_TRANSPORT_ORIGINS,
+  isPreGuardNativeRefresh,
   REFRESH_HEADER,
   THIRD_PARTY_SHELL_ORIGINS,
   usesBodyRefreshTransport,
@@ -93,5 +94,33 @@ describe('the refresh transport', () => {
 
   it('carries the credential in a lowercase header name, as Express reads them', () => {
     expect(REFRESH_HEADER).toBe(REFRESH_HEADER.toLowerCase());
+  });
+});
+
+describe('isPreGuardNativeRefresh', () => {
+  const IOS = 'tauri://localhost';
+  const ANDROID = 'http://tauri.localhost';
+
+  it('treats a build before the launch guard, or one that states no version, as the known old behaviour', () => {
+    expect(isPreGuardNativeRefresh(IOS, '1.8.3')).toBe(true);
+    expect(isPreGuardNativeRefresh(IOS, '1.8.5')).toBe(true);
+    expect(isPreGuardNativeRefresh(IOS, undefined)).toBe(true);
+    expect(isPreGuardNativeRefresh(IOS, '  ')).toBe(true);
+  });
+
+  it('keeps a current build a defect, the guard first pre-release included', () => {
+    expect(isPreGuardNativeRefresh(IOS, '1.8.6-alpha.1')).toBe(false);
+    expect(isPreGuardNativeRefresh(IOS, '1.8.7')).toBe(false);
+    expect(isPreGuardNativeRefresh(IOS, '1.9.0-alpha.5')).toBe(false);
+  });
+
+  it('never excuses a broken stamp: 0.0.0 or an unparseable version is a current build gone wrong', () => {
+    expect(isPreGuardNativeRefresh(IOS, '0.0.0')).toBe(false);
+    expect(isPreGuardNativeRefresh(IOS, 'dev')).toBe(false);
+  });
+
+  it('never excuses the cookie path, whatever the version: an empty jar is its own witness', () => {
+    expect(isPreGuardNativeRefresh(ANDROID, '1.8.3')).toBe(false);
+    expect(isPreGuardNativeRefresh(undefined, '1.8.3')).toBe(false);
   });
 });

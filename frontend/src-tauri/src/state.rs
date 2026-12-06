@@ -15,6 +15,26 @@ pub(crate) struct AppState {
     pub device_key: Arc<Mutex<Option<[u8; 32]>>>,
 }
 
+/// A slow statement (one past this) is still reported, at WARN; every other statement is silent.
+const SLOW_STATEMENT_THRESHOLD: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The connect options of every native SQLite pool the app opens itself, with sqlx's per-statement
+/// logging off.
+///
+/// sqlx 0.9 logs EVERY statement at debug under `sqlx::query` (about 112 lines per cold start on a
+/// phone, 1.9.0-alpha.5): the lines name nothing a reader could act on, and the code's own logs
+/// already say what the statement was for. A statement slower than [`SLOW_STATEMENT_THRESHOLD`]
+/// still warns. The pool `tauri-plugin-sql` opens for the web side takes no such option, so that one
+/// is capped by the logger (`process_logger::QUIET_STATEMENT_TARGET`).
+pub(crate) fn sqlite_options(path: &std::path::Path) -> sqlx::sqlite::SqliteConnectOptions {
+    use sqlx::ConnectOptions;
+    log::debug!("[SQLITE] connect options built, statement logging off");
+    sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .log_statements(log::LevelFilter::Off)
+        .log_slow_statements(log::LevelFilter::Warn, SLOW_STATEMENT_THRESHOLD)
+}
+
 /// The code every MLS command answers when no manager is installed - never initialised in this
 /// process, or ended by [`crate::concurrency::end_native_session`] (a sign-out, an account switch, a
 /// failed `initialiser_mls`, a state sweep).
@@ -313,5 +333,14 @@ mod pending_column_tests {
             add_pending_column_if_missing(&pool, "attempt_count", ALTER).await;
             assert_eq!(columns(&pool).await, vec!["id", "attempt_count"]);
         });
+    }
+
+    /// The options silence statements (the cold-start noise of 1.9.0-alpha.5) and keep slow ones.
+    #[test]
+    fn the_native_pools_do_not_log_each_statement() {
+        let options = super::sqlite_options(std::path::Path::new("x.db"));
+        let shown = format!("{options:?}");
+        assert!(shown.contains(" statements_level: Off"), "{shown}");
+        assert!(shown.contains("slow_statements_level: Warn"), "{shown}");
     }
 }

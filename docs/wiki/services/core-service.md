@@ -269,6 +269,12 @@ Docker network only.
 | `absent` | upstream **404** - this user has no photo | `404`, no body | 10 min in process, 10 min in the browser (the web client itself remembers it for the session) |
 | `unavailable` | timeout, transport failure, upstream 5xx/429, our key refused, or no key configured | `502`, no body, `Cache-Control: no-store` | never, at any layer |
 
+- **ONE KEY SERVES TWO PURPOSES, and must not be narrowed until it is split.** `MIGALLERY_API_KEY` is read by
+  BOTH core-service (this avatar fetch) and chat-delivery (album previews, [chat-delivery](chat-delivery.md)),
+  per `infrastructure/docker-compose.prod.yml`. On 2026-12-06 it was narrowed to the `preview` scope without
+  checking the avatar use: 595 avatar fetches were answered `403` (the `unavailable` row above, a `502` to
+  clients) for 18 minutes until it was reverted. A `403` is never cached, so recovery was immediate. The
+  split is filed ([backlog](../backlog.d/p2-canari-uses-one-migallery-key-per-purpose.md)).
 - **The budget is 4 000 ms**, the number Le Cercle justified for the same endpoint. The four proxies
   of this one URL state the same budget rather than each inventing one.
 - **An absence is the common case, not the edge one** (the campaign's two accounts measure 40/40

@@ -1819,8 +1819,7 @@ pub fn cleanup_pending_db(files_dir: &Path) -> Result<(), String> {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(
-                sqlx::sqlite::SqliteConnectOptions::new()
-                    .filename(&db_path)
+                crate::state::sqlite_options(&db_path)
                     .create_if_missing(true)
                     .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
                     .busy_timeout(std::time::Duration::from_secs(5)),

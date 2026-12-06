@@ -183,8 +183,9 @@ describe('the coverage counts the INSTALLED app only (2026-11-21)', () => {
       .mockResolvedValueOnce([{ members: 0 }]);
     await reportPushCoverage({ query } as never, l, Date.now());
     expect(l.log).toHaveBeenCalledWith(expect.stringContaining('[PUSH_PERMISSION_OFF]): 2'));
-    expect(l.warn).toHaveBeenCalledTimes(1);
-    expect(l.warn).toHaveBeenCalledWith(
+    // A person's own switch is not a defect: the breakdown is a LOG line, never a WARN.
+    expect(l.warn).not.toHaveBeenCalled();
+    expect(l.log).toHaveBeenCalledWith(
       expect.stringContaining('[PUSH_PERMISSION_OFF] os=android build=1.7.3 off=2/10')
     );
     expect(PUSH_COVERAGE_SQL).toContain(`"notificationState" IN ('off', 'not-asked'`);

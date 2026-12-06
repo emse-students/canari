@@ -16,6 +16,10 @@ import { MlsGroupInfo } from './entities/mls-group-info.entity';
 import { MlsCommitLog } from './entities/mls-commit-log.entity';
 import { MessagingService } from './services/messaging.service';
 import { QUEUE_DEPTH_WARN_PER_DEVICE } from './retention.constants';
+import {
+  memoryAccusationLedger,
+  type MemoryAccusationLedger,
+} from './testing/memoryAccusationLedger';
 
 /**
  * `reportQueueDepth` is the platform's only witness that one device's undelivered queue is
@@ -42,7 +46,9 @@ describe('AppController - reportQueueDepth', () => {
     limit: jest.fn().mockReturnThis(),
     getRawMany: jest.fn(),
   };
+  let ledger: MemoryAccusationLedger;
   const queuedMessageRepo = {
+    manager: { query: (sql: string, params?: unknown[]) => ledger.query(sql, params) },
     count: jest.fn(),
     delete: jest.fn(),
     createQueryBuilder: jest.fn(() => depthBuilder),
@@ -66,6 +72,7 @@ describe('AppController - reportQueueDepth', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    ledger = memoryAccusationLedger();
     keyPackageRepo.find.mockResolvedValue([]);
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
@@ -167,5 +174,50 @@ describe('AppController - reportQueueDepth', () => {
     await run();
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('lastKeyPackage=none'));
+  });
+
+  describe('one accusation per episode', () => {
+    const runaway = () =>
+      depthBuilder.getRawMany.mockResolvedValue([
+        { deviceId: 'web-runaway', depth: '9000', bytes: '0', oldest: new Date() },
+      ]);
+
+    it('warns when a device crosses the threshold and stays silent while it stays deep', async () => {
+      queuedMessageRepo.count.mockResolvedValue(9000);
+      runaway();
+
+      await run();
+      await run();
+      await run();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs once when the episode clears, and warns again if it starts again', async () => {
+      queuedMessageRepo.count.mockResolvedValue(9000);
+      runaway();
+      await run();
+
+      depthBuilder.getRawMany.mockResolvedValue([
+        { deviceId: 'web-runaway', depth: '12', bytes: '0', oldest: new Date() },
+      ]);
+      await run();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('no longer reported'));
+
+      runaway();
+      await run();
+      expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('releases the ledger when the queue is empty', async () => {
+      queuedMessageRepo.count.mockResolvedValue(9000);
+      runaway();
+      await run();
+
+      queuedMessageRepo.count.mockResolvedValue(0);
+      await run();
+
+      expect(ledger.rows.get('deep_queue')?.size ?? 0).toBe(0);
+    });
   });
 });

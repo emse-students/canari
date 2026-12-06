@@ -1,0 +1,3 @@
+### Fixed - seven recurring production log lines are said once, or at the level their cause deserves
+
+A deep queue, an expired last-resort package, a missing push row, a gone FCM token, a switched-off notification permission, a Lydia success, a legacy agenda link and an old build's refresh with nothing to carry were each re-logged at WARN with no news in them; each is now one line per episode or an INFO line, with the evidence kept ([the 2026-12-06 log read](docs/wiki/services/chat-delivery.md#the-production-log-of-2026-12-06-which-lines-are-expected-which-were-repeats), [sessions](docs/wiki/sessions.md#the-credential-a-client-carries-itself)).
