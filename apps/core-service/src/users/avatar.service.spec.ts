@@ -126,6 +126,13 @@ describe('AvatarService - one MiGallery key per purpose', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('treats an EMPTY own key as unset: legacy key used, WARN fires', () => {
+    const { svc, warn } = build({ MIGALLERY_AVATAR_API_KEY: '', MIGALLERY_API_KEY: 'shared' });
+    expect(keyOf(svc)).toBe('shared');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('using the shared legacy MIGALLERY_API_KEY');
+  });
+
   it('falls back to the shared legacy key and WARNS once at boot', () => {
     const { svc, warn } = build({ MIGALLERY_API_KEY: 'shared' });
     expect(keyOf(svc)).toBe('shared');

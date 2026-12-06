@@ -431,7 +431,7 @@ compose files, `.env.example`, `env-manifest.tsv`, the two workflows and `MIGRAT
 (avatars `403` for 18 minutes, 2026-12-06). The split needs two keys minted by a human, so the code
 accepts the old one until they exist, as a signal and not a path.
 **Removal condition:** `MIGALLERY_AVATAR_API_KEY` and `MIGALLERY_PREVIEW_API_KEY` are set in production
-AND dev (a deploy with no `legacy MIGALLERY_API_KEY` WARN in either service's boot log), then the old
+AND dev (a deploy with no `using the shared legacy MIGALLERY_API_KEY` WARN in either service's log), then the old
 key is deleted in MiGallery and in GitHub. The removal is minutes of code; the owner's steps are in
 [MIGRATION](../../infrastructure/MIGRATION.md).
 

@@ -461,6 +461,15 @@ describe('MiGallery album cover', () => {
       expect(logged(warn).match(/shared legacy MIGALLERY_API_KEY/g)).toHaveLength(1);
     });
 
+    it('treats an EMPTY own key as unset: legacy key used, WARN fires', async () => {
+      process.env.MIGALLERY_PREVIEW_API_KEY = '';
+      process.env.MIGALLERY_API_KEY = 'shared-key';
+      answerWith(200, { name: 'Gala', date: '2026-05-15', visibility: 'unlisted' });
+      await preview();
+      expect(fetchMock.mock.calls[0][1].headers['x-api-key']).toBe('shared-key');
+      expect(logged(warn)).toContain('using the shared legacy MIGALLERY_API_KEY');
+    });
+
     it('says once that it has no key at all, and asks nothing', async () => {
       delete process.env.MIGALLERY_PREVIEW_API_KEY;
       answerWith(200, {});
