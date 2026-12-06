@@ -1655,6 +1655,14 @@ fn log_plugin_builder() -> tauri_plugin_log::Builder {
         // untreated end quietly doing something worse. `level_for` keys on the emitting
         // module, so unlike a text match it cannot drift with an upstream rewording.
         .level_for(process_logger::SILENCED_TARGET, log::LevelFilter::Off)
+        // sqlx narrates every statement at debug (about 112 lines per cold start). The app's own
+        // pools turn that off at the source (`state::sqlite_options`); the one `tauri-plugin-sql`
+        // opens for the web side takes no such option, so it is capped here. WARN stays: a slow
+        // statement is a fact worth a line.
+        .level_for(
+            process_logger::QUIET_STATEMENT_TARGET,
+            log::LevelFilter::Warn,
+        )
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1761,8 +1769,7 @@ pub fn run() {
                 sqlx::sqlite::SqlitePoolOptions::new()
                     .max_connections(4)
                     .connect_with(
-                        sqlx::sqlite::SqliteConnectOptions::new()
-                            .filename(&db_path)
+                        state::sqlite_options(&db_path)
                             .create_if_missing(true)
                             .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
                             .busy_timeout(std::time::Duration::from_secs(5)),
