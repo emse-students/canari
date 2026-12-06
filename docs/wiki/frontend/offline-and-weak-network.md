@@ -1517,7 +1517,7 @@ state exactly: `[FOREGROUND] app in the background`, no pause, presence polled e
 **The fix** - the plan `campaign-measured-defects.md` wrote in 2026-09 ("what must move together"), moved
 together: `ChatBackgroundService`'s pause/resume handler and `createPausableInterval` both subscribe to
 `onAppScreenChange` (`utils/appForeground.ts`: either signal's edge, reported once per change; on web
-and desktop exactly `visibilitychange`), and the FCM cache poll checks `isAppOnScreen()`. So an
+and desktop exactly `visibilitychange`), and the FCM cache's on-screen take (on the native `canari:fcm-cache` event since 1.9.0) checks `isAppOnScreen()`. So an
 `onPause` with a `visible` page now pauses the socket, flushes the checkpoint and releases the native
 guard, stops the foreground heartbeat and the presence poll, and its return runs the resume sequence
 (the `mls.bin` reload first). Guards: `backgroundPausableInterval.test.ts`, `screenLifecycle.test.ts`, `screenPauseWiring.test.ts`, and the Android return order in `appForeground.test.ts`. The channel-listing retry on return and the 6-hourly GC read the same screen fact.

@@ -158,6 +158,7 @@
   import { firstPinSetupFromDevice, forgetPinProven } from '$lib/utils/pinFirstSetup';
   import { consumeFcmCache } from '$lib/utils/chat/fcmCache';
   import type { PushPlaceholder } from '$lib/utils/chat/fcmCache';
+  import { createFcmCacheTaker, listenForNativeFcmCache } from '$lib/utils/chat/fcmCacheSignal';
   import { dateBackgroundSentRow, reconcileOutboxSent } from '$lib/utils/chat/outboxMirror';
   import { consumeNativeReadWatermarks } from '$lib/utils/chat/readWatermarkCache';
   import { routeTabReadEvent, tabEventIsAddressedHere } from '$lib/utils/chat/tabReadRelay';
@@ -2075,6 +2076,29 @@
     }
   }
 
+  /**
+   * THE ON-SCREEN TAKE OF THE NATIVE PUSH CACHE, on the native side's word (`canari:fcm-cache`) -
+   * never on a clock (`fcmCacheSignal.ts`). The return's resume and the login take it too.
+   */
+  const fcmCacheTaker = createFcmCacheTaker({
+    onScreen: isAppOnScreen,
+    catchingUp: () => globalMessaging.isMessageCatchupActive,
+    take: (reason) => {
+      const { deviceKeyB64, storage } = globalSession;
+      if (!deviceKeyB64 || !storage) {
+        appendLog(`[FCM_CACHE] ${reason} - no session yet, the login takes it`);
+        return;
+      }
+      appendLog(`[FCM_CACHE] ${reason} - taking the cache`);
+      void flushFcmCache(deviceKeyB64, storage);
+    },
+  });
+  // A take a catch-up held back runs at its end - the edge, read here, acted on untracked.
+  $effect(() => {
+    if (globalMessaging.isMessageCatchupActive) return;
+    untrack(() => fcmCacheTaker.catchupEnded());
+  });
+
   /** Applies leader-tab message broadcasts to follower tab UI state. */
   function applyTabMessageEvent(event: import('$lib/mls-client/tabMessageSync').TabMessageEvent) {
     const me = globalSession.userId || currentUserId() || '';
@@ -2647,23 +2671,13 @@
     // A missing seed handed to a leader lived in its memory: a new leader is handed it again.
     const stopForgettingHandedSeeds = onLeaderTabChanged(forgetSeedsHandedToLeader);
 
-    // ── FCM cache polling (Tauri/Android only) ────────────────────────────
-    // Messages received via FCM while the app is in the foreground are written
-    // to fcm_message_cache.ndjson by the Kotlin service but the screen-change
-    // handler above only fires on background→foreground transitions, so those
-    // messages would only appear after a restart. Poll every 5 s while ON SCREEN: the
-    // return's resume sequence flushes the cache in its own order, and an Android WebView
-    // paused off screen still reports `visible` (see `handleScreenChange`).
-    const FCM_POLL_INTERVAL = 5_000;
-    const isTauri = isTauriRuntime();
-    const fcmPollTimer = isTauri
-      ? setInterval(() => {
-          if (!isAppOnScreen() || globalMessaging.isMessageCatchupActive) return;
-          const { deviceKeyB64, storage } = globalSession;
-          if (!deviceKeyB64 || !storage) return;
-          void flushFcmCache(deviceKeyB64, storage);
-        }, FCM_POLL_INTERVAL)
-      : null;
+    // ── The native push cache, written while the page is alive (phones only) ──
+    // An entry the native side writes while the page lives - a push decrypted across the return, a
+    // quick reply sent natively at the PIN gate - is announced by `canari:fcm-cache` once on disk,
+    // and taken then (`fcmCacheTaker`); the return's resume sequence takes the rest in its order.
+    const stopNativeFcmCache = isMobileTauriRuntime()
+      ? listenForNativeFcmCache(() => fcmCacheTaker.signal())
+      : () => {};
 
     // ── Local garbage collection: delete messages outside this device's window ───
     // The window is the store's own default, `deviceWindowMs()`: 5 years on a phone or desktop app,
@@ -2693,7 +2707,7 @@
       stopServingKeyGroupCommits();
       stopServingFollowerSends();
       stopForgettingHandedSeeds();
-      if (fcmPollTimer !== null) clearInterval(fcmPollTimer);
+      stopNativeFcmCache();
       clearInterval(gcTimer);
       stopForegroundHeartbeat();
       // The store outlives this component: a return it owed is nobody's now, and one still in the

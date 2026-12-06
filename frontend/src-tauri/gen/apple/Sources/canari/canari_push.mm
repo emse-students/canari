@@ -34,6 +34,10 @@ static NSString *const kFcmCacheFileName = @"fcm_message_cache.ndjson";
 /// name in CanariFirebaseMessagingService.appendReadWatermark.
 static NSString *const kReadWatermarkFileName = @"read_watermarks.ndjson";
 static const NSUInteger kMaxFcmCacheEntries = 50;
+/// The event the page takes the cache on once an entry is on disk (`NATIVE_FCM_CACHE_EVENT`,
+/// `fcmCacheSignal.ts`). Android twin: `FCM_CACHE_EVENT` in CanariFirebaseMessagingService.kt.
+static NSString *const kFcmCacheEvent = @"canari:fcm-cache";
+static void CanariTellPage(NSString *event, NSString *what);
 static const int kWelcomeRaceRetries = 3;
 static const useconds_t kWelcomeRaceRetryDelayUs = 1800000;
 /// The initials disc drawn when no avatar can be fetched - see CanariInitialsImagePath. Twins of
@@ -1422,6 +1426,9 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
   } @finally {
     [g_cacheLock unlock];
   }
+  // THE PAGE IS TOLD ONCE THE ENTRY IS ON DISK, and takes it then - no clock polls the file. A page
+  // not alive takes it at its login or next return. Android twin: `appendFcmCacheEntry`.
+  CanariTellPage(kFcmCacheEvent, @"push cache entry");
 }
 
 static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString *senderName,

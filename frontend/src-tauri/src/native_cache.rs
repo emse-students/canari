@@ -267,8 +267,8 @@ pub(crate) fn platform_key(b64: &str) -> Option<CacheKey> {
 /// failed creation (an iPhone whose Keychain refused, a process started before the first unlock)
 /// and is reported as such. Never cached across calls: a wipe can delete it under a live process.
 ///
-/// Reported on the TRANSITION, not on every read: `take_fcm_cache` asks on a poll, and one fact
-/// repeated every few seconds is a line its reader learns to skip ([`KeyPresence`]).
+/// Reported on the TRANSITION, not on every read: `take_fcm_cache` asks at every login, return and
+/// native write, and one fact repeated at each is a line its reader learns to skip ([`KeyPresence`]).
 #[cfg(mobile)]
 pub(crate) fn app_cache_key<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
