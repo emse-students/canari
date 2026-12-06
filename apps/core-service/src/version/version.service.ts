@@ -4,6 +4,7 @@ import { deployedVersion } from '../platform/deployed-version';
 import { deployBuild } from '../platform/deploy-build';
 import { publicRetention, type PublicRetention } from '../platform/retention';
 import type {
+  CallAnswerUnlockMode,
   CallsMode,
   CheckpointSkipMode,
   LivesMode,
@@ -68,6 +69,16 @@ export type AppVersionResponse = {
    */
   checkpointSkip: {
     mode: CheckpointSkipMode;
+  };
+  /**
+   * The server's switch for answering a call without the app lock
+   * (`platform_config.call_answer_unlock_mode`, owner decision of 2026-12-05): `on` lets a phone
+   * join a call answered on its native ring before the PIN or the fingerprint, the messages and the
+   * feed held behind the keypad until it is passed. NOTHING IS ENFORCED HERE - the lock is the
+   * client's own screen - so a client that cannot read the field stays `off`.
+   */
+  callAnswerUnlock: {
+    mode: CallAnswerUnlockMode;
   };
   /**
    * The server's switch for live replays (`platform_config.live_replays_mode`): `on` keeps a live
@@ -219,6 +230,7 @@ export class VersionService {
       },
       lives: { mode: platform.livesMode },
       checkpointSkip: { mode: platform.checkpointSkipMode },
+      callAnswerUnlock: { mode: platform.callAnswerUnlockMode },
       liveReplays: { mode: platform.liveReplaysMode },
       mail: { mode: platform.mailMode },
       push: { mode: platform.pushMode },

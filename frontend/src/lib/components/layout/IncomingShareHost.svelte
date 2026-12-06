@@ -36,9 +36,16 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { Conversation } from '$lib/types';
+  import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
 
+  // NEVER OVER A SESSION OPENED FOR A CALL (`appLockHeldForCall`): the picker lists every
+  // conversation, and the keypad is still up. The share stays pending and the picker opens once the
+  // lock is passed.
   const pickerOpen = $derived(
-    globalSession.isLoggedIn && incomingShare.pending !== null && incomingShare.target === null
+    globalSession.isLoggedIn &&
+      !appLockHeldForCall() &&
+      incomingShare.pending !== null &&
+      incomingShare.target === null
   );
 
   /** The suggestion the member picked in the share sheet, if any - a hint, not yet checked. */
@@ -72,7 +79,9 @@
       enabled: () => settings.shareSuggestionsEnabled,
       read: () => ({
         enabled: settings.shareSuggestionsEnabled,
-        signedIn: globalSession.isLoggedIn,
+        // A session opened for a call is not signed in for the share sheet: no conversation name
+        // leaves for the OS while the keypad is held over it.
+        signedIn: globalSession.isLoggedIn && !appLockHeldForCall(),
         conversationsReady: globalConvs.conversationSourcesSettled,
         conversations: () => globalConvs.conversations.entries(),
         currentUserId: globalSession.userId,

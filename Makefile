@@ -446,6 +446,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/ios-compile-job.test.mjs
 	@bash .github/scripts/swift-syntax.sh
 	@bash .github/scripts/tests/swift-syntax.test.sh
+	@bun .github/scripts/tests/testflight-build-present.test.mjs
 	@bun tools/app-store/submit.test.mjs
 	@bun tools/store-divergence/divergence.test.mjs
 	@bun tools/version-report/lib.test.mjs

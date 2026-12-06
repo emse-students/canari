@@ -371,6 +371,7 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(GestureBridge(), "canariGestures")
         webView.addJavascriptInterface(BackBridge(), "canariBack")
         webView.addJavascriptInterface(AudioBridge(), "canariAudio")
+        webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
         // The ongoing-call service (WP-C-BG-A) is declared in the main manifest since the calls flip;
@@ -720,6 +721,28 @@ class MainActivity : TauriActivity() {
         } catch (e: Exception) {
             Log.e("MainActivity", "canariAudio: reading the ringer mode failed", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
             -1
+        }
+    }
+
+    /**
+     * `window.canariDeviceLock`: whether the phone is UNLOCKED and this activity RESUMED right now -
+     * the fact the call-only unlock needs before it opens a session over a ringing call (owner
+     * decision of 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`).
+     * Read at the moment of the question: `KeyguardManager.isDeviceLocked` (false once the phone's
+     * own PIN, pattern or biometric was passed, or when the phone has no lock) and [isInForeground]
+     * (set in onResume, cleared in onPause - the activity on screen). A read that throws answers
+     * locked, logged: the call then waits for the app lock, as before.
+     */
+    private inner class DeviceLockBridge {
+        @JavascriptInterface
+        fun unlockedAndActive(): Boolean = try {
+            val locked = (getSystemService(KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceLocked
+            val resumed = isInForeground
+            Log.d("MainActivity", "canariDeviceLock: locked=$locked resumed=$resumed") // log-safe: two booleans of the keyguard and the lifecycle, no content
+            !locked && resumed
+        } catch (e: Exception) {
+            Log.e("MainActivity", "canariDeviceLock: reading the keyguard failed - answered locked", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
+            false
         }
     }
 

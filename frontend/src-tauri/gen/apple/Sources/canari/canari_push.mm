@@ -416,7 +416,24 @@ static bool CanariPushSecretStore(NSString *secret) {
 // backgrounded app. Measured on Android, where the code and the server behaviour are the same
 // (WP-NOTIF-1); this is the same defect in the mirrored implementation and is UNPROVEN on iOS
 // hardware - see check S in docs/wiki/device-verification.md.
+static NSString *CanariRetrievePushSecretLocked(void);
+
+// ONE READER AT A TIME. The adoption below reads the file, stores it, zeroes it and removes it: two
+// threads inside it at once (the CallKit answer's POST runs on a global queue since 2026-12-05,
+// beside the push paths) could see the zeroed bytes as a secret and store them. Serialised, the
+// second reader finds the file gone and reads the Keychain the first one just wrote.
 NSString *CanariRetrievePushSecret(void) {
+  static NSObject *lock = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    lock = [NSObject new];
+  });
+  @synchronized(lock) {
+    return CanariRetrievePushSecretLocked();
+  }
+}
+
+static NSString *CanariRetrievePushSecretLocked(void) {
   NSString *dir = CanariTauriDataDir();
   NSString *path =
       dir == nil ? nil : [dir stringByAppendingPathComponent:kPendingPushSecretFileName];
@@ -1910,6 +1927,44 @@ static void CanariMarkMembershipActive(CanariPushContext *ctx, NSString *secret,
   int status = 0;
   CanariHttpRequest(@"POST", url, secret, body, &status);
   NSLog(@"[CanariPush] markMembershipActive: HTTP %d group=%@", status, groupId);
+}
+
+/**
+ * Tells the server this user ANSWERED the ring of `callId` at the CallKit tap (`POST
+ * /api/mls/push/call-answered`, PushSecret: the app may be killed, and is behind the phone's lock and
+ * the app's). The server then holds the call for this user while they unlock and the app opens, past
+ * the ring window, for a bound (`CALL_ANSWER_JOIN_SEC`) - the late-answer fix of 2026-12-05 (calls.md,
+ * "Answering without the app lock"). Android twin: postCallAnswered in CanariFirebaseMessagingService.kt.
+ *
+ * SENT ONCE, NEVER QUEUED: the page still joins on the pending accept as before, and a lost POST costs
+ * only the hold past the window. Blocking (a POST): call it off the main queue.
+ */
+static void CanariPostCallAnswered(NSString *groupId, NSString *callId) {
+  CanariPushContext *ctx = CanariLoadPushContext();
+  NSString *secret = CanariRetrievePushSecret();
+  if (ctx == nil || secret == nil) {
+    NSLog(@"[CanariCallKit] WARN answer call=%@: push context or secret absent - the answer reaches "
+          @"the server only when the app joins",
+          callId);
+    return;
+  }
+  NSURL *url = [NSURL
+      URLWithString:[NSString stringWithFormat:@"%@/api/mls/push/call-answered", ctx.baseUrl]];
+  NSDictionary *payload = @{
+    @"userId" : ctx.userId,
+    @"deviceId" : ctx.deviceId,
+    @"groupId" : groupId,
+    @"callId" : callId
+  };
+  NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+  int status = 0;
+  CanariHttpRequest(@"POST", url, secret, body, &status);
+  if (status == 200 || status == 201) {
+    NSLog(@"[CanariCallKit] answer call=%@: HTTP %d - the server holds the answer", callId, status);
+  } else {
+    NSLog(@"[CanariCallKit] WARN answer call=%@: HTTP %d - the server holds no answer", callId,
+          status);
+  }
 }
 
 static void CanariFetchWelcomeBundle(NSString *queuedMessageId, CanariPushContext *ctx,
@@ -4397,6 +4452,14 @@ static void CanariHandOverCallsToPage(NSString *why) {
            atomically:YES];
   }
   [action fulfill];
+
+  // The answer reaches the server AT THE TAP, not when the page joins after the unlock (the
+  // late-answer fix of 2026-12-05): off the main queue, as a blocking POST must be.
+  if (groupId.length > 0 && callId.length > 0) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      CanariPostCallAnswered(groupId, callId);
+    });
+  }
 
   // ANSWERED WITH THE APP ALREADY ACTIVE (the PIN gate in front, rung by CallKit because the page
   // held no socket): no `didBecomeActive` will follow, so the handover runs now - after the file is

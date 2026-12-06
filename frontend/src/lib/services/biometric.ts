@@ -118,6 +118,19 @@ export class BiometricService {
   }
 
   /**
+   * Raises the OS biometric sheet and resolves once the person is proven present; rejects on a
+   * cancel or a failure. Used to pass the keypad held over a session opened for a call
+   * (`stores/callAnswerUnlock.svelte.ts`): that session already holds its key, so the proof is the
+   * whole of the unlock - the same presence the prompted keystore read asks, without a second read.
+   */
+  static async provePresence(): Promise<void> {
+    await authenticate(m.auth_keystore_prompt_unlock_reason(), {
+      ...biometricPromptOptions(),
+      title: m.auth_keystore_prompt_unlock_title(),
+    });
+  }
+
+  /**
    * Returns `true` when the user previously opted into biometric unlock.
    *
    * Does NOT verify that a key actually exists in the keystore - use

@@ -1508,6 +1508,16 @@ async function serveIfLeading(): Promise<boolean> {
   return true;
 }
 
+/**
+ * Whether this document runs in a single-instance Tauri webview, where the election always answers
+ * `leader` ({@link runElection}). Exported so a reader that must act BEFORE the login runs the
+ * election (the native call-answer drain at a cold start) reads the same rule instead of waiting for
+ * an election nobody has started yet.
+ */
+export function isSingleWebviewRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 async function runElection(log: (msg: string) => void): Promise<boolean> {
   electionLog = log;
   // Single-tab environments (Tauri desktop, service workers without BroadcastChannel)
@@ -1518,7 +1528,7 @@ async function runElection(log: (msg: string) => void): Promise<boolean> {
   }
 
   // Tauri environments (desktop/mobile) are single-instance webviews and should always be leader.
-  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+  if (isSingleWebviewRuntime()) {
     decide('leader');
     return true;
   }
