@@ -5856,6 +5856,7 @@
   "reels_carousel_prev": "Previous photo or video",
   "reels_carousel_next": "Next photo or video",
   "reels_carousel_position": "{index} of {total}",
+  "reels_carousel_counter": "{index}/{total}",
   "reels_viewer_load_error": "The next CanaReels could not be loaded.",
   "reels_viewer_crashed": "CanaReels ran into an error and were closed.",
   "reels_rail_label": "CanaReel actions",

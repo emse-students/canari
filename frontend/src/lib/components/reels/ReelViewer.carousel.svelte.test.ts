@@ -185,6 +185,19 @@ describe('a carousel page in the reel viewer', () => {
     expect(dots.getAttribute('role')).toBe('img');
   });
 
+  it('shows the position as a "3/9" counter beside the dots, and moves it with a swipe', async () => {
+    const { swipe } = await render();
+    const counter = () =>
+      document.querySelector('[data-reel-carousel-counter]')?.textContent?.trim();
+    expect(counter()).toBe('1/3');
+    await swipe(-200, 0);
+    expect(counter()).toBe('2/3');
+    // Stop at the edge: a swipe past the last media does not wrap to the first.
+    await swipe(-200, 0);
+    await swipe(-200, 0);
+    expect(counter()).toBe('3/3');
+  });
+
   /** A tap on a grid's video in the feed opens full screen on THAT video (owner, 2026-11-10). */
   it('opens on the media it was asked for, the tapped video playing', async () => {
     const { current, players } = await render(1);

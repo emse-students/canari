@@ -48,7 +48,7 @@ import { segmentCiphertextRange } from '$lib/mediaSegmented';
 import {
   fullScreenMediaKindOf,
   fullScreenMediaListOf,
-  fullScreenPageOf,
+  viewerPageOf,
   type FullScreenMediaKind,
 } from './fullScreenPost';
 import { captureReelPoster, reelPosterUrl } from './reelPosters.svelte';
@@ -70,7 +70,7 @@ export interface AheadPage {
 
 /** The page `post` opens on in the viewer (`mediaIndex`: a carousel's remembered media), or `null`. */
 export function aheadPageOf(post: PostEntity, mediaIndex: number): AheadPage | null {
-  const page = fullScreenPageOf(post);
+  const page = viewerPageOf(post);
   if (page === null || page === 'replay') return null;
   const list = fullScreenMediaListOf(post);
   const media = list[page === 'carousel' ? Math.min(Math.max(0, mediaIndex), list.length - 1) : 0];

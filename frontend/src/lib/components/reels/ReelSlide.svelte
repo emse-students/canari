@@ -85,7 +85,7 @@
     fullScreenMediaKindOf,
     fullScreenMediaListOf,
     fullScreenMediaOf,
-    fullScreenPageOf,
+    viewerPageOf,
   } from '$lib/reels/fullScreenPost';
   import { carouselMediaRole } from '$lib/reels/reelViewerNav';
   import { GESTURE } from '$lib/utils/viewerGestures';
@@ -167,7 +167,7 @@
    * or a conversation built it) is drawn as a reel - the page it was before photos joined - and
    * said once in the log below.
    */
-  const page = $derived(fullScreenPageOf(post) ?? 'reel');
+  const page = $derived(viewerPageOf(post) ?? 'reel');
   /** The reader's own reaction on the post, which the rail's heart draws. */
   const readerReaction = $derived((rail && post.reactions?.[rail.readerId]) || null);
 
@@ -316,7 +316,7 @@
    * seam. Once per row, as above.
    */
   $effect(() => {
-    if (active && fullScreenPageOf(post) === null && !reportedOutOfRule.has(post.id)) {
+    if (active && viewerPageOf(post) === null && !reportedOutOfRule.has(post.id)) {
       reportedOutOfRule.add(post.id);
       console.error(
         `[reel-viewer] post ${post.id} is neither a reel nor one picture or video - the server listed a row the client keeps out`
@@ -375,21 +375,30 @@
            margins undo the block's side padding so the row is centred on the MEDIA, not on the
            room the rail leaves; the dots are far narrower than that room. Pointer-transparent. -->
       <div
-        class="pointer-events-none mb-2 -ml-4 flex shrink-0 justify-center gap-1 self-stretch {showRail
+        class="pointer-events-none mb-2 -ml-4 flex shrink-0 items-center justify-center gap-2 self-stretch {showRail
           ? '-mr-16'
           : '-mr-4'}"
         role="img"
         aria-label={m.reels_carousel_position({ index: visibleIndex + 1, total: panes.length })}
         data-reel-carousel-dots
       >
-        {#each panes as _pane, i (i)}
-          <span
-            class="size-1.5 rounded-full drop-shadow-sm {i === visibleIndex
-              ? 'bg-white'
-              : 'bg-white/40'}"
-            data-reel-carousel-dot={i === visibleIndex ? 'current' : ''}
-          ></span>
-        {/each}
+        <!-- DISPLAY ONLY (owner, 2026-11-26): the position is shown, a swipe or an arrow moves it. -->
+        <span class="flex gap-1" aria-hidden="true">
+          {#each panes as _pane, i (i)}
+            <span
+              class="size-1.5 rounded-full drop-shadow-sm {i === visibleIndex
+                ? 'bg-white'
+                : 'bg-white/40'}"
+              data-reel-carousel-dot={i === visibleIndex ? 'current' : ''}
+            ></span>
+          {/each}
+        </span>
+        <span
+          class="text-2xs font-semibold text-white tabular-nums drop-shadow-sm"
+          aria-hidden="true"
+          data-reel-carousel-counter
+          >{m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}</span
+        >
       </div>
     {/if}
     <div class="flex min-w-0 shrink-0 items-center gap-2">

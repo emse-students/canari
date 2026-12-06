@@ -61,7 +61,7 @@
   } from '$lib/reels/reelViewerNav';
   import {
     fullScreenMediaListOf,
-    fullScreenPageOf,
+    viewerPageOf,
     isLandscapeVideo,
     visibleMediaOf,
   } from '$lib/reels/fullScreenPost';
@@ -232,7 +232,7 @@
 
   /** The media position of a page: its visible media out of how many (1 off a carousel). */
   function mediaPositionOf(post: PostEntity | undefined): MediaPosition {
-    if (!post || fullScreenPageOf(post) !== 'carousel') return { index: 0, count: 1 };
+    if (!post || viewerPageOf(post) !== 'carousel') return { index: 0, count: 1 };
     const count = fullScreenMediaListOf(post).length;
     return { index: Math.min(list.mediaIndexById[post.id] ?? 0, count - 1), count };
   }

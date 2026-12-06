@@ -1158,6 +1158,10 @@ the lead's, taken 2026-11-06, reversible.
   Recents" switch). Being in the block's flow they rise with "Voir plus" and never meet the rail or the
   player's line; the visible one lit, named "2 sur 5" for
   assistive tech (`reels_carousel_position`).
+- **A "3/9" counter** (owner, 2026-11-26) sits beside the dots in the same row
+  (`reels_carousel_counter`); the dots stay display-only. A post opened from its own card in the
+  feed draws ALL its pictures and videos here, past the list's cap of ten
+  ([posts](posts.md#several-media-square-cells-and-a-n-past-four-2026-10-05)).
 - **The visible media is kept PER POST** for the viewer's life (`mediaIndexById`): a post scrolled
   away and back opens where the reader left it.
 - **What plays.** `ReelMediaPane` owns what used to be the slide's media half (download, player,
