@@ -637,8 +637,19 @@ Before, the service was recreated in place and every call being set up in those 
     room that never paired (`P2pRoom::hand_off`, `paired_once` false, decided under the room's lock)
     leaves the table. Each PRESENT seat is sent a `Joined` whose `resume_token` is a HAND-OFF token -
     a room token like chat-delivery-service's (same room, user, group, the room's `max_seats`, mode
-    `p2p`, claim `handoff: true`, no `seat`), valid for the seat grace - and its socket is closed.
-    Its record ends `handed-off` (expected).
+    `p2p`, claim `handoff: true`, no `seat`), whose `exp` is the seat grace - checked with
+    jsonwebtoken's default 60 s leeway like every room token, so accepted up to grace + 60 s, 120 s
+    by default - and its socket is closed. Its record ends `handed-off` (expected).
+  - **The process leaves only once every handed-off socket was told** (review of #4487, M1). Taking
+    a seat out of the table is not telling its socket: the `Joined` and the Close are only QUEUED,
+    and a drain counting the tables alone let the process exit and drop them - a bare close, a
+    resume with the OLD seat token, `call-over`, under a log saying `handed-off`. So each told seat
+    is counted in `AppState::handing_off` before its record is closed `handed-off`, and its socket
+    loop uncounts it on exit, once it has written what was queued; the drain predicate is rooms +
+    p2p rooms + that count. `CallLedger::end` lets one cause win, so a socket that ended at the same
+    moment is uncounted by the hand-off instead: exactly one decrement either way. A seat whose
+    `Joined` cannot be queued (no token, a full or closed queue) is NOT taken out: it stays in its
+    room, which drains in place, and the line says so.
   - The client needs no new code: `CallService.ts` keeps the token of the LAST `Joined`, and a socket
     that drops after its room was joined is resumed with it, on its 1 s first rung. The deploy moved
     the traffic before the SIGTERM, so that `Join` lands on the new replica, which seats it AFRESH
@@ -653,19 +664,24 @@ Before, the service was recreated in place and every call being set up in those 
     unpaired room (its socket already gone) cannot be told where to go: logged `nothing can tell it
     where to go` at `warn`, its resume answered `call-over` as before.
   - A drained replica leaves sooner: an unpaired room no longer holds it to Docker's kill.
-  - **What it does not close.** A GROUP call answered in the ~1 s the handed-off caller takes to
-    re-join reads `others: 0` and ends as answered into an empty room
-    ([the entry](../backlog.d/p3-a-group-call-answered-while-its-caller-is-handed-off-ends-as-empty.md)).
-    A 1:1 callee just waits for its `PeerReady`.
+  - **What it does not close.** The window opens at the TAKE-OUT, not at the SIGTERM: the deploy
+    moves the list (`infrastructure/lib/rolling.sh`), reads the old replica quiet, and only then
+    stops it, and the caller re-joins on its 1 s first rung after that - a few seconds per release.
+    A GROUP call answered on the new replica inside it reads `others: 0` and ends as answered into
+    an empty room ([the entry](../backlog.d/p3-a-group-call-answered-while-its-caller-is-handed-off-ends-as-empty.md)).
+    A 1:1 callee just waits for its `PeerReady`, and pairs when the caller arrives.
   - Pinned by `p2p::tests` (`a_room_that_never_paired_is_handed_off_whole`, `..._paired_once_is_not_handed_off`,
-    `an_away_seat_of_an_unpaired_room_is_named_apart`) and, on the real binary with two replicas in
-    turn (`tests/p2p_signalling.rs`, unix, CI): `a_caller_ringing_across_a_release_is_paired_on_the_next_replica`
-    (the token is refused to another user), `a_callee_answering_before_the_handed_off_caller_returns_is_paired_with_it`,
-    `a_handed_off_mesh_room_keeps_its_cap`. The browser e2e harness (`e2e/run.mjs`) drives its own
+    `an_away_seat_of_an_unpaired_room_is_named_apart`, `a_seat_that_cannot_be_told_stays_and_its_room_drains_in_place`)
+    and, on the real binary with two replicas in turn (`tests/p2p_signalling.rs`, unix, CI):
+    `a_caller_ringing_across_a_release_is_paired_on_the_next_replica` (the token is refused to
+    another user), `a_callee_answering_before_the_handed_off_caller_returns_is_paired_with_it`,
+    `a_handed_off_mesh_room_keeps_its_cap`, `every_handed_off_socket_is_told_before_the_process_leaves`
+    (20 callers, each told before its Close, every record before `Drained`; it failed 2 runs in 3 with the count
+    taken out of the drain) and `a_join_after_the_sweep_hands_its_room_off_at_once`. The browser e2e harness (`e2e/run.mjs`) drives its own
     page, not `CallService.ts`, so a case there would prove the harness page's resume, not the app's:
     the app's half is a reading on dev.
 - **The old replica leaves by a proof, not a clock** (`src/drain.rs`): SIGTERM closes the listener
-  (`with_graceful_shutdown`), then the process waits until `rooms` and `p2p_rooms` are both empty and
+  (`with_graceful_shutdown`), then the process waits until `rooms` and `p2p_rooms` are both empty, and no handed-off socket is still being told, and
   exits. The log says `Draining: N room(s) still open` when it first reads one and each time the count
   changes, then `Drained: no room is open, exiting`. Unit tests: `drain::tests`. Said plainly: on a replica that carries a live call the proof is rarely reached before Docker's 10 s stop kills the process - a p2p seat whose socket drops waits `CALL_P2P_SEAT_GRACE_SEC` (60 s) for its device, so its room stays open longer than the deploy waits. The drain is exact for an IDLE replica (it exits at once, and a replica carrying only ringing calls is idle once it handed them off) and a bound for a busy one; a paired call then resumes on the new replica and is answered `call-over`. `drain::tests` and `a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room` (`tests/p2p_signalling.rs`, unix, CI) pin it.
 - Its healthcheck carries `start_interval: 2s` (the old replica leaves when the new one is `healthy`).

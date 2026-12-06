@@ -16,3 +16,9 @@ other device after the deploy moved the list. Expected: the call connects. The r
 and `session end ... disposition=handed-off`, then `Drained`; the new one logs `carried over from a
 replica that left before the room paired`, then `p2p paired`. The caller's log shows `signalling
 WebSocket closed` then `signalling resumed on attempt 1`.
+
+**Closing reading 2 (dev, the 1:1 straddle).** Same, but answer on the callee BETWEEN the take-out
+and the caller's re-join: right after the deploy log shows the call-service list moved, before the
+old replica's `stop requested`. Expected: the callee's `Joined` says `others=0` and it waits; the
+caller is handed off, re-joins, and the new replica logs `p2p paired` with the CALLEE as initiator
+(it arrived first); the call connects.

@@ -293,6 +293,10 @@ struct AppState {
     /// the flag, and the sweep takes the write side to set it, so every room seated here is either
     /// seen by the sweep or hands itself off - never neither.
     draining: std::sync::RwLock<bool>,
+    /// Handed-off seats whose socket task has not ended yet: their hand-off `Joined` and Close may
+    /// still be on the way. Counted in the drain, so the process never leaves before them - a
+    /// seat out of the room table is not a socket that has been told ([`p2p_hand_off`]).
+    handing_off: std::sync::atomic::AtomicUsize,
 }
 
 struct Room {
@@ -1063,6 +1067,7 @@ async fn main() -> anyhow::Result<()> {
         upgrade_origins,
         refused_origins: log_repeat::RepeatCounter::new(256),
         draining: std::sync::RwLock::new(false),
+        handing_off: std::sync::atomic::AtomicUsize::new(0),
     });
 
     // Background task: evict rooms idle for more than 30 minutes.
@@ -1091,7 +1096,7 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     info!("The listener is closed; waiting for the open rooms");
     drain::wait_until_drained(
-        || state.rooms.len() + state.p2p_rooms.len(),
+        || state.rooms.len() + state.p2p_rooms.len() + state.handing_off.load(Ordering::SeqCst),
         std::time::Duration::from_millis(500),
     )
     .await;
@@ -1476,6 +1481,15 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
             "[call] socket closed peer={} without joining a room",
             peer_id
         ),
+    }
+    // A handed-off seat's socket has now written everything queued to it: the drain may count it
+    // out ([`hand_seat_off`]).
+    if session
+        .ledger
+        .as_ref()
+        .is_some_and(|l| l.disposition() == Some(Disposition::HandedOff))
+    {
+        state.handing_off.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -2541,8 +2555,10 @@ fn sign_room_claims(
 /// Mints the HAND-OFF token of a seat of a room that never paired: a room token like
 /// chat-delivery-service's - same room, user, group, the room's cap, mode p2p - which the replica
 /// that replaces this one seats afresh. It grants nothing the holder's own room token had not
-/// granted. It lives as long as an away seat would have waited for its device (the seat grace):
-/// the client's resume ladder runs inside it, and past it the hand-off is over by the same bound.
+/// granted. Its `exp` is the seat grace - as long as an away seat would have waited for its
+/// device - and `authorize_join` checks it with jsonwebtoken's default 60 s leeway, the one every
+/// room token gets, so it is accepted up to grace + 60 s (120 s by default). The client's resume
+/// ladder (its last attempt at +55 s) runs well inside either bound.
 fn mint_hand_off_token(
     state: &Arc<AppState>,
     room_id: &str,
@@ -2584,7 +2600,7 @@ fn mint_hand_off_token(
 fn p2p_hand_off(state: &Arc<AppState>, room_id: &str) -> bool {
     let mut taken = None;
     let removed = state.p2p_rooms.remove_if(room_id, |_, room| {
-        taken = room.hand_off();
+        taken = room.hand_off(|peer, max_seats| hand_seat_off(state, room_id, peer, max_seats));
         room.is_empty()
     });
     let Some(handed) = taken else {
@@ -2599,28 +2615,68 @@ fn p2p_hand_off(state: &Arc<AppState>, room_id: &str) -> bool {
             room_id, gone.peer_id
         );
     }
-    for peer in handed.present {
-        peer.ledger.end(Disposition::HandedOff);
-        let Some(token) = mint_hand_off_token(state, room_id, &peer, handed.max_seats) else {
-            p2p_send(&peer.tx, SignalMessage::Shutdown, room_id, &peer.peer_id);
-            continue;
-        };
-        info!(
-            "[call] p2p hand-off room={} peer={} seats={} - its socket is closed with a token for the next replica",
-            room_id, peer.peer_id, handed.max_seats
+    if handed.kept > 0 {
+        warn!(
+            "[call] p2p hand-off room={}: {} seat(s) could not be told and drain in place - their resume will be answered call-over",
+            room_id, handed.kept
         );
+    }
+    handed.handed > 0
+}
+
+/// Tells ONE present seat where to go, under its room's lock (only `try_send`): its hand-off
+/// `Joined`, then `Shutdown`. Returns whether the seat leaves the room.
+///
+/// THE ORDER IS THE PROOF. (1) The `Joined` is queued first: if it cannot be (no token, a full or
+/// closed queue), the seat stays and its room drains in place, the record untouched. (2) The seat
+/// is counted in [`AppState::handing_off`] BEFORE its record is closed `handed-off`, and the socket
+/// loop uncounts it on exit when its record says so: `CallLedger::end` lets exactly one cause win,
+/// so a socket that ended meanwhile (its own cause won) is uncounted here instead - one decrement
+/// either way, and the process cannot drain before a counted socket has written what it queued.
+fn hand_seat_off(state: &Arc<AppState>, room_id: &str, peer: &P2pPeer, max_seats: usize) -> bool {
+    let Some(token) = mint_hand_off_token(state, room_id, peer, max_seats) else {
+        return false;
+    };
+    let joined = SignalMessage::Joined {
+        room_id: room_id.to_string(),
+        resume_token: Some(token),
         // No `others`: this replica no longer states the room, the next one will at the re-join.
-        p2p_send(
-            &peer.tx,
-            SignalMessage::Joined {
-                room_id: room_id.to_string(),
-                resume_token: Some(token),
-                others: None,
-            },
+        others: None,
+    };
+    if let Err(reason) = p2p::deliver(&peer.tx, joined) {
+        warn!(
+            "[call] p2p hand-off joined NOT queued room={} peer={}: {} - the seat drains in place",
             room_id,
-            &peer.peer_id,
+            peer.peer_id,
+            reason.as_str()
         );
-        p2p_send(&peer.tx, SignalMessage::Shutdown, room_id, &peer.peer_id);
+        return false;
+    }
+    state.handing_off.fetch_add(1, Ordering::SeqCst);
+    if !peer.ledger.end(Disposition::HandedOff) {
+        state.handing_off.fetch_sub(1, Ordering::SeqCst);
+        info!(
+            "[call] p2p hand-off room={} peer={}: its socket ended first ({}) - nothing to tell",
+            room_id,
+            peer.peer_id,
+            peer.ledger
+                .disposition()
+                .map_or("no record", Disposition::as_str)
+        );
+        return true;
+    }
+    info!(
+        "[call] p2p hand-off room={} peer={} seats={} - its socket is closed with a token for the next replica",
+        room_id, peer.peer_id, max_seats
+    );
+    if let Err(reason) = p2p::deliver(&peer.tx, SignalMessage::Shutdown) {
+        // The token is queued: whenever this socket ends, its client re-joins the next replica.
+        warn!(
+            "[call] p2p hand-off shutdown NOT queued room={} peer={}: {} - the socket ends by itself, its token still seats it on the next replica",
+            room_id,
+            peer.peer_id,
+            reason.as_str()
+        );
     }
     true
 }

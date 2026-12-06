@@ -68,6 +68,22 @@ impl Service {
         .await
         .unwrap_or_else(|_| panic!("the service never logged a line with {parts:?}"))
     }
+
+    /// How many lines logged so far contain every one of `parts`, and the index of the first line
+    /// containing `last` - to assert that the first were all logged BEFORE it.
+    #[cfg(unix)]
+    fn count_before(&self, parts: &[&str], last: &str) -> (usize, usize) {
+        let log = self.log.lock().unwrap();
+        let end = log
+            .iter()
+            .position(|l| l.contains(last))
+            .unwrap_or_else(|| panic!("the service never logged {last:?}"));
+        let n = log[..end]
+            .iter()
+            .filter(|l| parts.iter().all(|p| l.contains(p)))
+            .count();
+        (n, end)
+    }
 }
 
 impl Drop for Service {
@@ -1691,8 +1707,13 @@ async fn ringing_caller_handed_off(room: &str) -> String {
     assert!(handed.get("others").is_none(), "{handed}");
     old.logged(&["stop requested", "1 p2p room(s) that never paired"])
         .await;
-    old.logged(&["session end", "disposition=handed-off"]).await;
     old.logged(&["Drained"]).await;
+    assert_eq!(
+        old.count_before(&["session end", "disposition=handed-off"], "Drained")
+            .0,
+        1,
+        "the handed-off socket ends before the process does"
+    );
     exits_cleanly(&mut old).await;
     handed["resume_token"]
         .as_str()
@@ -1786,4 +1807,74 @@ async fn a_handed_off_mesh_room_keeps_its_cap() {
     joined(&mut bob, room).await;
     assert_eq!(until(&mut alice, "PeerReady").await["initiator"], true);
     assert_eq!(until(&mut bob, "PeerReady").await["initiator"], false);
+}
+
+/// THE DRAIN WAITS FOR THE TELLING (review M1 of #4487): a seat out of the room table is not a
+/// socket that has been told. Many ringing callers are handed off at once; EVERY one receives its
+/// hand-off `Joined` before its Close, and the process logs `Drained` only after every handed-off
+/// socket wrote its record. Counting only the room table, the process left as soon as the tables
+/// were empty and dropped sockets whose `Joined` was still queued - a bare close, a resume with the
+/// old seat token, `call-over`.
+#[cfg(unix)]
+#[tokio::test]
+async fn every_handed_off_socket_is_told_before_the_process_leaves() {
+    const CALLERS: usize = 20;
+    let mut old = start().await;
+    let mut sockets = Vec::new();
+    for i in 0..CALLERS {
+        let room = format!("told-{i}");
+        let user = format!("caller{i}");
+        let mut ws = join(&old, &user, &room).await;
+        joined(&mut ws, &room).await;
+        sockets.push(ws);
+    }
+
+    sigterm(&old);
+    for (i, ws) in sockets.iter_mut().enumerate() {
+        let frames = frames_until_closed(ws).await;
+        assert!(
+            matches!(frames.as_slice(), [f] if f["type"] == "Joined" && f["resume_token"].is_string()),
+            "caller {i} was closed without its hand-off: {frames:?}"
+        );
+    }
+    old.logged(&["Drained"]).await;
+    let (records, _) = old.count_before(&["session end", "disposition=handed-off"], "Drained");
+    assert_eq!(
+        records, CALLERS,
+        "every handed-off socket ends before the process does"
+    );
+    exits_cleanly(&mut old).await;
+}
+
+/// A socket opened BEFORE the listener closed may still `Join` after the sweep: the `draining`
+/// lock makes that room hand itself off at once - its ordinary `Joined`, then the hand-off
+/// `Joined`, then the Close. A paired call keeps the replica up meanwhile, as it would on a release.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_join_after_the_sweep_hands_its_room_off_at_once() {
+    let mut svc = start().await;
+    let (mut alice, _, mut bob, _) = paired(&svc, "kept-room").await;
+    let mut carol = connect(&svc, "carol").await;
+
+    sigterm(&svc);
+    svc.logged(&["stop requested"]).await;
+    send(
+        &mut carol,
+        json!({ "type": "Join", "room_id": "late-room", "room_token": room_token("carol", "late-room"), "mode": "p2p" }),
+    )
+    .await;
+    let frames = frames_until_closed(&mut carol).await;
+    let [first, handed] = frames.as_slice() else {
+        panic!("the Joined, then the hand-off, then the Close: {frames:?}")
+    };
+    assert_eq!(first["type"], "Joined", "{first}");
+    assert_eq!(first["others"], 0, "{first}");
+    assert_eq!(handed["type"], "Joined", "{handed}");
+    assert!(handed.get("others").is_none(), "{handed}");
+    assert!(handed["resume_token"].is_string(), "{handed}");
+
+    alice.close(None).await.expect("close alice's socket");
+    bob.close(None).await.expect("close bob's socket");
+    svc.logged(&["Drained"]).await;
+    exits_cleanly(&mut svc).await;
 }
