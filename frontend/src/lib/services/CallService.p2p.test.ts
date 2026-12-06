@@ -94,6 +94,9 @@ const server = {
   tokenHold: null as Promise<void> | null,
   /** The `max_seats` claim the room tokens carry: set = a GROUP call (WP-GC2). */
   seats: null as number | null,
+  /** The successive `waitMs` answers of `answered-on-ring` (late-answer fix); empty = nobody. */
+  answeredOnRing: [] as (number | null)[],
+  answeredOnRingStatus: 200,
 };
 /** The order in which the service talked to the server (`api:<path>`) and to the group (`mls`). */
 const order: string[] = [];
@@ -121,6 +124,8 @@ vi.mock('$lib/utils/apiFetch', () => ({
       );
     if (url.includes('/api/calls/ice-servers'))
       return json({ iceServers: ICE, turn: server.iceTurn }, server.iceStatus);
+    if (url.includes('/api/calls/answered-on-ring'))
+      return json({ waitMs: server.answeredOnRing.shift() ?? null }, server.answeredOnRingStatus);
     if (url.includes('/api/calls/ring-end')) return json({});
     if (url.includes('/api/calls/ring')) return json({ rang: 1 }, server.ringStatus);
     return json({});
@@ -668,6 +673,8 @@ beforeEach(() => {
   server.ringHold = null;
   server.tokenHold = null;
   server.seats = null;
+  server.answeredOnRing = [];
+  server.answeredOnRingStatus = 200;
   workerAnswers.groupKeys = null;
   workerAnswers.added = [];
   FakeTransform.made = [];
@@ -864,6 +871,29 @@ describe('a peer-to-peer call, client side', () => {
       await vi.advanceTimersByTimeAsync(server.ringTimeoutMs);
       expect(pc.closed).toBe(true);
       expect(get(service.callState)).not.toBe('calling');
+    });
+
+    it('a callee who answered on the native ring holds the ring for the time the server says, then it is missed', async () => {
+      const { service, pc } = await ringingCaller();
+      server.answeredOnRing = [30_000, null];
+      await vi.advanceTimersByTimeAsync(server.ringTimeoutMs);
+      expect(get(service.callState)).toBe('calling');
+      expect(pc.closed).toBe(false);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(get(service.callState)).toBe('calling');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get(service.callState)).not.toBe('calling');
+      expect(pc.closed).toBe(true);
+      expect(order.filter((o) => o === 'api:/api/calls/answered-on-ring')).toHaveLength(2);
+    });
+
+    it('a failed answered-on-ring read is no answer: the call ends missed', async () => {
+      const { service, pc } = await ringingCaller();
+      server.answeredOnRing = [30_000];
+      server.answeredOnRingStatus = 503;
+      await vi.advanceTimersByTimeAsync(server.ringTimeoutMs);
+      expect(get(service.callState)).not.toBe('calling');
+      expect(pc.closed).toBe(true);
     });
 
     it('the callee declines (its hangup)', async () => {

@@ -11,6 +11,7 @@ import { Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import {
   PlatformConfig,
+  type CallAnswerUnlockMode,
   type CallRelay,
   type CallsMode,
   type CheckpointSkipMode,
@@ -61,6 +62,7 @@ export type PlatformConfigPublic = {
   livesMode: LivesMode;
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
+  callAnswerUnlockMode: CallAnswerUnlockMode;
   liveReplaysMode: LiveReplaysMode;
   mailMode: MailMode;
   groupCallsMode: GroupCallsMode;
@@ -97,6 +99,7 @@ const DEFAULT_ROW: PlatformConfig = {
   livesMode: 'off',
   pushMode: 'full',
   checkpointSkipMode: 'off',
+  callAnswerUnlockMode: 'off',
   liveReplaysMode: 'off',
   mailMode: 'off',
   groupCallsMode: 'off',
@@ -333,6 +336,16 @@ export class PlatformService implements OnModuleInit {
       }
       changes.checkpointSkipMode = dto.checkpointSkipMode;
     }
+    if (dto.callAnswerUnlockMode !== undefined) {
+      // Whether a call answered on the native ring joins before the app lock is passed turns on it -
+      // what the lock means on every phone - so who moved it, and when, is a warn line.
+      if (dto.callAnswerUnlockMode !== row.callAnswerUnlockMode) {
+        this.logger.warn(
+          `callAnswerUnlockMode ${row.callAnswerUnlockMode} -> ${dto.callAnswerUnlockMode} by=${by}`
+        );
+      }
+      changes.callAnswerUnlockMode = dto.callAnswerUnlockMode;
+    }
     if (dto.liveReplaysMode !== undefined) {
       // Whether the lives started from now on are kept three days turns on it - a retention the
       // register and the privacy policy describe - so who moved it, and when, is a warn line.
@@ -394,7 +407,7 @@ export class PlatformService implements OnModuleInit {
     this.configInFlight = null;
     const saved = await this.repo.findOneOrFail({ where: { id: 1 } });
     this.logger.debug(
-      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} liveReplaysMode=${saved.liveReplaysMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
+      `Platform config updated fields=${Object.keys(changes).join(',') || 'none'} maintenance=${saved.maintenanceEnabled} minClient=${saved.minClientVersion} paymentProvider=${saved.paymentProvider} callsMode=${saved.callsMode} livesMode=${saved.livesMode} pushMode=${saved.pushMode} checkpointSkipMode=${saved.checkpointSkipMode} callAnswerUnlockMode=${saved.callAnswerUnlockMode} liveReplaysMode=${saved.liveReplaysMode} mailMode=${saved.mailMode} groupCallsMode=${saved.groupCallsMode} callRelay=${saved.callRelay} retention=${RETENTION_SETTINGS.map((setting) => `${setting.key}:${saved[setting.key]}`).join(',')}`
     );
     // Media-service HOLDS the durations it stamps (it has no database): told after the save, it
     // re-reads them. Best-effort and logged; the save stands either way.
@@ -489,6 +502,7 @@ function toPublic(row: PlatformConfig): PlatformConfigPublic {
     livesMode: row.livesMode,
     pushMode: row.pushMode,
     checkpointSkipMode: row.checkpointSkipMode,
+    callAnswerUnlockMode: row.callAnswerUnlockMode,
     liveReplaysMode: row.liveReplaysMode,
     mailMode: row.mailMode,
     groupCallsMode: row.groupCallsMode,

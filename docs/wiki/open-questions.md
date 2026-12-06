@@ -781,6 +781,13 @@ Journaling them would need a fourth peer set (the community's moderators) and a 
 does not have. Not reversible cheaply once rows exist, so it waits for the owner: should a community's
 own moderation leave a trace its co-moderators read?
 
+## May a call be answered without the app lock? (RESOLVED 2026-12-05, principle 1)
+
+Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
+the phone's own unlock still required (option B, not B')
+([decision 12](decisions/owner-decisions-of-2026-12-05.md); how it is built:
+[calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 
 Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):

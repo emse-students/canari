@@ -9,8 +9,11 @@ import {
   Logger,
   BadRequestException,
   HttpCode,
+  Req,
 } from '@nestjs/common';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
+import { PUSH_SECRET_DEVICE, PUSH_SECRET_USER, PushSecretGuard } from '../guards/push-secret.guard';
+import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
 import { CallsService, type RingEndReason } from '../services/calls.service';
 import { sanitizeQueryValue } from '../utils/sanitize';
 
@@ -127,6 +130,54 @@ export class CallsController {
         ? body.reason
         : 'cancelled';
     return this.callsService.endRing(userId, safeGroupId, safeCallId, reason);
+  }
+
+  /**
+   * An answer given ON THE NATIVE RING of a phone, posted at the TAP by the native code (Android's
+   * full-screen ring, iOS CallKit): the app may still be killed, or behind the phone's lock and the
+   * app's, so the device proves itself with its PushSecret (`PushSecretGuard`, first; then counted per
+   * user), never a session. The answer then holds the call for this user while they unlock and the
+   * app opens - `CallsService.noteAnswerOnRing`, the late-answer fix of 2026-12-05.
+   */
+  @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
+  @Post('mls/push/call-answered')
+  @HttpCode(200)
+  async callAnsweredOnRing(
+    @Req() req: Record<string, unknown>,
+    @Body() body: { groupId?: unknown; callId?: unknown }
+  ): Promise<{ joinBy: number }> {
+    // THE PROVEN USER, never the body's: `PushSecretGuard` wrote the user whose PushSecret it
+    // verified (lowercased), first on this route.
+    const proven = req[PUSH_SECRET_USER];
+    const provenDevice = req[PUSH_SECRET_DEVICE];
+    if (typeof proven !== 'string' || proven === '' || typeof provenDevice !== 'string') {
+      this.logger.error(
+        '[call] ring answer: no proven user or device on a PushSecret route - refused'
+      );
+      throw new BadRequestException('No proven user');
+    }
+    const userId = sanitizeQueryValue(proven, 'userId');
+    const deviceId = sanitizeQueryValue(provenDevice, 'deviceId');
+    const safeGroupId = sanitizeQueryValue(String(body?.groupId ?? ''), 'groupId');
+    const safeCallId = sanitizeQueryValue(String(body?.callId ?? ''), 'callId');
+    return this.callsService.noteAnswerOnRing(userId, deviceId, safeGroupId, safeCallId);
+  }
+
+  /**
+   * The caller's question when its ring window closes with nobody in the room: is a callee who
+   * answered on the ring still on the way? `{ waitMs }` or `{ waitMs: null }` (then it is missed).
+   */
+  @UseGuards(HeaderAuthGuard)
+  @Get('calls/answered-on-ring')
+  async answeredOnRing(
+    @Query('groupId') groupId: string,
+    @Query('roomId') roomId: string,
+    @Headers('x-user-id') userId?: string
+  ): Promise<{ waitMs: number | null }> {
+    if (!userId) throw new BadRequestException('Missing X-User-Id header');
+    const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
+    const safeRoomId = sanitizeQueryValue(roomId, 'roomId');
+    return this.callsService.answeredOnRing(userId, safeGroupId, safeRoomId);
   }
 
   /**
