@@ -2233,6 +2233,22 @@ reconfiguration is in flight (the Mail gate opens a few hundred ms after load, t
 drawing), and `setBadge('mail')` reached a 4-tab bar, refused with `unknown tab id: mail` once per cold
 start. The effect iterates the ids `configureTabBar` last answered (`configuredIds`), and that answer
 re-runs it for the new tab.
+**The places are read ONCE per configuration, and a rebuild is decided from what the bar HOLDS**
+(2026-12-06, iPhone 12, `1.9.0-alpha.2`). `configure()` read `places` three times across its awaits -
+for the glyphs, for the items, for each item's glyph - and the Mail gate opens 157-320 ms into a cold
+start, when `/api/version` answers. Opening while the glyphs drew left `icons.mail` undefined: a
+`TypeError`, and the web bar for the session (`the native tab bar could not be configured`, four
+times in the in-app log between 2026-12-01 and 12-04). Opening between the mount's read and
+`native` was swallowed by the rebuild effect, which took its FIRST value as the mount's own and
+recorded the five ids as configured: four tabs for the session, no Mail badge (seen after a cold
+start from a notification). Now `configureOnce` takes the list once and draws, offers and records
+that one list; `configure` runs ONE pass at a time (a pass asked for meanwhile is owed and runs
+after, so two answers can never land out of order) and loops while `places` differs from
+`configuredIds`; and the rebuild effect compares `places` with `configuredIds`, never with a value
+it saw first. The visible 4-then-5 rebuild of every cold start remains - the gate is `off` until the
+live answer - and is its own entry, [mail mode at cold start](../backlog.d/native-tab-bar-mail-mode-at-cold-start.md).
+Android has no native bar: `BottomNav` draws `places` in one synchronous `{#each}`, so there is no
+second read to disagree with the first.
 
 **Nothing here has run on an iPhone.** `NativeTabBar.svelte.test.ts` pins what Canari ASKS of the
 plugin (mocked); `ios.yml`'s dispatch compiles the Swift; how the bar LOOKS, where the reserve

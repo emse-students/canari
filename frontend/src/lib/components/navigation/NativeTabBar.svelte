@@ -7,7 +7,7 @@
 <script lang="ts">
   import { internalPath } from '$lib/utils/internalPath';
   import { resolve } from '$app/paths';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -19,7 +19,7 @@
     setBadge,
     type TabSelectedListener,
   } from '@sosweetham/tauri-plugin-system-components-api';
-  import { mobileNavPlaces, resolveActivePlaceId } from '$lib/navigation/places';
+  import { mobileNavPlaces, resolveActivePlaceId, type AppPlace } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
   import { placeBadge } from '$lib/navigation/placeBadge.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
@@ -85,11 +85,13 @@
    * said light while the DOM said dark, the dark glyphs were filed as light, and switching to light
    * found "light" already drawn and redrew nothing - the resting glyphs stayed `#e4e6eb` on the light
    * bar until a relaunch (iPhone 12, 2026-10-01). Light -> dark worked because both agreed.
+   *
+   * THE LIST IS THE CALLER'S, never re-read here: `configure` takes `places` ONCE and draws, offers
+   * and records that one list - see {@link configureOnce}.
    */
-  async function drawIcons() {
+  async function drawIcons(list: readonly AppPlace[]) {
     const normal = classColorHex(TAB_ICON_CLASSES.normal);
     const selected = classColorHex(TAB_ICON_CLASSES.selected);
-    const list = places;
     const colours = `${normal}/${selected}/${list.map((p) => p.id).join(',')}`;
     if (iconsDrawnIn === colours) return;
     const drawn: typeof icons = {};
@@ -118,21 +120,27 @@
   let configuredIds = $state<string[]>([]);
 
   /**
-   * (Re)configures the bar: the places, both states of their glyphs in the CURRENT theme's colours,
-   * and the current selection - and no `tint`, so the bar's glass keeps its own colour. Idempotent
-   * on the plugin side - it updates the mounted bar in place.
+   * ONE configuration of the bar: the places, both states of their glyphs in the CURRENT theme's
+   * colours, and the current selection - and no `tint`, so the bar's glass keeps its own colour.
+   * Idempotent on the plugin side - it updates the mounted bar in place.
+   *
+   * `places` IS READ ONCE, and that one list is drawn, offered and recorded as {@link configuredIds}.
+   * It used to be read three times across the awaits (the glyphs, the items, the glyph lookup): the
+   * Mail gate opening while the glyphs drew left `icons.mail` undefined, a TypeError, and the web
+   * bar for the session (iPhone 12, 2026-12-01 to 12-04, four times in the in-app log).
    */
-  async function configure() {
-    await drawIcons();
-    const active = activePlaceId;
+  async function configureOnce() {
     const list = places;
+    await drawIcons(list);
+    const drawn = icons;
+    const active = activePlaceId;
     await configureTabBar({
       items: list.map((p) => ({
         id: p.id,
         title: '',
-        image: icons[p.id].normal,
+        image: drawn[p.id].normal,
         // The Canari patch (`patches/tauri-plugin-system-components`): the selected state's bitmap.
-        selectedImage: icons[p.id].selected,
+        selectedImage: drawn[p.id].selected,
       })),
       selectedId: list.some((p) => p.id === active) ? (active ?? undefined) : undefined,
     });
@@ -140,6 +148,50 @@
     configuredIds = list.map((p) => p.id);
     Log.d('NativeTabBar', `configured: ${configuredIds.join(',')}`);
     configurations++;
+  }
+
+  /** The place ids the bar SHOULD offer, as one comparable key. */
+  const wantedKey = $derived(places.map((p) => p.id).join(','));
+
+  /** The configuration in flight: a second asker joins it rather than racing it to the plugin. */
+  let configuring: Promise<void> | null = null;
+  /** A configuration was asked for while one ran (the theme changed): one more pass is owed. */
+  let configurationOwed = false;
+
+  /**
+   * (Re)configures the bar, ONE pass at a time, until what it holds is what it should offer.
+   *
+   * Serialised: two passes racing to the plugin could answer out of order and leave the OLDER list
+   * recorded as held. A pass asked for meanwhile is owed and run after the current one; and a pass
+   * that returns with `places` moved under it (the Mail gate opened or shut while the plugin
+   * answered) is followed by another, decided from {@link configuredIds} - what the bar HOLDS - so
+   * no window between the read and the answer can lose a change. It terminates: each pass records
+   * the list it read, and the loop runs again only while that list is not the current one.
+   */
+  function configure(): Promise<void> {
+    if (configuring) {
+      configurationOwed = true;
+      Log.d('NativeTabBar', 'a configuration is in flight - one more pass is owed after it');
+      return configuring;
+    }
+    configuring = (async () => {
+      try {
+        do {
+          configurationOwed = false;
+          await configureOnce();
+          if (!configurationOwed && wantedKey !== configuredIds.join(',')) {
+            Log.d(
+              'NativeTabBar',
+              `places moved while configuring (${configuredIds.join(',')} -> ${wantedKey}) - again`
+            );
+            configurationOwed = true;
+          }
+        } while (configurationOwed && !destroyed);
+      } finally {
+        configuring = null;
+      }
+    })();
+    return configuring;
   }
 
   const activePlaceId = $derived(resolveActivePlaceId(page.url.pathname));
@@ -255,20 +307,17 @@
     void selectTab(active).catch(logFailure('select'));
   });
 
-  // The places changed (the Mail tab's gate opened or shut): the bar is configured again. The first
-  // run is the mount's own configuration.
-  let configuredFor: string | null = null;
+  // The places differ from what the bar HOLDS (the Mail tab's gate opened or shut): configured again.
+  // Compared with `configuredIds`, never with the first value this effect saw - that value belonged
+  // to no configuration, and a gate opening between the mount's read and `native` was recorded as
+  // already configured: four tabs for the session (iPhone 12, `1.9.0-alpha.2`). A change during a
+  // pass is the pass's own to catch (`configure`), so this only acts once the bar is native.
   $effect(() => {
-    const ids = places.map((p) => p.id).join(',');
-    if (nativeTabBar.status !== 'native') return;
-    if (configuredFor === null) {
-      configuredFor = ids;
-      return;
-    }
-    if (configuredFor === ids) return;
-    configuredFor = ids;
-    Log.d('NativeTabBar', `places changed (${ids}) - reconfiguring`);
-    void configure().catch(logFailure('re-place'));
+    const wanted = wantedKey;
+    const held = configuredIds.join(',');
+    if (nativeTabBar.status !== 'native' || wanted === held) return;
+    Log.d('NativeTabBar', `places (${wanted}) differ from the bar's (${held}) - reconfiguring`);
+    untrack(() => void configure().catch(logFailure('re-place')));
   });
 
   // The theme decides both colours (the text colour, and `accent-icon`), so a theme

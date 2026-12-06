@@ -73,8 +73,8 @@ const HIDE = 'plugin:system-components|hide_tab_bar';
 const callsOf = (command: string) => core.invoke.mock.calls.filter(([c]) => c === command);
 
 /** Lets the plugin's answers and the effects they trigger settle. */
-async function settle() {
-  for (let i = 0; i < 6; i++) {
+async function settle(rounds = 6) {
+  for (let i = 0; i < rounds; i++) {
     await tick();
     await Promise.resolve();
   }
@@ -110,6 +110,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ unregister: vi.fn().mockResolvedValue(undefined) });
   modalWebLayer.covering = false;
+  mailGate.open.value = false;
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
@@ -199,6 +200,84 @@ describe('NativeTabBar', () => {
     expect(plugin.setBadge).toHaveBeenCalledWith('mail', '');
     mailGate.open.value = false;
     await settle();
+  });
+
+  describe('the places are read ONCE per configuration (iPhone 12, 1.9.0-alpha.2)', () => {
+    /** Enough rounds for a second pass: ten glyphs drawn, the plugin's answers, the listeners. */
+    const PASS = 40;
+    /** The ids of every `configureTabBar` call, in order. */
+    const configuredLists = () =>
+      plugin.configureTabBar.mock.calls.map(([o]) =>
+        (o as { items: { id: string }[] }).items.map((i) => i.id)
+      );
+
+    it('the Mail gate opening while the mount configures ends with five tabs', async () => {
+      let answer!: () => void;
+      plugin.configureTabBar.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve))
+      );
+      await mountBar({ visible: true });
+      mailGate.open.value = true;
+      await settle();
+      answer();
+      await settle(PASS);
+
+      expect(nativeTabBar.status).toBe('native');
+      expect(configuredLists().at(-1)).toContain('mail');
+      expect(configuredLists().at(-1)).toHaveLength(MOBILE_NAV_PLACES.length + 1);
+    });
+
+    it('the Mail gate opening while the glyphs draw is no TypeError, and ends with five tabs', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      let drawn!: () => void;
+      const held = new Promise<void>((resolve) => (drawn = resolve));
+      const draw = icons.lucideIconPng.getMockImplementation()!;
+      icons.lucideIconPng.mockImplementationOnce(async (icon: unknown, color: string) => {
+        await held;
+        return draw(icon, color);
+      });
+      await mountBar({ visible: true });
+      mailGate.open.value = true;
+      await settle();
+      drawn();
+      await settle(PASS);
+
+      expect(error).not.toHaveBeenCalled();
+      expect(nativeTabBar.status).toBe('native');
+      expect(configuredLists().at(-1)).toContain('mail');
+      expect(configuredLists().at(-1)).toHaveLength(MOBILE_NAV_PLACES.length + 1);
+      error.mockRestore();
+    });
+
+    it('the Mail gate closing while configuring ends with four tabs', async () => {
+      mailGate.open.value = true;
+      let answer!: () => void;
+      plugin.configureTabBar.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve))
+      );
+      await mountBar({ visible: true });
+      expect(configuredLists()[0]).toContain('mail');
+      mailGate.open.value = false;
+      await settle();
+      answer();
+      await settle(PASS);
+
+      expect(configuredLists().at(-1)).toEqual(MOBILE_NAV_PLACES.map((p) => p.id));
+    });
+
+    it('rebuilds nothing while the list the bar holds is the one it should offer', async () => {
+      await mountBar({ visible: true });
+      expect(plugin.configureTabBar).toHaveBeenCalledTimes(1);
+      // Opened and shut again before any effect ran: the list ends where the bar already is.
+      mailGate.open.value = true;
+      mailGate.open.value = false;
+      await settle();
+      route.page.url = new URL('https://canari.emse.fr/chat');
+      await settle();
+      route.page.url = new URL('https://canari.emse.fr/posts');
+
+      expect(plugin.configureTabBar).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('redraws for light after a dark start the store learnt only after the first draw', async () => {
