@@ -1810,7 +1810,27 @@ The procedure, on the bench Mi 9T, with an idle mailbox:
    compare it with the page's 60 s waits; repeat step 5 for it too.
 7. Write every reading here. The hint's "battery" line is believed only once they exist.
 
-**The numbers are owed.** No reading has been taken yet.
+**The readings of 2026-12-06** (lead, Mi 9T, 1.9.0-alpha.4, idle mailbox). The unplug was SIMULATED
+(`adb shell dumpsys battery unplug`): the phone stayed physically on USB at 100 %, so the estimated
+mAh read 0 and is NOT a measurement. What the readings compare is the app's activity:
+
+| Window (1 h) | Canari uid CPU | Wi-Fi rx / tx | Wi-Fi wakeups | Wakelocks | Foreground service |
+| --- | --- | --- | --- | --- | --- |
+| switch **off** (09:26-10:26 UTC) | 1.9 s | 424 KB / 112 KB | 8 | none | none |
+| switch **on** (10:37-11:37 UTC) | 4.1 s | 24 KB / 21 KB | 18 | none | `MailWatchService`, the whole hour |
+
+- **Doze (step 5): PASS.** `deviceidle force-idle` at 11:37 UTC; a mail sent at about 11:47 UTC was
+  read by `NativeMailWatcher` at 11:47:31 UTC (delta read, one notification posted) inside forced
+  deep idle.
+- **Lot 4b (step 6): FAILED, fixed after.** The swipe from Recents KILLED the process on this phone
+  and the watch stopped: the restarted service got the dead process's `PageGone` in OFF and ignored
+  it ([the fix](#as-built---lot-4b-the-native-android-watcher), `ResumeLost`). **Owed: lot 4b again on
+  the Mi 9T after the next alpha** - swipe the app away, then read `PageGone in OFF (armed=true, suspended=false) ->
+  ResumeLost` and either `in the foreground: the native mail watch keeps its connection` (a mail sent
+  then is notified) or `startForeground refused (<code>)` (the platform refuses a background restart
+  on this phone: write which here).
+- **Owed: a real mAh reading**, which needs the phone off USB (the owner's hand, or a wireless adb
+  session).
 
 ### Tests
 
@@ -1928,11 +1948,50 @@ page's own watcher, is gone with the page's background watch).
 | Event | OFF | NATIVE |
 | --- | --- | --- |
 | the page armed the copy and hands the watch over (`native`) | NATIVE if armed and on screen; off screen, resumed at the next `onResume` | `PageGone` below |
-| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | ignored | ignored while a native run is alive; else NATIVE again if armed, else leave |
-| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed | ignored |
-| a return on screen with the watch held (`Redraw`) | ignored | notification redrawn in the app's language |
+| the page lets go (activity destroyed, task removed, a new document's `page`, a `native` while held) | NATIVE if armed, not suspended, and this process never started a run (`ResumeLost`: the holder died with it pending, below); else ignored | ignored while a native run is alive; else NATIVE again if armed and not suspended, else leave |
+| boot, an update, a restart of the killed process, a return on screen with nobody watching (`Resume`) | NATIVE if armed and not suspended | ignored |
+| a return on screen with the watch held (`Redraw`) | NATIVE if armed, not suspended, and this process never started a run (`ResumeLost`); else ignored | notification redrawn in the app's language |
 | the native run ends by itself (that run's id: an earlier run's end is ignored) | ignored | leave |
 | the copy is forgotten (`forget`, done: copy erased, runs joined) | ignored | leave |
+
+**A watch held by a process that died is resumed, whichever command the restart delivers first
+(1.9.0-alpha.4, Mi 9T).** On MIUI a swipe from Recents KILLS the process: the dying process's
+`onTaskRemoved` had sent `PageGone` (a no-op while its native run was alive), the system restarted
+the sticky service in a new process, and - because a start command was still pending - delivered
+that `PageGone` INSTEAD of the null intent a sticky restart otherwise gets. The table answered OFF +
+`PageGone` with "ignored", so nothing watched although a copy was sealed (`dumpsys activity
+services`: no `MailWatchService`). Only a process HOLDING the watch sends `PageGone` or `Redraw`
+(`stopForPageGone` sends nothing in OFF), so such a command reaching a process that never started a
+native run (`currentRun == 0`, run ids start at 1) with a copy sealed is the dead holder's: the
+effect is `ResumeLost`, which enters the foreground with the resume text and starts the native
+watcher, exactly what the null intent's `Resume` does. A process that held the watch and LEFT it
+(`currentRun` set) answered for itself, so its own late `PageGone` stays ignored - no resume loop. A
+`NativeEnded` or `Forgotten` pending at the death ends nothing more: ignored.
+
+**No command resumes a SUSPENDED copy** (review of #4507). A run that ended unavailable or crashed
+writes the suspension mark BEFORE its `NativeEnded`, so a swipe that kills the process in that window
+delivers a `PageGone` with the copy suspended: `ResumeLost` requires armed AND not suspended, and so
+do the null intent's `Resume` (and `resumeIfArmed` at boot or an update, which does not even ask) and
+a NATIVE `PageGone` with no run left (it leaves). Only the page's next arm clears the mark. **Run ids
+are persisted** (`NativeMailWatcher.nextRunId`, a counter in the app's preferences starting at 1), so
+they never repeat across processes: a dead process's `NativeEnded` delivered to the restarted service
+can never carry the id of a run the new process started and end it by accident (with per-process ids
+from 1, the dead run 1 and the new run 1 matched). On a phone that keeps
+the process at a swipe, the service is still NATIVE with its run alive and `PageGone` is ignored, as
+before. The same field log read `n in OFF (armed=true) -> t`: the service logged
+`javaClass.simpleName`, which R8 renames in a release build; it now logs `logName`, a name spelled
+out per command and effect.
+
+**Whether the restarted service may enter the foreground is the platform's answer.** On Android
+12+ a foreground start from the background is refused unless an exemption applies, and
+`onTaskRemoved` is not one of the documented exemptions - but it needs none on a phone that keeps
+the process (the service already holds the foreground). After a kill the start happens in the
+restarted service, from the background, for `ResumeLost` and for the null intent's `Resume` alike;
+whether the platform lets a sticky restart re-enter is not settled by its documentation. The
+service does not guess: a refusal is caught in `enterForegroundOnly`, classified
+(`classifyStartRefusal`) and logged at error level, and the next return on screen resumes the watch
+(`onAppOnScreen`, from the sealed copy). The lot 4b reading on the Mi 9T (Android 16) is what says
+which answer that phone gives.
 
 #### Android: the sealed copy decides who watches (1.8.4-alpha.6)
 

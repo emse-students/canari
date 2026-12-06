@@ -25,6 +25,7 @@ import fr.emse.canari.mail.decideHandToNative
 import fr.emse.canari.mail.redrawWanted
 import fr.emse.canari.mail.resumeOnScreen
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.logName
 import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.push.throwableSite
 
@@ -52,7 +53,11 @@ import fr.emse.canari.push.throwableSite
  * by [CanariBootReceiver] at boot (after the first unlock: `BOOT_COMPLETED` only, never
  * `LOCKED_BOOT_COMPLETED` - the sealed copy is in credential-encrypted storage) and after an update,
  * and the system restarts it after killing the process (`START_STICKY` whenever a copy is armed; a restart's null
- * intent is a [MailWatchCommand.Resume]). [decideMailWatch] is the whole table.
+ * intent is a [MailWatchCommand.Resume]; a command still pending when the process died - the
+ * `PageGone` of a swipe from Recents that kills it, MIUI - is delivered INSTEAD of that null intent,
+ * and resumes the watch the same way, [fr.emse.canari.mail.MailWatchEffect.ResumeLost]). Such a start
+ * from the background is the platform's to allow (Android 12+): a refusal is logged at error level,
+ * classified, and the next return on screen resumes ([onAppOnScreen]). [decideMailWatch] is the whole table.
  */
 class MailWatchService : Service() {
     companion object {
@@ -98,16 +103,38 @@ class MailWatchService : Service() {
          * from `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` is one Android allows for `specialUse`.
          */
         fun resumeIfArmed(context: Context, why: String) {
-            if (MailWatchVault.armed(context) == null) {
+            val copy = MailWatchVault.armed(context)
+            if (copy == null) {
                 Log.d(TAG, "resume ($why): nothing sealed - none resumed")
+                return
+            }
+            // The table ignores a suspended copy too; not asking spares a foreground entered only to leave.
+            if (MailWatchVault.suspended(context, copy.userId)) {
+                Log.i(TAG, "resume ($why): the sealed copy is suspended - none resumed until the page arms again")
                 return
             }
             try {
                 context.startForegroundService(intentFor(context, MailWatchCommand.Resume(resumeSpec(context))))
                 Log.i(TAG, "resume ($why): the native watch is asked for")
             } catch (e: Exception) {
-                Log.e(TAG, "resume ($why) refused: ${e.javaClass.simpleName}")
+                Log.e(TAG, "resume ($why) refused (${startRefusalCode(e)}): ${e.javaClass.simpleName}") // log-safe: a classified refusal code and a class name
             }
+        }
+
+        /**
+         * The classified code of a refused foreground start ([classifyStartRefusal]): the ONE spelling
+         * every refusal line of this service logs and the page is told.
+         */
+        private fun startRefusalCode(e: Exception): String {
+            val offScreenKind = e is SecurityException ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException)
+            return classifyStartRefusal(offScreenKind, MainActivity.isInForeground).code
+        }
+
+        /** Whether a sealed copy is there, and whether it is suspended - the table's two durable facts. */
+        private fun copyFacts(context: Context): Pair<Boolean, Boolean> {
+            val copy = MailWatchVault.armed(context) ?: return false to false
+            return true to MailWatchVault.suspended(context, copy.userId)
         }
 
         /** The intent carrying [command] - the ONE encoding of a command, read back by [commandFrom]. */
@@ -162,7 +189,7 @@ class MailWatchService : Service() {
                         app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
                         Log.i(TAG, "the page handed the watch to the native watcher")
                     } catch (e: IllegalStateException) {
-                        Log.e(TAG, "ERROR: hand to native refused: ${e.javaClass.simpleName} - resumed at the next return on screen")
+                        Log.e(TAG, "ERROR: hand to native refused (${startRefusalCode(e)}): ${e.javaClass.simpleName} - resumed at the next return on screen") // log-safe: a classified refusal code and a class name
                     }
                 }
             })
@@ -192,7 +219,7 @@ class MailWatchService : Service() {
                     app.startForegroundService(intentFor(app, MailWatchCommand.Resume(resumeSpec(app))))
                     Log.i(TAG, "back on screen with a copy sealed and nobody watching - the native watch resumes")
                 } catch (e: IllegalStateException) {
-                    Log.e(TAG, "ERROR: the on-screen resume was refused: ${e.javaClass.simpleName}")
+                    Log.e(TAG, "ERROR: the on-screen resume was refused (${startRefusalCode(e)}): ${e.javaClass.simpleName}") // log-safe: a classified refusal code and a class name
                 }
             })
         }
@@ -229,9 +256,9 @@ class MailWatchService : Service() {
             if (!running) stopSelf(startId)
             return stickiness()
         }
-        val armed = MailWatchVault.armed(this) != null
-        val effect = decideMailWatch(mode, command, armed, currentRun, NativeMailWatcher.running)
-        Log.i(TAG, "${command.javaClass.simpleName} in $mode (armed=$armed) -> ${effect.javaClass.simpleName}") // log-safe: an enum mode, a boolean and class names
+        val (armed, suspended) = copyFacts(this)
+        val effect = decideMailWatch(mode, command, armed, suspended, currentRun, NativeMailWatcher.running)
+        Log.i(TAG, "${command.logName} in $mode (armed=$armed, suspended=$suspended) -> ${effect.logName}") // log-safe: an enum mode, two booleans and fixed names
         if (command is MailWatchCommand.Resume && mode == MailWatchMode.OFF && effect !is MailWatchEffect.EnterForeground) {
             // A Resume arrives through startForegroundService (boot, update, a sticky restart): the
             // service MUST enter the foreground before it may leave, or the system kills the app
@@ -246,6 +273,12 @@ class MailWatchService : Service() {
                 drawnLocale = appLocaleTag(this)
             }
             MailWatchEffect.HandToNative -> if (!startNative()) leave("the page holds the watch", startId)
+            // Off screen this start may be refused (Android 12+ background start): `enterForegroundOnly`
+            // logs the classified refusal at error level and the next return on screen resumes.
+            MailWatchEffect.ResumeLost -> {
+                Log.w(TAG, "the process that held the mail watch is gone (${command.logName} pending at its death) - resumed from the sealed copy") // log-safe: a fixed command name
+                enterForeground(resumeSpec(this), startId)
+            }
             is MailWatchEffect.Leave -> leave(effect.reason, startId)
             is MailWatchEffect.Ignore -> {
                 Log.i(TAG, "ignored: ${effect.reason}")
@@ -281,9 +314,9 @@ class MailWatchService : Service() {
 
     /** A native end [startNative] could not deliver as a command: decided by the same table, here. */
     private fun nativeEndedUndelivered(run: Long, reason: String) {
-        val armed = MailWatchVault.armed(this) != null
-        val effect = decideMailWatch(mode, MailWatchCommand.NativeEnded(reason, run), armed, currentRun, NativeMailWatcher.running)
-        Log.i(TAG, "undelivered NativeEnded in $mode -> ${effect.javaClass.simpleName}") // log-safe: an enum mode and a class name
+        val (armed, suspended) = copyFacts(this)
+        val effect = decideMailWatch(mode, MailWatchCommand.NativeEnded(reason, run), armed, suspended, currentRun, NativeMailWatcher.running)
+        Log.i(TAG, "undelivered NativeEnded in $mode -> ${effect.logName}") // log-safe: an enum mode and a fixed name
         if (effect is MailWatchEffect.Leave) leave(effect.reason, null)
     }
 
@@ -312,11 +345,9 @@ class MailWatchService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
             )
         } catch (e: Exception) {
-            val offScreenKind = e is SecurityException ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException)
-            val refusal = classifyStartRefusal(offScreenKind, MainActivity.isInForeground)
-            Log.e(TAG, "startForeground refused (${refusal.code}): ${e.javaClass.simpleName}")
-            MailWatchBridge.emit("failed", refusal.code)
+            val code = startRefusalCode(e)
+            Log.e(TAG, "startForeground refused ($code): ${e.javaClass.simpleName}")
+            MailWatchBridge.emit("failed", code)
             stopSelf(startId)
             return false
         }
@@ -334,7 +365,9 @@ class MailWatchService : Service() {
     /**
      * The user swiped the app away: the page - and so the watcher - went with the task. Routed like
      * a gone page ([stopForPageGone]): on the ops thread, the page's hold released first, then the
-     * table decides (a removed task IS a gone page: one command, `PageGone`).
+     * table decides (a removed task IS a gone page: one command, `PageGone`). Where the swipe also
+     * kills the process (MIUI), that `PageGone` reaches the restarted service in OFF and resumes the
+     * watch ([fr.emse.canari.mail.MailWatchEffect.ResumeLost]).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
