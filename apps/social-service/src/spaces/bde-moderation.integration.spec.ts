@@ -237,7 +237,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         "userId" varchar(255) NOT NULL, permissions integer NOT NULL DEFAULT 0);
       CREATE TABLE association_calendar_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "associationId" uuid NOT NULL);
       CREATE TABLE users (id varchar(255) PRIMARY KEY, campus varchar, cursus jsonb, posts text[] NOT NULL DEFAULT '{}');
-      CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255), "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16), "reachSpaces" jsonb,
+      CREATE TABLE posts (id uuid PRIMARY KEY, kind varchar(16), "authorId" varchar(255), "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16), "reachSpaces" jsonb,
         comments jsonb, "scheduledAt" timestamptz);
       CREATE TABLE lives (id uuid PRIMARY KEY, "broadcasterId" varchar(255) NOT NULL,
         "associationId" uuid);
@@ -251,6 +251,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       CREATE TABLE live_chat_reported_lines ("reportId" uuid PRIMARY KEY, "liveId" uuid NOT NULL,
         "liveAssociationId" uuid, "liveBroadcasterId" varchar(255));
       CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
+        "recipientId" varchar, type varchar NOT NULL DEFAULT '', "actorId" varchar,
+        "actorName" varchar, meta jsonb,
         "commentId" varchar(255), text varchar NOT NULL);
       -- A community's members and roles, as production stores them: two simple-array columns of
       -- comma-separated text. The report regulators read them for a reported nickname (2026-12-01).
@@ -1551,7 +1553,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         // The bell forgets the removed reply and blanks the tombstoned root's preview.
         const bell = (
           await client.query(
-            `SELECT "commentId", text FROM post_notifications WHERE "postId" = $1 ORDER BY "commentId"`,
+            `SELECT "commentId", text FROM post_notifications
+              WHERE "postId" = $1 AND type <> 'moderation_notice' ORDER BY "commentId"`,
             [post]
           )
         ).rows;
@@ -1843,6 +1846,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
 
     beforeAll(async () => {
       await client.query(`DELETE FROM moderation_journal`);
+      await client.query(`DELETE FROM post_notifications`);
       // A second moderator of each place, and two holders of the club's bureau.
       const peers: [string, string, number][] = [
         ['seMod2', A.bdeSe, MODERATE],
@@ -1916,6 +1920,84 @@ maybe('BDE moderation scope against PostgreSQL', () => {
          VALUES ('seStudent', 'seMod', 'bde-moderator', 'old bio', 'insult'),
                 ('gaStudent', 'admin', 'platform-admin', 'old bio', 'insult')`
       );
+    });
+
+    it('tells the person acted on WHICH PLACE acted - never who - for each notifying act, and says nothing for the others (decision 14)', async () => {
+      const notices = (
+        await client.query(
+          `SELECT "recipientId", "postId", type, "actorId", "actorName", text, meta
+             FROM post_notifications ORDER BY id`
+        )
+      ).rows;
+      const told = notices.map((n) => [
+        n.recipientId,
+        n.meta.action,
+        n.meta.placeKind,
+        n.meta.placeName,
+      ]);
+      expect(told).toEqual([
+        // seMod hid seStudent's post: the BDE that governs the student's space.
+        ['seStudent', 'hidden', 'bde', 'bdeSe'],
+        // gaMod muted gaStudent, with a reason code.
+        ['gaStudent', 'muted', 'bde', 'bdeGa'],
+        // instMod hid a post in the institution's name: the institution, not a BDE.
+        ['seStudent', 'hidden', 'institution', 'instSe'],
+        // The platform admin muted pdisStudent: the platform, no name.
+        ['pdisStudent', 'muted', 'platform', null],
+      ]);
+      expect(notices[1].text).toBe('spam');
+      expect(notices[1].meta.reason).toBe('spam');
+      expect(notices[0].meta.openable).toBe(true);
+      // THE RED LINE, asserted on the stored rows: nothing names the person who acted.
+      for (const n of notices) {
+        expect(n.type).toBe('moderation_notice');
+        expect(n.actorId).toBe('');
+        expect(n.actorName).toBe('');
+        const stored = JSON.stringify(n);
+        for (const actor of ['seMod', 'gaMod', 'instMod', 'admin', 'someone']) {
+          expect(stored).not.toContain(actor);
+        }
+      }
+      // No notice for an unmask, an unmute, nor a place owner's or an author's silent hide of a comment.
+    });
+
+    it("a moderator's removal of a comment tells the comment's WRITER, never the post's author, and never the actor (decision 14)", async () => {
+      // In a transaction rolled back: the journal and the bell stay as the other tests read them.
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'comment_removed',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'comment', id: 'cm-se', postId: P.clubSePost },
+          reason: 'harassment: said more',
+          // The writer, the actor (never told of their own act), and nobody.
+          told: ['gaStudent', 'seMod', null],
+        });
+        const rows = (
+          await client.query(
+            `SELECT "recipientId", "postId", text, meta FROM post_notifications
+              WHERE meta->>'subject' = 'comment'`
+          )
+        ).rows;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          recipientId: 'gaStudent',
+          postId: P.clubSePost,
+          text: 'harassment',
+          meta: {
+            action: 'deleted',
+            subject: 'comment',
+            placeKind: 'bde',
+            placeName: 'bdeSe',
+            reason: 'harassment',
+            note: 'said more',
+            openable: false,
+          },
+        });
+      } finally {
+        await client.query('ROLLBACK');
+      }
     });
 
     it('stores the place the act was taken for, and the capacity it was taken in', async () => {

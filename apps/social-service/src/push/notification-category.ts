@@ -116,6 +116,7 @@ export const NOTIFICATION_TYPE_CATEGORY: Readonly<Record<NotificationType, strin
   live_suspended: null,
   live_withdrawn: null,
   live_reinstated: null,
+  moderation_notice: null,
   form_paid_over_capacity: 'forms',
   // No push at all (`cash-reminder.ts`): nothing chat-delivery files, so no category governs it.
   form_cash_expiring: null,
@@ -204,6 +205,7 @@ export const BELL_ROW_GATE: Readonly<Record<NotificationType, string | null>> = 
   live_suspended: null,
   live_withdrawn: null,
   live_reinstated: null,
+  moderation_notice: null,
   form_paid_over_capacity: null,
   form_cash_expiring: null,
   form_waitlist_promoted: null,

@@ -71,7 +71,7 @@ import {
 import { promoCutoffFor } from '../common/promo-visibility';
 import { blockedAuthorSql, blockedUserIdsFor } from '../common/blocked-user-ids';
 import { SUGGESTED_POSTS_MAX, suggestedPostIds } from './suggested-posts';
-import { readPostOpenVerdict } from './post-openable';
+import { readPostOpenVerdict, type PostOpenVerdict } from './post-openable';
 import { readReplayRowFacts, type ReplayRowFacts } from '../lives/replay-row-facts';
 import { pageComments, type CommentOrder } from './comment-page';
 import { CommentIdentityService } from './comment-identity';
@@ -3082,16 +3082,29 @@ export class PostsService {
       throw new NotFoundException('Post not found');
     }
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
-    const blockedIds = await this.assertOpenable(
+    // THE ONE PURE READ that opens a post moderation hid to the person whose content it is, read-only
+    // (decision 14): every write route asks `assertOpenable` without `readOwnHidden` and keeps its 403.
+    const verdict = await this.openVerdict(
       post,
-      { viewerId: opts?.viewerId, allowHidden, isGlobalAdmin: opts?.isGlobalAdmin === true },
+      {
+        viewerId: opts?.viewerId,
+        allowHidden,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+        readOwnHidden: true,
+      },
       'READ_OR_REACT'
     );
-    return this.serveToReader(
+    const served = await this.serveToReader(
       post,
       { viewerId: opts?.viewerId, isGlobalAdmin: opts?.isGlobalAdmin === true },
-      blockedIds
+      verdict.blockedIds
     );
+    // The client draws a banner and no control: nothing on it can be written, the server refuses it.
+    if (verdict.readOnly) {
+      served.hiddenReadOnly = true;
+      served.canParticipate = false;
+    }
+    return served;
   }
 
   /**
@@ -3126,8 +3139,22 @@ export class PostsService {
     opts: { allowHidden?: boolean; viewerId?: string; isGlobalAdmin?: boolean },
     intent: PostAccessIntent
   ): Promise<string[]> {
+    return (await this.openVerdict(post, opts, intent)).blockedIds;
+  }
+
+  /** {@link assertOpenable}, answering the whole verdict (a read-only open of one's own hidden post). */
+  private async openVerdict(
+    post: Post,
+    opts: {
+      allowHidden?: boolean;
+      viewerId?: string;
+      isGlobalAdmin?: boolean;
+      readOwnHidden?: boolean;
+    },
+    intent: PostAccessIntent
+  ): Promise<PostOpenVerdict> {
     const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
-    if (verdict.refusal === null) return verdict.blockedIds;
+    if (verdict.refusal === null) return verdict;
     this.logger.debug(
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
     );

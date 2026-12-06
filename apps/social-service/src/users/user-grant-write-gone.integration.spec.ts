@@ -146,6 +146,12 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
     await ds.initialize();
     await ds.synchronize();
     await createModerationJournal(ds);
+    // A mute is told to the muted account (`moderation_notice`, decision 14).
+    await ds.query(
+      `CREATE TABLE IF NOT EXISTS post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
+         "recipientId" varchar, type varchar NOT NULL DEFAULT '', "actorId" varchar,
+         "actorName" varchar, meta jsonb, text varchar NOT NULL)`
+    );
     tags = ds.getRepository(UserTag);
     mutes = ds.getRepository(UserModeration);
     tagService = new UserTagService(tags);
@@ -192,9 +198,9 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('an unmute across a deletion of the record is refused and leaves no record', async () => {
     const userId = crypto.randomUUID();
-    await moderation.muteUser(userId, 'moderator', 'reason');
+    await moderation.muteUser(userId, 'moderator', 'reason', true);
     const ran = interleave(mutes, () => mutes.delete({ userId }), { transaction: true });
-    const outcome = await moderation.unmuteUser(userId, 'moderator').then(
+    const outcome = await moderation.unmuteUser(userId, 'moderator', true).then(
       () => 'unmuted',
       (e: unknown) => e
     );
@@ -212,14 +218,14 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('a mute and an unmute with nobody racing them write their columns', async () => {
     const userId = crypto.randomUUID();
-    await moderation.muteUser(userId, 'moderator', 'reason');
-    await moderation.muteUser(userId, 'moderator-2', 'again');
+    await moderation.muteUser(userId, 'moderator', 'reason', true);
+    await moderation.muteUser(userId, 'moderator-2', 'again', true);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
       isMuted: true,
       mutedBy: 'moderator-2',
       mutedReason: 'again',
     });
-    await moderation.unmuteUser(userId, 'moderator');
+    await moderation.unmuteUser(userId, 'moderator', true);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({
       isMuted: false,
       mutedBy: null,
@@ -244,10 +250,10 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
 
   it('two first mutes of one user leave ONE record holding the later mute', async () => {
     const userId = crypto.randomUUID();
-    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first'), {
+    const ran = interleave(mutes, () => moderation.muteUser(userId, 'inner', 'first', true), {
       transaction: true,
     });
-    await moderation.muteUser(userId, 'outer', 'second');
+    await moderation.muteUser(userId, 'outer', 'second', true);
     expect(ran()).toBe(true);
     expect(await mutes.count({ where: { userId } })).toBe(1);
     expect(await mutes.findOne({ where: { userId } })).toMatchObject({

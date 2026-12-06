@@ -1,0 +1,214 @@
+import { Logger } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
+import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { governingBdeJoinSql, governorIsAnAssociationSql } from '../spaces/bde';
+import { asUuidOrNullSql } from '../spaces/bde-moderation';
+import { isReaderSpaceSql } from '../spaces/reader-spaces';
+
+/**
+ * THE NOTICE OF A MODERATION ACT (owner, 2026-11-15, decision 14, "Savoir seulement"): the person whose
+ * content was hidden or deleted - or who was muted - is told WHICH PLACE acted (the BDE, the
+ * institution, the platform admin) and the reason when one was given. NEVER the person who acted: that
+ * is the red line of moderation-authority.md, and nothing below ever reads the actor except to keep
+ * the actor out of its own notice.
+ *
+ * WRITTEN FROM THE JOURNAL ROW OF THE ACT (`journalModerationAct`, which calls
+ * {@link noticeFromJournal} in the act's own transaction, right after the row): the act, the place and
+ * the reason are the row's, so a notice cannot exist for an act the journal did not record, and an act
+ * that rolls back leaves neither. The stored row is a `post_notifications` row of type
+ * {@link MODERATION_NOTICE_TYPE} with NO actor (`actorId` and `actorName` are `''`, as the strike
+ * ladder's notices) whose `meta` is a {@link ModerationNoticeMeta}. It is in-app only: no push, so
+ * nothing interrupts; the client words it in the reader's locale.
+ *
+ * WHO IS NOT TOLD (the entry's list): a place owner's silent hide of a comment (decision 15), an
+ * auto-hide (no journal row, nobody acted), a moderation read, a live cut (told by the ladder - one
+ * notice, not two). Only `platform` and `moderator` acts notify: the owner's own act is not moderation.
+ * docs/wiki/moderation-and-blocking.md#the-notice-of-a-moderation-act.
+ */
+
+const logger = new Logger('ModerationNotice');
+
+/** The bell type of this notice. */
+export const MODERATION_NOTICE_TYPE = 'moderation_notice';
+
+/** What the person is told was done: their content hidden, deleted, or their account muted. */
+export type NoticeAction = 'hidden' | 'deleted' | 'muted';
+
+/** What it was done to. A `reel` and a `replay` are posts of those kinds. */
+export type NoticeSubject = 'post' | 'reel' | 'replay' | 'comment' | 'account';
+
+/** The kind of place that acted. No actor, whatever the kind. */
+export type NoticePlaceKind = 'platform' | 'bde' | 'institution';
+
+/**
+ * The stored facts of the notice, read by the client. `placeName` is the BDE's or the institution's
+ * name (null for the platform); `reason` is the moderator's reason CODE (the one reason list of
+ * `frontend/src/lib/moderation/reasons.ts`) when the act carried one, `note` their words after it.
+ * `openable` is true when the person may open their own hidden post read-only.
+ */
+export interface ModerationNoticeMeta {
+  action: NoticeAction;
+  subject: NoticeSubject;
+  placeKind: NoticePlaceKind;
+  placeName: string | null;
+  reason: string | null;
+  note: string | null;
+  openable: boolean;
+}
+
+/** The acts that notify, and what each tells. */
+export const NOTICE_ACTIONS: Readonly<Record<string, NoticeAction>> = {
+  post_hidden: 'hidden',
+  post_deleted: 'deleted',
+  comment_removed: 'deleted',
+  user_muted: 'muted',
+};
+
+/** The reason codes a report and a notice share. */
+const REASON_CODES = ['spam', 'harassment', 'inappropriate', 'other'] as const;
+
+/**
+ * Splits a journal reason into its code and the moderator's words: `harassment: said more`, `spam`,
+ * or free text with no code (a mute's reason). Never throws; a text that starts with no code is a note.
+ */
+export function splitReason(reason: string | null): { code: string | null; note: string | null } {
+  const text = reason?.trim();
+  if (!text) return { code: null, note: null };
+  for (const code of REASON_CODES) {
+    if (text === code) return { code, note: null };
+    if (text.startsWith(`${code}:`)) {
+      const note = text.slice(code.length + 1).trim();
+      return { code, note: note || null };
+    }
+  }
+  return { code: null, note: text };
+}
+
+type Queryable = Pick<EntityManager, 'query'>;
+
+const MODERATE = String(AssociationPermissionFlag.MODERATE);
+
+/**
+ * THE PLACE THAT ACTED, for a `moderator` row: the acting person's own `MODERATE` membership that
+ * reaches the act's place - the institution whose place (or publisher) it is, else the BDE governing
+ * the place's association (`governingBdeJoinSql`), else, for a person's content or a person, the BDE
+ * of a space that person belongs to (`isReaderSpaceSql`). The same reading as the predicates that let
+ * the act through, asked backwards: it names the place, and the row it reads is the actor's own
+ * membership - which is why the result is the PLACE's name and the actor's id never leaves this query.
+ * `$1` actor, `$2` place association, `$3` place person, `$4` publisher association.
+ */
+const ACTING_PLACE_SQL = `SELECT a.id::text AS id, a.name, a.type
+  FROM association_members m JOIN associations a ON a.id = m."associationId"
+ WHERE m."userId" = $1 AND (m.permissions & ${MODERATE}) <> 0
+   AND ((a.type = 'institution' AND a.id IN ($2::uuid, $4::uuid))
+     OR (a.type = 'association' AND (
+          ($2::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM associations pc
+              ${governingBdeJoinSql('pc', 'pb')} WHERE pc.id = $2::uuid AND pb.id = a.id))
+          OR ($2::uuid IS NULL AND $3::text IS NOT NULL AND EXISTS (SELECT 1 FROM spaces s
+              JOIN users t ON t.id = $3::text
+             WHERE s."bdeAssociationId" = a.id AND ${isReaderSpaceSql('s', 't')}
+               AND ${governorIsAnAssociationSql('s."bdeAssociationId"')})))))
+ ORDER BY (a.id IN ($2::uuid, $4::uuid)) DESC, a.name LIMIT 1`;
+
+/** What the journal knows of the row it just wrote: the notice's whole input. */
+export interface JournalRowFacts {
+  act: string;
+  actedAs: string;
+  actorId: string;
+  targetKind: string;
+  targetId: string;
+  /** The post a comment sits under. */
+  parentId: string | null;
+  placeAssociationId: string | null;
+  placeAuthorId: string | null;
+  publisherAssociationId: string | null;
+  reason: string | null;
+}
+
+/** The place that acted, by the row's `actedAs`; null when nothing names one (never the case for staff). */
+async function actingPlace(
+  db: Queryable,
+  row: JournalRowFacts
+): Promise<{ kind: NoticePlaceKind; name: string | null }> {
+  if (row.actedAs === 'platform') return { kind: 'platform', name: null };
+  const rows: { id: string; name: string; type: string }[] = await db.query(ACTING_PLACE_SQL, [
+    row.actorId,
+    row.placeAssociationId,
+    row.placeAuthorId,
+    row.publisherAssociationId,
+  ]);
+  const found = rows[0];
+  if (found) {
+    return { kind: found.type === 'institution' ? 'institution' : 'bde', name: found.name };
+  }
+  // The actor's authority was read by the act's own predicate a moment ago, so this is a gap in the
+  // backwards reading, not a path: the notice still goes out, naming the kind and no name.
+  logger.warn(
+    `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: no acting place resolved for a moderator row - the notice names no place`
+  );
+  return { kind: 'bde', name: null };
+}
+
+/** The subject of a post-kind target: its post kind, read while the row still stands. */
+async function subjectOf(db: Queryable, row: JournalRowFacts): Promise<NoticeSubject> {
+  if (row.targetKind === 'comment') return 'comment';
+  if (row.targetKind === 'user') return 'account';
+  const rows: { kind: string | null }[] = await db.query(
+    `SELECT kind FROM posts WHERE id = ${asUuidOrNullSql('$1::text')}`,
+    [row.targetId]
+  );
+  const kind = rows[0]?.kind;
+  return kind === 'reel' || kind === 'replay' ? kind : 'post';
+}
+
+/**
+ * Writes the notice of one journal row to each of `told` (the person the act was aimed at). A no-op for
+ * an act that does not notify, for an owner's or author's act, and for the actor themselves. In the
+ * caller's transaction; throws what the insert throws, so the act rolls back with it - a moderation
+ * act is never committed with a notice owed and lost.
+ *
+ * @param told the accounts to tell: for a post or a live, its author (the place's `placeAuthorId`);
+ *   for a person, themselves; for a comment, its writer(s), which only the caller knows.
+ */
+export async function noticeFromJournal(
+  db: Queryable,
+  row: JournalRowFacts,
+  told: readonly (string | null | undefined)[]
+): Promise<number> {
+  const action = NOTICE_ACTIONS[row.act];
+  if (!action) return 0;
+  if (row.actedAs !== 'platform' && row.actedAs !== 'moderator') return 0;
+  const recipients = [...new Set(told.filter((id): id is string => !!id && id !== row.actorId))];
+  if (recipients.length === 0) {
+    logger.debug(
+      `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: nobody to tell`
+    );
+    return 0;
+  }
+  const place = await actingPlace(db, row);
+  const subject = await subjectOf(db, row);
+  const { code, note } = splitReason(row.reason);
+  const meta: ModerationNoticeMeta = {
+    action,
+    subject,
+    placeKind: place.kind,
+    placeName: place.name,
+    reason: code,
+    note,
+    openable: action === 'hidden' && (subject === 'post' || subject === 'reel'),
+  };
+  // `postId` is the post the notice is about (a hidden post's own id; the post a comment sat under;
+  // the muted account's id): the bell row opens it only while `meta.openable`.
+  const postId = row.targetKind === 'comment' ? (row.parentId ?? row.targetId) : row.targetId;
+  for (const recipientId of recipients) {
+    await db.query(
+      `INSERT INTO post_notifications ("recipientId", type, "postId", "actorId", "actorName", text, meta)
+       VALUES ($1, $2, $3, '', '', $4, $5::jsonb)`,
+      [recipientId, MODERATION_NOTICE_TYPE, postId, code ?? '', JSON.stringify(meta)]
+    );
+  }
+  logger.log(
+    `[NOTICE] ${row.act} on ${row.targetKind} ${row.targetId.slice(0, 12)}: ${recipients.length} told, place=${place.kind}`
+  );
+  return recipients.length;
+}

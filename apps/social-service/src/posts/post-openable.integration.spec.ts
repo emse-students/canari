@@ -189,6 +189,66 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
       expect(await opens(P_HIDDEN, 'outsider')).toBe('not-found');
     });
 
+    it('opens a post moderation hid, READ-ONLY, to the person whose content it is - and to nobody else, and to no write (decision 14)', async () => {
+      const read = async (viewerId: string, readOwnHidden: boolean) =>
+        readPostOpenVerdict(
+          manager,
+          await row(P_HIDDEN),
+          { viewerId, readOwnHidden },
+          'READ_OR_REACT'
+        );
+      // The author's pure read opens it, marked read-only.
+      expect(await read('author', true)).toMatchObject({ refusal: null, readOnly: true });
+      // The same author through any write path (no `readOwnHidden`) keeps the 403.
+      expect(await read('author', false)).toMatchObject({ refusal: 'hidden', readOnly: false });
+      // Another reader of the audience, and an outsider, are refused as before even on a pure read.
+      expect(await read('reader', true)).toMatchObject({ refusal: 'hidden' });
+      expect(await read('outsider', true)).toMatchObject({ refusal: 'not-found' });
+      // A post that is not hidden opens as always, not read-only.
+      expect(
+        await readPostOpenVerdict(
+          manager,
+          await row(P_PERSONAL),
+          { viewerId: 'author', readOwnHidden: true },
+          'READ_OR_REACT'
+        )
+      ).toMatchObject({ refusal: null, readOnly: false });
+    });
+
+    it("for content in an association's name, any holder of POST_AS_ASSO may read its hidden post; a plain member may not", async () => {
+      const ASSO = id(901);
+      const POST = id(902);
+      await client.query('BEGIN');
+      try {
+        await client.query(`INSERT INTO associations (id, name) VALUES ($1, 'club')`, [ASSO]);
+        await client.query(
+          `INSERT INTO users (id, campus, cursus) VALUES ('holder', 'saint-etienne', '[]'), ('member', 'saint-etienne', '[]')`
+        );
+        await client.query(
+          `INSERT INTO association_members ("associationId", "userId", permissions) VALUES
+             ($1, 'holder', $2), ($1, 'member', 0), ($1, 'author', $2)`,
+          [ASSO, AssociationPermissionFlag.POST_AS_ASSO]
+        );
+        await client.query(
+          `INSERT INTO posts (id, "authorId", "associationId", "hiddenByModeration")
+             VALUES ($1, 'author', $2, true)`,
+          [POST, ASSO]
+        );
+        const verdictFor = async (viewerId: string) =>
+          readPostOpenVerdict(
+            manager,
+            await row(POST),
+            { viewerId, readOwnHidden: true },
+            'READ_OR_REACT'
+          );
+        expect(await verdictFor('holder')).toMatchObject({ refusal: null, readOnly: true });
+        expect(await verdictFor('author')).toMatchObject({ refusal: null, readOnly: true });
+        expect(await verdictFor('member')).toMatchObject({ refusal: 'hidden' });
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+
     it('refuses a post scheduled later to all but its author', async () => {
       expect(await opens(P_SCHEDULED, 'reader')).toBe('not-found');
       expect(await opens(P_SCHEDULED, 'author')).toBeNull();
@@ -708,6 +768,22 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     it('a hidden post in its audience answers a reader who does not moderate it the 403 of a hidden post', async () => {
       expect(await status(service.getById(P_HIDDEN, { viewerId: 'reader' }))).toBe(403);
       expect(await status(service.listComments(P_HIDDEN, 'reader', {}))).toBe(403);
+    });
+
+    it('the author reads their own hidden post by id, marked read-only; every write and the comment page keep the 403 (decision 14)', async () => {
+      expect(await service.getById(P_HIDDEN, { viewerId: 'author' })).toEqual({
+        id: P_HIDDEN,
+        hiddenReadOnly: true,
+        canParticipate: false,
+      });
+      // Not hidden: served as always, with no mark.
+      expect(await service.getById(P_PERSONAL, { viewerId: 'author' })).toEqual({ id: P_PERSONAL });
+      for (const intent of ['READ_OR_REACT', 'COMMENT', 'VOTE'] as const) {
+        expect(await status(service.assertVisible(P_HIDDEN, 'author', intent))).toBe(403);
+      }
+      expect(await status(service.listComments(P_HIDDEN, 'author', {}))).toBe(403);
+      // Another reader of the audience still gets the refusal on the read itself.
+      expect(await status(service.getById(P_HIDDEN, { viewerId: 'reader' }))).toBe(403);
     });
 
     it.each(['READ_OR_REACT', 'COMMENT', 'VOTE'] as const)(

@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { noticeFromJournal } from './moderation-notice';
 import {
   asUuidOrNullSql,
   bdeModeratesContentSql,
@@ -93,6 +94,13 @@ export interface JournalEntry {
   actorId: string;
   target: JournalTarget;
   reason?: string | null;
+  /**
+   * The accounts to TELL, for an act that notifies and whose person the journal cannot name: a removed
+   * comment's writers (the row's place is the post). A post's author, a live's broadcaster and a muted
+   * account are read from the row's own place, so this stays empty for them
+   * (`moderation-notice.ts`, decision 14).
+   */
+  told?: readonly (string | null | undefined)[];
 }
 
 /** The place an act was taken for, read at the act so a target deleted since keeps its scope. */
@@ -318,6 +326,26 @@ export async function journalModerationAct(db: Queryable, entry: JournalEntry): 
   );
   logger.log(
     `[JOURNAL] ${entry.act} by ${entry.actorId.slice(0, 8)} as ${actedAs} on ${entry.target.kind} ${entry.target.id.slice(0, 12)}`
+  );
+  // THE NOTICE, from the row just written and in the same transaction (decision 14): the person acted
+  // on is told which place acted, never who. A target's own person is named by its place.
+  await noticeFromJournal(
+    db,
+    {
+      act: entry.act,
+      actedAs,
+      actorId: entry.actorId,
+      targetKind: entry.target.kind,
+      targetId: entry.target.id,
+      parentId: parentOf(entry.target),
+      placeAssociationId: where.associationId,
+      placeAuthorId: where.authorId,
+      publisherAssociationId: where.publisherAssociationId,
+      reason,
+    },
+    // A comment's place is its POST: the post's author is not the comment's writer, so a comment
+    // is told only to whom the caller names.
+    entry.told ?? (entry.target.kind === 'comment' ? [] : [where.authorId])
   );
 }
 

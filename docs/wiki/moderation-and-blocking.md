@@ -289,7 +289,7 @@ failed or refused act writes none, and a journal write that fails takes the act 
   unless they took the act: `journalVisibleSql` drops a row whose target is their account or whose
   place author is them (their post, their live, their game score). A COMMENT's author is not stored -
   the place is the post - so a comment's writer who is also a peer of the post's place reads the act on
-  it; the privacy policy says so. The notice is [its own entry](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+  it; the privacy policy says so. it. The notice is [built on top of the row](#the-notice-of-a-moderation-act-decision-14-built-2026-12-06).
 - **Where the place comes from, once the content is gone**: a report reviewed after the queue deleted
   its post or comment takes the place of the deletion journaled moments before (the journal's latest
   row on the same content); a purged live's, from its cut, then from its kept reported lines (the
@@ -315,6 +315,65 @@ failed or refused act writes none, and a journal write that fails takes the act 
 - **Exempt, deliberately**: the read of a queue's own lists (the hidden posts, the withdrawn
   broadcasters, the standings, the bans) - they show state, not content; and a community's own
   moderators renaming in their community ([parked](open-questions.md#is-a-communitys-own-moderation-journaled-parked-2026-12-02)).
+
+### The notice of a moderation act (decision 14, built 2026-12-06)
+
+The person whose post, CanaReel, replay or comment staff hid or deleted - or who was muted - is told
+**which place acted and the reason when one was given, never who**
+([charter](../principes.md): 1, the person's content is theirs; 3, nothing here pushes). There is no
+appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md);
+**no migration**: the row is a `post_notifications` row of a new type, `moderation_notice`, whose
+`meta` carries the facts.
+
+- **Written FROM the journal row, in the act's transaction.** `journalModerationAct` calls
+  `noticeFromJournal` (`moderation/moderation-notice.ts`) right after it inserts the row, with the
+  act, the capacity, the place and the reason the ROW holds. A notice therefore cannot exist for an act
+  the journal did not record, and an act that rolls back leaves neither (asserted on PostgreSQL).
+- **Which acts notify** (`NOTICE_ACTIONS`): `post_hidden`, `post_deleted` (a post, a CanaReel and a
+  replay are posts of those kinds), `comment_removed`, `user_muted`; and only when `actedAs` is
+  `platform` or `moderator`. Never: a place owner's silent hide of a comment (decision 15) or any
+  `bureau` / `author` act, an auto-hide (no journal row: nobody acted), a moderation read, an unhide, an
+  unmask, an unmute. A live cut and a broadcast withdrawal stay told by the strike ladder (one notice,
+  not two). The actor is never told of their own act.
+- **Who is told.** A post: its author (the row's place author); a muted account: itself; a comment:
+  every writer whose comment the delete took, descendants a moderator removed and tombstoned included,
+  passed by the caller (`told`) because the journal stores the post as a comment's place, not its writer.
+- **Which PLACE acted** (`actingPlace`): `platform` for a platform admin; for a `moderator` row, the
+  actor's own `MODERATE` membership that reaches the act's place, read backwards from the predicates
+  that let the act through - the institution whose place or publisher it is, else the BDE governing the
+  place's association (`governingBdeJoinSql`), else, for a person's content or a person, the BDE of a
+  space that person belongs to. The notice carries the BDE's or institution's NAME and its kind; the
+  actor's id is read only inside that query and never stored. When the reading finds no place it warns
+  and the notice names the kind alone.
+- **The stored row** (the red line, asserted on the stored fields): `actorId` and `actorName` are `''`
+  (as the strike ladder's notices), `text` is the reason code, and `meta` is `{ action, subject,
+  placeKind, placeName, reason, note, openable }`. `reason` is the code of the one reason list
+  (`frontend/src/lib/moderation/reasons.ts`) and `note` the moderator's words, split from the journal
+  reason (`splitReason`: `harassment: said more`). **Today only a mute carries a reason**: the hide and
+  delete routes take none, so those notices name the place alone - [a reason on the hide and delete
+  routes](backlog.d/p2-a-moderation-act-carries-its-reason-to-the-notice.md) is its own entry.
+- **Settings (the lead's reading, reversible).** It is a bell row and **never a push**, so nothing
+  interrupts; it is filed under no notification category (`NOTIFICATION_TYPE_CATEGORY` `null`,
+  `BELL_ROW_GATE` `null`, like every notice about the person's own account: `live_cut`, the profile
+  correction answers). A switch that silenced the one place the person learns what staff did to their
+  content would hide a decision about them, which the charter's first principle refuses. The bell serves
+  it from build `1.9.0` (`MODERATION_NOTICE_MIN_CLIENT_VERSION`); older builds are never sent a type they
+  cannot draw.
+- **Reading one's own hidden content, read-only.** `readPostOpenVerdict` takes `readOwnHidden`, set by
+  the two PURE reads only - a post by id (`PostsService.getById`) and a replay's page
+  (`LivesService.replay`). A post `hiddenByModeration` then opens to its author, or - for content in an
+  association's name, a replay included - to any holder of `POST_AS_ASSO` there; the verdict says
+  `readOnly`, the served post carries `hiddenReadOnly: true` and `canParticipate: false`, and the post
+  page draws a banner, no share button and no control. Every write route, a vote, a reaction, a comment
+  and the comment page ask the gate without it and keep the 403; every other reader keeps it too. The
+  notice opens the post only for a HIDDEN post (`meta.openable`).
+- **Proof**: `bde-moderation.integration.spec.ts` ("THE MODERATION JOURNAL") - one notice per notifying
+  act naming the BDE, the institution or the platform, none for the others, no actor id anywhere in the
+  stored row, a comment's writer told and the post's author not, rollback-safe;
+  `post-openable.integration.spec.ts` - the author and an association holder read their hidden post
+  read-only, a plain member and every other reader are refused, and every write path keeps the 403;
+  `notice.test.ts`, `NotificationRow.svelte.test.ts` and `notificationTarget.test.ts` - the row draws the
+  place and the reason, is inert unless openable, and never guesses a sentence from a `meta` it cannot read.
 
 ### Who may read the queue
 

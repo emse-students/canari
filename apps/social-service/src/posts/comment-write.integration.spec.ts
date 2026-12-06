@@ -28,7 +28,9 @@ import { createModerationJournal } from '../common/testing/moderation-journal.it
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 /** Who deletes in these races: a BDE moderator (the journal names the actor). */
-const MODERATOR = { userId: 'moderator', isGlobalAdmin: false };
+// A platform admin: this spec is about the lock, not about which place acted (the notice of the
+// delete names `platform` without a lookup).
+const MODERATOR = { userId: 'moderator', isGlobalAdmin: true };
 
 maybe('comment writes against PostgreSQL: none is lost to another', () => {
   const schema = `cwrite_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -107,7 +109,8 @@ maybe('comment writes against PostgreSQL: none is lost to another', () => {
       CREATE TABLE ${schema}.users (id varchar PRIMARY KEY, "displayName" varchar,
         "firstName" varchar, "lastName" varchar);
       CREATE TABLE ${schema}.post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
-        "commentId" varchar(255), text varchar NOT NULL);
+        "recipientId" varchar, type varchar NOT NULL DEFAULT '', "actorId" varchar,
+        "actorName" varchar, meta jsonb, "commentId" varchar(255), text varchar NOT NULL);
     `);
     // A moderation delete journals itself in its transaction (migration 195).
     await createModerationJournal(ds);

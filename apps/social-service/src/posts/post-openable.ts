@@ -9,6 +9,7 @@ import {
 import { commentsWithheldPostIds } from './comments-withheld';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
+import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 
 /**
  * The columns of a `posts` row the open-a-post gate reads - an entity or a raw row both fit, so a
@@ -33,19 +34,26 @@ export interface OpenablePost {
  * answers with a 404 (for that reader the post does not exist); `hidden` is the one it answers with
  * a 403 (moderation hid a post the reader may otherwise see). `why` is for the caller's log line,
  * never for a response body. `blockedIds` (the reader's blocks, either way) is read only when the
- * gate got that far, and empty otherwise.
+ * gate got that far, and empty otherwise. `readOnly` is true when the post opens ONLY because it is
+ * the reader's own content that moderation hid (`readOwnHidden`): the caller serves it to be READ and
+ * never reacted to, commented or shared.
  */
 export interface PostOpenVerdict {
   refusal: 'not-found' | 'hidden' | null;
   why: string;
   blockedIds: string[];
+  readOnly: boolean;
 }
 
 const refuse = (refusal: 'not-found' | 'hidden', why: string): PostOpenVerdict => ({
   refusal,
   why,
   blockedIds: [],
+  readOnly: false,
 });
+
+/** The flag that speaks for an association: the one that makes someone a holder of its content. */
+const POST_AS_ASSO = String(AssociationPermissionFlag.POST_AS_ASSO);
 
 /** The moderation read's one log line (`readPostOpenVerdict`). */
 const moderationReadLog = new Logger('PostModerationRead');
@@ -92,6 +100,13 @@ export async function readPostOpenVerdict(
     adminSeesCohort?: boolean;
     /** The moderation read's capacity, for its journal row: the platform admin's claim. */
     isGlobalAdmin?: boolean;
+    /**
+     * A PURE READ (never a reaction, a comment, a vote or a share): a post moderation hid opens,
+     * read-only, to the person whose content it is - its author, or for content in an association's
+     * name any holder of it (decision 14: "savoir seulement", principle 1, it is theirs). Every
+     * caller that writes leaves it unset and keeps the 403.
+     */
+    readOwnHidden?: boolean;
   },
   intent: PostAccessIntent
 ): Promise<PostOpenVerdict> {
@@ -127,9 +142,21 @@ export async function readPostOpenVerdict(
   ) {
     return refuse('not-found', 'comments withheld from a grant-only reader');
   }
+  let readOnly = false;
   if (post.hiddenByModeration) {
-    if (!moderates) return refuse('hidden', 'hidden by moderation');
-    passed.push('hidden by moderation');
+    if (moderates) {
+      passed.push('hidden by moderation');
+    } else if (
+      opts.readOwnHidden === true &&
+      (await viewerHoldsContent(manager, post, opts.viewerId))
+    ) {
+      readOnly = true;
+      moderationReadLog.log(
+        `[HIDDEN_OWN] post ${post.id.slice(0, 8)} opened read-only to ${String(opts.viewerId).slice(0, 8)}, whose content it is`
+      );
+    } else {
+      return refuse('hidden', 'hidden by moderation');
+    }
   }
   const scheduledAt = post.scheduledAt ? new Date(post.scheduledAt) : null;
   if (
@@ -167,7 +194,33 @@ export async function readPostOpenVerdict(
       });
     }
   }
-  return { refusal: null, why: moderates ? 'open (moderation read)' : 'open', blockedIds };
+  return {
+    refusal: null,
+    why: moderates ? 'open (moderation read)' : readOnly ? 'open (own hidden, read-only)' : 'open',
+    blockedIds,
+    readOnly,
+  };
+}
+
+/**
+ * The viewer's own content: the post's author (their door, `authorDoorHoldsSql`), or - for a post in
+ * an association's name, a replay included - a holder of `POST_AS_ASSO` there, who speaks for it.
+ */
+async function viewerHoldsContent(
+  manager: EntityManager,
+  post: OpenablePost,
+  viewerId: string | undefined
+): Promise<boolean> {
+  if (!viewerId) return false;
+  const rows: { holds: boolean }[] = await manager.query(
+    `SELECT (${authorDoorHoldsSql('posts', '$2')}
+        OR (posts."associationId" IS NOT NULL AND EXISTS (SELECT 1 FROM association_members hm
+             WHERE hm."associationId" = posts."associationId" AND hm."userId" = $2
+               AND (hm.permissions & ${POST_AS_ASSO}) <> 0))) AS holds
+       FROM posts WHERE posts.id = $1`,
+    [post.id, viewerId]
+  );
+  return rows[0]?.holds === true;
 }
 
 /**

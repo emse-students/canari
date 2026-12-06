@@ -142,6 +142,8 @@ export const PUSH_BUDGET: Readonly<
   live_suspended: FREE,
   live_withdrawn: FREE,
   live_reinstated: FREE,
+  // A moderation notice (decision 14): a bell row, never pushed.
+  moderation_notice: FREE,
   form_paid_over_capacity: FREE,
   form_cash_expiring: FREE,
   form_waitlist_promoted: FREE,
