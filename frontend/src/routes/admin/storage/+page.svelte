@@ -13,6 +13,14 @@
   import { formatStorageBytes } from '$lib/utils/deviceStorage';
   import { HardDrive, Database, Server, RefreshCw, TriangleAlert } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { getLocale } from '$lib/paraglide/runtime';
+  import BarChart, { type Bar } from '$lib/components/admin/BarChart.svelte';
+  import {
+    kindColor,
+    monthLabel,
+    type ExpiryBucketId,
+    type MediaKind,
+  } from '$lib/admin/storageObservatory';
 
   // WP-DEVICESTORAGE-1's backend counterpart: display-only, no clear/delete action here - none of
   // these four numbers are safe to act on from a button.
@@ -55,9 +63,6 @@
   const sweepHours = $derived(media ? Math.round(media.sweepIntervalMs / (60 * 60 * 1000)) : 0);
   const unreachable = $derived(media ? unreachableBytes(media) : 0);
   const unreachableCount = $derived(media ? media.untrackedCount + media.tombstonedCount : 0);
-  /** How far back the weekly bars reach, so the "older" line can name its own boundary. */
-  const barsSpanDays = $derived(media ? media.recentBytesByWeek.length * 7 : 0);
-
   /**
    * The weekly bars, reversed so the row reads left to right as time passes and the rightmost bar
    * is the current week. Heights are relative to the tallest bar: the panel answers "is the slope
@@ -97,17 +102,65 @@
       .reverse();
   });
 
-  const weekBars = $derived.by(() => {
-    if (!media) return [];
-    const tallest = Math.max(1, ...media.recentBytesByWeek);
-    return media.recentBytesByWeek
-      .map((bytes, index) => ({
-        index,
-        bytes,
-        percent: Math.max(bytes > 0 ? 2 : 0, Math.round((bytes / tallest) * 100)),
-      }))
-      .reverse();
-  });
+  const observatory = $derived(media?.observatory ?? null);
+  const notMeasured = $derived(m.admin_storage_not_measured());
+
+  const KIND_LABEL: Record<MediaKind, () => string> = {
+    ephemeral: () => m.admin_storage_kind_ephemeral(),
+    reel: () => m.admin_storage_kind_reel(),
+    archive: () => m.admin_storage_kind_archive(),
+    public: () => m.admin_storage_kind_public(),
+    association: () => m.admin_storage_kind_association(),
+    other: () => m.admin_storage_kind_other(),
+    unclassified: () => m.admin_storage_kind_unclassified(),
+  };
+  const EXPIRY_LABEL: Record<ExpiryBucketId, () => string> = {
+    overdue: () => m.admin_storage_expiry_overdue(),
+    day1: () => m.admin_storage_expiry_day1(),
+    day3: () => m.admin_storage_expiry_day3(),
+    week1: () => m.admin_storage_expiry_week1(),
+    week2: () => m.admin_storage_expiry_week2(),
+    later: () => m.admin_storage_expiry_later(),
+    unknown: () => m.admin_storage_expiry_unknown(),
+  };
+
+  /** Bytes by kind: a kind with no object is absent from the answer, so it is absent here. */
+  const kindBars = $derived<Bar[]>(
+    (observatory?.byKind ?? []).map((k) => ({
+      key: k.kind,
+      label: KIND_LABEL[k.kind](),
+      value: k.bytes,
+      valueLabel: m.admin_storage_bar_value({ size: formatStorageBytes(k.bytes), count: k.count }),
+      color: kindColor(k.kind),
+    }))
+  );
+  const ownerBars = $derived<Bar[]>(
+    (observatory?.owners.histogram ?? []).map((bucket, i, all) => {
+      const lower = i === 0 ? null : all[i - 1].upToBytes;
+      const label =
+        bucket.upToBytes === null
+          ? m.admin_storage_owners_bucket_over({ size: formatStorageBytes(lower ?? 0) })
+          : m.admin_storage_owners_bucket_under({ size: formatStorageBytes(bucket.upToBytes) });
+      return { key: String(i), label, value: bucket.owners, valueLabel: String(bucket.owners) };
+    })
+  );
+  const monthBars = $derived<Bar[]>(
+    (observatory?.monthly ?? []).map((month) => ({
+      key: month.month,
+      label: monthLabel(month.month, getLocale()),
+      value: month.bytes,
+      valueLabel: formatStorageBytes(month.bytes),
+    }))
+  );
+  const expiryBars = $derived<Bar[]>(
+    (observatory?.expiry ?? []).map((e) => ({
+      key: e.bucket,
+      label: EXPIRY_LABEL[e.bucket](),
+      value: e.bytes,
+      valueLabel: m.admin_storage_bar_value({ size: formatStorageBytes(e.bytes), count: e.count }),
+      color: e.bucket === 'overdue' ? 'var(--chart-series-8)' : undefined,
+    }))
+  );
 </script>
 
 <div class="space-y-4">
@@ -200,10 +253,11 @@
         {/if}
       </div>
 
-      <!-- The media bucket answers WHY it is that size, not only how much: the growth bars and the
-           retention verdict have opposite fixes and a single total cannot tell them apart. -->
+      <!-- THE OBSERVATORY (owner, 2026-12-06): the bucket as aggregates, drawn. Every series comes
+           from ONE server-side pass over the live media index; an aggregate absent from an older
+           server is "not measured", never a zero. Nothing here names or ranks an account. -->
       <div
-        class="border-cn-border space-y-5 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+        class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
       >
         <div class="flex items-center gap-2.5">
           <span
@@ -213,7 +267,6 @@
           </span>
           <h2 class="text-text-main font-bold">{m.admin_storage_garage_label()}</h2>
         </div>
-
         {#if media}
           <div>
             <p class="text-text-main text-2xl font-bold">
@@ -223,159 +276,195 @@
               {m.admin_storage_garage_object_count({ count: media.objectCount })}
             </p>
           </div>
-
-          <div class="space-y-2">
-            <h3 class="text-text-muted text-xs font-bold">
-              {m.admin_storage_media_growth_title()}
-            </h3>
-            <div class="flex h-24 items-end gap-2">
-              {#each weekBars as bar (bar.index)}
-                <div class="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
-                  <span class="text-text-main text-2xs font-bold">
-                    {formatStorageBytes(bar.bytes)}
-                  </span>
-                  <div
-                    class="bg-accent/70 w-full rounded-t-lg"
-                    style="height: {bar.percent}%"
-                  ></div>
-                  <span class="text-text-muted text-2xs text-center">
-                    {bar.index === 0
-                      ? m.admin_storage_media_week_current()
-                      : m.admin_storage_media_week_range({
-                          from: bar.index * 7,
-                          to: (bar.index + 1) * 7,
-                        })}
-                  </span>
-                </div>
-              {/each}
-            </div>
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_older({
-                days: barsSpanDays,
-                size: formatStorageBytes(media.olderBytes),
-              })}
-            </p>
-            {#if media.undatedCount > 0}
-              <p class="text-text-muted text-sm">
-                {m.admin_storage_media_undated({ count: media.undatedCount })}
-              </p>
-            {/if}
-          </div>
-
-          <div class="space-y-1">
-            <h3 class="text-text-muted text-xs font-bold">
-              {m.admin_storage_media_retention_title()}
-            </h3>
-            {#if retention?.kind === 'stalled'}
-              <p class="flex items-start gap-2 text-sm font-semibold text-red-500">
-                <TriangleAlert size={16} class="mt-0.5 shrink-0" />
-                {m.admin_storage_media_retention_stalled({
-                  count: retention.count,
-                  size: formatStorageBytes(retention.bytes),
-                  age: Math.round(retention.oldestMs / DAY_MS),
-                  days: retentionDays,
-                })}
-              </p>
-            {:else if retention?.kind === 'pending'}
-              <p class="text-text-muted text-sm">
-                {m.admin_storage_media_retention_pending({
-                  count: retention.count,
-                  size: formatStorageBytes(retention.bytes),
-                  days: retentionDays,
-                })}
-              </p>
-            {:else}
-              <p class="text-text-muted text-sm">
-                {m.admin_storage_media_retention_healthy({
-                  days: retentionDays,
-                  hours: sweepHours,
-                })}
-              </p>
-            {/if}
-          </div>
-
-          <div class="space-y-1">
-            <h3 class="text-text-muted text-xs font-bold">
-              {m.admin_storage_media_unreachable_title()}
-            </h3>
-            {#if unreachableCount === 0}
-              <p class="text-text-muted text-sm">{m.admin_storage_media_unreachable_none()}</p>
-            {:else}
-              <p class="text-text-main text-sm font-semibold">
-                {m.admin_storage_media_unreachable_some({
-                  count: unreachableCount,
-                  size: formatStorageBytes(unreachable),
-                })}
-              </p>
-              {#if media.untrackedCount > 0}
-                <p class="text-text-muted text-sm">
-                  {m.admin_storage_media_untracked({
-                    count: media.untrackedCount,
-                    size: formatStorageBytes(media.untrackedBytes),
-                  })}
-                </p>
-              {/if}
-              {#if media.tombstonedCount > 0}
-                <p class="text-text-muted text-sm">
-                  {m.admin_storage_media_tombstoned({
-                    count: media.tombstonedCount,
-                    size: formatStorageBytes(media.tombstonedBytes),
-                  })}
-                </p>
-              {/if}
-            {/if}
-          </div>
-
-          {#if media.publicAssetCount > 0}
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_public({
-                count: media.publicAssetCount,
-                size: formatStorageBytes(media.publicAssetBytes),
-              })}
-            </p>
-          {/if}
-
-          <!--
-            The archive class has its own line because it is the one nothing else can report: an
-            exempt class folded into a total is a class whose growth is invisible, and "kept for
-            ever" is the policy that never gets re-decided unless a number keeps stating its cost.
-          -->
-          {#if media.archiveCount > 0}
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_archive({
-                count: media.archiveCount,
-                size: formatStorageBytes(media.archiveBytes),
-              })}
-            </p>
-          {/if}
-          {#if media.associationCount > 0}
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_association({
-                count: media.associationCount,
-                size: formatStorageBytes(media.associationBytes),
-              })}
-            </p>
-          {/if}
-          {#if media.reelCount > 0}
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_reel({
-                count: media.reelCount,
-                size: formatStorageBytes(media.reelBytes),
-              })}
-            </p>
-          {/if}
-          <!-- The sweep is an allowlist, so what nobody classified is KEPT - and this is its cost. -->
-          {#if media.unclassifiedCount > 0}
-            <p class="text-text-muted text-sm">
-              {m.admin_storage_media_unclassified({
-                count: media.unclassifiedCount,
-                size: formatStorageBytes(media.unclassifiedBytes),
-              })}
-            </p>
-          {/if}
         {:else}
           <p class="text-text-muted text-sm">{m.admin_storage_unavailable()}</p>
         {/if}
+      </div>
+
+      {#if media}
+        {#if !observatory}
+          <div
+            class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+          >
+            <p class="text-text-muted text-sm">{m.admin_storage_observatory_unavailable()}</p>
+          </div>
+        {:else}
+          <div
+            class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+          >
+            <h3 class="text-text-main font-bold">{m.admin_storage_kinds_title()}</h3>
+            <p class="text-text-muted text-sm">{m.admin_storage_kinds_desc()}</p>
+            <BarChart
+              bars={kindBars}
+              orientation="rows"
+              ariaLabel={m.admin_storage_kinds_title()}
+              notMeasuredLabel={notMeasured}
+              emptyLabel={m.admin_storage_chart_empty()}
+              columnLabels={{
+                name: m.admin_storage_chart_col_name(),
+                value: m.admin_storage_chart_col_bytes(),
+              }}
+            />
+          </div>
+
+          <div
+            class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+          >
+            <h3 class="text-text-main font-bold">{m.admin_storage_owners_title()}</h3>
+            <p class="text-text-muted text-sm">{m.admin_storage_owners_desc()}</p>
+            {#if observatory.owners.percentiles}
+              {@const pct = observatory.owners.percentiles}
+              <p class="text-text-main text-sm font-semibold">
+                {m.admin_storage_owners_percentiles({
+                  p50: formatStorageBytes(pct.p50),
+                  p90: formatStorageBytes(pct.p90),
+                  p99: formatStorageBytes(pct.p99),
+                  max: formatStorageBytes(pct.max),
+                })}
+              </p>
+              <p class="text-text-muted text-sm">
+                {m.admin_storage_owners_count({ count: observatory.owners.count })}
+              </p>
+              <BarChart
+                bars={ownerBars}
+                orientation="columns"
+                ariaLabel={m.admin_storage_owners_title()}
+                notMeasuredLabel={notMeasured}
+                emptyLabel={m.admin_storage_chart_empty()}
+                columnLabels={{
+                  name: m.admin_storage_chart_col_name(),
+                  value: m.admin_storage_chart_col_owners(),
+                }}
+              />
+            {:else}
+              <p class="text-text-muted text-sm">
+                {observatory.owners.count === 0
+                  ? m.admin_storage_owners_none()
+                  : m.admin_storage_owners_too_few({ min: observatory.owners.minCohort })}
+              </p>
+            {/if}
+            {#if observatory.owners.unattributedCount > 0}
+              <p class="text-text-muted text-sm">
+                {m.admin_storage_owners_unattributed({
+                  count: observatory.owners.unattributedCount,
+                  size: formatStorageBytes(observatory.owners.unattributedBytes),
+                })}
+              </p>
+            {/if}
+          </div>
+
+          <div
+            class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+          >
+            <h3 class="text-text-main font-bold">{m.admin_storage_months_title()}</h3>
+            <p class="text-text-muted text-sm">{m.admin_storage_months_desc()}</p>
+            <BarChart
+              bars={monthBars}
+              orientation="columns"
+              ariaLabel={m.admin_storage_months_title()}
+              notMeasuredLabel={notMeasured}
+              emptyLabel={m.admin_storage_chart_empty()}
+              columnLabels={{
+                name: m.admin_storage_chart_col_name(),
+                value: m.admin_storage_chart_col_bytes(),
+              }}
+            />
+          </div>
+
+          <div
+            class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+          >
+            <h3 class="text-text-main font-bold">{m.admin_storage_expiry_title()}</h3>
+            <p class="text-text-muted text-sm">{m.admin_storage_expiry_desc()}</p>
+            <BarChart
+              bars={expiryBars}
+              orientation="columns"
+              ariaLabel={m.admin_storage_expiry_title()}
+              notMeasuredLabel={notMeasured}
+              emptyLabel={m.admin_storage_chart_empty()}
+              columnLabels={{
+                name: m.admin_storage_chart_col_name(),
+                value: m.admin_storage_chart_col_bytes(),
+              }}
+            />
+            <div class="space-y-1">
+              <h3 class="text-text-muted text-xs font-bold">
+                {m.admin_storage_media_retention_title()}
+              </h3>
+              {#if retention?.kind === 'stalled'}
+                <p class="flex items-start gap-2 text-sm font-semibold text-red-500">
+                  <TriangleAlert size={16} class="mt-0.5 shrink-0" />
+                  {m.admin_storage_media_retention_stalled({
+                    count: retention.count,
+                    size: formatStorageBytes(retention.bytes),
+                    age: Math.round(retention.oldestMs / DAY_MS),
+                    days: retentionDays,
+                  })}
+                </p>
+              {:else if retention?.kind === 'pending'}
+                <p class="text-text-muted text-sm">
+                  {m.admin_storage_media_retention_pending({
+                    count: retention.count,
+                    size: formatStorageBytes(retention.bytes),
+                    days: retentionDays,
+                  })}
+                </p>
+              {:else}
+                <p class="text-text-muted text-sm">
+                  {m.admin_storage_media_retention_healthy({
+                    days: retentionDays,
+                    hours: sweepHours,
+                  })}
+                </p>
+              {/if}
+            </div>
+
+            <div class="space-y-1">
+              <h3 class="text-text-muted text-xs font-bold">
+                {m.admin_storage_media_unreachable_title()}
+              </h3>
+              {#if unreachableCount === 0}
+                <p class="text-text-muted text-sm">{m.admin_storage_media_unreachable_none()}</p>
+              {:else}
+                <p class="text-text-main text-sm font-semibold">
+                  {m.admin_storage_media_unreachable_some({
+                    count: unreachableCount,
+                    size: formatStorageBytes(unreachable),
+                  })}
+                </p>
+                {#if media.untrackedCount > 0}
+                  <p class="text-text-muted text-sm">
+                    {m.admin_storage_media_untracked({
+                      count: media.untrackedCount,
+                      size: formatStorageBytes(media.untrackedBytes),
+                    })}
+                  </p>
+                {/if}
+                {#if media.tombstonedCount > 0}
+                  <p class="text-text-muted text-sm">
+                    {m.admin_storage_media_tombstoned({
+                      count: media.tombstonedCount,
+                      size: formatStorageBytes(media.tombstonedBytes),
+                    })}
+                  </p>
+                {/if}
+              {/if}
+            </div>
+          </div>
+        {/if}
+      {/if}
+
+      <div
+        class="border-cn-border space-y-4 rounded-2xl border bg-(--cn-surface) p-5 sm:col-span-2"
+      >
+        <div class="flex items-center gap-2.5">
+          <span
+            class="bg-accent/10 text-cn-dark flex h-9 w-9 items-center justify-center rounded-xl"
+          >
+            <Server size={18} />
+          </span>
+          <h2 class="text-text-main font-bold">{m.admin_storage_infra_title()}</h2>
+        </div>
         <!--
           The reel worker's verdict on itself. Shown even at zero overdue: a counter that only
           appears when it is non-zero is one nobody believes the first time it does.

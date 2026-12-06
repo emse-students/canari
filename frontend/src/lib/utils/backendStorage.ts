@@ -12,6 +12,7 @@
 
 import { apiFetch } from '$lib/utils/apiFetch';
 import { deliveryUrl } from '$lib/utils/apiUrl';
+import type { MediaObservatory } from '$lib/admin/storageObservatory';
 
 /** The media bucket's breakdown. Field meanings live with `MediaService.getStorageStats`. */
 export interface MediaBucketUsage {
@@ -44,6 +45,11 @@ export interface MediaBucketUsage {
   unclassifiedBytes: number;
   retentionMs: number;
   sweepIntervalMs: number;
+  /**
+   * Aggregates for the observatory (kinds, per-owner distribution, months, expiry). Absent from a
+   * server that predates it: drawn as "not measured", never as zeros.
+   */
+  observatory?: MediaObservatory | null;
 }
 
 /**
