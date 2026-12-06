@@ -336,6 +336,16 @@ export function ensureBlocksLoaded(): void {
     });
 }
 
+/** True once the reader's blocks have been read: until then "is blocked" cannot be answered. */
+export function blocksKnown(): boolean {
+  return blocksState.loaded;
+}
+
+/** Whether the reader blocked this account (reactive; `false` also while unknown - see `blocksKnown`). */
+export function isBlockedAccount(userId: string): boolean {
+  return blockedIds.has(userId);
+}
+
 /**
  * What a chip for a person shows: `undefined` while unknown (draw nothing), `null` for "not
  * following" (draw Suivre), a status otherwise. Self and a blocked account read as `'hidden'`.

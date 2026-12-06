@@ -17,7 +17,7 @@
  * whole reason it can escape a message bubble's `overflow`.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import MessageReactions from './MessageReactions.svelte';
 import { HOVER_INTENT_MS, LONG_PRESS_MS } from '$lib/actions/reactorsTrigger';
 
@@ -38,6 +38,25 @@ function hold(badge: HTMLElement) {
   } finally {
     vi.useRealTimers();
   }
+}
+
+vi.mock('$lib/users/blocks', () => ({
+  listBlockedUsers: () => Promise.resolve([]),
+  onBlocksChanged: () => () => {},
+}));
+// The follow chip asks the network about every row; it is not what this file is about.
+vi.mock('$lib/components/follows/FollowChip.svelte', () => ({ default: () => {} }));
+// Nor the avatar's network read, nor the modal's entrance animation (happy-dom aborts it noisily).
+vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
+vi.mock('svelte/transition', () => ({ fly: () => ({ duration: 0 }) }));
+
+/** Lets the blocks read and the name lookups land. */
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve();
+    await tick();
+  }
+  flushSync();
 }
 
 const NAMES: Record<string, string> = { u1: 'Camille', u2: 'Dominique', u3: 'Sacha' };
@@ -85,24 +104,36 @@ function panel(): HTMLElement | null {
   return document.body.querySelector('[role="tooltip"]');
 }
 
+/** The names the opened dialog lists, in order. */
+function dialogNames(): string[] {
+  return [...document.body.querySelectorAll('[role="tabpanel"] li a span span:first-child')].map(
+    (n) => n.textContent!.trim()
+  );
+}
+
 describe('MessageReactions - who reacted with what', () => {
-  it('names every reactor of the badge that was opened', () => {
+  it('a hold opens the dialog on the held reaction, listing everyone', async () => {
     const { badges } = render();
-    expect(panel()).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
 
     hold(badges[0]);
+    await settle();
 
-    const rows = [...(panel()?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
-    expect(rows).toEqual(['Camille', 'Dominique']);
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    // "All" is a tab too, but the held reaction's tab is the one selected.
+    expect(
+      document.body.querySelector('[role="tab"][aria-selected="true"]')?.textContent
+    ).toContain('👍');
+    expect(dialogNames()).toEqual(['Camille', 'Dominique']);
   });
 
-  it('names the OTHER badge s reactor when that one is opened, and only that one', () => {
+  it('opens on the OTHER badge s tab when that one is held, and only lists that one', async () => {
     const { badges } = render();
 
     hold(badges[1]);
+    await settle();
 
-    const rows = [...(panel()?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
-    expect(rows).toEqual(['Sacha']);
+    expect(dialogNames()).toEqual(['Sacha']);
   });
 
   it('opens no panel until a badge is held', () => {
@@ -111,13 +142,14 @@ describe('MessageReactions - who reacted with what', () => {
     expect(panel()).toBeNull();
   });
 
-  it('portals the panel out of the row, so a bubble s overflow cannot clip it', () => {
+  it('portals the dialog out of the row, so a bubble s overflow cannot clip it', async () => {
     const { target, badges } = render();
 
     hold(badges[0]);
+    await settle();
 
-    expect(panel()).not.toBeNull();
-    expect(target.querySelector('[role="tooltip"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(target.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('carries no `title`, which is the attribute that named nobody on a touch screen', () => {
@@ -171,7 +203,7 @@ function pointer(badge: HTMLElement, type: string, pointerType: 'mouse' | 'touch
 describe('MessageReactions - the list opens on a mouse REST, not on the way to a click', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('opens after HOVER_INTENT_MS of resting, names the panel, closes on leave', () => {
+  it('opens a preview after HOVER_INTENT_MS of resting, names it, closes after the grace', async () => {
     const { badges } = render();
     vi.useFakeTimers();
 
@@ -182,10 +214,14 @@ describe('MessageReactions - the list opens on a mouse REST, not on the way to a
 
     vi.advanceTimersByTime(1);
     flushSync();
+    // The blocks are read before anyone is named: a blocked account must never flash.
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
     expect(panel()).not.toBeNull();
     expect(badges[0].getAttribute('aria-describedby')).toBe(panel()!.id);
 
     pointer(badges[0], 'pointerleave', 'mouse');
+    await vi.advanceTimersByTimeAsync(500);
     flushSync();
     expect(panel()).toBeNull();
     expect(badges[0].getAttribute('aria-describedby')).toBeNull();
@@ -230,7 +266,7 @@ describe('MessageReactions - the list opens on a mouse REST, not on the way to a
     expect(panel()).toBeNull();
   });
 
-  it('a touch never hovers: its enter opens nothing, the long press still does', () => {
+  it('a touch never hovers: its enter opens nothing, the long press opens the dialog', async () => {
     const { badges } = render();
     vi.useFakeTimers();
 
@@ -242,6 +278,9 @@ describe('MessageReactions - the list opens on a mouse REST, not on the way to a
     pointer(badges[0], 'pointerdown', 'touch');
     vi.advanceTimersByTime(LONG_PRESS_MS + 50);
     flushSync();
-    expect(panel()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(panel()).toBeNull();
   });
 });

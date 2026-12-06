@@ -19,7 +19,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ReactionsDisplay from './ReactionsDisplay.svelte';
-import { LONG_PRESS_MS } from '$lib/actions/reactorsTrigger';
+import { HOVER_INTENT_MS, LONG_PRESS_MS } from '$lib/actions/reactorsTrigger';
+
+vi.mock('$lib/users/blocks', () => ({
+  listBlockedUsers: () => Promise.resolve([]),
+  onBlocksChanged: () => () => {},
+}));
+vi.mock('$lib/components/follows/FollowChip.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/shared/Avatar.svelte', () => ({ default: () => {} }));
+vi.mock('svelte/transition', () => ({ fly: () => ({ duration: 0 }) }));
 
 /** A pointer event of the given kind; happy-dom's own PointerEvent is skipped by Svelte's handlers. */
 const pointer = (type: string, pointerType: string) =>
@@ -81,13 +89,25 @@ async function render(onReactionClick: (t: string) => void = () => {}) {
 /** The portalled panel, which lives on `document.body` rather than under the component. */
 const panel = () => document.querySelector<HTMLElement>('[role="tooltip"]');
 
-/** A hold on the badge, released - the gesture that asks "who reacted" (Discord's, 2026-10-01). */
-function hold(badge: HTMLElement, pointerType = 'touch') {
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+
+/** A hold on the badge, released - the gesture that asks for the full list (Discord's, 2026-10-01). */
+async function holdDialog(badge: HTMLElement, pointerType = 'touch') {
   badge.dispatchEvent(pointer('pointerdown', pointerType));
   vi.advanceTimersByTime(LONG_PRESS_MS + 50);
   flushSync();
   badge.dispatchEvent(pointer('pointerup', pointerType));
   badge.click();
+  await vi.advanceTimersByTimeAsync(10);
+  flushSync();
+  return dialog();
+}
+
+/** A mouse resting on the badge: the short preview, placed by the shared action. */
+async function hold(badge: HTMLElement) {
+  badge.dispatchEvent(pointer('pointerenter', 'mouse'));
+  vi.advanceTimersByTime(HOVER_INTENT_MS + 10);
+  await vi.advanceTimersByTimeAsync(10);
   flushSync();
   // The panel has its own box once open; without it the placement refuses and warns.
   const p = panel();
@@ -96,10 +116,10 @@ function hold(badge: HTMLElement, pointerType = 'touch') {
 }
 
 describe('ReactionsDisplay - the "who reacted" panel', () => {
-  it('opens on a hold and is portalled out of the card', async () => {
+  it('opens on a rest and is portalled out of the card', async () => {
     const { target, badge } = await render();
     expect(panel()).toBeNull();
-    const p = hold(badge);
+    const p = await hold(badge);
     expect(p).not.toBeNull();
     expect(target.contains(p!)).toBe(false);
   });
@@ -109,7 +129,7 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
 
     // The browser's own tooltip listed the same names on top of the panel (report of 2026-10-08).
     expect(badge.getAttribute('title')).toBeNull();
-    expect(hold(badge)).not.toBeNull();
+    expect(await hold(badge)).not.toBeNull();
   });
 
   /**
@@ -119,7 +139,7 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
    */
   it('leaves placement to the shared action - a clamped left, never the badge’s own', async () => {
     const { badge } = await render();
-    const p = hold(badge)!;
+    const p = (await hold(badge))!;
     const left = Number.parseFloat(p.style.left);
     expect(Number.isFinite(left)).toBe(true);
     expect(left).toBeLessThan(BADGE.left);
@@ -151,26 +171,89 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
     expect(panel()).toBeNull();
 
     badge.dispatchEvent(pointer('pointerenter', 'mouse'));
-    vi.advanceTimersByTime(2000);
+    await vi.advanceTimersByTimeAsync(2000);
     flushSync();
     expect(panel()).not.toBeNull();
 
     badge.dispatchEvent(pointer('pointerleave', 'mouse'));
+    await vi.advanceTimersByTimeAsync(1000);
     flushSync();
     expect(panel()).toBeNull();
   });
 
-  it.each(['mouse', 'touch'])('a %s hold opens the list and does not react', async (kind) => {
+  it.each(['mouse', 'touch'])('a %s hold opens the dialog and does not react', async (kind) => {
     const onReactionClick = vi.fn();
     const { badge } = await render(onReactionClick);
-    expect(hold(badge, kind)).not.toBeNull();
+    expect(await holdDialog(badge, kind)).not.toBeNull();
+    expect(panel()).toBeNull();
     expect(onReactionClick).not.toHaveBeenCalled();
   });
 
   it('stays open once the hold that opened it is released', async () => {
     const { badge } = await render();
-    hold(badge);
+    await holdDialog(badge);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('Shift+Enter on the badge opens the dialog: the preview is never the only way', async () => {
+    const onReactionClick = vi.fn();
+    const { badge } = await render(onReactionClick);
+    badge.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
+    expect(dialog()).not.toBeNull();
+    expect(onReactionClick).not.toHaveBeenCalled();
+  });
+
+  it('a plain Enter on the badge opens no dialog: it is the toggle key', async () => {
+    const { badge } = await render();
+    badge.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
+    expect(dialog()).toBeNull();
+  });
+
+  it('a click on the preview opens the dialog, and the preview goes', async () => {
+    const { badge } = await render();
+    const p = (await hold(badge))!;
+    p.dispatchEvent(pointer('pointerdown', 'mouse'));
+    p.click();
+    await vi.advanceTimersByTimeAsync(10);
+    flushSync();
+    expect(dialog()).not.toBeNull();
+    expect(panel()).toBeNull();
+  });
+
+  it('keeps the preview while the pointer crosses from the badge onto it (WCAG 1.4.13)', async () => {
+    const { badge } = await render();
+    const p = (await hold(badge))!;
+    badge.dispatchEvent(pointer('pointerleave', 'mouse'));
+    vi.advanceTimersByTime(100);
+    p.dispatchEvent(pointer('pointerenter', 'mouse'));
+    vi.advanceTimersByTime(1000);
+    flushSync();
     expect(panel()).not.toBeNull();
+    p.dispatchEvent(pointer('pointerleave', 'mouse'));
+    vi.advanceTimersByTime(1000);
+    flushSync();
+    expect(panel()).toBeNull();
+  });
+
+  it('Escape dismisses the preview without moving the pointer (WCAG 1.4.13)', async () => {
+    const { badge } = await render();
+    await hold(badge);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    flushSync();
+    expect(panel()).toBeNull();
   });
 
   /**
@@ -180,13 +263,12 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
    */
   it.each([
     ['a press elsewhere', () => document.body.dispatchEvent(pointer('pointerdown', 'touch'))],
-    ['a press on the list itself', () => panel()!.dispatchEvent(pointer('pointerdown', 'touch'))],
     ['a scroll of an inner list', () => document.body.dispatchEvent(new Event('scroll'))],
     ['the wheel', () => window.dispatchEvent(new Event('wheel'))],
     ['a key', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))],
   ])('closes on %s', async (_, act) => {
     const { badge } = await render();
-    expect(hold(badge)).not.toBeNull();
+    expect(await hold(badge)).not.toBeNull();
     act();
     flushSync();
     expect(panel()).toBeNull();
@@ -195,7 +277,7 @@ describe('ReactionsDisplay - the "who reacted" panel', () => {
   it('closes on a press on its own badge, and that press is a tap like any other', async () => {
     const onReactionClick = vi.fn();
     const { badge } = await render(onReactionClick);
-    hold(badge);
+    await hold(badge);
     badge.dispatchEvent(pointer('pointerdown', 'touch'));
     flushSync();
     expect(panel()).toBeNull();

@@ -506,7 +506,23 @@
   "chat_channel_access_description": "Define whether the channel is open to all members or restricted to certain users.",
   "chat_channel_settings_read_only_hint": "Only members allowed to manage channels can change these settings.",
   "common_loading_label": "Loading…",
-  "reactors_more_label": "+{count} more",
+  "reactors_dialog_title": "Reactions",
+  "reactors_tabs_label": "Filter by reaction",
+  "reactors_tab_all": "All",
+  "reactors_you_label": "You",
+  "reactors_remove_aria": "Remove my {emoji} reaction",
+  "reactors_show_more": "Show more",
+  "reactors_empty": "Nobody has reacted yet.",
+  "reactors_and_others": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "and {count} other",
+        "countPlural=other": "and {count} others"
+      }
+    }
+  ],
   "common_saving_label": "Saving…",
   "common_delete_button": "Delete",
   "chat_channel_private_label": "Private channel",
