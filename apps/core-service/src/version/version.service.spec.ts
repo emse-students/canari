@@ -20,6 +20,7 @@ describe('VersionService', () => {
       callsMode: 'audio',
       livesMode: 'on',
       checkpointSkipMode: 'on',
+      callAnswerUnlockMode: 'on',
       liveReplaysMode: 'on',
       mailMode: 'on',
       pushMode: 'wake',
@@ -54,6 +55,12 @@ describe('VersionService', () => {
     const out = await service.getVersion();
 
     expect(out.checkpointSkip).toEqual({ mode: 'on' });
+  });
+
+  it('publishes the call-answer switch, which the client alone enforces on its own lock screen', async () => {
+    const out = await service.getVersion();
+
+    expect(out.callAnswerUnlock).toEqual({ mode: 'on' });
   });
 
   it('publishes the live replays switch, which social-service enforces at the start of a live', async () => {

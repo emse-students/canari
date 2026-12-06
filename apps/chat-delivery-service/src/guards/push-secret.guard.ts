@@ -16,6 +16,8 @@ import { sanitizeQueryValue } from '../utils/sanitize';
  * authenticated, for the guards after it (the per-user throttler). Never read from the client.
  */
 export const PUSH_SECRET_USER = 'pushSecretUserId';
+/** The device {@link PushSecretGuard} proved, beside its user: the same pair, never re-read. */
+export const PUSH_SECRET_DEVICE = 'pushSecretDeviceId';
 
 /**
  * The `error` every refusal of a PushSecret is typed with. A native background sender reads it to
@@ -119,6 +121,7 @@ export class PushSecretGuard implements CanActivate {
       deviceId
     );
     req[PUSH_SECRET_USER] = userId.toLowerCase();
+    req[PUSH_SECRET_DEVICE] = deviceId;
     return true;
   }
 }

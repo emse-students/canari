@@ -1518,7 +1518,44 @@ static void CanariObserveCallIdleTimer(void) {
   NSLog(@"[CanariIOS] listening for the screen idle timer");
 }
 
-/// THE ONE REGISTRATION POINT of the call's page handlers (`canariProximity`, `canariIdleTimer`),
+/// `canariDeviceLock`: whether the phone is UNLOCKED and the app ACTIVE right now - the fact the
+/// call-only unlock needs before it opens a session over a ringing call (owner decision of
+/// 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`). Read natively at
+/// the moment of the question: `applicationState == Active` (a PushKit launch in the background, or
+/// a CallKit answer on the lock screen before "Ouvrir", is not) AND `isProtectedDataAvailable` (the
+/// passcode was entered since the screen last locked). Answered through a reply handler, so the page
+/// awaits one value, never a guess.
+@interface CanariDeviceLockHandler : NSObject <WKScriptMessageHandlerWithReply>
+@end
+@implementation CanariDeviceLockHandler
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id _Nullable reply, NSString *_Nullable errorMessage))replyHandler {
+  (void)controller;
+  (void)message;
+  UIApplication *app = UIApplication.sharedApplication;
+  BOOL active = app.applicationState == UIApplicationStateActive;
+  BOOL dataAvailable = app.isProtectedDataAvailable;
+  NSLog(@"[CanariIOS] device lock asked: active=%d protectedData=%d", active, dataAvailable); // log-safe: two booleans of UIKit, no content
+  replyHandler(@{@"active" : @(active), @"protectedData" : @(dataAvailable)}, nil);
+}
+@end
+
+static void CanariObserveDeviceLock(void) {
+  static CanariDeviceLockHandler *handler = nil;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil || handler != nil) {
+    return;
+  }
+  handler = [CanariDeviceLockHandler new];
+  [webView.configuration.userContentController addScriptMessageHandlerWithReply:handler
+                                                                    contentWorld:WKContentWorld.pageWorld
+                                                                            name:@"canariDeviceLock"];
+  NSLog(@"[CanariIOS] answering the device lock question");
+}
+
+/// THE ONE REGISTRATION POINT of the call's page handlers (`canariProximity`, `canariIdleTimer`,
+/// `canariDeviceLock`),
 /// called wherever the WebView may have just come to exist: at the scene's connection (a PushKit
 /// launch of a killed app connects the scene and loads the page IN THE BACKGROUND, with no
 /// `didBecomeActive` before the call is answered on CallKit - a handler registered only at the
@@ -1540,6 +1577,7 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
   CanariMailRefreshPageAppeared();
   CanariObserveCallProximity();
   CanariObserveCallIdleTimer();
+  CanariObserveDeviceLock();
   if (!registered) {
     registered = YES;
     NSLog(@"[CanariIOS] call page handlers registered at %@", where);
