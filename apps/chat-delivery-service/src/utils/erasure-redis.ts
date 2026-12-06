@@ -121,20 +121,28 @@ export async function purgeErasedDmKeys(redis: Redis, userId: string): Promise<n
 }
 
 /**
- * Every route of `userId` still in a routing set (`group:members:<g>`), by group - found with
- * `SSCAN MATCH` on the account's prefix, so no set is read whole.
+ * Every route of `userId` - of its device `deviceId` alone, when given - still in a routing set
+ * (`group:members:<g>`), by group - found with `SSCAN MATCH` on the account's prefix (or the
+ * device's exact key), so no set is read whole.
  *
  * Only FOUND here: whether a route may go depends on the seat behind it, which is the database's,
- * read under that group's seat lock (`MessagingService.removeUnseatedRoutes`).
+ * read under that group's seat lock (`MessagingService.removeUnseatedRoutes`,
+ * `MessagingService.dropUnseatedRoutes`). Found off Redis and never off a row, so a retry after the
+ * rows are gone still finds them.
  */
 export async function findRoutesOfUser(
   redis: Redis,
-  userId: string
+  userId: string,
+  deviceId?: string
 ): Promise<Map<string, string[]>> {
   const prefix = 'group:members:';
+  const pattern =
+    deviceId === undefined
+      ? devicesOf(userId)
+      : `${escapeRedisGlob(userId)}:${escapeRedisGlob(deviceId)}`;
   const found = new Map<string, string[]>();
   for (const key of await keysMatching(redis, `${prefix}*`)) {
-    const routes = await setMembersMatching(redis, key, devicesOf(userId));
+    const routes = await setMembersMatching(redis, key, pattern);
     if (routes.length > 0) found.set(key.slice(prefix.length), routes);
   }
   return found;

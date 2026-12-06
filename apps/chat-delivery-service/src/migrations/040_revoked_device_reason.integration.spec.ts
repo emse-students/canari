@@ -55,13 +55,10 @@ maybe('migration 040 (revoked_device.reason) against PostgreSQL', () => {
   let ds: DataSource;
   let controller: DevicesController;
   const purge = jest.fn().mockResolvedValue({
-    purge: {
-      groupsCleaned: 0,
-      keyPackagesDeleted: 0,
-      oneTimeKeyPackagesDeleted: 0,
-      queuedMessagesDeleted: 0,
-    },
-    groupIds: [],
+    groupsCleaned: 0,
+    keyPackagesDeleted: 0,
+    oneTimeKeyPackagesDeleted: 0,
+    queuedMessagesDeleted: 0,
   });
 
   beforeAll(async () => {
@@ -95,7 +92,7 @@ maybe('migration 040 (revoked_device.reason) against PostgreSQL', () => {
       dataSource: ds,
       messagingService: {
         purgeDeviceFootprintRows: purge,
-        dropDeviceRoutes: jest.fn().mockResolvedValue(0),
+        dropUnseatedRoutes: jest.fn().mockResolvedValue(0),
         notifyDeviceRevoked: jest.fn().mockResolvedValue(false),
       },
       deviceSignatureKeys: { record: jest.fn() },

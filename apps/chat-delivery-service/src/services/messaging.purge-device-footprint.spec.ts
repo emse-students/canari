@@ -13,6 +13,7 @@ import { PushToken } from '../entities/push-token.entity';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
+import { memoryRedis, type MemoryRedis } from '../testing/memoryRedis';
 
 /**
  * A DEVICE THAT IS DELETED, REVOKED OR COLLECTED LEAVES EVERY GROUP WITH ITS QUEUE, IN ONE
@@ -20,8 +21,9 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
  * queued for it - Welcomes included - then its one-time prekeys and push tokens, so no Welcome
  * outlives the membership it was for. THE LOCKS COME FIRST, in the one order of
  * `utils/seat-eviction.ts`: every seat lock sorted, then the key packages, then the deletes. Its
- * routes go after the commit, each under the group's seat lock against a re-read
- * (`dropDeviceRoutes`): a seat written since keeps its route.
+ * routes go after the commit, FOUND OFF REDIS - the rows that named their groups are gone, so a
+ * retry must not need them - each under the group's seat lock against a re-read
+ * (`dropUnseatedRoutes`): a seat written since keeps its route.
  */
 describe('MessagingService - purgeDeviceFootprint', () => {
   let service: MessagingService;
@@ -34,8 +36,13 @@ describe('MessagingService - purgeDeviceFootprint', () => {
   let groupReads: string[][];
   /** Whether a tried seat lock is free. */
   let tryLockFree: boolean;
+  /** The key packages the `FOR UPDATE` returns, in the order Postgres locked them. */
+  let keyedOrder: string[];
   /** The active seats a route drop's re-read finds: `group:user:device`. */
   let activeSeats: Set<string>;
+  /** The routing sets, real `SCAN`/`SSCAN` paging included. */
+  let redis: MemoryRedis;
+  let srem: jest.SpyInstance;
   const transaction = jest.fn();
   const repo = () => ({
     find: jest.fn().mockResolvedValue([]),
@@ -45,7 +52,10 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     manager: { transaction: jest.Mock };
   };
   let queuedRepo: ReturnType<typeof repo>;
-  const redis = { srem: jest.fn().mockResolvedValue(1) };
+  /** Seeds a routing set. */
+  const route = (groupId: string, ...members: string[]) =>
+    redis.sadd(`group:members:${groupId}`, ...members);
+  const routesOf = (groupId: string) => [...(redis.sets.get(`group:members:${groupId}`) ?? [])];
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -55,6 +65,9 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     activeSeats = new Set();
     groupReads = [];
     tryLockFree = true;
+    keyedOrder = [];
+    redis = memoryRedis();
+    srem = jest.spyOn(redis, 'srem');
     transaction.mockImplementation((cb: (m: unknown) => Promise<unknown>) =>
       cb({
         query: (sql: string, params: unknown[]) => {
@@ -68,7 +81,7 @@ describe('MessagingService - purgeDeviceFootprint', () => {
           }
           if (sql.includes('FOR UPDATE')) {
             seatLocks.push('key packages');
-            return Promise.resolve([]);
+            return Promise.resolve(keyedOrder.map((deviceId) => ({ deviceId })));
           }
           if (sql.trim().startsWith('SELECT "groupId"')) {
             const groups = groupReads.shift() ?? ['g-1', 'g-2'];
@@ -84,12 +97,16 @@ describe('MessagingService - purgeDeviceFootprint', () => {
             txSteps.push(`DELETE ${(entity as { name: string }).name}`);
             return Promise.resolve({ affected: entity === QueuedMessage ? 4 : 2 });
           },
-          find: () => Promise.resolve([{ groupId: 'g-1' }, { groupId: 'g-2' }]),
-          findOne: ({ where }: { where: { groupId: string; userId: string; deviceId: string } }) =>
+          // The device's memberships (g-1, g-2) - or, for a route drop's re-read (`status`), the
+          // account's active seats in the group.
+          find: ({ where }: { where: { groupId?: string; userId: string; status?: string } }) =>
             Promise.resolve(
-              activeSeats.has(`${where.groupId}:${where.userId}:${where.deviceId}`)
-                ? { deviceId: where.deviceId }
-                : null
+              where.status === undefined
+                ? [{ groupId: 'g-1' }, { groupId: 'g-2' }]
+                : [...activeSeats]
+                    .map((k) => k.split(':'))
+                    .filter(([g, u]) => g === where.groupId && u === where.userId)
+                    .map(([, , deviceId]) => ({ deviceId }))
             ),
         }),
       })
@@ -101,7 +118,7 @@ describe('MessagingService - purgeDeviceFootprint', () => {
         MessagingService,
         { provide: getRepositoryToken(QueuedMessage), useValue: queuedRepo },
         { provide: getRepositoryToken(GroupMember), useValue: repo() },
-        { provide: getRepositoryToken(Group), useValue: repo() },
+        { provide: getRepositoryToken(Group), useValue: { ...repo(), manager: { transaction } } },
         { provide: getRepositoryToken(KeyPackage), useValue: repo() },
         { provide: getRepositoryToken(OneTimeKeyPackage), useValue: repo() },
         { provide: getRepositoryToken(DeviceGroupMembership), useValue: deviceGroupRepo },
@@ -139,7 +156,7 @@ describe('MessagingService - purgeDeviceFootprint', () => {
 
     expect(seatLocks).toEqual(['seat:g-a', 'key packages', 'try:seat:g-new']);
     expect(txDeletes).toEqual([]);
-    expect(redis.srem).not.toHaveBeenCalled();
+    expect(srem).not.toHaveBeenCalled();
   });
 
   it('a seat admitted during the purge whose lock is free is locked and purged with the rest', async () => {
@@ -166,32 +183,75 @@ describe('MessagingService - purgeDeviceFootprint', () => {
     expect(purged).toMatchObject({ groupsCleaned: 2, queuedMessagesDeleted: 4 });
   });
 
-  it('drops each route after the commit, under the group seat lock', async () => {
+  it('drops each route after the commit, found off Redis, under the group seat lock', async () => {
+    await route('g-1', 'bob:b1', 'carol:c1');
+    await route('g-2', 'bob:b1', 'bob:b2');
     await service.purgeDeviceFootprint('bob', 'b1');
 
-    // One transaction for the rows, then one per group for its route.
+    // One transaction for the rows, then one per group holding a route of the device.
     expect(transaction).toHaveBeenCalledTimes(3);
-    // The rows' transaction locked g-1 and g-2; each route drop then takes its group's lock again.
     expect(seatLocks.slice(-2)).toEqual(['seat:g-1', 'seat:g-2']);
-    expect(redis.srem).toHaveBeenCalledWith('group:members:g-1', 'bob:b1');
-    expect(redis.srem).toHaveBeenCalledWith('group:members:g-2', 'bob:b1');
+    // The device's routes only: another person's and another device's stay.
+    expect(routesOf('g-1')).toEqual(['carol:c1']);
+    expect(routesOf('g-2')).toEqual(['bob:b2']);
+  });
+
+  it('a drop run again once the rows are gone still finds every route the first left', async () => {
+    // g-3 is named by no row any more - the rows went with the first, committed purge.
+    await route('g-3', 'bob:b1');
+    await route('g-4', 'bob:b1', 'dave:d1');
+
+    await expect(service.dropUnseatedRoutes('bob', 'b1')).resolves.toBe(2);
+    expect(routesOf('g-3')).toEqual([]);
+    expect(routesOf('g-4')).toEqual(['dave:d1']);
+  });
+
+  it('the account-wide drop (a PIN reset) takes every unseated route of the account, by prefix', async () => {
+    await route('g-1', 'bob:b1', 'bob:b2', 'bobby:x1');
+    activeSeats.add('g-1:bob:b2');
+
+    await expect(service.dropUnseatedRoutes('bob')).resolves.toBe(1);
+    // `bobby` shares the letters, not the prefix `bob:`; b2 has an active seat.
+    expect(routesOf('g-1').sort()).toEqual(['bob:b2', 'bobby:x1']);
   });
 
   it('a route that fails to drop is accused, the others still drop, and the failure is thrown last', async () => {
-    redis.srem.mockRejectedValueOnce(new Error('redis down'));
-    await expect(service.dropDeviceRoutes('bob', 'b1', ['g-1', 'g-2'])).rejects.toThrow(
-      'redis down'
-    );
-    expect(redis.srem.mock.calls).toEqual([
+    await route('g-1', 'bob:b1');
+    await route('g-2', 'bob:b1');
+    srem.mockRejectedValueOnce(new Error('redis down'));
+    await expect(service.dropUnseatedRoutes('bob', 'b1')).rejects.toThrow('redis down');
+    expect(srem.mock.calls).toEqual([
       ['group:members:g-1', 'bob:b1'],
       ['group:members:g-2', 'bob:b1'],
     ]);
+    // The one that failed is still there, for the same drop run again.
+    expect(routesOf('g-1')).toEqual(['bob:b1']);
+    await expect(service.dropUnseatedRoutes('bob', 'b1')).resolves.toBe(1);
+    expect(routesOf('g-1')).toEqual([]);
   });
 
   it('keeps the route of a seat written after the purge - the same device id enrolled again', async () => {
+    await route('g-1', 'bob:b1');
+    await route('g-2', 'bob:b1');
     activeSeats.add('g-2:bob:b1');
-    await expect(service.dropDeviceRoutes('bob', 'b1', ['g-1', 'g-2'])).resolves.toBe(1);
-    expect(redis.srem.mock.calls).toEqual([['group:members:g-1', 'bob:b1']]);
+    await expect(service.dropUnseatedRoutes('bob', 'b1')).resolves.toBe(1);
+    expect(srem.mock.calls).toEqual([['group:members:g-1', 'bob:b1']]);
+    expect(routesOf('g-2')).toEqual(['bob:b1']);
+  });
+
+  /**
+   * The deletes follow the LOCK order Postgres returned - its collation - never a JS sort, which
+   * may order two ids otherwise; a device with no key package comes after the locked ones.
+   */
+  it('deletes device by device in the order the key packages were locked', async () => {
+    keyedOrder = ['b2', 'B1'];
+    await transaction((m: never) => service.purgeDeviceRows(m, 'bob', ['B1', 'b2', 'b0']));
+
+    expect(
+      txDeletes
+        .filter((d) => d.entity === KeyPackage)
+        .map((d) => (d.where as { deviceId: string }).deviceId)
+    ).toEqual(['b2', 'B1', 'b0']);
   });
 
   it('a revocation records the key groups the device held, in the SAME transaction, before its rows go', async () => {

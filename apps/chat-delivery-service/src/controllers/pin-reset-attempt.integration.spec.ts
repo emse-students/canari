@@ -25,7 +25,12 @@
  *   order of `utils/seat-eviction.ts`) never deadlocks and never leaves an orphan seat; a reader
  *   holding the seat lock and d2 asks for d1 and gets it;
  * - a seat admitted mid-purge into a group whose lock is held rolls the reset back: 409, nothing done;
- * - a device registering during the reset waits for its commit and keeps its key package;
+ * - a device registering during the reset - `DevicesController.registerDevice` itself - waits on the
+ *   account's enrolment lock for its commit and keeps its key package;
+ * - a route drop failing after the commit answers 5xx, and the same attempt asked again drops the
+ *   routes: they are found off Redis, the rows that named them being gone;
+ * - a metadata update is one `UPDATE ... RETURNING` that answers 404 once a purge took the row, and
+ *   never writes it back;
  * - a body with no attempt (an older app) still resets unconditionally;
  * - the migration replays as a no-op.
  *
@@ -39,10 +44,13 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Logger } from '@nestjs/common';
+import { InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource, EntityManager } from 'typeorm';
 import { SecurityController } from './security.controller';
+import { DevicesController } from './devices.controller';
+import type { DeviceSignatureKeysService } from '../services/device-signature-keys.service';
+import { memoryRedis } from '../testing/memoryRedis';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
@@ -59,7 +67,6 @@ import type Redis from 'ioredis';
 import { MessagingService, SeatLockBusy } from '../services/messaging.service';
 import { deletePinResetAttemptsPastRetention } from '../utils/pin-reset-attempts';
 import { heldKeyPackages, takeSeatLock, takeSharedSeatLock } from '../utils/seat-eviction';
-import { takeEnrolmentLock, upsertDeviceKeyPackage } from '../utils/device-key-package';
 import { RefusalCode } from '../utils/refusal-codes';
 import { RETENTION_WINDOW_MS } from '../retention.constants';
 
@@ -108,8 +115,11 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   const fence = (userId: string, attempt: string) =>
     controller.fenceResetAttempt({ userId, attempt }, userId);
 
-  /** The routing sets the real purge drops from; nothing else of Redis is reached. */
-  const redis = { srem: jest.fn().mockResolvedValue(1) };
+  /** The routing sets the real route drop finds off Redis (`SCAN`/`SSCAN`) and removes from. */
+  const redis = memoryRedis();
+  const routesOf = (groupId: string) => [...(redis.sets.get(`group:members:${groupId}`) ?? [])];
+  /** The REAL device registration, under the account's enrolment lock. */
+  let devices: DevicesController;
   let messaging: MessagingService;
   /** The REAL row purge, watched: a replay must not run it again. */
   let purge: jest.SpyInstance;
@@ -224,11 +234,20 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       `SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`,
       [pid]
     );
-  /** Until backend `pid` itself waits on a lock. */
-  const waitUntilBlocked = (pid: number) =>
-    pollUntil(`backend ${pid} blocked`, `SELECT 1 WHERE cardinality(pg_blocking_pids($1)) > 0`, [
-      pid,
-    ]);
+  /**
+   * Until some backend waits for `userId`'s enrolment lock (`takeEnrolmentLock`): the advisory lock
+   * on `hashtextextended('enrolment:<userId>', 0)`, a bigint key Postgres shows split into its high
+   * (`classid`) and low (`objid`) 32 bits.
+   */
+  const waitUntilWaitingForEnrolment = (userId: string) =>
+    pollUntil(
+      `a backend waiting for the enrolment lock of ${userId}`,
+      `SELECT 1 FROM pg_locks, (SELECT hashtextextended($1, 0) AS v) k
+        WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+          AND classid::bigint = ((k.v >> 32) & 4294967295)
+          AND objid::bigint = (k.v & 4294967295)`,
+      [`enrolment:${userId}`]
+    );
   const countOf = async (table: string, userId: string) =>
     (
       (await q(`SELECT count(*)::int AS n FROM ${table} WHERE "userId" = $1`, [userId])) as {
@@ -290,6 +309,19 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       ds.getRepository(PinVerifier),
       ds.getRepository(RevokedDevice),
       messaging
+    );
+    devices = new DevicesController(
+      ds.getRepository(KeyPackage),
+      ds.getRepository(OneTimeKeyPackage),
+      ds.getRepository(GroupMember),
+      ds.getRepository(Group),
+      ds.getRepository(DeviceGroupMembership),
+      ds.getRepository(PushToken),
+      ds.getRepository(RevokedDevice),
+      redis as unknown as Redis,
+      ds,
+      messaging,
+      { record: jest.fn() } as unknown as DeviceSignatureKeysService
     );
   });
 
@@ -382,6 +414,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       await q(`INSERT INTO dm_groups (id, "isGroup", "activeEpoch") VALUES ($1, true, 3)`, [group]);
       await enrol(user, 'd-ask', group);
       await enrol(user, 'd-other', group);
+      await redis.sadd(`group:members:${group}`, `${user}:d-ask`, `${user}:d-other`);
       const original = ds.manager.transaction.bind(ds.manager) as (
         ...args: unknown[]
       ) => Promise<unknown>;
@@ -397,7 +430,6 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         return committed;
       }) as never);
       purge.mockClear();
-      redis.srem.mockClear();
       try {
         await expect(
           controller.resetPin(
@@ -425,7 +457,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         queued: left,
       });
       // The asking device's seat was written again: its route is kept; the purged one's goes.
-      expect(redis.srem.mock.calls).toEqual([[`group:members:${group}`, `${user}:d-other`]]);
+      expect(routesOf(group)).toEqual([`${user}:d-ask`]);
       expect(await countOf('revoked_device', user)).toBe(1);
       expect(await verifierOf(user)).toBe(NEW_VERIFIER);
     }
@@ -595,23 +627,76 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     });
     const resetting = reset(user, attemptFor(salt));
     await waitUntilBlockedBy(await atHome.pid);
-    const registering = holdUntilReleased();
-    const registration = ds.transaction(async (m) => {
-      await registering.mark(m);
-      await takeEnrolmentLock(m, user);
-      await upsertDeviceKeyPackage(
-        m,
-        { userId: user, deviceId: 'd-new', keyPackage: 'kp-new', notAfter: null },
-        randomUUID()
-      );
-    });
+    // THE CONTROLLER ITSELF, not a copy of what it does: a registration that wrote its key package
+    // outside the enrolment lock would never be seen waiting below, and the case would fail there.
+    const registration = devices.registerDevice(
+      // A device id no other case's account holds: one owner per device id (`device_id_taken`).
+      { userId: user, deviceId: 'd-registering', keyPackage: 'a2V5' },
+      user
+    );
     // The registration waits on the reset, which holds the account's enrolment lock.
-    await waitUntilBlocked(await registering.pid);
+    await waitUntilWaitingForEnrolment(user);
     atHome.release();
     await holder;
     await expect(resetting).resolves.toEqual({ ok: true, devicesPurged: 1, outcome: 'applied' });
-    await registration;
-    expect((await footprintOf(user)).keyPackages).toEqual(['d-new']);
+    await expect(registration).resolves.toMatchObject({ status: 'registered' });
+    expect((await footprintOf(user)).keyPackages).toEqual(['d-registering']);
+  });
+
+  /**
+   * A ROUTE DROP THAT FAILED IS RETRIED BY THE SAME ATTEMPT ASKED AGAIN. After the commit the rows
+   * that named the device's groups are gone, so the drop finds the routes off Redis; the replay
+   * redoes nothing in the database and drops what the first left.
+   */
+  it('a route drop failing after the commit answers 5xx, and the same attempt asked again drops it', async () => {
+    const user = 'u-route-retry';
+    const salt = await withPin(user);
+    const group = await newGroup();
+    await enrol(user, 'd1', group);
+    await redis.sadd(`group:members:${group}`, `${user}:d1`, 'someone-else:x1');
+    const srem = jest.spyOn(redis, 'srem').mockRejectedValueOnce(new Error('redis down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const attempt = attemptFor(salt);
+      await expect(reset(user, attempt)).rejects.toBeInstanceOf(InternalServerErrorException);
+      // Committed: the rows are gone, the route left.
+      expect(await footprintOf(user)).toEqual(NOTHING_LEFT);
+      expect(new Set(routesOf(group))).toEqual(new Set([`${user}:d1`, 'someone-else:x1']));
+
+      await expect(reset(user, attempt)).resolves.toEqual({
+        ok: true,
+        devicesPurged: 0,
+        outcome: 'applied',
+      });
+      expect(routesOf(group)).toEqual(['someone-else:x1']);
+    } finally {
+      srem.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  /**
+   * A METADATA UPDATE NEVER WRITES BACK A ROW A PURGE TOOK: one `UPDATE ... RETURNING` on the device
+   * pair - the row there, its columns answered; the row gone, 404 and nothing inserted.
+   */
+  it('a metadata update writes the row it finds, and answers 404 once a reset purged it - never re-inserting it', async () => {
+    const user = 'u-metadata';
+    const salt = await withPin(user);
+    await seedDevice(user, 'd1');
+    await expect(
+      devices.updateDeviceMetadata(user, 'd1', { deviceName: 'Mi 9T' }, user)
+    ).resolves.toEqual({
+      status: 'updated',
+      deviceName: 'Mi 9T',
+      deviceOs: null,
+      deviceAppVersion: null,
+    });
+
+    await reset(user, attemptFor(salt));
+    await expect(
+      devices.updateDeviceMetadata(user, 'd1', { deviceName: 'Mi 9T' }, user)
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(await countOf('key_package', user)).toBe(0);
   });
 
   /**

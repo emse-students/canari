@@ -14,16 +14,19 @@ import { RevokedDevice } from './entities/revoked-device.entity';
 import { PushToken } from './entities/push-token.entity';
 import { MlsGroupInfo } from './entities/mls-group-info.entity';
 import { MlsCommitLog } from './entities/mls-commit-log.entity';
-import { MessagingService } from './services/messaging.service';
+import { MessagingService, SeatLockBusy } from './services/messaging.service';
 
 /**
  * THE STALE-DEVICE GC PURGES EACH DEVICE IN ITS OWN TRY (second review of #4486): a purge that fails
- * - a busy seat lock rolls it back, nothing done - is accused for that device, and the devices after
- * it are still purged. One failure used to end the whole run.
+ * - its rows rolled back, nothing done - is accused for that device, and the devices after it are
+ * still purged. One failure used to end the whole run. The two halves fail differently (fifth
+ * review): rows rolled back are found again by the next run; routes left after the rows committed
+ * are not, and the run says so rather than "next run retries".
  */
 describe('AppController - cleanupStaleDevices', () => {
   let controller: AppController;
   const purge = jest.fn();
+  const dropRoutes = jest.fn();
   const builder = {
     select: jest.fn().mockReturnThis(),
     addSelect: jest.fn().mockReturnThis(),
@@ -50,9 +53,10 @@ describe('AppController - cleanupStaleDevices', () => {
       { userId: 'u2', deviceId: 'd-ok' },
     ]);
     purge.mockImplementation(async (_u: string, d: string) => {
-      if (d === 'd-fails') throw new Error('seat lock busy');
+      if (d === 'd-fails') throw new Error('connection reset');
       return { groupsCleaned: 1, queuedMessagesDeleted: 0 };
     });
+    dropRoutes.mockResolvedValue(1);
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
       providers: [
@@ -67,7 +71,10 @@ describe('AppController - cleanupStaleDevices', () => {
         { provide: getRepositoryToken(MlsGroupInfo), useValue: emptyRepo() },
         { provide: getRepositoryToken(MlsCommitLog), useValue: emptyRepo() },
         { provide: 'REDIS_CLIENT', useValue: { srem: jest.fn(), keys: jest.fn() } },
-        { provide: MessagingService, useValue: { purgeDeviceFootprint: purge } },
+        {
+          provide: MessagingService,
+          useValue: { purgeDeviceFootprintRows: purge, dropUnseatedRoutes: dropRoutes },
+        },
       ],
     }).compile();
     controller = module.get(AppController);
@@ -84,7 +91,39 @@ describe('AppController - cleanupStaleDevices', () => {
       ['u2', 'd-ok'],
     ]);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('device=u1:d-fails NOT purged'));
+    // Rolled back: its routes are not touched, the next run purges it whole.
+    expect(dropRoutes.mock.calls).toEqual([['u2', 'd-ok']]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('purged 1 of 2 stale device(s)'));
+    error.mockRestore();
+    log.mockRestore();
+  });
+
+  it('a contended purge is accused once, where it was refused - not again by the run', async () => {
+    purge.mockImplementation(async (_u: string, d: string) => {
+      if (d === 'd-fails') throw new SeatLockBusy('g-1');
+      return { groupsCleaned: 1, queuedMessagesDeleted: 0 };
+    });
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+
+    await run();
+
+    expect(error).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('1 rolled back'));
+    error.mockRestore();
+    log.mockRestore();
+  });
+
+  it('routes that fail to drop after the rows committed are counted as left, never as retried', async () => {
+    dropRoutes.mockRejectedValue(new Error('redis down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+
+    await run();
+
+    // The route failure was accused per group inside `dropUnseatedRoutes`; the run counts it.
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('1 with routes left in Redis'));
     error.mockRestore();
     log.mockRestore();
   });

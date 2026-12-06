@@ -1363,10 +1363,10 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   (`purgeAtCommitPoint`, 2026-12-06), right after the verifier: the revocation markers, then, for
   each device holding a key package, every row of its footprint (`MessagingService.purgeDeviceRows`:
   key packages first, then seats with their queue, one-time prekeys, push tokens). The legacy body
-  (no attempt) wraps its delete and the same purge in one transaction too. A device enrols under a
-  new PIN only once that transaction committed, so nothing it writes is ever deleted by the reset
-  that preceded it - neither a NEW device nor the ASKING device set up again under its OWN id (its
-  request timed out on a slow purge, its fence read `applied`, it ran first setup). Run after the
+  (no attempt) wraps its delete and the same purge in one transaction too. Nothing a device writes
+  once that transaction committed is ever deleted by it - neither a NEW device nor the ASKING device
+  set up again under its OWN id (its request timed out on a slow purge, its fence read `applied`,
+  it ran first setup). Run after the
   commit, each delete raced those writes: a new device's key package was purged (found in the review
   of #4373), and the re-enrolled asking device lost its key package and push token, left
   un-invitable (`no_key_package`) and unpushed, silently (review of #4486). A revocation recorded
@@ -1374,11 +1374,20 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   lock** (`takeEnrolmentLock`, `utils/device-key-package.ts`), which `register-device` takes around
   its key-package write too: a registration commits wholly before the read (its device is purged)
   or waits for the reset's commit (it survives), and never lands between the read and the commit,
-  where the list would miss it (fourth review of #4486).
+  where the list would miss it (fourth review of #4486). **The guarantee is that ORDER, not a PIN**:
+  the server cannot know which PIN a registering device's state is sealed under, so a device still
+  holding state of the OLD PIN that republishes its key package after the commit survives too, and
+  learns of the reset from the client's salt check (the account salt against the one its state is
+  sealed under, on its next reconnect) and from `pin_reset_elsewhere`. Every writer of
+  `key_package` is named in `takeEnrolmentLock`'s doc: inserts only by `register-device`, under
+  the lock; the metadata route is one `UPDATE ... WHERE` answering 404 on 0 rows - a read then a
+  `save` re-inserted a row a reset, ban or erasure had purged in between (fifth review of #4486);
+  deletes by the purges and the erasure.
 - **The purge takes its locks in THE ONE ORDER of `utils/seat-eviction.ts`, for all the devices in
   one call**: the enrolment lock first (reset only); the seat locks of every group they hold a seat or a queued row in, sorted by group id;
   then their key packages `FOR UPDATE` in device order (`heldKeyPackages` reads them `FOR SHARE` in
-  the same order); then the groups re-read - a seat an admit committed in between adds a group whose
+  the same order), the per-device deletes then following the order Postgres returned those locks
+  in, never a JS sort that could disagree with its collation; then the groups re-read - a seat an admit committed in between adds a group whose
   lock is TRIED, never awaited (an admit holding it may wait on those key packages), a busy one
   rolling the reset back (`SeatLockBusy`, answered `409 DEVICE_PURGE_CONTENDED` wherever a purge
   surfaces it - nothing done, the same call again is the cure: the PIN page reads the 4xx as a
@@ -1393,16 +1402,22 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   and the account erasure locks the key packages in that order before it deletes them, so every
   multi-row locker of `key_package` takes them in one order (`deleteKeyPackagesInOrder`, both
   erasure deletes; the doc of THE ONE ORDER lists every writer). A failed reset transaction is
-  accused once, `rolled back, nothing done`, by the reset alone. A device ban
-  (`banAndPurgeDevice`) writes its rows, then the ban, then drops the routes: a Redis failure can
-  never leave the device unbanned.
-- **Only the Redis routes follow the commit** (`MessagingService.dropDeviceRoutes`), one per group
-  the purged seats were in, each under the group's seat lock against a re-read: a seat found
-  `active` was written after the purge (the asking device seated again) and keeps its route; any
-  other route goes, and a seat written later routes itself after it (`routeActiveSeat`). Each group
-  is its own try: a failed drop is accused, the others still drop, and the reset answers 5xx; the
-  purge itself cannot fail after the commit any more. The stale-device GC purges each device in its
-  own try too.
+  accused once, `rolled back, nothing done`, by the reset alone; a contended GC purge is accused
+  where it was refused, not again by the run. A device ban (`banAndPurgeDevice`) writes its rows,
+  then the ban, then drops the routes, and tells the device (`device_revoked`) even when the drop
+  failed, before throwing: a Redis failure can never leave the device unbanned or untold.
+- **Only the Redis routes follow the commit** (`MessagingService.dropUnseatedRoutes`), FOUND OFF
+  REDIS (`findRoutesOfUser`: `SSCAN MATCH` on the account's prefix, or one device's key) and never
+  off the purged rows - those are gone once the purge committed, so a drop that failed could never
+  have been retried from them (fifth review of #4486). Each group's routes go under its seat lock
+  against a re-read: a seat found `active` was written after the purge (the asking device seated
+  again) and keeps its route; any other route goes, and a seat written later routes itself after
+  it (`routeActiveSeat`). Each group is its own try: a failed drop is accused once there, the others
+  still drop, and the caller answers 5xx. The retry: the reset drops account-wide, and the SAME
+  ATTEMPT ASKED AGAIN (a replay, nothing redone in the database) drops again; a ban asked again
+  drops again; the stale-device GC cannot list a device whose rows went, so it counts the device as
+  `routes left in Redis`, for the next purge of that id or a reset of the account. The GC purges
+  each device in its own try, rows and routes told apart.
 - Held by `pin-reset-attempt.integration.spec.ts`, against the REAL row purge: a device enrolled the
   moment the reset transaction resolves - a new one and the asking one under its own id - keeps its
   key package, one-time prekey, push token, seat and route, and a revocation recorded then stays,
@@ -1413,7 +1428,11 @@ is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_at
   (`pg_blocking_pids`, every poll bounded) - always completes on both sides with no orphan seat; a
   connection holding a new group's seat lock shared makes the try fail: the reset answers `409
   DEVICE_PURGE_CONTENDED` and everything is rolled back, the fence `fenced`; a registration started
-  while the reset holds the enrolment lock waits for its commit and its device survives; a
+  while the reset holds the enrolment lock - `DevicesController.registerDevice` itself, seen
+  waiting on that advisory lock in `pg_locks`, so deleting the controller's lock fails the case -
+  waits for its commit and its device survives; a route drop failing after the commit answers 5xx
+  and the same attempt asked again drops it; a metadata update answers 404 once the reset purged
+  the row and writes nothing back; a
   connection holding the seat lock and d2, asking for d1 only once the reset waits on it, gets it -
   the case deadlocks when the purge takes the key packages before the seat locks. The order case
   in `security.controller.spec.ts` pins every delete before the commit and the routes after it;

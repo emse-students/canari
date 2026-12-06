@@ -43,7 +43,11 @@ import {
   scanGroupRedisKeyOwners,
   totalGroupOwnedRows,
 } from './utils/group-purge';
-import { MessagingService } from './services/messaging.service';
+import {
+  type DeviceFootprintPurge,
+  MessagingService,
+  SeatLockBusy,
+} from './services/messaging.service';
 import { expireUnansweredAsks, seatKey } from './utils/group-membership';
 import { announceExpiredAsks, trackJoinAskWork } from './utils/join-ask-announce';
 import { checkDatabaseClockAgreement } from './utils/clock-agreement';
@@ -1472,27 +1476,45 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
 
     if (staleDevices.size === 0) return;
 
-    // One device per try: a purge that fails (a busy seat lock rolls it back, nothing done) is
-    // accused and retried by the next run, and never stops the devices after it.
+    // One device per try, and the two halves told apart, because they are retried differently:
+    // - the ROWS (one transaction): a failure rolls them back, nothing done - the device is still
+    //   stale, so the next run finds it and purges it again;
+    // - the ROUTES (after that commit): the rows are gone, so the next run never lists the device
+    //   again, but the routes are found off Redis (`dropUnseatedRoutes`), so the next purge of that
+    //   device id or a PIN reset of the account drops them. Each group's failure is accused there.
+    // A failure never stops the devices after it.
     let failed = 0;
+    let routesLeft = 0;
     for (const { userId, deviceId } of staleDevices.values()) {
+      let purged: DeviceFootprintPurge;
       try {
-        const purged = await this.messagingService.purgeDeviceFootprint(userId, deviceId);
-        this.logger.log(
-          `[CRON] cleanupStaleDevices: purged device=${userId}:${deviceId} ` +
-            `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted}`
-        );
+        purged = await this.messagingService.purgeDeviceFootprintRows(userId, deviceId);
       } catch (e) {
         failed++;
-        this.logger.error(
-          `[CRON] cleanupStaleDevices: device=${userId}:${deviceId} NOT purged: ${String(e)}`
-        );
+        // A contended purge was accused where it was refused, with its group: not twice.
+        if (!(e instanceof SeatLockBusy)) {
+          this.logger.error(
+            `[CRON] cleanupStaleDevices: device=${userId}:${deviceId} NOT purged, rolled back - the next run finds it again: ${String(e)}`
+          );
+        }
+        continue;
       }
+      try {
+        await this.messagingService.dropUnseatedRoutes(userId, deviceId);
+      } catch {
+        // Accused per group in `dropUnseatedRoutes`; counted here for the run's line.
+        routesLeft++;
+      }
+      this.logger.log(
+        `[CRON] cleanupStaleDevices: purged device=${userId}:${deviceId} ` +
+          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted}`
+      );
     }
 
     this.logger.log(
       `[CRON] cleanupStaleDevices: purged ${staleDevices.size - failed} of ${staleDevices.size} stale device(s) ` +
-        `(${orphanRows.length} of them with no KeyPackage at all, ${failed} failed)`
+        `(${orphanRows.length} of them with no KeyPackage at all, ${failed} rolled back, ` +
+        `${routesLeft} with routes left in Redis)`
     );
   }
 

@@ -82,7 +82,12 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
   let admin: Client;
   let ds: DataSource;
   let service: MessagingService;
-  const redis = { srem: jest.fn().mockResolvedValue(1) };
+  // The route drop finds routes off Redis (`SCAN`/`SSCAN`); these cases route nothing.
+  const redis = {
+    srem: jest.fn().mockResolvedValue(1),
+    scan: jest.fn(async () => ['0', []]),
+    sscan: jest.fn(async () => ['0', []]),
+  };
 
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
   const bindings = async () =>

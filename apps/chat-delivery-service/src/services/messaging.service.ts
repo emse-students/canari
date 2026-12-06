@@ -132,6 +132,7 @@ import {
   type NoHolderFacts,
 } from '../utils/device-seat';
 import { isBlockedBetween } from '../utils/user-blocks';
+import { findRoutesOfUser } from '../utils/erasure-redis';
 import {
   MLS_WAKE_VERSION,
   effectiveWakeVersion,
@@ -1320,7 +1321,7 @@ export class MessagingService {
    * devices) nor the `RevokedDevice` denylist (specific to explicit deletion, outside GC).
    * Shared between manual device deletion and the stale-device GC to avoid duplicated
    * purge logic. The rows go in ONE transaction ({@link purgeDeviceRows}), the routes after its
-   * commit ({@link dropDeviceRoutes}); the PIN reset runs the two halves itself, the rows inside
+   * commit ({@link dropUnseatedRoutes}, found off Redis); the PIN reset runs the two halves itself, the rows inside
    * the transaction that deletes the verifier.
    *
    * **A REVOCATION RECORDS THE KEY GROUPS THE DEVICE HELD** (`recordKeyGroupsHeld`, passed by the
@@ -1335,42 +1336,40 @@ export class MessagingService {
     deviceId: string,
     options: { recordKeyGroupsHeld?: boolean } = {}
   ): Promise<DeviceFootprintPurge> {
-    const { purge, groupIds } = await this.purgeDeviceFootprintRows(userId, deviceId, options);
-    await this.dropDeviceRoutes(userId, deviceId, groupIds);
+    const purge = await this.purgeDeviceFootprintRows(userId, deviceId, options);
+    await this.dropUnseatedRoutes(userId, deviceId);
     return purge;
   }
 
   /**
    * The first half of {@link purgeDeviceFootprint}: the device's rows, in one transaction of their
-   * own ({@link purgeDeviceRows}), and the groups whose routes its caller drops next
-   * ({@link dropDeviceRoutes}). For a caller with a durable step to write between the two - the
-   * device ban (`banAndPurgeDevice`), which must not depend on Redis answering.
+   * own ({@link purgeDeviceRows}). Its caller drops the routes next ({@link dropUnseatedRoutes}),
+   * which finds them off Redis - so a caller with a durable step to write between the two (the
+   * device ban, `banAndPurgeDevice`, which must not depend on Redis answering) or a route drop that
+   * failed can run that half again once the rows are gone.
    */
   async purgeDeviceFootprintRows(
     userId: string,
     deviceId: string,
     options: { recordKeyGroupsHeld?: boolean } = {}
-  ): Promise<{ purge: DeviceFootprintPurge; groupIds: string[] }> {
+  ): Promise<DeviceFootprintPurge> {
     const purged = await this.deviceGroupRepo.manager.transaction((manager) =>
       this.purgeDeviceRows(manager, userId, [deviceId], options)
     );
     const rows = purged.get(deviceId) ?? EMPTY_DEVICE_ROWS_PURGE;
     return {
-      purge: {
-        groupsCleaned: rows.groupIds.length,
-        keyPackagesDeleted: rows.keyPackagesDeleted,
-        oneTimeKeyPackagesDeleted: rows.oneTimeKeyPackagesDeleted,
-        queuedMessagesDeleted: rows.queuedMessagesDeleted,
-        keyGroupsRecorded: rows.keyGroupsRecorded,
-      },
-      groupIds: rows.groupIds,
+      groupsCleaned: rows.groupIds.length,
+      keyPackagesDeleted: rows.keyPackagesDeleted,
+      oneTimeKeyPackagesDeleted: rows.oneTimeKeyPackagesDeleted,
+      queuedMessagesDeleted: rows.queuedMessagesDeleted,
+      keyGroupsRecorded: rows.keyGroupsRecorded,
     };
   }
 
   /**
    * Deletes every database row of the footprint of `deviceIds` (devices of `userId`) through
    * `manager`, which MUST be transactional, and returns, per device, what went - with the groups
-   * whose seats went, the routes its caller drops once this commits ({@link dropDeviceRoutes}).
+   * whose seats went. Its caller drops the routes once this commits ({@link dropUnseatedRoutes}).
    *
    * IN THE ONE ORDER OF `utils/seat-eviction.ts`, so no admit, eviction or send waits on it in a
    * cycle:
@@ -1387,14 +1386,16 @@ export class MessagingService {
    *    finished in between) adds a group. Its lock is TRIED, never awaited: an admit holding it now
    *    may be waiting for the key packages locked in 2, and awaiting it would close that cycle. A
    *    busy lock throws {@link SeatLockBusy}: the transaction rolls back, nothing done.
-   * 4. Then, device by device in a fixed order: the key groups held (`recordKeyGroupsHeld`), the key
-   *    packages, the queue and the device rows ({@link endDeviceMemberships}, queue first), the
-   *    one-time prekeys, the push tokens.
+   * 4. Then, device by device IN THE ORDER THE LOCKS OF 2 WERE TAKEN (the rows Postgres returned,
+   *    its collation, never a JS sort that could disagree with it), the devices with no key package
+   *    after them: the key groups held (`recordKeyGroupsHeld`), the key packages, the queue and the
+   *    device rows ({@link endDeviceMemberships}, queue first), the one-time prekeys, the push
+   *    tokens.
    *
    * WHY A CALLER'S TRANSACTION: the PIN reset purges inside the transaction that deletes the
-   * verifier, so a device that re-enrols under the new PIN - with the SAME device id, when it is the
-   * device that asked - writes its rows only after this committed, and none of them is deleted by
-   * it.
+   * verifier, under the account's enrolment lock, so a device registering after it - with the SAME
+   * device id, when it is the device that asked - writes its rows only after this committed, and
+   * none of them is deleted by it.
    */
   async purgeDeviceRows(
     manager: EntityManager,
@@ -1420,11 +1421,15 @@ export class MessagingService {
 
     const locked = await groupsOf();
     for (const groupId of locked) await takeSeatLock(manager, groupId);
-    await manager.query(
-      `SELECT "deviceId" FROM key_package WHERE "userId" = $1 AND "deviceId" = ANY($2)
-        ORDER BY "userId", "deviceId" FOR UPDATE`,
-      [userId, devices]
-    );
+    const keyed = (
+      (await manager.query(
+        `SELECT "deviceId" FROM key_package WHERE "userId" = $1 AND "deviceId" = ANY($2)
+          ORDER BY "userId", "deviceId" FOR UPDATE`,
+        [userId, devices]
+      )) as { deviceId: string }[]
+    ).map((r) => r.deviceId);
+    const keyedSet = new Set(keyed);
+    const inLockOrder = [...keyed, ...devices.filter((d) => !keyedSet.has(d))];
     const held = new Set(locked);
     for (const groupId of await groupsOf()) {
       if (held.has(groupId)) continue;
@@ -1437,7 +1442,7 @@ export class MessagingService {
       held.add(groupId);
     }
 
-    for (const deviceId of devices) {
+    for (const deviceId of inLockOrder) {
       const memberships = await manager.getRepository(DeviceGroupMembership).find({
         where: { userId, deviceId },
         select: { groupId: true },
@@ -1483,49 +1488,47 @@ export class MessagingService {
   }
 
   /**
-   * Takes one device out of the routing set of each of `groupIds` - the groups whose seats
-   * {@link purgeDeviceRows} deleted - once those deletes are committed.
+   * Takes out of every routing set the routes of `userId` - of its device `deviceId` alone, when
+   * given - that NO ACTIVE SEAT stands behind, once a purge of their rows committed.
    *
-   * EACH ROUTE GOES UNDER ITS GROUP'S SEAT LOCK, AGAINST A RE-READ: a route is written under the
-   * same lock, and only for an `active` seat ({@link routeActiveSeat}, {@link restoreRoutes}). A
-   * seat found active here was written after the purge - the device enrolled again under the same
-   * id (the device that asked for a PIN reset, set up again) - and the route is that seat's: kept.
-   * Otherwise the route goes, and a seat written later routes itself after this. Removed with no
-   * lock, the route of a seat written in between was lost.
+   * FOUND OFF REDIS, NEVER OFF THE PURGED ROWS ({@link findRoutesOfUser}, by the account's prefix or
+   * the device's key): the rows that named the groups are gone once the purge committed, so a drop
+   * that failed and is run again - a ban asked again, a PIN reset replayed, the next purge of the
+   * device - still finds every route it left.
    *
-   * Each group is its own try: one that fails is accused and the others are still dropped; the
-   * first failure is thrown once all were tried.
+   * EACH ROUTE GOES UNDER ITS GROUP'S SEAT LOCK, AGAINST A RE-READ ({@link withdrawUnseatedRoutes}):
+   * a route is written under the same lock, and only for an `active` seat ({@link routeActiveSeat},
+   * {@link restoreRoutes}). A seat found active here was written after the purge - the device
+   * enrolled again under the same id (the device that asked for a PIN reset, set up again) - and the
+   * route is that seat's: kept. Otherwise the route goes, and a seat written later routes itself
+   * after this. Removed with no lock, the route of a seat written in between was lost.
+   *
+   * Each group is its own try: one that fails is accused here, once, and the others are still
+   * dropped; the first failure is thrown once all were tried.
    *
    * @returns how many routes were removed.
    */
-  async dropDeviceRoutes(
-    userId: string,
-    deviceId: string,
-    groupIds: readonly string[]
-  ): Promise<number> {
-    const memberKey = `${userId}:${deviceId}`;
+  async dropUnseatedRoutes(userId: string, deviceId?: string): Promise<number> {
+    const who =
+      deviceId === undefined
+        ? `user=${cutUserId(userId)}`
+        : `device=${cutUserId(userId)}:${cutDeviceId(deviceId)}`;
+    const found = await findRoutesOfUser(this.redis, userId, deviceId);
     let dropped = 0;
     let firstFailure: unknown;
-    for (const groupId of groupIds) {
+    for (const [groupId, routes] of found) {
       try {
-        await withSeatLock(this.deviceGroupRepo.manager, groupId, async (m) => {
-          const seat = await m.getRepository(DeviceGroupMembership).findOne({
-            where: { userId, deviceId, groupId, status: 'active' as const },
-            select: { deviceId: true },
-          });
-          if (seat) {
-            this.logger.log(
-              `[PURGE_DEVICE] route KEPT group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)} - an active seat was written after the purge`
-            );
-            return;
-          }
-          await this.redis.srem(`group:members:${groupId}`, memberKey);
-          dropped++;
-        });
+        const { removed, kept } = await this.withdrawUnseatedRoutes(groupId, userId, routes);
+        dropped += removed;
+        if (kept > 0) {
+          this.logger.log(
+            `[PURGE_DEVICE] ${kept} route(s) KEPT group=${groupId} ${who} - an active seat was written after the purge`
+          );
+        }
       } catch (e) {
         firstFailure ??= e;
         this.logger.error(
-          `[PURGE_DEVICE] route NOT dropped group=${groupId} device=${cutUserId(userId)}:${cutDeviceId(deviceId)}: ${String(e)}`
+          `[PURGE_DEVICE] routes NOT dropped group=${groupId} ${who} - found off Redis, so the same drop run again finds them: ${String(e)}`
         );
       }
     }
@@ -5147,6 +5150,24 @@ export class MessagingService {
     userId: string,
     routes: readonly string[]
   ): Promise<{ removed: number; kept: number }> {
+    const r = await this.withdrawUnseatedRoutes(groupId, userId, routes);
+    this.logger.log(
+      `[INTERNAL_DELETE] routes of user=${userId.slice(0, 8)} group=${groupId} ` +
+        `removed=${r.removed} kept=${r.kept} (kept beside an active seat, for the final pass)`
+    );
+    return r;
+  }
+
+  /**
+   * Under `groupId`'s seat lock, removes those of `routes` (routes of `userId`) that no ACTIVE seat
+   * of the account stands behind, re-read there - the one decision of both
+   * {@link removeUnseatedRoutes} and {@link dropUnseatedRoutes}.
+   */
+  private async withdrawUnseatedRoutes(
+    groupId: string,
+    userId: string,
+    routes: readonly string[]
+  ): Promise<{ removed: number; kept: number }> {
     return withSeatLock(this.groupRepo.manager, groupId, async (m) => {
       const seats = await m.getRepository(DeviceGroupMembership).find({
         where: { groupId, userId, status: 'active' as const },
@@ -5157,10 +5178,6 @@ export class MessagingService {
       if (unseated.length > 0) {
         await this.redis.srem(`group:members:${groupId}`, ...unseated);
       }
-      this.logger.log(
-        `[INTERNAL_DELETE] routes of user=${userId.slice(0, 8)} group=${groupId} ` +
-          `removed=${unseated.length} kept=${routes.length - unseated.length} (kept beside an active seat, for the final pass)`
-      );
       return { removed: unseated.length, kept: routes.length - unseated.length };
     });
   }

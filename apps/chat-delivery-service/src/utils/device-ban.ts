@@ -6,7 +6,7 @@ import type { RevocationReason } from '../entities/revoked-device.entity';
 
 /** What {@link banAndPurgeDevice} did, for the caller's one log line and answer. */
 export interface DeviceBanOutcome {
-  purge: Awaited<ReturnType<MessagingService['purgeDeviceFootprintRows']>>['purge'];
+  purge: Awaited<ReturnType<MessagingService['purgeDeviceFootprintRows']>>;
   /** The cause the ban row holds now: an owner's active ban is never downgraded. */
   recordedReason: RevocationReason;
   /** Whether a live socket of the device was told at once (`device_revoked`). */
@@ -26,18 +26,20 @@ export interface DeviceBanOutcome {
  * 2. the id is banned (`revoked_device`), the cause merged in ONE statement ({@link upsertRevocation});
  *    an active ban is what the roster answers as `revoked`, and what `removeStrayLeaves` and the key
  *    groups' roster pass remove the leaf on - the tree half no server can do;
- * 3. its Redis routes go (`dropDeviceRoutes`) - AFTER the ban, so a Redis that fails here can never
- *    leave the device unbanned: both durable halves are written before the one that can fail on
- *    another store. A failed drop is accused per group there and thrown, so the caller answers it;
- * 4. a live socket of the device is told now (`device_revoked`), after the durable half.
+ * 3. its Redis routes go (`dropUnseatedRoutes`) - AFTER the ban, so a Redis that fails here can
+ *    never leave the device unbanned: both durable halves are written before the one that can fail
+ *    on another store. A failed drop is accused per group there;
+ * 4. a live socket of the device is told (`device_revoked`) - EVEN WHEN 3 FAILED: the device is
+ *    banned whatever Redis did, and only then is the drop's failure thrown, so the caller answers it.
  *
- * Idempotent: a second call purges nothing more and re-stamps the ban's date.
+ * Idempotent: a second call purges nothing more, re-stamps the ban's date, and drops any route the
+ * first left - found off Redis, not off the rows the first call deleted.
  */
 export async function banAndPurgeDevice(
   deps: {
     messagingService: Pick<
       MessagingService,
-      'purgeDeviceFootprintRows' | 'dropDeviceRoutes' | 'notifyDeviceRevoked'
+      'purgeDeviceFootprintRows' | 'dropUnseatedRoutes' | 'notifyDeviceRevoked'
     >;
     dataSource: Pick<DataSource, 'query'>;
   },
@@ -45,11 +47,9 @@ export async function banAndPurgeDevice(
   deviceId: string,
   reason: RevocationReason
 ): Promise<DeviceBanOutcome> {
-  const { purge, groupIds } = await deps.messagingService.purgeDeviceFootprintRows(
-    userId,
-    deviceId,
-    { recordKeyGroupsHeld: true }
-  );
+  const purge = await deps.messagingService.purgeDeviceFootprintRows(userId, deviceId, {
+    recordKeyGroupsHeld: true,
+  });
   const recordedReason = await upsertRevocation(
     deps.dataSource,
     userId,
@@ -57,7 +57,14 @@ export async function banAndPurgeDevice(
     reason,
     crypto.randomUUID()
   );
-  await deps.messagingService.dropDeviceRoutes(userId, deviceId, groupIds);
+  let routeFailure: { error: unknown } | undefined;
+  try {
+    await deps.messagingService.dropUnseatedRoutes(userId, deviceId);
+  } catch (error) {
+    // Accused per group where it failed; held until the device is told, then thrown.
+    routeFailure = { error };
+  }
   const signalled = await deps.messagingService.notifyDeviceRevoked(userId, deviceId);
+  if (routeFailure) throw routeFailure.error;
   return { purge, recordedReason, signalled };
 }

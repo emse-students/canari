@@ -663,38 +663,58 @@ export class DevicesController {
       throw new BadRequestException('At least one metadata field is required');
     }
 
-    const keyPackage = await this.keyPackageRepo.findOne({
-      where: { userId: safeUserId, deviceId: safeDeviceId },
-    });
-    if (!keyPackage) {
+    const patch: Partial<KeyPackage> = {};
+    if (deviceName !== undefined) patch.deviceName = deviceName;
+    if (deviceOs !== undefined) patch.deviceOs = deviceOs;
+    if (deviceAppVersion !== undefined) patch.deviceAppVersion = deviceAppVersion;
+    if (notification) {
+      patch.notificationState = notification.state;
+      patch.notificationChannels = notification.channels;
+    }
+    // ONE `UPDATE ... WHERE`, NEVER A READ THEN A `save`: a `save` of a row read before a PIN reset,
+    // a ban or an erasure deleted it INSERTS it again - a key package for a device purged, written
+    // outside the enrolment lock those purges are ordered against (review of #4486). An update
+    // touches only a row that is there when it runs, and a row gone answers 0 rows.
+    const updated = await this.keyPackageRepo
+      .createQueryBuilder()
+      .update(KeyPackage)
+      .set(patch)
+      .where('"userId" = :userId AND "deviceId" = :deviceId', {
+        userId: safeUserId,
+        deviceId: safeDeviceId,
+      })
+      .returning(['deviceName', 'deviceOs', 'deviceAppVersion'])
+      .execute();
+    const row = (
+      updated.raw as {
+        deviceName: string | null;
+        deviceOs: string | null;
+        deviceAppVersion: string | null;
+      }[]
+    )[0];
+    if (!row) {
       // 404, NOT 400: the request was well formed and the row is simply not there. The 400s in
       // this controller all accuse the CALLER of sending something wrong (an empty body, a
       // non-base64 key package, more than 200 ids), and one of them - the device cap - is
       // TERMINAL where the others are retryable. A client that has to tell those apart without
       // reading prose can only do it if "absent" never borrows their code.
+      this.logger.log(
+        `[DEVICE_METADATA] user=${safeUserId} device=${safeDeviceId} no key package row - 404`
+      );
       throw new NotFoundException('Device not found');
     }
-
-    if (deviceName !== undefined) keyPackage.deviceName = deviceName;
-    if (deviceOs !== undefined) keyPackage.deviceOs = deviceOs;
-    if (deviceAppVersion !== undefined) {
-      keyPackage.deviceAppVersion = deviceAppVersion;
-    }
     if (notification) {
-      keyPackage.notificationState = notification.state;
-      keyPackage.notificationChannels = notification.channels;
       this.logger.log(
         `[DEVICE_METADATA] user=${safeUserId} device=${safeDeviceId} notificationState=${notification.state}` +
           ` channels=${notification.channels ?? 'none'}`
       );
     }
-    await this.keyPackageRepo.save(keyPackage);
 
     return {
       status: 'updated',
-      deviceName: keyPackage.deviceName ?? null,
-      deviceOs: keyPackage.deviceOs ?? null,
-      deviceAppVersion: keyPackage.deviceAppVersion ?? null,
+      deviceName: row.deviceName ?? null,
+      deviceOs: row.deviceOs ?? null,
+      deviceAppVersion: row.deviceAppVersion ?? null,
     };
   }
 

@@ -496,7 +496,8 @@ describe('SecurityController - checkPinVerifier', () => {
  *
  * 2026-12-06: the revocations and every database row of the purge go IN THAT SAME TRANSACTION, so
  * a write the commit allowed (a device enrolled under the new PIN, under a new id or its own) is
- * never deleted by the reset; only the Redis routes follow the commit.
+ * never deleted by the reset; only the Redis routes follow the commit - found off Redis, account
+ * wide, so a replay of the attempt is the retry of a drop that failed.
  */
 describe('SecurityController - resetPin', () => {
   let controller: SecurityController;
@@ -534,8 +535,8 @@ describe('SecurityController - resetPin', () => {
       return new Map(devices.map((d) => [d, { groupIds: [`g-${d}`] }]));
     });
     dropRoutes.mockReset();
-    dropRoutes.mockImplementation(async (_u: string, d: string) => {
-      order.push(`routes ${d}`);
+    dropRoutes.mockImplementation(async (u: string) => {
+      order.push(`routes ${u}`);
       return 1;
     });
     notify.mockClear();
@@ -561,7 +562,7 @@ describe('SecurityController - resetPin', () => {
           provide: MessagingService,
           useValue: {
             purgeDeviceRows: purgeRows,
-            dropDeviceRoutes: dropRoutes,
+            dropUnseatedRoutes: dropRoutes,
             notifyPinResetElsewhere: notify,
           },
         },
@@ -595,15 +596,12 @@ describe('SecurityController - resetPin', () => {
       // ALL the devices in one call: the purge takes its locks across them in the one order.
       'purge d1,d2',
       'commit',
-      'routes d1',
-      'routes d2',
+      // ONE drop, account wide, found off Redis: no device list or group list it would need.
+      'routes u1',
     ]);
     // The rows are purged through the reset's own transaction, never another one.
     expect(purgeRows.mock.calls.every(([m]) => m === txManager)).toBe(true);
-    expect(dropRoutes.mock.calls).toEqual([
-      ['u1', 'd1', ['g-d1']],
-      ['u1', 'd2', ['g-d2']],
-    ]);
+    expect(dropRoutes.mock.calls).toEqual([['u1']]);
   });
 
   it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
@@ -649,22 +647,18 @@ describe('SecurityController - resetPin', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
-  it('a route drop that fails after the commit still drops the others, and answers 5xx', async () => {
-    dropRoutes.mockImplementation(async (_u: string, d: string) => {
-      order.push(`routes ${d}`);
-      if (d === 'd1') throw new Error('redis down');
-      return 1;
-    });
+  it('a route drop that fails after the commit answers 5xx, every device still told, accused once', async () => {
+    dropRoutes.mockRejectedValue(new Error('redis down'));
     const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
       InternalServerErrorException
     );
-    expect(order).toContain('routes d2');
     expect(notify.mock.calls).toEqual([
       ['u1', 'd1'],
       ['u1', 'd2'],
     ]);
-    expect(logged).toHaveBeenCalledWith(expect.stringContaining('device=d1'));
+    // Accused per group inside `dropUnseatedRoutes`, never a second time by the reset.
+    expect(logged).not.toHaveBeenCalled();
     logged.mockRestore();
   });
 });

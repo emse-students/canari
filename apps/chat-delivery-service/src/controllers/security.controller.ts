@@ -118,10 +118,10 @@ const PIN_RESET_ATTEMPT = /^[0-9a-f]{64}$/;
  */
 export type PinResetOutcome = 'applied' | 'superseded' | 'fenced';
 
-/** What a reset deleted in its commit transaction: each purged device, and the groups it held. */
+/** What a reset deleted in its commit transaction. */
 interface ResetPurge {
-  /** Device id -> the groups whose seats went with it: the routes to drop after the commit. */
-  groupsByDevice: Map<string, string[]>;
+  /** The devices purged, each told after the commit (`pin_reset_elsewhere`) but the asking one. */
+  devices: string[];
 }
 
 /**
@@ -531,14 +531,21 @@ export class SecurityController {
    *   - In THAT SAME TRANSACTION ({@link purgeAtCommitPoint}): clears the revocation markers, so the
    *     same physical device can re-register, and deletes every database row of the MLS footprint
    *     (KeyPackages, one-time prekeys, push tokens, queued messages, per-device group memberships)
-   *     of the devices that held a key package. A device enrols under the new PIN only once that
-   *     transaction committed, so nothing it writes - a new device, or the asking device set up
-   *     again under its OWN id - is ever deleted by the reset that preceded it. The locks follow the
-   *     one order of `utils/seat-eviction.ts`: the seat locks of every group the devices hold,
-   *     sorted, then their key packages in device order, then the rows device by device.
-   *   - After the commit: drops the Redis routes of the groups those seats were in, each under the
-   *     group's seat lock against a re-read (`MessagingService.dropDeviceRoutes`), so a route of a
-   *     seat re-written since is kept.
+   *     of the devices that held a key package. The guarantee is an ORDER, not a PIN: the device
+   *     list is read under the account's enrolment lock (`takeEnrolmentLock`), which
+   *     `register-device` takes too, so a registration committed before the read is purged and one
+   *     after the commit survives - a new device, or the asking device set up again under its OWN
+   *     id - and none lands in between. The server cannot know which PIN a registering device's
+   *     state is sealed under: a device still holding state of the OLD PIN that republishes its key
+   *     package after the commit survives as well, and learns of the reset from the client's own
+   *     salt check (the account salt against the one its state is sealed under, on its next
+   *     reconnect) and from `pin_reset_elsewhere`. The locks follow the one order of
+   *     `utils/seat-eviction.ts`: the enrolment lock, the seat locks of every group the devices
+   *     hold, sorted, then their key packages in device order, then the rows device by device.
+   *   - After the commit: drops every route of the account no active seat stands behind, found off
+   *     Redis and decided under each group's seat lock (`MessagingService.dropUnseatedRoutes`), so
+   *     a route of a seat re-written since is kept - and a REPLAY of the attempt drops them again,
+   *     which is how a drop that failed is retried: the rows that named the groups are gone.
    *   - KEEPS GroupMember rows: the user stays a member of their groups/DMs and is
    *     re-invited automatically (re-add flow) once a fresh device registers.
    *
@@ -577,8 +584,8 @@ export class SecurityController {
     // and push token purged by the reset that preceded it, and a revocation recorded since was
     // cleared. A failure anywhere in it rolls the whole reset back: nothing done, 5xx, and the
     // attempt's fence then reads `fenced` with the same salt. Only the Redis routes follow the
-    // commit, each failure accused and answered 5xx - which the client reads by the attempt's fate,
-    // `applied`, as a reset that happened.
+    // commit, a failure accused per group and answered 5xx - which the client reads by the
+    // attempt's fate, `applied`, as a reset that happened; the same attempt asked again drops them.
     let purged: ResetPurge;
     if (attempt === undefined) {
       // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
@@ -595,24 +602,27 @@ export class SecurityController {
       const applied = await this.accuseRollback(safeUserId, () =>
         this.applyResetAttempt(safeUserId, attempt)
       );
-      // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
+      // A REPLAY REDOES NOTHING IN THE DATABASE: the revocations and the purge ran with the first
       // application, and running them again would clear the revocations and purge the devices
-      // registered SINCE - a new device enrolled under the PIN chosen after the reset.
-      if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      // registered SINCE - a new device enrolled under the PIN chosen after the reset. It drops the
+      // routes again, though: found off Redis and kept beside any active seat, that is idempotent,
+      // and it is the retry of a first drop that failed.
+      if (applied.fate === 'replayed') {
+        await this.dropResetRoutes(safeUserId);
+        return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      }
       if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
       purged = applied.purged;
     }
 
-    let routeFailures = 0;
-    for (const [deviceId, groupIds] of purged.groupsByDevice) {
-      try {
-        await this.messagingService.dropDeviceRoutes(safeUserId, deviceId, groupIds);
-      } catch (e) {
-        routeFailures++;
-        this.logger.error(
-          `[PIN_RESET] user=${safeUserId} device=${deviceId}: the PIN is reset and the device purged, but its routes were not dropped: ${String(e)}`
-        );
-      }
+    // The devices are told whatever the routes did: the reset is committed either way.
+    let routeFailure: { error: unknown } | undefined;
+    try {
+      await this.dropResetRoutes(safeUserId);
+    } catch (error) {
+      routeFailure = { error };
+    }
+    for (const deviceId of purged.devices) {
       if (deviceId !== askingDeviceId) {
         // Best effort and logged inside. The durable half is the client's own check on its next
         // reconnect (the account salt against the one its state is sealed under). Only devices
@@ -620,18 +630,29 @@ export class SecurityController {
         await this.messagingService.notifyPinResetElsewhere(safeUserId, deviceId);
       }
     }
-    const devicesPurged = purged.groupsByDevice.size;
+    const devicesPurged = purged.devices.length;
 
     this.logger.log(
-      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routeFailures=${routeFailures} (GroupMember rows kept for re-add)`
+      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routesDropped=${routeFailure ? 'no' : 'yes'} (GroupMember rows kept for re-add)`
     );
-    if (routeFailures > 0) {
-      throw new InternalServerErrorException(
-        `the PIN is reset; ${routeFailures} device route set(s) could not be dropped`
-      );
-    }
+    if (routeFailure) throw routeFailure.error;
 
     return { ok: true, devicesPurged, outcome: 'applied' };
+  }
+
+  /**
+   * Drops every route of the account no active seat stands behind, after a reset's commit - or on
+   * its replay, the retry of a drop that failed. A failure is accused per group where it happened
+   * (`MessagingService.dropUnseatedRoutes`) and answered 5xx here, without a second accusation.
+   */
+  private async dropResetRoutes(userId: string): Promise<void> {
+    try {
+      await this.messagingService.dropUnseatedRoutes(userId);
+    } catch {
+      throw new InternalServerErrorException(
+        'the PIN is reset; some routes could not be dropped - ask the same attempt again'
+      );
+    }
   }
 
   /**
@@ -738,7 +759,7 @@ export class SecurityController {
       throw new InternalServerErrorException('pin reset applied with no purge');
     }
     this.logger.log(
-      `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${purged.groupsByDevice.size} device(s) purged with it`
+      `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${purged.devices.length} device(s) purged with it`
     );
     return { fate: 'applied', purged };
   }
@@ -748,13 +769,13 @@ export class SecurityController {
    * the verifier, and ONLY there: the account's revocation markers, then every database row of the
    * footprint of each device holding a key package (`MessagingService.purgeDeviceRows`).
    *
-   * WHY INSIDE IT. A device enrols under a new PIN only once the verifier delete is committed (until
-   * then the old PIN still stands), so every row it writes - its key packages, one-time prekeys,
-   * push token and seats, under a new device id or under the SAME id when it is the device that
-   * asked - is written after this transaction and never deleted by it; a revocation recorded after
-   * the commit is never cleared by it either. Run after the commit, each of those deletes raced
-   * those writes. Only the Redis routes cannot be in it: they follow, by group
-   * ({@link ResetPurge.groupsByDevice}).
+   * WHY INSIDE IT. Every row a device writes once this transaction committed - its key packages,
+   * one-time prekeys, push token and seats, under a new device id or under the SAME id when it is
+   * the device that asked - is never deleted by it, and a revocation recorded after the commit is
+   * never cleared by it either. Run after the commit, each of those deletes raced those writes. The
+   * device list is read under the enrolment lock, so no registration lands between the read and
+   * the commit. Only the Redis routes cannot be in it: they follow, found off Redis
+   * (`MessagingService.dropUnseatedRoutes`).
    *
    * ALL THE DEVICES IN ONE CALL, so the purge takes its locks in the one order of
    * `utils/seat-eviction.ts` across all of them: the seat locks of every group they hold, sorted,
@@ -774,12 +795,11 @@ export class SecurityController {
     });
     const deviceIds = [...new Set(rows.map((d) => d.deviceId))];
     const purged = await this.messagingService.purgeDeviceRows(manager, userId, deviceIds);
-    const groupsByDevice = new Map<string, string[]>();
-    for (const [deviceId, deleted] of purged) groupsByDevice.set(deviceId, deleted.groupIds);
+    const devices = [...purged.keys()];
     this.logger.debug(
-      `[PIN_RESET] user=${userId}: revocations cleared and ${groupsByDevice.size} device(s) purged in the commit transaction`
+      `[PIN_RESET] user=${userId}: revocations cleared and ${devices.length} device(s) purged in the commit transaction`
     );
-    return { groupsByDevice };
+    return { devices };
   }
 
   /**

@@ -240,6 +240,9 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     // Every live seat is already in the routing set: the send's route repair has nothing to add.
     smismember: jest.fn(async (_key: string, ...members: string[]) => members.map(() => 1)),
     srem: jest.fn(async () => 0),
+    // The device purge's route drop finds routes off Redis; no routing set is held here.
+    scan: jest.fn(async () => ['0', []]),
+    sscan: jest.fn(async () => ['0', []]),
     hdel: jest.fn(async () => 0),
     publish: jest.fn(async () => 0),
     del: jest.fn(async () => 0),
