@@ -43,6 +43,16 @@ export function shortenReplyPreview(text: string): string {
  */
 const HTTP_URL_RE = /https?:\/\/[^\s<>"']+/gi;
 
+/**
+ * One pass over a text for preview links: a markdown link `[text](https://target)` (group 1 is the
+ * target, one level of balanced parentheses allowed) or else a bare URL. The markdown alternative
+ * starts at `[`, so it always wins over the bare URL it contains.
+ */
+const PREVIEW_LINK_RE = new RegExp(
+  String.raw`\[[^\]\n]*\]\((https?:\/\/(?:[^\s()<>]|\([^\s()]*\))+)\)|` + HTTP_URL_RE.source,
+  'gi'
+);
+
 /** Escapes regex metacharacters so a literal string can be spliced into a larger pattern. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -119,7 +129,7 @@ export function linkIdentity(url: string): string {
  * without a trailing slash - is previewed once.
  */
 export function extractPreviewUrls(text: string): string[] {
-  const re = new RegExp(HTTP_URL_RE.source, HTTP_URL_RE.flags);
+  const re = new RegExp(PREVIEW_LINK_RE.source, PREVIEW_LINK_RE.flags);
   const code = codeRanges(text);
   const urls: string[] = [];
   const seen = new Set<string>();
@@ -128,9 +138,14 @@ export function extractPreviewUrls(text: string): string[] {
   while ((match = re.exec(text)) !== null) {
     const raw = match[0];
     const start = match.index;
-    if (isAngleBracketAutolink(text, start, start + raw.length)) continue;
+    // A markdown link `[text](url)` previews its TARGET, and the whole span is consumed so the
+    // visible text (often the URL itself) is never read a second time as a bare URL.
+    const target = match[1];
+    if (target === undefined && isAngleBracketAutolink(text, start, start + raw.length)) continue;
     if (insideCode(code, start)) continue;
-    const url = trimUrlTrailingPunctuation(raw);
+    // A bare URL ends at `](`: it is the middle of a markdown link that the pass above did not
+    // match (an unbalanced target), and its tail is not part of the address.
+    const url = trimUrlTrailingPunctuation(target ?? raw.split('](')[0]);
     const identity = linkIdentity(url);
     if (seen.has(identity)) continue;
     seen.add(identity);
