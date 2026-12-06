@@ -645,7 +645,9 @@ Before, the service was recreated in place and every call being set up in those 
     and a drain counting the tables alone let the process exit and drop them - a bare close, a
     resume with the OLD seat token, `call-over`, under a log saying `handed-off`. So each told seat
     is counted in `AppState::handing_off` before its record is closed `handed-off`, and its socket
-    loop uncounts it on exit, once it has written what was queued; the drain predicate is rooms +
+    task uncounts it when it ends, once it has written what was queued - in the `Drop` of the
+    `SocketSession` the task owns, so a panicking task uncounts it too
+    (`a_handed_off_socket_task_that_panics_is_uncounted_once`); the drain predicate is rooms +
     p2p rooms + that count. `CallLedger::end` lets one cause win, so a socket that ended at the same
     moment is uncounted by the hand-off instead: exactly one decrement either way. A seat whose
     `Joined` cannot be queued (no token, a full or closed queue) is NOT taken out: it stays in its

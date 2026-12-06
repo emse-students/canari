@@ -338,6 +338,43 @@ struct PeerSession {
     mode: RoomMode,
 }
 
+/// A socket task's [`PeerSession`], owned so that its end uncounts a handed-off seat from
+/// [`AppState::handing_off`] in `Drop` - on every way the task ends, a panic included (tokio drops
+/// a panicking task's locals). Dropped once, so the seat is uncounted exactly once; counted only
+/// when its record says `handed-off`, which [`hand_seat_off`] wrote after counting it.
+struct SocketSession {
+    state: Arc<AppState>,
+    session: PeerSession,
+}
+
+impl std::ops::Deref for SocketSession {
+    type Target = PeerSession;
+    fn deref(&self) -> &PeerSession {
+        &self.session
+    }
+}
+
+impl std::ops::DerefMut for SocketSession {
+    fn deref_mut(&mut self) -> &mut PeerSession {
+        &mut self.session
+    }
+}
+
+impl Drop for SocketSession {
+    fn drop(&mut self) {
+        // A handed-off seat's socket has written everything queued to it (or will never write
+        // again): the drain may count it out ([`hand_seat_off`]).
+        if self
+            .session
+            .ledger
+            .as_ref()
+            .is_some_and(|l| l.disposition() == Some(Disposition::HandedOff))
+        {
+            self.state.handing_off.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Why a peer's SFU session ended.
 ///
 /// These tokens are read by the cross-client campaign, so they are a contract and must not
@@ -1220,10 +1257,13 @@ async fn ws_handler(
 
 async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String) {
     let peer_id = format!("{}:{}", user_id, Uuid::new_v4());
-    let mut session = PeerSession {
-        room_id: None,
-        ledger: None,
-        mode: RoomMode::Sfu,
+    let mut session = SocketSession {
+        state: state.clone(),
+        session: PeerSession {
+            room_id: None,
+            ledger: None,
+            mode: RoomMode::Sfu,
+        },
     };
     // `interval` fires at once on its first tick; skip it so the first ping goes out one period in.
     let period = state.keepalive;
@@ -1482,15 +1522,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>, user_id: String)
             peer_id
         ),
     }
-    // A handed-off seat's socket has now written everything queued to it: the drain may count it
-    // out ([`hand_seat_off`]).
-    if session
-        .ledger
-        .as_ref()
-        .is_some_and(|l| l.disposition() == Some(Disposition::HandedOff))
-    {
-        state.handing_off.fetch_sub(1, Ordering::SeqCst);
-    }
+    // `session` drops here: a handed-off seat is uncounted (`SocketSession`'s `Drop`).
 }
 
 async fn handle_signal(
@@ -4046,6 +4078,62 @@ mod tests {
             "user-1:dev-a".to_string(),
             RoomMode::Sfu,
         )
+    }
+
+    /// A state holding `handing` handed-off seats, the rest as an idle replica's.
+    fn state_handing_off(handing: usize) -> Arc<AppState> {
+        Arc::new(AppState {
+            rooms: DashMap::new(),
+            p2p_rooms: DashMap::new(),
+            jwt_secret: String::new(),
+            call_room_secret: "secret".to_string(),
+            p2p_seat_grace: DEFAULT_P2P_SEAT_GRACE,
+            keepalive: std::time::Duration::from_secs(10),
+            upgrade_origins: origin::UpgradeOrigins::Wildcard,
+            refused_origins: log_repeat::RepeatCounter::new(4),
+            draining: std::sync::RwLock::new(true),
+            handing_off: std::sync::atomic::AtomicUsize::new(handing),
+        })
+    }
+
+    fn socket_session(state: &Arc<AppState>, ledger: Option<CallLedger>) -> SocketSession {
+        SocketSession {
+            state: state.clone(),
+            session: PeerSession {
+                room_id: None,
+                ledger: ledger.map(Arc::new),
+                mode: RoomMode::P2p,
+            },
+        }
+    }
+
+    /// A socket task that PANICS after its seat was handed off still uncounts it, once: the
+    /// drain would otherwise wait for a socket that no longer exists until Docker kills it.
+    #[tokio::test]
+    async fn a_handed_off_socket_task_that_panics_is_uncounted_once() {
+        let state = state_handing_off(1);
+        let l = ledger();
+        assert!(l.end(Disposition::HandedOff));
+        let session = socket_session(&state, Some(l));
+        let task = tokio::spawn(async move {
+            let _session = session;
+            panic!("a socket task dies mid-hand-off");
+        });
+        assert!(task.await.unwrap_err().is_panic());
+        assert_eq!(state.handing_off.load(Ordering::SeqCst), 0);
+    }
+
+    /// A session that was not handed off - another cause won, or it never joined - uncounts
+    /// nothing: the count belongs to the seats `hand_seat_off` counted.
+    #[test]
+    fn a_session_not_handed_off_uncounts_nothing() {
+        let state = state_handing_off(1);
+        let l = ledger();
+        assert!(l.end(Disposition::ClientClose));
+        drop(socket_session(&state, Some(l)));
+        drop(socket_session(&state, Some(ledger())));
+        drop(socket_session(&state, None));
+        assert_eq!(state.handing_off.load(Ordering::SeqCst), 1);
     }
 
     /// The campaign greps these tokens out of the service log; they are a contract, not a
