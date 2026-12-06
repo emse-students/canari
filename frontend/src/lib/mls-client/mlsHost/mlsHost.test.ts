@@ -97,13 +97,14 @@ function startWorker(
         locks: options.locks ?? browser.locks,
         log: (line) => logs.push(line),
         workerId: `worker-${doc}`,
+        build: options.build ?? '1.9.1',
         accountKey: options.accountKey ?? ACCOUNT,
         // The shared model of the browser's channel: delivered on a TASK, closed by `kill`.
         channel: new FakeBroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
         readServedBuild: async () => server.build,
       })
   );
-  if (options.start !== false) void actAs(doc, () => core.start(options.build ?? '1.9.1'));
+  if (options.start !== false) void actAs(doc, () => core.start());
   return { core, logs };
 }
 
@@ -633,21 +634,30 @@ describe('a deploy window ends on the build the server serves now, never on an o
 
   it('a served waiter that spoke before anyone owned is heard by the first owner, through its answer', async () => {
     const browser = fakeLockManager();
-    const server: Server = { build: 'b1' };
+    // `early` cannot read the server until it owns; `fresh` reads b2 from the start.
+    const earlyServer: Server = { build: null };
+    const server: Server = { build: 'b2' };
     // An old build's leader tab: holds both locks and hears nothing on the channel.
     holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_OWNER_LOCK);
     holdUntilDeath(browser, OLD_LEADER_TAB, MLS_STATE_SERVING_LOCK);
-    const early = startWorker(browser, WORKER, { build: 'b1', server, accountKey: 'account-2' });
+    const early = startWorker(browser, WORKER, {
+      build: 'b1',
+      server: earlyServer,
+      accountKey: 'account-2',
+    });
     await settleAll();
-    // Deploy b2: its worker queues behind `early` and announces to a channel where nobody owns.
-    server.build = 'b2';
+    // `fresh` queues behind `early` and announces to a channel where nobody owns: unheard.
     const fresh = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
     await settleAll();
     expect(early.core.currentSnapshot().phase).toBe('waiting-for-lock');
     expect(fresh.core.currentSnapshot().phase).toBe('waiting-for-lock');
 
-    // The old tab closes: `early` (queued first) owns, announces it, `fresh` answers, `early` retires.
+    // The old tab closes: `early` is granted, cannot read the server, owns, and announces it.
     browser.kill({ id: OLD_LEADER_TAB });
+    await drain();
+    expect(early.core.currentSnapshot().phase).toBe('owner');
+    // Its next read succeeds: only `fresh`'s ANSWER to the owner announcement can carry it there.
+    earlyServer.build = 'b2';
     await settleAll();
     expect(early.core.currentSnapshot().phase).toBe('retired');
     expect(fresh.core.currentSnapshot().phase).toBe('owner');
@@ -700,8 +710,11 @@ describe('a deploy window ends on the build the server serves now, never on an o
     const fresh = startWorker(browser, THIRD_WORKER, { build: 'b2', server });
     await settleAll();
     expect(owner.core.currentSnapshot().phase).toBe('retired');
-    // The twin got the lock first, owned, and retired to b2 the moment b2 answered its announcement.
-    expect(twin.core.currentSnapshot().phase).toBe('retired');
+    // The twin was granted the lock first, read that the server now serves b2, and stood down.
+    expect(twin.core.currentSnapshot().phase).toBe('superseded');
+    expect(
+      twin.logs.some((line) => line.includes('owner lock granted, but the server serves b2'))
+    ).toBe(true);
     expect(fresh.core.currentSnapshot().phase).toBe('owner');
   });
 
@@ -765,7 +778,7 @@ describe('a deploy window ends on the build the server serves now, never on an o
     ).toEqual([]);
   });
 
-  it('the served build unreadable decides nothing: a starting worker queues, an owner keeps the lead', async () => {
+  it('the served build unreadable decides nothing, and the next event asks again: a new tab, or back online', async () => {
     const browser = fakeLockManager();
     const server: Server = { build: null };
     const owner = startWorker(browser, WORKER, { build: 'b1', server });
@@ -775,6 +788,39 @@ describe('a deploy window ends on the build the server serves now, never on an o
     expect(owner.core.currentSnapshot().phase).toBe('owner');
     expect(other.core.currentSnapshot().phase).toBe('waiting-for-lock');
     expect(owner.logs.some((line) => line.includes('served build unreadable, kept'))).toBe(true);
+
+    // The server answers again; nothing has happened yet, so nothing has moved.
+    server.build = 'b2';
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('owner');
+    // A new tab of the waiting build is the event that asks again.
+    await openTab(browser, other.core, OTHER_WORKER, TAB_B, 'b2');
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('retired');
+    expect(other.core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('back online, an owner asks again and a served waiter answers it', async () => {
+    const browser = fakeLockManager();
+    const server: Server = { build: null };
+    const owner = startWorker(browser, WORKER, { build: 'b1', server });
+    await settleAll();
+    const other = startWorker(browser, OTHER_WORKER, { build: 'b2', server });
+    await settleAll();
+    server.build = 'b2';
+    actAs(WORKER, () => owner.core.nudge('online'));
+    await settleAll();
+    expect(owner.core.currentSnapshot().phase).toBe('retired');
+    expect(other.core.currentSnapshot().phase).toBe('owner');
+  });
+
+  it('a tab of another build is refused: each build is its own worker', async () => {
+    const browser = fakeLockManager();
+    const { core } = startWorker(browser, WORKER, { build: 'b1' });
+    const tab = await openTab(browser, core, WORKER, TAB_A, 'b0');
+    const refused = await tab.opened.catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MlsHostUnavailableError);
+    expect((refused as MlsHostUnavailableError).reason).toBe('other-build');
   });
 
   it('a new owner that dies mid hand-over leaves the lock to the next served worker, not to the retired one', async () => {

@@ -41,10 +41,16 @@ function hostCore(): MlsHostCore | null {
   // The account is the worker's own name (`mlsHostWorkerName`): a worker not named for one serves
   // nobody rather than guess whose state it holds.
   const accountKey = accountKeyOfWorkerName(scope.name ?? '');
-  if (!locks || !accountKey) {
-    console.error(
-      `[MLS-HOST] ERROR not serving: ${!locks ? 'no Web Locks in this worker scope' : 'the worker was not named for an account'}`
-    );
+  // The build is compiled in (`vite.config.js`, `VITE_WEB_BUILD`): a bundle without it cannot say
+  // which build it is, so it cannot take part in the served-build decision.
+  const build = import.meta.env.VITE_WEB_BUILD;
+  if (!locks || !accountKey || !build) {
+    const why = !locks
+      ? 'no Web Locks in this worker scope'
+      : !accountKey
+        ? 'the worker was not named for an account'
+        : 'the bundle names no build';
+    console.error(`[MLS-HOST] ERROR not serving: ${why}`);
     core = null;
     return core;
   }
@@ -53,11 +59,15 @@ function hostCore(): MlsHostCore | null {
     log: (line) => console.log(line),
     // Every target engine has `randomUUID` in a secure-context worker.
     workerId: crypto.randomUUID(),
+    build,
     accountKey,
     channel: new BroadcastChannel(MLS_HOST_CHANNEL) as unknown as HostChannel,
     // The same fact the stale-build recovery reads: the build the server serves now.
     readServedBuild: () => readServedVersion(fetch, '/_app/version.json'),
   });
+  // Back online is a fact worth asking the hand-over again on: a read that failed offline is retaken.
+  const host = core;
+  scope.addEventListener('online', () => host.nudge('online'));
   return core;
 }
 

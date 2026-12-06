@@ -132,7 +132,8 @@ export type TabToHost =
       tabId: string;
       /**
        * The build this tab runs: SvelteKit's `version` (`$app/env`), the name `/_app/version.json`
-       * carries, so it compares with the served build. The worker's build is its first hello's.
+       * carries, so it compares with the served build. A worker refuses a hello of another build
+       * than its own compiled one (`other-build`).
        */
       build: string;
       tabLock: string;
@@ -173,13 +174,14 @@ export type HostToTab =
   | { protocol: number; kind: 'protocol-mismatch'; expected: number; got: number }
   /**
    * The worker cannot serve this tab: its alive lock was refused (its death would be unprovable), or
-   * the tab is of another account (the worker name was built wrong), or the scope cannot host one
+   * the tab is of another account (the worker name was built wrong) or of another build (each build
+   * is its own worker script, so a defect), or the scope cannot host one
    * (no Web Locks, or a worker not named for an account).
    */
   | {
       protocol: number;
       kind: 'unavailable';
-      reason: 'alive-lock-refused' | 'other-account' | 'not-hostable';
+      reason: 'alive-lock-refused' | 'other-account' | 'other-build' | 'not-hostable';
     };
 
 /**

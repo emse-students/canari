@@ -11,10 +11,6 @@ import {
   type TabToHost,
 } from './mlsHostProtocol';
 
-/**
- * What a call answers. Beyond the worker's refusals: `not-open`, a call before the welcome (a tab
- * that has drawn nothing has no view to act on); `tab-closed`, a call still open when this tab left.
- */
 /** Why a worker would not open a view for this tab: a TYPE carries it, never the message. */
 export type MlsHostUnavailableReason =
   | Extract<HostToTab, { kind: 'unavailable' }>['reason']
@@ -28,6 +24,10 @@ export class MlsHostUnavailableError extends Error {
   }
 }
 
+/**
+ * What a call answers. Beyond the worker's refusals: `not-open`, a call before the welcome (a tab
+ * that has drawn nothing has no view to act on); `tab-closed`, a call still open when this tab left.
+ */
 export type MlsHostCallOutcome =
   | { ok: true; value: unknown }
   | { ok: false; refusal: MlsHostRefusal | 'not-open' | 'tab-closed'; detail: string };

@@ -23,6 +23,11 @@ export interface MlsHostCoreDeps {
   log: (line: string) => void;
   /** Unique per worker instance: names its alive lock. */
   workerId: string;
+  /**
+   * The build this worker IS: the web build name compiled into its bundle (`VITE_WEB_BUILD`, the
+   * name `/_app/version.json` serves), never learnt from a tab - each build is its own worker script.
+   */
+  build: string;
   /** The account this worker was named for; a tab of another account is refused. */
   accountKey: string;
   /** {@link MLS_HOST_CHANNEL}, shared with the workers of every build of this origin. */
@@ -70,8 +75,6 @@ export class MlsHostCore {
   private aliveHeld: Promise<boolean> | null = null;
   private releaseLocks: (() => void) | null = null;
   private readonly stopped: Promise<void>;
-  /** The build this worker runs, named by its first tab's hello. */
-  private build: string | null = null;
   /** Set once this worker queued for the locks: only a queued worker speaks or answers. */
   private queued = false;
   /** Withdraws the queued serving request when ownership ends before it is granted. */
@@ -97,12 +100,11 @@ export class MlsHostCore {
    * Takes the alive lock, then, if this build is the served one, queues for ownership. Resolves
    * `true` once the alive lock is held (a `welcome` names it, so it must exist first), `false` if
    * the browser refused it; ownership arrives later, as an update. Idempotent: a later call returns
-   * the first's promise, whatever build it names.
+   * the first's promise.
    */
-  start(build: string): Promise<boolean> {
+  start(): Promise<boolean> {
     if (this.aliveHeld) return this.aliveHeld;
-    this.build = build;
-    this.deps.log(`[MLS-HOST] start worker=${this.deps.workerId} build=${build}`);
+    this.deps.log(`[MLS-HOST] start worker=${this.deps.workerId} build=${this.deps.build}`);
     this.aliveHeld = new Promise<boolean>((settle) => {
       void this.deps.locks
         .request(this.aliveLock, {}, () => {
@@ -126,9 +128,9 @@ export class MlsHostCore {
   /** Queues for the locks only if the server serves this build (or cannot say). */
   private async queueIfServed(): Promise<void> {
     const served = await this.deps.readServedBuild();
-    if (served !== null && served !== this.build) {
+    if (served !== null && served !== this.deps.build) {
       this.deps.log(
-        `[MLS-HOST] the server serves ${served}, not this build ${this.build}: never queuing`
+        `[MLS-HOST] the server serves ${served}, not this build ${this.deps.build}: never queuing`
       );
       this.change({ kind: 'phase', phase: 'superseded' });
       return;
@@ -146,11 +148,23 @@ export class MlsHostCore {
     this.queued = true;
     this.deps.log('[MLS-HOST] queued for the state owner lock (no state loaded until granted)');
     void this.deps.locks
-      .request(MLS_STATE_OWNER_LOCK, { signal: this.ownerWait.signal }, () => {
+      .request(MLS_STATE_OWNER_LOCK, { signal: this.ownerWait.signal }, async () => {
         if (this.snapshot.phase !== 'waiting-for-lock') {
           this.deps.log(
             `[MLS-HOST] owner lock granted in phase ${this.snapshot.phase}: released at once`
           );
+          return undefined;
+        }
+        // The grant is a decision: a build the server stopped serving since this worker queued
+        // must not own, whatever the queue's arrival order. Unreadable decides nothing here either.
+        const served = await this.deps.readServedBuild();
+        if (this.snapshot.phase !== 'waiting-for-lock') return undefined;
+        if (served !== null && served !== this.deps.build) {
+          this.deps.log(
+            `[MLS-HOST] owner lock granted, but the server serves ${served}: standing down`
+          );
+          this.ownerWait.abort();
+          this.change({ kind: 'phase', phase: 'superseded' });
           return undefined;
         }
         this.deps.log('[MLS-HOST] state owner lock granted; taking the serving lock');
@@ -178,13 +192,26 @@ export class MlsHostCore {
     this.announce('successor-waiting');
   }
 
+  /**
+   * Asks the hand-over question again, on an EVENT (a new tab, the scope back `online`), never on a
+   * timer: a waiter announces itself, an owner announces itself so every waiter answers. A decision
+   * a failed or stale read left undecided is retaken here; a worker that never queued says nothing.
+   */
+  nudge(why: string): void {
+    if (!this.queued) return;
+    const phase = this.snapshot.phase;
+    if (phase !== 'waiting-for-lock' && phase !== 'owner') return;
+    this.deps.log(`[MLS-HOST] asks again (${why})`);
+    this.announce(phase === 'owner' ? 'owner' : 'successor-waiting');
+  }
+
   /** Posts this worker's build on the channel, as a waiter or as the new owner. */
   private announce(kind: 'successor-waiting' | 'owner'): void {
-    this.deps.log(`[MLS-HOST] announces ${kind} build=${this.build}`);
+    this.deps.log(`[MLS-HOST] announces ${kind} build=${this.deps.build}`);
     this.deps.channel.postMessage({
       kind,
       workerId: this.deps.workerId,
-      build: this.build ?? '',
+      build: this.deps.build,
     });
   }
 
@@ -204,16 +231,16 @@ export class MlsHostCore {
         if (this.snapshot.phase !== 'owner') return;
         if (served === null) {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}: served build unreadable, kept`);
-        } else if (served === message.build && served !== this.build) {
+        } else if (served === message.build && served !== this.deps.build) {
           this.deps.log(`[MLS-HOST] the served build ${served} waits: retiring`);
           this.retire();
-        } else if (served === this.build && message.build !== this.build) {
+        } else if (served === this.deps.build && message.build !== this.deps.build) {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}, not served: telling it`);
           this.deps.channel.postMessage({
             kind: 'superseded',
             to: message.workerId,
             workerId: this.deps.workerId,
-            build: this.build ?? '',
+            build: this.deps.build,
           });
         } else {
           this.deps.log(`[MLS-HOST] a waiter of ${message.build}: neither displaces`);
@@ -227,7 +254,7 @@ export class MlsHostCore {
         if (message.to !== this.deps.workerId || this.snapshot.phase !== 'waiting-for-lock') return;
         const served = await this.deps.readServedBuild();
         if (this.snapshot.phase !== 'waiting-for-lock') return;
-        if (served === null || served === this.build) {
+        if (served === null || served === this.deps.build) {
           this.deps.log(
             `[MLS-HOST] told superseded, but the served build is ${served ?? 'unreadable'}: keeps waiting`
           );
@@ -352,8 +379,17 @@ export class MlsHostCore {
           this.post(port, { kind: 'unavailable', reason: 'other-account' });
           return;
         }
+        // Each build is its own worker script, so a tab of another build here is a defect: refused,
+        // since this worker would serve it code and a served-build verdict that are not its own.
+        if (message.build !== this.deps.build) {
+          this.deps.log(
+            `[MLS-HOST] ERROR a tab of build ${message.build} reached the worker of build ${this.deps.build}: refused`
+          );
+          this.post(port, { kind: 'unavailable', reason: 'other-build' });
+          return;
+        }
         // The alive lock must be held before a tab is told its name.
-        if (!(await this.start(message.build))) {
+        if (!(await this.start())) {
           this.deps.log(`[MLS-HOST] hello tab=${message.tabId} answered unavailable`);
           this.post(port, { kind: 'unavailable', reason: 'alive-lock-refused' });
           return;
@@ -361,19 +397,16 @@ export class MlsHostCore {
         this.ports.add(port);
         this.watchTab(port, message.tabId, message.tabLock);
         this.deps.log(`[MLS-HOST] hello tab=${message.tabId} build=${message.build}`);
-        if (message.build !== this.build) {
-          this.deps.log(
-            `[MLS-HOST] ERROR a tab of build ${message.build} reached the worker of build ${this.build}`
-          );
-        }
         // Registered and answered in ONE turn: no update can fall between the snapshot and the port.
         this.post(port, {
           kind: 'welcome',
           workerId: this.deps.workerId,
-          build: this.build ?? message.build,
+          build: this.deps.build,
           aliveLock: this.aliveLock,
           snapshot: this.currentSnapshot(),
         });
+        // A new tab is a fact worth asking again on: a hand-over a failed read left undecided.
+        this.nudge(`hello of tab ${message.tabId}`);
         return;
       }
       case 'snapshot-request':
