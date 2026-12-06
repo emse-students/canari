@@ -46,6 +46,7 @@ import { classifyExitFailure, logBestEffortGroupDeleteFailure } from './pendingG
 import { PENDING_MUTATION_LIMITS } from './pendingMutations';
 import { settlePendingFor } from './pendingMutationStore';
 import { conversationRowWritesSettled } from './conversationRowWrites';
+import { announceGroupRekeyed, announceGroupRemoved } from './groupFollowers';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 /** Why a restore stopped asking the server part-way: the connectivity store saw the link drop. */
@@ -541,6 +542,9 @@ export async function purgeConversation(params: {
   if (groupId) {
     forgetGroupReconciliation(groupId);
     clearConversationControlRefusals(groupId);
+    // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
+    // removing): one left held would ask for a re-add of a row that is gone at every flush.
+    await announceGroupRemoved(groupId);
   }
   // THE MAP FIRST, THEN THE WRITES IN FLIGHT, THEN THE STORE (`conversationRowWrites.ts`). Cleared
   // first, the store was refilled by a batch write that had asked the map before this removal and
@@ -960,6 +964,9 @@ export function resolveConversationListPresentation(
  * watermarks stay with it. Both callers run it while `fromId` is out of the reactive map, so no shown
  * path writes to it.
  *
+ * THE OUTBOX ENTRIES QUEUED FOR `fromId` MOVE TOO ({@link announceGroupRekeyed}): `conversationId`
+ * rewritten and the held clock cleared, so the next flush sends them to `toId`.
+ *
  * @returns the ids of the rows now under `toId` (moved, or already held there), how many rows stayed
  *   under `fromId` because they did not open, and the message ids of the waiting mutations carried
  *   to `toId`
@@ -980,6 +987,10 @@ export async function moveDirectConversationRows(
   );
   const left = await storage.countMessages(fromId);
   const carried = await carryPendingMutations(fromId, toId, storage, deviceKeyB64);
+  // THE QUEUED OUTBOX ENTRIES OF `fromId` FOLLOW THE ROWS, in the same move and under the same
+  // exclusivity: they are addressed to a group whose tree this device lost (that is why the re-key
+  // happens), and left there they would ask for its re-add while the thread lives on under `toId`.
+  await announceGroupRekeyed(fromId, toId);
   return { moved: [...move.moved, ...move.alreadyThere], left, carried };
 }
 

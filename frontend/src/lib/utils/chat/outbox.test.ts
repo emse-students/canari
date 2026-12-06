@@ -132,6 +132,8 @@ import type { OutboxEntry } from '$lib/db';
 import type { StoredMessage } from '$lib/db/types';
 import { drainPendingGroupExits } from './pendingGroupExits';
 import { toBase64 } from '$lib/utils/hex';
+import { moveDirectConversationRows, purgeConversation } from './conversations';
+import { purgeLocalConversationRecord } from './groupActions';
 import type { Conversation } from '$lib/types';
 
 /**
@@ -6779,5 +6781,187 @@ describe('outbox - a file queued at the tap', () => {
     await vi.waitFor(() => expect(mlsService.sendMessage).toHaveBeenCalledTimes(1));
     expect(uploadMedia).toHaveBeenCalledTimes(2);
     expect(storage._map.has('r1')).toBe(false);
+  });
+});
+
+/**
+ * A QUEUED ENTRY FOLLOWS ITS CONVERSATION'S GROUP (`groupFollowers.ts`).
+ *
+ * A DM re-keyed onto the group it joined moves its queued entries with its rows, and every remover of
+ * a conversation row withdraws the entries of the group it removes - otherwise an entry stays held on
+ * a group whose tree is lost (asking for a re-add of it at every flush) or on a row that is gone.
+ */
+describe('outbox - entries follow their conversation', () => {
+  beforeEach(() => {
+    connectivity.reset();
+    isTabLeaderMock.mockReturnValue(true);
+    tabOutboxMock.subscribeTabOutboxEvents.mockImplementation(() => () => {});
+  });
+
+  /** The slice of IStorage `moveDirectConversationRows` reads: a DM with no stored rows to move. */
+  const rowsStorage = () =>
+    ({
+      getMessages: vi.fn(async () => []),
+      moveMessages: vi.fn(async () => ({ moved: [], alreadyThere: [] })),
+      countMessages: vi.fn(async () => 0),
+      getPendingMutationsOf: vi.fn(async () => ({ entries: [] })),
+    }) as any;
+
+  /** The groups the stub reports sendable; every other group holds its entries (and asks a re-add). */
+  const sendable = new Set<string>();
+  /** How many times a re-add was asked for `groupId`. */
+  const readdsOf = (requestReAdd: ReturnType<typeof vi.fn>, groupId: string) =>
+    requestReAdd.mock.calls.filter((c) => c[0] === groupId).length;
+
+  /** A controller whose groups are all unsendable (g1: its tree is lost) until a test makes one sendable. */
+  function heldOnG1(entries: OutboxEntry[]) {
+    sendable.clear();
+    const storage = makeStorage(entries);
+    const mlsService = makeMls();
+    const requestReAdd = vi.fn().mockResolvedValue(undefined);
+    const conversations = new SvelteMap<string, Conversation>([
+      ['g1', convoWith('g1', ['m1'], 'pending')],
+      ['g2', convoWith('g2', [])],
+      ['g3', convoWith('g3', ['m3'])],
+    ]);
+    const outbox = createOutbox(
+      makeDeps({
+        mlsService,
+        storage,
+        conversations,
+        requestReAdd,
+        isGroupHealthy: (id: string) => sendable.has(id),
+      })
+    );
+    return { storage, mlsService, requestReAdd, conversations, outbox };
+  }
+
+  it('a re-key moves the held entries of the old group onto the joined one, which sends them on the next flush', async () => {
+    const { storage, mlsService, requestReAdd, outbox } = heldOnG1([
+      textEntry('m1', 'g1', 100),
+      textEntry('m3', 'g3', 101),
+    ]);
+    await outbox.flush();
+    // Held on g1: nothing sent for it, the re-add asked once, a clock set.
+    expect(readdsOf(requestReAdd, 'g1')).toBe(1);
+    expect(storage._map.get('m1')!.nextAttemptAt).toBeGreaterThan(Date.now());
+    mlsService.sendMessage.mockClear();
+    sendable.add('g2');
+
+    await moveDirectConversationRows('g1', 'g2', rowsStorage(), 'device-key');
+    await outboxIdle();
+
+    // Rewritten to g2, the clock cleared - and sent there by the flush the move raised.
+    const sent = mlsService.sendMessage.mock.calls.map((c: unknown[]) => [c[0], c[2]]);
+    expect(sent).toContainEqual(['g2', 'm1']);
+    expect(storage._map.has('m1')).toBe(false);
+    // No re-add of g1 was asked again, and g3's entry is untouched (an allowlist by group id).
+    expect(readdsOf(requestReAdd, 'g1')).toBe(1);
+    expect(storage._map.get('m3')!.conversationId).toBe('g3');
+  });
+
+  it('a re-key waits for a send in flight on the old group, so nothing is sent twice', async () => {
+    let release!: () => void;
+    const onTheWire = new Promise<void>((r) => {
+      release = r;
+    });
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls({ send: () => onTheWire });
+    const outbox = createOutbox(makeDeps({ mlsService, storage }));
+
+    void outbox.flush();
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+
+    let moved = false;
+    const rekey = moveDirectConversationRows('g1', 'g2', rowsStorage(), 'device-key').then(() => {
+      moved = true;
+    });
+    await outboxIdle();
+    // The POST has not answered: the entry is not rewritten under it.
+    expect(moved).toBe(false);
+    expect(storage._map.get('m1')!.conversationId).toBe('g1');
+
+    release();
+    await rekey;
+    await outboxIdle();
+    expect(mlsService.sendMessage).toHaveBeenCalledTimes(1);
+    expect(storage._map.size).toBe(0);
+  });
+
+  it.each([
+    [
+      'purgeConversation',
+      async (conversations: SvelteMap<string, Conversation>) => {
+        await purgeConversation({ conversations, key: 'g1', groupId: 'g1' });
+      },
+    ],
+    [
+      'purgeLocalConversationRecord',
+      async (conversations: SvelteMap<string, Conversation>) => {
+        await purgeLocalConversationRecord({
+          conversations,
+          contactKey: 'g1',
+          groupId: 'g1',
+          userId: 'u',
+        });
+      },
+    ],
+  ])(
+    '%s withdraws exactly the removed group entries and no re-add is asked for it afterwards',
+    async (_name, remove) => {
+      const { storage, requestReAdd, conversations, outbox } = heldOnG1([
+        textEntry('m1', 'g1', 100),
+        {
+          ...textEntry('c1', 'g1', 101),
+          kind: 'control',
+          text: undefined,
+          controlProto: new Uint8Array([1]),
+        },
+        textEntry('m2', 'g2', 102),
+        textEntry('m3', 'g3', 103),
+      ]);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await outbox.flush();
+      expect(readdsOf(requestReAdd, 'g1')).toBe(1);
+
+      await remove(conversations);
+
+      // Only g1 rows are gone; the other groups' entries are untouched.
+      expect([...storage._map.keys()].sort()).toEqual(['m2', 'm3']);
+      expect(conversations.has('g1')).toBe(false);
+      // A flush now asks no re-add of the removed group.
+      await outbox.flush();
+      expect(readdsOf(requestReAdd, 'g1')).toBe(1);
+      warn.mockRestore();
+    }
+  );
+
+  it('a removal CALLED FROM the group own attempt does not wait on its lane', async () => {
+    const storage = makeStorage([textEntry('m1', 'g1', 100)]);
+    const mlsService = makeMls();
+    const conversations = new SvelteMap<string, Conversation>([
+      ['g1', convoWith('g1', ['m1'], 'pending')],
+    ]);
+    // `requestReAdd` ending a never-admitted ask purges the row, from inside the lane's attempt.
+    const requestReAdd = vi.fn(async () => {
+      await purgeLocalConversationRecord({
+        conversations,
+        contactKey: 'g1',
+        groupId: 'g1',
+        userId: 'u',
+      });
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const outbox = createOutbox(
+      makeDeps({ mlsService, storage, conversations, requestReAdd, isGroupHealthy: () => false })
+    );
+
+    await outbox.flush();
+
+    expect(requestReAdd).toHaveBeenCalledTimes(1);
+    expect(storage._map.size).toBe(0);
+    expect(mlsService.sendMessage).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

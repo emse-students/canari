@@ -1615,23 +1615,33 @@ ordering above is what holds there.
   the purge the row OBJECT it removed and, after the wait, clearing only if the map does not hold a
   newer one under the key - which needs the clear to tell old rows from new (a per-conversation epoch
   on the stored row).
-- **What a purge leaves in the outbox depends on who removed the conversation.** The member's own
-  delete or leave settles the queue BEFORE its server step: `drainOutboxForExit` sends what still can
-  go and withdraws the rest, and the owed exit it recorded first makes every later enqueue for the
-  group refuse itself and every flush withdraw the group's rows - so an entry the purge's wait let
-  land is withdrawn, never sent. The other purges (a deletion by this account on another device, a
-  never-admitted ask that ended, a phantom the server confirms absent, the local delete of a
-  `deletedRemotely` row) do not touch the outbox; an entry they leave meets the group's own answer:
-  its POST refused as deleted (`group-deleted`), or - the tree dropped - the unsendable branch, which
-  HOLDS it and asks for a re-add on every flush and every start, for ever. `requestReAdd` does not
-  stop for a purged row (its `removed` guard reads the row, and the row is gone), and with the
-  account's seat still held its external join would build the thrown-away conversation back. An
-  absence from the map is NOT proof of removal and nothing retires on it: a DM re-keyed onto a new
-  group by a Welcome (`setupMessageHandler`, `moveDirectConversationRows`) also leaves its old group
-  held by no conversation, and its queued entries are not moved with its rows - retiring them would
-  lose a live DM's unsent message (review of #3992). Both halves - entries following a re-key, and a
-  removal withdrawing its group's entries on its own evidence - are
-  [p2-outbox-entries-follow-their-conversation](../../backlog.d/p2-outbox-entries-follow-their-conversation.md).
+- **A queued outbox entry follows its conversation's group (2026-12-06; the old limit here was
+  the backlog entry p2-outbox-entries-follow-their-conversation, shipped).** An entry is keyed by group id, and two
+  events change what the group means; both are announced to the outbox by the writer that makes
+  them, through `groupFollowers.ts` (a listener seam, because `outbox.ts` imports `conversations.ts`
+  and not the other way - the shape of `onConversationStored`), awaited so the outbox has acted
+  before the writer returns:
+  - **a DM re-key moves the entries with the rows.** `moveDirectConversationRows` - the ONE move both
+    the Welcome's re-key (`runPendingRekey`, under the joined group's exclusivity) and the boot merge
+    of a crossed pair run - announces it; the outbox awaits and CLAIMS the old group's lane (a send in
+    flight settles first, so nothing is sent twice), rewrites each entry's `conversationId` to the
+    joined group with the held clock cleared (`nextAttemptAt: 0`, the group-held mark dropped),
+    rewrites the native mirror and raises a flush. Held on the new group by the ordinary path if it
+    is not sendable yet. The reel-take row's own `sends[].conversationId` is not rewritten (a take
+    is kept to its expiry; the send row is what is flushed).
+  - **every remover withdraws its group's entries.** `purgeConversation` (the member's own delete
+    after its drain, a deletion by this account on another device, `handleDeleteGroupLocally`) and
+    `purgeLocalConversationRecord` (a never-admitted ask that ended, `purgePhantomConversation`,
+    `purgeOrphanGroup`, the local delete of a `deletedRemotely` row, the five `actions.ts` call
+    sites) are the only two functions that delete a conversation row outright, and each announces
+    the group id it removes: the outbox withdraws exactly that group's rows through the exit's own
+    withdrawal (`withdrawGroupForExit`) - an allowlist by group id, never an absence from the map,
+    which a re-key also leaves. **The lane is NOT claimed there**, unlike the exit: nothing is sent
+    first, and a remover can be called from the lane itself (`requestReAdd` ends a never-admitted
+    ask by purging its row, inside an attempt), so awaiting the lane would wait on itself.
+    `retireConversation` keeps the row, so `requestReAdd`'s `removed` guard still stops the re-add.
+  Held by `outbox.test.ts` ("entries follow their conversation"). Not covered: a salon's removal
+  (`channel_` ids, removed by the community paths, see below).
 - **The mirror adoption and a salon's page** are not registered: neither runs through these purges'
   key (group id vs map key; salons have their own removal), and closing them means registering their
   removers too.
