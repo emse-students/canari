@@ -869,13 +869,19 @@ type DownloadResult =
   | { status: 'not_found' }
   | { status: 'purged' };
 
-/** A download that may have been asked for a part: see {@link MediaService.downloadRange}. */
-export type RangedDownloadResult =
+/**
+ * A download that may have been asked for a part, OPENED and not read: see
+ * {@link MediaService.openDownload}. The caller owns `stream` and must consume or destroy it.
+ */
+export type OpenedDownload =
   | {
       status: 'ok';
-      data: Buffer;
+      /** The bytes of the object, or of the part, still in the store: nothing is buffered here. */
+      stream: Readable;
       /** The whole object's length - what `Content-Range` names after the slash. */
       size: number;
+      /** How many bytes `stream` carries: the `Content-Length` of this answer. */
+      length: number;
       /** The part served, inclusive; null when the whole object was. */
       range: { start: number; end: number } | null;
     }
@@ -1361,21 +1367,27 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * {@link download}, or the part of it a `Range` header asks for (CanaReels R2: a segmented blob is
-   * read one segment at a time, so a video plays while the rest is still here).
+   * The member route's download: the whole object, or the part a `Range` header asks for (CanaReels
+   * R2: a segmented blob is read one segment at a time, so a video plays while the rest is still
+   * here), OPENED as a stream and never buffered here.
+   *
+   * It used to read the whole object into memory before a byte of the answer left, so a client waited
+   * for the server's read of the ENTIRE file before it saw a response head, and a 40 MB video was
+   * resident per concurrent reader (the owner's slow scroll-back, 2026-12-06). Nothing in this path
+   * needed the whole buffer: the service holds no checksum of the ciphertext to compare (the
+   * integrity of a blob is AES-GCM's, checked by the reader, and the byte length is the store's own
+   * stat, which is what `Content-Length` and `Content-Range` now carry).
    *
    * Authorisation and the retention tombstone are exactly the whole download's - a part of a purged
-   * object is as gone as the object. THE ACCESS CLOCK MOVES ONLY ON A PART THAT STARTS AT BYTE 0:
-   * every reader opens a blob there (its header is there), so one opening is one access, as one
-   * whole download always was - rather than one metadata write per megabyte of a video.
+   * object is as gone as the object. THE ACCESS CLOCK MOVES ONLY ON A PART THAT STARTS AT BYTE 0, and
+   * now at OPENING rather than at the end of a full read: every reader opens a blob there (its header
+   * is there), so one opening is one access, rather than one metadata write per megabyte of a video.
+   * A client that hangs up mid-body still opened the object, which is what an access is.
    *
    * @param mediaId     The object.
    * @param rangeHeader The request's `Range` header, if any.
    */
-  async downloadRange(
-    mediaId: string,
-    rangeHeader: string | undefined
-  ): Promise<RangedDownloadResult> {
+  async openDownload(mediaId: string, rangeHeader: string | undefined): Promise<OpenedDownload> {
     if (!UUID_REGEX.test(mediaId)) {
       throw new BadRequestException('Invalid mediaId');
     }
@@ -1388,11 +1400,22 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`media ${mediaId}: a form file asked for on the member route - refused`);
       return { status: 'not_found' };
     }
-    const whole = async (): Promise<RangedDownloadResult> => {
-      const read = await this.serveWhole(mediaId, entry, false);
-      return read.status === 'ok'
-        ? { status: 'ok', data: read.data, size: read.data.length, range: null }
-        : read;
+    const whole = async (): Promise<OpenedDownload> => {
+      if (isGoneTombstone(entry)) return { status: 'purged' };
+      const total = await this.storage.size(mediaId);
+      if (total === null) return { status: 'not_found' };
+      // The access is recorded BEFORE the store is opened: a stream with no reader must not wait on
+      // anything (the stat above already says the object is there).
+      await this.recordAccess(mediaId, entry);
+      const stream = await this.storage.get(mediaId);
+      if (!stream) return { status: 'not_found' };
+      return {
+        status: 'ok',
+        stream: this.guardOpenedStream(mediaId, stream),
+        size: total,
+        length: total,
+        range: null,
+      };
     };
     if (!rangeHeader) return whole();
     if (isGoneTombstone(entry)) {
@@ -1412,20 +1435,39 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       return { status: 'unsatisfiable', size };
     }
 
+    // Recorded before the store is opened, as for the whole object (see `whole`).
+    if (requested.start === 0) await this.recordAccess(mediaId, entry);
     const stream = await this.storage.getRange(
       mediaId,
       requested.start,
       requested.end - requested.start + 1
     );
     if (!stream) return { status: 'not_found' };
-    const data = await this.readStreamToBuffer(stream);
     // The one outcome of a ranged read that said nothing: its two siblings above log, and this line
     // is what shows a reader walking a blob segment by segment, in order, from the server's side.
     this.logger.debug(
       `media ${mediaId}: bytes ${requested.start}-${requested.end}/${size} served as a part`
     );
-    if (requested.start === 0) await this.recordAccess(mediaId, entry);
-    return { status: 'ok', data, size, range: { start: requested.start, end: requested.end } };
+    return {
+      status: 'ok',
+      stream: this.guardOpenedStream(mediaId, stream),
+      size,
+      length: requested.end - requested.start + 1,
+      range: { start: requested.start, end: requested.end },
+    };
+  }
+
+  /**
+   * Gives an opened store stream a listener for its `error`, so a store reset in the gap before
+   * the controller pipes it is a LOGGED event and not an uncaught one that ends the process. The
+   * pipeline the controller builds adds its own listener and supersedes this one; the line is the
+   * same evidence either way.
+   */
+  private guardOpenedStream(mediaId: string, stream: Readable): Readable {
+    stream.on('error', (err) => {
+      this.logger.warn(`media ${mediaId}: the store stream failed: ${String(err)}`);
+    });
+    return stream;
   }
 
   async downloadPublic(mediaId: string): Promise<PublicDownloadResult> {
