@@ -1,49 +1,56 @@
 <script lang="ts">
+  /**
+   * THE HOVER PREVIEW OF "WHO REACTED": a few names and "et N autres", nothing more.
+   *
+   * It used to be the whole list, in a dark tooltip with no avatars, tabs or actions, unusable on a
+   * touch screen (owner, 2026-12-06). The list is now `ReactorsDialog`; this is only the desktop
+   * convenience that says who is behind a badge without opening anything. Under WCAG 1.4.13 it is
+   * dismissible (Escape, any other action), hoverable (the host keeps it while the pointer is on it)
+   * and persistent, and it holds NO control: a click on it is a pointer shortcut to the dialog, and
+   * the keyboard and touch reach the dialog through Shift+Enter and a hold on the badge.
+   *
+   * PLACEMENT IS THE SHARED ACTION'S (`bindFixedPopover`), NEVER THIS COMPONENT'S: it clamps both
+   * axes, flips above the anchor and follows scroll (reports of 2026-09-18).
+   */
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import { portal } from '$lib/actions/portal';
-  import { bindFixedPopover, POPOVER_MARGIN } from '$lib/actions/fixedPopover';
-  import { layoutReactors, type ReactorsLayout } from '$lib/utils/reactorsLayout';
+  import { bindFixedPopover } from '$lib/actions/fixedPopover';
+  import { PREVIEW_NAMES } from '$lib/utils/reactors';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
+  import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
   interface Props {
-    /** The badge the panel belongs to - where it is placed. */
+    /** The badge the preview belongs to - where it is placed. */
     anchor: HTMLElement | null;
-    /** The reaction being named. `null` closes the panel. */
+    /** The reaction being named. `null` closes the preview. */
     emoji: string | null;
-    /** Label under the emoji - the reaction's own name where it has one. */
+    /** Label beside the emoji - the reaction's own name where it has one. */
     label?: string;
-    /** Everyone who reacted with it. */
+    /** The VISIBLE reactors (blocked ones already removed), the reader first. */
     userIds: string[];
-    /** DOM id, so the badge can name the panel in `aria-describedby` while it is open. */
+    currentUserId?: string | null;
+    /** DOM id, so the badge can name the preview in `aria-describedby` while it is open. */
     id?: string;
-    /** Called when the panel closes - on the reader's next action, whatever it is. */
+    /** Pointer shortcut to the full dialog. */
+    onOpen: () => void;
+    /** Called when the preview closes - on the reader's next action, or Escape. */
     onClose: () => void;
+    /** The pointer entered or left the preview itself (the host keeps it open while it is on it). */
+    onHover?: (inside: boolean) => void;
   }
 
-  let { anchor, emoji, label, userIds, id, onClose }: Props = $props();
+  let { anchor, emoji, label, userIds, currentUserId, id, onOpen, onClose, onHover }: Props =
+    $props();
 
   let panelEl = $state<HTMLElement | null>(null);
 
-  const names = userDisplayNames(() => (emoji ? userIds : []));
+  const shownIds = $derived(userIds.slice(0, PREVIEW_NAMES));
+  const hidden = $derived(Math.max(0, userIds.length - shownIds.length));
+  const names = userDisplayNames(() => (emoji ? shownIds : []));
 
-  /**
-   * PLACEMENT IS THE SHARED ACTION'S, NEVER THIS COMPONENT'S.
-   *
-   * The posts panel wrote its own `fixed` coordinates from the badge's rect, read ONCE on hover, and
-   * the user met both consequences on 2026-09-18 (*"ca sort de l'ecran et si on scrolle, le panneau
-   * ne disparait pas (et ne suit pas le scroll)"*): nothing clamped `left`, so a badge near the
-   * right edge put the names off screen - the one thing the panel exists to show - and a scroll
-   * moved the card out from under a panel that stayed where it was.
-   *
-   * `bindFixedPopover` answers both and answered them before that panel was written: it clamps both
-   * axes into the viewport, flips above the anchor when there is no room below, and re-applies on
-   * `scroll` and `resize`. A component that writes its own coordinates is a popover that will run
-   * off the screen.
-   */
   $effect(() => {
     if (!emoji || !panelEl || !anchor) return;
-    // The viewport is the only cap: the height is the CONTENT's, laid out into the room below.
     return bindFixedPopover(panelEl, {
       anchor: () => anchor,
       offset: 6,
@@ -51,112 +58,59 @@
     });
   });
 
-  let listEl = $state<HTMLElement | null>(null);
-  /** `null` until measured: every name in one column, which is also what zero geometry gives. */
-  let layout = $state<ReactorsLayout | null>(null);
-
-  /** Narrowest column worth drawing, in rem: a name truncated below this says nothing. */
-  const MIN_COLUMN_REM = 8;
-
   /**
-   * A POPOVER'S HEIGHT COMES FROM ITS CONTENT, NEVER FROM A CONSTANT (user report 2026-10-09: with
-   * 11 reactors the frame ended after the 9th name and the rest spilled over the comment below).
-   *
-   * The action caps the frame at the room it has (`maxHeight`); this measures how many rows that
-   * room holds - the chrome is the list's offset in the frame, the row is a measured `li` -
-   * and lays the names out in as many columns as the width allows. What still does not fit becomes
-   * one "+K" line. It cannot scroll: any scroll closes the panel.
-   */
-  $effect(() => {
-    const count = userIds.length;
-    // Re-measure when a name lands: a longer name can change the columns' width, not the rows.
-    void names.size;
-    if (!emoji || !panelEl || !listEl) {
-      layout = null;
-      return;
-    }
-    const li = listEl.querySelector('li');
-    const rowH = li?.offsetHeight ?? 0;
-    const maxH = Number.parseFloat(panelEl.style.maxHeight);
-    if (!rowH || !Number.isFinite(maxH)) {
-      layout = null;
-      return;
-    }
-    const css = getComputedStyle(listEl);
-    const rowGap = Number.parseFloat(css.rowGap) || 0;
-    const colGap = Number.parseFloat(css.columnGap) || 0;
-    const frame = getComputedStyle(panelEl);
-    const padX =
-      (Number.parseFloat(frame.paddingLeft) || 0) + (Number.parseFloat(frame.paddingRight) || 0);
-    // Not `panel.offsetHeight - list.offsetHeight`: the frame is already clamped to `maxHeight`.
-    const chromeH = listEl.offsetTop + (Number.parseFloat(frame.paddingBottom) || 0);
-    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-    const rowsFit = Math.floor((maxH - chromeH + rowGap) / (rowH + rowGap));
-    const colsFit = Math.floor(
-      (window.innerWidth - POPOVER_MARGIN * 2 - padX + colGap) / (MIN_COLUMN_REM * rem + colGap)
-    );
-    layout = layoutReactors(count, rowsFit, colsFit);
-  });
-
-  /**
-   * THE LIST LIVES UNTIL THE READER'S NEXT ACTION, AND NOT ONE MOMENT LONGER (user, 2026-10-01: *"la
-   * liste des gens ayant reagi doit disparaitre des la prochaine action (scroll etc.)"*).
-   *
-   * It is opened by a HOLD, so the press that opened it is already down when this runs: the next
-   * `pointerdown` - anywhere, the badge and the list included - is a new action, and so are a scroll,
-   * the wheel, a key and a resize. Capture, because `scroll` does not bubble and the lists scroll in
-   * their own containers, and because a control that stops propagation must not keep the list open.
-   * It replaces four separate dismissals (a tap outside, `Escape`, a scroll, a mouse leaving after a
-   * grace period) that each answered one of these and left the others open.
+   * THE PREVIEW LIVES UNTIL THE READER'S NEXT ACTION (user, 2026-10-01): a press outside it, a
+   * scroll, the wheel, a key and a resize close it. A press INSIDE it is the click that opens the
+   * dialog, so it is left alone. Capture, because `scroll` does not bubble.
    */
   $effect(() => {
     if (!emoji) return;
+    const close = (e: Event) => {
+      if (e.type === 'pointerdown' && e.target instanceof Node && panelEl?.contains(e.target))
+        return;
+      Log.d('ReactorsPanel.close', { type: e.type });
+      onClose();
+    };
     const events = ['pointerdown', 'scroll', 'wheel', 'keydown', 'resize'] as const;
     for (const type of events)
-      window.addEventListener(type, onClose, { capture: true, passive: true });
+      window.addEventListener(type, close, { capture: true, passive: true });
     return () => {
-      for (const type of events) window.removeEventListener(type, onClose, { capture: true });
+      for (const type of events) window.removeEventListener(type, close, { capture: true });
     };
   });
+
+  function nameOf(userId: string): string {
+    return userId === currentUserId ? m.reactors_you_label() : (names.get(userId) ?? userId);
+  }
 </script>
 
-<!--
-  `top`/`left` are written by `bindFixedPopover` and never here. Nothing in the list is interactive:
-  a press on it is the reader's next action like any other, and closes it.
--->
 {#if emoji}
+  <!--
+    A tooltip holds no control, so this has none: the click is a pointer-only shortcut and the
+    keyboard (Shift+Enter on the badge) has its own way to the dialog.
+  -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     use:portal
     bind:this={panelEl}
-    class="bg-cn-tooltip text-2xs fixed z-(--z-tooltip) max-w-[calc(100vw-1rem)] min-w-40 rounded-xl px-3 py-2.5 font-medium text-white shadow-xl"
-    class:max-w-56={!layout || layout.cols === 1}
+    class="bg-cn-tooltip text-2xs fixed z-(--z-tooltip) max-w-56 min-w-40 cursor-pointer rounded-xl px-3 py-2.5 font-medium text-white shadow-xl"
     role="tooltip"
     {id}
+    onclick={onOpen}
+    onpointerenter={() => onHover?.(true)}
+    onpointerleave={() => onHover?.(false)}
   >
     <p class="text-2xs mb-1.5 font-bold text-white/60">
       <EmojiText text={emoji} />{#if label}&nbsp;{label}{/if}
     </p>
-    {#if names.size > 0}
-      <ul
-        bind:this={listEl}
-        class="grid gap-x-4 gap-y-0.5"
-        style:grid-auto-flow={layout ? 'column' : null}
-        style:grid-template-rows={layout ? `repeat(${layout.rows}, auto)` : null}
-        style:grid-template-columns={layout
-          ? `repeat(${layout.cols}, minmax(0, max-content))`
-          : null}
-      >
-        {#each layout ? userIds.slice(0, layout.shown) : userIds as userId (userId)}
-          <li class="truncate"><EmojiText text={names.get(userId) ?? userId} /></li>
-        {/each}
-        {#if layout && layout.hidden > 0}
-          <li class="truncate text-white/60 italic">
-            {m.reactors_more_label({ count: layout.hidden })}
-          </li>
-        {/if}
-      </ul>
-    {:else}
-      <p class="italic opacity-60">{m.common_loading_label()}</p>
-    {/if}
+    <ul class="space-y-0.5">
+      {#each shownIds as userId (userId)}
+        <li class="truncate"><EmojiText text={nameOf(userId)} /></li>
+      {/each}
+      {#if hidden > 0}
+        <li class="truncate text-white/60 italic">{m.reactors_and_others({ count: hidden })}</li>
+      {/if}
+    </ul>
   </div>
 {/if}

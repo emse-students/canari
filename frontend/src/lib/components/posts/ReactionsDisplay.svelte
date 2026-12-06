@@ -1,6 +1,8 @@
 <script lang="ts">
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
-  import ReactorsPanel from '$lib/components/shared/ReactorsPanel.svelte';
+  import ReactorsHost from '$lib/components/shared/ReactorsHost.svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import type { ReactorGroup } from '$lib/utils/reactors';
   import { reactorsTrigger } from '$lib/actions/reactorsTrigger';
 
   interface Props {
@@ -19,6 +21,8 @@
      * reader (owner, 2026-11-04): the badges are a tally and nothing more.
      */
     showReactors?: boolean;
+    /** The reader: their own reaction leads the list and can be taken back from it. */
+    currentUserId?: string | null;
   }
 
   let {
@@ -28,28 +32,24 @@
     reactionList,
     onReactionClick,
     showReactors = true,
+    currentUserId = null,
   }: Props = $props();
 
-  let popupReactionType = $state<string | null>(null);
-  let anchorEl = $state<HTMLElement | null>(null);
+  let host = $state<ReactorsHost | null>(null);
 
-  const reactorsOf = $derived(
-    Object.entries(reactions)
-      .filter(([, type]) => type === popupReactionType)
-      .map(([uid]) => uid)
-  );
-
-  const panelId = $props.id();
-
-  function openPopup(reactionType: string, anchor: HTMLElement) {
-    anchorEl = anchor;
-    popupReactionType = reactionType;
-  }
-
-  function closePopup() {
-    popupReactionType = null;
-    anchorEl = null;
-  }
+  /** `reactions` maps a user to the ONE type they chose; the list wants the opposite. */
+  const groups = $derived.by<ReactorGroup[]>(() => {
+    const byType = new SvelteMap<string, string[]>();
+    for (const [uid, type] of Object.entries(reactions)) {
+      byType.set(type, [...(byType.get(type) ?? []), uid]);
+    }
+    return [...byType].map(([type, userIds]) => ({
+      key: type,
+      emoji: reactionList.find((r) => r.type === type)?.emoji ?? '😊',
+      label: type,
+      userIds,
+    }));
+  });
 </script>
 
 <!--
@@ -77,12 +77,13 @@
         type="button"
         onclick={() => onReactionClick(reactionType)}
         use:reactorsTrigger={{
-          open: (anchor) => {
-            if (showReactors) openPopup(reactionType, anchor);
+          open: (anchor, source) => {
+            if (showReactors) host?.show(reactionType, anchor, source);
           },
-          close: closePopup,
+          close: () => host?.hidePreview(),
         }}
-        aria-describedby={popupReactionType === reactionType ? panelId : undefined}
+        aria-describedby={host?.describedBy(reactionType)}
+        aria-keyshortcuts={showReactors ? 'Shift+Enter' : undefined}
         class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 transition-all {userReaction ===
         reactionType
           ? 'bg-accent/15'
@@ -95,13 +96,6 @@
   </div>
 {/if}
 
-<ReactorsPanel
-  anchor={anchorEl}
-  id={panelId}
-  emoji={popupReactionType
-    ? (reactionList.find((r) => r.type === popupReactionType)?.emoji ?? '😊')
-    : null}
-  label={popupReactionType ?? undefined}
-  userIds={reactorsOf}
-  onClose={closePopup}
-/>
+{#if showReactors}
+  <ReactorsHost bind:this={host} {groups} {currentUserId} onRemove={onReactionClick} />
+{/if}

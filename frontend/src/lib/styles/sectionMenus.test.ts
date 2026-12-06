@@ -29,6 +29,8 @@ const src = 'src';
 const TABLIST_OWNERS: Record<string, string> = {
   'lib/components/ui/SegmentedControl.svelte': 'the ONE fixed tab control',
   'lib/components/messages/EmojiGrid.svelte': 'emoji categories: a picker tool row, not sections',
+  'lib/components/shared/ReactorsDialog.svelte':
+    'a reaction filter: one tab per emoji a message collected (unbounded, scrolls), not sections',
 };
 
 /** The one module allowed to write the History API itself. */

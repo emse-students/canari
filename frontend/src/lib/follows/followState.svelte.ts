@@ -101,9 +101,8 @@ let associationsRead: Promise<void> | null = null;
 let associationsFailed = false;
 
 const blockedIds = new SvelteSet<string>();
-const blocksState = $state<{ loaded: boolean }>({ loaded: false });
+const blocksState = $state<{ loaded: boolean; failed: boolean }>({ loaded: false, failed: false });
 let blocksRead: Promise<void> | null = null;
-let blocksFailed = false;
 
 let stopWatchingBlocks: (() => void) | null = null;
 let stopWatchingReconnect: (() => void) | null = null;
@@ -133,7 +132,7 @@ function voidReads(): void {
   blockedIds.clear();
   blocksState.loaded = false;
   blocksRead = null;
-  blocksFailed = false;
+  blocksState.failed = false;
 }
 
 /** Forgets everything: another account signed in, or the reader signed out (or a test). */
@@ -172,10 +171,10 @@ function releaseStatusRound(event: string): void {
 export function retryFailedFollowReads(event: 'navigation' | 'reconnect' = 'navigation'): void {
   releaseStatusRound(event);
   // Nothing failed in this epoch: nothing to ask again, and nothing to say.
-  if (failedPersons.size === 0 && !associationsFailed && !blocksFailed) return;
+  if (failedPersons.size === 0 && !associationsFailed && !blocksState.failed) return;
   Log.d(
     'followState',
-    `retrying ${failedPersons.size} persons, associations ${associationsFailed}, blocks ${blocksFailed}`
+    `retrying ${failedPersons.size} persons, associations ${associationsFailed}, blocks ${blocksState.failed}`
   );
   for (const id of failedPersons) {
     queue.push(id);
@@ -187,11 +186,7 @@ export function retryFailedFollowReads(event: 'navigation' | 'reconnect' = 'navi
     associationsFailed = false;
     ensureAssociationsLoaded();
   }
-  if (blocksFailed) {
-    blocksRead = null;
-    blocksFailed = false;
-    ensureBlocksLoaded();
-  }
+  if (blocksState.failed) retryBlocksRead();
 }
 
 /**
@@ -332,8 +327,34 @@ export function ensureBlocksLoaded(): void {
     .catch((e: unknown) => {
       if (started !== epoch) return;
       warnFailedRead('blocks', e);
-      blocksFailed = true;
+      blocksState.failed = true;
     });
+}
+
+/** True when the read of the reader's blocks failed and nothing has asked again yet. */
+export function blocksReadFailed(): boolean {
+  return blocksState.failed;
+}
+
+/**
+ * Asks for the blocks again after a failed read. Called from a real event (a tap on a retry
+ * control, a navigation, the connection back), never from a timer.
+ */
+export function retryBlocksRead(): void {
+  Log.d('followState', 'retrying the read of the blocks');
+  blocksRead = null;
+  blocksState.failed = false;
+  ensureBlocksLoaded();
+}
+
+/** True once the reader's blocks have been read: until then "is blocked" cannot be answered. */
+export function blocksKnown(): boolean {
+  return blocksState.loaded;
+}
+
+/** Whether the reader blocked this account (reactive; `false` also while unknown - see `blocksKnown`). */
+export function isBlockedAccount(userId: string): boolean {
+  return blockedIds.has(userId);
 }
 
 /**
