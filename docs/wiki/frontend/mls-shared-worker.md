@@ -227,10 +227,43 @@ Every message carries the protocol number (`MLS_HOST_PROTOCOL`); a mismatch is a
 - **A start the worker refuses releases what it took** (`startMlsHost`): the tab's own lock and the
   port are let go before the promise rejects, so a refused tab holds nothing.
 - **A worker that dies BEFORE its welcome** (a tab attaching to an instance Chrome Android is
-  terminating) is not covered by the alive lock, whose name the tab learns in the welcome. Slice 3
-  owes the answer before the switch goes on: the candidate is a name the tab can know in advance
-  without a race (the worker's script URL with a generation read from IndexedDB in one
-  transaction), and the question stays open here until it is measured.
+  terminating) - ANSWERED 2026-12-06, the gate of slice 3 (`mlsHostAttach.ts`), after an adversarial
+  review of a first answer. **No event can prove that death, so none is waited for.** The obstacle:
+  before the welcome the tab cannot tell "not started yet" from "died before taking anything". A
+  Web Lock is released when its holder dies, but the tab does not know which lock the worker holds
+  (the worker's id arrives in the welcome), and a name it could know in advance it could also be
+  granted FIRST, before the worker's script ran, which reads exactly like a death;
+  `navigator.locks.query()` is a snapshot, not an event. `SharedWorker`'s `error` event covers a
+  script that fails to LOAD, never a kill; a `MessagePort` `close` event exists in Chromium (the
+  engine where the kill happens) but not in every target engine, so it can only ever be one more
+  event, never the proof. A timeout would only guess. So the design makes that death HARMLESS and
+  RECOVERED BY AN EVENT:
+  - **the boot never waits on a welcome**: `startMlsHost` returns the attachment at once and the
+    page draws; a page handed a dying instance is visible from its first frame, so the events that
+    rescue it are the member's own gestures, each of which `attach`es;
+  - **attaching is idempotent**: `new SharedWorker(url, name)` reaches the live instance if there is
+    one and starts a fresh one if not, and a worker welcomes every port. An attempt to a live but
+    slow instance costs one more port and tab lock until the welcome, after which the losers are
+    closed and the worker drops them by their tab locks;
+  - **a tab attaches again on its own EVENTS, never a timer**: back to visible
+    (`visibilitychange`), `pageshow` (back from the back-forward cache), `online`, and every gesture
+    that needs the worker while no view is open. The triggers are removed by `detach` (sign-out), so
+    nothing is said after it;
+  - **an attempt ends on a FACT**: its welcome, a refusal (`unavailable`), its worker script's load
+    `error` (a deploy removed the old chunk: `worker-failed-to-load`, the attempt closed and its
+    lock released at once), or a close. A new attempt REPLACES the one still pending and carries its
+    gestures, so at most one is ever in flight (an instance that never answers - a module whose
+    top-level threw gives no `error` and no `connect` - costs one port and one lock, not one per
+    event); each attempt holds a tab lock of its own (`<tabId>:<attempt>`), so it never waits for a
+    replaced one; a refusal is accused once, by the attempt;
+  - **a death proved AFTER the welcome closes the view and waits for the next event**: attaching at
+    once would loop, with no member's act in it, on a worker that dies on every start (an OOM in
+    WASM, a snapshot that kills its scope); event-driven, such a worker costs one start per act;
+  - the tab id must be unique per DOCUMENT (slice 3 takes `crypto.randomUUID()` at boot): a
+    duplicated tab copies `sessionStorage`, and a copied id would ask for a tab lock its original
+    holds.
+    What is left owed is a measurement, not a design: that a tab back from the background on Chrome
+    Android 148+ reattaches and gets its welcome (readings, below).
 - **A wedge** (alive, lock held, event loop not returning): no event proves it, and a timeout would
   only guess. The design removes the cause instead: every operation whose cost grows with a
   conversation (bulk decrypt, history, checkpoint export) runs in BOUNDED steps that yield between
@@ -289,11 +322,25 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
    once would need the lock names to take the account key once no build without the worker can still be open.
 3. **The MLS client moves into the worker**, the three page workers inline, the socket, the persister,
    the outbox; tabs call it. The switch goes on for dev here.
-   Its first bundle of the worker owes a build-time check that the emitted worker chunk carries
-   the build name and that two builds emit two worker file names (without the `define`, every
-   worker refuses `not-hostable`: loud, but only after shipping).
-   **Slice 3 cannot ship until "a worker killed before its welcome" is answered** (the open question
-   in [the death section](#a-dead-worker-is-proved-dead-a-wedged-one-is-shown-not-guessed)).
+   **Its gate comes first, in a change of its own** (`feat/mls-worker-attach-gate`):
+   - "a worker killed before its welcome" is answered ([the death
+     section](#a-dead-worker-is-proved-dead-a-wedged-one-is-shown-not-guessed)): event-driven
+     attachment that the boot does not wait on, `mlsHostAttach.ts`;
+   - the build name reaches the worker chunk, proved at two levels. `workerDefine.test.ts` bundles a
+     `?sharedworker` fixture with Vite and asserts the `define` is in the emitted worker chunk and
+     that two build names emit two worker file names (Vite's behaviour). And
+     `scripts/check-shared-worker-build.mjs`, in `bun run build`, reads the APP'S OUTPUT: the boot's
+     capability line must be built with the build name (the app's own `define`); the worker chunk
+     must be emitted exactly when a page can start it (`canari-mls-host:bundled` in the starter's
+     log line), so a renamed chunk fails rather than reading as "the switch is off"; and every
+     emitted worker chunk must carry the name.
+     Owed by the change that wires the boot (second review of the gate): "a gesture" is broad - any
+     `pointerdown` or `keydown` on the document, not only MLS actions - since a member only reading
+     has no live delivery after a worker death until an event; an immediate re-attach may be allowed
+     once the dead worker had PROVED progress (reached `owner`), a termination by proof and not a
+     clock; and the attachment gets an `onConnection` hook, so a consumer of a closed view is told.
+     The switch goes on for DEV in the change that moves the MLS client in, never before: on its own,
+     a worker takes the leader lock from every tab's election and leaves each a follower of no one.
 4. **The unlock moves into the worker** (the decision above).
 5. **The deletion**, on the `shared-worker` engines: the promotion reload, the hand-over, the freeze
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
@@ -310,7 +357,8 @@ On dev, once slice 3's switch is on for dev:
 - message latency in a HIDDEN tab, and in a tab whose sibling is frozen (`chrome://discards`): the
   worker keeps running while one client is visible;
 - Chrome Android 148+: the worker killed in the background is re-created on the next gesture with
-  no message lost, and a tab's death watch is granted by that kill (not only by `self.close()`);
+  no message lost, and a tab whose worker was killed before its welcome reattaches when it comes
+  back to the foreground (`visibilitychange`), and a tab's death watch is granted by that kill (not only by `self.close()`);
 - the unlock (slice 4): a page kept in the back-forward cache, and a discarded tab, are they still
   clients of the worker? If they are, the key outlives the last VISIBLE tab, and "closing every tab
   relocks" needs that answer before the unlock ships.

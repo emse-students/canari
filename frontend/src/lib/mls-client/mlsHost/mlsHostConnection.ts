@@ -14,7 +14,9 @@ import {
 /** Why a worker would not open a view for this tab: a TYPE carries it, never the message. */
 export type MlsHostUnavailableReason =
   | Extract<HostToTab, { kind: 'unavailable' }>['reason']
-  | 'protocol-mismatch';
+  | 'protocol-mismatch'
+  | 'closed'
+  | 'worker-failed-to-load';
 
 /** The worker refused this tab; `reason` is what a caller branches on. */
 export class MlsHostUnavailableError extends Error {
@@ -108,6 +110,12 @@ export class MlsHostConnection {
           refused(error);
         });
     });
+    // Closed while waiting for its own lock: let it go, and send no hello for a view nobody wants.
+    if (this.closed) {
+      this.releaseTabLock?.();
+      this.releaseTabLock = null;
+      throw new MlsHostUnavailableError('closed');
+    }
     const welcome = await new Promise<Extract<HostToTab, { kind: 'welcome' }>>(
       (resolve, reject) => {
         this.welcome = resolve;
@@ -181,6 +189,10 @@ export class MlsHostConnection {
     this.closed = true;
     this.deps.log(`[MLS-HOST] tab ${this.deps.tabId} leaving, ${this.pending.size} call(s) open`);
     this.settleAll({ ok: false, refusal: 'tab-closed', detail: 'the tab left' });
+    // An open still waiting for its welcome is answered too: a closed attempt leaves nothing pending.
+    this.refuse?.(new MlsHostUnavailableError('closed'));
+    this.welcome = null;
+    this.refuse = null;
     this.aliveWatch.abort();
     this.releaseTabLock?.();
     this.releaseTabLock = null;
