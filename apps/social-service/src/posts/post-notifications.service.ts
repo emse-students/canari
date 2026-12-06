@@ -1370,20 +1370,27 @@ export class PostNotificationsService {
       (r) => r.type === MODERATION_NOTICE_TYPE && r.meta?.openable === true
     );
     if (linked.length === 0) return;
-    // The post's primary key answers, never a cast of the notice's text column onto every post.
-    const postIds = [
-      ...new Set(linked.map((r) => r.postId).filter((id) => POST_ID_SHAPE.test(id))),
-    ];
+    // The post's primary key answers, never a cast of the notice's text column onto every post. Ids
+    // are compared in the lowercase form Postgres prints a uuid in.
+    const postIds = new Set<string>();
+    for (const row of linked) {
+      const id = row.postId.toLowerCase();
+      if (POST_ID_SHAPE.test(id)) postIds.add(id);
+      else
+        this.logger.debug(
+          `[NOTIF] moderation notice ${row.id} has no post id of a uuid shape (${row.postId.slice(0, 8)}): served not openable`
+        );
+    }
     const hidden: { id: string }[] =
-      postIds.length === 0
+      postIds.size === 0
         ? []
         : await this.notifRepo.manager.query(
             `SELECT p.id FROM posts p WHERE p.id = ANY($1::uuid[]) AND p."hiddenByModeration" = true`,
-            [postIds]
+            [[...postIds]]
           );
     const stillOpen = new Set(hidden.map((r) => r.id));
     for (const row of linked) {
-      if (!stillOpen.has(row.postId)) row.meta = { ...row.meta, openable: false };
+      if (!stillOpen.has(row.postId.toLowerCase())) row.meta = { ...row.meta, openable: false };
     }
   }
 
@@ -1525,7 +1532,7 @@ export class PostNotificationsService {
       `SELECT n.id, u."displayName", u."firstName", u."lastName"
          FROM post_notifications n
          JOIN users u ON u.id = n.meta->'likedBy'->>'userId'
-         JOIN posts p ON p.id = n."postId"::uuid
+         JOIN posts p ON p.id = ${asUuidSql('n."postId"')}
         WHERE n.id = ANY($1::uuid[])
           AND u.id <> p."authorId"
           AND p.reactions ->> u.id IN (${TREND_LIKES_SQL})

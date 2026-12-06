@@ -322,6 +322,7 @@ maybe('a tag, moderation, report or role history write against PostgreSQL', () =
         waiting: () => waitingOnMuteKey(userId),
         atLeast: 2,
         settled: settledFlag(second),
+        dump: async () => admin.query(`SELECT pid, state, wait_event_type FROM pg_stat_activity`),
       });
       await held.release();
       await Promise.all([first, second]);

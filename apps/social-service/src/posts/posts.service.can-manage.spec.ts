@@ -288,11 +288,25 @@ describe('PostsService post management rights', () => {
       const { service, postRepo } = makeService(hidden, {});
       await expect(service.deletePost('p2', 'someone', false)).resolves.toEqual({ ok: true });
       expect(postRepo.remove).toHaveBeenCalled();
-      // What the read-only view serves (its served shape is asserted on PostgreSQL in
-      // `post-openable.integration.spec.ts`): the bin stays, the pencil goes - client and server agree.
-      expect(READ_ONLY_CAPABILITIES).toMatchObject({ canEdit: false });
-      // ... and `canManage` is NOT overwritten there: the computed answer stands (next test).
+      // What the read-only view serves: the pencil goes, the bin stays - `canManage` is the computed
+      // answer (`READ_ONLY_CAPABILITIES` does not carry it), the same test the delete just passed.
+      expect(await service.getById('p2', { viewerId: 'someone' })).toMatchObject({
+        hiddenReadOnly: true,
+        canManage: true,
+        canEdit: false,
+      });
       expect(READ_ONLY_CAPABILITIES).not.toHaveProperty('canManage');
+    });
+
+    it('keeps a POST_AS_ASSO holder the bin of their association hidden post, and no pencil', async () => {
+      const hidden = { ...assoPost, hiddenByModeration: true } as never;
+      const { service } = makeService(hidden, { holder: [ASSO] });
+      expect(await service.getById('p1', { viewerId: 'holder' })).toMatchObject({
+        hiddenReadOnly: true,
+        canManage: true,
+        canEdit: false,
+      });
+      await expect(service.deletePost('p1', 'holder', false)).resolves.toEqual({ ok: true });
     });
 
     it('offers no bin on a hidden association post to an author who lost POST_AS_ASSO: the delete would answer 403', async () => {
