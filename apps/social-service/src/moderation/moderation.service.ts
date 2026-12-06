@@ -56,6 +56,7 @@ import {
   staffCapacity,
   type JournalRow,
 } from './moderation-journal';
+import { composeActReason } from './moderation-notice';
 
 /** The `posts` columns `readPostOpenVerdict` reads, from a row aliased `p`. */
 const OPENABLE_POST_COLUMNS = `p.id, p."authorId", p."associationId", p.anonymous,
@@ -1131,7 +1132,9 @@ export class ModerationService {
     userId: string,
     mutedBy: string,
     reason?: string,
-    isGlobalAdmin = false
+    isGlobalAdmin = false,
+    /** A code of the reason list: journaled with the words (`composeActReason`), never stored as the muted person's message. */
+    reasonCode?: string
   ): Promise<UserModeration> {
     // ONE statement keyed by the user's unique index, never a read then a save: there is no copy
     // of the record to go stale, and two first mutes cannot both insert. A mute row keeps only its
@@ -1166,7 +1169,7 @@ export class ModerationService {
         capacity: staffCapacity(isGlobalAdmin),
         actorId: mutedBy,
         target: { kind: 'user', id: userId },
-        reason,
+        reason: composeActReason(reasonCode, reason),
         ...(startsTheMute ? {} : { told: [] }),
       });
       return row;

@@ -12,6 +12,7 @@
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { ContentReport } from '../moderation/entities/content-report.entity';
+import { UserModeration } from '../moderation/entities/user-moderation.entity';
 import { ModerationService } from '../moderation/moderation.service';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
 import { Post } from './entities/post.entity';
@@ -60,7 +61,7 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [Post, ContentReport],
+      entities: [Post, ContentReport, UserModeration],
       synchronize: true,
       extra: { options: `-c search_path=${schema},public`, application_name: schema, max: 4 },
     });
@@ -88,7 +89,11 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
       {} as never,
       { release: jest.fn(() => Promise.resolve()) } as never
     );
-    moderation = new ModerationService(ds.getRepository(ContentReport), {} as never, {} as never);
+    moderation = new ModerationService(
+      ds.getRepository(ContentReport),
+      ds.getRepository(UserModeration),
+      {} as never
+    );
   });
 
   afterAll(async () => {
@@ -153,5 +158,25 @@ maybe('a moderation act carries its reason from the route to the notice', () => 
     expect([withReason.meta.reason, withReason.meta.note]).toEqual(['inappropriate', 'not here']);
     const [without] = await noticeFor('writer2');
     expect([without.meta.reason, without.meta.note]).toEqual([null, null]);
+  });
+
+  it('a mute keeps its free-text message as the muted person reads it and journals the code beside it', async () => {
+    await moderation.muteUser('muted-1', 'admin', 'please calm down', true, 'harassment');
+    await moderation.muteUser('muted-2', 'admin', 'old client text', true);
+    const rows = (
+      await client.query(
+        `SELECT "targetId", reason FROM moderation_journal WHERE act = 'user_muted'`
+      )
+    ).rows as { targetId: string; reason: string | null }[];
+    expect(Object.fromEntries(rows.map((r) => [r.targetId, r.reason]))).toEqual({
+      'muted-1': 'harassment: please calm down',
+      'muted-2': ': old client text',
+    });
+    // What the muted person reads is the free text alone, as before.
+    expect((await moderation.getUserMuteStatus('muted-1')).mutedReason).toBe('please calm down');
+    const [told] = await noticeFor('muted-1');
+    expect([told.meta.reason, told.meta.note]).toEqual(['harassment', 'please calm down']);
+    const [oldClient] = await noticeFor('muted-2');
+    expect([oldClient.meta.reason, oldClient.meta.note]).toEqual([null, 'old client text']);
   });
 });

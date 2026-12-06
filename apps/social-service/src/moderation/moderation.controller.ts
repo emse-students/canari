@@ -188,7 +188,13 @@ export class ModerationController {
     @Body() dto: MuteUserDto
   ) {
     await this.assertModeratesUser(callerUserId, ga === 'true', targetUserId);
-    return this.service.muteUser(targetUserId, callerUserId, dto.reason, ga === 'true');
+    return this.service.muteUser(
+      targetUserId,
+      callerUserId,
+      dto.reason,
+      ga === 'true',
+      dto.reasonCode
+    );
   }
 
   /** Unmutes a user. Requires MODERATE or global admin. */

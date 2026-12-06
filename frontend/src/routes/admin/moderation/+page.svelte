@@ -24,7 +24,7 @@
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
   import ModerationActReasonDialog from '$lib/components/moderation/ModerationActReasonDialog.svelte';
-  import { muteReasonText, type ModerationActReason } from '$lib/moderation/reasons';
+  import type { ModerationActReason } from '$lib/moderation/reasons';
   import { ApiRefusalError } from '$lib/utils/apiRefusalError';
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
   import ModerationEraseBioDialog from '$lib/components/moderation/ModerationEraseBioDialog.svelte';
@@ -443,7 +443,7 @@
         // landed is remembered, so a retry of a failed delete does not mute again.
         if (!authorId) throw new Error('confirmActReason: delete-and-mute without an author');
         try {
-          await muteUser(authorId, muteReasonText(why));
+          await muteUser(authorId, why?.note?.trim() || undefined, why?.reason);
           actReasonMuted = true;
         } catch (e) {
           Log.w('admin.moderation.confirmActReason: mute refused, post kept', e);
@@ -457,8 +457,14 @@
         else await deletePost(contentId, why);
       } catch (e) {
         // A 404 on a delete is an ANSWER: the content is already gone (a retry after a lost
-        // response), which is what the moderator asked for. Classified on the status, never the text.
-        if (deleting && e instanceof ApiRefusalError && e.status === 404) {
+        // response), which is what the moderator asked for. Classified on the status and on WHO answered
+        // (the app's gateway, never an edge's page), never on the message text.
+        if (
+          deleting &&
+          e instanceof ApiRefusalError &&
+          e.status === 404 &&
+          e.origin === 'gateway'
+        ) {
           Log.d(`admin.moderation.confirmActReason ${kind}: already gone, taken as done`);
         } else {
           throw e;

@@ -134,7 +134,13 @@ describe('ModerationController - the BDE scope', () => {
   it('mutes a person of its spaces', async () => {
     const { controller, service } = make();
     await controller.muteUser(IN, 'bde', undefined, { reason: 'x' } as never);
-    expect(service.muteUser).toHaveBeenCalledWith(IN, 'bde', 'x', false);
+    expect(service.muteUser).toHaveBeenCalledWith(IN, 'bde', 'x', false, undefined);
+  });
+
+  it('hands the mute its reason code beside the free-text message (decision 14)', async () => {
+    const { controller, service } = make();
+    await controller.muteUser(IN, 'bde', undefined, { reason: 'x', reasonCode: 'spam' } as never);
+    expect(service.muteUser).toHaveBeenCalledWith(IN, 'bde', 'x', false, 'spam');
   });
 
   it('refuses to mute a person outside its spaces, with the typed 403', async () => {

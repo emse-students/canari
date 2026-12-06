@@ -155,16 +155,30 @@ describe('the reason dialog of a hide', () => {
     expect(api.reviewReport).not.toHaveBeenCalled();
   });
 
-  it('a hide that landed closes the dialog even when the review fails, and hides exactly once', async () => {
+  it('a hide that landed closes the dialog BEFORE the review is answered, and hides exactly once', async () => {
     api.hidePost.mockResolvedValue({ ok: true });
-    api.reviewReport.mockRejectedValue(new TypeError('Failed to fetch'));
+    // The review stays pending: only an order that closes the dialog first passes.
+    let answerReview: (r: unknown) => void = () => {};
+    api.reviewReport.mockReturnValue(new Promise((resolve) => (answerReview = resolve)));
     await open('reports', 'A reported post body');
     button(m.moderation_masquer_post())!.click();
     await confirm();
-    expect(api.hidePost).toHaveBeenCalledTimes(1);
-    expect(api.hidePost).toHaveBeenCalledWith('post-1', undefined);
     expect(api.reviewReport).toHaveBeenCalled();
     expect(dialog()).toBeNull();
+    answerReview({ ...report(), status: 'reviewed' });
+    await settle();
+    expect(api.hidePost).toHaveBeenCalledTimes(1);
+    expect(api.hidePost).toHaveBeenCalledWith('post-1', undefined);
+  });
+
+  it('a hide answered 404 stays an error: only a delete takes "already gone" as done', async () => {
+    api.hidePost.mockRejectedValue(new ApiRefusalError(404, null, 'gone'));
+    await open('reports', 'A reported post body');
+    button(m.moderation_masquer_post())!.click();
+    await confirm();
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent?.trim()).not.toBe('');
+    expect(api.reviewReport).not.toHaveBeenCalled();
   });
 });
 
@@ -192,6 +206,17 @@ describe('the reason dialog of a delete from the hidden tab', () => {
     expect(document.body.textContent).not.toContain('A hidden post body');
   });
 
+  it('a 404 from the edge is no answer from the app: the delete stays an error', async () => {
+    api.deletePost.mockRejectedValue(
+      new ApiRefusalError(404, null, 'edge page', { origin: 'edge' })
+    );
+    await open('hidden', 'A hidden post body');
+    rowDelete().click();
+    await confirm();
+    expect(dialog()).not.toBeNull();
+    expect(document.body.textContent).toContain('A hidden post body');
+  });
+
   it('delete and mute: the mute carries the reason, a landed mute is not repeated on retry, and the dialog says it was applied', async () => {
     api.muteUser.mockResolvedValue({});
     api.deletePost.mockRejectedValueOnce(new TypeError('Failed to fetch'));
@@ -208,7 +233,7 @@ describe('the reason dialog of a delete from the hidden tab', () => {
     await settle();
     await confirm();
     expect(api.muteUser).toHaveBeenCalledTimes(1);
-    expect(api.muteUser).toHaveBeenCalledWith('author-1', `${m.post_spam()} : ads`);
+    expect(api.muteUser).toHaveBeenCalledWith('author-1', 'ads', 'spam');
     expect(dialog()!.querySelector('[role="alert"]')?.textContent).toContain(
       m.moderation_act_reason_mute_applied()
     );

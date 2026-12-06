@@ -3,7 +3,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { coreUrl, socialUrl } from '$lib/utils/apiUrl';
 import { loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
 import type { LiveStanding } from '$lib/live/types';
-import { actReasonBody, type ModerationActReason } from './reasons';
+import { actReasonBody, type ModerationActReason, type ReportReason } from './reasons';
 
 /**
  * A refusal from the moderation API, carrying the machine-readable discriminator the server sent.
@@ -256,10 +256,14 @@ export async function reviewReport(
 }
 
 /** Mutes a user. Requires MODERATE flag or global admin. */
-export async function muteUser(userId: string, reason?: string): Promise<MutedUser> {
+export async function muteUser(
+  userId: string,
+  reason?: string,
+  reasonCode?: ReportReason
+): Promise<MutedUser> {
   return request<MutedUser>(`/api/moderation/${userId}/mute`, {
     method: 'POST',
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify({ reason, reasonCode }),
   });
 }
 
@@ -333,8 +337,10 @@ export interface ModerationJournalRow {
   actorName: string | null;
   targetUserId: string | null;
   targetUserName: string | null;
+  /** The stored reason string - LEGACY: builds before 1.9.0 draw it as text ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). */
+  reason: string | null;
   /** The reason as the server split it: a reason-list code and the moderator's words. */
-  reason: { code: string | null; note: string | null } | null;
+  reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;
 }
 

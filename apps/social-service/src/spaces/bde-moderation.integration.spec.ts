@@ -2259,14 +2259,17 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         actorName: 'gaMod',
         targetUserId: 'gaStudent',
         targetUserName: 'gaStudent',
-        reason: { code: 'spam', note: null },
+        reason: 'spam',
+        reasonParts: { code: 'spam', note: null },
       });
       const hide = rows.find((r) => r.act === 'post_hidden' && r.actorId === 'seMod')!;
       // The read splits the stored reason ONCE (`splitReason`): the client never parses a string.
       expect(hide).toMatchObject({
         targetUserId: null,
         targetUserName: null,
-        reason: { code: 'harassment', note: 'said more' },
+        // The stored string stays beside the split: builds that draw it as text still read it.
+        reason: 'harassment: said more',
+        reasonParts: { code: 'harassment', note: 'said more' },
       });
       const unmask = rows.find((r) => r.act === 'post_unmasked')!;
       expect(unmask).toMatchObject({ placeName: 'clubSe' });

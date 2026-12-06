@@ -111,10 +111,10 @@
               })}
             </p>
           {/if}
-          {#if row.reason && moderationReasonParts(row.reason.code, row.reason.note)}
+          {#if row.reasonParts && moderationReasonParts(row.reasonParts.code, row.reasonParts.note)}
             <p class="text-text-muted text-xs" data-moderation-journal-reason>
               {m.moderation_journal_reason({
-                reason: moderationReasonParts(row.reason.code, row.reason.note) ?? '',
+                reason: moderationReasonParts(row.reasonParts.code, row.reasonParts.note) ?? '',
               })}
             </p>
           {/if}

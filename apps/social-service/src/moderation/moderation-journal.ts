@@ -432,8 +432,10 @@ export interface JournalRow {
   /** The PERSON acted on - only for an act on a person (as the queue names a reported account). */
   targetUserId: string | null;
   targetUserName: string | null;
-  /** The reason, split ONCE by {@link splitReason}: a code of the reason list and the moderator's words. */
-  reason: { code: string | null; note: string | null } | null;
+  /** The reason as stored. LEGACY shape, kept for builds that draw it as text: [legacy-compatibility](docs/wiki/legacy-compatibility.md). */
+  reason: string | null;
+  /** The same reason split ONCE by {@link splitReason}: a code of the reason list and the moderator's words. */
+  reasonParts: { code: string | null; note: string | null } | null;
   createdAt: string;
 }
 
@@ -452,9 +454,8 @@ export async function readJournal(
   const offset = Math.max(0, page.offset);
   // The viewer is bound only when the scope reads it: an unused parameter has no type to infer.
   const scope = viewer.isGlobalAdmin ? 'true' : journalVisibleSql('j', '$4::text');
-  const rows: (Omit<JournalRow, 'createdAt' | 'reason'> & {
+  const rows: (Omit<JournalRow, 'createdAt' | 'reasonParts'> & {
     createdAt: Date;
-    reason: string | null;
   })[] = await db.query(
     `SELECT j.id, j.act, j."actedAs", j."targetKind", j."targetId", j."parentId",
             j."placeAssociationId"::text AS "placeAssociationId", a.name AS "placeName",
@@ -480,7 +481,7 @@ export async function readJournal(
   );
   return rows.map((r) => ({
     ...r,
-    reason: r.reason ? splitReason(r.reason) : null,
+    reasonParts: r.reason ? splitReason(r.reason) : null,
     createdAt: new Date(r.createdAt).toISOString(),
   }));
 }

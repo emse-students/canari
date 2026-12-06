@@ -29,6 +29,7 @@ const row = (id: string, over: Partial<ModerationJournalRow> = {}): ModerationJo
   targetUserId: null,
   targetUserName: null,
   reason: null,
+  reasonParts: null,
   createdAt: '2026-12-01T10:00:00.000Z',
   ...over,
 });
@@ -84,7 +85,8 @@ describe('ModerationJournalList', () => {
           targetKind: 'user',
           targetUserId: 'u-2',
           targetUserName: 'Bob',
-          reason: { code: 'spam', note: null },
+          reason: 'spam',
+          reasonParts: { code: 'spam', note: null },
           actorId: '[deleted]:b',
           actorName: null,
           placeName: null,
@@ -111,7 +113,7 @@ describe('ModerationJournalList', () => {
       ['spam:', 'spam said'],
     ],
   ])('draws the reason of %s through the labels, never raw', (_name, reason, has, hasNot) => {
-    const el = render({ rows: [row('r', { reason })] });
+    const el = render({ rows: [row('r', { reasonParts: reason })] });
     const text = el.querySelector('[data-moderation-journal-reason]')?.textContent ?? '';
     for (const part of has) expect(text).toContain(part);
     for (const part of hasNot) expect(text).not.toContain(part);

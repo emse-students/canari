@@ -64,8 +64,14 @@ export class ModerationActReasonDto {
 
 /** DTO for muting a user. */
 export class MuteUserDto {
+  /** The free-text message the muted person reads in the app (unchanged for older clients). */
   @IsString()
   @IsOptional()
   @MaxLength(500)
   reason?: string;
+
+  /** A code of the one reason list, so the mute notice translates it for its reader like the other acts. */
+  @IsIn([...REASON_CODES])
+  @IsOptional()
+  reasonCode?: string;
 }

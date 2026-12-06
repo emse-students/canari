@@ -16,8 +16,7 @@ vi.mock('$lib/utils/apiFetch', () => ({
 }));
 vi.mock('$lib/admin/adminQueueCounts.svelte', () => ({ loadAdminQueueCounts: vi.fn() }));
 
-import { actReasonBody, muteReasonText } from './reasons';
-import { m } from '$lib/paraglide/messages';
+import { actReasonBody } from './reasons';
 import { deleteReportedComment } from './api';
 import { deletePost, hidePost } from '$lib/posts/api';
 
@@ -76,14 +75,5 @@ describe('the three moderation routes send the dialog choice', () => {
       [true, 'POST', sent],
       [true, 'POST', undefined],
     ]);
-  });
-});
-
-describe('muteReasonText - what a mute says for the same choice', () => {
-  it('writes the code as its label, then the words; nothing when nothing was given', () => {
-    expect(muteReasonText({ reason: 'spam', note: ' ads ' })).toBe(`${m.post_spam()} : ads`);
-    expect(muteReasonText({ note: 'words' })).toBe('words');
-    expect(muteReasonText({ reason: 'other' })).toBe(m.post_autre());
-    expect(muteReasonText()).toBeUndefined();
   });
 });

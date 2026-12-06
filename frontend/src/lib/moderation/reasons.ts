@@ -51,15 +51,3 @@ export function actReasonBody(why?: ModerationActReason): string | undefined {
     ...(note ? { note } : {}),
   });
 }
-
-/**
- * The words a MUTE carries for the same choice: a mute's reason is free text its target reads in the
- * app, so the code is written as its label (never the raw code). `undefined` when none was given.
- */
-export function muteReasonText(why?: ModerationActReason): string | undefined {
-  const label = why?.reason
-    ? reportReasons().find((r) => r.value === why.reason)?.label
-    : undefined;
-  const text = [label, why?.note?.trim()].filter(Boolean).join(' : ');
-  return text || undefined;
-}

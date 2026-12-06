@@ -128,7 +128,7 @@ describe('Delete and mute on a hidden post', () => {
     deleteAndMute()!.click();
     await confirmInDialog();
     await vi.waitFor(() => expect(api.deletePost).toHaveBeenCalledWith('post-1', undefined));
-    expect(api.muteUser).toHaveBeenCalledWith('author-1', undefined);
+    expect(api.muteUser).toHaveBeenCalledWith('author-1', undefined, undefined);
   });
 
   it('a refused mute neither deletes nor stays silent', async () => {
