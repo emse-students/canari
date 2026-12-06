@@ -7916,5 +7916,6 @@
   "moderation_act_reason_delete_comment_title": "Delete this comment",
   "moderation_act_reason_desc": "The person is told which place acted, and the reason if you give one - never who. The reason is optional.",
   "moderation_act_reason_note_label": "Your words (optional)",
-  "moderation_act_reason_note_placeholder": "Add a short, factual explanation..."
+  "moderation_act_reason_note_placeholder": "Add a short, factual explanation...",
+  "moderation_act_reason_mute_applied": "The author was muted, but the delete did not go through."
 }

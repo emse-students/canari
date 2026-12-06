@@ -105,15 +105,14 @@ const deleteAndMute = () =>
   );
 
 /**
- * The control opens the reason dialog (decision 14); this confirms it. The hidden row's own Delete
- * button shares the label, and the dialog is mounted after the list, so the LAST one is the dialog's.
+ * The control opens the reason dialog (decision 14); this confirms IT, by the dialog's own confirm
+ * button - the hidden row has a "Supprimer" of its own that would be a different path.
  */
 async function confirmInDialog() {
   await settle();
-  const buttons = [...document.querySelectorAll('button')].filter(
-    (b) => b.textContent?.trim() === m.common_delete_button()
-  );
-  buttons[buttons.length - 1].click();
+  const confirm = document.querySelector<HTMLButtonElement>('[data-act-reason-confirm]');
+  expect(confirm).not.toBeNull();
+  confirm!.click();
 }
 
 describe('Delete and mute on a hidden post', () => {
@@ -129,7 +128,7 @@ describe('Delete and mute on a hidden post', () => {
     deleteAndMute()!.click();
     await confirmInDialog();
     await vi.waitFor(() => expect(api.deletePost).toHaveBeenCalledWith('post-1', undefined));
-    expect(api.muteUser).toHaveBeenCalledWith('author-1');
+    expect(api.muteUser).toHaveBeenCalledWith('author-1', undefined);
   });
 
   it('a refused mute neither deletes nor stays silent', async () => {

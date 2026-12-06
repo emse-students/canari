@@ -333,7 +333,8 @@ export interface ModerationJournalRow {
   actorName: string | null;
   targetUserId: string | null;
   targetUserName: string | null;
-  reason: string | null;
+  /** The reason as the server split it: a reason-list code and the moderator's words. */
+  reason: { code: string | null; note: string | null } | null;
   createdAt: string;
 }
 

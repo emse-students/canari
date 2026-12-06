@@ -24,7 +24,8 @@
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
   import ModerationActReasonDialog from '$lib/components/moderation/ModerationActReasonDialog.svelte';
-  import type { ModerationActReason } from '$lib/moderation/reasons';
+  import { muteReasonText, type ModerationActReason } from '$lib/moderation/reasons';
+  import { ApiRefusalError } from '$lib/utils/apiRefusalError';
   import ModerationMuteDialog from '$lib/components/moderation/ModerationMuteDialog.svelte';
   import ModerationEraseBioDialog from '$lib/components/moderation/ModerationEraseBioDialog.svelte';
   import ModerationLiveBlock from '$lib/components/moderation/ModerationLiveBlock.svelte';
@@ -401,6 +402,8 @@
   let actReasonLoading = $state(false);
   /** A refusal of the act, shown INSIDE the dialog: the page banner behind it would go unseen. */
   let actReasonError = $state('');
+  /** Whether the "delete and mute" of the open dialog already muted: a retry must not mute twice. */
+  let actReasonMuted = $state(false);
 
   /**
    * Opens the reason dialog for a hide or a delete (decision 14): from the queue (a post or a
@@ -409,6 +412,7 @@
    */
   function askActReason(target: ActReasonTarget) {
     actReasonError = '';
+    actReasonMuted = false;
     actReasonTarget = target;
   }
 
@@ -421,6 +425,7 @@
     if (actReasonLoading) return;
     actReasonTarget = null;
     actReasonError = '';
+    actReasonMuted = false;
   }
 
   async function confirmActReason(why: ModerationActReason | undefined) {
@@ -430,21 +435,35 @@
     processingId = reportId ?? contentId;
     actReasonError = '';
     Log.d(`admin.moderation.confirmActReason ${kind} reason=${why?.reason ?? 'none'}`);
+    const deleting = kind !== 'hide';
     try {
-      if (kind === 'delete-mute-hidden' && authorId) {
+      if (kind === 'delete-mute-hidden' && !actReasonMuted) {
         // The mute comes FIRST and a refusal STOPS the run: the post is deleted only once its writer
-        // is muted, so the moderator is never told both happened when one did not.
+        // is muted, so the moderator is never told both happened when one did not. A mute that
+        // landed is remembered, so a retry of a failed delete does not mute again.
+        if (!authorId) throw new Error('confirmActReason: delete-and-mute without an author');
         try {
-          await muteUser(authorId);
+          await muteUser(authorId, muteReasonText(why));
+          actReasonMuted = true;
         } catch (e) {
           Log.w('admin.moderation.confirmActReason: mute refused, post kept', e);
           actReasonError = describeModerationRefusal(e) ?? m.moderation_mute_error();
           return;
         }
       }
-      if (kind === 'hide') await hidePost(contentId, why);
-      else if (kind === 'delete-comment') await deleteReportedComment(contentId, why);
-      else await deletePost(contentId, why);
+      try {
+        if (kind === 'hide') await hidePost(contentId, why);
+        else if (kind === 'delete-comment') await deleteReportedComment(contentId, why);
+        else await deletePost(contentId, why);
+      } catch (e) {
+        // A 404 on a delete is an ANSWER: the content is already gone (a retry after a lost
+        // response), which is what the moderator asked for. Classified on the status, never the text.
+        if (deleting && e instanceof ApiRefusalError && e.status === 404) {
+          Log.d(`admin.moderation.confirmActReason ${kind}: already gone, taken as done`);
+        } else {
+          throw e;
+        }
+      }
     } catch (e) {
       Log.d(`admin.moderation.confirmActReason ${kind} failed`, e);
       const fallback =
@@ -453,7 +472,8 @@
           : kind === 'delete-comment'
             ? m.moderation_delete_comment_error()
             : m.moderation_delete_error();
-      actReasonError = describeModerationRefusal(e) ?? fallback;
+      const said = describeModerationRefusal(e) ?? fallback;
+      actReasonError = actReasonMuted ? `${m.moderation_act_reason_mute_applied()} ${said}` : said;
       return;
     } finally {
       actReasonLoading = false;
@@ -462,6 +482,8 @@
     // The act landed: the dialog closes BEFORE anything else runs, so a failure after this point can
     // never leave it up for a second confirm on a post that is already gone.
     actReasonTarget = null;
+    actReasonMuted = false;
+    error = '';
     if (kind === 'hide' && tab === 'hidden') void loadHidden();
     if (kind === 'delete-post' || kind === 'delete-hidden' || kind === 'delete-mute-hidden') {
       hiddenPosts = hiddenPosts.filter((p) => p.id !== contentId);

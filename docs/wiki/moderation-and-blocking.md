@@ -378,7 +378,11 @@ appeal inside the app. The entry was [this one](backlog.d/p2-a-moderated-person-
   A publisher's own delete journals nothing, so a reason sent with it is dropped. The moderation
   page asks for it with `ModerationActReasonDialog` (code chips that can be taken back, a note field,
   a confirm that is never disabled, the act's refusal drawn inside it), which replaces the
-  confirmation the deletes asked. It serves the queue's hide, delete and comment delete AND the
+  confirmation the deletes asked. "Delete and mute" passes the same choice to the mute (as words: the
+  code's label, then the note), remembers a mute that landed so a retry never mutes twice, and a delete
+  answered 404 counts as done (classified on the status). The journal read returns the reason already
+  split (`readJournal` through `splitReason`: `{ code, note }`), and the journal tab draws the code
+  through the same labels as the notice (`moderationReasonParts`), never the stored string. It serves the queue's hide, delete and comment delete AND the
   hidden tab's delete and "delete and mute"; the dialog closes as soon as the act landed, before the
   report is reviewed, so a failure after it can never offer a second confirm. **The exception**: the
   FEED's moderator delete (`postDeletion.ts`, the post menu shared with the author) keeps its plain

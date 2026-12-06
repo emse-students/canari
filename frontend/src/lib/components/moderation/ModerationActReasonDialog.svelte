@@ -71,7 +71,7 @@
 </script>
 
 <Modal {open} {onClose} {title} maxWidth="max-w-md" dismissible={!loading}>
-  <div class="space-y-4 px-1 pb-2">
+  <div class="space-y-4 px-1 pb-2" data-act-reason-dialog>
     {#if description}
       <p class="text-text-muted text-sm leading-relaxed">{description}</p>
     {/if}
@@ -108,7 +108,12 @@
       <Button variant="ghost" onclick={onClose} disabled={loading}>
         {m.common_cancel_button()}
       </Button>
-      <Button variant={danger ? 'danger' : 'primary'} onclick={confirm} disabled={loading}>
+      <Button
+        variant={danger ? 'danger' : 'primary'}
+        onclick={confirm}
+        disabled={loading}
+        data-act-reason-confirm
+      >
         {confirmLabel}
       </Button>
     </div>

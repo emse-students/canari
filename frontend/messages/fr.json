@@ -7925,5 +7925,6 @@
   "moderation_act_reason_delete_comment_title": "Supprimer ce commentaire",
   "moderation_act_reason_desc": "La personne est informée de quelle instance a agi, et du motif si vous en donnez un - jamais de qui. Le motif est facultatif.",
   "moderation_act_reason_note_label": "Vos mots (facultatif)",
-  "moderation_act_reason_note_placeholder": "Ajoutez une courte explication factuelle..."
+  "moderation_act_reason_note_placeholder": "Ajoutez une courte explication factuelle...",
+  "moderation_act_reason_mute_applied": "L'auteur a bien été rendu muet, mais la suppression n'a pas abouti."
 }

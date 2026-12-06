@@ -84,7 +84,7 @@ describe('ModerationJournalList', () => {
           targetKind: 'user',
           targetUserId: 'u-2',
           targetUserName: 'Bob',
-          reason: 'spam',
+          reason: { code: 'spam', note: null },
           actorId: '[deleted]:b',
           actorName: null,
           placeName: null,
@@ -96,7 +96,26 @@ describe('ModerationJournalList', () => {
     expect(text).toContain(m.moderation_journal_someone());
     expect(text).toContain(m.moderation_journal_act_user_muted());
     expect(el.querySelector('[data-moderation-journal-target]')?.textContent).toContain('Bob');
-    expect(el.querySelector('[data-moderation-journal-reason]')?.textContent).toContain('spam');
+    expect(el.querySelector('[data-moderation-journal-reason]')?.textContent).toContain(
+      m.moderation_reason_spam()
+    );
+  });
+
+  it.each([
+    ['a code alone', { code: 'harassment', note: null }, [m.moderation_reason_harassment()], []],
+    ['words alone', { code: null, note: 'doublon' }, ['doublon'], [': doublon']],
+    [
+      'a code and words',
+      { code: 'spam', note: 'said more' },
+      [m.moderation_reason_spam(), 'said more'],
+      ['spam:', 'spam said'],
+    ],
+  ])('draws the reason of %s through the labels, never raw', (_name, reason, has, hasNot) => {
+    const el = render({ rows: [row('r', { reason })] });
+    const text = el.querySelector('[data-moderation-journal-reason]')?.textContent ?? '';
+    for (const part of has) expect(text).toContain(part);
+    for (const part of hasNot) expect(text).not.toContain(part);
+    expect(text).not.toContain('harassment:');
   });
 
   it('says so when there is nothing to show', () => {
