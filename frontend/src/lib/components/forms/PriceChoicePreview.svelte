@@ -6,9 +6,9 @@
   import { Calculator } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
-  import type { FormItem } from '$lib/forms/api';
+  import type { FormItem, FormOption } from '$lib/forms/api';
   import { fillPriceState, NO_PRICING_SLICE } from '$lib/forms/fillPricing';
-  import { formatAmount, type Selections } from '$lib/forms/fillAnswers';
+  import { formatAmount, visibleItems, type Selections } from '$lib/forms/fillAnswers';
 
   /**
    * "PRIX POUR CES CHOIX" (owner, 2026-12-06): the organiser picks answers and reads the total a
@@ -20,16 +20,26 @@
    * only translation is units - the editor holds euros, the fill pages cents. A grid-priced form
    * never gets this preview: its cells come from the server's slices, which a draft has none of.
    */
+  /** A question as the editor holds it: the shape of `FormItem`, option supplements in EUROS. */
+  type EditorItem = Omit<FormItem, 'options'> & { options?: FormOption[] };
+
   interface Props {
-    /** The editor's questions: option supplements are in EUROS, as the builder types them. */
-    items: any[];
-    /** The form's single price, in euros. */
+    /** The editor's questions, `priceModifier` of each option in EUROS (a `FormItem` holds cents). */
+    items: EditorItem[];
+    /** The form's single price, in EUROS. */
     basePrice: number;
   }
 
   let { items, basePrice }: Props = $props();
 
-  const CHOICE_TYPES = ['single_choice', 'dropdown', 'single', 'multiple_choice'];
+  /**
+   * The types `fillPriceState` adds a supplement for: exactly its `sliceState` list, so a type it
+   * ignores (the legacy `single`) is neither offered nor added here - the preview never shows a
+   * figure the respondent's page would not charge.
+   */
+  const CHOICE_TYPES = ['single_choice', 'dropdown', 'multiple_choice'];
+
+  const toCents = (euros: number | undefined) => Math.round((euros ?? 0) * 100);
 
   /** The choice questions the preview can answer, in cents, options without an id left out. */
   const choiceItems = $derived(
@@ -38,11 +48,8 @@
       .map((item) => ({
         ...item,
         options: (item.options ?? [])
-          .filter((opt: any) => !!opt.id)
-          .map((opt: any) => ({
-            ...opt,
-            priceModifier: Math.round((opt.priceModifier ?? 0) * 100),
-          })),
+          .filter((opt) => !!opt.id)
+          .map((opt) => ({ ...opt, priceModifier: toCents(opt.priceModifier) })),
       })) as FormItem[]
   );
 
@@ -53,12 +60,20 @@
 
   let picked = $state<Selections>({});
 
+  /**
+   * The questions a respondent would be shown for these picks: the SAME condition helper the fill
+   * page uses (`visibleItems`), so a conditional question's supplement is not added while its
+   * condition is false. Only the answer half of a condition is known here; the profile half is the
+   * server's and a draft has no person.
+   */
+  const shown = $derived(visibleItems(choiceItems, picked));
+
   const total = $derived(
     fillPriceState({
-      basePrice: Math.round((basePrice || 0) * 100),
+      basePrice: toCents(basePrice),
       slices: NO_PRICING_SLICE,
       items: choiceItems,
-      visibleItems: choiceItems,
+      visibleItems: shown,
       selections: picked,
     }).total
   );
@@ -86,7 +101,7 @@
   <FormSection title={m.form_price_preview_title()} icon={Calculator}>
     <div class="space-y-3" data-testid="price-choice-preview">
       <p class="text-text-muted text-xs">{m.form_price_preview_hint()}</p>
-      {#each choiceItems as item (item.id)}
+      {#each shown as item (item.id)}
         {#if item.type === 'multiple_choice'}
           <CheckboxGroup
             label={item.label}
@@ -114,7 +129,11 @@
           />
         {/if}
       {/each}
-      <p class="text-text-main text-base font-bold" data-testid="price-choice-total">
+      <p
+        class="text-text-main text-base font-bold"
+        data-testid="price-choice-total"
+        aria-live="polite"
+      >
         {m.form_price_preview_total({ amount: formatAmount(total) })}
       </p>
     </div>

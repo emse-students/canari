@@ -100,5 +100,14 @@ export function paymentMayBeEnabled(
   optionState: FormOptionState,
   associationSells: boolean
 ): boolean {
-  return associationSells && conflictHint(conflictsIfEnabled(optionState, 'takesPayment')) == null;
+  return associationSells && paymentSwitchHint(optionState) == null;
+}
+
+/**
+ * Why the payment switch is shut by the shared rule, or null while it may be turned on: the ONE
+ * place that fact is read - the switch (`FormPaymentSection`) words it, the options editor's
+ * "add a price" offer (`paymentMayBeEnabled`) only asks whether it is null.
+ */
+export function paymentSwitchHint(optionState: FormOptionState): string | null {
+  return conflictHint(conflictsIfEnabled(optionState, 'takesPayment'));
 }

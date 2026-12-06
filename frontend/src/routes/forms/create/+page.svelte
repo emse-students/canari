@@ -267,19 +267,9 @@
     })
   );
 
-  /**
-   * The questions' "add a price to an option" offer: it sets the very state the payment switch
-   * sets, and exists only where that switch could be turned on.
-   */
-  function enablePayment(): void {
-    Log.d('FormEditor', 'payment switched on from the options of a question');
-    requiresPayment = true;
-  }
-  const offerPaymentFromOptions = $derived(
-    paymentMayBeEnabled(
-      optionState,
-      !selectedAssociation || kindHasSection(selectedAssociation.type, 'payments')
-    )
+  /** Whether the linked association's KIND sells at all: the payment switch and the options' price offer both read it. */
+  const associationSells = $derived(
+    !selectedAssociation || kindHasSection(selectedAssociation.type, 'payments')
   );
 
   /** A save refused on a question opens that question: a folded card hides its own error. */
@@ -665,15 +655,15 @@
     bind:items
     associationName={selectedAssociation?.name ?? ''}
     {associationCanBePaid}
-    associationSells={!selectedAssociation || kindHasSection(selectedAssociation.type, 'payments')}
+    {associationSells}
   />
 
   <!-- 3. Questions -->
   <div use:guideAnchor={'forms.create.questions'}>
     <FormQuestionsSection
       bind:items
-      {requiresPayment}
-      onEnablePayment={offerPaymentFromOptions ? enablePayment : undefined}
+      bind:requiresPayment
+      canEnablePayment={paymentMayBeEnabled(optionState, associationSells)}
       previewBasePrice={requiresPayment && !priceMatrix ? basePrice : null}
       {gridQuestionIds}
       {tiers}

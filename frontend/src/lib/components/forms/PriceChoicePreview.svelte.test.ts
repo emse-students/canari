@@ -37,7 +37,7 @@ const items = [
   },
 ];
 
-function render(props: { items: unknown[]; basePrice: number }) {
+function render(props: { items: any[]; basePrice: number }) {
   const target = document.body.appendChild(document.createElement('div'));
   const c = mount(PriceChoicePreview, { target, props });
   mounted.push(() => unmount(c));
@@ -70,5 +70,60 @@ describe('PriceChoicePreview', () => {
     }));
     const target = render({ items: free, basePrice: 10 });
     expect(target.querySelector('[data-testid="price-choice-preview"]')).toBeNull();
+  });
+});
+
+describe('PriceChoicePreview - what the respondent page would charge', () => {
+  const vip = {
+    id: 'vip',
+    type: 'multiple_choice',
+    label: 'Ticket',
+    options: [
+      { id: 'yes', label: 'VIP', priceModifier: 5 },
+      { id: 'no', label: 'No', priceModifier: 0 },
+    ],
+  };
+  const gala = {
+    id: 'gala',
+    type: 'multiple_choice',
+    label: 'Gala dish',
+    showIf: { answer: { questionId: 'vip', optionIds: ['yes'] } },
+    options: [{ id: 'fish', label: 'Fish', priceModifier: 3 }],
+  };
+
+  it('adds the supplement of a conditional question only while its condition holds', () => {
+    const target = render({ items: [vip, gala], basePrice: 10 });
+    const boxes = () => [...target.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')];
+    const tick = (label: string) => {
+      boxes()
+        .find((b) => b.textContent?.includes(label))!
+        .click();
+      flushSync();
+    };
+    // The conditional question is not offered while its condition is false.
+    expect(boxes()).toHaveLength(2);
+    tick('VIP');
+    expect(boxes()).toHaveLength(3);
+    expect(total(target)).toBe(m.form_price_preview_total({ amount: formatAmount(1500) }));
+    tick('Fish');
+    expect(total(target)).toBe(m.form_price_preview_total({ amount: formatAmount(1800) }));
+    // The condition stops holding: the dish is no longer asked, so its supplement is not charged.
+    tick('VIP');
+    expect(boxes()).toHaveLength(2);
+    expect(total(target)).toBe(m.form_price_preview_total({ amount: formatAmount(1000) }));
+  });
+
+  it('ignores the legacy "single" type, as the respondent page does', () => {
+    const legacy = {
+      id: 'old',
+      type: 'single',
+      label: 'Old',
+      options: [{ id: 'a', label: 'A', priceModifier: 4 }],
+    };
+    const only = render({ items: [legacy], basePrice: 10 });
+    expect(only.querySelector('[data-testid="price-choice-preview"]')).toBeNull();
+    const mixed = render({ items: [legacy, vip], basePrice: 10 });
+    expect(mixed.textContent).not.toContain('Old');
+    expect(total(mixed)).toBe(m.form_price_preview_total({ amount: formatAmount(1000) }));
   });
 });

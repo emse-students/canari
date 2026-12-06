@@ -244,15 +244,29 @@
       ['single_choice', 'single', 'dropdown', 'linear_scale', 'matrix_single'].includes(
         item.type
       ) &&
-      isItemAnswered(item, value)
+      hasAnyAnswer(item, value)
   );
 
+  /**
+   * Whether anything is picked. A matrix with `requireEveryRow` counts as answered only when EVERY
+   * row is (`isItemAnswered`), but a half-filled one still holds picks the person may want gone.
+   */
+  function hasAnyAnswer(question: FormItem, picked: unknown): boolean {
+    if (question.type === 'matrix_single') {
+      return Object.values((picked ?? {}) as Record<string, unknown>).some((cell) => !!cell);
+    }
+    return isItemAnswered(question, picked);
+  }
+
+  /** The answer AND the comment and "Autre" text written beside it: they describe the answer. */
   function clearAnswer() {
     Log.d('FormQuestion', `answer of ${item.id} cleared by the person`);
     value =
       item.type === 'matrix_single'
         ? Object.fromEntries((item.rows ?? []).map((row) => [row, '']))
         : '';
+    comment = '';
+    other = '';
   }
 
   const scaleValues = $derived(
@@ -546,7 +560,12 @@
 
   {#if clearable}
     <div class="mt-2 text-xs">
-      <Button variant="link" onclick={clearAnswer} data-testid="clear-answer">
+      <Button
+        variant="link"
+        onclick={clearAnswer}
+        data-testid="clear-answer"
+        aria-label={m.form_clear_answer_aria({ label: item.label })}
+      >
         {m.form_clear_answer()}
       </Button>
     </div>

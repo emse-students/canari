@@ -486,3 +486,59 @@ describe('the type menus', () => {
 });
 
 afterAll(adoptTransitionAnimations());
+
+/**
+ * PRICING BY ANSWER, as the two admin pages drive it (owner, 2026-12-06): the options' "add a price"
+ * offer exists only where the page says the payment switch could be turned on, and turning it on
+ * sets the payment state the page binds; the "price for these choices" preview exists only for a
+ * paid form with ONE price (the page passes null for a grid-priced or free form).
+ */
+describe('FormQuestionsSection - pricing by answer', () => {
+  const priced = () => [
+    {
+      id: 'q2',
+      type: 'single_choice',
+      label: 'Menu',
+      options: [
+        { id: 'o1', label: 'x', priceModifier: 0 },
+        { id: 'o2', label: 'y', priceModifier: 2 },
+      ],
+    },
+  ];
+  const offer = (t: HTMLElement) => t.querySelector('[data-testid="option-price-offer"] button');
+  const preview = (t: HTMLElement) => t.querySelector('[data-testid="price-choice-preview"]');
+
+  it('draws no offer where the page says the payment switch could not be turned on', () => {
+    const { target } = render(priced(), { canEnablePayment: false });
+    rowButton(target, 1).click();
+    flushSync();
+    expect(offer(target)).toBeNull();
+  });
+
+  it('turns the bound payment state on from the offer, and the supplement column follows', () => {
+    const seen: boolean[] = [];
+    const { target } = render(priced(), {
+      canEnablePayment: true,
+      onPayment: (on: boolean) => seen.push(on),
+    });
+    rowButton(target, 1).click();
+    flushSync();
+    expect(target.querySelector('input[type=number]')).toBeNull();
+    (offer(target) as HTMLButtonElement).click();
+    flushSync();
+    expect(seen.at(-1)).toBe(true);
+    expect(target.querySelector('input[type=number]')).not.toBeNull();
+    expect(offer(target)).toBeNull();
+  });
+
+  it('shows the preview for a one-price paid form and none for a grid-priced or free one', () => {
+    expect(
+      preview(render(priced(), { paymentOn: true, previewBasePrice: 10 }).target)
+    ).not.toBeNull();
+    // The page passes null when a grid prices the form: its cells come from the server.
+    expect(
+      preview(render(priced(), { paymentOn: true, previewBasePrice: null }).target)
+    ).toBeNull();
+    expect(preview(render(priced(), { paymentOn: false, previewBasePrice: 10 }).target)).toBeNull();
+  });
+});

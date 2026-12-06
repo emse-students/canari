@@ -425,6 +425,42 @@ describe('FormQuestion - clearing an answer', () => {
     expect(button.tabIndex).toBe(0);
   });
 
+  it('is named for a screen reader by the question it clears', () => {
+    const { target } = render(optional('single_choice'), 'a');
+    expect(clearButton(target)!.getAttribute('aria-label')).toBe(
+      m.form_clear_answer_aria({ label: 'Menu' })
+    );
+  });
+
+  it('is offered on a half-filled optional matrix, whatever requireEveryRow says', () => {
+    const matrix: FormItem = {
+      ...optional('matrix_single'),
+      rows: ['r1', 'r2'],
+      requireEveryRow: true,
+    };
+    const { target, state } = render(matrix, { r1: 'a', r2: '' });
+    expect(clearButton(target)).not.toBeNull();
+    clearButton(target)!.click();
+    flushSync();
+    expect(state.value).toEqual({ r1: '', r2: '' });
+  });
+
+  it('clears the comment and the "Autre" text written beside the answer', () => {
+    const item: FormItem = { ...optional('single_choice'), allowComment: true };
+    const notes: { other: unknown; comment: unknown }[] = [];
+    const { target } = render(item, 'a', {
+      onNotes: (n: { other: unknown; comment: unknown }) => notes.push(n),
+    });
+    const box = target.querySelector<HTMLTextAreaElement>('[data-testid="choice-comment"]')!;
+    box.value = 'for my friend';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(notes.at(-1)?.comment).toBe('for my friend');
+    clearButton(target)!.click();
+    flushSync();
+    expect(notes.at(-1)?.comment).toBe('');
+  });
+
   it('is not offered on a required question, nor before any answer', () => {
     expect(clearButton(render(choice('single_choice'), 'a').target)).toBeNull();
     expect(clearButton(render(optional('single_choice'), '').target)).toBeNull();
