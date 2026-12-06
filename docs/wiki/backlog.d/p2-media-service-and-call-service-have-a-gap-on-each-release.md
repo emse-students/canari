@@ -29,3 +29,24 @@ decision, to be taken with the owner before any code.
 **2026-12-05 - the order is decided** ([decisions](../decisions/owner-decisions-of-2026-12-05.md)): the
 index, the upload sessions and the live segments move to Postgres so that two versions run at once
 (several pull requests), not a single-writer handover.
+
+**2026-12-05 - the owner's decision, and slice 1 built.** The gap is closed architecturally: the
+state moves into Postgres so the old and the new container can serve at once, with no handover, no
+downtime window and no timer ([the design and the slices](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)).
+**Slice 1, the index**, is built: two tables (migration `001_media_index.sql`, additive), every read
+and write in a section that one advisory lock orders, so two replicas behave as one process; the JSON
+file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it,
+ONCE (an `import` mark in Postgres), and over rows it never saw MERGED against the base file beside
+it (only what that build changed is applied) - no refusal left for a human, short of a lost base.
+The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
+ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
+legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup
+excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 11: Postgres would
+put replays in the backup D2 forbids); (5) the flip: drop the JSON snapshot and
+the per-replica mounts, turn the label to `overlap` - which also closes the one erasure window the
+roll-forward merge leaves (an upload a pre-Postgres rollback accepted on a pre-erasure token,
+[named](../services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)). Reading owed on the first release carrying slice
+1, on dev before the stable: the boot's `[INDEX] ... imported as the truth` WARN once on each estate,
+then `loaded from Postgres` with `the one already imported` or a stamped file and no import at the next
+deploy, no `[INDEX]` ERROR, and the p95 of `GET /api/media/:id` on dev against the release before (the
+lock serialises every read's section: the one number this design has not measured).

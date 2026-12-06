@@ -8,6 +8,7 @@
  */
 import { BadRequestException } from '@nestjs/common';
 import { MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
 
 const ID = '3f1c2b4a-5d6e-4f70-8a9b-0c1d2e3f4a5b';
 
@@ -15,7 +16,7 @@ function build(entry: Record<string, unknown> | undefined) {
   const svc = Object.create(MediaService.prototype) as MediaService;
   const remove = jest.fn(() => Promise.resolve());
   Object.assign(svc, {
-    meta: { items: entry ? { [ID]: entry } : {} },
+    meta: memoryIndex(entry ? { [ID]: entry } : {}),
     logger: { log: jest.fn(), warn: jest.fn() },
     remove,
   });

@@ -89,6 +89,7 @@
     setSignOutHandler,
     setVisitorSignOutHandler,
     endSessionByChoice,
+    confirmChosenSignOut,
     isRefreshCredentialProvenDead,
     leaveSignedOut,
     leaveAfterPassingEnding,
@@ -1218,7 +1219,9 @@
           sessionCb(),
           globalSession.userId || currentUserId() || ''
         ),
-      signOut: clearAuth,
+      // An end nobody chose: the mail outbox, sealed under the device key the expiry does not touch,
+      // is kept and replayed after the same account signs in again (`ClearAuthOptions`).
+      signOut: (cause) => clearAuth(cause, { keepOwedMail: true }),
       loginPath,
       log: appendLog,
       leavePassing: () => leaveAfterPassingEnding(),
@@ -1320,6 +1323,8 @@
    * lasts. `PlatformGateOverlay` holds its own gate the same way, on the same argument.
    */
   async function handlePinSignOut() {
+    // Mails owed on the device are said first; a "no" leaves the person at the gate (D16).
+    if (!(await confirmChosenSignOut())) return;
     deviceHoldsOtherAccount = false;
     keyReadRefused = false;
     restartOffered = false;

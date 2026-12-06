@@ -66,7 +66,10 @@ export type TransportOpener = (handlers: ByteTransportHandlers) => Promise<ByteT
 
 /** Why a transport could not be used. */
 export type MailTransportErrorKind =
-  /** It could not open: the relay or the network refused, or nothing answered. */
+  /**
+   * It could not open: the relay or the network refused, or nothing answered. Thrown ONLY before the
+   * connection opened, so it proves no request left (classified `not_sent`, `mailErrors.ts`).
+   */
   | 'unreachable'
   /** It was used after it ended. */
   | 'closed'

@@ -55,6 +55,28 @@ export class ZimbraUnreadableAnswer extends Error {
   }
 }
 
+/**
+ * An HTTP 4xx with no Zimbra fault: what stands in front of Zimbra (the school's proxy) REFUSED the
+ * request before Zimbra ran it - 413 too large, 429 too many, another 4xx refused. Unlike an
+ * unreadable answer it proves the request was not carried out (review of #4463, SF3).
+ */
+export class ZimbraHttpRefusal extends Error {
+  constructor(
+    readonly status: number,
+    detail: string
+  ) {
+    super(`HTTP ${status} before Zimbra, no SOAP fault: ${detail}`);
+    this.name = 'ZimbraHttpRefusal';
+  }
+}
+
+/** A 4xx is a refusal in front of Zimbra; anything else without an envelope is unreadable. */
+function noEnvelope(status: number, detail: string): Error {
+  return status >= 400 && status < 500
+    ? new ZimbraHttpRefusal(status, detail)
+    : new ZimbraUnreadableAnswer(status, detail);
+}
+
 /** The envelope of one call, with the session token when there is one. */
 export function soapEnvelope(body: Record<string, unknown>, authToken?: string): unknown {
   return authToken
@@ -82,11 +104,11 @@ export function readSoapAnswer(status: number, body: Uint8Array): Record<string,
   } catch (err) {
     // The parser's text quotes the input around the fault: only its class and the length are kept.
     const kind = err instanceof Error ? err.name : typeof err;
-    throw new ZimbraUnreadableAnswer(status, `not JSON (${body.length} bytes, ${kind})`);
+    throw noEnvelope(status, `not JSON (${body.length} bytes, ${kind})`);
   }
   const envelopeBody = (parsed as { Body?: Record<string, unknown> } | null)?.Body;
   if (!envelopeBody || typeof envelopeBody !== 'object') {
-    throw new ZimbraUnreadableAnswer(status, 'no Body');
+    throw noEnvelope(status, 'no Body');
   }
   const fault = envelopeBody.Fault as FaultShape | undefined;
   if (fault) {
@@ -94,7 +116,7 @@ export function readSoapAnswer(status: number, body: Uint8Array): Record<string,
     throw new ZimbraFault(code, status);
   }
   if (status !== 200) {
-    throw new ZimbraUnreadableAnswer(status, 'a non-200 answer without a Fault');
+    throw noEnvelope(status, 'a non-200 answer without a Fault');
   }
   return envelopeBody;
 }

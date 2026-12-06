@@ -30,6 +30,8 @@
   void loadUrlMainThread(...);
   void loadHTMLMainThread(...);
   void evalScript(...);
+  java.lang.String getCookies(java.lang.String);
+  void clearAllBrowsingData();
 }
 
 -keep class fr.emse.canari.RustWebChromeClient,fr.emse.canari.RustWebViewClient {

@@ -486,9 +486,7 @@ mod tests {
     }
 
     /// Sends `body` to `mail_socket_write` through Tauri's own IPC, as Android's `postMessage`
-    /// delivers it: a JSON body, `InvokeBody::Json`, never a raw one. Not on Windows (Cargo.toml,
-    /// the `cfg(not(windows))` dev-dependency): the mock app's test binary cannot load there.
-    #[cfg(not(windows))]
+    /// delivers it: a JSON body, `InvokeBody::Json`, never a raw one.
     fn invoke_write(
         sockets: Arc<MailSockets>,
         body: serde_json::Value,
@@ -523,7 +521,6 @@ mod tests {
     }
 
     /// A socket registered as `id`, piped to an in-memory far end, on Tauri's own runtime.
-    #[cfg(not(windows))]
     fn registered_socket(sockets: &MailSockets, id: u64) -> tokio::io::DuplexStream {
         let (near, far) = duplex(4 * 1024);
         let (orders, rx) = mpsc::unbounded_channel();
@@ -533,7 +530,6 @@ mod tests {
         far
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_write_as_android_sends_it_reaches_the_socket() {
         // A TLS ClientHello's first bytes, and every byte value, so nothing is lost on the way.
@@ -549,7 +545,6 @@ mod tests {
         assert_eq!(got, sent);
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_write_that_is_not_base64_is_refused_typed() {
         let sockets = Arc::new(MailSockets::default());
@@ -562,7 +557,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_write_past_the_cap_is_refused_before_it_is_decoded() {
         let sockets = Arc::new(MailSockets::default());
@@ -579,7 +573,6 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
     #[test]
     fn a_number_array_is_not_a_write() {
         // What Android's IPC made of a `Uint8Array`: refused by Tauri when it deserialises the

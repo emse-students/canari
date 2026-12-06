@@ -785,8 +785,15 @@ own moderation leave a trace its co-moderators read?
 
 Answered by the owner the day it was parked: yes, always, the messages staying behind the keypad, and
 the phone's own unlock still required (option B, not B')
-([decision 11](decisions/owner-decisions-of-2026-12-05.md); how it is built:
+([decision 12](decisions/owner-decisions-of-2026-12-05.md); how it is built:
 [calls](frontend/modules/calls.md#answering-without-the-app-lock-owner-decision-2026-12-05)).
+
+## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
+
+Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+the object store under a `live/` prefix the object backup excludes, the recommended option taken
+under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
+Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.
 
 ## What does the school's mail server accept from one address, and one account? (parked 2026-12-05)
 

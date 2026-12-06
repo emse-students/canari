@@ -89,6 +89,8 @@ describe('the per-account key list is the one list', () => {
       'a Web Lock name (a re-seal owed in another tab), which holds nothing once released',
     'lib/mail/mailWatch.svelte.ts:`canari-mail-watch-${userId}':
       'a Web Lock name (one tab watches the mailbox), which holds nothing once released',
+    'lib/mail/mailOutbox.svelte.ts:`canari-mail-outbox-${this.deps.userId}':
+      'a Web Lock name (one tab drains the owed mail at a time), which holds nothing once released',
     'lib/db/indexeddb.ts:`CanariDB_${userId}': 'a database name - deleted by accountIndexedDbNames',
     'lib/db/sqlite.ts:`sqlite:canari_${userId}':
       'a native database path - deleted by delete_user_database',

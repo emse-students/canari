@@ -1423,7 +1423,7 @@ the lock", after it "nothing of Canari without the lock, except answering the ca
 The late-answer fix ([its reading](../../backlog.d/reading-a-call-is-answered-without-the-app-lock.md))
 (the answer reaches the server at the tap) is independent and useful under every option.
 
-**The owner's answer (2026-12-05, [decision 11](../../decisions/owner-decisions-of-2026-12-05.md)):**
+**The owner's answer (2026-12-05, [decision 12](../../decisions/owner-decisions-of-2026-12-05.md)):**
 question 1 *"Oui, toujours"* - an answer on Canari's call screen connects the call without the
 fingerprint or the PIN, the messages staying locked until they are entered; question 2 *"Téléphone
 déverrouillé"* - the phone's own unlock is still required. **B is built, B' is not.**

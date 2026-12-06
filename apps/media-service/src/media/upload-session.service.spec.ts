@@ -29,6 +29,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PART_MAX_BYTES } from './upload-session';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 process.env.MEDIA_CHAT_REEL_DAILY_BYTES = '100000';
 process.env.MEDIA_UPLOAD_SESSION_MAX_OPEN = '4';
@@ -100,9 +102,8 @@ function rig(existingDir?: string, sharedMedia?: InstanceType<typeof MediaServic
     sharedMedia ?? (Object.create(MediaService.prototype) as InstanceType<typeof MediaService>);
   if (!sharedMedia) {
     const m = media as unknown as Record<string, unknown>;
-    m.meta = { items: Object.create(null) };
+    m.meta = memoryIndex(Object.create(null));
     m.logger = { log: () => {}, warn: recordWarn, error: () => {}, debug: () => {} };
-    m.persistMetadata = () => Promise.resolve();
     // The object store as the erasure and a refused registration reach it: a delete drops the copy.
     m.storage = {
       delete: async (id: string) => {
@@ -425,10 +426,7 @@ describe('an upload session of an erased owner', () => {
     await r.media.removeAllOwnedBy(owner);
     await r.svc.cancelAllOwnedBy(owner);
   }
-  const live = (r: Rig) =>
-    Object.values(
-      (r.media as unknown as { meta: { items: Record<string, { ownerId?: string }> } }).meta.items
-    );
+  const live = (r: Rig) => Object.values(committed(r).items);
   const naming = (r: Rig, owner: string) => live(r).filter((e) => e.ownerId === owner);
   async function filled(r: Rig, owner: string, cls?: 'chat-reel') {
     const s = await open(r, owner, 3000, 1024, cls);
@@ -442,11 +440,7 @@ describe('an upload session of an erased owner', () => {
     expect(r.warned.filter((w) => w.includes('not removed'))).toEqual([]);
     expect(await fs.readdir(r.dir)).toEqual([]);
   };
-  const erasedAtOf = (r: Rig) =>
-    Object.values(
-      (r.media as unknown as { meta: { erasedOwners?: Record<string, number> } }).meta
-        .erasedOwners ?? {}
-    )[0] ?? 0;
+  const erasedAtOf = (r: Rig) => Object.values(committed(r).erasedOwners)[0] ?? 0;
   /** A token minted two whole seconds after the call: the person came back. */
   const freshAfter = (erasedAt: number) => (Math.floor(erasedAt / 1000) + 2) * 1000;
 
@@ -602,12 +596,16 @@ describe('an upload session of an erased owner', () => {
   it('records a keyed PSEUDONYM of the owner, never the id', async () => {
     const r = rig();
     await r.media.removeAllOwnedBy('alice');
-    const records = (r.media as unknown as { meta: { erasedOwners?: Record<string, number> } }).meta
-      .erasedOwners;
-    expect(Object.keys(records ?? {})).toHaveLength(1);
+    const records = committed(r).erasedOwners;
+    expect(Object.keys(records)).toHaveLength(1);
     expect(JSON.stringify(records)).not.toContain('alice');
   });
 });
+
+/** The media index as of the rig's last section: what a spec asserts on. */
+function committed(r: Rig) {
+  return (r.media as unknown as { meta: MediaIndex<{ ownerId?: string }> }).meta.committedCopy();
+}
 
 /** Bytes the member has reserved and not yet registered, read from the real machinery. */
 function reserved(r: Rig, owner = 'alice'): number {
@@ -731,7 +729,7 @@ describe('a restart does not forget the session', () => {
     const s = await open(first, 'alice', 60_000, 8192, 'chat-reel');
     const second = rig(first.dir);
     // Another reservation already fills the day in the NEW process.
-    second.media.reserveUploadBudget('chat-reel', 'alice', 90_000);
+    await second.media.reserveUploadBudget('chat-reel', 'alice', 90_000);
     await expect(second.svc.status('alice', s.uploadId)).resolves.toBeDefined();
     expect(reserved(second)).toBe(90_000 + s.blob.length);
   });

@@ -31,7 +31,7 @@ describe('endMailOnSignOut', () => {
     const signOut = vi.fn(async () => {});
     const unregister = registerMailSignOut(signOut);
     await endMailOnSignOut('signed out', null);
-    expect(signOut).toHaveBeenCalledWith('signed out');
+    expect(signOut).toHaveBeenCalledWith('signed out', {});
     unregister();
     await endMailOnSignOut('signed out', null);
     expect(signOut).toHaveBeenCalledTimes(1);
@@ -55,6 +55,18 @@ describe('endMailOnSignOut', () => {
     expect(second).toHaveBeenCalledOnce();
     expect(first).not.toHaveBeenCalled();
     unregisterSecond();
+  });
+
+  it('hands the client what an end nobody chose keeps: the owed mail (D16)', async () => {
+    const end = vi.fn(async () => {});
+    const unregister = registerMailSignOut(end);
+    await endMailOnSignOut('signed out', 'user-1', storeWithPassword('user-1'), {
+      keepOwedMail: true,
+    });
+    expect(end).toHaveBeenCalledWith('signed out', { keepOwedMail: true });
+    await endMailOnSignOut('signed out', 'user-1', storeWithPassword('user-1'));
+    expect(end).toHaveBeenLastCalledWith('signed out', {});
+    unregister();
   });
 
   it('forgets the leaving account password with NO mail client registered', async () => {

@@ -2,7 +2,9 @@ import { Log } from '$lib/utils/Log';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { classifyMailFailure, MailError } from './mailErrors';
 import { eraseMailLocalData } from './mailLocalData';
+import { eraseMailLocalCopy } from './mailLocalCopy';
 import { eraseMailLocalDrafts } from './mailLocalDraft';
+import { eraseMailOutbox } from './mailOutbox.svelte';
 import type { MailAccount } from './mailTypes';
 import {
   forgetMailPassword,
@@ -327,7 +329,7 @@ export class MailSession {
    * 2026-11-27, review M-5) - a kill switch, not the reader's choice to forget. A reader's sign-out,
    * a Canari sign-out and D8 forget it.
    */
-  async signOut(options: { keepRemembered?: boolean } = {}): Promise<void> {
+  async signOut(options: { keepRemembered?: boolean; keepOwedMail?: boolean } = {}): Promise<void> {
     Log.d(
       'MAIL',
       `sign-out requested${options.keepRemembered ? ' (remembered password kept)' : ''}`
@@ -341,6 +343,10 @@ export class MailSession {
       // What was being written belongs to the mailbox just left: a later sign-in, possibly to another
       // mailbox, never finds it (and a seal in flight never lands after this).
       eraseMailLocalDrafts(this.context.userId, this.store);
+      // And the device copy of the mailbox and what is owed to it (decision 14: erased at sign-out) -
+      // the owed part kept by an end nobody chose, replayed after the same account's next sign-in.
+      eraseMailLocalCopy(this.context.userId, this.store);
+      if (!options.keepOwedMail) eraseMailOutbox(this.context.userId, this.store);
     }
     this.setState({ kind: 'signed_out' });
     if (token) await this.endQuietly(token);

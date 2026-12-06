@@ -11,6 +11,8 @@
  */
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MEMBER_UPLOAD_OVER_BUDGET, MediaService } from './media.service';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 type Entry = {
   createdAt: number;
@@ -22,10 +24,9 @@ type Entry = {
 };
 
 type ServiceInternals = {
-  meta: { items: Record<string, Entry> };
+  meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  persistMetadata: () => Promise<void>;
   uploadLocks: Map<string, Promise<void>>;
   memberUploadReservations?: Map<string, number>;
 };
@@ -47,14 +48,14 @@ const stored = (
   ...(retentionClass ? { retentionClass } : {}),
 });
 
-/** A service with planted metadata, a recording storage stub and persistence disabled. */
+/** A service over an index holding the planted metadata, and a recording storage stub. */
 function serviceWith(items: Record<string, Entry>) {
   const service = Object.create(MediaService.prototype) as MediaService;
   const put: number[] = [];
   const warned: string[] = [];
   const failPut = { value: false };
   const internals = service as unknown as ServiceInternals;
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.storage = {
     // Yields first: the real store write is an await, the gap a concurrent upload slips through
     // when the bound is checked but not reserved.
@@ -71,7 +72,6 @@ function serviceWith(items: Record<string, Entry>) {
     error: () => {},
   };
   internals.uploadLocks = new Map();
-  internals.persistMetadata = () => Promise.resolve();
   return { service, put, warned, failPut, internals };
 }
 
@@ -198,10 +198,10 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
     expect(internals.memberUploadReservations?.size).toBe(0);
   });
 
-  it('puts back a reservation granted before a restart without judging it again', () => {
+  it('puts back a reservation granted before a restart without judging it again', async () => {
     const { service, internals } = serviceWith({ a: stored('member', 2 * GB, 'ephemeral') });
 
-    const release = service.reserveUploadBudget('ephemeral', 'member', MB, true);
+    const release = await service.reserveUploadBudget('ephemeral', 'member', MB, true);
 
     expect(internals.memberUploadReservations?.get('member')).toBe(MB);
     release();

@@ -37,6 +37,8 @@ import { isTauriRuntime } from '$lib/utils/openExternal';
 import { discardSharedOut } from '$lib/sharing/shareOutCleanup';
 import { eraseAccountShortcuts } from '$lib/sharing/shareTargetsNative';
 import { endMailOnSignOut } from '$lib/mail/mailSignOut';
+import { owedMailSendCountOnDevice } from '$lib/mail/mailOutboxSlots';
+import { showConfirm } from '$lib/stores/confirm.svelte';
 import { eraseFormDraftCopies } from '$lib/forms/draftCopies';
 import { eraseIncomingShare } from '$lib/mobile/incomingShareSignOut';
 import { endPushRegistration } from '$lib/services/PushNotificationService';
@@ -1319,14 +1321,38 @@ export async function leaveSignedOut(): Promise<void> {
 }
 
 /**
+ * MAILS OWED ON THIS DEVICE ARE SAID BEFORE A CHOSEN SIGN-OUT ERASES THEM (D16): every exit a person
+ * presses (the navbar, the dashboard, the PIN gate, the platform gate, the identity-split notice)
+ * asks this FIRST, and goes on only on `true`. With sends owed or held - any account's, as the sweep
+ * erases every account's - the person confirms, told how many; with none, nothing is asked. An end
+ * nobody chose (an expired session) asks nothing and erases nothing of it (`ClearAuthOptions`).
+ */
+export async function confirmChosenSignOut(): Promise<boolean> {
+  const owed = owedMailSendCountOnDevice();
+  if (owed === 0) return true;
+  const go = await showConfirm(m.mail_signout_owed_confirm({ count: owed }), {
+    confirmLabel: m.mail_signout_owed_confirm_label(),
+    danger: true,
+  });
+  alog(
+    go
+      ? `signout confirmed with ${owed} mail send(s) owed - they are erased`
+      : `signout cancelled: ${owed} mail send(s) owed on this device`
+  );
+  return go;
+}
+
+/**
  * THE SIGN-OUT A USER CHOSE, from a control they tapped (the navbar, the dashboard row): revoke the
  * session, then leave through MiConnect. One function, so the two controls cannot drift apart.
  *
  * A failure is not swallowed by the `void` a click handler gives it: it is logged as an error and
  * the user is told the sign-out did not finish, so they can retry rather than believe they left.
+ * Owed mails are said first ({@link confirmChosenSignOut}).
  */
 export async function signOutByChoice(): Promise<void> {
   alog('signout requested by the user');
+  if (!(await confirmChosenSignOut())) return;
   try {
     await endSessionByChoice('chosen');
     await leaveSignedOut();
@@ -1880,8 +1906,11 @@ export function setToken(token: string): void {
  * `cause` names who decided it (see {@link SignOutCause}): printed here and handed to the native
  * push-registration end, whose line is the only one a phone's logcat carries.
  */
-export async function clearAuth(cause: SignOutCause): Promise<void> {
-  alog(`clear (${cause})`);
+export async function clearAuth(
+  cause: SignOutCause,
+  options: ClearAuthOptions = {}
+): Promise<void> {
+  alog(`clear (${cause})${options.keepOwedMail ? ' - the owed mail is kept' : ''}`);
   // FIRST OF ALL, before the handler: every refresh from here to the end of the revocation is moot -
   // one asked for is not sent, one already in flight drops its answer (`_signOutGeneration`).
   //
@@ -1890,7 +1919,19 @@ export async function clearAuth(cause: SignOutCause): Promise<void> {
   // let a refresh be sent while the other was still revoking - and that refresh captured the CURRENT
   // generation, so nothing dropped its answer and it re-saved the user. The refusal holds until the
   // LAST sign-out under way has finished.
-  await clearAuthCounted({ revokeServerSession: true, cause });
+  await clearAuthCounted({ revokeServerSession: true, cause, ...options });
+}
+
+/** What a sign-out keeps that an ordinary one erases. */
+export interface ClearAuthOptions {
+  /**
+   * Keep the school mail's OUTBOX (`mailOutbox.svelte.ts`, D16): set by an end NOBODY CHOSE (the
+   * server ended the session). Its entries are sealed under the device key, which an expiry does not
+   * touch, and bound to this Canari account and its mailbox: they are replayed once the same account
+   * signs in again and its mailbox opens. Only a chosen sign-out (after {@link confirmChosenSignOut}),
+   * a closed mailbox (D8) or the account deletion erase them.
+   */
+  keepOwedMail?: boolean;
 }
 
 /**
@@ -1909,10 +1950,12 @@ export async function clearAuthLocally(): Promise<void> {
 }
 
 /** Counts one sign-out under way around {@link clearAuthUnderway} - see {@link clearAuth}. */
-async function clearAuthCounted(options: {
-  revokeServerSession: boolean;
-  cause: SignOutCause;
-}): Promise<void> {
+async function clearAuthCounted(
+  options: {
+    revokeServerSession: boolean;
+    cause: SignOutCause;
+  } & ClearAuthOptions
+): Promise<void> {
   _signOutGeneration++;
   _signOutsUnderway++;
   try {
@@ -1923,10 +1966,12 @@ async function clearAuthCounted(options: {
 }
 
 /** The body of {@link clearAuth}, run while it is counted in `_signOutsUnderway`. */
-async function clearAuthUnderway(options: {
-  revokeServerSession: boolean;
-  cause: SignOutCause;
-}): Promise<void> {
+async function clearAuthUnderway(
+  options: {
+    revokeServerSession: boolean;
+    cause: SignOutCause;
+  } & ClearAuthOptions
+): Promise<void> {
   // THE LIVE SESSION ENDS BEFORE ANYTHING IT USES IS GONE - see `setSignOutHandler`. A throw here is
   // a session left running for a signed-out user, so it is accused by name, and the sign-out goes on.
   // A PASSING ACCOUNT'S SIGN-OUT FROM ITS IDENTITY PROVIDERS IS OWED BY EVERY SIGN-OUT OF IT, here at
@@ -1971,7 +2016,7 @@ async function clearAuthUnderway(options: {
   // during the sign-out announces nothing (`notifySessionExpired` is gated on a saved user). The one
   // path that could put the identity BACK - `_doRefresh` restoring it from a token's `sub` - is shut
   // by `_signOutGeneration` above: no refresh is sent now, and none in flight applies its answer.
-  clearUserLocally();
+  clearUserLocally({ keepOwedMail: options.keepOwedMail });
   _accessToken = null;
   setAvatarToken(null);
   noteSessionAnswered(null);
@@ -1999,7 +2044,9 @@ async function clearAuthUnderway(options: {
   // And the school mailbox's session: its token dropped, the server told, and the leaving account's
   // remembered password forgotten whether or not a mail client was built (`mail/mailSignOut.ts`).
   // Not awaited - it never rejects and logs its own failures.
-  void endMailOnSignOut('signed out', leavingUserId);
+  void endMailOnSignOut('signed out', leavingUserId, undefined, {
+    keepOwedMail: options.keepOwedMail,
+  });
   if (!options.revokeServerSession) {
     alog('clear✓ local only - the shared cookie and credential are left to the tab that owns them');
     return;

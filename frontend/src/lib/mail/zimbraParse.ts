@@ -316,7 +316,8 @@ export function parseConversation(body: Json): MailConversation {
 /** `SendMsgResponse` / `SaveDraftResponse`: the id of the message written. */
 export function parseWrittenMessageId(body: Json, name: string): string {
   const id = str(list(responseOf(body, name).m)[0]?.id);
-  if (!id) throw new MailError('server', `malformed-${name}-id`);
+  // A 200 with no id: the server did SOMETHING, so the write may have happened (D16's uncertain send).
+  if (!id) throw new MailError('answer_unreadable', `malformed-${name}-id`);
   return id;
 }
 

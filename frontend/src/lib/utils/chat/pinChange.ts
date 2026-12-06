@@ -22,6 +22,8 @@ import { openSealedBytes, sealBytes } from '$lib/encryption';
 import { resealDeviceRecoveryCode } from '$lib/crypto/deviceRecoveryCode';
 import { resealMailPassword } from '$lib/mail/sealedMailPassword';
 import { resealMailLocalDrafts } from '$lib/mail/mailLocalDraft';
+import { resealMailLocalCopy } from '$lib/mail/mailLocalCopy';
+import { resealMailOutbox } from '$lib/mail/mailOutbox.svelte';
 import { resealAnswersDrafts } from '$lib/forms/answersDraft';
 import { getStorage, type IStorage, type SealedPayloadSwap, type SealedStore } from '$lib/db';
 import {
@@ -364,6 +366,17 @@ export async function moveRememberedMailPassword(
     await resealMailLocalDrafts(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
   } catch (e) {
     log(`[DEVICEKEY_CHANGE] ERROR: the kept mails were not re-sealed: ${String(e)}`);
+  }
+  // The device copy of the mailbox and the sends and actions owed to it (decision 14), same key.
+  try {
+    await resealMailLocalCopy(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the mailbox copy was not re-sealed: ${String(e)}`);
+  }
+  try {
+    await resealMailOutbox(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the owed mail sends were not re-sealed: ${String(e)}`);
   }
   // And the form answers kept while being typed (`forms/answersDraft.ts`).
   try {

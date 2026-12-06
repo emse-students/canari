@@ -6,6 +6,8 @@
  */
 import { MediaService, POSTER_CLAIM_WINDOW_MS, POSTER_PENDING_TTL_MS } from './media.service';
 import { clientRetentionClass } from './media.controller';
+import { memoryIndex } from './media-index-memory';
+import type { MediaIndex } from './media-index';
 
 const ALICE = 'alice';
 const BOB = 'bob';
@@ -26,13 +28,11 @@ type Entry = {
 function serviceWith(items: Record<string, Entry>): MediaService {
   const service = Object.create(MediaService.prototype) as MediaService;
   const internals = service as unknown as {
-    meta: { items: Record<string, Entry> };
+    meta: MediaIndex<Entry>;
     logger: { log: () => void; warn: () => void; debug: () => void };
-    persistMetadata: () => Promise<void>;
   };
-  internals.meta = { items };
+  internals.meta = memoryIndex(items);
   internals.logger = { log: () => {}, warn: () => {}, debug: () => {} };
-  internals.persistMetadata = () => Promise.resolve();
   return service;
 }
 
@@ -102,14 +102,14 @@ describe('releaseCalendarSheets', () => {
     expect((await service.releasePosters([id(1)])).refused).toEqual([id(1)]);
   });
 
-  it('lists the claimed calendar objects apart from the posters', () => {
+  it('lists the claimed calendar objects apart from the posters', async () => {
     const service = serviceWith({
       [id(1)]: upload({ retentionClass: 'calendar-sheet', claimedFor: SPACE }),
       [id(2)]: upload({ retentionClass: 'poster', claimedFor: 'booking' }),
       [id(3)]: upload(),
     });
-    expect(service.listCalendarSheets()).toEqual([{ mediaId: id(1), spaceId: SPACE }]);
-    expect(service.listPosters()).toEqual([{ mediaId: id(2), spaceId: 'booking' }]);
+    expect(await service.listCalendarSheets()).toEqual([{ mediaId: id(1), spaceId: SPACE }]);
+    expect(await service.listPosters()).toEqual([{ mediaId: id(2), spaceId: 'booking' }]);
   });
 });
 
@@ -136,6 +136,6 @@ describe('the calendar classes, the sweep, the erasure and the upload', () => {
 
   it('lets a client name the pending class at upload, never the claimed one', () => {
     expect(clientRetentionClass('calendar-sheet-pending')).toBe('calendar-sheet-pending');
-    expect(() => clientRetentionClass('calendar-sheet')).toThrow();
+    expect(() => clientRetentionClass('calendar-sheet')).toThrow('is not a client upload class');
   });
 });

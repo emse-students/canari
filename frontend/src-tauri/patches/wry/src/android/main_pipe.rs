@@ -127,12 +127,13 @@ pub fn first_activity_id() -> Option<ActivityId> {
 
 /// The WebView of an activity, or `None` when it has none - including when the activity is gone.
 ///
-/// CANARI PATCH (upstream on `dev` as tauri-apps/wry#1846, in no release yet): upstream `unwrap`s
-/// the activity lookup. `OnDestroy` removes the activity's proxy, but messages the tao thread queued
-/// for that activity before the destroy are still in the channel behind it; the next one (an `Eval`,
-/// typically) panicked here, inside the looper callback, where `ndk::utils::abort_on_panic` turns any
-/// panic into SIGABRT - Play's crash e3697bc4ad55d069ebb94d3d4a528c34. Every caller already reads
-/// `None` as "no WebView, nothing to do", which is exactly what a destroyed activity is.
+/// CANARI PATCH (the `None` half is upstream since 0.57.2, tauri-apps/wry#1846; the log is ours):
+/// upstream 0.57.1 `unwrap`ped the activity lookup. `OnDestroy` removes the activity's proxy, but
+/// messages the tao thread queued for that activity before the destroy are still in the channel
+/// behind it; the next one (an `Eval`, typically) panicked here, inside the looper callback, where
+/// `ndk::utils::abort_on_panic` turns any panic into SIGABRT - Play's crash
+/// e3697bc4ad55d069ebb94d3d4a528c34. Every caller already reads `None` as "no WebView, nothing to
+/// do", which is exactly what a destroyed activity is. Upstream's `?` answers it silently.
 ///
 /// The gone-activity branch logs ONCE per activity (`GONE_ACTIVITIES_LOGGED`): it is the evidence
 /// that a message really reached a destroyed activity, and one line says that as well as a hundred.
@@ -404,19 +405,12 @@ impl<'a> MainPipe<'a> {
           &[(&web_chrome_client).into()],
         )?;
 
-        // Add javascript interface (IPC)
+        // Ipc registers itself as `window.ipc`
         let ipc_class = find_class(&mut self.env, &activity, format!("{package}/Ipc"))?;
-        let ipc = self.env.new_object(
+        self.env.new_object(
           ipc_class,
           format!("(L{webview_class_name};L{client_class_name};)V"),
           &[(&webview).into(), (&webview_client).into()],
-        )?;
-        let ipc_str = self.env.new_string("ipc")?;
-        self.env.call_method(
-          &webview,
-          "addJavascriptInterface",
-          "(Ljava/lang/Object;Ljava/lang/String;)V",
-          &[(&ipc).into(), (&ipc_str).into()],
         )?;
 
         // Set content view

@@ -527,6 +527,33 @@ jobs:
           CORE_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
         run: node --run test -- picker-merging-duplicate.integration
 
+      # THE MEDIA INDEX ON POSTGRESQL (media-service migration 001, owner 2026-12-05): two replicas'
+      # sections ordered by one advisory lock, the `lock_timeout` refusal, the NULL row of a removal,
+      # the JSON index import. Its own tables, in a throwaway schema. The spec skips without its URL,
+      # so the run is read back and a skip fails the step.
+      - name: Media index against PostgreSQL
+        if: ${{ matrix.service == 'apps/media-service' }}
+        working-directory: ${{ matrix.service }}
+        env:
+          MEDIA_IT_DATABASE_URL: postgres://canari:boot-probe@localhost:5432/boot_probe
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/media-it.json"
+          node --run test -- --runInBand --testPathPatterns '\.integration\.spec\.ts$' --json --outputFile "$report"
+          on_disk="$(find src -name '*.integration.spec.ts' | wc -l)"
+          suites="$(jq '.numTotalTestSuites' "$report")"
+          tests="$(jq '.numTotalTests' "$report")"
+          skipped="$(jq '.numPendingTests + .numTodoTests' "$report")"
+          echo "on disk: $on_disk spec(s); jest ran $suites suite(s), $tests test(s), $skipped skipped"
+          if [ "$on_disk" -eq 0 ] || [ "$suites" -ne "$on_disk" ]; then
+            echo "::error::jest ran $suites integration suite(s) and $on_disk exist - the pattern no longer selects them all"
+            exit 1
+          fi
+          if [ "$tests" -eq 0 ] || [ "$skipped" -ne 0 ]; then
+            echo "::error::$skipped integration test(s) skipped - with the database set, a skip means a spec did not run"
+            exit 1
+          fi
+
   # =================================================================================================
   # SOCIAL-SERVICE AGAINST A REAL POSTGRESQL
   # =================================================================================================

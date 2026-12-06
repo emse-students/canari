@@ -15,15 +15,15 @@ name = "mines_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
-tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
 # EXACT, and PATCHED (`[patch.crates-io]` below). Not used by name: Tauri pulls wry in, and this pin
 # exists only to hold the vendored fork in place - without it a newer registry release out-resolves
 # the path patch and the app builds without the CANARI PATCH hunks, silently. Watched by
 # `.github/scripts/vendored-upstream-report.sh`.
-wry = "=0.57.1"
+wry = "=0.58.2"
 tauri-plugin-localhost = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2.7"
@@ -39,16 +39,16 @@ tauri-plugin-customtabs = { path = "plugins/tauri-plugin-customtabs" }
 tauri-plugin-gallery = { path = "plugins/tauri-plugin-gallery" }
 # Account restore on a new Android phone (WP-RESTORE-1): Android only, iOS answers Unsupported.
 tauri-plugin-restore = { path = "plugins/tauri-plugin-restore" }
-tauri-plugin-http = { version = "2.8", default-features = false, features = ["rustls-tls"] }
+tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls"] }
 tauri-plugin-deep-link = "2"
-tauri-plugin-fs = "2"
+tauri-plugin-fs = "2.8"
 # EXACT, and PATCHED (`[patch.crates-io]` below): the iOS photo picker's copies, one directory each.
-tauri-plugin-dialog = "=2.8.3"
+tauri-plugin-dialog = "=2.9.0"
 # EXACT, and PATCHED (`[patch.crates-io]` below): the app supplies the TCP connect. The vendored
 # patch (`patches/tauri-plugin-websocket`) makes `Builder::new` TAKE the connector and removes
 # `init()` and `Default`; an unpatched upstream `Builder::new` takes no argument, so the app's
 # `Builder::new(happy_eyeballs::tcp_connector())` fails to COMPILE rather than install silently.
-tauri-plugin-websocket = "=2.5.0"
+tauri-plugin-websocket = "=2.5.1"
 tauri-plugin-log = "2"
 tauri-plugin-store = "2.5"
 tauri-plugin-os = "2"
@@ -86,7 +86,7 @@ tauri-plugin-keystore = { path = "patches/tauri-plugin-keystore" }
 # (the bar takes no touch under the guided tour's backdrop) - the `CANARI PATCH` hunks in
 # `ios/Sources` and `src/`; everything else is the published crate, unchanged.
 tauri-plugin-system-components = { path = "patches/tauri-plugin-system-components" }
-# tauri-plugin-websocket 2.5.0 connects through `tokio-tungstenite`'s `TcpStream::connect`, which
+# tauri-plugin-websocket 2.5.1 connects through `tokio-tungstenite`'s `TcpStream::connect`, which
 # tries the resolved addresses IN TURN: on a network handing out an IPv6 that routes nowhere, the
 # chat socket waited 20 s on IPv6 before trying IPv4 and missed the page's 15 s deadline every time
 # (CALL-WS-V6, 2026-10-20). The local patch makes `Builder::new` REQUIRE a TCP connector, through
@@ -96,7 +96,7 @@ tauri-plugin-system-components = { path = "patches/tauri-plugin-system-component
 # object `{ kind: "connect", message }` so the page never reads a sentence - the `CANARI PATCH` hunks in `src/lib.rs`;
 # everything else is the published crate. A vendored fork: an upstream release is rebased by hand.
 tauri-plugin-websocket = { path = "patches/tauri-plugin-websocket" }
-# wry 0.57.1's Android main pipe (the channel every WebView call crosses to the main thread) can
+# wry 0.58.2's Android main pipe (the channel every WebView call crosses to the main thread) can
 # DEADLOCK the main thread - a bounded channel the main thread both sends into (`onWebviewDestroy`)
 # and alone drains (Play ANR f51255a5...) - and ABORT the process on a message for a destroyed
 # activity (Play crash e3697bc4...). The local patch makes the channel unbounded, its wake pipe's
@@ -107,7 +107,7 @@ tauri-plugin-websocket = { path = "patches/tauri-plugin-websocket" }
 # deleted when a release carries the main-pipe fixes; it stays as a re-applied template patch.
 # Everything else is the published crate. Why: docs/wiki/frontend/mobile.md#wry-main-pipe-patch.
 wry = { path = "patches/wry" }
-# tauri-plugin-dialog 2.8.3's iOS PHPicker copied every pick to `<caches>/<file name>` after deleting
+# tauri-plugin-dialog 2.9.0's iOS PHPicker copied every pick to `<caches>/<file name>` after deleting
 # whatever held that name, and appended the results from several threads at once: a pick of 11 gave
 # 3 files and 8 "No such file" (2026-11-18). The local patch gives each copy a directory of its own
 # and serialises the shared state - the `CANARI PATCH` hunks in `ios/Sources`; everything else is the
@@ -139,14 +139,11 @@ bench-observables = []
 [dev-dependencies]
 # Paused clock for the Happy Eyeballs race tests: virtual time, never the wall clock.
 tokio = { version = "1.0", features = ["test-util", "macros", "rt"] }
-
 # The mock runtime, so a command is tested through Tauri's own IPC with the body a platform really
-# delivers (`mail_socket.rs`: Android's JSON body, never a raw one). Not on Windows: a test binary
-# that builds a mock app links comctl32's subclassing calls, and the lib's test harness carries no
-# Common-Controls v6 manifest (tauri-build embeds it in the bins only), so it fails to LOAD
-# (STATUS_ENTRYPOINT_NOT_FOUND). The Linux CI job runs them.
-[target.'cfg(not(windows))'.dev-dependencies]
-tauri = { version = "2.12", features = ["test"] }
+# delivers (`mail_socket.rs`: Android's JSON body, never a raw one). On every host since tauri-build
+# 2.8 links the Common-Controls v6 manifest into test targets too: before it, a Windows test binary
+# that built a mock app failed to LOAD (STATUS_ENTRYPOINT_NOT_FOUND), so these ran on Linux only.
+tauri = { version = "2.13", features = ["test"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }

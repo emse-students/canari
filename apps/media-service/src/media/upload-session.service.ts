@@ -252,7 +252,7 @@ export class UploadSessionService {
   ): Promise<{ uploadId: string; partBytes: number; totalParts: number; expiresAt: number }> {
     // Nothing staged, nothing reserved for an erased owner's old credential (`issuedAt`, the token's
     // mint): its `complete` would be refused anyway. A person who came back opens sessions as anyone.
-    this.media.assertOwnerNotErased(ownerId, issuedAt, 'upload session init');
+    await this.media.assertOwnerNotErased(ownerId, issuedAt, 'upload session init');
     await this.ensureLoaded();
     const { totalBytes, partBytes } = input;
     if (!Number.isSafeInteger(totalBytes) || (totalBytes as number) <= 0) {
@@ -281,46 +281,22 @@ export class UploadSessionService {
     // header and is only held to its tag (`declaredBlobShape`).
     const shape = declaredBlobShape(input.encoding, input.header, total);
 
-    // Sessions past their window free their staging and reservation now, not at the next sweep.
+    // Throws the 429 of the daily budget; nothing is staged yet when it does. Reserved FIRST because
+    // it is the one await (the index is read in a section): the open-session judgement below and the
+    // registration of this session then stay one synchronous run, so two concurrent inits from one
+    // member cannot both pass the cap. A refusal below gives the reservation back.
+    // Sessions past their window free their staging and reservation now, not at the next sweep -
+    // before the budget is judged, as they always were.
     const expiring = this.disposeExpired();
-    let open = 0;
-    let staged = 0;
-    let ownerStaged = 0;
-    for (const s of this.sessions.values()) {
-      if (s.completed || expiring.has(s)) continue;
-      staged += s.totalBytes;
-      if (s.ownerId === ownerId) {
-        open += 1;
-        ownerStaged += s.totalBytes;
-      }
+    const release = await this.media.reserveUploadBudget(input.retentionClass, ownerId, total);
+    try {
+      this.judgeOpenSessionCaps(ownerId, total, expiring);
+    } catch (err) {
+      release();
+      throw err;
     }
-    if (ownerStaged + total > this.maxOwnerStagedBytes) {
-      this.logger.warn(
-        `Upload session refused for ${ownerId}: ${ownerStaged} bytes already declared, ${total} more over ${this.maxOwnerStagedBytes}`
-      );
-      throw new HttpException(
-        'Too many bytes in open upload sessions, finish or cancel one first',
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-    if (open >= this.maxOpenPerOwner) {
-      this.logger.warn(`Upload session refused for ${ownerId}: ${open} sessions already open`);
-      throw new HttpException(
-        `Too many open upload sessions (max ${this.maxOpenPerOwner})`,
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-    if (staged + total > this.maxStagedBytes) {
-      this.logger.warn(`Upload session refused for ${ownerId}: staging budget exhausted`);
-      throw new HttpException(
-        'Upload staging is full, try again later',
-        HttpStatus.TOO_MANY_REQUESTS
-      );
-    }
-
-    // Throws the 429 of the daily budget; nothing is staged yet when it does.
-    const release = this.media.reserveUploadBudget(input.retentionClass, ownerId, total);
     const id = uuidv4();
+
     const now = Date.now();
     const session: Session = {
       id,
@@ -556,7 +532,7 @@ export class UploadSessionService {
       const session = await this.require(ownerId, id);
       // WHAT THIS UPLOAD DATES FROM: the token's mint AND the session's opening. A session opened
       // before an erasure stays the erased owner's, whoever's fresh token completes it.
-      this.media.assertOwnerNotErased(
+      await this.media.assertOwnerNotErased(
         ownerId,
         issuedAt,
         'upload session complete',
@@ -798,7 +774,7 @@ export class UploadSessionService {
         completing: false,
       };
       if (!session.completed) {
-        session.release = this.media.reserveUploadBudget(
+        session.release = await this.media.reserveUploadBudget(
           session.retentionClass,
           session.ownerId,
           session.totalBytes,
@@ -861,6 +837,50 @@ export class UploadSessionService {
   }
 
   /**
+   * The open-session caps of {@link init}, judged on this process's sessions (synchronous: the
+   * caller registers the session in the same run). `expiring`: the sessions being disposed, which
+   * count for nothing.
+   *
+   * @throws HttpException 429 when the member or the staging area is over a cap
+   */
+  private judgeOpenSessionCaps(ownerId: string, total: number, expiring: Set<Session>): void {
+    let open = 0;
+    let staged = 0;
+    let ownerStaged = 0;
+    for (const s of this.sessions.values()) {
+      if (s.completed || expiring.has(s)) continue;
+      staged += s.totalBytes;
+      if (s.ownerId === ownerId) {
+        open += 1;
+        ownerStaged += s.totalBytes;
+      }
+    }
+    if (ownerStaged + total > this.maxOwnerStagedBytes) {
+      this.logger.warn(
+        `Upload session refused for ${ownerId}: ${ownerStaged} bytes already declared, ${total} more over ${this.maxOwnerStagedBytes}`
+      );
+      throw new HttpException(
+        'Too many bytes in open upload sessions, finish or cancel one first',
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    if (open >= this.maxOpenPerOwner) {
+      this.logger.warn(`Upload session refused for ${ownerId}: ${open} sessions already open`);
+      throw new HttpException(
+        `Too many open upload sessions (max ${this.maxOpenPerOwner})`,
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    if (staged + total > this.maxStagedBytes) {
+      this.logger.warn(`Upload session refused for ${ownerId}: staging budget exhausted`);
+      throw new HttpException(
+        'Upload staging is full, try again later',
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+  }
+
+  /**
    * Starts the disposal of every expired session WITHOUT waiting: one behind a long `complete` must
    * not hold every other member's `init`. Returns the sessions it is disposing, so the caller does
    * not count them against its caps.
@@ -905,7 +925,11 @@ export class UploadSessionService {
       await this.removeFiles(session.id);
     }
     const stored = session.intendedMediaId;
-    if ((why === 'erased' || why === 'refused') && stored && !this.media.hasIndexEntry(stored)) {
+    if (
+      (why === 'erased' || why === 'refused') &&
+      stored &&
+      !(await this.media.hasIndexEntry(stored))
+    ) {
       await this.media.discardRefusedObject(stored, `upload session ${session.id} ${why}`);
     }
     this.logger.log(`Upload session ${session.id} ${why}`);
