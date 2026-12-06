@@ -49,6 +49,83 @@ already-cached media while every newly received image 401'd - a bug that reads a
 appears after a reload", because a reload is what mints a fresh token. `authToken` still travels as
 a prop, but only as a signal that the session is authenticated.
 
+### Loading order: what the gate decides when a conversation scrolls (2026-12-06)
+
+Owner, 2026-12-06: *"when I scroll back up a conversation, the media load one after the other, not in
+parallel, so videos slow things down a lot."* Branch `perf/media-load-priority`. Compatible with the
+cache reform ([retention decision](../decisions/media-retention-2026-12-06.md)): nothing here touches
+what the Cache API holds or evicts, only WHEN a missing object is asked for.
+
+**What the code did (read 2026-12-06).**
+
+- One gate for every media byte, `mediaRequestGate` (`utils/requestGate.ts`): three slots, FIRST COME
+  FIRST SERVED in two lanes (foreground, background). Nothing knew a row's distance from the screen or
+  a body's size, so three clips asked first held every slot while the photos on screen waited.
+- **The slot was released at the response HEAD** (the gated task returned the live `Response`, the
+  body was read by the caller afterwards). The cap therefore bounded response heads, not transfers.
+  And the server builds the whole object in memory before sending a head (`MediaController.download`,
+  `readStreamToBuffer`), so the head of a video arrives after the server has read all of it: the
+  waiting the owner sees is that, serial in the gate, followed by bodies that all stream together.
+- A chat row asks once it is near the viewport (`nearViewport`, 400 px, ONE-SHOT, never "leaves"), for
+  images AND videos, and a chat video is downloaded WHOLE (`downloadAndDecrypt` -> whole ciphertext ->
+  whole decrypt) before it plays; only a post's inline video streams through MSE. A chat video has no
+  poster: its placeholder is the sender's ThumbHash.
+- An abort already worked: a row torn down while queued never asks, and a load nobody holds is stopped
+  on the wire (`SharedLoad`, 2026-11-11). But a row that merely scrolled far away was never torn down,
+  so its request stayed.
+- **Decryption is not the serial bottleneck.** `crypto.subtle.decrypt` is asynchronous and runs off the
+  main thread, and the segmented format decrypts segment by segment (`decryptSegmentedMediaBuffer`),
+  yielding between segments. It is bounded by the number of bodies in flight, which the gate now bounds.
+  No worker was added: the single-block path is one `decrypt` call per object.
+
+**The design (built).**
+
+| Rule | Where |
+| --- | --- |
+| The next free slot goes to: VISIBLE rows, then SMALL bodies before LARGE ones, then the NEAREST row, then the smallest body, then the first asked (`compareWaiters`, pure) | `requestGate.ts` |
+| The distance is read WHEN A SLOT FREES (`LoadHint.distance`, a function over `getBoundingClientRect`), so a row the reader scrolled to jumps the queue: an event-driven read, no timer, no re-sort on scroll | `mediaLoadPolicy.ts` `elementDistance`, `MessageBubble.rowDistance` |
+| Two classes that do not share slots: 3 small, 1 large (`new RequestGate(4, 1)`); a large body is a video, or anything of 2 MiB and over. A photo never waits for a clip, and a clip is never starved by photos | `mediaRequestGate`, `LARGE_BODY_BYTES` |
+| The slot is held to the LAST BYTE of the body on the whole-blob paths (`requestMedia` reads inside the slot), so the bounds are bounds on transfers | `mediaBlobCache.ts` |
+| **A body that goes silent frees its slot**: the body read is under a PROGRESS deadline (30 s of silence, re-armed on every chunk, so a slow transfer that keeps delivering is never cut). Past it the read is cancelled, logged with the bytes that came, and fails as `BodyInterruptedError` (the MLS client's type, `mls-client/progressDeadline.ts`) wrapped as `MediaUnreachableError`: the row shows "unreachable" with its retry. The ranged rest of a held head goes through the slot under the same deadline | `mediaBodyReader.ts` |
+| A class of ONE slot (the large lane) leaves no slot free to the foreground, so a background task of that class (a prefetched picture of 2 MiB or more) is admitted; classes of several keep one slot free. Each class is picked on its own: a background small task never waits behind a foreground large one that only waits for its class. The distance of each queued row is read ONCE per hand-over, the scroll root once per row | `requestGate.ts`, `MessageBubble.rowDistance` |
+| A video over 6 MiB is NOT downloaded because it came near: the frame shows its size and a play button, and the tap asks. A video the device already holds (decrypted in memory, or its ciphertext in the cache) loads at once; small videos, photos, audio and files load as before | `shouldAutoLoadMedia`, `isMediaHeldLocally`, `MessageMediaRenderer` |
+| A row that goes beyond the exit edge (1200 px) with its bytes still on the way is abandoned (dropped from the queue, or stopped on the wire); coming back asks again. A finished media stays in place | `MessageBubble` `onLeave`, `nearViewport` two-way mode |
+
+The 6 MiB, the 2 MiB, 4 and 1 are Canari's own choices, not measurements: wrong, they cost a tap or a
+little throughput, never a wrong answer. Reels, heads and the segmented reader keep their own lanes and
+hints (none: first come, as before).
+
+**Measured, on a synthetic link** (`requestGate.scrollback.test.ts`, virtual time; a 4 MB/s link shared
+equally by the bodies in transfer, 50 ms head, three clips of 30, 20 and 12 MB and 14 photos of 0.4 MB,
+the first six rows on screen): the old gate shows the photos on screen after 1.60 s and everything
+after 16.95 s; the scheduler after 0.90 s and 17.05 s; with the big clips waiting for a tap, 0.70 s and
+1.65 s. The model has no real link, no server buffering and no HTTP/2: it shows the direction and the
+bounds, and the reading on a phone is owed ([backlog](../backlog.d/reading-owed-media-load-priority-on-a-phone.md)).
+
+**What the others do (benchmark, 2026-12-06).**
+
+| Service | Behaviour | Source |
+| --- | --- | --- |
+| Telegram | Automatic download is set per connection (mobile, Wi-Fi, roaming), per chat type, per media type and per file SIZE; an item over the limit needs a tap. Defaults are not fixed and change remotely. The default size limits were NOT found | [Telegram blog, autoplay and automatic downloads](https://telegram.org/blog/autoplay) |
+| WhatsApp | Auto-download per media type (photos, audio, video, documents) and per connection | [help: configure auto-download](https://whatsapp.com/faq/en/iphone/28041114) (page text not retrieved; from search summaries) |
+| Signal | Per attachment type (images, audio, video, documents) and per connection; voice messages, view-once media and stickers under 100 kB always download; downloads pause during a call | [support: media auto-download](https://support.signal.org/hc/articles/360056044831) (from a search summary) |
+
+None of the three was verified to show a small thumbnail first and the full video only on tap; that is
+a common pattern, UNSOURCED here. The ThumbHash placeholder is Canari's thumbnail; a chat video has no
+real poster frame, so a poster before the body is a possible next step, not built.
+
+| Platform fact | Source |
+| --- | --- |
+| Fetch Priority: `fetchpriority` on `img`/`link`/`script`, and a `priority` option on `fetch()` (`high`, `low`, `auto`); a `fetch()` defaults to high | [web.dev Fetch Priority](https://web.dev/articles/fetch-priority) |
+| HTTP/2 stream priority signalling is deprecated in RFC 9113; RFC 9218 replaces it and notes many servers did not act on the old signals | [RFC 9113](https://datatracker.ietf.org/doc/html/rfc9113), [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218) |
+| `IntersectionObserver` `rootMargin` grows the root's area (default 0) | MDN, recalled, NOT fetched this session |
+| Six connections per host on HTTP/1.1 is a browser convention, not a standard | recalled, UNSOURCED here |
+
+**Why not the Fetch `priority` option.** It is a hint to the browser's own scheduler between requests
+already issued; Canari's problem is which request to ISSUE next and whether to issue it at all (a
+queue of intents, not of requests), and a hint cannot hold back a video. The gate decides the order,
+the hint could later be added on the `fetch()` as a refinement (`low` for large bodies); not measured.
+
 ### What the service asks of a bearer token (2026-11-12)
 
 One function reads it, `subjectOfAccessToken` (`src/media/access-token.ts`), with the checks
@@ -483,7 +560,7 @@ class and age; the run summary counts per class and names each class's window; a
 500 objects and says so when it stops there.
 
 **The 500 is a ceiling because the sweep is SINGLE-FLIGHT (review of #1744).** Boot, the interval
-and - until then - every `download`/`downloadRange`/`downloadPublic` each started their own run, so
+and - until then - every `download`/`openDownload`/`downloadPublic` each started their own run, so
 N overlapping callers could delete N x 500 objects, and every read waited for a whole sweep to learn
 whether ITS object was due. Now `purgeExpiredMedia` hands a caller arriving mid-run the run in flight
 (`sweeping`), and the download paths call none of it: `expireIfDue` judges the requested entry alone
@@ -884,6 +961,44 @@ not one metadata write per megabyte. The streaming client REFUSES a `200` to a r
 nginx `location /api/media` passes `Range` and a `206` through untouched. Parser: `byte-range.ts`;
 tests: `byte-range.spec.ts`, `media.service.range.spec.ts`.
 
+### The download STREAMS: the head leaves before the object is read (2026-12-06)
+
+`GET /api/media/:id` used to read the whole object into memory (`readStreamToBuffer`) before a byte of
+the answer left: the client saw no response head until the server had read the ENTIRE file, and a 40 MB
+video was resident per concurrent reader. It is the server half of the owner's slow scroll-back
+([loading order](#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)): the
+client's gate slot used to be held for that whole server read.
+
+- `MediaService.openDownload` (it replaced `downloadRange`) judges the entry exactly as before (form
+  file refused, purge tombstone, `Range` parse) and returns an OPENED store stream plus `size`,
+  `length` and the part - nothing is buffered. The whole object's length comes from the store's own stat
+  (`StorageService.size`), which is what `Content-Length` and `Content-Range` now carry.
+- The controller sets the headers, calls `flushHeaders()` and `pipeline`s the store stream into the
+  response. `pipeline`, not `pipe`: a client that hangs up destroys BOTH ends, so the store's socket is
+  released instead of being drained for nobody (the reason is the live segments' above). A hang-up is a
+  `debug` line, any other stream failure after the head a `warn`; the client sees a truncated body, which
+  its progress deadline types ([loading order](#loading-order-what-the-gate-decides-when-a-conversation-scrolls-2026-12-06)).
+  A `HEAD` destroys the store stream unread.
+- **Integrity: nothing had to move.** The download computed no hash or checksum over the buffer: a blob
+  is ciphertext whose integrity is AES-GCM's (single tag, or one per segment), checked by the READER,
+  and its byte length was the buffer's length, now the store's. Nothing here needs the whole body, so
+  nothing is buffered for any case on this route.
+- **A stream with no reader is never left waiting.** The access is recorded BEFORE the store is opened,
+  so no `await` sits between the open and the controller's `pipeline`; and `guardOpenedStream` gives the
+  stream an `error` listener at once, so a store reset in that gap is a logged `warn`, not an uncaught
+  event that ends the process (review of #4529). A stream already failed when the controller gets it
+  answers `502` (nothing was sent), and one that fails MID-BODY destroys the response (the client's body
+  fails, never a clean end) with exactly one `warn`.
+- **The access clock moves at OPENING** (it moved after the full read): an opening is an access, a
+  client that hangs up mid-body still opened the object, and a part still counts only from byte 0.
+- Still buffered, deliberately: `download` (the internal form-file route, plaintext capped at
+  `FORM_FILE_MAX_BYTES`) and `downloadPublic` (a 512 px avatar the controller sets headers on and
+  sniffs); both are small and are not the owner's report.
+- Tests: `media.controller.download-stream.spec.ts` (a real HTTP server and the real handler with a
+  controllable store stream: head before the end, `206` + `Content-Range`, `HEAD`, hang-up releases the
+  store stream - each with a mutation), `media.service.range.spec.ts` (the same cases through
+  `openDownload`).
+
 ### The writer flip - ON since 2026-10-05
 
 `SEGMENTED_MEDIA_WRITER_ENABLED` is `true` (user's go, 2026-10-05: `minClientVersion` `1.0.0`, both
@@ -1178,7 +1293,7 @@ an `error` on its checked-out client: it is listened to, logged at ERROR, and th
 on release, so it fails that one section and never the process. Locally and in CI the migration files
 are applied under the same lock, so two replicas booting at once apply them one after the other.
 
-**A read is ONE section, and its access clock cannot fail it.** `download` and `downloadRange` judge
+**A read is ONE section, and its access clock cannot fail it.** `download` and `openDownload` judge
 their own entry's expiry and read it in a single section (`judgeOwnEntry`), and move the access clock
 after the bytes are served in a second (`recordAccess`). That second section failing is an ERROR line,
 never a 500 over bytes the member already has; and an entry removed or tombstoned while the bytes were
@@ -1326,7 +1441,7 @@ holds what is in flight; one statement, below), never as a seq delta, and its ro
 so it needs no removal rows and no reap. **Only a section that asks reads it** -
 `meta.section(body, { ledger: true })`: the budget checks, `admitUploader`, the chat hold's charge
 and the sweep's trim of the erased-owner records (review of #4500). Every other section - every
-download, `downloadRange`, `downloadPublic`, the access clock - reads neither the ledger nor
+download, `openDownload`, `downloadPublic`, the access clock - reads neither the ledger nor
 `pg_locks`, and `ledgerRows` / `reserve` THROW (`LedgerNotLoadedError`) in a section that did not ask,
 so a check that forgot the option is a failed call, never a judgement on an empty ledger. A section
 with releases pending reads it too (below). A release needs no read: a section that only releases

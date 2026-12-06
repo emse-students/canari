@@ -5,6 +5,8 @@
   import { m } from '$lib/paraglide/messages';
   import { MediaService } from '$lib/media';
   import { releaseDecryptedMediaBlobUrl } from '$lib/utils/mediaBlobCache';
+  import { elementDistance, shouldAutoLoadMedia } from '$lib/utils/mediaLoadPolicy';
+  import { scrollRoot } from '$lib/actions/nearViewport';
   import { createTapDisambiguator, tapBelongsToInnerControl } from '$lib/utils/tapDisambiguator';
   import {
     logMediaFailure,
@@ -913,6 +915,30 @@
   let isNearViewport = $state(false);
 
   /**
+   * A BIG VIDEO WAITS FOR THE READER (`shouldAutoLoadMedia`): `videoDeferred` says the row is near and
+   * holds back, `videoRequested` is the tap (or the discovery that the device already holds it).
+   * Scrolling a long history used to download every clip it passed, whole, at the price of the
+   * photos beside them.
+   */
+  let videoRequested = $state(false);
+  let videoDeferred = $state(false);
+
+  /**
+   * How far this row is from the screen, read by the gate each time a slot frees - never cached, so
+   * a row scrolled to is served before the one scrolled away from. The row is found by its one
+   * `msg-<id>` element.
+   */
+  let distanceRoot: { el: Element; root: HTMLElement | null } | null = null;
+  function rowDistance(): number {
+    const el = document.getElementById(`msg-${untrack(() => messageId)}`);
+    // No element is not "visible": a row that cannot be found is not one the reader is looking at.
+    if (!el) return Number.POSITIVE_INFINITY;
+    // The scroll root is looked up once per element: it is a walk of computed styles.
+    if (distanceRoot?.el !== el) distanceRoot = { el, root: scrollRoot(el as HTMLElement) };
+    return elementDistance(el, distanceRoot.root);
+  }
+
+  /**
    * An attachment of mine that has not finished uploading: its ref has no `mediaId` yet and the
    * outbox still owns it. The outbox's own view while it runs; `queued` (`waiting` only when the link is
    * known down) when it has none (a reload brought the queued row back, or its turn has not come). A message that FAILED for good
@@ -1061,6 +1087,20 @@
     // Read untracked: the ref of THIS blob, whichever re-parse of the content produced it.
     const ref = untrack(() => mediaRef);
     if (!ref) return;
+
+    if (!videoRequested && !shouldAutoLoadMedia(ref, false)) {
+      // A clip over the auto-load size: nothing is asked of the network unless the device holds it.
+      videoDeferred = true;
+      let stale = false;
+      Log.d('MESSAGE', `media ${mediaBlobId.slice(0, 8)}: big video waits for a tap`);
+      void new MediaService().isHeldLocally(ref).then((held) => {
+        if (!stale && held) videoRequested = true;
+      });
+      return () => {
+        stale = true;
+      };
+    }
+    videoDeferred = false;
     // `messageId` is read UNTRACKED, and that is the whole fix of "a reaction restarts a voice note":
     // the thread passes it as a getter over its `msg` derived, and a reaction replaces the message
     // OBJECT (`{ ...msg, reactions }`, `handleAddReaction`), so a tracked read re-ran this effect
@@ -1075,7 +1115,7 @@
     const abort = new AbortController();
 
     new MediaService()
-      .downloadAndDecrypt(ref, abort.signal)
+      .downloadAndDecrypt(ref, abort.signal, rowDistance)
       .then((url) => {
         if (destroyed) {
           releaseDecryptedMediaBlobUrl(ref);
@@ -1388,6 +1428,14 @@
                     ? (at, openedFrom) => onReelPurged(messageId, at, openedFrom)
                     : undefined}
                   onNear={() => (isNearViewport = true)}
+                  onLeave={() => {
+                    // Gone far from the screen with the bytes still on the way: abandon them (dropped
+                    // from the queue, or stopped on the wire); coming back asks again, and a finished
+                    // media stays put.
+                    if (!blobUrl) isNearViewport = false;
+                  }}
+                  {videoDeferred}
+                  onLoadVideo={() => (videoRequested = true)}
                   onActions={isMobile && !isDeleted ? openActionsFromVideo : undefined}
                   {upload}
                   uploadFailed={uploadFailed || retiredForGroup}

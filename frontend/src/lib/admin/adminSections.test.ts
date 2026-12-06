@@ -1,9 +1,10 @@
 /**
  * THE HUB AND THE GUARD READ ONE TABLE: a page a tier cannot open is neither LISTED nor REACHABLE.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { adminHubGroups, adminTrail, mayOpenAdminPath, type AdminTiers } from './adminSections';
 import { parseTab, tabUrl } from '$lib/navigation/tabQuery';
+import { setLocale } from '$lib/paraglide/runtime';
 
 const NONE: AdminTiers = {
   isGlobalAdmin: false,
@@ -18,24 +19,14 @@ const GLOBAL: AdminTiers = {
   isEventValidator: true,
 };
 
-/** Every admin page the app has, as the filesystem names them. */
-const ADMIN_PAGES = [
-  'agenda',
-  'alumni-duplicates',
-  'carte',
-  'cercle',
-  'database',
-  'legacy-cotisations',
-  'moderation',
-  'platform',
-  'profile-corrections',
-  'read-access',
-  'spaces',
-  'status',
-  'storage',
-  'usage',
-  'users',
-].map((p) => `/admin/${p}`);
+/**
+ * Every admin page the app has, as the filesystem names them: each `routes/admin/<name>/+page.svelte`
+ * (a page added without an entry in the registry fails here, not in production).
+ */
+const ADMIN_PAGES = Object.keys(import.meta.glob('/src/routes/admin/*/+page.svelte'))
+  .map((file) => file.split('/')[4])
+  .map((p) => `/admin/${p}`)
+  .sort();
 
 const TIERS: Record<string, AdminTiers> = {
   none: NONE,
@@ -91,13 +82,52 @@ describe('admin sections', () => {
 
   it('builds Admin > Group > Page with every crumb a link, and one more below the carte', () => {
     const trail = adminTrail('/admin/moderation', 'Admin')!;
-    expect(trail.map((c) => c.href)).toEqual([
-      '/admin',
-      '/admin#group-moderation',
-      '/admin/moderation',
-    ]);
+    expect(trail.map((c) => c.href)).toEqual(['/admin', '/admin#group-todo', '/admin/moderation']);
     expect(adminTrail('/admin/carte/42', 'Admin')).toHaveLength(4);
     expect(adminTrail('/admin', 'Admin')).toBeUndefined();
+  });
+});
+
+describe('every row is homogeneous (owner, 2026-12-06)', () => {
+  const rowsIn = (locale: 'fr' | 'en') => {
+    setLocale(locale, { reload: false });
+    return adminHubGroups(GLOBAL).flatMap((g) => g.rows.map((r) => ({ g: g.label, ...r })));
+  };
+  afterEach(() => setLocale('fr', { reload: false }));
+
+  for (const locale of ['fr', 'en'] as const) {
+    it(`${locale}: every group, title and subtitle is a real sentence, with no final period`, () => {
+      const groups = adminHubGroups(GLOBAL);
+      setLocale(locale, { reload: false });
+      for (const g of adminHubGroups(GLOBAL)) expect(g.label.trim(), g.key).not.toBe('');
+      expect(groups.length).toBeGreaterThan(0);
+      for (const r of rowsIn(locale)) {
+        expect(r.label.trim(), `${r.key} title`).not.toBe('');
+        expect(r.summary?.trim(), `${r.key} subtitle`).toBeTruthy();
+        // A missing message renders as its own key: snake_case with no space.
+        expect(r.label, `${r.key} title`).toMatch(/[ A-Za-zÀ-ÿ]/);
+        expect(r.label, `${r.key} title is a key`).not.toMatch(/^[a-z]+(_[a-z0-9]+)+$/);
+        expect(r.summary, `${r.key} subtitle is a key`).not.toMatch(/^[a-z]+(_[a-z0-9]+)+$/);
+        expect(r.summary, `${r.key} subtitle ends with a period`).not.toMatch(/[.]$/);
+        expect(r.summary, `${r.key} subtitle is a raw ampersand title`).not.toMatch(/ & /);
+        expect(r.label, `${r.key} title has a raw ampersand`).not.toMatch(/ & /);
+      }
+    });
+  }
+
+  it('the two locales say different things (a missing translation would repeat the other)', () => {
+    const fr = rowsIn('fr');
+    const en = rowsIn('en');
+    for (const [i, row] of fr.entries()) {
+      expect(en[i].summary, `${row.key} subtitle`).not.toBe(row.summary);
+    }
+  });
+
+  it.each(['fr', 'en'] as const)('keeps jargon out of the %s titles and subtitles', (locale) => {
+    for (const r of rowsIn(locale)) {
+      const text = `${r.label} ${r.summary}`;
+      expect(text, r.key).not.toMatch(/websocket|redis|adminer|legacy/i);
+    }
   });
 });
 

@@ -66,7 +66,7 @@ export interface FixedPopoverPosition {
 const MIN_USEFUL_HEIGHT = 160;
 
 /** Default minimum viewport margin in px - callers sizing content to the room read it here. */
-export const POPOVER_MARGIN = 8;
+const POPOVER_MARGIN = 8;
 
 /**
  * Computes viewport-safe fixed coordinates for a popover panel.

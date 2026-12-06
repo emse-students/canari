@@ -12,6 +12,13 @@ import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { User } from './entities/user.entity';
+import { AdminFlagChange } from './entities/admin-flag-change.entity';
+import {
+  decodeJournalCursor,
+  encodeJournalCursor,
+  type AdminFlagJournalPage,
+  type AdminFlagJournalRow,
+} from './admin-flag-journal';
 import { readSchoolMail } from './mail-class';
 import { schoolMailDigestOf } from './school-mail-digest';
 import {
@@ -526,12 +533,67 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Sets or clears the admin flag on a user: ONE `UPDATE` of that column and nothing else, so no
-   * other write can carry a stale copy of it back, and a row that is gone answers 404.
+   * Sets or clears the admin flag on a user: ONE `UPDATE` of that column and the journal row that
+   * says who did it, in ONE transaction - so a row of the journal exists exactly when the flag
+   * changed, and a row that is gone answers 404 and journals nothing.
+   *
+   * No other write can carry a stale copy of the column back (a column `UPDATE`, never a `save`).
+   * The journal is owner decision 3 of 2026-12-06 (docs/wiki/decisions/owner-decisions-of-2026-12-06-admin-people.md);
+   * `actorId` is the admin the route authenticated.
    */
-  async setAdmin(targetId: string, admin: boolean): Promise<void> {
-    this.logger.log(`[ADMIN] user=${targetId.slice(0, 8)} admin=${admin}`);
-    await updateUserColumns(this.userRepository, targetId, { admin }, 'admin.set', this.logger);
+  async setAdmin(targetId: string, admin: boolean, actorId: string): Promise<void> {
+    this.logger.log(
+      `[ADMIN] user=${targetId.slice(0, 8)} admin=${admin} by=${actorId.slice(0, 8)}`
+    );
+    await this.dataSource.transaction(async (manager) => {
+      await updateUserColumns(
+        manager.getRepository(User),
+        targetId,
+        { admin },
+        'admin.set',
+        this.logger
+      );
+      await manager.insert(AdminFlagChange, {
+        actorId,
+        targetId,
+        action: admin ? 'granted' : 'removed',
+      });
+    });
+  }
+
+  /**
+   * One page of the journal of platform-admin grants and removals, newest first, ordered and paged
+   * on `(at, id)` like the catalogue (`/admin/spaces`): a page costs the same at any depth and a row
+   * written meanwhile never shifts the next one. `limit` defaults to 50, at most 200; `cursor` is the
+   * previous page's `next`. The time is read as text at microsecond precision, because a JavaScript
+   * date keeps milliseconds and a cursor rounded that way would skip or repeat rows.
+   */
+  async listAdminFlagChanges(
+    opts: { limit?: number; cursor?: string } = {}
+  ): Promise<AdminFlagJournalPage> {
+    const take = Math.min(Math.max(Math.trunc(opts.limit ?? 50) || 50, 1), 200);
+    const after = opts.cursor ? decodeJournalCursor(opts.cursor) : null;
+    this.logger.debug(`[ADMIN] flag journal read take=${take} paged=${after !== null}`);
+    const params: unknown[] = [take + 1];
+    let where = '';
+    if (after) {
+      params.push(after.at, after.id);
+      where = 'WHERE ("at", id) < ($2::timestamptz, $3::uuid)';
+    }
+    const found: AdminFlagJournalRow[] = await this.dataSource.query(
+      `SELECT id, "actorId", "targetId", "action",
+              to_char("at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "at"
+         FROM admin_flag_changes ${where}
+        ORDER BY "at" DESC, id DESC
+        LIMIT $1`,
+      params
+    );
+    const rows = found.slice(0, take);
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next: found.length > take && last ? encodeJournalCursor({ at: last.at, id: last.id }) : null,
+    };
   }
 
   /**

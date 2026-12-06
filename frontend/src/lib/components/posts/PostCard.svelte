@@ -929,6 +929,7 @@
                   {reactionCounts}
                   reactions={localPost.reactions ?? {}}
                   showReactors={canSeeComments}
+                  {currentUserId}
                   {userReaction}
                   reactionList={REACTIONS}
                   onReactionClick={handleReaction}

@@ -4,8 +4,8 @@
  *
  * Behaviour, through the real gate: three media requests whose heads never arrive saturate
  * `mediaRequestGate` and a fourth queues - while an API read on the same path `apiFetch` uses
- * (`trackedFetch`) leaves at once on its own fetch. A media slot is held to the response HEAD only
- * (the gated task returns the live `Response`), so a slow body holds none.
+ * (`trackedFetch`) leaves at once on its own fetch. The API reads never enter the gate at all, so whatever a media
+ * slot is held to (the whole-blob paths now hold it to the end of the body), an API read never waits.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { mediaRequestGate } from './requestGate';
