@@ -60,6 +60,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
   resetReAddCooldowns: vi.fn(),
 }));
 
+import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
 import { setupMessageHandler } from './setupMessageHandler';
 import { isRegisterOwed } from '$lib/utils/chat/registerOwed';
 import { adoptBackgroundJoins, forgetBackgroundJoin } from '$lib/utils/chat/backgroundJoins';
@@ -416,6 +417,14 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
    * with this peer, and a Welcome into a second group for a peer this device already has a DM with.
    */
   describe('a Welcome into a DM keys the row by the joined group id, never by the peer', () => {
+    // The outbox is the one follower of a re-key (`groupFollowers.ts`); a test that exercises it
+    // registers its own over its store.
+    let unregisterOutbox: () => void = () => undefined;
+    beforeEach(() => {
+      unregisterOutbox = registerFollowingOutbox();
+    });
+    afterEach(() => unregisterOutbox());
+
     const dmGroup = '22222222-2222-4222-8222-222222222222';
     const olderDmGroup = '33333333-3333-4333-8333-333333333333';
 
@@ -771,6 +780,30 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
       expect(placement(store)).toEqual({ m1: dmGroup });
       expect(movedInLock).toEqual([false]);
+    });
+
+    it('the Welcome re-key re-addresses the old group queued outbox entries to the joined group, in the same move as its rows', async () => {
+      const store = messageRowStore([storedRow('m1', olderDmGroup)]);
+      const unregister = registerMovingOutbox(store);
+      await deliverInto(store, [[olderDmGroup, heldDuplicate()]]);
+      unregister();
+      expect(store.moveOutboxEntries).toHaveBeenCalledWith(olderDmGroup, dmGroup);
+      // After the rows, so the move that failed leaves the rows moved and the entries retried.
+      expect(store.moveMessages.mock.invocationCallOrder[0]).toBeLessThan(
+        store.moveOutboxEntries.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('a Welcome whose outbox move fails says the queued messages are not all under the joined group yet', async () => {
+      const store = messageRowStore([storedRow('m1', olderDmGroup)]);
+      store.moveOutboxEntries.mockRejectedValue(new Error('disk'));
+      const unregister = registerMovingOutbox(store);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const deps = await deliverInto(store, [[olderDmGroup, heldDuplicate()]]);
+      unregister();
+      expect(placement(store)).toEqual({ m1: dmGroup });
+      expect(logged(deps, 'queued messages of')).toBe(true);
+      error.mockRestore();
     });
 
     it('a joined row that could not be saved moves nothing, and says so', async () => {

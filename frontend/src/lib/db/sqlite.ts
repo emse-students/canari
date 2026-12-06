@@ -22,6 +22,7 @@ import type {
   OutboxBlobRef,
   OutboxEntry,
   PageKey,
+  OwedRekey,
   PendingGroupExit,
   SealedPayload,
   SealedPayloadSwap,
@@ -92,6 +93,7 @@ import {
   SCHEMA_VERSION,
   PENDING_MUTATIONS_ORDER_INDEX_STATEMENT,
   DELETED_CONVERSATIONS_TABLE_STATEMENT,
+  OWED_REKEYS_TABLE_STATEMENT,
   PENDING_MUTATIONS_TABLE_STATEMENT,
   conversationAwaitingAdmissionStatement,
   conversationServerReadWatermarksStatement,
@@ -508,6 +510,8 @@ export class SqliteStorage implements IStorage {
     // a native mirror line naming a conversation never stored here yet from one naming a conversation
     // the member removed. Created by every open, fresh or not, like `feed_pages`; empty until a delete.
     await this.db.execute(DELETED_CONVERSATIONS_TABLE_STATEMENT);
+    // The re-keys whose queued entries are not all moved: created by every open, like the table above.
+    await this.db.execute(OWED_REKEYS_TABLE_STATEMENT);
 
     // A database created by the statements above has no history to migrate. Stamp it at the
     // current version and skip every branch below: they are written against schemas this file
@@ -2233,6 +2237,74 @@ export class SqliteStorage implements IStorage {
     if (outboxBlobReleased(merged)) await deleteOutboxBlobQuietly(this.blobs, id);
   }
 
+  /** See {@link IStorage.getOutboxEntryGroup}. */
+  async getOutboxEntryGroup(id: string): Promise<string | null> {
+    const rows: any[] = await this.db.select('SELECT conversation_id FROM outbox WHERE id = $1', [
+      id,
+    ]);
+    return rows.length > 0 ? String(rows[0].conversation_id) : null;
+  }
+
+  /**
+   * See {@link IStorage.moveOutboxEntries}: ONE `UPDATE ... RETURNING`, so the move is all-or-nothing
+   * and the ids returned are exactly the rows THIS statement re-addressed (a row enqueued or moved
+   * by another writer between a read and a write cannot be named wrongly). Ordered after, by
+   * `(sent_at, id)`, which the statement does not promise.
+   */
+  async moveOutboxEntries(fromId: string, toId: string): Promise<string[]> {
+    if (fromId === toId) return [];
+    const rows: any[] = await this.db.select(
+      'UPDATE outbox SET conversation_id = $2, next_attempt_at = 0 WHERE conversation_id = $1 RETURNING id, sent_at',
+      [fromId, toId]
+    );
+    return rows
+      .map((r) => ({ id: String(r.id), sentAt: Number(r.sent_at) }))
+      .sort((a, b) => a.sentAt - b.sentAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((r) => r.id);
+  }
+
+  /** See {@link IStorage.recordOwedRekey}: one row per old group. */
+  async recordOwedRekey(fromId: string, toId: string): Promise<void> {
+    if (!fromId || !toId || fromId === toId) return;
+    await this.db.execute(
+      `INSERT INTO owed_rekeys (from_id, to_id, attempts) VALUES ($1, $2, 0)
+       ON CONFLICT(from_id) DO UPDATE SET
+         to_id = excluded.to_id,
+         attempts = CASE WHEN owed_rekeys.to_id = excluded.to_id THEN owed_rekeys.attempts ELSE 0 END`,
+      [fromId, toId]
+    );
+  }
+
+  /** See {@link IStorage.getOwedRekeys}. */
+  async getOwedRekeys(): Promise<OwedRekey[]> {
+    const rows: any[] = await this.db.select(
+      'SELECT from_id, to_id, attempts FROM owed_rekeys ORDER BY from_id'
+    );
+    return rows.map((r) => ({
+      fromId: String(r.from_id),
+      toId: String(r.to_id),
+      attempts: Number(r.attempts),
+    }));
+  }
+
+  /** See {@link IStorage.bumpOwedRekeyAttempts}: ONE statement, so concurrent passes both count. */
+  async bumpOwedRekeyAttempts(fromId: string): Promise<number> {
+    const rows: any[] = await this.db.select(
+      'UPDATE owed_rekeys SET attempts = attempts + 1 WHERE from_id = $1 RETURNING attempts',
+      [fromId]
+    );
+    return rows.length > 0 ? Number(rows[0].attempts) : 0;
+  }
+
+  /** See {@link IStorage.settleOwedRekey}. */
+  async settleOwedRekey(fromId: string, toId: string): Promise<boolean> {
+    const rows: any[] = await this.db.select(
+      'DELETE FROM owed_rekeys WHERE from_id = $1 AND to_id = $2 RETURNING from_id',
+      [fromId, toId]
+    );
+    return rows.length > 0;
+  }
+
   /**
    * Remove a queued entry (after a confirmed send or a permanent failure), and its blob. The row
    * goes first: a kill between the two leaves a blob with no row, which the boot sweep removes.
@@ -2799,6 +2871,7 @@ export class SqliteStorage implements IStorage {
     // So do the conversations it deleted: a mark left behind would fail the next account's shade
     // reply to a conversation it shares with this one, before that conversation's row is written.
     await this.db.execute('DELETE FROM deleted_conversations');
+    await this.db.execute('DELETE FROM owed_rekeys');
     // LAST, and only once every row above is gone: a separate database that may refuse to open
     // must not be able to skip the deletes of the seeds (see `clearOutboxBlobsLast`).
     await clearOutboxBlobsLast(this.blobs);

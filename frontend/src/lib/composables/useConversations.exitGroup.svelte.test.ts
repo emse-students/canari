@@ -19,6 +19,7 @@ import type { Conversation } from '$lib/types';
 import { GroupExitRefusedError } from '$lib/mls-client/mlsDeliveryApi';
 import { owedDmReadMarks, recordDmReadMark } from '$lib/utils/chat/salonReadMarkQueue';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { registerGroupFollower } from '$lib/utils/chat/groupFollowers';
 
 const isGroupActiveOnServer = vi.hoisted(() => vi.fn());
 const leaveGroupAndBroadcast = vi.hoisted(() => vi.fn());
@@ -470,5 +471,22 @@ describe('openSelfConversation', () => {
 
     await convs.openSelfConversation(ctx);
     expect(convs.selectedContact).toBe('self');
+  });
+});
+
+describe('handleDeleteGroupLocally - the local delete of a group removed remotely', () => {
+  it('announces the removal of its group, so the queued entries of it are withdrawn', async () => {
+    const removed = vi.fn().mockResolvedValue(undefined);
+    const stop = registerGroupFollower({ rekeyed: vi.fn().mockResolvedValue(true), removed });
+    const convs = useConversations();
+    convs.conversations.set(CONTACT, { ...conversation(), lifecycle: 'removed' } as Conversation);
+    convs.selectConversation(CONTACT, 'tap');
+    const { ctx } = makeCtx(makeExitStorage());
+
+    await convs.handleDeleteGroupLocally(ctx);
+
+    expect(removed).toHaveBeenCalledWith(GROUP_ID);
+    expect(convs.conversations.has(CONTACT)).toBe(false);
+    stop();
   });
 });

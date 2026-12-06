@@ -9,6 +9,15 @@
  * takes such a row for a duplicate 1:1 to fold and delete on the server.
  */
 import type { Conversation } from '$lib/types';
+import { registerFollowingOutbox } from '../../../test/groupFollowerFakes';
+// The outbox is the one follower of a re-key (`groupFollowers.ts`); with none registered the merge
+// keeps every duplicate it could not move queued entries off.
+let unregisterOutbox: () => void = () => undefined;
+beforeEach(() => {
+  unregisterOutbox = registerFollowingOutbox();
+});
+afterEach(() => unregisterOutbox());
+
 import type { ConversationMeta, IStorage } from '$lib/db/types';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { ensureConversationForServerGroup, type ServerGroupRow } from './serverGroupConversation';

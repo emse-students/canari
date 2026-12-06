@@ -1615,23 +1615,101 @@ ordering above is what holds there.
   the purge the row OBJECT it removed and, after the wait, clearing only if the map does not hold a
   newer one under the key - which needs the clear to tell old rows from new (a per-conversation epoch
   on the stored row).
-- **What a purge leaves in the outbox depends on who removed the conversation.** The member's own
-  delete or leave settles the queue BEFORE its server step: `drainOutboxForExit` sends what still can
-  go and withdraws the rest, and the owed exit it recorded first makes every later enqueue for the
-  group refuse itself and every flush withdraw the group's rows - so an entry the purge's wait let
-  land is withdrawn, never sent. The other purges (a deletion by this account on another device, a
-  never-admitted ask that ended, a phantom the server confirms absent, the local delete of a
-  `deletedRemotely` row) do not touch the outbox; an entry they leave meets the group's own answer:
-  its POST refused as deleted (`group-deleted`), or - the tree dropped - the unsendable branch, which
-  HOLDS it and asks for a re-add on every flush and every start, for ever. `requestReAdd` does not
-  stop for a purged row (its `removed` guard reads the row, and the row is gone), and with the
-  account's seat still held its external join would build the thrown-away conversation back. An
-  absence from the map is NOT proof of removal and nothing retires on it: a DM re-keyed onto a new
-  group by a Welcome (`setupMessageHandler`, `moveDirectConversationRows`) also leaves its old group
-  held by no conversation, and its queued entries are not moved with its rows - retiring them would
-  lose a live DM's unsent message (review of #3992). Both halves - entries following a re-key, and a
-  removal withdrawing its group's entries on its own evidence - are
-  [p2-outbox-entries-follow-their-conversation](../../backlog.d/p2-outbox-entries-follow-their-conversation.md).
+- **A queued outbox entry follows its conversation's group (2026-12-06; the old limit here was
+  the backlog entry p2-outbox-entries-follow-their-conversation, shipped).** An entry is keyed by
+  group id, and two events change what the group means. Neither WAITS ON A SEND LANE, and that is the
+  design: a re-key runs inside the inbound drain (the Welcome, before its ACK) and at the restore,
+  and a lane's first step is `waitForMessageQueueIdle`, so a claim on the lane from there deadlocked
+  all inbound traffic until a reload; a tab that is not the leader has no lane to claim, so a claim
+  there closed nothing. The race a claim would have closed is closed at the OTHER end: `flushOne`
+  re-reads its entry from the store (`getOutboxEntryGroup`, the clear column alone) and the durable
+  "deleted here" mark (`wasConversationDeleted`), and the decisions that read feeds are followed by
+  the `inFlight` claim with no await in between. An entry that is gone, or no longer addressed to the
+  lane's group, is skipped and logged; one id is never on the wire from two lanes. Only the LEADER
+  tab moves rows (below), and the leader's own move cannot race its own lane either, by a proof rather than an
+  ordering argument: `performRekey` bumps a per-group GENERATION in the continuation of its write,
+  before any other await, when the move actually moved entries (a commit that moved nothing changed
+  no lane's entry); the lane reads the generation before its store reads and compares it after
+  them, synchronously, before it claims, and a change answers `moved`. After a commit one of two
+  continuations runs first: the move's (the generation changed, the lane refuses) or the lane's (it
+  claims, and the move's own check right after finds the id in `inFlight`, WARNs `already in flight
+  for the old group` and keeps the re-key owed and the old group, `follow-failed`, until that send
+  settles - carried across redo passes). A read that preceded the commit cannot dodge both. `moving`
+  (a per-group COUNT: two moves of one group really overlap, and the first to finish must not clear
+  the mark) additionally refuses a claim for the whole duration of a move. An entry whose store row now names ANOTHER group answers `moved` (not `gone`): it is not settled,
+  its waiters stay, and the lane of the group it belongs to settles it (a notification reply is told
+  the truth, not "failed").
+  - **a DM re-key moves the entries, in the leader only, from a durable record.**
+    `moveDirectConversationRows` - the ONE move both the Welcome's re-key (`runPendingRekey`) and the
+    boot merge of a crossed pair run - announces the re-key (`groupFollowers.ts`, a listener seam
+    because `outbox.ts` imports `conversations.ts`) and reads the OUTCOME, a type, never a boolean:
+    `followed`, `forwarded`, `storage-failed`, `follow-failed`, `unfollowed`. The outbox's follower
+    first WRITES the re-key as an owed record in the outbox's OWN store, one record per old group
+    (`IStorage.recordOwedRekey`: a `storeMeta` key `owed-rekey:<from>` on IndexedDB, the `owed_rekeys`
+    table on SQLite, created by every open like `deleted_conversations` so no schema version moves;
+    both per account and wiped with it). Per-key records, not one JSON blob, because a read-modify-write
+    of one object from several tabs loses updates and a WebView flushes `localStorage` lazily. The
+    record is resolved to its FINAL target through the records already owed (A -> B then B -> C owes
+    C for A; `finalRekeyTarget`), at record time and again at redo, and THE NEWEST RE-KEY WINS
+    (`planRekeyRecord`): a re-key onto Y is its writer's decision that Y is live, so the target is Y,
+    any owed record FROM Y is dropped and every record whose chain ended at X is re-pointed at Y
+    (A -> B owed, then B -> A: only B -> A stays; A -> B, B -> C owed, then C -> A: B -> A and C -> A),
+    so the iteration order of a redo can never let an older move undo the newer. The settle is a COMPARE-AND-DELETE
+    on the target the pass was given, so a pass that finished A -> B never erases a newer A -> C. A follower tab then asks the leader
+    for a flush and answers `forwarded`; the leader calls `IStorage.moveOutboxEntries(from, to)` - ONE
+    statement (SQLite, `UPDATE ... RETURNING`, so the ids are exactly the rows moved) or ONE readwrite
+    transaction (IndexedDB), rewriting `conversationId` and clearing the held clock (`nextAttemptAt:
+    0`), nothing decrypted, `sentAt` untouched so the order is kept, idempotent - and then what only
+    the page keeps: a reel take's `sends[].conversationId` under `withTakeLock` (a live take and a sent
+    record alike; the readers are "Supprimer partout", the failure notice and the bubble statuses), an
+    upload task's lane list (a finished upload wakes the group the entry is NOW queued for), the
+    in-memory holds, and the native mirror, rewritten BEFORE the moved entries are sent: they are held
+    `unclaimed` until a mirror write that holds them lands, so the Android background drain can never
+    send the stale line under the old group (the hand-off does not rewrite the mirror). Only the
+    leader writes take rows, so a follower's rewrite can never overwrite a `sent` mark the leader
+    just wrote. The owed record is dropped only when the move AND everything after it landed;
+    **every leader flush redoes the records still owed** (`redoOwedRekeys`), AFTER the hand-off check
+    (never while the native drain owns the queue), so a refused storage write, a follower's hand-off
+    and a kill in between are all finished by the next flush with no help from the writer. Each redo
+    that does not finish a record bumps its stored attempt count, and the record is reported once, at
+    WARN, when the count reaches five - from the durable count, never a clock. The two failures are
+    told apart: `storage-failed` (the entries did NOT move) and `follow-failed` (they DID; a take, the
+    mirror or a send already on the wire did not settle), each with its own log line. **The boot merge
+    never deletes the loser (server delete, row) unless the outcome is `followed`.** Not covered: a
+    chain whose later link settled before the earlier one was recorded (B -> C dropped, then A -> B
+    recorded) leaves A's entries on B.
+  - **every remover withdraws, and the store remembers.** `purgeConversation` and
+    `purgeLocalConversationRecord` each announce the group id they remove (the key itself when neither
+    the parameter nor the row names one), AFTER the map delete so the removal stays visible at once:
+    the outbox withdraws that group's rows through the exit's withdrawal with its own cause,
+    `removed` ("withdrawn with its removed conversation"). That sweep is the first half; the durable
+    half is the store's "deleted here" mark (written by every `deleteConversation`, cleared by any
+    non-removed row written for the group): each lane pass reads it and withdraws the group's entries,
+    so an entry enqueued after the sweep, one adopted from the native mirror and a group that was never
+    a row are settled too. Entries already parked failed for the member are kept ONLY while a row really
+    stays to show them (the `removed` stub the mirror recreates for a reply to a deleted
+    conversation); with no row left nothing shows them, so they are withdrawn too. IndexedDB keeps the same fact as a `storeMeta` record (`deleted-conversation:<id>`, written in the
+    transaction that deletes the row, ended by the same non-removed write, wiped by an account reset), so the web
+    lane pass withdraws too. After
+    `requestReAdd` returns inside an attempt, a withdrawn entry answers `gone` before any hold or write.
+  - **Every writer that deletes a conversation row.** The purges above; the crossed-pair merge's
+    `storage.deleteConversation(loser)`, which runs only after `moveOutboxEntries` answered and the
+    outbox followed; `groupCreation.ts` (675, 1868), which unwinds a row the same call created before
+    anything was queued; the landing preview and the restore prune, which touch the map only.
+    `retireConversation` keeps the row, so `requestReAdd`'s `removed` guard still stops it. Salon
+    removals (`channel_` ids, `useChannelWorkspaces`, `ChatBackgroundService`) are not covered.
+  - **Why `requestReAdd`'s purge still runs inside the lane.** Making it a typed terminal outcome
+    would change `requestReAdd`'s contract for its other callers (the watchdog, the pipeline, the
+    session); with no lane wait anywhere, running inside the lane is harmless, so it was left.
+  Held by `outbox.test.ts` ("entries follow their conversation": a re-key inside the drain, a
+  follower tab's forwarded re-key, a follower during a leader attempt, a waiter across a move, a
+  storage failure redone by the next flush, a follow failure, a take, the upload wake, the mirror hold,
+  each purge and the lane's mark), `outboxMove.test.ts` (`moveOutboxEntries`, `getOutboxEntryGroup` and the owed records on SQLite and
+  IndexedDB, and the IndexedDB deleted mark), `owedRekeys.test.ts` (the chain resolution),
+  `conversations.crossedPair.test.ts` (the merge moves entries before it deletes, keeps the loser
+  while some remain), `setupMessageHandler.test.ts` (the Welcome path), and one case per remover that
+  announces (`recovery.test.ts`, `useConversations.exitGroup.svelte.test.ts`,
+  `systemMessageHandler.ownDeletion.test.ts`).
 - **The mirror adoption and a salon's page** are not registered: neither runs through these purges'
   key (group id vs map key; salons have their own removal), and closing them means registering their
   removers too.

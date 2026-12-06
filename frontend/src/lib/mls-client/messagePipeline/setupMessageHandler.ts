@@ -2009,7 +2009,20 @@ async function rekeyStoredDirectRows(
   const from = oldId.slice(0, 8);
   const to = newId.slice(0, 8);
   try {
-    const { moved, left, carried } = await moveDirectConversationRows(oldId, newId, storage, key);
+    const { moved, left, carried, outbox } = await moveDirectConversationRows(
+      oldId,
+      newId,
+      storage,
+      key
+    );
+    // `moveDirectConversationRows` already said, by cause, what happened to the queued entries
+    // (`followed`, handed to the leader tab, a refused storage move, a follow that failed after the
+    // move): the one line here is only the Welcome's own consequence, the entries are owed, not lost.
+    if (outbox !== 'followed') {
+      log(
+        `[WARN] [WELCOME] the queued messages of ${from}... are not all under ${to}... yet (${outbox}) - owed, and the leader's next flush moves them from the durable re-key record`
+      );
+    }
     const movedIds = new Set(moved);
     const fresh: StoredMessage[] = onScreen
       .filter((m) => m.id && m.status !== 'sending' && !movedIds.has(m.id))

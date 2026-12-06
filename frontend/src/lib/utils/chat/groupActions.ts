@@ -75,6 +75,7 @@ import {
   type OwnNameStatement,
 } from './groupName';
 import { conversationRowWritesSettled } from './conversationRowWrites';
+import { announceGroupRemoved } from './groupFollowers';
 
 /**
  * The trust refusals this session already reported, as `deviceId|reason` - a sweep re-derives the
@@ -1029,6 +1030,9 @@ export async function purgeLocalConversationRecord(params: {
   // reason `conversationRowWrites.ts` gives: a batch write that asked the map before this removal
   // lands before the clear, and none starts after it.
   conversations.delete(contactKey);
+  // THE QUEUED ENTRIES OF THE GROUP GO WITH IT, on this remover's own evidence (the group id it is
+  // removing), as `purgeConversation`: a held entry would ask for a re-add of a row that is gone.
+  await announceGroupRemoved(groupId);
   await conversationRowWritesSettled(contactKey);
   if (deleteConversation) {
     // Best-effort, never silent: a row left in the local store comes back at the next restore.

@@ -252,6 +252,8 @@ function outboxStorage() {
     saveOutboxEntry: vi.fn().mockResolvedValue(undefined),
     getOutboxQueue: vi.fn(async () => [...map.values()]),
     getOutboxEntry: vi.fn(async (id: string) => map.get(id) ?? null),
+    getOwedRekeys: vi.fn(async () => []),
+    getOutboxEntryGroup: vi.fn(async (id: string) => map.get(id)?.conversationId ?? null),
     getOutboxEntriesForConversation: vi.fn(async () => [...map.values()]),
     updateOutboxEntry: vi.fn().mockResolvedValue(undefined),
     deleteOutboxEntry: vi.fn(async (id: string) => void map.delete(id)),
