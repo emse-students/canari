@@ -146,3 +146,14 @@ describe('ReactorsDialog', () => {
     expect(document.body.textContent).toContain("Personne n'a encore réagi.");
   });
 });
+
+describe('ReactorsDialog placement', () => {
+  it('is a plain Modal: dimmed backdrop, centred on a wide screen, a bottom sheet on a phone', async () => {
+    await open();
+    const backdrop = document.querySelector<HTMLElement>('[data-keyboard-aware-overlay]')!;
+    expect(backdrop.className).toContain('bg-black/40');
+    expect(backdrop.className).toContain('items-end');
+    expect(backdrop.className).toContain('sm:items-center');
+    expect(backdrop.className).toContain('justify-center');
+  });
+});
