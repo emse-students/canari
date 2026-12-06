@@ -14,4 +14,4 @@ p2p mesh, SFU group) green, and a reading on devices. Until then `.github/depend
 webrtc majors and minors (0.x minors are breaking), so no further red bump PR opens.
 
 Nothing else is urgent: 0.17.2 keeps working. Related, also 1.10.0:
-[sqlx 0.9 in the Tauri app](p3-sqlx-0-9-in-the-tauri-app.md).
+sqlx 0.9 (which would also drop the unused `rsa` lock entry of Dependabot alert 214, dismissed as not compiled) is not planned: a persistence-layer major for a crate that is never built.
