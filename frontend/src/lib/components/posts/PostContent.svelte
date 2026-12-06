@@ -3,7 +3,7 @@
   import { isReel, type PostEntity, type PostMediaRef } from '$lib/posts/api';
   import ReplayCard from './ReplayCard.svelte';
   import { isReplay } from '$lib/live/replayTimeline';
-  import { fullScreenPageOf } from '$lib/reels/fullScreenPost';
+  import { viewerPostOf } from '$lib/reels/fullScreenPost';
   import ReelViewer from '$lib/components/reels/ReelViewer.svelte';
   import { NO_FURTHER_REELS } from '$lib/reels/allReels';
   import { feedReelsContinue } from '$lib/reels/infiniteReels';
@@ -18,7 +18,6 @@
   import { ensureHljsTheme } from '$lib/utils/posts/hljsTheme';
   import { onMount, tick } from 'svelte';
   import { endVideoHandBack } from '$lib/utils/videoResume';
-  import MediaLightbox from '$lib/components/shared/MediaLightbox.svelte';
   import { postAuthorName } from '$lib/posts/postAuthorName';
   import {
     DEFAULT_MEDIA_ASPECT,
@@ -33,7 +32,6 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { postGalleryLayout } from '$lib/utils/posts/postGalleryLayout';
   import { Log } from '$lib/utils/Log';
-  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
 
   interface Props {
     /** The post whose markdown content and images are rendered. */
@@ -95,9 +93,6 @@
     return watchClampOverflow(markdownEl, (value) => (overflows = value));
   });
 
-  // Gallery lightbox (only for image/video media)
-  let lightboxIndex = $state<number | null>(null);
-
   const postMedia = $derived<PostMediaRef[]>(post.media ?? post.images ?? []);
 
   /** A live replay: no media, a card that opens the CanaReels viewer (`ReplayCard`). */
@@ -115,55 +110,13 @@
   const hasMedia = $derived(plan.media.length > 0 && Boolean(authToken));
 
   // Pictures and videos only. The gallery's cells are drawn FROM this array, so a cell's position
-  // IS its lightbox index - a document (a card) can never renumber the pictures after it.
-  const lightboxMedia = $derived<PostMediaRef[]>(plan.media);
+  // IS its viewer index - a document (a card) can never renumber the pictures after it.
+  const galleryMedia = $derived<PostMediaRef[]>(plan.media);
   /** Square cells and a "+N" past four (`postGalleryLayout`), for a post of two media or more. */
-  const gallery = $derived(postGalleryLayout(lightboxMedia.length));
+  const gallery = $derived(postGalleryLayout(galleryMedia.length));
 
   /** Who published the post and when: the media viewer's title and information panel. */
   const postInfo = $derived({ senderName: postAuthorName(post), sentAt: post.publishedAt });
-  const lightboxItem = $derived(lightboxIndex === null ? null : lightboxMedia[lightboxIndex]);
-
-  function openLightbox(i: number) {
-    Log.d('PostContent.openLightbox', { postId: post.id, index: i, of: lightboxMedia.length });
-    showMedia(i);
-  }
-
-  /** Moves the viewer to media `i` (or closes it): the previous file's URL is dropped with it. */
-  function showMedia(i: number | null) {
-    lightboxFile = null;
-    lightboxIndex = i;
-  }
-
-  function closeLightbox() {
-    showMedia(null);
-  }
-
-  /**
-   * The decrypted file of the media the gallery lightbox shows, once the whole of it is in this
-   * device's pool (`PostMedia`'s `onLoaded`), keyed by its media id so a swipe to the next one never
-   * offers the previous one's bytes. It is what makes "Télécharger" available in a grid's viewer as
-   * it is in a single media's (owner inventory, 2026-11-26).
-   */
-  let lightboxFile = $state.raw<{ mediaId: string; url: string } | null>(null);
-  const lightboxDownload = $derived.by(() => {
-    const item = lightboxItem;
-    const file = lightboxFile;
-    if (!item || !file || file.mediaId !== item.mediaId) return undefined;
-    const fallback = resolveMediaType(item) === 'video' ? 'video' : 'image';
-    return () => void downloadDecryptedFile(file.url, item.fileName ?? fallback);
-  });
-
-  function prevMedia() {
-    if (lightboxIndex === null || lightboxMedia.length === 0) return;
-    showMedia((lightboxIndex - 1 + lightboxMedia.length) % lightboxMedia.length);
-  }
-
-  function nextMedia() {
-    if (lightboxIndex === null || lightboxMedia.length === 0) return;
-    showMedia((lightboxIndex + 1) % lightboxMedia.length);
-  }
-
   /**
    * Which attachments have come near the viewport, by media id.
    *
@@ -233,17 +186,21 @@
    */
   let reelStream = $state.raw<ReelStream | null>(null);
   /**
-   * FULL SCREEN IS THE CANAREELS VIEWER (owner, 2026-11-10): a tap on a feed video - a CanaReel or a
-   * post's video - opens the viewer on THAT video, at the time it had reached (`videoResume`), and a
-   * swipe goes on to the next reels. The page the post is drawn as decides (`fullScreenPageOf`): a
-   * post of one video is a `reel` page, a grid of pictures and videos a `carousel` page opened on the
-   * tapped cell. A post the viewer cannot draw (a poll, a file, a linked event beside the video) keeps
-   * the media viewer - a fact read from the post, said in the log.
+   * FULL SCREEN IS THE CANAREELS VIEWER, FOR EVERY POST (owner, 2026-11-10; 2026-11-26: one viewer):
+   * a tap on any picture or video of a post - a lone one, a grid cell, the "+N" - opens the viewer on
+   * THAT media (a video at the time it had reached, `videoResume`), and a swipe goes on to the next
+   * reels. `viewerPostOf` is the post as the viewer draws it: its pictures and videos, whatever else
+   * (a poll, a file, a linked event) stays on the card. The media are `plan.media`, so a cell's
+   * position IS the viewer's media index.
    */
-  const fullPage = $derived(fullScreenPageOf(post));
+  const viewerPost = $derived(viewerPostOf(post));
 
   function openReelViewer(mediaIndex = 0) {
-    Log.d('PostContent.openReelViewer', { postId: post.id, page: fullPage, mediaIndex });
+    if (!viewerPost) {
+      Log.w('PostContent.openReelViewer', { postId: post.id, reason: 'no picture or video' });
+      return;
+    }
+    Log.d('PostContent.openReelViewer', { postId: post.id, mediaIndex });
     reelStartIndex = mediaIndex;
     reelContinues = !reelAlone && feedReelsContinue();
     if (reelContinues) (reelStream ??= new ReelStream()).open();
@@ -267,15 +224,6 @@
     if (card.kind === 'form') return `form:${card.formId}`;
     if (card.kind === 'link') return `link:${card.url}`;
     return 'event';
-  }
-
-  /** What a tap on a video of this post opens: the CanaReels viewer, else `undefined` (the media viewer). */
-  function videoOpener(media: PostMediaRef, index: number): (() => void) | undefined {
-    if (resolveMediaType(media) !== 'video') return undefined;
-    if (reel || fullPage === 'reel') return () => openReelViewer(0);
-    if (fullPage === 'carousel') return () => openReelViewer(index);
-    Log.d('PostContent.videoOpener', { postId: post.id, page: fullPage, viewer: 'media' });
-    return undefined;
   }
 </script>
 
@@ -309,15 +257,15 @@
       : 'mt-2'}"
   >
     {#if reel}
-      {@render singleMedia(lightboxMedia[0], true)}
+      {@render singleMedia(galleryMedia[0], true)}
     {:else}
       <!-- MULTI-MEDIA: SQUARE CELLS, A "+N" PAST FOUR (user, 2026-10-05). Cells that kept their own
            shapes left blank areas beside the shorter pictures of a two-column grid. A square is
            also a height known before the download, so the box below never moves. Only pictures
-           and videos are cells - drawn FROM `lightboxMedia`, so a cell's position IS its viewer
+           and videos are cells - drawn FROM `galleryMedia`, so a cell's position IS its viewer
            index; files and audio are cards of the card zone below. -->
       {#if gallery.shape === 'single'}
-        {@render singleMedia(lightboxMedia[0])}
+        {@render singleMedia(galleryMedia[0])}
       {:else if gallery.shape !== 'none'}
         <!-- `feature` is a 3x2 grid: the first cell spans 2x2, so it is a square twice the size of
              the two stacked on its right - three squares in a row are a third of the width each,
@@ -330,7 +278,7 @@
             : 'grid-cols-2'}"
           data-post-gallery={gallery.shape}
         >
-          {#each lightboxMedia.slice(0, gallery.visible) as media, i (`${i}:${media.mediaId}`)}
+          {#each galleryMedia.slice(0, gallery.visible) as media, i (`${i}:${media.mediaId}`)}
             {@const featured = gallery.shape === 'feature' && i === 0}
             {@const overflowCell = gallery.overflow > 0 && i === gallery.visible - 1}
             <div
@@ -349,12 +297,12 @@
                 letterbox={resolveMediaType(media) === 'video'}
                 videoFit="cover"
                 deferred={!nearMedia.has(media.mediaId)}
-                onOpen={videoOpener(media, i) ?? (() => openLightbox(i))}
+                onOpen={() => openReelViewer(i)}
               />
               {#if overflowCell}
                 <button
                   type="button"
-                  onclick={() => openLightbox(i)}
+                  onclick={() => openReelViewer(i)}
                   class="bg-cn-scrim/60 focus-visible:ring-accent/50 absolute inset-0 flex items-center justify-center text-white outline-none focus-visible:ring-4 focus-visible:ring-inset"
                   aria-label={m.post_gallery_more_label({ count: gallery.overflow })}
                   data-gallery-more
@@ -442,13 +390,12 @@
       data-reel-card={asReel ? '' : undefined}
       data-video-box={isVideo ? '' : undefined}
     >
-      <!-- Single attachment: PostMedia handles its own lightbox/download -->
       <PostMedia
         {media}
         {authToken}
         letterbox={reserved}
         deferred={!nearMedia.has(media.mediaId)}
-        onOpen={videoOpener(media, 0)}
+        onOpen={() => openReelViewer(0)}
         durationMs={asReel ? post.durationMs : null}
         {postInfo}
       />
@@ -461,7 +408,7 @@
 
 {#if reelViewerOpen}
   <ReelViewer
-    startPost={post}
+    startPost={viewerPost!}
     startMediaIndex={reelStartIndex}
     {authToken}
     {likerId}
@@ -469,35 +416,4 @@
     orderChoice={reelContinues && reelStream ? reelStream.choice : undefined}
     onClose={closeReelViewer}
   />
-{/if}
-
-<!-- Gallery lightbox with navigation -->
-{#if lightboxIndex !== null && lightboxMedia[lightboxIndex]}
-  <MediaLightbox
-    open={lightboxIndex !== null}
-    onClose={closeLightbox}
-    ariaLabel={m.post_gallery_label()}
-    info={{
-      ...postInfo,
-      fileName: lightboxItem?.fileName,
-      sizeBytes: lightboxItem?.size,
-      width: lightboxItem?.width,
-      height: lightboxItem?.height,
-    }}
-    showPrev={lightboxMedia.length > 1}
-    showNext={lightboxMedia.length > 1}
-    onPrev={prevMedia}
-    onNext={nextMedia}
-    dotCount={lightboxMedia.length}
-    dotIndex={lightboxIndex}
-    onDotSelect={showMedia}
-    onDownload={lightboxDownload}
-  >
-    <PostMedia
-      media={lightboxMedia[lightboxIndex]}
-      {authToken}
-      galleryMode
-      onLoaded={(url) => (lightboxFile = { mediaId: lightboxMedia[lightboxIndex!].mediaId, url })}
-    />
-  </MediaLightbox>
 {/if}

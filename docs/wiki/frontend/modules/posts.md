@@ -1487,7 +1487,7 @@ Facebook / Instagram / Messenger shape, decided by one pure helper,
   its width and never from the picture, which would otherwise stretch the rows it spans. A square
   also has a height known before any download, so the gallery reserves its exact box and nothing
   under it moves when the pictures land - `mediaAspectStyle` is no longer asked for a cell.
-- **The cells are drawn FROM `lightboxMedia`**, the list compacted to image/video, so a cell's
+- **The cells are drawn FROM `galleryMedia`** (`plan.media`), the list compacted to image/video, so a cell's
   position IS its viewer index and a document cannot renumber the pictures after it. The `+N` cell
   opens the viewer at index 3, and the viewer moves through all of them.
 - **Files and audio are never cells**: they are rows under the grid, each drawn by the same
@@ -1495,6 +1495,50 @@ Facebook / Instagram / Messenger shape, decided by one pure helper,
 - **A video cell passes `letterbox`**, which for a clip means "fill the caller's box, cropped";
   without it `PostMedia` draws its own 16:9 card inside the square.
 - The per-cell caption overlay is kept, and hidden under the `+N` veil.
+
+#### ONE viewer for every post: CanaReels (owner, 2026-11-26, built in `1.9.0`)
+
+A tap on ANY picture or video of a post - a lone picture, a lone video, a grid cell, the "+N" -
+opens `ReelViewer` on that media, charter principle 7 and the standing directive "une app
+homogene" ([decisions](../../decisions/owner-decisions-of-2026-11-26.md)). `MediaLightbox` is no
+longer a post viewer; it stays for a comment picture, the conversation and PDF shells.
+
+- **The post as the viewer draws it** is `viewerPostOf(post)` (`reels/fullScreenPost.ts`): the
+  post's pictures and videos in its order, with the attachments a page cannot draw (files, audio, a
+  poll, forms, a linked event) left to the card, which stays under the viewer. A post the page rule
+  already accepts is handed back as the very same object. A post with no picture or video has no
+  viewer (`openReelViewer` says so in a warning).
+- **No cap on the opened post.** The server's list stops at ten media
+  (`CAROUSEL_MAX_MEDIA`); a post opened from its own card does not, so the viewer reads
+  `viewerPageOf` (`fullScreenPageOf` with no cap) in the slide, the pager and the look-ahead.
+- **Stop at the edge, a counter, display-only dots.** No wrap past the last or first media (the
+  strip springs back, [reels](reels.md#carousel-pages---a-post-of-several-photos-and-videos-owner-2026-11-06)),
+  a "3/9" counter (`reels_carousel_counter`, `data-reel-carousel-counter`) beside the dots, which stay
+  display-only: a swipe, an arrow key or a desktop chevron moves the position (owner's open question
+  answered with the recommended option, reversible).
+- **Nothing the lightbox offered is lost** (charter principle 2). The rail's tools hold, under the
+  send, THE SAVE for the media on show - a picture as well as a video (`saveReel`: a picture goes
+  through `saveBlobAs`, the function the lightbox's Download used, under the name it was posted with
+  or `canari-photo-<day>-<id>-<place>.<ext>`; only a video has the phone's gallery path) - then an
+  INFORMATION button (`data-reel-info`) opening `MediaInfoPanel`, the panel extracted from
+  `MediaLightbox` so both viewers draw the same lines (publisher, date, name, size, pixels), as a
+  bottom sheet that Back closes first, and a right-hand column over the right edge from `md` up
+  (`column="overlay"`).
+  - **The panel owns the keyboard and the gestures while open**: Escape closes the panel (a capture
+    handler in the slide, as the reaction drawer's), then the next one the viewer - a reel has no
+    zoom to peel; the arrows never page the viewer (`ReelViewer`'s `infoOpen`, bound from the
+    slide); a touch, pointer or wheel on it never reaches the pager (native listeners, because
+    Svelte's delegated `ontouchstart` would run after the frame's). A page change closes it. It is
+    registered with the overlay stack (`useOverlayLayer`) and the history stack (Back).
+  - **Dimensions**: measured on the element on show first, the declared size otherwise.
+  - **Two deliberate differences from the lightbox.** The sender is the post's `postAuthorName`
+    (`senderName`), never an author id through `UserName`: a post may be anonymous, and an id would
+    name its author; the id path was a chat message's. And **swipe-up-for-info is dropped**: a
+    vertical drag is the viewer's paging between posts, so the same gesture cannot also open a
+    panel; the button is the one way in.
+- Pinned by `fullScreenPost.test.ts` (`viewerPostOf`), `PostContent.gallery.svelte.test.ts` and
+  `PostContent.reel.svelte.test.ts` (a lone picture, a picture cell, the "+N" over twelve, a video
+  beside a poll), `ReelViewer.carousel.svelte.test.ts` (the counter, the edge, a picture's save and information, the panel), `saveReel.test.ts` (a picture's save).
 
 The chat has no equivalent grid (one attachment per message), and the composer's previews are
 already fixed `aspect-square` thumbnails in a scrolling row.

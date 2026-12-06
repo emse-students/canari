@@ -61,7 +61,7 @@
   } from '$lib/reels/reelViewerNav';
   import {
     fullScreenMediaListOf,
-    fullScreenPageOf,
+    viewerPageOf,
     isLandscapeVideo,
     visibleMediaOf,
   } from '$lib/reels/fullScreenPost';
@@ -229,10 +229,16 @@
   );
 
   let frame = $state<HTMLDivElement | null>(null);
+  /** The information panel of the page on show is open (`ReelSlide`): the keyboard is the panel's. A page change closes it. */
+  let infoOpen = $state(false);
+  $effect(() => {
+    void list.index;
+    infoOpen = false;
+  });
 
   /** The media position of a page: its visible media out of how many (1 off a carousel). */
   function mediaPositionOf(post: PostEntity | undefined): MediaPosition {
-    if (!post || fullScreenPageOf(post) !== 'carousel') return { index: 0, count: 1 };
+    if (!post || viewerPageOf(post) !== 'carousel') return { index: 0, count: 1 };
     const count = fullScreenMediaListOf(post).length;
     return { index: Math.min(list.mediaIndexById[post.id] ?? 0, count - 1), count };
   }
@@ -1002,7 +1008,10 @@
   /** The keyboard: up/down page, left/right a carousel's media, Escape closes. A key the player already used is left to it. */
   function onKeydown(e: KeyboardEvent) {
     // The comments sheet has the keyboard while it is open: its field types, and Escape closes IT.
-    if (e.defaultPrevented || list.settling || list.commentsFor || list.shareFor) return;
+    // With the information panel open the keyboard is ITS: Escape closes the panel (the slide's capture
+    // handler), and the arrows never page the viewer under it.
+    if (e.defaultPrevented || list.settling || list.commentsFor || list.shareFor || infoOpen)
+      return;
     if (scrollOpenCaption(e)) return;
     if (e.key === 'ArrowDown' || e.key === 'PageDown') {
       e.preventDefault();
@@ -1120,6 +1129,7 @@
                 onMediaStep={(step) => !list.settling && slot.i === list.index && go(step)}
                 {overlayHidden}
                 onToggleOverlay={toggleOverlay}
+                bind:infoOpen
               />
             </div>
           {/each}
