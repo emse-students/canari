@@ -8,11 +8,13 @@
 //! the new replica from that moment. The old one is then sent SIGTERM and must (1) close its
 //! listener, so nothing new reaches it, and (2) NOT drop the sockets of a call in progress by
 //! exiting the instant the signal arrives - a call already paired keeps relaying its handshake
-//! frames until its own sockets end.
+//! frames until its own sockets end. A room that never PAIRED (a call still ringing) does not wait:
+//! the signal hands it to the next replica through its client (`hand_off_unpaired_rooms` in
+//! `main.rs`), so it no longer holds this one open.
 //!
 //! TERMINATION IS A PROOF, NOT A CLOCK: the process leaves when no room is open. The only bound is
 //! Docker's stop timeout, which kills what is left - a call that outlives it resumes on the new
-//! replica and is answered `call-over`, the contract of a release (the room table is in process
+//! replica and is answered `call-over`, the contract of a release for a PAIRED call (the room table is in process
 //! memory by design).
 
 use std::time::Duration;
