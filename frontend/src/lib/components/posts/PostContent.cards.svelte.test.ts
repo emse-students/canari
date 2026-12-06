@@ -13,9 +13,6 @@ import { publicAppOrigin } from '$lib/utils/publicAppUrl';
 vi.mock('./PostMedia.svelte', async () => ({
   default: (await import('./PostMediaOpenStub.test-helper.svelte')).default,
 }));
-vi.mock('$lib/components/shared/MediaLightbox.svelte', async () => ({
-  default: (await import('./MediaLightboxStub.test-helper.svelte')).default,
-}));
 vi.mock('../messages/LinkPreviewCard.svelte', async () => ({
   default: (await import('./LinkPreviewStub.test-helper.svelte')).default,
 }));

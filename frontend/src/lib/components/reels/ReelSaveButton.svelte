@@ -18,6 +18,7 @@
   import { openAppSettings } from '$lib/reels/gallery';
   import { showToast } from '$lib/stores/toast.svelte';
   import { m } from '$lib/paraglide/messages';
+  import { isTauriRuntime } from '$lib/utils/openExternal';
 
   /**
    * `rail`: drawn as the reel rail's plain icon (no disc), the settings remedy as an icon too.
@@ -43,6 +44,9 @@
       const outcome = await (saveOverride ? saveOverride() : saveReel(reel));
       console.debug(`[reel-save] ${reel.id}: ${outcome}`);
       if (outcome === 'saved') showToast(m.reels_save_done(), 'info');
+      // A desktop app has no download shelf: nothing else says the file was written.
+      if (outcome === 'downloaded' && isTauriRuntime())
+        showToast(m.common_download_saved(), 'info');
       if (outcome === 'denied') {
         denied = true;
         showToast(m.reels_save_denied(), 'warning');

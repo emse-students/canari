@@ -53,12 +53,13 @@ export function fullScreenPageOf(
   post: Pick<
     PostEntity,
     'kind' | 'media' | 'images' | 'polls' | 'forms' | 'attachedFormId' | 'linkedCalendarEventId'
-  >
+  >,
+  maxMedia: number = CAROUSEL_MAX_MEDIA
 ): FullScreenPage | null {
   if (isReplay(post)) return 'replay';
   if (isReel(post)) return 'reel';
   const media = mediaOf(post);
-  if (media.length === 0 || media.length > CAROUSEL_MAX_MEDIA) return null;
+  if (media.length === 0 || media.length > maxMedia) return null;
   const kinds = media.map(fullScreenMediaKindOf);
   if (kinds.some((k) => k === null)) return null;
   if ((post.polls?.length ?? 0) > 0 || (post.forms?.length ?? 0) > 0 || post.attachedFormId) {
@@ -67,6 +68,42 @@ export function fullScreenPageOf(
   if (post.linkedCalendarEventId) return null;
   if (media.length > 1) return 'carousel';
   return kinds[0] === 'video' ? 'reel' : 'photo';
+}
+
+/** The fields {@link fullScreenPageOf} reads off a post. */
+type ViewerPostFields = Pick<
+  PostEntity,
+  'kind' | 'media' | 'images' | 'polls' | 'forms' | 'attachedFormId' | 'linkedCalendarEventId'
+>;
+
+/**
+ * The page the VIEWER draws for a post it holds, with no cap on the media: the server's list is
+ * capped at {@link CAROUSEL_MAX_MEDIA} (Instagram's), a post opened from its own card is not.
+ */
+export function viewerPageOf(post: ViewerPostFields): FullScreenPage | null {
+  return fullScreenPageOf(post, Number.POSITIVE_INFINITY);
+}
+
+/**
+ * THE VIEWER DRAWS ANY POST'S PICTURES AND VIDEOS (owner, 2026-11-26: one viewer for every post).
+ * The post as the viewer opened FROM A CARD draws it: its pictures and videos in the post's order,
+ * with what a page cannot draw (files, audio, a poll, forms, a linked event) left to the card under
+ * it. A post the page rule already accepts is returned AS IS (the very object, so nothing re-keys);
+ * `null` when it has no picture and no video to show.
+ */
+export function viewerPostOf<T extends ViewerPostFields>(post: T): T | null {
+  if (viewerPageOf(post) !== null) return post;
+  const media = mediaOf(post).filter((ref) => fullScreenMediaKindOf(ref) !== null);
+  if (media.length === 0) return null;
+  return {
+    ...post,
+    media,
+    images: undefined,
+    polls: [],
+    forms: [],
+    attachedFormId: undefined,
+    linkedCalendarEventId: undefined,
+  };
 }
 
 /** The one picture of a `photo` page, or the one video of a `reel` page (a reel, or a post of one video). */

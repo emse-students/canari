@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   canSaveVideo,
+  pictureFileName,
   reelFileName,
   saveReel,
   savedVideoType,
@@ -152,5 +153,39 @@ describe('a video of a carousel saved from the viewer (owner, 2026-11-06)', () =
     const webm = { ...video, mimeType: 'video/webm' };
     expect(canSaveVideo({ ...carousel, media: [second, webm], mediaIndex: 1 }, true)).toBe(false);
     expect(canSaveVideo({ ...carousel, media: [second, webm], mediaIndex: 0 }, true)).toBe(true);
+  });
+});
+
+describe('a picture saved from the viewer (owner, 2026-11-26)', () => {
+  const picture = {
+    type: 'image' as const,
+    mediaId: 'p-1',
+    key: 'k',
+    iv: 'i',
+    mimeType: 'image/webp',
+    size: 3,
+  };
+
+  it('is downloaded through saveBlobAs even on a phone build: only a video has the gallery path', async () => {
+    const d = deps(true);
+    const out = await saveReel({ ...reel, media: [picture] }, d);
+    expect(out).toBe('downloaded');
+    expect(d.saveToGallery).not.toHaveBeenCalled();
+    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe('canari-photo-2026-10-01-01234567.webp');
+    expect(d.release).toHaveBeenCalledWith(picture);
+  });
+
+  it('keeps the name it was posted under, as the lightbox Download did', () => {
+    expect(pictureFileName({ ...reel, media: [{ ...picture, fileName: 'holiday.png' }] })).toBe(
+      'holiday.png'
+    );
+  });
+
+  it('takes the visible picture of a carousel, numbered by its place', async () => {
+    const d = deps(false);
+    await saveReel({ ...reel, media: [video, picture], mediaIndex: 1 }, d);
+    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe(
+      'canari-photo-2026-10-01-01234567-2.webp'
+    );
   });
 });
