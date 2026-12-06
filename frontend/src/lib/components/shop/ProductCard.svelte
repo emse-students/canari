@@ -49,8 +49,10 @@
 >
   <div class="flex h-full flex-col gap-3 p-5" data-product-card={product.type}>
     <div class="min-w-0">
-      <div class="flex items-center justify-between gap-2">
-        <p class="text-text-main text-base font-semibold">{productDisplayName(product)}</p>
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <p class="text-text-main min-w-0 flex-1 basis-40 text-base font-semibold">
+          {productDisplayName(product)}
+        </p>
         {#if product.membersOnly}
           <span
             class="bg-accent/20 text-accent-text rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap"
