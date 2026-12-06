@@ -2053,14 +2053,17 @@ export class MessagingService {
             // the refusal of the old one must not delete.
             await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
-            this.logger.warn(
-              `[PUSH_SEND][${traceId}] Deleted invalid push token user=${queued.recipientId} device=${pt.deviceId}`
+            this.logger.log(
+              `[PUSH_SEND][${traceId}] Deleted invalid push token user=${queued.recipientId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
             );
           }
-          const failure = describeFcmFailure(e);
-          this.logger[failure.level](
-            `[PUSH_SEND][${traceId}] FCM failed user=${queued.recipientId} device=${pt.deviceId} ${failure.text}`
-          );
+          // A gone token is an expected outcome, logged ONCE above; only a failure that is news is a WARN.
+          if (!isTerminalPushTokenError(e)) {
+            const failure = describeFcmFailure(e);
+            this.logger[failure.level](
+              `[PUSH_SEND][${traceId}] FCM failed user=${queued.recipientId} device=${pt.deviceId} ${failure.text}`
+            );
+          }
           // A size refusal is the one failure whose cause is entirely in our hands, and the error
           // FCM returns names no quantity at all - ten of them in one run said only "too large".
           // The payload is right here, so report what was actually sent: the data map as FCM counts
@@ -9564,14 +9567,17 @@ export class MessagingService {
               // the refusal of the old one must not delete.
               await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
               delivery.pruned(pt);
-              this.logger.warn(
-                `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId}`
+              this.logger.log(
+                `[WELCOME_REQ][${traceId}] Deleted invalid push token user=${pt.userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
               );
             }
-            const failure = describeFcmFailure(e);
-            this.logger[failure.level](
-              `[WELCOME_REQ][${traceId}] FCM failed user=${pt.userId} device=${pt.deviceId} ${failure.text}`
-            );
+            // A gone token is an expected outcome, logged ONCE above; only a failure that is news is a WARN.
+            if (!isTerminalPushTokenError(e)) {
+              const failure = describeFcmFailure(e);
+              this.logger[failure.level](
+                `[WELCOME_REQ][${traceId}] FCM failed user=${pt.userId} device=${pt.deviceId} ${failure.text}`
+              );
+            }
           }
         })
       );
@@ -9909,14 +9915,17 @@ export class MessagingService {
             // the refusal of the old one must not delete.
             await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
-            this.logger.warn(
-              `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId}`
+            this.logger.log(
+              `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
             );
           }
-          const failure = describeFcmFailure(e);
-          this.logger[failure.level](
-            `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
-          );
+          // A gone token is an expected outcome, logged ONCE above; only a failure that is news is a WARN.
+          if (!isTerminalPushTokenError(e)) {
+            const failure = describeFcmFailure(e);
+            this.logger[failure.level](
+              `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
+            );
+          }
         }
       }
     } finally {

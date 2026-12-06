@@ -237,7 +237,9 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
     report.failed++;
     tally.failed(pt, pushFailureCode(e));
     const failure = describeFcmFailure(e);
-    if (failure.level === 'error') {
+    if (isTerminalPushTokenError(e)) {
+      // A gone token is an expected outcome: `prune` logs it ONCE, so no failure line precedes it.
+    } else if (failure.level === 'error') {
       // OUR credentials refused: every device of the slot fails alike, so ONE line says it with the
       // count (sendSlot) - a line per device would repeat the same accusation.
       const code = fcmErrorCode(e) ?? 'none';
@@ -263,8 +265,8 @@ export class MailCheckPushService implements OnModuleInit, OnModuleDestroy {
       // By id AND token: an iPhone re-registering during the round keeps its row id under a NEW
       // token, which the refusal of the old one must not delete.
       await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
-      this.logger.warn(
-        `[MAIL_CHECK] round=${round} token gone - registration and subscription deleted user=${pt.userId} device=${cutDeviceId(pt.deviceId)}`
+      this.logger.log(
+        `[MAIL_CHECK] round=${round} token gone (expected) - registration and subscription deleted user=${pt.userId} device=${cutDeviceId(pt.deviceId)}`
       );
     } catch (e) {
       this.logger.error(
