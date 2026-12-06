@@ -7,6 +7,7 @@ import fr.emse.canari.mail.MailWatchEffect
 import fr.emse.canari.mail.MailWatchMode
 import fr.emse.canari.mail.MailWatchSpec
 import fr.emse.canari.mail.decideMailWatch
+import fr.emse.canari.mail.logName
 import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.NativeHand
 import fr.emse.canari.mail.decideHandToNative
@@ -61,7 +62,44 @@ class MailWatchTest {
         val gone = MailWatchCommand.PageGone
         assertTrue(decideMailWatch(native, gone, armed = true) is MailWatchEffect.Ignore)
         assertTrue(decideMailWatch(native, gone, armed = false) is MailWatchEffect.Ignore)
-        assertTrue(decideMailWatch(off, gone, armed = true) is MailWatchEffect.Ignore)
+        // OFF in a process that held the watch and left it (a run was started here): its own late
+        // command, never a resume.
+        assertTrue(decideMailWatch(off, gone, armed = true, currentRun = 2) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, gone, armed = false) is MailWatchEffect.Ignore)
+    }
+
+    @Test
+    fun `a swipe from Recents that kills the process resumes the armed watch in the restarted one`() {
+        // 1.9.0-alpha.4, Mi 9T (MIUI): the swipe killed the process; the restarted sticky service got
+        // the dead process's pending PageGone instead of its null intent, in OFF, and ignored it -
+        // nothing watched although a copy was sealed. A process that never started a run (0) and
+        // finds a copy sealed resumes it, as the null intent would have.
+        assertEquals(MailWatchEffect.ResumeLost, decideMailWatch(off, MailWatchCommand.PageGone, armed = true, currentRun = 0))
+        assertEquals(MailWatchEffect.ResumeLost, decideMailWatch(off, MailWatchCommand.Redraw(spec), armed = true, currentRun = 0))
+        // The null intent of the same restart, when nothing was pending, resumes it the same way.
+        assertEquals(MailWatchEffect.EnterForeground(spec), decideMailWatch(off, MailWatchCommand.Resume(spec), armed = true, currentRun = 0))
+        // Nothing sealed: nothing to resume.
+        assertTrue(decideMailWatch(off, MailWatchCommand.PageGone, armed = false, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Redraw(spec), armed = false, currentRun = 0) is MailWatchEffect.Ignore)
+        // A run's end or a forget pending at the death ends the watch: never a resume.
+        assertTrue(decideMailWatch(off, MailWatchCommand.NativeEnded("unavailable", run = 1), armed = true, currentRun = 0) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, MailWatchCommand.Forgotten, armed = true, currentRun = 0) is MailWatchEffect.Ignore)
+    }
+
+    @Test
+    fun `the service logs commands and effects by fixed names, never by renamed class names`() {
+        // 1.9.0-alpha.4 logged `n in OFF (armed=true) -> t`: R8 renames these classes in a release build.
+        assertEquals("PageGone", MailWatchCommand.PageGone.logName)
+        assertEquals("Resume", MailWatchCommand.Resume(spec).logName)
+        assertEquals("Redraw", MailWatchCommand.Redraw(spec).logName)
+        assertEquals("NativeEnded", MailWatchCommand.NativeEnded("x", 1).logName)
+        assertEquals("Forgotten", MailWatchCommand.Forgotten.logName)
+        assertEquals("EnterForeground", MailWatchEffect.EnterForeground(spec).logName)
+        assertEquals("Refresh", MailWatchEffect.Refresh(spec).logName)
+        assertEquals("HandToNative", MailWatchEffect.HandToNative.logName)
+        assertEquals("ResumeLost", MailWatchEffect.ResumeLost.logName)
+        assertEquals("Leave", MailWatchEffect.Leave("x").logName)
+        assertEquals("Ignore", MailWatchEffect.Ignore("x").logName)
     }
 
     @Test
@@ -140,7 +178,8 @@ class MailWatchTest {
     fun `a redraw refreshes the held native notification, and nothing when none is held`() {
         val redraw = MailWatchCommand.Redraw(spec)
         assertEquals(MailWatchEffect.Refresh(spec), decideMailWatch(native, redraw, armed = true))
-        assertTrue(decideMailWatch(off, redraw, armed = true) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, redraw, armed = true, currentRun = 5) is MailWatchEffect.Ignore)
+        assertTrue(decideMailWatch(off, redraw, armed = false) is MailWatchEffect.Ignore)
     }
 
     @Test

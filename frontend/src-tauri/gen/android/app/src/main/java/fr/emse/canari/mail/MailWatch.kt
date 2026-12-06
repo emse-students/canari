@@ -76,6 +76,15 @@ sealed interface MailWatchEffect {
     /** In the foreground with no native run left and a sealed copy there: the native watcher starts. */
     data object HandToNative : MailWatchEffect
 
+    /**
+     * A command that presupposes a held watch (`PageGone`, `Redraw`) reached a process that never
+     * started a native run, with a copy sealed: the process that held the watch is GONE (a swipe from
+     * Recents kills it on MIUI, 1.9.0-alpha.4) and the system restarted the sticky service with that
+     * pending command instead of its null intent. The watch is resumed as that null intent would have
+     * resumed it: the foreground entered with the resume text, the native watcher started.
+     */
+    data object ResumeLost : MailWatchEffect
+
     data class Leave(val reason: String) : MailWatchEffect
 
     data class Ignore(val reason: String) : MailWatchEffect
@@ -84,12 +93,17 @@ sealed interface MailWatchEffect {
 /**
  * The one transition table. [armed] is whether a sealed copy exists (the user ticked "remember" AND
  * turned the switch on - the page arms it only then, and every forget path erases it). [currentRun]
- * is the id of the native run the service started last; [nativeAlive] whether a native run is
+ * is the id of the native run the service started last - `0` in a process that never started one
+ * (run ids start at 1), which is how a command sent by a process that held the watch and died is
+ * told from one this process already answered; [nativeAlive] whether a native run is
  * going (a page that claimed it for its on-screen watch leaves NATIVE with none until the forget
  * that came with that claim lands - or the next page-gone starts one again).
  *
  * - THE SEALED COPY DECIDES THE OWNER: armed, the native watcher watches; the page never does then.
  * - NOTHING BUT A FORGET OR ITS OWN END ENDS A NATIVE RUN - a page coming or going does not.
+ * - A WATCH HELD BY A DEAD PROCESS IS RESUMED, whichever command the restart delivers first
+ *   ([MailWatchEffect.ResumeLost]): the null intent (`Resume`) or a command still pending when the
+ *   process died (`PageGone` from its `onTaskRemoved`, `Redraw`).
  */
 fun decideMailWatch(
     mode: MailWatchMode,
@@ -106,7 +120,9 @@ fun decideMailWatch(
                 armed -> MailWatchEffect.HandToNative
                 else -> MailWatchEffect.Leave("$what, no native run and nothing sealed")
             }
-            MailWatchMode.OFF -> MailWatchEffect.Ignore("$what with no watch held")
+            MailWatchMode.OFF ->
+                if (lostWithItsProcess(armed, currentRun)) MailWatchEffect.ResumeLost
+                else MailWatchEffect.Ignore("$what with no watch held")
         }
     }
     is MailWatchCommand.Resume -> when {
@@ -114,9 +130,11 @@ fun decideMailWatch(
         !armed -> MailWatchEffect.Ignore("resume with nothing sealed")
         else -> MailWatchEffect.EnterForeground(command.spec)
     }
-    is MailWatchCommand.Redraw ->
-        if (mode == MailWatchMode.NATIVE) MailWatchEffect.Refresh(command.spec)
-        else MailWatchEffect.Ignore("redraw with no watch held")
+    is MailWatchCommand.Redraw -> when {
+        mode == MailWatchMode.NATIVE -> MailWatchEffect.Refresh(command.spec)
+        lostWithItsProcess(armed, currentRun) -> MailWatchEffect.ResumeLost
+        else -> MailWatchEffect.Ignore("redraw with no watch held")
+    }
     is MailWatchCommand.NativeEnded -> when {
         mode != MailWatchMode.NATIVE -> MailWatchEffect.Ignore("a native end while not native (${command.reason})")
         command.run != currentRun -> MailWatchEffect.Ignore("the end of an earlier native run (${command.reason})")
@@ -126,6 +144,39 @@ fun decideMailWatch(
         if (mode == MailWatchMode.NATIVE) MailWatchEffect.Leave("the sealed copy is forgotten")
         else MailWatchEffect.Ignore("forgotten with no native watch held")
 }
+
+/**
+ * Whether a command presupposing a held watch, found in OFF, was sent by a process that held it and
+ * died: a copy sealed and no native run ever started in THIS process. Only a process holding the watch
+ * sends `PageGone` (`stopForPageGone` sends nothing in OFF) or `Redraw`, so in a process that never
+ * held it the command is the dead one's. A process that held the watch and left it (`currentRun` set)
+ * answered for itself: its late command is ignored, never a resume loop.
+ */
+private fun lostWithItsProcess(armed: Boolean, currentRun: Long): Boolean = armed && currentRun == 0L
+
+/**
+ * A command's name for the log. Spelled out, never `javaClass.simpleName`: R8 renames these classes
+ * in a release build, and the field log of 1.9.0-alpha.4 read `n in OFF (armed=true) -> t`.
+ */
+val MailWatchCommand.logName: String
+    get() = when (this) {
+        MailWatchCommand.PageGone -> "PageGone"
+        is MailWatchCommand.Resume -> "Resume"
+        is MailWatchCommand.Redraw -> "Redraw"
+        is MailWatchCommand.NativeEnded -> "NativeEnded"
+        MailWatchCommand.Forgotten -> "Forgotten"
+    }
+
+/** An effect's name for the log ([logName] of a command: R8-proof). */
+val MailWatchEffect.logName: String
+    get() = when (this) {
+        is MailWatchEffect.EnterForeground -> "EnterForeground"
+        is MailWatchEffect.Refresh -> "Refresh"
+        MailWatchEffect.HandToNative -> "HandToNative"
+        MailWatchEffect.ResumeLost -> "ResumeLost"
+        is MailWatchEffect.Leave -> "Leave"
+        is MailWatchEffect.Ignore -> "Ignore"
+    }
 
 /** What the page's hand-over (`native`) does, decided on the ops thread after the arm before it. */
 enum class NativeHand {
