@@ -12,6 +12,7 @@ import {
 } from './post-media-retention.service';
 import type { ReelPurgeOutcome } from '../internal/reel-media';
 import { describeError } from '../common/log.utils';
+import { MODERATION_NOTICE_TYPE } from '../moderation/moderation-notice';
 
 /** How many due reels one query takes. Bounds memory (a reel row carries its comments) and nothing else - the run loops until none is due. */
 const BATCH = 50;
@@ -218,7 +219,12 @@ export class ReelRetentionScheduler {
     }
 
     await this.postRepo.manager.transaction(async (tx) => {
-      await tx.query(`DELETE FROM post_notifications WHERE "postId" = $1`, [row.id]);
+      // The moderation notice outlives the reel it is about: it is a record told to its person, not
+      // an engagement row of the post (never `openable` for a reel, so no dead link).
+      await tx.query(`DELETE FROM post_notifications WHERE "postId" = $1 AND type <> $2`, [
+        row.id,
+        MODERATION_NOTICE_TYPE,
+      ]);
       await tx.query(
         `DELETE FROM posts WHERE id = $1 AND kind IN ('reel', 'replay') AND "expiresAt" <= NOW()`,
         [row.id]

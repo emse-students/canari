@@ -734,6 +734,8 @@ export class PostInteractionsService {
             capacity: staffCapacity(isAdmin),
             actorId: userId,
             target: { kind: 'comment', id: commentId, postId },
+            // Every writer whose comment this delete takes is told (decision 14), the actor excepted.
+            told: rowsReleasedBy(planned).map((c) => c.userId),
           });
         }
         return { next: planned.comments, result: { plan: planned, asWriter: writer } };

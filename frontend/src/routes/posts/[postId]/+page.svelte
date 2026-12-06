@@ -7,7 +7,7 @@
   import PostCard from '$lib/components/posts/PostCard.svelte';
   import { getToken } from '$lib/stores/auth';
   import { currentUserId } from '$lib/stores/user';
-  import { FileX, Share2 } from '@lucide/svelte';
+  import { EyeOff, FileX, Share2 } from '@lucide/svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
@@ -105,7 +105,7 @@
 <PageContainer>
   <PageHeader title={m.posts_page_title()} backHref="/posts" {backLabel}>
     {#snippet actions()}
-      {#if post}
+      {#if post && !post.hiddenReadOnly}
         <button
           type="button"
           onclick={openShareSheet}
@@ -140,6 +140,17 @@
       sees the post, its newest comment and the line to write one - a full-screen sheet over the
       post they came to read would be a decision made for them.
     -->
+    {#if post.hiddenReadOnly}
+      <!-- THE OWNER'S OWN HIDDEN POST (decision 14): readable by them alone, nothing can be done on it. -->
+      <p
+        role="note"
+        data-hidden-read-only-banner
+        class="border-cn-border bg-cn-surface text-text-muted mb-3 flex items-start gap-2 rounded-2xl border px-4 py-3 text-sm"
+      >
+        <EyeOff size={16} class="mt-0.5 shrink-0" aria-hidden="true" />
+        {m.post_hidden_read_only_banner()}
+      </p>
+    {/if}
     <PostCard
       {post}
       currentUserId={userId}

@@ -71,7 +71,7 @@ import {
 import { promoCutoffFor } from '../common/promo-visibility';
 import { blockedAuthorSql, blockedUserIdsFor } from '../common/blocked-user-ids';
 import { SUGGESTED_POSTS_MAX, suggestedPostIds } from './suggested-posts';
-import { readPostOpenVerdict } from './post-openable';
+import { READ_ONLY_CAPABILITIES, readPostOpenVerdict, type PostOpenVerdict } from './post-openable';
 import { readReplayRowFacts, type ReplayRowFacts } from '../lives/replay-row-facts';
 import { pageComments, type CommentOrder } from './comment-page';
 import { CommentIdentityService } from './comment-identity';
@@ -153,7 +153,11 @@ import {
   reviewCohortAuthorFilterSql,
   type PostAccessIntent,
 } from '../spaces/reader-spaces';
-import { POST_EDIT_PUBLISHER_ONLY, bdeModerationReadsPostSql } from '../spaces/bde-moderation';
+import {
+  POST_EDIT_PUBLISHER_ONLY,
+  POST_HIDDEN_READ_ONLY,
+  bdeModerationReadsPostSql,
+} from '../spaces/bde-moderation';
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { PINNED_FOR_VIEWER_IDS_SQL, pinnedForViewerSql, type PinSpace } from './space-pins';
@@ -977,7 +981,10 @@ export class PostsService {
       (viewer.participableIds === null || (!!post.id && viewer.participableIds.has(post.id)));
     return {
       canManage: isModeratorTier || isPublisher,
-      canEdit: isPublisher,
+      // Never on a post moderation hid: the route refuses it (`POST_HIDDEN_READ_ONLY`, `assertMayEdit`),
+      // so the pencil is not drawn for anyone - a moderator who wrote it included (they get the
+      // moderation read, not the read-only one, and would otherwise be offered a 403).
+      canEdit: isPublisher && !(post as { hiddenByModeration?: boolean }).hiddenByModeration,
       canPin: pinSpaces.length > 0,
       pinSpaces,
       pinned: !!post.id && viewer.pinnedIds.has(post.id),
@@ -3082,16 +3089,33 @@ export class PostsService {
       throw new NotFoundException('Post not found');
     }
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
-    const blockedIds = await this.assertOpenable(
+    // THE ONE PURE READ that opens a post moderation hid to the person whose content it is, read-only
+    // (decision 14): every write route asks `assertOpenable` without `readOwnHidden` and keeps its 403.
+    const verdict = await this.openVerdict(
       post,
-      { viewerId: opts?.viewerId, allowHidden, isGlobalAdmin: opts?.isGlobalAdmin === true },
+      {
+        viewerId: opts?.viewerId,
+        allowHidden,
+        isGlobalAdmin: opts?.isGlobalAdmin === true,
+        readOwnHidden: true,
+      },
       'READ_OR_REACT'
     );
-    return this.serveToReader(
+    const served = await this.serveToReader(
       post,
       { viewerId: opts?.viewerId, isGlobalAdmin: opts?.isGlobalAdmin === true },
-      blockedIds
+      verdict.blockedIds
     );
+    // The client draws a banner and no control: nothing on it can be written, the server refuses it.
+    if (verdict.readOnly) {
+      served.hiddenReadOnly = true;
+      Object.assign(served, READ_ONLY_CAPABILITIES);
+      delete served.repostConsent;
+      delete served.repostCount;
+      // No thread to offer: its routes are refused for a hidden post, so no control may lead there.
+      withholdCommentsAndPeople(served, opts?.viewerId);
+    }
+    return served;
   }
 
   /**
@@ -3126,8 +3150,22 @@ export class PostsService {
     opts: { allowHidden?: boolean; viewerId?: string; isGlobalAdmin?: boolean },
     intent: PostAccessIntent
   ): Promise<string[]> {
+    return (await this.openVerdict(post, opts, intent)).blockedIds;
+  }
+
+  /** {@link assertOpenable}, answering the whole verdict (a read-only open of one's own hidden post). */
+  private async openVerdict(
+    post: Post,
+    opts: {
+      allowHidden?: boolean;
+      viewerId?: string;
+      isGlobalAdmin?: boolean;
+      readOwnHidden?: boolean;
+    },
+    intent: PostAccessIntent
+  ): Promise<PostOpenVerdict> {
     const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
-    if (verdict.refusal === null) return verdict.blockedIds;
+    if (verdict.refusal === null) return verdict;
     this.logger.debug(
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
     );
@@ -3505,7 +3543,18 @@ export class PostsService {
    * `POST_EDIT_PUBLISHER_ONLY`: a 403 and never a 401, which may log a user out (review of #2953).
    */
   private async assertMayEdit(post: Post, userId: string, isGlobalAdmin: boolean): Promise<void> {
-    if (await this.isPublisherOf(post, userId)) return;
+    if (await this.isPublisherOf(post, userId)) {
+      // The read-only view of one's own hidden post draws no pencil (`READ_ONLY_CAPABILITIES`): the
+      // route agrees, or a PATCH from a stale client would edit what moderation took down.
+      if (post.hiddenByModeration === true) {
+        this.logger.log(`[PERM] edit of post ${post.id} refused: moderation hid it (read-only)`);
+        throw new ForbiddenException({
+          code: POST_HIDDEN_READ_ONLY,
+          message: 'This post was hidden by moderation and can only be read',
+        });
+      }
+      return;
+    }
     this.logger.log(
       `[PERM] edit of post ${post.id} refused to ${userId ? userId.slice(0, 8) : 'anonymous'} (admin=${isGlobalAdmin}): the author alone edits`
     );

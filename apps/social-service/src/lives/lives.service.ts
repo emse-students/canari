@@ -362,6 +362,11 @@ export interface LiveReplayPage {
   serverNow: Date;
   segments: LiveReplaySegment[];
   nextFrom: number | null;
+  /**
+   * True when moderation hid this replay and the viewer is the broadcaster (or holds the replay for an
+   * association): it opens READ-ONLY (decision 14). Absent otherwise.
+   */
+  hiddenReadOnly?: true;
 }
 
 /** What the confirm step decided: the segment was recorded, or the live had ended meanwhile. */
@@ -964,7 +969,8 @@ export class LivesService implements OnModuleDestroy {
         kind: 'replay',
         expiresAt: found.expiresAt,
       },
-      { viewerId, adminSeesCohort: true },
+      // `readOwnHidden`: a replay moderation hid still opens, read-only, to its broadcaster or holder.
+      { viewerId, adminSeesCohort: true, readOwnHidden: true },
       'READ_OR_REACT'
     );
     if (verdict.refusal !== null) {
@@ -1026,6 +1032,7 @@ export class LivesService implements OnModuleDestroy {
         atMs: Number(r.atMs),
       })),
       nextFrom: listed.length > LIVE_REPLAY_PAGE ? listed[LIVE_REPLAY_PAGE].index : null,
+      ...(verdict.refusal === null && verdict.readOnly ? { hiddenReadOnly: true as const } : {}),
     };
   }
 

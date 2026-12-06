@@ -62,8 +62,12 @@
    * reaches this read: `/api/lives` needs a session. So the replay is asked with `?moderation=true` -
    * the read the server opens to whoever moderates its post (owner, 2026-11-15) - on every screen
    * that draws it. Anywhere else it is a viewer's read.
+   *
+   * EXCEPT the author's own hidden replay (`hiddenReadOnly`, decision 14): it is also served
+   * `canParticipate` false, but its reader is the person whose content it is, never a moderator - the
+   * replay is asked as an ordinary viewer's read, which the server opens to its own author.
    */
-  const moderationRead = $derived(post.canParticipate === false);
+  const moderationRead = $derived(post.canParticipate === false && post.hiddenReadOnly !== true);
 
   const cover = $derived(replayCoverOf(post));
 

@@ -28,9 +28,11 @@ import {
 } from '../moderation/moderation-journal';
 import { ERASURE_STATEMENTS, erasureParams } from '../internal/account-erasure';
 import { createModerationJournal } from '../common/testing/moderation-journal.it-fixture';
+import { createNotificationPreferenceTable } from '../posts/post-notifications.it-schema';
 import { AdminQueueSignal } from '../admin-queues/admin-queue-signal.service';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
 import { PG_SESSION_OPTIONS } from '../common/pg-session-options';
+import { ACTIVITY_DUMP_SQL, settledFlag, untilWaiting } from '../common/lock-wait.it-fixture';
 import { BELL_ROW_GATE, type BellRowRefs } from '../posts/bell-row-gates';
 import { memberCanModerateSql } from '../channels/moderation-grant';
 import { LEGACY_PERMISSION_MAPPING, roleGrantsModeration } from '../channels/permissions';
@@ -51,6 +53,15 @@ import {
 } from './bde-moderation';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
+
+/**
+ * THE SESSION SETTINGS OF EVERY `DataSource` OF THIS SPEC. `jit=off` is the service's own (`AppModule`): on
+ * the statements of the admin queues JIT costs seconds a call and, on a loaded machine, tens of them -
+ * the report-queue test crossed jest's 60 s with every session of it JIT-compiling (measured
+ * 2026-12-06). `lock_timeout` turns a lock nobody releases into a named failure after 20 s instead of
+ * a bare "Exceeded timeout"; the only wait this spec stages on purpose lasts a few round trips.
+ */
+const SPEC_SESSION = `${PG_SESSION_OPTIONS} -c lock_timeout=20000`;
 const maybe = URL ? describe : describe.skip;
 
 const migration = (name: string) => readFileSync(join(__dirname, '..', 'migrations', name), 'utf8');
@@ -225,7 +236,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       .sort();
 
   beforeAll(async () => {
-    client = new Client({ connectionString: URL });
+    client = new Client({ connectionString: URL, options: PG_SESSION_OPTIONS });
     await client.connect();
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);
@@ -237,7 +248,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         "userId" varchar(255) NOT NULL, permissions integer NOT NULL DEFAULT 0);
       CREATE TABLE association_calendar_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "associationId" uuid NOT NULL);
       CREATE TABLE users (id varchar(255) PRIMARY KEY, campus varchar, cursus jsonb, posts text[] NOT NULL DEFAULT '{}');
-      CREATE TABLE posts (id uuid PRIMARY KEY, "authorId" varchar(255), "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16), "reachSpaces" jsonb,
+      CREATE TABLE posts (id uuid PRIMARY KEY, kind varchar(16), "authorId" varchar(255), "associationId" uuid, "studentsOnly" boolean NOT NULL DEFAULT false, "reachPublic" varchar(16), "reachSpaces" jsonb,
         comments jsonb, "scheduledAt" timestamptz);
       CREATE TABLE lives (id uuid PRIMARY KEY, "broadcasterId" varchar(255) NOT NULL,
         "associationId" uuid);
@@ -251,6 +262,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       CREATE TABLE live_chat_reported_lines ("reportId" uuid PRIMARY KEY, "liveId" uuid NOT NULL,
         "liveAssociationId" uuid, "liveBroadcasterId" varchar(255));
       CREATE TABLE post_notifications (id serial PRIMARY KEY, "postId" varchar NOT NULL,
+        "recipientId" varchar, type varchar NOT NULL DEFAULT '', "actorId" varchar,
+        "actorName" varchar, meta jsonb,
         "commentId" varchar(255), text varchar NOT NULL);
       -- A community's members and roles, as production stores them: two simple-array columns of
       -- comma-separated text. The report regulators read them for a reported nickname (2026-12-01).
@@ -263,6 +276,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     // The moderation journal (migration 195), and the bio erasures it adopts (core-service 035):
     // every act below journals itself, and the journal's scope is proven on this very fixture.
     await createModerationJournal(client);
+    // The notice of a moderation act is written only while the person's category is on.
+    await createNotificationPreferenceTable((sql) => client.query(sql));
     await client.query(
       readFileSync(
         join(
@@ -589,7 +604,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `-c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     try {
@@ -650,12 +665,16 @@ maybe('BDE moderation scope against PostgreSQL', () => {
     // Migration 192: which items each staff member has already seen (the navigation bar's dot).
     await client.query(migration('192_admin_queue_seen.sql'));
     await client.query(migration('193_admin_queue_seen_triggers.sql'));
+    // Named, so the wait below is about THIS pool's sessions and no other suite's.
+    const markingApp = `bdemod_${schema}`.slice(0, 60);
     const ds = new DataSource({
       type: 'postgres',
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `-c search_path=${schema},public` },
+      extra: {
+        options: `${SPEC_SESSION} -c search_path=${schema},public -c application_name=${markingApp}`,
+      },
     });
     await ds.initialize();
     try {
@@ -805,17 +824,24 @@ maybe('BDE moderation scope against PostgreSQL', () => {
           racing,
         ]);
         marking = queues.markSeen('seMod', false, 'moderation', [racing]);
-        // Wait until the marking is blocked on the row, never on a clock.
-        let blocked = 0;
-        for (let tries = 0; tries < 200 && blocked === 0; tries++) {
-          blocked = (
-            await ds.query(
-              `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO admin_queue_seen%'`
-            )
-          ).length;
-          if (blocked === 0) await new Promise((r) => setTimeout(r, 50));
-        }
-        expect(blocked).toBeGreaterThan(0);
+        // Wait until the marking is blocked on the row, read from the server for THIS pool's sessions
+        // only, ending in a named failure (never a clock, never the whole database). The probe runs on
+        // the POOL, outside `client`'s transaction: inside one, pg_stat_activity is a snapshot frozen at
+        // its first read, so the wait could never be seen.
+        const waited = await untilWaiting({
+          what: 'the marking of a report being handled',
+          waiting: async () =>
+            (
+              (await ds.query(
+                `SELECT count(*)::int AS n FROM pg_stat_activity
+                  WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+                [markingApp]
+              )) as { n: number }[]
+            )[0].n,
+          settled: settledFlag(marking),
+          dump: async () => await ds.query(ACTIVITY_DUMP_SQL),
+        });
+        expect(waited.outcome).toBe('waiting');
       } finally {
         await client.query('COMMIT');
       }
@@ -842,7 +868,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       synchronize: false,
       // The service's own session settings, as `AppModule` opens its pool: with JIT on, this
       // one statement compiles for ~2 s whatever it reads (measured 2026-11-18).
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const sent: { type: string; data: unknown; userIds: string[] }[] = [];
@@ -920,7 +946,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const toldTo: Record<string, string[]> = {};
@@ -1090,7 +1116,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
       url: URL,
       entities: [ContentReport],
       synchronize: false,
-      extra: { options: `${PG_SESSION_OPTIONS} -c search_path=${schema},public` },
+      extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
     });
     await ds.initialize();
     const toldTo: Record<
@@ -1502,7 +1528,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         url: URL,
         entities: [ContentReport],
         synchronize: false,
-        extra: { options: `-c search_path=${schema},public` },
+        extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
       });
       await ds.initialize();
       try {
@@ -1551,7 +1577,8 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         // The bell forgets the removed reply and blanks the tombstoned root's preview.
         const bell = (
           await client.query(
-            `SELECT "commentId", text FROM post_notifications WHERE "postId" = $1 ORDER BY "commentId"`,
+            `SELECT "commentId", text FROM post_notifications
+              WHERE "postId" = $1 AND type <> 'moderation_notice' ORDER BY "commentId"`,
             [post]
           )
         ).rows;
@@ -1795,7 +1822,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
         url: URL,
         entities: [ContentReport],
         synchronize: false,
-        extra: { options: `-c search_path=${schema},public` },
+        extra: { options: `${SPEC_SESSION} -c search_path=${schema},public` },
       });
       await ds.initialize();
       try {
@@ -1843,6 +1870,7 @@ maybe('BDE moderation scope against PostgreSQL', () => {
 
     beforeAll(async () => {
       await client.query(`DELETE FROM moderation_journal`);
+      await client.query(`DELETE FROM post_notifications`);
       // A second moderator of each place, and two holders of the club's bureau.
       const peers: [string, string, number][] = [
         ['seMod2', A.bdeSe, MODERATE],
@@ -1916,6 +1944,219 @@ maybe('BDE moderation scope against PostgreSQL', () => {
          VALUES ('seStudent', 'seMod', 'bde-moderator', 'old bio', 'insult'),
                 ('gaStudent', 'admin', 'platform-admin', 'old bio', 'insult')`
       );
+    });
+
+    it('tells the person acted on WHICH PLACE acted - never who - for each notifying act, and says nothing for the others (decision 14)', async () => {
+      const notices = (
+        await client.query(
+          `SELECT "recipientId", "postId", type, "actorId", "actorName", text, meta
+             FROM post_notifications ORDER BY id`
+        )
+      ).rows;
+      const told = notices.map((n) => [
+        n.recipientId,
+        n.meta.action,
+        n.meta.placeKind,
+        n.meta.placeName,
+      ]);
+      expect(told).toEqual([
+        // seMod hid seStudent's post: the BDE that governs the student's space.
+        ['seStudent', 'hidden', 'bde', 'bdeSe'],
+        // gaMod muted gaStudent, with a reason code.
+        ['gaStudent', 'muted', 'bde', 'bdeGa'],
+        // instMod hid a post in the institution's name: the institution, not a BDE.
+        ['seStudent', 'hidden', 'institution', 'instSe'],
+        // The platform admin muted pdisStudent: the platform, no name.
+        ['pdisStudent', 'muted', 'platform', null],
+      ]);
+      expect(notices[1].text).toBe('spam');
+      expect(notices[1].meta.reason).toBe('spam');
+      expect(notices[0].meta.openable).toBe(true);
+      // THE RED LINE, asserted on the stored rows: nothing names the person who acted.
+      for (const n of notices) {
+        expect(n.type).toBe('moderation_notice');
+        expect(n.actorId).toBe('');
+        expect(n.actorName).toBe('');
+        const stored = JSON.stringify(n);
+        for (const actor of ['seMod', 'gaMod', 'instMod', 'admin', 'someone']) {
+          expect(stored).not.toContain(actor);
+        }
+      }
+      // No notice for an unmask, an unmute, nor a place owner's or an author's silent hide of a comment.
+    });
+
+    it('a mute tells the person once: a retry or a second moderator muting the already muted adds a journal row and no second notice', async () => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS user_moderation (
+           "userId" text PRIMARY KEY, "isMuted" boolean NOT NULL DEFAULT false,
+           "mutedBy" text, "mutedAt" timestamptz, "mutedReason" text)`
+      );
+      const manager = {
+        query: db.query,
+        transaction: async (fn: (m: typeof db) => Promise<unknown>) => {
+          await client.query('BEGIN');
+          try {
+            const out = await fn(db);
+            await client.query('COMMIT');
+            return out;
+          } catch (e) {
+            await client.query('ROLLBACK');
+            throw e;
+          }
+        },
+      };
+      const svc = new ModerationService(
+        {} as never,
+        { manager, create: (r: unknown) => r } as never,
+        {} as never
+      );
+      const told = async () =>
+        (
+          await client.query(
+            `SELECT count(*)::int AS n FROM post_notifications
+              WHERE "recipientId" = 'seStudent' AND meta->>'action' = 'muted'`
+          )
+        ).rows[0].n as number;
+      const journaled = async () =>
+        (
+          await client.query(
+            `SELECT count(*)::int AS n FROM moderation_journal
+              WHERE act = 'user_muted' AND "targetId" = 'seStudent'`
+          )
+        ).rows[0].n as number;
+      try {
+        await svc.muteUser('seStudent', 'seMod', 'spam', false);
+        expect([await told(), await journaled()]).toEqual([1, 1]);
+        await svc.muteUser('seStudent', 'seMod', 'spam', false);
+        await svc.muteUser('seStudent', 'instMod', 'harassment', false);
+        // The journal keeps every act (decision 13); the person was told when the mute began.
+        expect([await told(), await journaled()]).toEqual([1, 3]);
+        // Unmuted, then muted again: a mute that starts anew is told anew.
+        await client.query(
+          `UPDATE user_moderation SET "isMuted" = false WHERE "userId" = 'seStudent'`
+        );
+        await svc.muteUser('seStudent', 'seMod', undefined, false);
+        expect(await told()).toBe(2);
+      } finally {
+        await client.query(`DELETE FROM user_moderation WHERE "userId" = 'seStudent'`);
+        await client.query(
+          `DELETE FROM post_notifications WHERE "recipientId" = 'seStudent' AND meta->>'action' = 'muted'`
+        );
+        await client.query(
+          `DELETE FROM moderation_journal WHERE act = 'user_muted' AND "targetId" = 'seStudent'`
+        );
+      }
+    });
+
+    it('a person who switched the "moderation" category off is not told: the act and its journal row stand (principle 3)', async () => {
+      await client.query(
+        `INSERT INTO notification_preference ("userId", "disabledCategories")
+         VALUES ('seStudent', '["moderation"]'::jsonb)
+         ON CONFLICT ("userId") DO UPDATE SET "disabledCategories" = '["moderation"]'::jsonb`
+      );
+      const count = async (table: string) =>
+        (await client.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n as number;
+      const [notices, journal] = [
+        await count('post_notifications'),
+        await count('moderation_journal'),
+      ];
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'post', id: P.seStudentPost },
+        });
+        expect(await count('moderation_journal')).toBe(journal + 1);
+        expect(await count('post_notifications')).toBe(notices);
+      } finally {
+        await client.query('ROLLBACK');
+        await client.query(`DELETE FROM notification_preference WHERE "userId" = 'seStudent'`);
+      }
+    });
+
+    it('a moderator row whose place cannot be resolved is told under the neutral kind, never a BDE that did not act', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'post_hidden',
+          capacity: 'moderator',
+          // Holds no MODERATE membership anywhere: nothing names a place.
+          actorId: 'seStudent',
+          target: { kind: 'post', id: P.gaStudentPost },
+        });
+        const row = (
+          await client.query(
+            `SELECT meta FROM post_notifications
+              WHERE "recipientId" = 'gaStudent' AND "postId" = $1 AND meta->>'action' = 'hidden'`,
+            [P.gaStudentPost]
+          )
+        ).rows[0];
+        expect(row.meta).toMatchObject({ placeKind: 'moderation', placeName: null });
+        expect(String(error.mock.calls)).toContain('no acting place resolved');
+      } finally {
+        await client.query('ROLLBACK');
+        error.mockRestore();
+      }
+    });
+
+    it('an act that fails after its notice was written leaves no notice and no journal row (one transaction)', async () => {
+      const count = async () =>
+        (await client.query(`SELECT count(*)::int AS n FROM post_notifications`)).rows[0]
+          .n as number;
+      const before = await count();
+      await client.query('BEGIN');
+      await journalModerationAct(db, {
+        act: 'post_hidden',
+        capacity: 'moderator',
+        actorId: 'seMod',
+        target: { kind: 'post', id: P.seStudentPost },
+      });
+      // The notice exists inside the transaction; the act then fails and rolls back.
+      expect(await count()).toBe(before + 1);
+      await client.query('ROLLBACK');
+      expect(await count()).toBe(before);
+    });
+
+    it("a moderator's removal of a comment tells the comment's WRITER, never the post's author, and never the actor (decision 14)", async () => {
+      // In a transaction rolled back: the journal and the bell stay as the other tests read them.
+      await client.query('BEGIN');
+      try {
+        await journalModerationAct(db, {
+          act: 'comment_removed',
+          capacity: 'moderator',
+          actorId: 'seMod',
+          target: { kind: 'comment', id: 'cm-se', postId: P.clubSePost },
+          reason: 'harassment: said more',
+          // The writer, the actor (never told of their own act), and nobody.
+          told: ['gaStudent', 'seMod', null],
+        });
+        const rows = (
+          await client.query(
+            `SELECT "recipientId", "postId", text, meta FROM post_notifications
+              WHERE meta->>'subject' = 'comment'`
+          )
+        ).rows;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          recipientId: 'gaStudent',
+          postId: P.clubSePost,
+          text: 'harassment',
+          meta: {
+            action: 'deleted',
+            subject: 'comment',
+            placeKind: 'bde',
+            placeName: 'bdeSe',
+            reason: 'harassment',
+            note: 'said more',
+            openable: false,
+          },
+        });
+      } finally {
+        await client.query('ROLLBACK');
+      }
     });
 
     it('stores the place the act was taken for, and the capacity it was taken in', async () => {

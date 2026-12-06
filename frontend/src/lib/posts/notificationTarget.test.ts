@@ -111,7 +111,7 @@ describe('notificationHref', () => {
 
   it('gives every known type a destination, bar the two resolved by slug', () => {
     // Compared with a hand-written count so a type removed from the set cannot pass silently.
-    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(62);
+    expect(KNOWN_NOTIFICATION_TYPES.size).toBe(63);
     // The live moderation notices go nowhere: a cut live is deleted when it ends, and a suspension
     // or a withdrawal has no page. Nor does a community's reported nickname: no route opens its
     // "Modifier les pseudos" (owner, 2026-12-01).
@@ -125,6 +125,8 @@ describe('notificationHref', () => {
         type.startsWith('delegation_') ||
         type === 'form_paid_over_capacity_refund' ||
         type === 'community_nickname_report' ||
+        // A moderation notice opens a post only when its `meta` says it is a hidden one.
+        type === 'moderation_notice' ||
         liveModeration.includes(type);
       expect(notificationHref({ type, postId: 'x1' }) === null, type).toBe(noHref);
     }
@@ -219,6 +221,17 @@ describe('notificationHref', () => {
   it("opens the profile of the person whose birthday it is - `postId` is that person's id", () => {
     expect(isKnownNotificationType('birthday')).toBe(true);
     expect(notificationHref({ type: 'birthday', postId: 'ann-1' })).toBe('/profile/ann-1');
+  });
+
+  it('a moderation notice opens a post only when it is a hidden one, read-only (decision 14)', () => {
+    expect(isKnownNotificationType('moderation_notice')).toBe(true);
+    expect(notificationHref({ type: 'moderation_notice', postId: 'p1' })).toBeNull();
+    expect(
+      notificationHref({ type: 'moderation_notice', postId: 'p1', meta: { openable: false } })
+    ).toBeNull();
+    expect(
+      notificationHref({ type: 'moderation_notice', postId: 'p1', meta: { openable: true } })
+    ).toBe('/posts/p1');
   });
 
   it.each(['live_cut', 'live_suspended', 'live_withdrawn', 'live_reinstated'])(

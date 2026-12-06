@@ -33,6 +33,11 @@
     TrendingUp,
   } from '@lucide/svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
+  import {
+    moderationNoticeSentence,
+    moderationReasonLine,
+    readModerationNoticeMeta,
+  } from '$lib/moderation/notice';
   import CampusTrendThumb from './CampusTrendThumb.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
   import { reactionTypeToEmoji } from '$lib/posts/reactions';
@@ -94,8 +99,23 @@
     live_withdrawn: m.notif_live_withdrawn_text,
     live_reinstated: m.notif_live_reinstated_text,
   };
+  /**
+   * A MODERATION NOTICE (`moderation_notice`, decision 14, 1.9.0): which PLACE hid or deleted the
+   * reader's content, or muted them - never who. Drawn through the same inert-or-openable row as the
+   * ladder's notices: its sentence is built here from `meta`, and it opens the post only when it is
+   * a hidden one (`meta.openable`, read-only). A `meta` this build cannot read is a neutral sentence.
+   */
+  const isModerationNotice = $derived(notif.type === 'moderation_notice');
+  const moderationNotice = $derived(
+    isModerationNotice ? readModerationNoticeMeta(notif.meta) : null
+  );
   const liveModerationText = $derived(
-    Object.hasOwn(LIVE_MODERATION_TEXT, notif.type) ? LIVE_MODERATION_TEXT[notif.type]() : null
+    Object.hasOwn(LIVE_MODERATION_TEXT, notif.type)
+      ? LIVE_MODERATION_TEXT[notif.type]()
+      : isModerationNotice
+        ? ((moderationNotice && moderationNoticeSentence(moderationNotice)) ??
+          m.notif_unknown_type_text())
+        : null
   );
   const isLiveModerationNotif = $derived(liveModerationText !== null);
   const LIVE_MODERATION_REASON_LABEL: Record<ReportReason, () => string> = {
@@ -106,11 +126,17 @@
   };
   /** The reason's label, or null for a code this build does not know (the sentence stands alone). */
   const liveModerationReason = $derived(
-    isLiveModerationNotif && Object.hasOwn(LIVE_MODERATION_REASON_LABEL, notif.text)
-      ? LIVE_MODERATION_REASON_LABEL[notif.text as ReportReason]()
-      : null
+    isModerationNotice
+      ? moderationNotice
+        ? moderationReasonLine(moderationNotice)
+        : null
+      : isLiveModerationNotif && Object.hasOwn(LIVE_MODERATION_REASON_LABEL, notif.text)
+        ? LIVE_MODERATION_REASON_LABEL[notif.text as ReportReason]()
+        : null
   );
-  const isInert = $derived(isUnknownNotif || isLiveModerationNotif);
+  const isInert = $derived(
+    isUnknownNotif || (isLiveModerationNotif && !(moderationNotice?.openable === true))
+  );
 
   /**
    * A NEW ITEM IN A GLOBAL ADMIN'S QUEUE (owner, 2026-11-18): a profile correction asked for, a
@@ -517,7 +543,11 @@
         aria-hidden="true"
         data-notif-live-cut-avatar
       >
-        <VideoOff size={24} />
+        {#if isModerationNotice}
+          <ShieldAlert size={24} />
+        {:else}
+          <VideoOff size={24} />
+        {/if}
       </span>
     {:else if isCampusTrend}
       <CampusTrendThumb postId={notif.postId} media={trendMedia} />
@@ -615,6 +645,8 @@
         <CalendarPlus size={glyph} strokeWidth={2.75} />
       {:else if isUnknownNotif}
         <Bell size={glyph} strokeWidth={2.75} />
+      {:else if isLiveModerationNotif && isModerationNotice}
+        <ShieldAlert size={glyph} strokeWidth={2.75} />
       {:else if isLiveModerationNotif}
         <VideoOff size={glyph} strokeWidth={2.75} />
       {:else}
@@ -712,7 +744,7 @@
       {:else if isLydiaPaymentsNotif || isLydiaRefundNotif || isAdminQueueNotif}
         <!-- The whole sentence is the first span above; nothing follows it. -->
       {:else if isLiveModerationNotif}
-        {#if liveModerationReason}- {liveModerationReason}{/if}
+        {#if liveModerationReason}{isModerationNotice ? '' : '- '}{liveModerationReason}{/if}
       {:else if isEventNotif}
         <!-- Built HERE, in the reader's own locale, from a type and a title - never printed back
              from a sentence the server composed. That is the whole repair. -->

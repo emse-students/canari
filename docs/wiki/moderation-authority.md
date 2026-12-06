@@ -142,7 +142,8 @@ questions the first draft of this page left open, the same day.
 14. **The person whose content was hidden or deleted: "Savoir seulement".** They see WHICH PLACE
     acted (the association, the BDE, the institution or the platform admin), never the person, and
     the reason when one was given. There is no appeal inside the app.
-    [WP](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
+    BUILT (2026-12-06) except the bio erasure's notice: [the mechanism](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06),
+    [the rest](backlog.d/p2-a-moderated-person-is-told-which-place-acted.md).
 15. **A comment hidden by the post's owner: "Auteur ou moderateur, en silence".** Asked who restores
     it and whether its writer is told, the owner answered: the post's owner or a moderator of the
     post restores it, in silence - the writer is told neither of the hide nor of the restore. This
@@ -418,7 +419,7 @@ A reporter sees no status and may not re-file after a dismissal (409 `ALREADY_RE
 | Who sees | What | Target | Today |
 | --- | --- | --- | --- |
 | The other moderators of the same place (owner: *"BDE, bureau, institution"*) and the AP - per act, the lead's reading, reversible: the BDE's `MODERATE` members for a BDE act, the bureau for a place owner's act, the institution's IM for its acts | every act: hide, unhide, delete, unmask, a moderation read, a mute, a bio erasure, a cut, a place owner's hide (decision 13) | **a journal entry: who, what, when, the reason** | built 2026-12-02: `moderation_journal` (migration 195), one row per act in its transaction, read on the moderation page's Journal tab ([mechanism](moderation-and-blocking.md#the-moderation-journal-decision-13)) |
-| The person whose content was hidden or deleted, or whose bio was erased (decisions 14, 16); also a muted person - the lead's reading, reversible | which PLACE acted (the association, the BDE, the institution, the platform admin), never the person; the reason when one was given; no appeal in the app (decision 14) | **an in-app notice**, and a read-only view of their own hidden content (the lead's reading, reversible) | **nothing** [NOTICE] |
+| The person whose content was hidden or deleted, or whose bio was erased (decisions 14, 16); also a muted person - the lead's reading, reversible | which PLACE acted (the association, the BDE, the institution, the platform admin), never the person; the reason when one was given; no appeal in the app (decision 14) | **an in-app notice**, and a read-only view of their own hidden content (the lead's reading, reversible) | built 2026-12-06 for a hidden or deleted post, CanaReel, replay and comment and for a mute: a `moderation_notice` bell row written from the journal row, the place and never the actor, no push; the bio erasure is not yet told ([mechanism](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06)) |
 | The writer of a comment the place owner hid | nothing - a silent act (decision 15) | nothing | nothing (no such hide yet) |
 
 ### Blocks - private, outside moderation
