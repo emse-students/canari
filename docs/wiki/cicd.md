@@ -1402,6 +1402,22 @@ behind a version in review now reads `queued` in the store report, a pass. The r
 interaction with the next stable and the tests are in
 [the App Store README](../../tools/app-store/README.md#a-deferred-submission-completes-itself---catch-up-2026-11-25).
 
+### The iOS upload asks Apple whether it already holds the build (2026-12-06)
+
+A late failure of the iOS job (found on `v1.8.2-alpha.2`: the release-asset upload died in a GitHub
+5xx after `altool` had succeeded) used to make the re-run upload again and die on Apple's refusal of
+a repeated build number, so the documented recovery was impossible exactly when needed. The build
+number is read off the archive, and the step `Ask App Store Connect whether this build is already
+uploaded` asks `GET /v1/builds?filter[app]=..&filter[version]=..` through
+`.github/scripts/testflight-build-present.mjs` BEFORE `altool` runs: a listed build skips the upload
+(and still reports `uploaded=true`, so the submission step runs), an empty list uploads. The answer
+is classified by status and field, never by message, and **an API that cannot be reached, an
+auth refusal or a body without a `data` list FAILS the job** - skipping on "unknown" would ship a
+release with no build behind a green job, uploading on it is the blind retry. The self-test
+(`.github/scripts/tests/testflight-build-present.test.mjs`, in `make test-ci-scripts`) runs the
+decision against recorded answers. The narrow `ITMS-4238` arm after `altool` stays for the one case
+the question cannot see: a build uploaded minutes ago that Apple has not listed yet.
+
 ### The Android release build packages both ABIs because Gradle builds them (2026-11-21)
 
 `v1.7.3-alpha.4` failed the new ABI check ("has no native library for armeabi-v7a") although `--target aarch64 armv7` was passed. The log shows ONE `cargo` run (`Finished release ... in 4m 37s`), one `symlinking lib ... jniLibs/arm64-v8a`, then Gradle's "There are no .so files available to package in the APK for armeabi-v7a". The tauri CLI compiles only the FIRST target itself; every other ABI is built by the Gradle task `rustBuild<Arch><Profile>`, which runs `tauri android android-studio-script --target <t>`. In this repo those tasks were empty `DefaultTask`s: `d4b181ef40` (2026-04-10, "routine Tauri gen update") deleted `buildSrc/.../BuildTask.kt` and its wiring in `RustPlugin.kt`. That is why the build was arm64-only before #3932 too, and why `--target` changed nothing.
