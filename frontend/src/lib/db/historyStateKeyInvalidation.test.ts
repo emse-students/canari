@@ -67,10 +67,12 @@ describe.each([
   {
     file: 'indexeddb.ts',
     // A readwrite transaction naming the message store. A `readonly` one cannot change anything.
-    // Begun through `IdbConnection.begin(db, ...)`, which classifies a closed connection.
+    // Begun through `this.tx(...)` or `this.transact(...)`, which go through
+    // `IdbConnection.transaction()` and so reopen a connection the system closed.
     // `\s*` everywhere a formatter may break the call across lines: `clear` and
     // `deleteConversation` name their stores on lines of their own.
-    writes: /begin\(\s*db,\s*(?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'\s*\)/,
+    writes:
+      /(?:transact(?:<[^>]*>)?|\btx)\(\s*(?:\[[^\]]*'messages'[^\]]*\]|'messages')\s*,\s*'readwrite'/,
     // Write sites the regex MUST see - the two a single-line pattern went blind to included.
     known: ['deleteConversation', 'clear', 'saveMessages'],
   },

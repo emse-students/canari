@@ -26,6 +26,7 @@
   import { intlLocale } from '$lib/utils/intlLocale';
   import { FORM_RESPONSES_PARAM } from '$lib/forms/responsesLink';
   import { Log } from '$lib/utils/Log';
+  import { openFormView } from '$lib/forms/openFormView';
   import { showToast } from '$lib/stores/toast.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import {
@@ -478,7 +479,7 @@
   }
 
   function openView(form: Form) {
-    window.open(formViewHref(form, !!form.hasUnpublishedChanges), '_blank', 'noopener');
+    openFormView(formViewHref(form, !!form.hasUnpublishedChanges));
   }
 
   async function exportForm(form: Form, format: SubmissionsExportFormat) {

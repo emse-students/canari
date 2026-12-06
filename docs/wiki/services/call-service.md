@@ -427,6 +427,7 @@ the cause. The tokens are a contract the campaign greps on, pinned by
 | `client-close` | the client sent a `Close` frame - a hangup | info |
 | `sibling-evicted` | the same user joined from another device; this one was replaced | info |
 | `resumed` | p2p: the same device took its seat back on a new socket before this one was seen to die | info |
+| `handed-off` | p2p: the replica was told to stop while the room had never paired; the socket was closed with a token that seats it on the next replica ([a release](#a-release-replaces-this-service-beside-the-old-one-2026-12-02)) | info |
 | `transport-error` | the socket errored mid-call - the network went away (p2p: the seat stays away for a resume) | warn |
 | `stream-ended` | the stream ended with no `Close` frame - a client that died | warn |
 | `rate-limited` | > 50 frames/s; the SFU disconnected it | warn |
@@ -435,7 +436,7 @@ the cause. The tokens are a contract the campaign greps on, pinned by
 | `keepalive-lost` | the peer answered none of the last two keepalive pings - a half-open socket, the network gone (p2p: the seat stays away for a resume) | warn |
 | `unknown` | no branch classified the ending - a hole in `main.rs`, not in the call | warn |
 
-Only the first three are endings the design intends; everything else accuses. In p2p mode `transport-error`, `stream-ended`, `send-failed` and `keepalive-lost` keep the seat away for a resume ([peer-to-peer mode](#peer-to-peer-mode-2026-10-17)) - the record still accuses, because the network went.
+Only the first four are endings the design intends; everything else accuses. In p2p mode `transport-error`, `stream-ended`, `send-failed` and `keepalive-lost` keep the seat away for a resume ([peer-to-peer mode](#peer-to-peer-mode-2026-10-17)) - the record still accuses, because the network went.
 
 ### The fields that separate the causes
 
@@ -616,21 +617,78 @@ new replica next to the old one, moves the frontend's `$target_call_service` lis
 healthy, and only then sends the old one SIGTERM ([cicd](../cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)).
 Before, the service was recreated in place and every call being set up in those seconds failed.
 
-- **The room table stays in process memory, by design, and a release ends the calls it carries.** The
-  contract: a socket on the retiring replica lives until its call is over or Docker's stop timeout
+- **The room table stays in process memory, by design, and a release ends the PAIRED calls it carries.** The
+  contract: a socket of a paired room on the retiring replica lives until its call is over or Docker's stop timeout
   (10 s in the deploy) kills it; its client then resumes on the new replica, finds no seat and is
-  answered `call-over` (the same answer a restart gave before). Handing a room over is not built: an
-  SFU room holds live peer connections that cannot move, and a p2p room is two seats whose
-  handshake is long finished - the media of a p2p call never touched this service. What is gone is the
-  failure of a call being SET UP: a `Join` after the list moved lands on the new replica.
-- **A call whose ring straddles the take-out fails.** Traffic is moved to ONE replica before the other is stopped, so two peers of a call SET UP after the move reach the same replica. But a call still ringing across it is split: the caller joined the old replica, the callee joins the new one, and the caller's resume on the new replica finds no seat and is answered `call-over`. A call already paired is unaffected until its replica leaves. Closing the straddle is a backlog entry ([the room table across a release](../backlog.d/p2-a-ringing-call-straddling-a-release-fails.md)).
+  answered `call-over` (the same answer a restart gave before). A paired room is not handed over: an
+  SFU room holds live peer connections that cannot move, and a p2p room that paired holds a
+  negotiation, or a call whose partner hung up, that its resume must still be told - the media of a p2p call never touched this service. A `Join` after the list moved lands on the new replica.
+- **A call still RINGING across the take-out is handed to the new replica (2026-12-06).** The failure
+  it closes: the caller joined the old replica, the callee answered on the new one, the caller's
+  resume found no seat there and was answered `call-over`, so the call ended in the ring - the window
+  of one ring, once per release ([the entry that asked for it](../backlog.d/reading-owed-a-ringing-call-is-handed-to-the-next-replica.md)).
+  **The decision, of the options the entry named.** (1) The frontend's nginx routing a `Join` by room
+  id to the replica that holds it: refused - the deploy's whole contract is that the list names ONE
+  replica after the move, and routing by id would keep the old one in the list for as long as any
+  of its rooms lives. (2) The old replica handing an unpaired room to the new one at SIGTERM: TAKEN,
+  with the CLIENT as the carrier rather than a channel between replicas, because an unpaired room's
+  whole state is "these users wait, in this group, under this cap" - a signed token holds it. How:
+  - SIGTERM runs `hand_off_unpaired_rooms` (`src/main.rs`) before the listener closes: every p2p
+    room that never paired (`P2pRoom::hand_off`, `paired_once` false, decided under the room's lock)
+    leaves the table. Each PRESENT seat is sent a `Joined` whose `resume_token` is a HAND-OFF token -
+    a room token like chat-delivery-service's (same room, user, group, the room's `max_seats`, mode
+    `p2p`, claim `handoff: true`, no `seat`), whose `exp` is the seat grace - checked with
+    jsonwebtoken's default 60 s leeway like every room token, so accepted up to grace + 60 s, 120 s
+    by default - and its socket is closed. Its record ends `handed-off` (expected).
+  - **The process leaves only once every handed-off socket was told** (review of #4487, M1). Taking
+    a seat out of the table is not telling its socket: the `Joined` and the Close are only QUEUED,
+    and a drain counting the tables alone let the process exit and drop them - a bare close, a
+    resume with the OLD seat token, `call-over`, under a log saying `handed-off`. So each told seat
+    is counted in `AppState::handing_off` by a `HandOffHold` - RAII, so the count cannot leak - created
+    before its record is closed `handed-off` and parked on the seat's ledger, which the socket task's
+    session owns: it drops when that task ends, once it has written what was queued, on any path (a
+    return, a panic, an abort - `a_handed_off_socket_task_that_panics_is_uncounted`); the drain predicate is rooms +
+    p2p rooms + that count. `CallLedger::end` lets one cause win, so a socket that ended at the same
+    moment gets no hold: the hand-off drops it at once. A seat whose
+    `Joined` cannot be queued (no token, a full or closed queue) is NOT taken out: it stays in its
+    room, which drains in place, and the line says so.
+  - The client needs no new code: `CallService.ts` keeps the token of the LAST `Joined`, and a socket
+    that drops after its room was joined is resumed with it, on its 1 s first rung. The deploy moved
+    the traffic before the SIGTERM, so that `Join` lands on the new replica, which seats it AFRESH
+    (no `seat` claim: a plain join) and logs `carried over from a replica that left before the room
+    paired`. The callee's `Join` pairs there, the first one in initiating - whichever arrives first.
+  - **No unpaired room is missed, by construction**: a fresh p2p `Join` holds the read side of
+    `AppState::draining` across its seating and its reading of the flag, and the sweep takes the
+    write side to set it, so a room seated on the retiring replica is either seen by the sweep or
+    hands itself off on its own `Join` (a socket opened before the listener closed may still join).
+  - The hand-off `Joined` states no `others`: that replica no longer states the room, and a client
+    reads an absent count as unknown ([calls](../frontend/modules/calls.md)). An AWAY seat of an
+    unpaired room (its socket already gone) cannot be told where to go: logged `nothing can tell it
+    where to go` at `warn`, its resume answered `call-over` as before.
+  - A drained replica leaves sooner: an unpaired room no longer holds it to Docker's kill.
+  - **What it does not close.** The window opens at the TAKE-OUT, not at the SIGTERM: the deploy
+    moves the list (`infrastructure/lib/rolling.sh`), reads the old replica quiet, and only then
+    stops it, and the caller re-joins on its 1 s first rung after that - a few seconds per release.
+    A GROUP call answered on the new replica inside it reads `others: 0` and ends as answered into
+    an empty room ([the entry](../backlog.d/p3-a-group-call-answered-while-its-caller-is-handed-off-ends-as-empty.md)).
+    A 1:1 callee just waits for its `PeerReady`, and pairs when the caller arrives.
+  - Pinned by `p2p::tests` (`a_room_that_never_paired_is_handed_off_whole`, `..._paired_once_is_not_handed_off`,
+    `an_away_seat_of_an_unpaired_room_is_named_apart`, `a_seat_that_cannot_be_told_stays_and_its_room_drains_in_place`)
+    and, on the real binary with two replicas in turn (`tests/p2p_signalling.rs`, unix, CI):
+    `a_caller_ringing_across_a_release_is_paired_on_the_next_replica` (the token is refused to
+    another user), `a_callee_answering_before_the_handed_off_caller_returns_is_paired_with_it`,
+    `a_handed_off_mesh_room_keeps_its_cap`, `every_handed_off_socket_is_told_before_the_process_leaves`
+    (20 callers, each told before its Close, every record before `Drained`; it failed 2 runs in 3 with the count
+    taken out of the drain) and `a_join_after_the_sweep_hands_its_room_off_at_once`. The browser e2e harness (`e2e/run.mjs`) drives its own
+    page, not `CallService.ts`, so a case there would prove the harness page's resume, not the app's:
+    the app's half is a reading on dev.
 - **The old replica leaves by a proof, not a clock** (`src/drain.rs`): SIGTERM closes the listener
-  (`with_graceful_shutdown`), then the process waits until `rooms` and `p2p_rooms` are both empty and
+  (`with_graceful_shutdown`), then the process waits until `rooms` and `p2p_rooms` are both empty, and no handed-off socket is still being told, and
   exits. The log says `Draining: N room(s) still open` when it first reads one and each time the count
-  changes, then `Drained: no room is open, exiting`. Unit tests: `drain::tests`. Said plainly: on a replica that carries a live call the proof is rarely reached before Docker's 10 s stop kills the process - a p2p seat whose socket drops waits `CALL_P2P_SEAT_GRACE_SEC` (60 s) for its device, so its room stays open longer than the deploy waits. The drain is exact for an IDLE replica (it exits at once) and a bound for a busy one; the call then resumes on the new replica and is answered `call-over`. `drain::tests` and `a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room` (`tests/p2p_signalling.rs`, unix, CI) pin it.
+  changes, then `Drained: no room is open, exiting`. Unit tests: `drain::tests`. Said plainly: on a replica that carries a live call the proof is rarely reached before Docker's 10 s stop kills the process - a p2p seat whose socket drops waits `CALL_P2P_SEAT_GRACE_SEC` (60 s) for its device, so its room stays open longer than the deploy waits. The drain is exact for an IDLE replica (it exits at once, and a replica carrying only ringing calls is idle once it handed them off) and a bound for a busy one; a paired call then resumes on the new replica and is answered `call-over`. `drain::tests` and `a_sigterm_closes_the_listener_and_the_process_leaves_with_its_last_room` (`tests/p2p_signalling.rs`, unix, CI) pin it.
 - Its healthcheck carries `start_interval: 2s` (the old replica leaves when the new one is `healthy`).
 
-Unverified until a deploy reads it: the `Draining`/`Drained` lines on a real release; the
+Unverified until a deploy reads it: the `Draining`/`Drained` lines and a ringing call handed off on a real release ([the reading](../backlog.d/reading-owed-a-ringing-call-is-handed-to-the-next-replica.md)); the
 `deploy-rolling` load test does not cover this service (its fixture estate has no call-service).
 
 ## Environment variables
