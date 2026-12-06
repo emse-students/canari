@@ -1404,10 +1404,18 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       if (isGoneTombstone(entry)) return { status: 'purged' };
       const total = await this.storage.size(mediaId);
       if (total === null) return { status: 'not_found' };
+      // The access is recorded BEFORE the store is opened: a stream with no reader must not wait on
+      // anything (the stat above already says the object is there).
+      await this.recordAccess(mediaId, entry);
       const stream = await this.storage.get(mediaId);
       if (!stream) return { status: 'not_found' };
-      await this.recordAccess(mediaId, entry);
-      return { status: 'ok', stream, size: total, length: total, range: null };
+      return {
+        status: 'ok',
+        stream: this.guardOpenedStream(mediaId, stream),
+        size: total,
+        length: total,
+        range: null,
+      };
     };
     if (!rangeHeader) return whole();
     if (isGoneTombstone(entry)) {
@@ -1427,6 +1435,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       return { status: 'unsatisfiable', size };
     }
 
+    // Recorded before the store is opened, as for the whole object (see `whole`).
+    if (requested.start === 0) await this.recordAccess(mediaId, entry);
     const stream = await this.storage.getRange(
       mediaId,
       requested.start,
@@ -1438,14 +1448,26 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     this.logger.debug(
       `media ${mediaId}: bytes ${requested.start}-${requested.end}/${size} served as a part`
     );
-    if (requested.start === 0) await this.recordAccess(mediaId, entry);
     return {
       status: 'ok',
-      stream,
+      stream: this.guardOpenedStream(mediaId, stream),
       size,
       length: requested.end - requested.start + 1,
       range: { start: requested.start, end: requested.end },
     };
+  }
+
+  /**
+   * Gives an opened store stream a listener for its `error`, so a store reset in the gap before
+   * the controller pipes it is a LOGGED event and not an uncaught one that ends the process. The
+   * pipeline the controller builds adds its own listener and supersedes this one; the line is the
+   * same evidence either way.
+   */
+  private guardOpenedStream(mediaId: string, stream: Readable): Readable {
+    stream.on('error', (err) => {
+      this.logger.warn(`media ${mediaId}: the store stream failed: ${String(err)}`);
+    });
+    return stream;
   }
 
   async downloadPublic(mediaId: string): Promise<PublicDownloadResult> {

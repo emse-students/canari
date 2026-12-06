@@ -64,6 +64,7 @@ import {
   PayloadTooLargeException,
   ServiceUnavailableException,
   UnauthorizedException,
+  BadGatewayException,
   BadRequestException,
   UnprocessableEntityException,
   Logger,
@@ -1408,6 +1409,13 @@ export class MediaController {
       throw new NotFoundException('Media not found');
     }
 
+    // The store stream failed between its opening and now: nothing has been sent, so this is an
+    // honest 502 (the service's listener has already logged the failure) rather than a head that
+    // promises a body which can never come.
+    if (result.stream.destroyed || result.stream.errored) {
+      result.stream.destroy();
+      throw new BadGatewayException('The media store could not be read');
+    }
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', result.length);
     if (result.range) {

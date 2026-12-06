@@ -8,6 +8,7 @@
  * clock is a second one that can fail without failing the read, and never revives an entry removed
  * while the bytes were read.
  */
+import { Readable } from 'stream';
 import { MediaService } from './media.service';
 import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
@@ -38,12 +39,8 @@ type ServiceInternals = {
   };
 };
 
-function streamOf(bytes: Buffer) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield bytes;
-    },
-  };
+function streamOf(bytes: Buffer): Readable {
+  return Readable.from([bytes]);
 }
 
 const BLOB = Buffer.from(Array.from({ length: 100 }, (_, i) => i));
@@ -116,6 +113,31 @@ async function downloadBuffered(service: MediaService, id: string, range: string
 }
 
 describe('MediaService.openDownload', () => {
+  it('records the access BEFORE the store is opened, and logs a stream error nobody is piping yet', async () => {
+    const { service, internals, reads, sections } = serviceWith({
+      [UUID_A]: { createdAt: 1_000, lastAccessAt: 1_000 },
+    });
+    const warnings: string[] = [];
+    internals.logger.warn = (m: string) => void warnings.push(m);
+    const { PassThrough } = await import('stream');
+    const stream = new PassThrough();
+    let sectionsWhenOpened = -1;
+    internals.storage.get = async () => {
+      sectionsWhenOpened = sections.count;
+      reads.push({ kind: 'whole' });
+      return stream;
+    };
+    const sectionsBefore = sections.count;
+    const opened = await service.openDownload(UUID_A, undefined);
+    expect(opened.status).toBe('ok');
+    // The access clock's section ran before the object was opened.
+    expect(sectionsWhenOpened).toBeGreaterThan(sectionsBefore + 1);
+    // A store reset while nothing reads the stream yet: logged, and the process is still here.
+    stream.destroy(new Error('reset in the gap'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(warnings.some((w) => w.includes('reset in the gap'))).toBe(true);
+  });
+
   const OLD = 1_000;
 
   it('serves the whole object when no range is asked, as download always did', async () => {

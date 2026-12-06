@@ -45,12 +45,11 @@ async function serve(opened: OpenedDownload) {
     {} as never,
     {} as never
   );
-  (controller as unknown as { logger: object }).logger = {
-    debug: jest.fn(),
-    warn: jest.fn(),
-    log: jest.fn(),
-  };
+  const logger = { debug: jest.fn(), warn: jest.fn(), log: jest.fn() };
+  (controller as unknown as { logger: object }).logger = logger;
+  const responses: http.ServerResponse[] = [];
   const server = http.createServer((req, res) => {
+    responses.push(res);
     // Express adds `status`; the handler only needs it for the 206.
     (res as unknown as { status: (c: number) => unknown }).status = (c) => {
       res.statusCode = c;
@@ -58,11 +57,11 @@ async function serve(opened: OpenedDownload) {
     };
     controller
       .download(ID, req as never, res as never)
-      .catch((err) => void res.writeHead(500).end(String(err)));
+      .catch((err) => void res.writeHead(err?.getStatus?.() ?? 500).end(String(err)));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  return { url, server, openDownload };
+  return { url, server, openDownload, logger, responses };
 }
 
 const auth = { authorization: `Bearer ${token()}` };
@@ -162,6 +161,60 @@ describe('GET /media/:id streams', () => {
       expect(stream.destroyed).toBe(true);
     } finally {
       stream.destroy();
+      server.close();
+    }
+  });
+
+  it('fails the client body when the store stream errors mid-body: never a clean end', async () => {
+    const stream = new PassThrough();
+    stream.write(Buffer.alloc(10, 1));
+    const { url, server, logger, responses } = await serve({
+      status: 'ok',
+      stream,
+      size: 1000,
+      length: 1000,
+      range: null,
+    });
+    try {
+      const res = await fetch(url, { headers: auth });
+      expect(res.status).toBe(200);
+      stream.destroy(new Error('store connection reset'));
+      // A short body or a connection error: what it must never be is a body that ends cleanly.
+      await expect(res.arrayBuffer()).rejects.toBeDefined();
+      // The pipeline's callback runs once both ends are torn down.
+      await new Promise<void>((resolve, reject) => {
+        const give = setTimeout(() => reject(new Error('the failure was never logged')), 3000);
+        const tick = () =>
+          logger.warn.mock.calls.length > 0
+            ? (clearTimeout(give), resolve())
+            : setTimeout(tick, 10);
+        tick();
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(String(logger.warn.mock.calls[0][0])).toContain('store connection reset');
+      expect(responses[0].destroyed).toBe(true);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('answers 502 when the store stream failed before the controller ran', async () => {
+    const stream = new PassThrough();
+    stream.on('error', () => {}); // the service's own listener, in the real path
+    stream.destroy(new Error('reset in the gap'));
+    const { url, server, responses } = await serve({
+      status: 'ok',
+      stream,
+      size: 1000,
+      length: 1000,
+      range: null,
+    });
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      const res = await fetch(url, { headers: auth });
+      expect(res.status).toBe(502);
+      expect(responses[0].headersSent).toBe(true);
+    } finally {
       server.close();
     }
   });

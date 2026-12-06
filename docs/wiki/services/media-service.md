@@ -906,6 +906,12 @@ client's gate slot used to be held for that whole server read.
   is ciphertext whose integrity is AES-GCM's (single tag, or one per segment), checked by the READER,
   and its byte length was the buffer's length, now the store's. Nothing here needs the whole body, so
   nothing is buffered for any case on this route.
+- **A stream with no reader is never left waiting.** The access is recorded BEFORE the store is opened,
+  so no `await` sits between the open and the controller's `pipeline`; and `guardOpenedStream` gives the
+  stream an `error` listener at once, so a store reset in that gap is a logged `warn`, not an uncaught
+  event that ends the process (review of #4529). A stream already failed when the controller gets it
+  answers `502` (nothing was sent), and one that fails MID-BODY destroys the response (the client's body
+  fails, never a clean end) with exactly one `warn`.
 - **The access clock moves at OPENING** (it moved after the full read): an opening is an access, a
   client that hangs up mid-body still opened the object, and a part still counts only from byte 0.
 - Still buffered, deliberately: `download` (the internal form-file route, plaintext capped at
