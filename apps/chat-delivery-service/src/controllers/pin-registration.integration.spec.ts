@@ -121,7 +121,6 @@ maybe('the first PIN of an account (PostgreSQL)', () => {
     controller = new SecurityController(
       pinRepo,
       ds.getRepository(RevokedDevice),
-      ds.getRepository(KeyPackage),
       {} as MessagingService
     );
   });

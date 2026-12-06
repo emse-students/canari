@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import type { Response as ExpressResponse } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { EntityManager, IsNull, Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
@@ -148,8 +148,6 @@ export class SecurityController {
     private pinVerifierRepo: Repository<PinVerifier>,
     @InjectRepository(RevokedDevice)
     private revokedDeviceRepo: Repository<RevokedDevice>,
-    @InjectRepository(KeyPackage)
-    private keyPackageRepo: Repository<KeyPackage>,
     private readonly messagingService: MessagingService
   ) {}
 
@@ -519,8 +517,11 @@ export class SecurityController {
    * MLS material encrypted under the old PIN and start fresh under a new one.
    *
    * Scope (intentional):
-   *   - Purges every device's MLS footprint (KeyPackages, one-time prekeys, push
-   *     tokens, queued messages, Redis membership, per-device group memberships).
+   *   - Purges the MLS footprint (KeyPackages, one-time prekeys, push tokens, queued messages,
+   *     Redis membership, per-device group memberships) of EXACTLY the devices that held a key
+   *     package at the commit point - read in the verifier-delete transaction
+   *     ({@link devicesAtCommitPoint}), so a device enrolled under the PIN chosen after the reset
+   *     is never purged by it.
    *   - Deletes the PinVerifier so the next login registers a brand-new PIN - ONLY when the salt is
    *     still the one the client's `attempt` was asked against, once per attempt
    *     ({@link applyResetAttempt}); a client older than the attempt resets unconditionally.
@@ -562,19 +563,28 @@ export class SecurityController {
     // delete beside a committed revocations delete UN-REVOKED a stolen device while the PIN stayed.
     // A verifier delete that fails stops here, with nothing done; a revocations delete that fails
     // after it keeps the devices revoked - the safe side - and is accused like a failed purge.
+    //
+    // THE DEVICES PURGED ARE READ IN THE SAME TRANSACTION AS THE VERIFIER DELETE (2026-12-06): read
+    // after it, nothing ordered the read against a device that chose the NEW PIN and published its
+    // key package meanwhile, and the purge took that device too ({@link devicesAtCommitPoint}).
+    let deviceIds: string[];
     if (attempt === undefined) {
       // MEASURES THE LEGACY SHIM (legacy-compatibility.md): an app older than the attempt fence.
       this.logger.log(
         `[PIN_RESET] legacy client (no attempt) for ${safeUserId} - reset unconditionally`
       );
-      await this.pinVerifierRepo.delete({ userId: safeUserId });
+      deviceIds = await this.pinVerifierRepo.manager.transaction(async (manager) => {
+        await manager.getRepository(PinVerifier).delete({ userId: safeUserId });
+        return this.devicesAtCommitPoint(manager, safeUserId);
+      });
     } else {
-      const fate = await this.applyResetAttempt(safeUserId, attempt);
+      const applied = await this.applyResetAttempt(safeUserId, attempt);
       // A REPLAY IS ANSWERED BEFORE THE REVOCATIONS AND THE PURGE: they ran with the first
       // application, and running them again would clear the revocations and purge the devices
       // registered SINCE - a new device enrolled under the PIN chosen after the reset.
-      if (fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
-      if (fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: fate };
+      if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
+      if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
+      deviceIds = applied.deviceIds;
     }
     let failures = 0;
     try {
@@ -585,12 +595,6 @@ export class SecurityController {
         `[PIN_RESET] user=${safeUserId}: the PIN is reset but its device revocations were not cleared - those devices stay revoked: ${String(e)}`
       );
     }
-
-    const devices = await this.keyPackageRepo.find({
-      where: { userId: safeUserId },
-      select: { deviceId: true },
-    });
-    const deviceIds = [...new Set(devices.map((d) => d.deviceId))];
 
     let devicesPurged = 0;
     let purgeFailures = 0;
@@ -637,11 +641,15 @@ export class SecurityController {
    *
    * The primary key makes a concurrent `pin-reset-fence` of the same attempt wait for this
    * transaction, so the two can never both win.
+   *
+   * An `applied` attempt also carries the devices to purge, read in this same transaction
+   * ({@link devicesAtCommitPoint}); every other fate carries none.
    */
   private async applyResetAttempt(
     userId: string,
     attempt: string
-  ): Promise<PinResetOutcome | 'replayed'> {
+  ): Promise<{ fate: PinResetOutcome | 'replayed'; deviceIds: string[] }> {
+    let deviceIds: string[] = [];
     const outcome = await this.pinVerifierRepo.manager.transaction(async (manager) => {
       const inserted: unknown[] = await manager.query(
         `INSERT INTO pin_reset_attempt ("userId", attempt, state) VALUES ($1, $2, 'applied')
@@ -669,6 +677,7 @@ export class SecurityController {
         return 'superseded' as const;
       }
       await pins.delete({ id: pin.id });
+      deviceIds = await this.devicesAtCommitPoint(manager, userId);
       return 'applied' as const;
     });
     if (outcome === 'vanished') {
@@ -681,7 +690,7 @@ export class SecurityController {
       this.logger.warn(
         `[PIN_RESET] attempt of ${userId} asked again after it applied - nothing redone`
       );
-      return 'replayed';
+      return { fate: 'replayed', deviceIds: [] };
     }
     if (outcome === 'fenced') {
       this.logger.warn(
@@ -692,9 +701,33 @@ export class SecurityController {
         `[PIN_RESET] attempt of ${userId} asked against a PIN already reset elsewhere - nothing done`
       );
     } else {
-      this.logger.log(`[PIN_RESET] attempt of ${userId} applied - the verifier is deleted`);
+      this.logger.log(
+        `[PIN_RESET] attempt of ${userId} applied - the verifier is deleted, ${deviceIds.length} device(s) to purge`
+      );
     }
-    return outcome;
+    return { fate: outcome, deviceIds };
+  }
+
+  /**
+   * The devices of `userId` holding a key package, read through `manager` - the transaction that
+   * deletes the verifier, and ONLY there.
+   *
+   * WHY INSIDE IT: the purge cannot share that transaction (it spans Redis and other tables), but
+   * the LIST it purges can. A device enrolls under a new PIN only once the verifier delete is
+   * committed (until then the old PIN still stands), so its key package is committed after this
+   * read ran and is never in the list. Read after the commit instead, nothing ordered the read
+   * against that enrolment, and a reset purged a device enrolled under the PIN chosen after it.
+   */
+  private async devicesAtCommitPoint(manager: EntityManager, userId: string): Promise<string[]> {
+    const rows = await manager.getRepository(KeyPackage).find({
+      where: { userId },
+      select: { deviceId: true },
+    });
+    const deviceIds = [...new Set(rows.map((d) => d.deviceId))];
+    this.logger.debug(
+      `[PIN_RESET] user=${userId}: ${deviceIds.length} device(s) held a key package at the commit point`
+    );
+    return deviceIds;
   }
 
   /**

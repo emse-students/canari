@@ -13,6 +13,8 @@
  * - the same attempt asked again after it applied redoes nothing - a PIN chosen since stays, and so do
  *   the device registered since and the revocation recorded since (the purge and the revocations
  *   clear are NOT run again);
+ * - a key package published between the verifier delete and the purge survives it: the purge takes
+ *   the devices read INSIDE the verifier-delete transaction, never one enrolled under the new PIN;
  * - the retention prune deletes only attempts past the window;
  * - a reset and a fence of one attempt racing: exactly one fate, and the verifier agrees with it;
  * - a body with no attempt (an older app) still resets unconditionally;
@@ -136,7 +138,6 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     controller = new SecurityController(
       ds.getRepository(PinVerifier),
       ds.getRepository(RevokedDevice),
-      ds.getRepository(KeyPackage),
       {
         purgeDeviceFootprint: purge,
         notifyPinResetElsewhere: notify,
@@ -211,6 +212,50 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     expect(purge).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
   });
+
+  /**
+   * The purge takes the devices that held a key package AT THE COMMIT POINT, read in the
+   * verifier-delete transaction - never one enrolled after it. The enrolment is injected at the
+   * first step after the commit (the revocations clear), which is before the old post-commit read:
+   * that read listed the new device, and the purge took it.
+   */
+  it.each([
+    ['an attempt', true],
+    ['LEGACY: no attempt', false],
+  ])(
+    '%s: a key package published between the verifier delete and the purge survives it',
+    async (_label, withAttempt) => {
+      const user = withAttempt ? 'u-enrol-after' : 'u-enrol-after-legacy';
+      const salt = await withPin(user);
+      await seedDevice(user, 'd-before');
+      const revocations = ds.getRepository(RevokedDevice);
+      const clearRevocations = revocations.delete.bind(revocations);
+      const enrolAfterCommit = jest
+        .spyOn(revocations, 'delete')
+        .mockImplementationOnce(async (criteria) => {
+          // The verifier is gone: another device chooses the new PIN and publishes its key package.
+          await withPin(user, NEW_VERIFIER);
+          await seedDevice(user, 'd-after');
+          return clearRevocations(criteria);
+        });
+      purge.mockClear();
+      try {
+        await expect(reset(user, withAttempt ? attemptFor(salt) : undefined)).resolves.toEqual({
+          ok: true,
+          devicesPurged: 1,
+          outcome: 'applied',
+        });
+      } finally {
+        enrolAfterCommit.mockRestore();
+      }
+      expect(purge.mock.calls).toEqual([[user, 'd-before']]);
+      const left = (await q(`SELECT "deviceId" FROM key_package WHERE "userId" = $1`, [user])) as {
+        deviceId: string;
+      }[];
+      expect(left.map((r) => r.deviceId)).toEqual(['d-after']);
+      expect(await verifierOf(user)).toBe(NEW_VERIFIER);
+    }
+  );
 
   it('the retention prune deletes only attempts past the window', async () => {
     const salt = await withPin('u-prune');

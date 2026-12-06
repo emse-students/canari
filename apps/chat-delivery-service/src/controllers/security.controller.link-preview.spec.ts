@@ -19,7 +19,6 @@ import { ClientIpThrottlerGuard } from '../guards/client-ip-throttler.guard';
 import { BadGatewayException, BadRequestException } from '@nestjs/common';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
-import { KeyPackage } from '../entities/key-package.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
 
@@ -103,7 +102,6 @@ describe('SecurityController - getLinkPreview classifies what it could not do', 
       providers: [
         { provide: getRepositoryToken(PinVerifier), useValue: {} },
         { provide: getRepositoryToken(RevokedDevice), useValue: {} },
-        { provide: getRepositoryToken(KeyPackage), useValue: {} },
         { provide: MessagingService, useValue: {} },
       ],
     })

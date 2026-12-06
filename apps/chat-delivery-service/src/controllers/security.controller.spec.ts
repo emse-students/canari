@@ -9,7 +9,6 @@ import { ClientIpThrottlerGuard } from '../guards/client-ip-throttler.guard';
 import { LEGACY_UNSALTED_VERIFIER, SecurityController } from './security.controller';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
-import { KeyPackage } from '../entities/key-package.entity';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { MessagingService } from '../services/messaging.service';
 
@@ -47,7 +46,6 @@ describe('SecurityController - checkPinVerifier', () => {
       providers: [
         { provide: getRepositoryToken(PinVerifier), useValue: pinVerifierRepo },
         { provide: getRepositoryToken(RevokedDevice), useValue: revokedDeviceRepo },
-        { provide: getRepositoryToken(KeyPackage), useValue: {} },
         { provide: MessagingService, useValue: {} },
       ],
     })
@@ -503,6 +501,14 @@ describe('SecurityController - resetPin', () => {
   const notify = jest.fn(async () => true);
   const verifierDelete = jest.fn();
   const revocationsDelete = jest.fn();
+  const findDevices = jest.fn(async () => {
+    order.push('find devices');
+    return [{ deviceId: 'd1' }, { deviceId: 'd2' }, { deviceId: 'd1' }];
+  });
+  const txManager = {
+    getRepository: (entity: unknown) =>
+      entity === PinVerifier ? { delete: verifierDelete } : { find: findDevices },
+  };
 
   beforeEach(async () => {
     order.length = 0;
@@ -518,21 +524,22 @@ describe('SecurityController - resetPin', () => {
       controllers: [SecurityController],
       providers: [
         {
+          // The legacy reset (no attempt) deletes the verifier and lists the devices in ONE
+          // transaction; `commit` marks where it ends, so the order shows the list read inside it.
           provide: getRepositoryToken(PinVerifier),
-          useValue: { delete: verifierDelete },
+          useValue: {
+            manager: {
+              transaction: async (work: (m: unknown) => Promise<unknown>) => {
+                const result = await work(txManager);
+                order.push('commit');
+                return result;
+              },
+            },
+          },
         },
         {
           provide: getRepositoryToken(RevokedDevice),
           useValue: { delete: revocationsDelete },
-        },
-        {
-          provide: getRepositoryToken(KeyPackage),
-          useValue: {
-            find: jest.fn(async () => {
-              order.push('find devices');
-              return [{ deviceId: 'd1' }, { deviceId: 'd2' }, { deviceId: 'd1' }];
-            }),
-          },
         },
         {
           provide: MessagingService,
@@ -560,6 +567,11 @@ describe('SecurityController - resetPin', () => {
     });
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('purge d1'));
     expect(order.indexOf('delete verifier')).toBeLessThan(order.indexOf('find devices'));
+  });
+
+  it('lists the devices to purge INSIDE the verifier-delete transaction, never after its commit', async () => {
+    await controller.resetPin({ userId: 'u1' }, 'u1');
+    expect(order.slice(0, 3)).toEqual(['delete verifier', 'find devices', 'commit']);
   });
 
   it('tells every purged device but the asking one that the PIN was reset elsewhere', async () => {
@@ -603,7 +615,12 @@ describe('SecurityController - resetPin', () => {
     await expect(controller.resetPin({ userId: 'u1' }, 'u1')).rejects.toBeInstanceOf(
       InternalServerErrorException
     );
-    expect(order.slice(0, 2)).toEqual(['delete verifier', 'delete revocations']);
+    expect(order.slice(0, 4)).toEqual([
+      'delete verifier',
+      'find devices',
+      'commit',
+      'delete revocations',
+    ]);
     expect(order).toContain('purge d1');
     expect(logged).toHaveBeenCalledWith(expect.stringContaining('stay revoked'));
     logged.mockRestore();
