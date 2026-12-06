@@ -2009,9 +2009,9 @@ export class IndexedDbStorage implements IStorage {
 
   /** Up to `limit` rows of `range` in {@link MESSAGES_BY_CONVERSATION_ORDER}, newest first. */
   private async readOrderRange(range: IDBKeyRange, limit: number): Promise<any[]> {
+    if (limit <= 0) return [];
     return this.transact('messages', 'readonly', (tx, resolve, reject) => {
       const rows: any[] = [];
-      if (limit <= 0) return resolve(rows);
       const req = tx
         .objectStore('messages')
         .index(MESSAGES_BY_CONVERSATION_ORDER)
@@ -2597,12 +2597,16 @@ export class IndexedDbStorage implements IStorage {
   ): Promise<void> {
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     const row = { ...graineClearColumns(session), ...encrypted };
-    // Read in the task that creates the transaction: a transaction created later (another tab's
-    // read) is ordered after this one, so the condition held for everything that reads this write.
-    if (onlyWhile && !onlyWhile()) {
-      throw new StoreWriteRefusedError(`the Graine session ${session.sessionId}`);
-    }
     return this.transact('graine', 'readwrite', (tx, resolve, reject) => {
+      // Read in the task that BEGINS the transaction (the reopen of a closed connection awaits real
+      // event-loop tasks, so a check before `transact` could be stale): a transaction created later
+      // (another tab's read) is ordered after this one, so the condition held for everything that
+      // reads this write. On a refusal nothing was requested, so aborting writes nothing.
+      if (onlyWhile && !onlyWhile()) {
+        tx.abort();
+        reject(new StoreWriteRefusedError(`the Graine session ${session.sessionId}`));
+        return;
+      }
       const store = tx.objectStore('graine');
       let refused: StoreWriteRefusedError | null = null;
       tx.oncomplete = () => resolve();

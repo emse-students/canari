@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { IndexedDbStorage } from './indexeddb';
 import { IdbConnectionClosedError } from './idbConnection';
-import type { StoredMessage } from './types';
+import { StoreWriteRefusedError, type StoredGraineSession, type StoredMessage } from './types';
 
 /**
  * THE OPERATION A CLOSING CONNECTION REFUSED IS RETRIED ON THE NEW CONNECTION - once, never lost,
@@ -28,7 +28,11 @@ const msg = (id: string, content = id): StoredMessage => ({
 });
 
 type Reach = {
-  connection: { open(): Promise<IDBDatabase>; begin: (...args: unknown[]) => IDBTransaction };
+  connection: {
+    open(): Promise<IDBDatabase>;
+    begin: (...args: unknown[]) => IDBTransaction;
+    transaction: (...args: unknown[]) => Promise<IDBTransaction>;
+  };
 };
 
 async function store(): Promise<IndexedDbStorage> {
@@ -63,7 +67,7 @@ describe('IndexedDbStorage over a connection closed before its event', () => {
     await storage.close();
   });
 
-  it('a WRITE commits once on the reopened connection - not lost, not doubled', async () => {
+  it('a WRITE commits on the reopened connection: one open, one row', async () => {
     const storage = await store();
     const open = vi.spyOn(indexedDB, 'open');
 
@@ -120,15 +124,76 @@ describe('IndexedDbStorage over a connection closed before its event', () => {
     await storage.close();
   });
 
-  it('a method of several transactions asks again for each, so a close before it loses nothing', async () => {
+  it('a connection closed BETWEEN two transactions of one method loses nothing', async () => {
     const storage = await store();
-    await storage.saveMessages([msg('m1')], KEY);
+    await storage.saveOutboxEntry(
+      {
+        id: 'o1',
+        conversationId: C,
+        sentAt: 1,
+        kind: 'text',
+        text: 'before',
+        status: 'pending',
+        attempts: 0,
+        createdAt: 1,
+      },
+      KEY
+    );
+    const connection = (storage as unknown as Reach).connection;
+    const real = connection.transaction.bind(connection);
+    let asked = 0;
+    // One-shot: the system closes the connection right before the method's SECOND transaction
+    // (a payload patch reads the row, then writes it back).
+    vi.spyOn(connection, 'transaction').mockImplementation(async (...args) => {
+      asked++;
+      if (asked === 2) await closeSilently(storage);
+      return real(...args);
+    });
+
+    await storage.updateOutboxEntry('o1', { text: 'after' }, KEY);
+
+    expect(asked).toBe(2);
+    const [held, ...others] = await storage.getOutboxQueue(KEY);
+    expect(others).toEqual([]);
+    expect(held.text).toBe('after');
+    await storage.close();
+  });
+
+  it('a bare tx() site (a feed page) is carried out on the reopened connection', async () => {
+    const storage = await store();
 
     await closeSilently(storage);
-    await storage.moveMessages(C, 'conversation-other', ['m1'], KEY);
+    await storage.saveFeedPage('k', { n: 1 }, KEY);
+    await closeSilently(storage);
 
-    expect(await storage.countMessages(C)).toBe(0);
-    expect(await storage.countMessages('conversation-other')).toBe(1);
+    expect(await storage.getFeedPage('k', KEY)).toEqual({ n: 1 });
+    await storage.close();
+  });
+
+  it('the leadership guard of a Graine write is read when the transaction BEGINS, after the reopen', async () => {
+    const storage = await store();
+    const session: StoredGraineSession = {
+      workspaceId: 'w1',
+      channelId: 'c1',
+      sessionId: 'sess-1',
+      senderId: 'u1',
+      seedB64: 'c2VlZC1vbmUtdGhpcnR5LXR3by1ieXRlcy0wMDAwMDA=',
+      firstIndex: 0,
+      createdAt: 1,
+    };
+    let leads = true;
+    await closeSilently(storage);
+    const realOpen = indexedDB.open.bind(indexedDB);
+    // Leadership is lost while the connection is being reopened.
+    vi.spyOn(indexedDB, 'open').mockImplementation((...args) => {
+      leads = false;
+      return realOpen(...args);
+    });
+
+    await expect(storage.saveGraineSession(session, KEY, () => leads)).rejects.toBeInstanceOf(
+      StoreWriteRefusedError
+    );
+    expect(await storage.countGraineSessionsForWorkspace('w1')).toBe(0);
     await storage.close();
   });
 
@@ -149,5 +214,6 @@ describe('IndexedDbStorage over a connection closed before its event', () => {
       reason: 'closed-again',
     });
     await expect(storage.countMessages(C)).rejects.toBeInstanceOf(IdbConnectionClosedError);
+    await storage.close();
   });
 });
