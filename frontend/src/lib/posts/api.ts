@@ -672,6 +672,29 @@ export async function searchPosts(
   return readPosts<PostEntity[]>(`/api/posts/search?${searchQueryString(criteria, opts)}`);
 }
 
+/** One comment the comment search found: it names no writer (the server never says who). */
+export interface CommentSearchHit {
+  postId: string;
+  commentId: string;
+  text: string;
+  createdAt: string | null;
+}
+
+/**
+ * The comment search (`GET /api/posts/search/comments`): the comments whose text holds the words,
+ * under the audience of the post each sits under - the server never answers a comment of a post the
+ * reader cannot see.
+ */
+export async function searchComments(
+  q: string,
+  opts: { limit?: number; offset?: number } = {}
+): Promise<CommentSearchHit[]> {
+  const p = new URLSearchParams({ q: q.trim() });
+  if (opts.limit != null) p.set('limit', String(opts.limit));
+  if (opts.offset != null) p.set('offset', String(opts.offset));
+  return request<CommentSearchHit[]>(`/api/posts/search/comments?${p.toString()}`);
+}
+
 /**
  * One page of a publisher's posts, for its profile (`GET /api/posts/published-by`, `publishedBy.ts`):
  * the rows are stamped like every read of posts, and `nextCursor` is null on the last page.

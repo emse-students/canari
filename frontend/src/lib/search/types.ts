@@ -11,7 +11,9 @@ export const SEARCH_SECTIONS = [
   'communities',
   'associations',
   'posts',
+  'comments',
   'events',
+  'rooms',
   'forms',
   'settings',
 ] as const;

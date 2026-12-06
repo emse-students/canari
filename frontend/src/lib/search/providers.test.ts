@@ -10,6 +10,7 @@ import { m } from '$lib/paraglide/messages';
 import { LocalMessageIndex, discardLocalMessageIndex } from './localMessageIndex';
 import {
   associationsProvider,
+  commentsProvider,
   communitiesProvider,
   discussionsProvider,
   eventsProvider,
@@ -17,9 +18,11 @@ import {
   formsProvider,
   peopleProvider,
   postSearchHit,
+  roomsProvider,
   settingsProvider,
 } from './providers';
-import type { PostEntity } from '$lib/posts/api';
+import type { CommentSearchHit, PostEntity } from '$lib/posts/api';
+import type { ListedSpace } from '$lib/bookings/api';
 
 /** One test per section: what it reads, what it ranks first, where a row leads. */
 afterEach(() => discardLocalMessageIndex('test teardown'));
@@ -120,7 +123,8 @@ describe('Discussions', () => {
     expect(answer.total).toBe(2);
     expect(answer.hits[1].snippet?.text).toContain('Renée');
     answer.hits[1].open?.();
-    expect(open).toHaveBeenCalledWith('g-2');
+    // A message hit opens its conversation AT that message; a name hit has no message to name.
+    expect(open).toHaveBeenCalledWith('g-2', 'm-1');
     expect((await p.search({ query: 'g-1', limit: 10 })).hits).toEqual([]);
     index.discard();
   });
@@ -325,5 +329,89 @@ describe('a post as a row of the overview', () => {
     expect(anonymous.title).toBe(m.post_anonymous_label());
     expect(anonymous.avatarUserId).toBeUndefined();
     expect(anonymous.imageUrl).toBeUndefined();
+  });
+});
+
+describe('Commentaires', () => {
+  const row = (over: Partial<CommentSearchHit>): CommentSearchHit => ({
+    postId: 'p-1',
+    commentId: 'c-1',
+    text: 'Merci pour le gala, super soiree !',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    ...over,
+  });
+
+  it('sends the words to the server, and draws each answer as a row opening its post at the comment', async () => {
+    const searchComments = vi.fn(async () => [row({}), row({ commentId: 'c/2', postId: 'p 2' })]);
+    const p = commentsProvider({ searchComments });
+    expect(p.section).toBe('comments');
+    expect(p.source).toBe('server');
+    const answer = await p.search({ query: '  gala ', limit: 3 });
+    expect(searchComments).toHaveBeenCalledWith('gala', { limit: 3 });
+    expect(answer.hits.map((h) => h.key)).toEqual(['comment/p-1/c-1', 'comment/p 2/c/2']);
+    expect(answer.hits[0].href).toBe('/posts/p-1?comment=c-1');
+    expect(answer.hits[1].href).toBe('/posts/p%202?comment=c%2F2');
+    expect(answer.hits[0].title).toBe(m.search_comment_title());
+    expect(answer.hits[0].snippet?.text).toContain('gala');
+    expect(answer.hits[0].snippet?.ranges.length).toBeGreaterThan(0);
+    // The server counts nothing: the answer claims no total.
+    expect(answer.total).toBeUndefined();
+  });
+
+  it('draws no face: the server names no writer and the row asks for none', async () => {
+    const p = commentsProvider({ searchComments: async () => [row({})] });
+    const [hit] = (await p.search({ query: 'gala', limit: 3 })).hits;
+    expect(hit.avatarUserId).toBeUndefined();
+    expect(hit.imageUrl).toBeUndefined();
+  });
+
+  it('throws on a failure, never an empty list', async () => {
+    const p = commentsProvider({
+      searchComments: async () => {
+        throw new Error('down');
+      },
+    });
+    await expect(p.search({ query: 'gala', limit: 3 })).rejects.toThrow('down');
+  });
+});
+
+describe('Salles', () => {
+  const space = (id: string, name: string, associationName: string | null = null): ListedSpace =>
+    ({
+      id,
+      name,
+      description: null,
+      associationId: null,
+      associationName,
+      timeZone: 'Europe/Paris',
+      resourceCount: 1,
+      poster: null,
+    }) as ListedSpace;
+
+  it('matches the name and the association on the device, best match first, and opens the booker page', async () => {
+    const spaces = vi.fn(async () => [
+      space('s-1', 'Salle de reunion', 'BDE'),
+      space('s-2', 'Studio de musique', 'Club Zik'),
+      space('s-3', 'Reunion de salle'),
+    ]);
+    const p = roomsProvider({ spaces });
+    expect(p.section).toBe('rooms');
+    expect(p.source).toBe('list');
+    const answer = await p.search({ query: 'salle', limit: 3 });
+    expect(answer.hits.map((h) => h.key)).toEqual(['s-1', 's-3']);
+    expect(answer.hits[0].href).toBe('/bookings/spaces/s-1');
+    expect(answer.hits[0].subtitle).toBe('BDE');
+    expect(answer.total).toBe(2);
+    const byAssociation = await p.search({ query: 'zik', limit: 3 });
+    expect(byAssociation.hits.map((h) => h.key)).toEqual(['s-2']);
+  });
+
+  it('answers the whole list ranked but only `limit` rows', async () => {
+    const p = roomsProvider({
+      spaces: async () => ['a', 'b', 'c', 'd'].map((x) => space(x, `Salle ${x}`)),
+    });
+    const answer = await p.search({ query: 'salle', limit: 3 });
+    expect(answer.hits).toHaveLength(3);
+    expect(answer.total).toBe(4);
   });
 });

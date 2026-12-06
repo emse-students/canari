@@ -5,7 +5,7 @@
 > results grouped by kind, the top of each kind first, and a chip per kind to narrow to it.
 
 ONE search replaces the post search field and the chat sidebar's conversation filter. It answers
-eight sections from one query. Where each section answers is chosen by one rule: **what the device
+ten sections from one query. Where each section answers is chosen by one rule: **what the device
 already holds is searched on the device** (owner: *"je veux que tout se fasse localement"*), and
 only what it does not hold goes to the server.
 
@@ -39,7 +39,9 @@ state) and `frontend/src/lib/components/search/` (the page). The decisions of th
 | Communautés | **device** | the communities and salons the sidebar already holds (`hasAccess === false` skipped) | tiers, then the sidebar's order |
 | Associations | **list** | the directory list the Associations page reads | tiers, then the directory's order |
 | Posts | **server** | `GET /api/posts/search`, with its two filters | the server's own: newest first |
+| Commentaires | **server** | `GET /api/posts/search/comments`, under the audience of the post each comment sits under | the server's own: newest post first, then the comment's place in it |
 | Événements | **list** | the agenda the calendar reads, over 90 days back and 365 ahead (breaks skipped) | tiers, then upcoming soonest first, then past latest first |
+| Salles | **list** | the bookings spaces the reader may book (the list `/bookings` reads, `listSpaces`) | tiers on the name and the association, then the list's order |
 | Formulaires | **list** | the forms the reader manages (`/forms`) | tiers, then the most recently updated |
 | Paramètres | **device** | a static index built from the settings page's own control labels (`settingsSearchIndex()`) | tiers, then the page's order |
 
@@ -54,7 +56,7 @@ phone):
 - **device**: matched over what the device holds; the query never leaves it.
 - **list**: the server sends the same list its own page reads, ONCE per opening of the search, and
   the matching runs on the device. The server learns that the list was read, never what was typed.
-- **server**: the words are sent, and the server answers the matches. Only People and Posts are
+- **server**: the words are sent, and the server answers the matches. Only People, Posts and Comments are
   here, because the device does not hold the directory nor the posts it has not loaded.
 
 **The tiers** are one implementation (`search/rank.ts`), so two sections never disagree about what
@@ -212,17 +214,17 @@ closed and reopened. A phone has one realm, so this is a web-only gap; closing i
 - **A message match never leaves the device**: the words typed into Discussions, the conversations
   read and the messages found are never sent anywhere - not to the server, not into a log (the index
   logs counts and durations, never a word, a name or a message).
-- The words typed are sent ONLY for People and Posts, both said "Cherché par le serveur de Canari." on the
-  page, both of which were already server searches before this change.
+- The words typed are sent ONLY for People, Posts and Comments, all said "Cherché par le serveur de Canari." on the
+  page; People and Posts were already server searches before this change, and Comments rides the post search's own audience.
 - The decrypted index is never persisted, and is gone at sign-out and at any account change.
 - **A message row shows its conversation's face, never its sender's**: a sender's face is a request
   for that member's avatar and name, which would tell the server which members wrote the messages that
   matched. The conversation's face is one the chat list already loaded; a group shows the section's
   icon.
 - Checked fetch by fetch (review of 2026-11-27): Discussions, Communautés and Paramètres make no
-  request; Associations, Événements and Formulaires make one each per opening, carrying no word
-  (`listAssociationDirectory()`, `listAggregatedCalendarFeed(window)`, `getForms()`); only Personnes
-  (`/api/users/directory?q=`) and Posts (`/api/posts/search`) carry the words.
+  request; Associations, Événements, Salles and Formulaires make one each per opening, carrying no word
+  (`listAssociationDirectory()`, `listAggregatedCalendarFeed(window)`, `listSpaces()`, `getForms()`); only Personnes
+  (`/api/users/directory?q=`), Posts (`/api/posts/search`) and Commentaires (`/api/posts/search/comments`) carry the words.
 
 ## Accessibility and the keyboard (desktop)
 
@@ -265,12 +267,49 @@ A side effect: the `1.8.2` P3 defect of the post search (the magnifier and the c
 wrong height beside the filters) is gone structurally, because the icon is positioned on the input's
 own wrapper and the filters now live under the chips, not under the field.
 
+## Comments, rooms, and the jump to a message
+
+Built 2026-12-06 on `feat/universal-search-comments-rooms-jump`; the two items the entry still owed after #4179.
+
+**Commentaires (server).** `PostsService.searchComments` walks `posts.comments` (a JSONB array, one row
+per comment through `jsonb_array_elements`) for the typed words (`ILIKE`, the words' `\`, `%` and `_`
+escaped so they match literally). **A comment is found only under the audience of its post, and that
+audience is ONE predicate**: `searchPosts` was moved onto `readableByReaderSql` (scheduled, hidden by
+moderation, review cohort, blocks, the promo cutoff, `postVisibleToViewerSql`) and the comment search
+runs the very same call, so the two cannot drift - a comment on a post outside the reader's audience is
+never returned (`posts.service.search-comments.spec.ts`). The comment-level rules ride beside it
+(`comment-search.ts`): a comment withheld from a named read-grant reader without "voit les
+commentaires" (`commentsWithheldFromViewerSql`), a blocked writer's (`commentShownSql`, extracted from
+`postSelectBody` so the feed and the search share it), a moderation tombstone and a hidden comment
+never match. **A hit names nobody**: post id, comment id, text, date - never `userId`, so an anonymous
+comment or an association's is not reachable through its writer, and the row draws the section's icon.
+A hit opens `/posts/<id>?comment=<id>`, the arrival a notification already uses. The server counts
+nothing, so the section offers "Tout afficher" (no number) while it filled its page, like Posts.
+
+**Salles (list).** `roomsProvider` reads `listSpaces()` once per opening (the list `/bookings`
+draws, spaces the reader may book) and ranks by name and association on the device; a row opens the
+booker's page of the space. The words are not sent.
+
+**A message hit opens the conversation AT the message.** The ask crosses the `/posts` to `/chat` route
+change inside one page load, so it lives in memory (`utils/chat/pendingMessageJump.ts`): the hit's
+`open` calls `openHeldConversation(conversationId, messageId)`, which writes the ask right before
+`requestConversationOpening`; a plain open (the mini panel, a name hit) cancels an older unlanded ask.
+`ChatArea` takes it, keyed by the conversation, once the entry is revealed and widened (`entering`,
+`entryWidening`, `isLoadingHistory` all false: the entry pins the list to the bottom until then) and
+goes through `navigateToMessageEnsureLoaded` - the in-conversation search's own path, which pages older
+history into memory until the message is held, then scrolls to it and outlines its bubble
+(`ChatArea.messageJump.svelte.test.ts`). The reply quote's jump (`navigateToMessage`) has NO load-around
+(`onNavigateToMessage` is unwired), which is why the search path, not that one, is reused. The ask is
+never persisted: a reload drops it.
+
+**An ask that is never taken dies by an event, never a clock.** Taken by its entry; replaced by a plain
+open; dropped when `goto` fails (`openHeldConversation`); dropped when the reader navigates to a page
+that is neither `/chat` nor `/communities` (`clearMessageJumpWhenLeavingChat`, `MainChatPage`'s
+`beforeNavigate` - a salon hit searched from `/chat` moves between the two and keeps it); dropped at
+sign-out (`endSessionImpl`). The paging loop stops when the open conversation changes under it. The two
+search routes cap the words (200 characters) and the offset (1000): `posts.controller.search-routes.spec.ts`
+reaches them over real HTTP, `comment-search.integration.spec.ts` proves the audience on PostgreSQL.
+
 ## What is left
 
-- **Post comments and booking rooms** were in the owner's 2026-11-25 wish list
-  ([decisions](../decisions/owner-decisions-of-2026-11-25.md)) and are not in the 2026-11-26 section
-  list. Comments need a server search over comments under the post's audience predicate; rooms need
-  the bookings chantier's space list as a provider.
-- **Opening a message hit opens its conversation, not the message**: the jump to that message (the
-  in-conversation search's `jumpToMessage`) is not wired from here.
 - **The phone reading**: on [the entry](../backlog.d/universal-search.md) (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).
