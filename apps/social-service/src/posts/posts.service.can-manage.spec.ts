@@ -73,6 +73,8 @@ describe('PostsService post management rights', () => {
                 : []
             );
           }
+          // The own-content test of the read-only view (`viewerHoldsContent`): the author's door holds.
+          if (sql.includes('AS holds')) return Promise.resolve([{ holds: true }]);
           return Promise.resolve(sql.includes('AS visible') ? [{ visible: true }] : []);
         }),
       },
@@ -299,8 +301,8 @@ describe('PostsService post management rights', () => {
       const refusal = await service.deletePost('p1', 'former', false).catch((e: unknown) => e);
       expect(refusal).toBeInstanceOf(ForbiddenException);
       // The same test fills `canManage` on the served view, which `READ_ONLY_CAPABILITIES` leaves alone.
-      const served = await service.getById('p1', { viewerId: 'former' }).catch((e: unknown) => e);
-      if (!(served instanceof Error)) expect(served).toMatchObject({ canManage: false });
+      const served = await service.getById('p1', { viewerId: 'former' });
+      expect(served).toMatchObject({ hiddenReadOnly: true, canManage: false, canEdit: false });
     });
 
     it('draws no pencil on a hidden post to a moderator who wrote it either (the route would answer 403)', async () => {
