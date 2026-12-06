@@ -58,6 +58,8 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
     // An idle connection the server closed: the pool replaces it; a section in flight fails on its own.
     new Logger('MediaIndexPool').error(`[INDEX] idle Postgres connection lost: ${err.message}`);
   });
+  // Default liveness options: the estate's lock namespace, and an EXIT when the liveness lock is lost
+  // (media-index-postgres.ts) - every other replica then reads this boot as dead.
   const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
   await backend.prepareSchema();
   // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
@@ -856,6 +858,13 @@ interface ChunkSession {
   /** Gives the reserved bytes back; idempotent. */
   release: () => void;
 }
+/** The bytes the given ledger rows hold reserved. */
+function reservedBytes(rows: ReadonlyArray<{ bytes: number }>): number {
+  let total = 0;
+  for (const row of rows) total += row.bytes;
+  return total;
+}
+
 /** The owner written on an object that outlives the account that uploaded it. */
 const DELETED_OWNER = '[deleted]';
 
@@ -864,18 +873,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
   /** Per-uploadId locks that serialize concurrent chunk writes to prevent TOCTOU races. */
   private readonly uploadLocks = new Map<string, Promise<void>>();
+  // The bytes reserved and not yet registered, and the uploads running now, are rows of the upload
+  // LEDGER in Postgres since slice 2 (media-index.ts, `reserve` / `ledgerRows`): every replica's,
+  // read and written in the section that checks them. See {@link reserveChatReelBudget}.
   /**
-   * Bytes of `chat-reel` uploads that passed the budget check and are not yet in the index, per
-   * owner. Lazily created (specs build the service without its constructor). See
-   * {@link reserveChatReelBudget}.
+   * Chunked sessions that hold a reservation, by uploadId. Lazily created (specs build the service
+   * without its constructor).
    */
-  private chatReelReservations?: Map<string, number>;
-  /**
-   * Bytes of uploads of ANY class that passed the member's daily bound and are not yet in the
-   * index, per owner. Lazily created, same reason. See {@link reserveMemberUploadBudget}.
-   */
-  private memberUploadReservations?: Map<string, number>;
-  /** Chunked sessions that hold a reservation, by uploadId. Lazily created, same reason. */
   private chunkSessions?: Map<string, ChunkSession>;
   /**
    * Who opened each LEGACY chunk session, by uploadId (every session, not only the ones holding a
@@ -891,15 +895,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * on what deletes at once - not a per-caller allowance that N overlapping callers multiply.
    */
   private sweeping?: Promise<void>;
-  /**
-   * Uploads running now, per owner id: the mint time of the credential each was admitted with
-   * (`undefined`: undated), one element per upload ({@link admitUploader}). What keeps an erased
-   * owner's record while an upload the record would still refuse - dated before the erasure, or not
-   * dated - is running; one by a person who came back holds nothing. Memory only, so the id itself
-   * is the key (never written anywhere); the sweep keys the few it holds to compare. Memory is the
-   * whole truth here: a restart ends every upload it counted. Lazily created, same reason as above.
-   */
-  private uploadsInFlight?: Map<string, Array<number | undefined>>;
   private readonly sweepIntervalMs = Number.parseInt(
     process.env.MEDIA_RETENTION_SWEEP_MS ?? `${DEFAULT_SWEEP_MS}`,
     10
@@ -1002,9 +997,10 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * awaited. Every registering path runs inside one; the registration itself re-reads the record
    * ({@link registerUnlessErased}), because an erasure may arrive while it runs.
    *
-   * The count is THIS PROCESS's: a record is kept while an upload this replica admitted runs. A
-   * replica beside it during a deploy keeps its own count - the process-local ledgers are a slice of
-   * their own (docs/wiki/services/media-service.md, "Moving the state to Postgres").
+   * The count is a row of the upload LEDGER (`upload-in-flight`, keyed by the owner's pseudonym, with
+   * the credential's mint time), every replica's: the sweep of any replica keeps a record while an
+   * upload admitted by ANY replica runs. A process that dies takes its rows with it - every section
+   * deletes the rows of a boot whose liveness lock is free (media-index-postgres.ts).
    */
   async admitUploader<T>(
     ownerId: string | undefined,
@@ -1016,19 +1012,13 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       const refusal = this.erasedOwnerRefusal(ownerId, issuedAt, where);
       if (refusal) throw refusal;
       if (!ownerId) return null;
-      const inFlight = (this.uploadsInFlight ??= new Map<string, Array<number | undefined>>());
-      const list = inFlight.get(ownerId) ?? [];
-      list.push(issuedAt);
-      inFlight.set(ownerId, list);
-      return list;
+      return this.meta.reserve('upload-in-flight', erasedOwnerKey(ownerId), 0, issuedAt ?? null);
     });
-    if (!ownerId || !running) return run();
-    const inFlight = this.uploadsInFlight as Map<string, Array<number | undefined>>;
+    if (!running) return run();
     try {
       return await run();
     } finally {
-      running.splice(running.indexOf(issuedAt), 1);
-      if (running.length === 0) inFlight.delete(ownerId);
+      running.release();
     }
   }
 
@@ -2542,8 +2532,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   /**
    * Refuses (429) an upload that would take a member past the daily `chat-reel` budget, and RESERVES
    * the bytes in the same synchronous run, returning the function that gives them back. Reads the
-   * index, so it runs inside a section; the reservations are THIS PROCESS's (a replica beside it
-   * during a deploy holds its own - the process-local ledgers are a later slice of the move).
+   * index and the upload ledger, so it runs inside a section; the reservation is a ledger row written
+   * by that section, so a replica beside it reads it in its next section and both judge one budget
+   * (slice 2 of the move to Postgres).
    *
    * WHY A RESERVATION. The check used to be followed by an `await` (the store write) before the
    * entry was registered, so N concurrent uploads all read the same `used` and all passed: the cap
@@ -2569,9 +2560,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       );
       throw new InternalServerErrorException('A chat-reel upload needs an authenticated owner');
     }
-    const reservations = (this.chatReelReservations ??= new Map<string, number>());
+    const ownerKey = erasedOwnerKey(ownerId);
     const since = Date.now() - DAY_MS;
-    let used = reservations.get(ownerId) ?? 0;
+    let used = reservedBytes(this.meta.ledgerRows('chat-reel', ownerKey));
     for (const entry of Object.values(this.meta.items)) {
       if (entry.purgedAt || entry.ownerId !== ownerId) continue;
       // Charged where the chat hold was placed: at the upload of a `chat-reel`, or when a take put
@@ -2599,15 +2590,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         HttpStatus.TOO_MANY_REQUESTS
       );
     }
-    reservations.set(ownerId, (reservations.get(ownerId) ?? 0) + incomingBytes);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (reservations.get(ownerId) ?? 0) - incomingBytes;
-      if (left > 0) reservations.set(ownerId, left);
-      else reservations.delete(ownerId);
-    };
+    const reservation = this.meta.reserve('chat-reel', ownerKey, incomingBytes, null);
+    return () => reservation.release();
   }
 
   /**
@@ -2631,9 +2615,9 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     restore: boolean
   ): () => void {
     if (!ownerId) return () => {};
-    const reservations = (this.memberUploadReservations ??= new Map<string, number>());
+    const ownerKey = erasedOwnerKey(ownerId);
     const since = Date.now() - DAY_MS;
-    let used = reservations.get(ownerId) ?? 0;
+    let used = reservedBytes(this.meta.ledgerRows('member-upload', ownerKey));
     let uploads = 0;
     for (const entry of Object.values(this.meta.items)) {
       // A tombstone is no upload of the day (a time-purge one keeps its owner: `tombstoneOf`).
@@ -2657,15 +2641,8 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         HttpStatus.UNPROCESSABLE_ENTITY
       );
     }
-    reservations.set(ownerId, (reservations.get(ownerId) ?? 0) + incomingBytes);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (reservations.get(ownerId) ?? 0) - incomingBytes;
-      if (left > 0) reservations.set(ownerId, left);
-      else reservations.delete(ownerId);
-    };
+    const reservation = this.meta.reserve('member-upload', ownerKey, incomingBytes, null);
+    return () => reservation.release();
   }
 
   /**
@@ -3988,18 +3965,22 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Drops the record of every erased owner whose window ({@link ERASED_OWNER_KEPT_MS}) has passed
-   * since the latest erasure call AND who has no upload running ({@link admitUploader}) - from then on
-   * no request can still act as that owner, so the record has nothing left to refuse. One still
-   * running keeps its record, and says so. Runs inside the sweep's section.
+   * since the latest erasure call AND who has no upload running ({@link admitUploader}, on ANY
+   * replica: the ledger's `upload-in-flight` rows) - from then on no request can still act as that
+   * owner, so the record has nothing left to refuse. One still running keeps its record, and says so.
+   * Runs inside the sweep's section.
    *
    * @returns how many records were dropped
    */
   private forgetLapsedErasedOwners(now: number): number {
     const records = this.meta.erasedOwners;
     if (Object.keys(records).length === 0) return 0;
+    // Keyed by the same pseudonym as the record: the rows carry no account id to key.
     const running = new Map<string, Array<number | undefined>>();
-    for (const [ownerId, dates] of this.uploadsInFlight ?? []) {
-      running.set(erasedOwnerKey(ownerId), dates);
+    for (const row of this.meta.ledgerRows('upload-in-flight')) {
+      const dates = running.get(row.ownerKey) ?? [];
+      dates.push(row.issuedAt ?? undefined);
+      running.set(row.ownerKey, dates);
     }
     let forgotten = 0;
     for (const [key, erasedAt] of Object.entries(records)) {

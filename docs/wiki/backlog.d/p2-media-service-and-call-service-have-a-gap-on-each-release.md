@@ -38,8 +38,7 @@ and write in a section that one advisory lock orders, so two replicas behave as 
 file stays as the rollback snapshot, imported at boot only when a build without Postgres wrote it,
 ONCE (an `import` mark in Postgres), and over rows it never saw MERGED against the base file beside
 it (only what that build changed is applied) - no refusal left for a human, short of a lost base.
-The service stays `exclusive` until the last slice. **Left, in order:** (2) the process-local
-ledgers (the two daily budgets' reservations, `uploadsInFlight`); (3) the upload sessions and the
+The service stays `exclusive` until the last slice. **Left, in order:** (3) the upload sessions and the
 legacy chunk route, staged parts to the object store; (4) the live segments, to the object store under a prefix the backup
 excludes ([decided 2026-12-05](../decisions/owner-decisions-of-2026-12-05.md), item 11: Postgres would
 put replays in the backup D2 forbids); (5) the flip: drop the JSON snapshot and
@@ -50,3 +49,15 @@ roll-forward merge leaves (an upload a pre-Postgres rollback accepted on a pre-e
 then `loaded from Postgres` with `the one already imported` or a stamped file and no import at the next
 deploy, no `[INDEX]` ERROR, and the p95 of `GET /api/media/:id` on dev against the release before (the
 lock serialises every read's section: the one number this design has not measured).
+
+**2026-12-06 - slice 2, the process-local ledgers, built.** The two daily budgets' reservations and the
+uploads in flight are rows of `media_upload_ledger` (migration `002_media_upload_ledger.sql`, additive),
+written in the SAME section as the check, so two replicas can never both pass one budget. A row of a
+process that died is released by a FACT: each replica holds a session advisory lock on its boot id, a
+section deletes the rows of a boot whose lock is free, and a replica that loses its lock (a Postgres
+restart, a dropped connection) exits, so a free lock always means a gone process
+([the decision and why](../services/media-service.md#slice-2-the-upload-ledger-built-2026-12-06): direct
+connection, no pooler; a reconnect under the same boot id was refused as a race). Left: slices 3, 4, 5.
+Reading owed on the first release carrying it, on dev: the boot's `[LEDGER] boot N holds its liveness
+lock`, no `[LEDGER] ... released` WARN across an ordinary deploy (the old replica's orderly stop deletes
+its own rows), and the same `GET /api/media/:id` p95 reading, now with the ledger's statement in it.

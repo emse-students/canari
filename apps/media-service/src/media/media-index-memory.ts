@@ -2,7 +2,9 @@
  * The media index's rows in memory: the store the SPECS give {@link MediaIndex}, with the semantics
  * of `PostgresIndexBackend` (rows after a watermark, one `seq` per section, NULL as a removal, the
  * `import`, `snapshot` and `reaped` marks, the file judged by the same {@link judgeFile} and
- * merged by the same {@link mergeRows}). Each call runs to
+ * merged by the same {@link mergeRows}, the upload ledger whose rows of a dead boot every section
+ * deletes - a boot is alive while it is in {@link MemoryIndexBackend.liveBoots}, what a spec ends with
+ * {@link MemoryIndexBackend.kill}, as a process's death frees its lock). Each call runs to
  * completion in one synchronous run, which is what the advisory lock gives the real store. One
  * instance shared by two `MediaIndex` replicas is how a spec shows two processes seeing each other's
  * writes. Never wired into the module: no estate keeps its index in a process.
@@ -17,6 +19,7 @@ import {
   type IndexChanges,
   type IndexRow,
   type IndexWrites,
+  type LedgerRow,
   type UnstampedFile,
 } from './media-index';
 
@@ -38,6 +41,11 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
   } = { import: null, snapshot: 0, reaped: 0 };
   /** How many sections committed a write: what a spec counts instead of file writes. */
   commits = 0;
+  /** The `media_upload_ledger` rows, by id. */
+  readonly ledger = new Map<string, LedgerRow>();
+  /** The boots whose liveness lock is held: Postgres's `pg_locks`, here. */
+  readonly liveBoots = new Set<number>();
+  private lastBoot = 0;
   /** The store's clock, in ms: a spec moves it to age the rows. */
   now: () => number = () => Date.now();
 
@@ -122,6 +130,33 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     };
   }
 
+  /** A new boot, alive from now: synchronous so {@link memoryIndex} can plant one. */
+  newBoot(): number {
+    this.lastBoot += 1;
+    this.liveBoots.add(this.lastBoot);
+    return this.lastBoot;
+  }
+
+  /** Ends a boot as a process's death does: its lock is free, its rows are anyone's to reclaim. */
+  kill(bootId: number): void {
+    this.liveBoots.delete(bootId);
+  }
+
+  async acquireBoot(): Promise<number> {
+    return this.newBoot();
+  }
+
+  async releaseBoot(bootId: number): Promise<number> {
+    let released = 0;
+    for (const [id, row] of this.ledger) {
+      if (row.bootId !== bootId) continue;
+      this.ledger.delete(id);
+      released += 1;
+    }
+    this.liveBoots.delete(bootId);
+    return released;
+  }
+
   async markSnapshot(seq: number): Promise<void> {
     this.marks.snapshot = Math.max(this.marks.snapshot, seq);
   }
@@ -158,7 +193,21 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     for (const [key, row] of this.entries) if (wanted(row)) items.push([key, row.value]);
     for (const [key, row] of this.erased) if (wanted(row)) erasedOwners.push([key, row.value]);
     const watermark = Math.max(since, this.maxSeq());
-    const writes = body({ items, erasedOwners, whole });
+    // The rows of a boot whose lock is free are deleted by this section (with its commit, as the
+    // Postgres DELETE is), and never handed to the body.
+    const reclaimed = [...this.ledger.values()].filter((row) => !this.liveBoots.has(row.bootId));
+    const writes = body({
+      items,
+      erasedOwners,
+      whole,
+      ledger: [...this.ledger.values()]
+        .filter((row) => this.liveBoots.has(row.bootId))
+        .map((row) => ({ ...row })),
+      reclaimed,
+    });
+    for (const row of reclaimed) this.ledger.delete(row.id);
+    for (const id of writes.ledger.deletes) this.ledger.delete(id);
+    for (const row of writes.ledger.inserts) this.ledger.set(row.id, { ...row });
     if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
     const seq = watermark + 1;
     const at = this.now();
@@ -194,5 +243,6 @@ export function memoryIndex<E extends object>(
     items,
     erasedOwners,
     seq: backend.entries.size + backend.erased.size > 0 ? 1 : 0,
+    bootId: backend.newBoot(),
   });
 }

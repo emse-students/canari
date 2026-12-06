@@ -9,7 +9,11 @@
  * carries a removal, the import's set-based upsert and its `import` mark (once, and refused over rows
  * the last snapshot did not hold), the merge of a rollback against its base, the reaping of old
  * removal rows and the whole reload of a replica behind it, the migration applied under the lock, the
- * pool's `idle_in_transaction_session_timeout`, and a section whose session the server ended. Each ordering is run deterministically: a raw
+ * pool's `idle_in_transaction_session_timeout`, and a section whose session the server ended. And the
+ * upload ledger (slice 2, migration 002): two replicas racing ONE member's budget through the real
+ * `MediaService.reserveUploadBudget`, the rows of a boot whose liveness lock the server freed
+ * released by the next section of another replica (and that replica told it lost its lock), an
+ * orderly stop releasing its own rows. Each ordering is run deterministically: a raw
  * client holds the lock in an open transaction, the test reads `pg_locks` until the replica's section
  * is parked on it, then commits. No sleep anywhere.
  *
@@ -28,6 +32,8 @@ import { Logger } from '@nestjs/common';
 import { Client, Pool } from 'pg';
 import { MediaIndex, baseFileOf } from './media-index';
 import { MEDIA_INDEX_LOCK, PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
+import { MEMBER_UPLOAD_OVER_BUDGET, MediaService } from './media.service';
+import { erasedOwnerKey } from './erased-owners';
 
 const URL = process.env.MEDIA_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -46,6 +52,33 @@ maybe('the media index on PostgreSQL', () => {
   const dirs: string[] = [];
   let admin: Client;
   let logged: Record<'log' | 'warn' | 'error' | 'debug', string[]>;
+  const backends: Array<PostgresIndexBackend<Entry>> = [];
+  /**
+   * This file's liveness-lock namespace: advisory locks are per DATABASE, and the schema is not, so
+   * a run beside another one in the same database must not read the other's boots as its own.
+   */
+  const NS = 0x10000000 + randomBytes(3).readUIntBE(0, 3);
+  /** Every liveness loss a backend reported: never `process.exit` in a spec. */
+  const lost = new Map<PostgresIndexBackend<Entry>, Error[]>();
+  /** Resolves on a backend's first liveness loss: what a case awaits instead of polling. */
+  const whenLost = new Map<PostgresIndexBackend<Entry>, Promise<Error>>();
+  /** The backend under each replica a case booted. */
+  const backendOf = new Map<MediaIndex<Entry>, PostgresIndexBackend<Entry>>();
+
+  /** A backend on its own pool, its liveness loss recorded. */
+  function backend(): PostgresIndexBackend<Entry> {
+    let signal!: (err: Error) => void;
+    const made: PostgresIndexBackend<Entry> = new PostgresIndexBackend<Entry>(pool(), {
+      lockNamespace: NS,
+      onLivenessLost: (err) => {
+        lost.set(made, [...(lost.get(made) ?? []), err]);
+        signal(err);
+      },
+    });
+    whenLost.set(made, new Promise<Error>((resolve) => (signal = resolve)));
+    backends.push(made);
+    return made;
+  }
 
   /** A pool on the throwaway schema: one per replica, as two containers each hold their own. */
   function pool(): Pool {
@@ -55,7 +88,9 @@ maybe('the media index on PostgreSQL', () => {
   }
 
   async function replica(file: string | null = null): Promise<MediaIndex<Entry>> {
-    const index = new MediaIndex<Entry>(new PostgresIndexBackend<Entry>(pool()), file);
+    const store = backend();
+    const index = new MediaIndex<Entry>(store, file);
+    backendOf.set(index, store);
     await index.boot();
     return index;
   }
@@ -63,7 +98,7 @@ maybe('the media index on PostgreSQL', () => {
   /** Empties the tables between cases: each case starts from an index nobody wrote. */
   async function truncate(): Promise<void> {
     await admin.query(
-      `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks`
+      `TRUNCATE ${schema}.media_index_entries, ${schema}.media_erased_owners, ${schema}.media_index_marks, ${schema}.media_upload_ledger`
     );
   }
 
@@ -108,7 +143,11 @@ maybe('the media index on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    // A replica a case closed has ended its own pool already.
+    // Every liveness connection first (a closed backend ignores its own end), then the pools; a
+    // replica a case closed has ended its own already.
+    for (const made of backends) {
+      await made.close().catch(() => undefined);
+    }
     for (const p of pools) if (!p.ended) await p.end();
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await admin.end();
@@ -126,13 +165,15 @@ maybe('the media index on PostgreSQL', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('migration 001 applies, and applies again as a no-op; the boot refuses a database without it', async () => {
-    const backend = new PostgresIndexBackend<Entry>(pool());
-    // Absent: the boot refuses, naming the file that was not applied.
-    await expect(backend.prepareSchema({})).rejects.toThrow('001_media_index.sql was not applied');
+    const store = backend();
+    // Absent: the boot refuses, naming the files that were not applied.
+    await expect(store.prepareSchema({})).rejects.toThrow(
+      /001_media_index\.sql, .*002_media_upload_ledger\.sql not applied/
+    );
     // Applied twice, as the deploy ledger's replay and the local estate do.
-    await backend.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
-    await backend.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
-    await expect(backend.prepareSchema({})).resolves.toBeUndefined();
+    await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
+    await store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' });
+    await expect(store.prepareSchema({})).resolves.toBeUndefined();
     const { rows } = await admin.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 ORDER BY 1`,
       [schema]
@@ -141,14 +182,15 @@ maybe('the media index on PostgreSQL', () => {
       'media_erased_owners',
       'media_index_entries',
       'media_index_marks',
+      'media_upload_ledger',
     ]);
   });
 
   it('applies the migration under the index lock: a boot waits for the replica holding it', async () => {
-    const backend = new PostgresIndexBackend<Entry>(pool());
+    const store = backend();
     const held = await holdTheLock();
     let done = false;
-    const preparing = backend.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' }).then(() => {
+    const preparing = store.prepareSchema({ TYPEORM_SYNCHRONIZE: '1' }).then(() => {
       done = true;
     });
     await untilParkedOnTheLock();
@@ -283,7 +325,7 @@ maybe('the media index on PostgreSQL', () => {
       running.erasedOwners['c'.repeat(64)] = 1;
     });
     // A rollback: the build without Postgres started from the last snapshot, which held every row.
-    await new PostgresIndexBackend<Entry>(pool()).markSnapshot(running.watermark);
+    await backend().markSnapshot(running.watermark);
     const file = tmpFile();
     await fs.writeJson(file, {
       items: { [A]: { ownerId: 'alice' }, [B]: { ownerId: 'bob' } },
@@ -427,7 +469,7 @@ maybe('the media index on PostgreSQL', () => {
 
   it('imports, not refuses, after an import whose boot snapshot never landed and a rollback', async () => {
     await truncate();
-    await new PostgresIndexBackend<Entry>(pool()).boot({
+    await backend().boot({
       items: { [A]: { ownerId: 'alice' } },
       erasedOwners: {},
       digest: 'first',
@@ -509,12 +551,7 @@ maybe('the media index on PostgreSQL', () => {
   it('a merge never undoes an erasure or a delete committed after the base', async () => {
     await truncate();
     const file = tmpFile();
-    const running = new MediaIndex<Entry>(
-      new PostgresIndexBackend<Entry>(pool()),
-      file,
-      undefined,
-      (e) => Boolean(e.purgedAt)
-    );
+    const running = new MediaIndex<Entry>(backend(), file, undefined, (e) => Boolean(e.purgedAt));
     await running.boot();
     await running.section(() => {
       running.items[A] = { ownerId: 'alice' };
@@ -537,12 +574,7 @@ maybe('the media index on PostgreSQL', () => {
       erasedOwners: { [DIGEST]: 150 },
     });
     expect(base.postgresSeq).toBeGreaterThan(0);
-    const booted = new MediaIndex<Entry>(
-      new PostgresIndexBackend<Entry>(pool()),
-      file,
-      undefined,
-      (e) => Boolean(e.purgedAt)
-    );
+    const booted = new MediaIndex<Entry>(backend(), file, undefined, (e) => Boolean(e.purgedAt));
     await booted.boot();
     expect(booted.committedCopy()).toEqual({
       items: { [A]: { purgedAt: 5 } },
@@ -571,5 +603,122 @@ maybe('the media index on PostgreSQL', () => {
     });
     expect(Object.keys(one.committedCopy().items)).toEqual([B]);
     logged.error = [];
+  });
+
+  /** A MediaService over a replica: the real budget code, no storage (a reservation stores nothing). */
+  function serviceOver(index: MediaIndex<Entry>): MediaService {
+    const service = Object.create(MediaService.prototype) as MediaService;
+    const internals = service as unknown as Record<string, unknown>;
+    internals.meta = index;
+    internals.logger = new Logger('MediaService');
+    return service;
+  }
+
+  /** The ledger rows as the database holds them. */
+  async function ledgerRows(): Promise<Array<{ boot_id: number; kind: string; bytes: string }>> {
+    const { rows } = await admin.query<{ boot_id: number; kind: string; bytes: string }>(
+      `SELECT boot_id, kind, bytes FROM ${schema}.media_upload_ledger ORDER BY boot_id`
+    );
+    return rows;
+  }
+
+  it('two replicas racing ONE member budget: exactly one passes, its reservation a row of its boot', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const GB = 1024 * 1024 * 1024;
+    // Both sections wait on the index lock a raw client holds, then race for it: the default bound
+    // is 2 GB, so the two 1.5 GB reservations cannot both fit, whichever replica goes first.
+    const held = await holdTheLock();
+    const racing = [one, two].map((index) =>
+      serviceOver(index)
+        .reserveUploadBudget('ephemeral', 'member', 1.5 * GB)
+        .then(
+          () => 'granted',
+          (err: { response?: { code?: string } }) => err.response?.code ?? String(err)
+        )
+    );
+    for (;;) {
+      const { rows } = await admin.query<{ n: string }>(
+        `SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+           AND ((classid::bigint << 32) | objid::bigint) = $1::bigint`,
+        [MEDIA_INDEX_LOCK]
+      );
+      if (Number(rows[0].n) === 2) break;
+    }
+    await held.release();
+    const results = await Promise.all(racing);
+    expect([...results].sort()).toEqual(['granted', MEMBER_UPLOAD_OVER_BUDGET]);
+    const winner = results[0] === 'granted' ? one : two;
+    const rows = await ledgerRows();
+    expect(rows).toEqual([
+      { boot_id: winner.liveBootId, kind: 'member-upload', bytes: String(1.5 * GB) },
+    ]);
+    // The pseudonym, never the id.
+    const { rows: keys } = await admin.query<{ owner_key: string }>(
+      `SELECT owner_key FROM ${schema}.media_upload_ledger`
+    );
+    expect(keys).toEqual([{ owner_key: erasedOwnerKey('member') }]);
+  });
+
+  it("a dead boot's rows are released by another replica's next section; a live boot's are kept", async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const reservation = await one.section(() =>
+      one.reserve('member-upload', erasedOwnerKey('member'), 1000, null)
+    );
+    expect(reservation.id).toMatch(/^[0-9a-f-]{36}$/);
+    // Alive: the other replica reads the row, and leaves it.
+    expect(await two.section(() => two.ledgerRows('member-upload').map((r) => r.bytes))).toEqual([
+      1000,
+    ]);
+    expect(await ledgerRows()).toHaveLength(1);
+
+    // The process of `one` dies: the server ends the session holding its liveness lock (waiting
+    // until that backend is gone, so the lock is free - a fact, not a delay).
+    const { rows: killed } = await admin.query<{ ok: boolean }>(
+      `SELECT pg_terminate_backend(pid, 10000) AS ok FROM pg_locks
+       WHERE locktype = 'advisory' AND granted AND objsubid = 2
+         AND classid = $1::integer::oid AND objid = $2::integer::oid`,
+      [NS, one.liveBootId]
+    );
+    expect(killed).toEqual([{ ok: true }]);
+
+    expect(await two.section(() => two.ledgerRows('member-upload'))).toEqual([]);
+    expect(await ledgerRows()).toEqual([]);
+    expect(logged.warn).toContainEqual(
+      expect.stringContaining(`ledger row(s) of boot(s) ${one.liveBootId} released`)
+    );
+    // And `one` was told, once: in an estate it exits, since every replica now reads it as dead.
+    const store = backendOf.get(one) as PostgresIndexBackend<Entry>;
+    await whenLost.get(store);
+    expect(lost.get(store)).toHaveLength(1);
+    expect(lost.get(backendOf.get(two) as PostgresIndexBackend<Entry>)).toBeUndefined();
+  });
+
+  it('an orderly stop releases its own rows: nothing is left to reclaim, no WARN', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    await one.section(() => one.reserve('upload-in-flight', erasedOwnerKey('member'), 0, 42));
+    expect(await ledgerRows()).toHaveLength(1);
+    await one.close();
+    expect(await ledgerRows()).toEqual([]);
+    expect(await two.section(() => two.ledgerRows('upload-in-flight'))).toEqual([]);
+    expect(logged.warn.filter((line) => line.includes('[LEDGER]'))).toEqual([]);
+  });
+
+  it('a release outside a section is written by the section it queues', async () => {
+    await truncate();
+    const one = await replica();
+    const handle = await one.section(() =>
+      one.reserve('chat-reel', erasedOwnerKey('member'), 7, null)
+    );
+    expect(await ledgerRows()).toHaveLength(1);
+    handle.release();
+    handle.release();
+    await one.flushSnapshots();
+    expect(await ledgerRows()).toEqual([]);
   });
 });

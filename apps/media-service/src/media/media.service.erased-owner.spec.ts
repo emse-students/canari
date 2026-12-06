@@ -384,6 +384,31 @@ describe('the record', () => {
     expect(internals.meta.committedCopy().erasedOwners[key]).toBeUndefined();
   });
 
+  it('is kept while an upload admitted by ANOTHER replica runs, and dropped once that process is gone', async () => {
+    const first = build();
+    const store = first.holdStore();
+    const uploading = first.service.upload(Buffer.alloc(10), 'alice');
+    await store.reached;
+    await first.service.removeAllOwnedBy('alice');
+    const key = erasedOwnerKey('alice');
+    const lapsed =
+      (first.internals.meta.committedCopy().erasedOwners[key] ?? 0) + erasedOwnerKeptMs();
+    // A second replica over the same rows sweeps: the upload in flight is a ledger row it reads.
+    const second = build();
+    const replicaTwo = new MediaIndex<Entry>(first.backend, null);
+    await replicaTwo.boot();
+    second.internals.meta = replicaTwo;
+    await expect(second.forget(lapsed)).resolves.toBe(0);
+
+    // The first process dies (its liveness lock free): what it counted as running died with it.
+    first.backend.kill(first.internals.meta.liveBootId);
+    await expect(second.forget(lapsed)).resolves.toBe(1);
+    expect(indexWarned).toContainEqual(expect.stringContaining('ledger row(s) of boot(s)'));
+    store.release();
+    // In an estate that process has exited; here its upload only has to settle.
+    await uploading.catch(() => undefined);
+  });
+
   it('is NOT held past its window by an upload of a person who came back', async () => {
     const { service, internals, holdStore, forget } = build();
     await service.removeAllOwnedBy('alice');

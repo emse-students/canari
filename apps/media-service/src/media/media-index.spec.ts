@@ -692,3 +692,114 @@ describe('a roll-forward merge never undoes a removal Postgres committed after t
     });
   });
 });
+
+describe('the upload ledger (slice 2)', () => {
+  const OWNER = 'c'.repeat(64);
+
+  /** A budget of `cap` bytes per owner judged in one section, as the service judges its own. */
+  const reserveUnder = (index: MediaIndex<Entry>, cap: number, bytes: number) =>
+    index.section(() => {
+      const used = index.ledgerRows('member-upload', OWNER).reduce((sum, r) => sum + r.bytes, 0);
+      if (used + bytes > cap) return null;
+      return index.reserve('member-upload', OWNER, bytes, null);
+    });
+
+  it('cannot be read or written outside a section, nor under a key that is not a pseudonym', async () => {
+    const index = memoryIndex<Entry>();
+    expect(() => index.ledgerRows('member-upload')).toThrow(IndexOutsideSectionError);
+    expect(() => index.reserve('member-upload', OWNER, 1, null)).toThrow(IndexOutsideSectionError);
+    await expect(
+      index.section(() => index.reserve('member-upload', 'alice', 1, null))
+    ).rejects.toThrow(IndexKeyError);
+  });
+
+  it('two replicas judge ONE budget: their reservations cannot both pass it', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    const two = await replica(backend);
+    const results = await Promise.all([reserveUnder(one, 10, 6), reserveUnder(two, 10, 6)]);
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+    expect([...backend.ledger.values()].map((r) => r.bytes)).toEqual([6]);
+  });
+
+  it('a release in the section that reserved writes nothing; one outside it queues its own section', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    await one.section(() => one.reserve('chat-reel', OWNER, 5, null).release());
+    expect(backend.ledger.size).toBe(0);
+
+    const held = (await reserveUnder(one, 10, 4)) as NonNullable<
+      Awaited<ReturnType<typeof reserveUnder>>
+    >;
+    expect(backend.ledger.size).toBe(1);
+    held.release();
+    held.release();
+    // This replica counts it released at once; the store, once the queued section commits.
+    expect(one.ledgerCopy()).toEqual([]);
+    await one.flushSnapshots();
+    expect(backend.ledger.size).toBe(0);
+  });
+
+  it('a release whose section fails is written by the next section, never lost', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    const held = (await reserveUnder(one, 10, 4)) as NonNullable<
+      Awaited<ReturnType<typeof reserveUnder>>
+    >;
+    const transact = backend.transact.bind(backend);
+    const failing = jest
+      .spyOn(backend, 'transact')
+      .mockImplementationOnce(() => Promise.reject(new Error('database unreachable')));
+    held.release();
+    await one.flushSnapshots();
+    expect(backend.ledger.size).toBe(1);
+    expect(logged.error).toEqual([expect.stringContaining('the next section of this replica')]);
+    logged.error = [];
+    failing.mockImplementation(transact);
+    await one.section(() => undefined);
+    expect(backend.ledger.size).toBe(0);
+  });
+
+  it('an insert whose section failed is deleted by the next one (its commit may have landed)', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    const transact = backend.transact.bind(backend);
+    // The commit lands, and its answer is lost.
+    jest.spyOn(backend, 'transact').mockImplementationOnce(async (since, body) => {
+      await transact(since, body);
+      throw new Error('connection lost after COMMIT');
+    });
+    await expect(reserveUnder(one, 10, 4)).rejects.toThrow('connection lost after COMMIT');
+    expect(backend.ledger.size).toBe(1);
+    await one.section(() => undefined);
+    expect(backend.ledger.size).toBe(0);
+  });
+
+  it("a dead boot's rows are released by the next section of a live one, at WARN; a live boot's are kept", async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    const two = await replica(backend);
+    await reserveUnder(one, 10, 6);
+    // Alive: counted by the other replica, so its own reservation does not fit.
+    expect(await reserveUnder(two, 10, 6)).toBeNull();
+    expect(logged.warn).toEqual([]);
+
+    backend.kill(one.liveBootId);
+    expect(await reserveUnder(two, 10, 6)).not.toBeNull();
+    expect([...backend.ledger.values()].map((r) => r.bootId)).toEqual([two.liveBootId]);
+    expect(logged.warn).toEqual([
+      expect.stringContaining(`1 ledger row(s) of boot(s) ${one.liveBootId} released`),
+    ]);
+  });
+
+  it('an orderly stop releases its own rows, and nothing is reclaimed afterwards', async () => {
+    const backend = new MemoryIndexBackend<Entry>();
+    const one = await replica(backend);
+    const two = await replica(backend);
+    await reserveUnder(one, 10, 6);
+    await one.close();
+    expect(backend.ledger.size).toBe(0);
+    await two.section(() => undefined);
+    expect(logged.warn).toEqual([]);
+  });
+});

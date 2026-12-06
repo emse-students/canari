@@ -29,6 +29,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { PART_MAX_BYTES } from './upload-session';
+import { erasedOwnerKey } from './erased-owners';
 import { memoryIndex } from './media-index-memory';
 import type { MediaIndex } from './media-index';
 
@@ -609,11 +610,12 @@ function committed(r: Rig) {
 
 /** Bytes the member has reserved and not yet registered, read from the real machinery. */
 function reserved(r: Rig, owner = 'alice'): number {
-  return (
-    (
-      r.media as unknown as { chatReelReservations?: Map<string, number> }
-    ).chatReelReservations?.get(owner) ?? 0
-  );
+  const key = erasedOwnerKey(owner);
+  let total = 0;
+  for (const row of (r.media as unknown as { meta: MediaIndex<object> }).meta.ledgerCopy()) {
+    if (row.kind === 'chat-reel' && row.ownerKey === key) total += row.bytes;
+  }
+  return total;
 }
 
 describe('the budget: reserved ONCE at init, released by every ending', () => {
