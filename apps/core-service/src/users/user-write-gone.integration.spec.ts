@@ -29,6 +29,7 @@ import { AuthController } from '../auth/auth.controller';
 import { UsersController } from './users.controller';
 import { User } from './entities/user.entity';
 import { ProfileChange } from './entities/profile-change.entity';
+import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
 import { UsersService } from './users.service';
 import { ProfileEditService } from './profile-edit.service';
@@ -105,7 +106,7 @@ maybe('a user write against PostgreSQL', () => {
   /** What an account erasure does to the row: `DELETE FROM users` (`CORE_ERASURE_STATEMENTS`). */
   const erase = (id: string) => ds.query(`DELETE FROM users WHERE id = $1`, [id]);
   /** The admin revoke, as the admin route makes it. */
-  const revoke = (id: string) => service.setAdmin(id, false);
+  const revoke = (id: string) => service.setAdmin(id, false, 'it-other-admin');
 
   /**
    * Runs `hook` once, at the first moment a concurrent writer can land between the service's read
@@ -141,6 +142,15 @@ maybe('a user write against PostgreSQL', () => {
         }) as never)
       );
     }
+    // A flag write reads nothing and writes through a transaction's own repository, so the
+    // transaction is its first observable step.
+    const transaction = ds.transaction.bind(ds) as (...a: unknown[]) => Promise<unknown>;
+    spies.push(
+      jest.spyOn(ds, 'transaction').mockImplementation((async (...args: unknown[]) => {
+        await fire();
+        return transaction(...args);
+      }) as never)
+    );
     return () => ran;
   };
 
@@ -155,7 +165,14 @@ maybe('a user write against PostgreSQL', () => {
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [User, ProfileChange, ProfileCorrectionRequest, AuthSession, DeviceRevokedSession],
+      entities: [
+        User,
+        ProfileChange,
+        AdminFlagChange,
+        ProfileCorrectionRequest,
+        AuthSession,
+        DeviceRevokedSession,
+      ],
       synchronize: true,
       uuidExtension: 'pgcrypto',
       installExtensions: false,
@@ -231,7 +248,7 @@ maybe('a user write against PostgreSQL', () => {
       (id) => service.findOrCreateFromOidc(id, 'New Name', null, null, PROFILE),
     ],
     ['an admin profile edit', (id) => profiles.applyEdit(id, 'it-admin', EDIT)],
-    ['an admin flag write', (id) => service.setAdmin(id, true)],
+    ['an admin flag write', (id) => service.setAdmin(id, true, 'it-other-admin')],
   ];
 
   // The admin flag write is the revoke's own column, so the revoke case is meaningless for it.
@@ -318,6 +335,38 @@ maybe('a user write against PostgreSQL', () => {
     expect(await ds.getRepository(AuthSession).count({ where: { userId: id } })).toBe(0);
   });
 
+  it('a grant and a removal each leave ONE journal row, written with the flag', async () => {
+    const id = await seed();
+    await service.setAdmin(id, false, 'it-other-admin');
+    await service.setAdmin(id, true, 'it-other-admin');
+    const rows = await ds
+      .getRepository(AdminFlagChange)
+      .find({ where: { targetId: id }, order: { at: 'ASC', id: 'ASC' } });
+    expect(rows.map((r) => [r.actorId, r.action])).toEqual([
+      ['it-other-admin', 'removed'],
+      ['it-other-admin', 'granted'],
+    ]);
+    expect((await rowOf(id))?.admin).toBe(true);
+    expect((await service.listAdminFlagChanges()).filter((r) => r.targetId === id)).toHaveLength(2);
+  });
+
+  it('a flag write on a row that is gone changes nothing and journals nothing', async () => {
+    const id = await seed();
+    await erase(id);
+    await expect(service.setAdmin(id, false, 'it-other-admin')).rejects.toBeInstanceOf(
+      UserRowGoneError
+    );
+    expect(await ds.getRepository(AdminFlagChange).count({ where: { targetId: id } })).toBe(0);
+  });
+
+  it('a journal write that fails rolls the flag back', async () => {
+    const id = await seed();
+    // An actor id past the column's 255 characters: the journal insert is the failing statement.
+    await expect(service.setAdmin(id, false, 'x'.repeat(300))).rejects.toBeDefined();
+    expect((await rowOf(id))?.admin).toBe(true);
+    expect(await ds.getRepository(AdminFlagChange).count({ where: { targetId: id } })).toBe(0);
+  });
+
   it('creating a user under an id that has a row is a conflict, and the row is left alone', async () => {
     const id = await seed();
     const outcome = await usersRoute.create({ id, displayName: 'Intruder' }).then(
@@ -332,7 +381,7 @@ maybe('a user write against PostgreSQL', () => {
     const id = await seed();
     await service.setNotes(id, 'CIPHERTEXT');
     await service.update(id, { bio: 'hello' });
-    await service.setAdmin(id, false);
+    await service.setAdmin(id, false, 'it-other-admin');
     await service.findOrCreateFromOidc(id, 'New Name', null, null, PROFILE);
     expect(await rowOf(id)).toMatchObject({
       notesCiphertext: 'CIPHERTEXT',

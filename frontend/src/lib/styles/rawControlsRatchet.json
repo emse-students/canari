@@ -1135,7 +1135,7 @@
     "input": 0
   },
   "src/routes/admin/users/+page.svelte": {
-    "button": 4,
+    "button": 1,
     "select": 0,
     "input": 1
   },
