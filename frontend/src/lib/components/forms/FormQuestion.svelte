@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { FormItem, FormOption } from '$lib/forms/api';
-  import { formatAmount, pickedOther } from '$lib/forms/fillAnswers';
+  import { formatAmount, isItemAnswered, pickedOther } from '$lib/forms/fillAnswers';
   import Picker from '$lib/components/ui/Picker.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { Ban, CircleAlert, Paperclip, Upload, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
@@ -229,6 +230,44 @@
   ]);
   /** The text box beside "Autre" shows while "Autre" is what the person picked. */
   const otherPicked = $derived(pickedOther(item, value));
+
+  /**
+   * "Effacer ma reponse" (owner, 2026-12-06): a radio, once ticked, can only move to another answer,
+   * so an OPTIONAL single-answer question offered no way back to "unanswered". The button clears the
+   * very value the send reads (`''`, the empty selection of `initialSelections`), so the question
+   * counts as unanswered and the prices and conditions that read it recompute. A required question
+   * never offers it: its answer is owed.
+   */
+  const clearable = $derived(
+    !item.required &&
+      !disabled &&
+      ['single_choice', 'single', 'dropdown', 'linear_scale', 'matrix_single'].includes(
+        item.type
+      ) &&
+      hasAnyAnswer(item, value)
+  );
+
+  /**
+   * Whether anything is picked. A matrix with `requireEveryRow` counts as answered only when EVERY
+   * row is (`isItemAnswered`), but a half-filled one still holds picks the person may want gone.
+   */
+  function hasAnyAnswer(question: FormItem, picked: unknown): boolean {
+    if (question.type === 'matrix_single') {
+      return Object.values((picked ?? {}) as Record<string, unknown>).some((cell) => !!cell);
+    }
+    return isItemAnswered(question, picked);
+  }
+
+  /** The answer AND the comment and "Autre" text written beside it: they describe the answer. */
+  function clearAnswer() {
+    Log.d('FormQuestion', `answer of ${item.id} cleared by the person`);
+    value =
+      item.type === 'matrix_single'
+        ? Object.fromEntries((item.rows ?? []).map((row) => [row, '']))
+        : '';
+    comment = '';
+    other = '';
+  }
 
   const scaleValues = $derived(
     Array.from(
@@ -516,6 +555,19 @@
     <div class="bg-accent/10 text-text-main border-accent/30 rounded-xl border p-3 text-xs">
       <!-- A type this build does not know (the coming product_grid): never an empty card. -->
       {m.form_view_update_app_to_answer()}
+    </div>
+  {/if}
+
+  {#if clearable}
+    <div class="mt-2 text-xs">
+      <Button
+        variant="link"
+        onclick={clearAnswer}
+        data-testid="clear-answer"
+        aria-label={m.form_clear_answer_aria({ label: item.label })}
+      >
+        {m.form_clear_answer()}
+      </Button>
     </div>
   {/if}
 

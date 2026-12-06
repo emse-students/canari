@@ -46,6 +46,17 @@ describe('the answers draft of a form', () => {
     });
   });
 
+  it('restores a cleared answer as unanswered, and keeps nothing once all is cleared', async () => {
+    // Ticked and kept, then cleared with "Effacer ma reponse" while another answer stays typed.
+    await keepAnswersDraft('f1', EMPTY, { ...EMPTY, q1: 'blue', q3: 'x' }, KEY);
+    await keepAnswersDraft('f1', EMPTY, { ...EMPTY, q1: '', q3: 'x' }, KEY);
+    expect(await loadAnswersDraft('f1', ITEMS, EMPTY, KEY)).toEqual({ ...EMPTY, q1: '', q3: 'x' });
+    // Everything cleared: the draft is forgotten, not restored as the old tick.
+    await keepAnswersDraft('f1', EMPTY, { ...EMPTY, q1: 'blue' }, KEY);
+    await keepAnswersDraft('f1', EMPTY, EMPTY, KEY);
+    expect(await loadAnswersDraft('f1', ITEMS, EMPTY, KEY)).toBeNull();
+  });
+
   it('adopts only a stored value of the same shape, for a question that still exists', async () => {
     await keepAnswersDraft(
       'f1',

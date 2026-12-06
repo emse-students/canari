@@ -401,6 +401,24 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     expect(mine[0].lockedItemIds).toEqual(['q-meal']);
   });
 
+  it('removes an optional answer the respondent cleared: an omitted key is no answer, not the old one', async () => {
+    // "Effacer ma reponse" on the fill page sends the edit WITHOUT the question's key.
+    const formId = await makeForm({ requiresPayment: false, allowCashPayment: false });
+    const sent: any = await service.submit(formId, {
+      userId: ALICE,
+      answers: { 'q-name': 'Les Bleus', 'q-meal': 'm-none', 'q-size': 's-l', 'q-why': 'taille' },
+    } as any);
+    expect((await row(sent.submissionId)).answers['q-size']).toBe('s-l');
+
+    await service.editAnswer(formId, sent.submissionId, ALICE, {
+      'q-name': 'Les Bleus',
+      'q-meal': 'm-none',
+    });
+    const stored = await row(sent.submissionId);
+    expect(stored.answers).toEqual({ 'q-name': 'Les Bleus', 'q-meal': 'm-none' });
+    expect(await rowsOf(formId)).toBe(1);
+  });
+
   it('judges a format only on the answers an edit CHANGES: an old non-fitting one never blocks another', async () => {
     const items = [
       { id: 'q-name', label: 'Nom', type: 'short_text', required: true },

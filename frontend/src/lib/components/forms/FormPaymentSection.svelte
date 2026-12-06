@@ -15,8 +15,8 @@
   import type { FormationOption } from '$lib/pricing/criteriaOptions';
   import { CreditCard } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
-  import { conflictsIfEnabled, type FormOptionState } from '$lib/forms/formOptionRules';
-  import { conflictHint } from '$lib/forms/formOptionConflict';
+  import type { FormOptionState } from '$lib/forms/formOptionRules';
+  import { paymentSwitchHint } from '$lib/forms/formOptionConflict';
   import { activePaymentProvider } from '$lib/associations/activePaymentProvider.svelte';
   import { onlinePaymentCopy } from '$lib/associations/paymentProviderCopy';
 
@@ -119,7 +119,7 @@
   );
 
   /** Why the payment switch is shut, by the shared rule - null while it may be switched on. */
-  const paymentConflict = $derived(conflictHint(conflictsIfEnabled(optionState, 'takesPayment')));
+  const paymentConflict = $derived(paymentSwitchHint(optionState));
 
   /** Drops every price of the form at once: the switch, the base price, the grid and cash payment. */
   function makeFree(): void {
