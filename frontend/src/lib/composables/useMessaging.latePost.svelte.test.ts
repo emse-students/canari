@@ -376,6 +376,9 @@ describe('the read on arrival, the read signal, the tone and the notification re
 
     expect(unreadOf(ctx, SALON)).toBe(0);
     expect(signalChannelRead).toHaveBeenCalledTimes(1);
+    // THE INSTANT RIDES WITH THE SIGNAL: the phone records it, so a banner still being built is refused.
+    expect(signalChannelRead.mock.calls[0][0]).toBe(SALON);
+    expect(signalChannelRead.mock.calls[0][1]).toBeGreaterThan(0);
     expect(ctx.playReceiveTone).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     expect(sendSystemNotification).not.toHaveBeenCalled();

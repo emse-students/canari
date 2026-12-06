@@ -6443,8 +6443,15 @@ export class ChannelService implements OnApplicationBootstrap {
    * user's own devices so any device still showing the channel's notification clears it (cross-device
    * read-state sync). The reading device ignores it (foreground guard); sibling devices in the
    * background cancel the notification. Access-controlled: the caller must be able to see the channel.
+   *
+   * `readAt` is the server `createdAt` (epoch ms) of the newest message the reader saw, carried on
+   * the push as `readAt` so the phone can weigh its banner's lines against it and RECORD it: a
+   * message whose banner is still being built when this frame lands is then refused instead of
+   * posted after the cancel (read on arrival: the frame beats the post by ~35 ms, measured
+   * 2026-10-09). Absent or not a positive integer: the push carries none and the phone cancels the
+   * whole banner.
    */
-  async markChannelRead(channelId: string, userId: string): Promise<void> {
+  async markChannelRead(channelId: string, userId: string, readAt?: number): Promise<void> {
     const channel = await this.channelRepo.findOne({ where: { id: channelId } });
     if (!channel)
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
@@ -6457,11 +6464,16 @@ export class ChannelService implements OnApplicationBootstrap {
       );
     }
     if (!this.internalSecret) return;
+    const carriesMark = Number.isSafeInteger(readAt) && (readAt as number) > 0;
+    this.logger.debug(
+      `[CHANNEL_READ] signal channel=${channelId} user=${userId.slice(0, 8)} readAt=${carriesMark ? readAt : 'none'}`
+    );
     await this.sendInternalPush(userId, channel.name, {
       type: 'channel_read',
       channelId: channel.id,
       workspaceId: channel.workspaceId,
       senderId: userId,
+      ...(carriesMark ? { readAt: String(readAt) } : {}),
     });
   }
 
