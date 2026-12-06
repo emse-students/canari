@@ -4776,13 +4776,13 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
   second reader that parses the raw file still compiles, and against a sealed file it answers
   "holds nothing" for every salon. `nativeCacheSeal.test.ts` allows exactly one raw read.
 - **One key read per push, and absence said once.** A salon push on Android unwraps the key once
-  and hands it down. `take_fcm_cache` runs on a poll, so `app_cache_key` logs a missing key when it
-  goes missing and again when it comes back, never once per poll. **And the key is read only when
+  and hands it down. `take_fcm_cache` runs at every login, return and native write, so `app_cache_key` logs a missing key when it
+  goes missing and again when it comes back, never once per take. **And the key is read only when
   there is something to open** (1.8.4-alpha.8): a take first asks `fcm_cache_waiting` - the live
   cache, or a taken file never acknowledged - and with neither (and the once-per-process legacy
   pass done) it answers empty without touching the keystore. Until then every empty take read the
   key, one `[KEYSTORE] retrieve_device_key: unattended read` line every 5 s for as long as the app
-  was on screen (Mi 9T, 1.8.4-alpha.7). The poll itself is still a clock: [its entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
+  was on screen (Mi 9T, 1.8.4-alpha.7). The 5 s poll itself went in 1.9.0: the take now runs on the native side's word ([the on-screen take](#the-on-screen-take-of-the-push-cache-is-signalled-never-polled-190)).
 - **Backups**: Android already excludes its whole data domain (`data_extraction_rules.xml`, see
   below). **Since 1.7.2 iOS excludes the DIRECTORIES whole at every launch**, the data directory,
   WebKit's stores and the App Group's `store/` included ([below](#nothing-local-travels-to-another-phone-2026-11-20)),
@@ -4892,9 +4892,43 @@ Both platforms write decrypted message previews to `fcm_message_cache.ndjson` af
 
 That extra hop is not optional: an app extension has its own data container, so `app_data_dir` resolved inside the NSE is a directory the app can never read. The App Group is the only storage the two processes share - the same reason `mls.bin` is mirrored there. The NSE also writes with `completeFileProtectionUntilFirstUserAuthentication`, because it runs on a locked device where the default protection class cannot be written.
 
-The file is bounded to 50 entries and taken at boot by `take_fcm_cache` (Rust) so the app can pre-inject messages into the local store before the full MLS sync finishes. The take RENAMES it to a new generation (`fcm_message_cache.taken.<n>.ndjson`, atomic, so a native write lands in it or in the next live file) and `ack_fcm_cache` deletes each named file only once `consumeFcmCache` has run its writes (2026-10-18). A take a dead process never acknowledged is handed over again at the next take, which the injection's never-downgrade rule makes harmless. The ack carries each file's size when read: a file a native write grew after the read is kept for the next take, never deleted unread. Takes are serialized in the frontend (two callers), so a leftover generation means a process death, and is logged as one. A failed per-entry write is logged and NOT replayed: replaying a take every 5 s poll would re-inject what the user deleted since. Account deletion removes every taken generation with the live file. Both writers must produce the same JSON fields (`groupId`, `messageId`, `senderId`, `senderName`, `groupName`, `content`, `timestamp`, `type`, plus optional `isGroup`, `replyTo` and `mediaKind`). `fcmCacheFields.test.ts` pins the fields **and** both halves of the iOS path - off macOS it is the only gate on either.
+The file is bounded to 50 entries and taken at boot by `take_fcm_cache` (Rust) so the app can pre-inject messages into the local store before the full MLS sync finishes. The take RENAMES it to a new generation (`fcm_message_cache.taken.<n>.ndjson`, atomic, so a native write lands in it or in the next live file) and `ack_fcm_cache` deletes each named file only once `consumeFcmCache` has run its writes (2026-10-18). A take a dead process never acknowledged is handed over again at the next take, which the injection's never-downgrade rule makes harmless. The ack carries each file's size when read: a file a native write grew after the read is kept for the next take, never deleted unread. Takes are serialized in the frontend (two paths: the login's, and the page's `flushFcmCache` for the return, the native signal and a catch-up's end), so a leftover generation means a process death, and is logged as one. A failed per-entry write is logged and NOT replayed: replaying it at every later take would re-inject what the user deleted since. Account deletion removes every taken generation with the live file. Both writers must produce the same JSON fields (`groupId`, `messageId`, `senderId`, `senderName`, `groupName`, `content`, `timestamp`, `type`, plus optional `isGroup`, `replyTo` and `mediaKind`). `fcmCacheFields.test.ts` pins the fields **and** both halves of the iOS path - off macOS it is the only gate on either.
 
 **`groupName` IS THERE BECAUSE THE CONSUMER BUILDS A CONVERSATION ROW, AND A SENDER IS NOT A CONVERSATION (added 2026-09-15).** `consumeFcmCache` writes a placeholder conversation row alongside the message - it has to, the message has a foreign key to `conversations(id)` - and it labelled that row with `senderName`. For a DM the two coincide, which is why it read as correct for as long as it did; for a group it named the conversation after whoever spoke first. Measured on a two-person group: the sidebar then held two rows carrying the same person's name, the DM and the group, with nothing on either to tell them apart. The push had carried the group's name the whole time (`buildPushDataFields.groupName`, empty for a DM by contract) - the two native writers simply did not copy it across. `placeholderNameForPushEntry` is the one place that decides the label now, and it answers the older-file case too: the cache is a file on disk that survives an app update, so an entry queued before this change carries no `groupName` at all and falls back to what it always did.
+
+### The on-screen take of the push cache is signalled, never polled (1.9.0)
+
+A take runs at three moments, and no clock is one of them: at login (`sessionAuth.ts`), at every
+return to the front (the resume sequence's `fcm` step in `ChatBackgroundService`), and when a
+native writer says an entry is ON DISK. Android `appendFcmCacheEntry` (both of its callers: a push
+decrypted, a quick reply sent natively) and iOS `CanariAppendFcmCacheEntry` (the app process's
+writer; the NSE writes into the App Group, whose entries reach the take only through the activation
+drain) dispatch `canari:fcm-cache` on the live page through the app's one native-to-page path
+(`MainActivity.tellPage`, `CanariTellPage`) after the write; `tellPage` answers false for a WebView
+no longer attached to a window, so the log never claims a page was told that runs no script. An
+entry the NSE writes while the app is in front waits in the App Group for the next activation, as
+it did under the timer. The page's half is `utils/chat/fcmCacheSignal.ts`: on screen the signal asks
+for a take now; off screen it is left to the return's resume.
+
+**A REFUSED TAKE IS OWED, WHOEVER ASKED.** `flushFcmCache` cannot run beside a catch-up drain
+(`isMessageCatchupActive`), and a pause does not end a drain: a user who leaves during a cold-start
+drain, gets a push, and returns while the drain still runs has the resume's take refused. So every
+take - the signal's, the resume's, the drain end's - asks `fcmCacheTaker.attempt` first; a refusal
+there is logged and marks the take owed, the drain's end pays it on screen (or the next return does),
+and only a take that RUNS clears the debt (review of #4490, M1). The other silent exits are said
+too: no user id yet, and no session yet - the login's own take covers both, since `sessionAuth.ts`
+publishes the device key and the storage before its `consumeFcmCache` and reads them back from the
+same session. A return held on a failed step (`lifecycle.retryOwedReturn`) skips the resume's `fcm`
+step with the rest of the sequence: its entry is taken when that return is retried (a touch, the
+network back) or at the next return. The file is the durable state, so a lost event costs a delay to the next return,
+never an entry.
+
+Until 1.9.0 a 5 s `setInterval` took the cache while the app was on screen - a clock deciding when a
+push's cache is injected, and a take (a directory check since 1.8.4-alpha.8) every five seconds all
+day for the entries a foreground app almost never receives: Android's foreground guard skips MLS
+pushes while the activity is in front, so an entry written with the page alive is one whose decrypt
+straddled the return, or a reply sent natively at the PIN gate. Guard: `fcmCacheSignal.test.ts`.
+The Mi 9T reading owed is in [the backlog entry](../backlog.d/p2-the-fcm-cache-take-is-driven-by-a-five-second-timer.md).
 
 ### The kind of conversation is its own field, because a name could never carry it (2026-09-21)
 
