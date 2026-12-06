@@ -2065,10 +2065,21 @@
   });
 
   /**
-   * Consumes the native FCM cache and injects messages directly into reactive memory,
-   * enabling immediate display without waiting for the next history poll (5s or foreground resume).
+   * Consumes the native FCM cache and injects messages directly into reactive memory, so a pushed
+   * message shows without waiting for the socket's catch-up. Asked by the return's resume, the
+   * native `canari:fcm-cache` signal and a catch-up's end (`fcmCacheSignal.ts`); the login takes
+   * the cache on its own path (`sessionAuth.ts`).
    */
   async function flushFcmCache(deviceKeyB64: string, storage: IStorage, reason: string) {
+    // THE USER ID IS READ BEFORE THE CALL, NOT AFTER IT. It decides which member of a DM is the
+    // PEER, so a placeholder built without it would name this device's own user as the
+    // correspondent - and the guard that used to sit below only checked it once the rows were
+    // already written. Read BEFORE `attempt` too: only a take that runs may clear a debt.
+    const selfId = globalSession.userId;
+    if (!selfId) {
+      appendLog(`[FCM_CACHE] ${reason} - no user id yet, the cache waits for the login's take`);
+      return;
+    }
     // A REFUSAL DURING A CATCH-UP OWES THE TAKE, whoever asked (`fcmCacheTaker.attempt`): a return
     // during a cold-start drain is refused here, and the drain's end pays it (`fcmCacheSignal.ts`).
     if (!fcmCacheTaker.attempt(reason)) return;
@@ -2078,19 +2089,14 @@
     // common case of the two - the app is backgrounded far more often than it is killed.
     globalConvs.beginConversationSource();
     try {
-      // THE USER ID IS READ BEFORE THE CALL, NOT AFTER IT. It decides which member of a DM is the
-      // PEER, so a placeholder built without it would name this device's own user as the
-      // correspondent - and the guard that used to sit below only checked it once the rows were
-      // already written.
-      const selfId = globalSession.userId;
-      if (!selfId) {
-        appendLog(`[FCM_CACHE] ${reason} - no user id yet, the cache waits for the login's take`);
-        return;
-      }
-      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch(() => ({
-        messages: [] as StoredMessage[],
-        placeholders: new Map<string, PushPlaceholder>(),
-      }));
+      const injected = await consumeFcmCache(deviceKeyB64, storage, selfId).catch((e: unknown) => {
+        // Acknowledged only after its writes: what was taken is handed over again at the next take.
+        console.error(`[FCM_CACHE] ${reason} - the take failed, handed over again at the next:`, e);
+        return {
+          messages: [] as StoredMessage[],
+          placeholders: new Map<string, PushPlaceholder>(),
+        };
+      });
       if (injected.messages.length === 0) return;
       // The placeholders are what let a FIRST message from a new correspondent appear without a
       // restart - see `mergeFcmMessagesIntoConversations`. Each row it creates is ANNOUNCED, since

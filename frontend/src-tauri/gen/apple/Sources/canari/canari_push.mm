@@ -37,7 +37,7 @@ static const NSUInteger kMaxFcmCacheEntries = 50;
 /// The event the page takes the cache on once an entry is on disk (`NATIVE_FCM_CACHE_EVENT`,
 /// `fcmCacheSignal.ts`). Android twin: `FCM_CACHE_EVENT` in CanariFirebaseMessagingService.kt.
 static NSString *const kFcmCacheEvent = @"canari:fcm-cache";
-static void CanariTellPage(NSString *event, NSString *what);
+static void CanariTellPage(NSString *event, NSString *what, NSString *later);
 static const int kWelcomeRaceRetries = 3;
 static const useconds_t kWelcomeRaceRetryDelayUs = 1800000;
 /// The initials disc drawn when no avatar can be fetched - see CanariInitialsImagePath. Twins of
@@ -1422,6 +1422,7 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
   }
   NSString *path = [dir stringByAppendingPathComponent:kFcmCacheFileName];
 
+  BOOL written = NO;
   [g_cacheLock lock];
   @try {
     NSString *existing = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
@@ -1438,14 +1439,23 @@ static void CanariAppendFcmCacheEntry(NSDictionary *entry, NSString *messageId,
     }
     [lines addObject:entryLine];
     NSString *body = [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
-    [body writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    NSLog(@"[CanariPush] writeFcmCache messageId=%@", [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+    NSError *writeError = nil;
+    written = [body writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&writeError];
+    if (written) {
+      NSLog(@"[CanariPush] writeFcmCache messageId=%@", [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+    } else {
+      NSLog(@"[CanariPush] ERROR writeFcmCache: the write failed (%@) - entry NOT written messageId=%@",
+            CanariErrorReason(writeError),
+            [messageId substringToIndex:MIN((NSUInteger)8, messageId.length)]);
+    }
   } @finally {
     [g_cacheLock unlock];
   }
   // THE PAGE IS TOLD ONCE THE ENTRY IS ON DISK, and takes it then - no clock polls the file. A page
   // not alive takes it at its login or next return. Android twin: `appendFcmCacheEntry`.
-  CanariTellPage(kFcmCacheEvent, @"push cache entry");
+  if (written) {
+    CanariTellPage(kFcmCacheEvent, @"push cache entry", @"at its next return or login");
+  }
 }
 
 static void CanariWriteFcmCache(NSString *groupId, NSString *senderId, NSString *senderName,
@@ -3208,7 +3218,7 @@ static void CanariHandQuickReplyToPage(NSString *recipientId, NSString *groupId,
   NSLog(@"[CanariPush] handleQuickReplyAction: the page holds the MLS state - reply %@ handed to it "
         @"(group=%@), the response held until it is settled",
         replyId, groupId);
-  CanariTellPage(@"canari:quick-reply", @"quick reply");
+  CanariTellPage(@"canari:quick-reply", @"quick reply", @"at its next mount");
 }
 
 /// A notification reply: handed to the page when it holds the MLS state, sent natively otherwise.
@@ -6374,11 +6384,13 @@ static NSString *const kPendingNotificationTapFileName = @"pending_notification_
 
 /// Dispatches `event` to a live page, ON THE MAIN QUEUE (WebKit's), and says which of the two
 /// happened. A page not loaded yet takes what waits at its mount; `what` names it in the log.
-static void CanariTellPage(NSString *event, NSString *what) {
+/// `later` says when the page takes it otherwise ("at its next mount", "at its next return or
+/// login"), for both log lines.
+static void CanariTellPage(NSString *event, NSString *what, NSString *later) {
   dispatch_async(dispatch_get_main_queue(), ^{
     WKWebView *webView = CanariFindWebView();
     if (webView == nil) {
-      NSLog(@"[CanariPush] %@ waits before the WebView: the page takes it at mount", what);
+      NSLog(@"[CanariPush] %@ waits before the WebView: the page takes it %@", what, later);
       return;
     }
     NSString *js =
@@ -6386,9 +6398,8 @@ static void CanariTellPage(NSString *event, NSString *what) {
     [webView evaluateJavaScript:js
               completionHandler:^(__unused id result, NSError *error) {
                 if (error != nil) {
-                  NSLog(@"[CanariPush] ERROR the page was not told of the %@ (%@): it takes it at "
-                        @"its next mount",
-                        what, CanariErrorReason(error));
+                  NSLog(@"[CanariPush] ERROR the page was not told of the %@ (%@): it takes it %@",
+                        what, CanariErrorReason(error), later);
                   return;
                 }
                 NSLog(@"[CanariPush] %@ waits - the page was told", what);
@@ -6398,7 +6409,7 @@ static void CanariTellPage(NSString *event, NSString *what) {
 
 /// Tells a live page that a tap waits (`canari:notification-tap`).
 static void CanariTellPageOfNotificationTap(void) {
-  CanariTellPage(@"canari:notification-tap", @"notification tap");
+  CanariTellPage(@"canari:notification-tap", @"notification tap", @"at its next mount");
 }
 
 /// Writes the tap's link (`{"deepLink","tappedAt"}`) for the page, then tells it. A newer tap
