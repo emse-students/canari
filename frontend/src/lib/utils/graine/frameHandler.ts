@@ -205,34 +205,48 @@ export async function storeIncomingSeed(
   // the key read below, so no switch can land in between; and again after the write, since the
   // seed cache and the native mirror belong to whichever session is wired.
   assertGraineRuntimeUnchanged(storingFor, `cannot store seed ${seed.sessionId}`);
-  if (existing) {
-    // THE FLOOR IS WRITTEN BY COMPARE-AND-SWAP on the floor it was read at, checked in the write's
-    // own transaction: between that read (or the cache's, older still) and this write, another
-    // document may have lowered the floor with a copy of its own, and writing this higher one over
-    // it would put back history the repair then asks for again. A refused write wrote nothing; the
-    // row is re-read FROM THE STORE and the copy judged again against what it holds now.
-    try {
-      await storage.saveGraineSession(
-        session,
-        deviceKey(),
-        undefined,
-        undefined,
-        existing.firstIndex
+  // BOTH WRITES ARE COMPARE-AND-SWAPS on what was read, checked in the write's own transaction: a
+  // first save lands only while no row holds the session, a lower floor only while the row is still
+  // at the floor it was read at (or the cache's, older still). Between that read and this write,
+  // another document may have stored a copy of its own, and writing over it could put back a higher
+  // floor - history the repair then asks for again. A refused write wrote nothing; the row is
+  // re-read FROM THE STORE and the copy judged again against what it holds now, so the lower floor
+  // wins whichever document writes first.
+  try {
+    await storage.saveGraineSession(
+      session,
+      deviceKey(),
+      undefined,
+      undefined,
+      existing ? { kind: 'floor', floorWas: existing.firstIndex } : { kind: 'absent' }
+    );
+  } catch (err) {
+    if (!(err instanceof StoreWriteRefusedError)) throw err;
+    forgetGraineSeedCache([seed.sessionId]);
+    const reread = await storage.getGraineSession(seed.sessionId, deviceKey());
+    if (!existing && !reread) {
+      // A ROW IS THERE THAT THIS DEVICE'S KEY CANNOT OPEN (the read before reported it, `failed to
+      // decrypt session seed`): unreadable, it is worth nothing, and the copy in hand is the
+      // session readable again - written over it, as every first save was before the
+      // compare-and-swap. Never re-run: the store would answer "nothing readable" again, for ever.
+      console.warn(
+        `[GRAINE] seed ${seed.sessionId}: a row this device cannot open holds it - replaced by the copy received at ${seed.firstIndex}`
       );
-    } catch (err) {
-      if (!(err instanceof StoreWriteRefusedError)) throw err;
+      assertGraineRuntimeUnchanged(storingFor, `cannot store seed ${seed.sessionId}`);
+      await storage.saveGraineSession(session, deviceKey());
+    } else {
       // Terminates: a refusal means another writer COMMITTED a change to this row after this
-      // call's read, and the re-run reads after it. Each such change is a write of its own (a
-      // lower floor, an admission, a purge), so a re-run is refused only once per write that
-      // landed in between, never by itself.
-      forgetGraineSeedCache([seed.sessionId]);
+      // call's read, and the re-run judges the row read after it (cached here, so the re-run
+      // starts from it). Each such change is a write of its own (an admission, a lower floor, a
+      // purge), so a re-run is refused only once per write that landed in between; an unreadable
+      // row ends above, never in a re-run.
+      assertGraineRuntimeUnchanged(storingFor, `cannot re-read seed ${seed.sessionId}`);
+      if (reread) cacheGraineSession(reread);
       console.info(
         `[GRAINE] seed ${seed.sessionId}: its row changed in the store since it was read, re-judging the copy at ${seed.firstIndex}`
       );
       return storeIncomingSeed(workspaceId, senderId, seed, keyGroupId, scope);
     }
-  } else {
-    await storage.saveGraineSession(session, deviceKey());
   }
   assertGraineRuntimeUnchanged(storingFor, `cannot cache seed ${seed.sessionId} once stored`);
   cacheGraineSession(session);

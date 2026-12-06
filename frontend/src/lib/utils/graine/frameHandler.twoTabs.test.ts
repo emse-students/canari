@@ -8,19 +8,27 @@ import { toBase64 } from '$lib/utils/hex';
 import type { IncomingSeed } from './wireSeed';
 
 vi.mock('./graineMirror', () => ({ mirrorGraineSeed: vi.fn().mockResolvedValue(undefined) }));
+// A NEW session is admitted only once its endorsement is verified (section 21), which needs the key
+// group's tree; that check has its own tests. Here every endorsement holds, so what is exercised is
+// what two documents do with one admitted session.
+vi.mock('./endorsement', () => ({
+  checkSeedEndorsement: vi.fn().mockResolvedValue({ kind: 'valid', source: 'tree' }),
+}));
 
 /**
- * Two tabs, one session store: a late copy of a seed never raises a floor another tab lowered
- * (channel-encryption, "A floor written over one a repair lowered").
+ * Two tabs, one session store: a late copy of a seed never raises a floor another tab lowered or
+ * admitted lower (channel-encryption, "A floor written over one a repair lowered").
  *
- * `storeIncomingSeed` moves a held session's floor by a read-modify-write: it reads the row (or
- * its own cache, older still), and writes `{ ...existing, firstIndex }`. A copy written after
- * another document lowered the floor since that read used to put the higher floor back, costing
- * history the repair then asked for again. The write is a compare-and-swap on the floor it was
- * read at, in its own transaction; a refused write is judged again against the stored row.
+ * `storeIncomingSeed` writes a received session by read-modify-writes: a first save after a read
+ * that found nothing, a lower floor after a read of the row (or of its own cache, older still). A
+ * copy written after another document stored one since that read used to put the higher floor
+ * back, costing history the repair then asked for again. Each write is a compare-and-swap on what
+ * was read - insert-if-absent, or the floor it was read at - in its own transaction; a refused
+ * write is judged again against the stored row, so the lower floor wins in either order.
  */
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
+const OTHER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(6)));
 const SEED = new Uint8Array(32).fill(7);
 const SCOPE = workspaceScope('ws-1');
 
@@ -37,12 +45,37 @@ function held(floor: number): StoredGraineSession {
   };
 }
 
-/** The shared database, holding the session at `floor` - and the reader every assertion uses. */
-async function database(dbName: string, floor: number): Promise<SeedingStorage> {
+/**
+ * The shared database, holding the session at `floor` when one is given (sealed under `key`) - and
+ * the reader every assertion uses.
+ */
+async function database(dbName: string, floor?: number, key = KEY): Promise<SeedingStorage> {
   const storage = new SeedingStorage(dbName);
   await storage.init();
-  await storage.saveGraineSession(held(floor), KEY);
+  if (floor !== undefined) await storage.saveGraineSession(held(floor), key);
   return storage;
+}
+
+/** A NEW v2 session of `chan-1`, minted by bob, as its distribution or a repair delivers it. */
+function minted(floor: number): IncomingSeed {
+  return {
+    ...copy(floor),
+    v2: {
+      minterUserId: 'bob',
+      minterDeviceId: 'dev-b',
+      signingPublicKey: new Uint8Array(32).fill(3),
+      endorsement: new Uint8Array(64).fill(4),
+    },
+  };
+}
+
+/** A write held between its tab's read and its put: `atWrite` resolves once it is held. */
+function heldWrite() {
+  let resume!: () => void;
+  const frozen = new Promise<void>((r) => (resume = r));
+  let reached!: () => void;
+  const atWrite = new Promise<void>((r) => (reached = r));
+  return { gate: { reached, frozen }, atWrite, resume };
 }
 
 /** A copy of that session, as a repair or a relay delivers it, at `floor`. */
@@ -105,11 +138,8 @@ describe('a late copy of a seed, written after another tab lowered its floor', (
     const shared = await database(dbName, 50);
 
     // The late tab reads the row at 50, then freezes before its write of a copy at 40.
-    let resume!: () => void;
-    const frozen = new Promise<void>((r) => (resume = r));
-    let reached!: () => void;
-    const atWrite = new Promise<void>((r) => (reached = r));
-    const late = await tab(dbName, { reached, frozen });
+    const { gate, atWrite, resume } = heldWrite();
+    const late = await tab(dbName, gate);
     const lateWrite = late.store(copy(40));
     // The late tab's read is done and its write is asked - and held.
     await atWrite;
@@ -154,5 +184,48 @@ describe('a late copy of a seed, written after another tab lowered its floor', (
     // The first tab's cache says 30, the store 5: a copy at 0 is refused once, re-judged, stored.
     expect((await one.store(copy(0))).outcome).toBe('stored');
     expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(0);
+  });
+});
+
+describe('one NEW session admitted by two tabs at two floors', () => {
+  it.each([
+    { first: 'the higher floor', lateFloor: 50, earlyFloor: 10, late: 'already-held' },
+    { first: 'the lower floor', lateFloor: 10, earlyFloor: 50, late: 'stored' },
+  ])(
+    'ends at the lower floor whichever tab writes first ($first read first, written last)',
+    async ({ lateFloor, earlyFloor, late: lateOutcome }) => {
+      const dbName = `graine-admit-two-tabs-${lateFloor}`;
+      const shared = await database(dbName);
+
+      // The late tab finds nothing held, admits the session, then freezes before its first save.
+      const { gate, atWrite, resume } = heldWrite();
+      const late = await tab(dbName, gate);
+      const lateWrite = late.store(minted(lateFloor));
+      await atWrite;
+
+      // Meanwhile the other tab admits the same session and saves it first.
+      const early = await tab(dbName);
+      expect((await early.store(minted(earlyFloor))).outcome).toBe('stored');
+
+      // The late insert finds a row: refused, judged again as a copy of what is held.
+      resume();
+      expect((await lateWrite).outcome).toBe(lateOutcome);
+      const stored = await shared.getGraineSession('sess-1', KEY);
+      expect(stored?.firstIndex).toBe(10);
+      // Still the minter's session, endorsement and all: a copy moves the floor and nothing else.
+      expect(stored).toMatchObject({ senderId: 'bob', v2: { minterDeviceId: 'dev-b' } });
+      expect(console.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it('replaces a row this device cannot open, rather than judging it again for ever', async () => {
+    const dbName = 'graine-admit-unreadable';
+    // Held, but sealed under a key this device no longer holds: every read answers "nothing".
+    const shared = await database(dbName, 50, OTHER_KEY);
+
+    const only = await tab(dbName);
+    expect((await only.store(minted(20))).outcome).toBe('stored');
+    expect((await shared.getGraineSession('sess-1', KEY))?.firstIndex).toBe(20);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('cannot open'));
   });
 });

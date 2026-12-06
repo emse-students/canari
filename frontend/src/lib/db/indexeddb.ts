@@ -13,6 +13,7 @@ import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readSta
 import type {
   ConversationMeta,
   EncryptedGraineRow,
+  GraineWriteExpectation,
   EncryptedMessageRow,
   IStorage,
   MessageMove,
@@ -69,7 +70,7 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
-  floorSwapRefusal,
+  graineWriteRefusal,
   graineClearColumns,
   toEncryptedGraineRow,
   type GraineClearColumns,
@@ -2664,7 +2665,7 @@ export class IndexedDbStorage implements IStorage {
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
     sentCountWas?: number,
-    floorWas?: number
+    expect?: GraineWriteExpectation
   ): Promise<void> {
     const db = await this.ensureDb();
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
@@ -2681,7 +2682,7 @@ export class IndexedDbStorage implements IStorage {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(refused ?? tx.error);
-      if (sentCountWas === undefined && floorWas === undefined) {
+      if (sentCountWas === undefined && expect === undefined) {
         store.put(row);
         return;
       }
@@ -2690,17 +2691,17 @@ export class IndexedDbStorage implements IStorage {
       const current = store.get(session.sessionId);
       current.onsuccess = () => {
         const held = current.result as { sentCount?: number; firstIndex?: number } | undefined;
-        if (sentCountWas === undefined && floorWas !== undefined) {
-          // The floor's swap (`floorWas`): lands only on a RECEIVED row still at the floor it
-          // was read at - see `floorSwapRefusal`.
-          const why = floorSwapRefusal(floorWas, held);
+        if (sentCountWas === undefined && expect !== undefined) {
+          // A received session's write (`expect`): its first save lands only on no row, a lower
+          // floor only on the row still at the floor it was read at - see `graineWriteRefusal`.
+          const why = graineWriteRefusal(expect, held);
           if (why === null) {
             store.put(row);
             return;
           }
-          // Not an accusation: another copy of the same seed lowered the floor first, which is
-          // what two documents receiving one repair do. The caller re-reads and judges again.
-          console.info(`[GRAINE] floor of session ${session.sessionId} not written: ${why}`);
+          // Not an accusation: another copy of the same seed was stored first, which is what two
+          // documents receiving one repair do. The caller re-reads and judges again.
+          console.info(`[GRAINE] session ${session.sessionId} not written: ${why}`);
           refused = new StoreWriteRefusedError(`the Graine session ${session.sessionId}`);
           tx.abort();
           return;

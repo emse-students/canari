@@ -11,6 +11,7 @@ import {
 import { parseLocalReadSeed, parseReadWatermarks } from '$lib/utils/chat/readState';
 import { OutboxEntryWrittenAloneError } from '$lib/utils/chat/messageWrittenError';
 import type {
+  GraineWriteExpectation,
   MessageMove,
   MessageRowStanding,
   ConversationMeta,
@@ -73,7 +74,7 @@ import {
   byNewestSession,
   decodeGraineSession,
   encodeGraineSensitive,
-  floorSwapRefusal,
+  graineWriteRefusal,
   graineClearColumns,
   toEncryptedGraineRow,
 } from './graineCodec';
@@ -2364,7 +2365,7 @@ export class SqliteStorage implements IStorage {
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
     sentCountWas?: number,
-    floorWas?: number
+    expect?: GraineWriteExpectation
   ): Promise<void> {
     const encrypted = await encryptData(encodeGraineSensitive(session), deviceKeyB64);
     if (onlyWhile && !onlyWhile()) {
@@ -2375,8 +2376,8 @@ export class SqliteStorage implements IStorage {
       await this.swapGraineSession(c, encrypted, sentCountWas);
       return;
     }
-    if (floorWas !== undefined) {
-      await this.swapGraineFloor(c, encrypted, floorWas);
+    if (expect !== undefined) {
+      await this.writeReceivedGraineSession(c, encrypted, expect);
       return;
     }
     await this.db.execute(
@@ -2439,34 +2440,44 @@ export class SqliteStorage implements IStorage {
   }
 
   /**
-   * The floor's compare-and-swap half of {@link saveGraineSession}: ONE statement, so it lands only
-   * while the row is still a RECEIVED one (no `sent_count`) at the floor it was read at; a missing
-   * row, a minted one or a moved floor is refused, nothing written (see `floorSwapRefusal`, the
-   * judgement IndexedDB makes in its transaction).
+   * The received-session half of {@link saveGraineSession}: ONE statement, so it lands only while
+   * the row is what the caller read - absent for a first save (`INSERT ... ON CONFLICT DO NOTHING`),
+   * a RECEIVED row (no `sent_count`) at the floor it was read at for a lower floor (`UPDATE ...
+   * WHERE`). Anything else is refused, nothing written, judged by `graineWriteRefusal` - the same
+   * judgement IndexedDB makes in its transaction.
    */
-  private async swapGraineFloor(
+  private async writeReceivedGraineSession(
     c: GraineClearColumns,
     encrypted: { iv: Uint8Array; cipherText: Uint8Array },
-    floorWas: number
+    expect: GraineWriteExpectation
   ): Promise<void> {
-    const result = await this.db.execute(
-      `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
-         created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10
-       WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
-      [
-        c.sessionId,
-        c.workspaceId,
-        c.channelId,
-        c.senderId,
-        c.firstIndex,
-        c.createdAt,
-        c.sentCount ?? null,
-        c.distributionEpoch ?? null,
-        uint8ToBase64(encrypted.iv),
-        uint8ToBase64(encrypted.cipherText),
-        floorWas,
-      ]
-    );
+    const values = [
+      c.sessionId,
+      c.workspaceId,
+      c.channelId,
+      c.senderId,
+      c.firstIndex,
+      c.createdAt,
+      c.sentCount ?? null,
+      c.distributionEpoch ?? null,
+      uint8ToBase64(encrypted.iv),
+      uint8ToBase64(encrypted.cipherText),
+    ];
+    const result =
+      expect.kind === 'absent'
+        ? await this.db.execute(
+            `INSERT INTO graine
+               (session_id, workspace_id, channel_id, sender_id, first_index, created_at, sent_count, distribution_epoch, iv, cipher_text)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT(session_id) DO NOTHING`,
+            values
+          )
+        : await this.db.execute(
+            `UPDATE graine SET workspace_id = $2, channel_id = $3, sender_id = $4, first_index = $5,
+               created_at = $6, sent_count = $7, distribution_epoch = $8, iv = $9, cipher_text = $10
+             WHERE session_id = $1 AND sent_count IS NULL AND first_index = $11`,
+            [...values, expect.floorWas]
+          );
     if ((result?.rowsAffected ?? 0) > 0) return;
     const rows: any[] = await this.db.select(
       'SELECT first_index, sent_count FROM graine WHERE session_id = $1',
@@ -2475,10 +2486,10 @@ export class SqliteStorage implements IStorage {
     const held = rows[0]
       ? { firstIndex: rows[0].first_index, sentCount: rows[0].sent_count }
       : undefined;
-    // Not an accusation: another copy of the same seed lowered the floor first. The caller
-    // re-reads and judges again.
+    // Not an accusation: another copy of the same seed was stored first. The caller re-reads and
+    // judges again.
     console.info(
-      `[GRAINE] floor of session ${c.sessionId} not written: ${floorSwapRefusal(floorWas, held) ?? 'the row changed under the write'}`
+      `[GRAINE] session ${c.sessionId} not written: ${graineWriteRefusal(expect, held) ?? 'the row changed under the write'}`
     );
     throw new StoreWriteRefusedError(`the Graine session ${c.sessionId}`);
   }

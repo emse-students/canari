@@ -1294,18 +1294,19 @@ export interface IStorage {
    * believe about who leads: a reservation resumed after another writer advanced (or removed) the
    * row cannot write its older count back (channel-encryption, WP-30: the orderings of `reserveOutboundSlot`).
    *
-   * `floorWas`, when given (and `sentCountWas` is not), is the same compare-and-swap on a RECEIVED
-   * session's floor: it lands only while the stored row still exists, carries no `sentCount`, and
-   * still has exactly that `firstIndex` (the floor the caller read); otherwise
-   * {@link StoreWriteRefusedError}, nothing written. It is what keeps a late copy of a seed from
-   * putting back a floor another writer lowered since its read (`storeIncomingSeed`).
+   * `expect`, when given (and `sentCountWas` is not), is the same compare-and-swap for a RECEIVED
+   * session ({@link GraineWriteExpectation}): `absent` lands only while no row holds the session
+   * id (its first save), `floor` only while the stored row still exists, carries no `sentCount` and
+   * still has exactly the `firstIndex` the caller read. Otherwise {@link StoreWriteRefusedError},
+   * nothing written. It is what keeps a late copy of a seed - a second admission of it, or a floor
+   * read before another writer lowered it - from putting a higher floor back (`storeIncomingSeed`).
    */
   saveGraineSession(
     session: StoredGraineSession,
     deviceKeyB64: string,
     onlyWhile?: () => boolean,
     sentCountWas?: number,
-    floorWas?: number
+    expect?: GraineWriteExpectation
   ): Promise<void>;
   /**
    * Every session held for one channel, newest first. Undecryptable rows are skipped and reported
@@ -1420,6 +1421,17 @@ export class FeedPageUnreadableError extends Error {
     this.name = 'FeedPageUnreadableError';
   }
 }
+
+/**
+ * What the stored row must be for a write of a RECEIVED Graine session to land, judged in the
+ * write's own transaction (`IStorage.saveGraineSession`'s `expect`):
+ *
+ * - `absent`: no row holds the session id - the session's FIRST save. Two documents admitting one
+ *   session each read "not held"; only the first insert lands, the second is judged again as a copy.
+ * - `floor`: the row is still there, still received (no `sentCount`), still at `floorWas` - the floor
+ *   the caller read before lowering it.
+ */
+export type GraineWriteExpectation = { kind: 'absent' } | { kind: 'floor'; floorWas: number };
 
 /**
  * A write refused because the condition its caller wrote under no longer held at the write

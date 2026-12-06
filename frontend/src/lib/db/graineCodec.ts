@@ -18,6 +18,7 @@
 import type {
   EncryptedGraineRow,
   GraineDistributionFrame,
+  GraineWriteExpectation,
   GraineRotationAnchor,
   StoredGraineSession,
   StoredGraineV2,
@@ -50,23 +51,31 @@ export function graineClearColumns(session: StoredGraineSession): GraineClearCol
 }
 
 /**
- * Why a floor write read at `floorWas` may NOT land on the row the store holds now, or null when it
- * may - the one judgement both backends make inside the write's own transaction.
+ * Why a write of a received session may NOT land on the row the store holds now, or null when it
+ * may - the one judgement both backends make inside the write's own transaction
+ * ({@link GraineWriteExpectation}).
  *
- * A received session's floor is moved by a read-modify-write (`storeIncomingSeed`): a copy written
- * after another writer lowered the floor since the read would put the higher floor back. So it lands
- * only while the row is still there, still RECEIVED (no `sentCount`: a row this device mints is
- * never overwritten by a copy), and still at the floor it was read at. `held` is the row's clear
- * columns as the backend returned them, coerced here so the two backends cannot disagree.
+ * A received session is written by read-modify-writes (`storeIncomingSeed`): its first save after a
+ * read that found nothing, and each lower floor after a read of the row. Another writer landing in
+ * between would be overwritten - a higher floor put back over a lower one - so the write lands only
+ * while the row is what the caller read. `held` is the row's clear columns as the backend returned
+ * them (undefined: no row), coerced here so the two backends cannot disagree.
  */
-export function floorSwapRefusal(
-  floorWas: number,
+export function graineWriteRefusal(
+  expect: GraineWriteExpectation,
   held: { firstIndex?: unknown; sentCount?: unknown } | undefined
 ): string | null {
+  if (expect.kind === 'absent') {
+    return held === undefined
+      ? null
+      : `the session is already held (floor ${Number(held.firstIndex)}) - another writer stored it since it was read`;
+  }
   if (held === undefined) return 'the row is gone since it was read';
   if (held.sentCount != null) return `the row now carries a sent count (${held.sentCount})`;
   const floor = Number(held.firstIndex);
-  if (floor !== floorWas) return `its floor moved from ${floorWas} to ${floor} since it was read`;
+  if (floor !== expect.floorWas) {
+    return `its floor moved from ${expect.floorWas} to ${floor} since it was read`;
+  }
   return null;
 }
 

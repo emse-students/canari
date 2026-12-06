@@ -100,13 +100,10 @@ describe('Graine sessions in IndexedDB', () => {
     await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
 
     // Read at 50, the row says 10: another writer lowered it since. Refused, nothing written.
-    const late = storage.saveGraineSession(
-      session({ firstIndex: 40 }),
-      KEY,
-      undefined,
-      undefined,
-      50
-    );
+    const late = storage.saveGraineSession(session({ firstIndex: 40 }), KEY, undefined, undefined, {
+      kind: 'floor',
+      floorWas: 50,
+    });
     await expect(late).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
     expect(info).toHaveBeenCalledWith(expect.stringContaining('moved from 50 to 10'));
@@ -118,7 +115,7 @@ describe('Graine sessions in IndexedDB', () => {
       KEY,
       undefined,
       undefined,
-      0
+      { kind: 'floor', floorWas: 0 }
     );
     await expect(own).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect((await storage.getGraineSession('sess-own', KEY))?.sentCount).toBe(3);
@@ -129,14 +126,39 @@ describe('Graine sessions in IndexedDB', () => {
       KEY,
       undefined,
       undefined,
-      0
+      { kind: 'floor', floorWas: 0 }
     );
     await expect(gone).rejects.toBeInstanceOf(StoreWriteRefusedError);
     expect(await storage.getGraineSession('sess-2', KEY)).toBeNull();
 
     // Read at the floor the row still carries: written.
-    await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, 10);
+    await storage.saveGraineSession(session({ firstIndex: 0 }), KEY, undefined, undefined, {
+      kind: 'floor',
+      floorWas: 10,
+    });
     expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(0);
+    info.mockRestore();
+  });
+
+  it('a first save lands only while no row holds the session', async () => {
+    const storage = await freshStorage();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const absent = { kind: 'absent' } as const;
+
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY, undefined, undefined, absent);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+
+    // Another writer admitted it first: refused, typed, nothing written over its floor.
+    const second = storage.saveGraineSession(
+      session({ firstIndex: 50 }),
+      KEY,
+      undefined,
+      undefined,
+      absent
+    );
+    await expect(second).rejects.toBeInstanceOf(StoreWriteRefusedError);
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('already held (floor 10)'));
     info.mockRestore();
   });
 

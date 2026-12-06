@@ -2699,22 +2699,39 @@ put the higher floor back. It cost history, never a key (the write carries no `s
 index can be handed out twice - that door is the count's own compare-and-swap, WP-30 above), and the
 missing-seed repair then asked again for what had been held: a race that healed, so a defect.
 
-**The floor is written by compare-and-swap, the same shape as the count.**
-`saveGraineSession(..., floorWas)` lands only while the stored row still exists, carries no
-`sentCount`, and has exactly the `firstIndex` the caller read - judged by ONE predicate both
-backends share (`floorSwapRefusal`, `graineCodec.ts`), inside the write's own IndexedDB transaction
-and as ONE `UPDATE ... WHERE sent_count IS NULL AND first_index = $n` on SQLite. A refusal writes
-nothing and is logged `[GRAINE] floor of session ... not written: <why>` at `info`: not an
-accusation, two documents receiving one repair is the ordinary case. The caller evicts its cached
-seed and judges the copy again against the stored row, so a copy above the new floor is
-`already-held` and one below it lands. That re-run terminates: a refusal means another writer
-COMMITTED a change to this row after this call's read, and each re-run is refused only once per such
-write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same way, which the
-plain put never noticed. Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one
-IndexedDB, the write held between its read and its put) and by the SQLite half in
-`graineStoreSqlite.test.ts`. The FIRST write of a session (`admitNewSession`) is still a plain put,
-deliberately out of this fix's scope: two documents admitting one session at two floors can still
-leave the higher one.
+The first save had the same hole: two documents that each read "not held" admitted one session
+at two floors, and whichever put landed last won, the higher floor included.
+
+**Both writes of a received session are compare-and-swaps, the same shape as the count.**
+`saveGraineSession(..., expect)` takes a `GraineWriteExpectation`, judged by ONE predicate both
+backends share (`graineWriteRefusal`, `graineCodec.ts`) inside the write's own IndexedDB
+transaction:
+
+- `absent` - the FIRST save, from `admitNewSession`: lands only while no row holds the session id
+  (`INSERT ... ON CONFLICT(session_id) DO NOTHING` on SQLite, the affected count read back);
+- `floor` - a lower floor on a held session: lands only while the row still exists, carries no
+  `sentCount`, and has exactly the `firstIndex` the caller read (`UPDATE ... WHERE sent_count IS
+  NULL AND first_index = $n` on SQLite).
+
+A refusal writes nothing, throws `StoreWriteRefusedError`, and is logged `[GRAINE] session ... not
+written: <why>` at `info`: not an accusation, two documents receiving one repair is the ordinary
+case. The caller evicts its cached seed, re-reads the row, and judges the copy again against it, so a
+copy above the stored floor is `already-held` and one below it goes through the floor swap: **the
+lower floor wins whichever document writes first.** The re-run terminates: a refusal means another
+writer COMMITTED a change to this row after this call's read, and each re-run is refused only once
+per such write. A STALE CACHE in one tab (the floor it read an hour ago) is refused the same way,
+which the plain put never noticed.
+
+**A row this device's key cannot open is replaced, never re-judged.** `getGraineSession` answers
+null for a row sealed under another key (`failed to decrypt session seed`), so such a row looks
+absent, the insert finds it, and re-judging it would read "absent" again for ever. When the re-read
+after an `absent` refusal still opens nothing, the copy in hand is written over it with a plain put,
+as every first save was before (logged at `warn`: an unreadable row is upstream of this).
+
+Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one IndexedDB, the write held
+between its read and its put: a floor lowered meanwhile, a stale cache, one session admitted at 50
+and at 10 in both orders, an unreadable row) and by each backend's half in `graineStore.test.ts`
+and `graineStoreSqlite.test.ts`.
 
 ### The creator prepared nothing, so the first message in a new community was refused - FIXED 2026-08-20
 
