@@ -275,6 +275,14 @@
         nativeTabBar.status = 'native';
         await publishInsets();
       } catch (e) {
+        // Destroyed meanwhile: `nativeTabBar` is MODULE state, and `failed` written now would be
+        // read by the NEXT mount (the sign-in after a sign-out), which never resets it - a web bar
+        // under a working native one. The refusal is still said, and nothing falls back.
+        if (destroyed) {
+          console.error('[NativeTabBar] configuration refused after this bar was destroyed:', e);
+          dropAfterDestroy();
+          return;
+        }
         // A FALLBACK IS A SIGNAL: the web bar comes back so the app keeps its navigation, and the
         // line says the native one is not there - on a build that was meant to have it.
         console.error(
@@ -293,8 +301,7 @@
 
   onDestroy(() => {
     destroyed = true;
-    void listener?.unregister();
-    void statusBarListener?.unregister();
+    dropListeners();
     if (nativeTabBar.status === 'native') {
       // THE BAR IS GONE, SO THE FACT SAYS SO. `nativeTabBar` is module state and outlives this
       // instance: left at `native`, the NEXT mount (sign-out to /login, then the sign-in's
@@ -326,13 +333,31 @@
   }
 
   /**
+   * Unregisters both plugin listeners, EACH ONCE: the handle is dropped before its `unregister` is
+   * called, so `onDestroy` and the setup's destroyed return (which can both see one) never send it
+   * twice. A refusal is an ERROR - a listener left registered fires into a destroyed instance.
+   */
+  function dropListeners() {
+    for (const [what, handle] of [
+      ['tab selection', listener],
+      ['status bar tap', statusBarListener],
+    ] as const) {
+      if (!handle) continue;
+      handle.unregister().catch((e: unknown) => {
+        console.error(`[NativeTabBar] the ${what} listener could not be unregistered:`, e);
+      });
+    }
+    listener = null;
+    statusBarListener = null;
+  }
+
+  /**
    * The mount's setup found this instance destroyed. `onDestroy` ran while the status was still
    * `pending`, so it dropped no listener and removed no bar: both are done here - a bar the plugin
    * holds would otherwise stay drawn over /login.
    */
   function dropAfterDestroy() {
-    void listener?.unregister();
-    void statusBarListener?.unregister();
+    dropListeners();
     if (configuredIds.length > 0) {
       Log.d('NativeTabBar', 'destroyed during setup - the configured bar is removed');
       void removeTabBar().catch(logFailure('remove'));

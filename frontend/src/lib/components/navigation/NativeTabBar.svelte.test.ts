@@ -321,6 +321,55 @@ describe('NativeTabBar', () => {
       expect(plugin.onTabSelected).not.toHaveBeenCalled();
     });
 
+    it('a first pass refused after a destroy leaves no failed status for the next mount', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      let refuse!: (e: Error) => void;
+      plugin.configureTabBar.mockImplementationOnce(
+        () => new Promise<void>((_, reject) => (refuse = reject))
+      );
+      await mountBar({ visible: true });
+      while (mounted.length) mounted.pop()!();
+      refuse(new Error('host view controller unavailable'));
+      await settle(PASS);
+
+      expect(nativeTabBar.status).toBe('pending');
+      expect(error.mock.calls.flat().join(' ')).toContain('after this bar was destroyed');
+      expect(error.mock.calls.flat().join(' ')).not.toContain('web bar');
+      error.mockRestore();
+    });
+
+    it('a destroy during the status bar subscription unregisters each listener once', async () => {
+      const tabUnregister = vi.fn().mockResolvedValue(undefined);
+      plugin.onTabSelected.mockResolvedValueOnce({ unregister: tabUnregister });
+      const barUnregister = vi.fn().mockResolvedValue(undefined);
+      let subscribed!: () => void;
+      core.addPluginListener.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (subscribed = resolve));
+        return { unregister: barUnregister };
+      });
+      await mountBar({ visible: true });
+      while (mounted.length) mounted.pop()!();
+      subscribed();
+      await settle(PASS);
+
+      expect(tabUnregister).toHaveBeenCalledTimes(1);
+      expect(barUnregister).toHaveBeenCalledTimes(1);
+      expect(plugin.removeTabBar).toHaveBeenCalledTimes(1);
+    });
+
+    it('a listener the plugin refuses to unregister is said at error level', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      plugin.onTabSelected.mockResolvedValueOnce({
+        unregister: vi.fn().mockRejectedValue(new Error('no such listener')),
+      });
+      await mountBar({ visible: true });
+      while (mounted.length) mounted.pop()!();
+      await settle();
+
+      expect(error.mock.calls.flat().join(' ')).toContain('could not be unregistered');
+      error.mockRestore();
+    });
+
     it('a bar destroyed while its glyphs draw never configures', async () => {
       let drawn!: () => void;
       const held = new Promise<void>((resolve) => (drawn = resolve));
