@@ -11,7 +11,8 @@
  */
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { CHAT_REEL_OVER_BUDGET, MEMBER_UPLOAD_OVER_BUDGET, MediaService } from './media.service';
-import { memoryIndex } from './media-index-memory';
+import { MemoryIndexBackend, memoryIndex } from './media-index-memory';
+import { erasedOwnerKey } from './erased-owners';
 import type { MediaIndex } from './media-index';
 
 type Entry = {
@@ -28,8 +29,24 @@ type ServiceInternals = {
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
   uploadLocks: Map<string, Promise<void>>;
-  memberUploadReservations?: Map<string, number>;
 };
+
+/** The store behind each service's index: what the ledger assertions read. */
+const stores = new WeakMap<object, MemoryIndexBackend<Entry>>();
+
+/**
+ * The member-upload bytes reserved per owner pseudonym, as the STORE holds them once every queued
+ * section (a release's among them) has committed - what another replica would read.
+ */
+async function memberReserved(internals: ServiceInternals): Promise<Map<string, number>> {
+  await internals.meta.flushSnapshots();
+  const out = new Map<string, number>();
+  for (const row of (stores.get(internals.meta) as MemoryIndexBackend<Entry>).ledger.values()) {
+    if (row.kind !== 'member-upload') continue;
+    out.set(row.ownerKey, (out.get(row.ownerKey) ?? 0) + row.bytes);
+  }
+  return out;
+}
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -55,7 +72,9 @@ function serviceWith(items: Record<string, Entry>) {
   const warned: string[] = [];
   const failPut = { value: false };
   const internals = service as unknown as ServiceInternals;
-  internals.meta = memoryIndex(items);
+  const store = new MemoryIndexBackend<Entry>();
+  internals.meta = memoryIndex(items, {}, store);
+  stores.set(internals.meta, store);
   internals.storage = {
     // Yields first: the real store write is an await, the gap a concurrent upload slips through
     // when the bound is checked but not reserved.
@@ -165,7 +184,7 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
     expect(put).toEqual([MB, MB]);
-    expect(internals.memberUploadReservations?.size).toBe(0);
+    expect((await memberReserved(internals)).size).toBe(0);
   });
 
   it('gives the bytes back when the store write fails', async () => {
@@ -176,7 +195,7 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
     await expect(service.upload(Buffer.alloc(MB), 'member', 'ephemeral')).rejects.toThrow(
       'store down'
     );
-    expect(internals.memberUploadReservations?.size).toBe(0);
+    expect((await memberReserved(internals)).size).toBe(0);
 
     failPut.value = false;
     await service.upload(Buffer.alloc(MB), 'member', 'ephemeral');
@@ -195,7 +214,7 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
       { response: { code: CHAT_REEL_OVER_BUDGET } }
     );
 
-    expect(internals.memberUploadReservations?.size).toBe(0);
+    expect((await memberReserved(internals)).size).toBe(0);
   });
 
   it('puts back a reservation granted before a restart without judging it again', async () => {
@@ -203,9 +222,9 @@ describe("the member's daily upload bound is RESERVED, not just checked", () => 
 
     const release = await service.reserveUploadBudget('ephemeral', 'member', MB, true);
 
-    expect(internals.memberUploadReservations?.get('member')).toBe(MB);
+    expect((await memberReserved(internals)).get(erasedOwnerKey('member'))).toBe(MB);
     release();
     release();
-    expect(internals.memberUploadReservations?.size).toBe(0);
+    expect((await memberReserved(internals)).size).toBe(0);
   });
 });

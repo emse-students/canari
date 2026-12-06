@@ -11,11 +11,22 @@
  * A WAIT FOR THE LOCK IS BOUNDED, AND THE BOUND IS A REFUSAL, NOT A RETRY: `lock_timeout` 5 s turns a
  * section stuck behind another (a frozen replica holding the lock) into a visible error on the
  * request that waited, instead of a queue of requests that never ends. Nothing retries it.
+ *
+ * THE UPLOAD LEDGER'S LIVENESS FACT (slice 2, migration `002_media_upload_ledger.sql`). Each replica
+ * takes a boot id from `media_replica_boot_seq` and holds a SESSION-level advisory lock on it
+ * (`(MEDIA_LIVENESS_LOCK_NAMESPACE, boot id)`) on a connection of its own, outside the pool, for its
+ * whole life. Every section deletes the ledger rows whose boot's lock no session holds (`pg_locks`):
+ * the process that wrote them is gone, and what it reserved died with it. The fact is EXACT because
+ * the converse is enforced: a replica whose lock connection ends - its socket closed, a Postgres
+ * restart, an administrator's `pg_terminate_backend` - exits at once ({@link LivenessOptions}), and
+ * a ledger section that finds its own lock free refuses and does the same, so a
+ * free lock never belongs to a process still running. Direct connection to Postgres, no pooler: a
+ * session lock under a transaction-pooling PgBouncer would follow a server connection, not a process.
  */
 import { Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Pool, type PoolClient, type PoolConfig } from 'pg';
+import { Client, Pool, type ClientConfig, type PoolClient, type PoolConfig } from 'pg';
 import {
   changedKeys,
   judgeFile,
@@ -26,6 +37,9 @@ import {
   type IndexChanges,
   type IndexRow,
   type IndexWrites,
+  type LedgerKind,
+  type LedgerRow,
+  LivenessLostError,
   type StoredRowView,
   type UnstampedFile,
 } from './media-index';
@@ -37,8 +51,45 @@ import { typeormSynchronize } from '../typeorm-synchronize';
  */
 export const MEDIA_INDEX_LOCK = '7882834937584575608';
 
-/** The tables migration 001 creates, checked at boot. */
-const TABLES = ['media_index_entries', 'media_erased_owners', 'media_index_marks'] as const;
+/**
+ * The first key of every replica's liveness lock (the two-int4 form, `objsubid = 2` in `pg_locks`,
+ * a space apart from the one-bigint keys every other lock of this repository uses): "mliv" in ASCII.
+ * The second key is the boot id.
+ */
+export const MEDIA_LIVENESS_LOCK_NAMESPACE = 0x6d6c6976;
+
+/**
+ * The first keepalive probe on the liveness connection, after this long idle (the OS default is two
+ * hours). Not a clock any decision reads: it bounds how soon the kernel reports a peer that vanished
+ * without closing its socket.
+ */
+const LIVENESS_KEEPALIVE_DELAY_MS = 60_000;
+
+/** The relations the boot checks, each with the migration file that creates it. */
+const RELATIONS: ReadonlyArray<readonly [name: string, file: string]> = [
+  ['media_index_entries', '001_media_index.sql'],
+  ['media_erased_owners', '001_media_index.sql'],
+  ['media_index_marks', '001_media_index.sql'],
+  ['media_upload_ledger', '002_media_upload_ledger.sql'],
+  ['media_replica_boot_seq', '002_media_upload_ledger.sql'],
+];
+
+/** What the replica does when its liveness lock is lost, and the lock space (a spec isolates its own). */
+export interface LivenessOptions {
+  /**
+   * The first key of the liveness lock. {@link MEDIA_LIVENESS_LOCK_NAMESPACE} in every estate; an
+   * integration spec gives its own, since advisory locks are per DATABASE and its schema is not.
+   */
+  lockNamespace?: number;
+  /**
+   * Called ONCE, after the backend's ERROR line, when the lock is lost while the replica runs: its
+   * connection ended, or a ledger section found the lock no longer held. Every other replica now
+   * reads this boot as dead and deletes its rows, so the process must not go on acting on them: the
+   * default EXITS (the container's `restart: always` boots a new replica under a new boot id);
+   * `bootMediaIndex` writes the rollback snapshot first. A spec records the call instead.
+   */
+  onLivenessLost?: (err: Error) => void;
+}
 
 /**
  * How long a session may sit INSIDE a transaction doing nothing before the SERVER ends it. A section
@@ -76,9 +127,33 @@ export function mediaIndexPool(env: NodeJS.ProcessEnv = process.env, extra: Pool
     database: env.DB_DATABASE,
     // Sections run one at a time per process; the second connection serves the boot's checks.
     max: 2,
+    // TCP keepalive: a half-open connection (a host gone without a FIN) fails a section instead of
+    // stalling it until the kernel gives up on its own.
+    keepAlive: true,
     idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS,
     ...extra,
   });
+}
+
+/**
+ * The liveness connection's config, from the POOL's own resolved options - one reading of the
+ * credentials, never a second one of the environment - plus what that session needs of its own: TCP
+ * keepalive and no idle or statement timeout. `pg-pool` stores `password` (and `ssl.key`) as
+ * NON-ENUMERABLE properties so a logged pool never prints them, so a spread of `pool.options` drops
+ * them and the connection is refused with "client password must be a string" (SCRAM); both are
+ * carried by name.
+ */
+export function livenessClientConfig(pool: Pool): ClientConfig {
+  const base = pool.options as PoolConfig;
+  const config: ClientConfig = {
+    ...base,
+    password: base.password,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: LIVENESS_KEEPALIVE_DELAY_MS,
+    options: `${base.options ?? ''} -c idle_session_timeout=0 -c statement_timeout=0`.trim(),
+  };
+  if (base.ssl && typeof base.ssl === 'object') config.ssl = { ...base.ssl, key: base.ssl.key };
+  return config;
 }
 
 /** A `seq` column, which `pg` hands back as a string (bigint), as a number. */
@@ -91,8 +166,101 @@ function seqOf(value: unknown): number {
 
 export class PostgresIndexBackend<E> implements IndexBackend<E> {
   private readonly logger = new Logger(PostgresIndexBackend.name);
+  private readonly lockNamespace: number;
+  private readonly onLivenessLost: (err: Error) => void;
+  /** The connection holding this replica's liveness lock, from {@link acquireBoot} to {@link close}. */
+  private liveness: Client | null = null;
+  private closing = false;
+  /** This replica's boot, once {@link acquireBoot} took its lock. */
+  private bootId: number | null = null;
+  /** Set once the lock is known lost: {@link onLivenessLost} is called once, and only once. */
+  private livenessLost = false;
+  /** Set when the liveness connection has ended: {@link close} must not wait on it again. */
+  private livenessEnded = false;
 
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    options: LivenessOptions = {}
+  ) {
+    this.lockNamespace = options.lockNamespace ?? MEDIA_LIVENESS_LOCK_NAMESPACE;
+    this.onLivenessLost = options.onLivenessLost ?? (() => process.exit(1));
+  }
+
+  /**
+   * The lock is lost: one ERROR that says what it means - EXPECTED after a Postgres restart or a
+   * terminated session, and paired with the reclaim WARN of the next replica that reads the ledger -
+   * then the owner's handler, once.
+   */
+  private loseLiveness(err: Error): void {
+    if (this.closing || this.livenessLost) return;
+    this.livenessLost = true;
+    this.logger.error(
+      `[LEDGER] boot ${this.bootId ?? 'unassigned'} lost its liveness lock (${err.message}) - expected after a Postgres restart or a terminated session: every other replica now reads this boot as dead and releases its ledger rows (their "[LEDGER] ... released" WARN is the other half of this pair), so this process exits rather than act on them`
+    );
+    this.onLivenessLost(err);
+  }
+
+  /**
+   * Takes the next boot id and its liveness lock on a connection of its own. That session must never
+   * be ended for idling: `idle_session_timeout` and `statement_timeout` are set to 0 on it, whatever
+   * the server or the role says. TCP keepalive is on, its first probe after
+   * {@link LIVENESS_KEEPALIVE_DELAY_MS} idle: how soon the kernel finds a peer that vanished without
+   * closing its socket - a bound on noticing, never a decision (a dead peer noticed later errs the
+   * safe way: this replica exits later, another one counts its rows longer).
+   * `pg_try_advisory_lock`, not the blocking form: a lock already held (a session in another schema
+   * of the same database, in a spec) makes this boot take the NEXT id - each attempt consumes one, so
+   * it ends.
+   */
+  async acquireBoot(): Promise<number> {
+    const client = new Client(livenessClientConfig(this.pool));
+    await client.connect();
+    let id: number;
+    try {
+      id = await this.takeBootLock(client);
+    } catch (err) {
+      // No lock was taken, so no liveness was lost: the connection is ended, never left open beside a
+      // boot that fails.
+      this.logger.error(
+        `[LEDGER] no boot id could be taken (the boot fails): ${err instanceof Error ? err.message : String(err)}`
+      );
+      await client.end().catch(() => undefined);
+      throw err;
+    }
+    client.on('error', (err: Error) => this.loseLiveness(err));
+    client.on('end', () => {
+      this.livenessEnded = true;
+      this.loseLiveness(new Error('the connection was closed'));
+    });
+    this.liveness = client;
+    this.bootId = id;
+    return id;
+  }
+
+  /** The next boot id whose liveness lock `client`'s session took. */
+  private async takeBootLock(client: Client): Promise<number> {
+    for (;;) {
+      const next = await client.query<{ id: number }>(
+        `SELECT nextval('media_replica_boot_seq')::integer AS id`
+      );
+      const id = next.rows[0].id;
+      const got = await client.query<{ ok: boolean }>(
+        'SELECT pg_try_advisory_lock($1::integer, $2::integer) AS ok',
+        [this.lockNamespace, id]
+      );
+      if (got.rows[0].ok) return id;
+      this.logger.warn(
+        `[LEDGER] the liveness lock of boot id ${id} is already held by another session - taking the next id`
+      );
+    }
+  }
+
+  async releaseBoot(bootId: number): Promise<number> {
+    const { rowCount } = await this.pool.query(
+      'DELETE FROM media_upload_ledger WHERE boot_id = $1::integer',
+      [bootId]
+    );
+    return rowCount ?? 0;
+  }
 
   /**
    * Makes sure the tables exist. In an estate they come from the deploy's migrations, and their
@@ -119,19 +287,94 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
     }
     const { rows } = await this.pool.query<{ name: string; present: boolean }>(
       `SELECT t AS name, to_regclass(t) IS NOT NULL AS present FROM unnest($1::text[]) AS t`,
-      [[...TABLES]]
+      [RELATIONS.map(([name]) => name)]
     );
     const absent = rows.filter((r) => !r.present).map((r) => r.name);
     if (absent.length > 0) {
+      const files = [
+        ...new Set(RELATIONS.filter(([name]) => absent.includes(name)).map(([, file]) => file)),
+      ];
       throw new Error(
-        `media index tables absent (${absent.join(', ')}): apps/media-service/src/migrations/001_media_index.sql was not applied to this database - refusing to start`
+        `media index relations absent (${absent.join(', ')}): ${files.map((f) => `apps/media-service/src/migrations/${f}`).join(', ')} not applied to this database - refusing to start`
       );
     }
     this.logger.log('[INDEX] the media index tables are present');
   }
 
-  async close(): Promise<void> {
+  /** Ends the liveness connection (its lock with it: this boot is over) and the pool. */
+  async close(_bootId: number): Promise<void> {
+    this.closing = true;
+    // A connection that ended already (the server ended it) is not waited on: its end has happened.
+    if (this.liveness && !this.livenessEnded) {
+      await this.liveness.end().catch((err: unknown) => {
+        this.logger.error(`[LEDGER] the liveness connection did not end cleanly: ${String(err)}`);
+      });
+      this.liveness = null;
+    }
     await this.pool.end();
+  }
+
+  /**
+   * Under the index lock: DELETES the ledger rows of every boot whose liveness lock no session holds,
+   * and reads the rest - one statement, so what is handed to the section is exactly what survived.
+   */
+  private async readLedger(
+    client: PoolClient,
+    bootId: number
+  ): Promise<{ ledger: LedgerRow[]; reclaimed: LedgerRow[] }> {
+    // THIS replica's own lock first: a FACT read at every section that writes the ledger for a
+    // reason of its own, not a late event. Free, every other replica reads this boot as dead - the
+    // section refuses (its transaction rolls back) and the owner is told.
+    const own = await client.query<{ held: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_locks l
+         WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
+           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND l.classid = $1::integer::oid AND l.objid = $2::integer::oid) AS held`,
+      [this.lockNamespace, bootId]
+    );
+    if (!own.rows[0].held) {
+      const err = new LivenessLostError(bootId);
+      this.loseLiveness(err);
+      throw err;
+    }
+    const { rows } = await client.query<{
+      fate: 'dead' | 'live';
+      id: string;
+      boot_id: number;
+      kind: LedgerKind;
+      owner_key: string;
+      bytes: string;
+      issued_at: string | null;
+    }>(
+      `WITH dead AS (
+         DELETE FROM media_upload_ledger r
+         WHERE NOT EXISTS (
+           SELECT 1 FROM pg_locks l
+           WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 2
+             AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+             AND l.classid = $1::integer::oid AND l.objid = r.boot_id::oid)
+         RETURNING id, boot_id, kind, owner_key, bytes, issued_at)
+       SELECT 'dead' AS fate, id, boot_id, kind, owner_key, bytes, issued_at FROM dead
+       UNION ALL
+       SELECT 'live', id, boot_id, kind, owner_key, bytes, issued_at FROM media_upload_ledger
+       WHERE id NOT IN (SELECT id FROM dead)`,
+      [this.lockNamespace]
+    );
+    const ledger: LedgerRow[] = [];
+    const reclaimed: LedgerRow[] = [];
+    for (const r of rows) {
+      const row: LedgerRow = {
+        id: r.id,
+        bootId: r.boot_id,
+        kind: r.kind,
+        ownerKey: r.owner_key,
+        bytes: seqOf(r.bytes),
+        issuedAt: r.issued_at === null ? null : seqOf(r.issued_at),
+      };
+      (r.fate === 'dead' ? reclaimed : ledger).push(row);
+    }
+    return { ledger, reclaimed };
   }
 
   /** Runs `fn` in one transaction holding the index lock; rolls back on any throw. */
@@ -417,7 +660,8 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
 
   async transact(
     since: number,
-    body: (changes: IndexChanges<E>) => IndexWrites<E>
+    body: (changes: IndexChanges<E>) => IndexWrites<E>,
+    ledgerOf: number | null
   ): Promise<number> {
     return this.inLock(async (client) => {
       const reaped = await client.query<{ seq: string }>(
@@ -453,7 +697,26 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         return [r.owner_key, r.erased_at === null ? null : seqOf(r.erased_at)];
       });
 
-      const writes = body({ items, erasedOwners, whole });
+      const { ledger, reclaimed } =
+        ledgerOf === null
+          ? { ledger: null, reclaimed: [] }
+          : await this.readLedger(client, ledgerOf);
+
+      const writes = body({ items, erasedOwners, whole, ledger, reclaimed });
+      if (writes.ledger.deletes.length > 0) {
+        await client.query('DELETE FROM media_upload_ledger WHERE id = ANY($1::uuid[])', [
+          writes.ledger.deletes,
+        ]);
+      }
+      if (writes.ledger.inserts.length > 0) {
+        await client.query(
+          `INSERT INTO media_upload_ledger (id, boot_id, kind, owner_key, bytes, issued_at)
+           SELECT r.id, r."bootId", r.kind, r."ownerKey", r.bytes, r."issuedAt"
+           FROM jsonb_to_recordset($1::jsonb)
+             AS r(id uuid, "bootId" integer, kind text, "ownerKey" text, bytes bigint, "issuedAt" bigint)`,
+          [JSON.stringify(writes.ledger.inserts)]
+        );
+      }
       if (writes.items.length + writes.erasedOwners.length === 0) return watermark;
 
       // Every row of one section carries the same seq: they are applied together by any reader.

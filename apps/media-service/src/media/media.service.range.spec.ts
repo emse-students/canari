@@ -56,15 +56,19 @@ function serviceWith(items: Record<string, MetaEntry>) {
   /** Every section the service ran, and a switch making every WRITING section fail. */
   const sections = { count: 0, refusingWrites: false };
   const transact = backend.transact.bind(backend);
-  backend.transact = (since, body) => {
+  backend.transact = (since, body, ledgerOf) => {
     sections.count += 1;
-    return transact(since, (changes) => {
-      const writes = body(changes);
-      if (sections.refusingWrites && writes.items.length > 0) {
-        throw new Error('database unreachable');
-      }
-      return writes;
-    });
+    return transact(
+      since,
+      (changes) => {
+        const writes = body(changes);
+        if (sections.refusingWrites && writes.items.length > 0) {
+          throw new Error('database unreachable');
+        }
+        return writes;
+      },
+      ledgerOf
+    );
   };
   internals.meta = memoryIndex(items, {}, backend);
   /** Runs while a whole object is read: what another request does meanwhile. */
