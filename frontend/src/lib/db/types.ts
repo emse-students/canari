@@ -1438,12 +1438,14 @@ export class FeedPageUnreadableError extends Error {
  *   the caller read before lowering it.
  * - `unreadable`: the row this device's key could not open ({@link GraineSessionRead}) is still
  *   there, sealed exactly as it was read (`ivWas`, its IV in base64: a fresh random one per seal,
- *   so any rewrite or purge since the read changes or removes it). Only that row is replaced.
+ *   so any rewrite or purge since the read changes or removes it). Only that row is replaced. A null
+ *   `ivWas` names a row with NO IV (corrupt): it lands only while the row still carries none, and the
+ *   first writer to replace it gives it one, so a second is refused.
  */
 export type GraineWriteExpectation =
   | { kind: 'absent' }
   | { kind: 'floor'; floorWas: number }
-  | { kind: 'unreadable'; ivWas: string };
+  | { kind: 'unreadable'; ivWas: string | null };
 
 /**
  * What the store holds under one session id, told apart where {@link IStorage.getGraineSession}
@@ -1452,36 +1454,38 @@ export type GraineWriteExpectation =
  *
  * - `absent`: no row;
  * - `held`: the row, opened;
- * - `unreadable`: a row that will NEVER open under this key - `decryptData`'s
+ * - `unreadable`: a row that will NEVER open under this key, with its seal's IV - `decryptData`'s
  *   `PayloadUnreadableError` and only that (a tag that does not verify, a plaintext that is not
- *   JSON), with its seal's IV. A failure that may pass (the key import, the engine) is thrown, never
- *   answered as this, because this answer lets a write replace the row;
- * - `unsealed`: a row with no IV - no seal identity, so nothing may replace it by one; corrupt.
+ *   JSON), or a row with no IV at all (`ivB64` null: corrupt, nothing to decrypt). A failure that
+ *   may pass (the key import, the engine) is thrown, never answered as this, because this answer
+ *   lets a write replace the row.
  */
 export type GraineSessionRead =
   | { kind: 'absent' }
   | { kind: 'held'; session: StoredGraineSession }
-  | { kind: 'unreadable'; ivB64: string }
-  | { kind: 'unsealed' };
+  | { kind: 'unreadable'; ivB64: string | null };
 
 /**
- * A write refused because the condition its caller wrote under no longer held at the write
- * (`IStorage.saveGraineSession`'s `onlyWhile`): nothing was written. Typed so the caller tells it
- * from a storage failure without reading a message.
- */
-/**
- * A write the store neither made nor refused: the statement changed no row, yet the row read back
- * still matches the condition it was written under - a driver whose count is not to be trusted, or a
- * write that slipped between the statement and its read. Nothing re-runs on it (a re-run could meet
- * the same answer for ever); the store accuses it at `error` where it is met.
+ * A write the store neither made nor refused. Either the statement gave no answer at all (an
+ * insert that returned no row, neither its own nor the one it met: a driver that dropped it), or it
+ * changed no row while the row read back still matches the condition it was written under - a driver
+ * whose count is not to be trusted, OR a legitimate race the store cannot tell from one: the row was
+ * purged under the statement and re-admitted, at exactly the floor it was read at, before the
+ * read-back. Nothing re-runs on it (a re-run could meet the same answer for ever); the store says it
+ * at `error` where it is met, naming both causes.
  */
 export class StoreWriteUnconfirmedError extends Error {
   constructor(readonly what: string) {
-    super(`${what}: the write changed no row, yet the row still matches what it was written under`);
+    super(`${what}: the write was neither made nor refused`);
     this.name = 'StoreWriteUnconfirmedError';
   }
 }
 
+/**
+ * A write refused because the condition its caller wrote under no longer held at the write
+ * (`IStorage.saveGraineSession`'s `onlyWhile`, `sentCountWas` or `expect`): nothing was written.
+ * Typed so the caller tells it from a storage failure without reading a message.
+ */
 export class StoreWriteRefusedError extends Error {
   /**
    * @param why What the store found instead of the condition, when it can say - carried on the

@@ -2692,7 +2692,8 @@ export class IndexedDbStorage implements IStorage {
     });
     if (!row) return { kind: 'absent' };
     const ivB64 = sealedIvB64(row.iv);
-    if (ivB64 === null) return { kind: 'unsealed' };
+    // No IV, nothing to decrypt: corrupt, and as unreadable as a tag that does not verify.
+    if (ivB64 === null) return { kind: 'unreadable', ivB64 };
     let payload: unknown;
     try {
       payload = await decryptData(row.cipherText, row.iv, deviceKeyB64);
@@ -2775,6 +2776,10 @@ export class IndexedDbStorage implements IStorage {
   }
 
   async importEncryptedGraineRow(row: EncryptedGraineRow): Promise<void> {
+    // A row with no IV is corruption, and is refused at the door rather than stored to be met later.
+    if (sealedIvB64(row.iv) === null) {
+      throw new StoreWriteRefusedError(`the Graine session ${row.sessionId}`, 'it carries no IV');
+    }
     return this.transact('graine', 'readwrite', (tx, resolve, reject) => {
       const store = tx.objectStore('graine');
       const existing = store.get(row.sessionId);

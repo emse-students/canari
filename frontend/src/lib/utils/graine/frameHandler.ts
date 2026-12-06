@@ -147,23 +147,17 @@ export async function storeIncomingSeed(
   // phone's first 30 s, 2026-10-13). The cache holds only ANSWERS and every write of a received
   // session goes through it (below), so a hit is the row; a miss still reads the store.
   let existing = cachedGraineSession(seed.sessionId);
-  // The seal of a row this device's key cannot open, when that is what the store holds: the session
-  // is then admitted as new, and its write replaces exactly that row (`unreadable` below).
-  let unreadableIvB64: string | undefined;
+  // The row this device's key cannot open, when that is what the store holds (its seal's IV, or
+  // null for a corrupt row with none): the session is then admitted as new, and its write replaces
+  // exactly that row (`unreadable` below).
+  let unreadable: { ivB64: string | null } | undefined;
   if (!existing) {
     const read = await storage.readGraineSession(seed.sessionId, deviceKey());
     if (read.kind === 'held') {
       existing = read.session;
       cacheGraineSession(existing);
     } else if (read.kind === 'unreadable') {
-      unreadableIvB64 = read.ivB64;
-    } else if (read.kind === 'unsealed') {
-      // A ROW WITH NO SEAL: corrupt, and with no IV nothing can name the one row a replacement may
-      // land on - so nothing is written over it, and the copy is not stored.
-      console.error(
-        `[GRAINE] seed ${seed.sessionId}: the row holding it carries no IV - corrupt, not replaced; the copy received at ${seed.firstIndex} is not stored`
-      );
-      return { outcome: 'declined' };
+      unreadable = { ivB64: read.ivB64 };
     }
   }
   if (existing) {
@@ -236,15 +230,19 @@ export async function storeIncomingSeed(
   // NOW, so the lower floor wins whichever document writes first.
   const expect: GraineWriteExpectation = existing
     ? { kind: 'floor', floorWas: existing.firstIndex }
-    : unreadableIvB64 !== undefined
-      ? { kind: 'unreadable', ivWas: unreadableIvB64 }
+    : unreadable !== undefined
+      ? { kind: 'unreadable', ivWas: unreadable.ivB64 }
       : { kind: 'absent' };
   if (expect.kind === 'unreadable') {
     // AN UNREADABLE ROW IS UPSTREAM OF THIS: said at a level that is read, with what is KNOWN -
-    // the store answered `unreadable` only for `PayloadUnreadableError` - and the copy in hand
-    // makes the session readable again.
+    // the store answers `unreadable` only for `PayloadUnreadableError` or a row with no IV - and
+    // the copy in hand makes the session readable again.
+    const known =
+      expect.ivWas === null
+        ? 'it carries no IV - corrupt'
+        : "it never opens under this device's key: its AES-GCM tag does not verify, or its plaintext is not JSON";
     console.warn(
-      `[GRAINE] seed ${seed.sessionId}: the row holding it never opens under this device's key (its AES-GCM tag does not verify, or its plaintext is not JSON) - replacing that row with the copy received at ${seed.firstIndex}`
+      `[GRAINE] seed ${seed.sessionId}: the row holding it is unreadable (${known}) - replacing that row with the copy received at ${seed.firstIndex}`
     );
   }
   try {

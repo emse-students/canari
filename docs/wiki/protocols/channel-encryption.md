@@ -2708,14 +2708,13 @@ at two floors, and whichever put landed last won, the higher floor included.
 
 - `absent` - no row;
 - `held` - the row, opened;
-- `unreadable` - a row that will NEVER open under this key: `decryptData`'s `PayloadUnreadableError`
-  and ONLY that (a tag that does not verify, a plaintext that is not JSON), with its seal's IV. Any
-  other failure (the key import, an engine error that may pass) is THROWN, never answered as this,
-  because this answer carries write authority: it lets a copy replace the row, and a transient error
-  read as `unreadable` would let a copy at 50 replace a readable row at 10, or wipe a minted
-  `sentCount` (index reuse);
-- `unsealed` - a row with no IV: corrupt, with no seal identity a replacement could be compared on.
-  Nothing is written over it; the copy is `declined` and accused at `error`.
+- `unreadable` - a row that will NEVER open under this key, with its seal's IV: `decryptData`'s
+  `PayloadUnreadableError` and ONLY that (a tag that does not verify, a plaintext that is not JSON),
+  or a row with no IV at all (`ivB64` null: corrupt, nothing to decrypt). Any other failure (the key
+  import, an engine error that may pass) is THROWN, never answered as this, because this answer
+  carries write authority: it lets a copy replace the row, and a transient error read as
+  `unreadable` would let a copy at 50 replace a readable row at 10, or wipe a minted `sentCount`
+  (index reuse). A row with no IV cannot enter by import (`importEncryptedGraineRow` refuses it).
 
 The IV is coerced by ONE helper (`sealedIvB64`, `graineCodec.ts`) on both backends and on both sides
 of the comparison, so one row never reads as two seals. The write then carries a
@@ -2726,8 +2725,11 @@ the write's own IndexedDB transaction:
   (`INSERT ... ON CONFLICT(session_id) DO NOTHING` on SQLite);
 - `unreadable` - the replacement of an `unreadable` row by the admitted copy: lands only while that
   SAME seal is still there (`ivWas`: a fresh random IV per seal, so a rewrite or a purge since the
-  read changes or removes it; `UPDATE ... WHERE iv = $n` on SQLite). Said at `warn` when chosen,
-  naming what is known (the tag does not verify, or the plaintext is not JSON);
+  read changes or removes it; `UPDATE ... WHERE iv = $n` on SQLite). A row with no IV is named by a
+  null `ivWas` and replaced only while it still has none (`WHERE iv IS NULL OR iv = ''`): the first
+  replacement gives it one, so a second writer is refused and the corruption is not a permanent
+  wedge. Said at `warn` when chosen, naming what is known (no IV; or the tag does not verify, or the
+  plaintext is not JSON);
 - `floor` - a lower floor on a held session: lands only while the row still exists, carries no
   `sentCount`, and has exactly the `firstIndex` the caller read (`UPDATE ... WHERE sent_count IS
   NULL AND first_index = $n` on SQLite).
@@ -2752,13 +2754,20 @@ admission again - scope (`seedOutsideScope`), endorsement (`checkSeedEndorsement
 new session does, so it is stored again only if it would have been stored had it arrived after the
 purge.
 
-On SQLite the refusal is READ BACK, never assumed from `rowsAffected`. An insert that met a row
-purged before the read-back is a race, refused like any other change (`why`: purged). A statement
-that changed nothing while the row read back still matches its expectation is a count the driver did
-not report: accused at `error` by the store and thrown as `StoreWriteUnconfirmedError`, which the
-caller answers `declined` - neither re-run (the same answer could come back for ever) nor thrown (one
-seed must not stop the key group's frames behind it); the row that needs the seed asks again through
-the missing-seed repair.
+On SQLite every answer comes from a statement, never from an absence. A FIRST save is `INSERT ...
+ON CONFLICT(session_id) DO UPDATE SET session_id = session_id RETURNING`: the update on conflict
+changes nothing, and the statement returns either the row it inserted (its own IV: landed) or the
+row it met (another IV: the conflict PROVEN, with that row's floor named) - no read-back, so no purge
+can race it. A statement that returns no row at all was dropped by the driver. An UPDATE's refusal is
+READ BACK, never assumed from `rowsAffected`; a statement that changed nothing while the row read
+back still matches its expectation is either a count the driver did not report or a race the store
+cannot tell from one (the row purged under the statement and re-admitted at exactly the floor it was
+read at). The dropped insert and the unconfirmed update are both said at `error` naming their causes
+and thrown as `StoreWriteUnconfirmedError`, which the caller answers `declined` - neither re-run (the
+same answer could come back for ever) nor thrown (one seed must not stop the key group's frames
+behind it); the row that needs the seed asks again through the missing-seed repair. So every
+re-run follows a refusal that names a COMMITTED change - a row met, a seal or floor moved, a row gone
+under an UPDATE - and the termination argument above holds on both backends.
 
 Pinned by `frameHandler.twoTabs.test.ts` (two module instances over one IndexedDB, a write held
 between its read and its put: a floor lowered meanwhile, a stale cache, one session admitted at 50
@@ -2766,8 +2775,9 @@ and at 10 in both orders, one unreadable row replaced at 50 and at 10 in both or
 held on its REPLACING write only while another replaces it lower - which fails on the plain-put
 fallback this replaced - a purge between the read and the replacement, a transient decrypt failure
 that must leave the row as it was, and an account switch during a refused write) and by each
-backend's half in `graineStore.test.ts` and `graineStoreSqlite.test.ts` (the SQLite one with a driver
-that reports no count, and a purge between an insert and its read-back).
+backend's half in `graineStore.test.ts` and `graineStoreSqlite.test.ts` (a row with no IV refused at
+import and replaced once; on SQLite, a driver that reports no count, a first save it drops, and a
+conflict proven by the statement).
 
 ### The creator prepared nothing, so the first message in a new community was refused - FIXED 2026-08-20
 

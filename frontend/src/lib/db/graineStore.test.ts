@@ -225,14 +225,51 @@ describe('Graine sessions in IndexedDB', () => {
     });
   });
 
-  it('answers a row with no IV as unsealed - no seal a replacement could name', async () => {
-    const storage = await freshStorage();
-    await storage.importEncryptedGraineRow({
+  it('refuses to import a row with no IV, and replaces one only while it still has none', async () => {
+    const name = `graine-test-${dbCounter++}`;
+    const storage = new IndexedDbStorage(name);
+    await storage.init();
+    const bare = {
       ...graineClearColumns(session()),
       iv: new Uint8Array(0),
       cipherText: new Uint8Array(8),
+    };
+    await expect(storage.importEncryptedGraineRow(bare)).rejects.toMatchObject({
+      why: 'it carries no IV',
     });
-    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'unsealed' });
+    // Corruption the store's own writes cannot make, put on the database itself.
+    const raw = await new Promise<IDBDatabase>((resolve, reject) => {
+      // The database the store opens for a user id (`IndexedDbStorage`'s constructor).
+      const open = indexedDB.open(`CanariDB_${name}`);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = raw.transaction('graine', 'readwrite');
+      tx.objectStore('graine').put(bare);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    raw.close();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'unreadable',
+      ivB64: null,
+    });
+
+    const replace = { kind: 'unreadable', ivWas: null } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 10 }));
+    // The first replacement gave it an IV: a second one read at "no IV" is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('rewritten') });
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
   });
 
   it('round-trips the distribution frame a sender keeps with its session', async () => {

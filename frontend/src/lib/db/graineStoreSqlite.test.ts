@@ -18,11 +18,12 @@ const OTHER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(8)));
 let n = 0;
 
 /** A real `node:sqlite` engine behind the plugin's `execute`/`select`. */
+/** The engine behind the last `sqlite()` - for a row no write path of the store can make. */
+let engineOfLast: { prepare: (sql: string) => { run: (...args: never[]) => unknown } };
+
 async function sqlite(
-  /** A statement this driver claims to run but neither runs nor counts - a broken `rowsAffected`. */
-  skipped: (sql: string) => boolean = () => false,
-  /** Run on the engine right after each statement - another writer landing in between. */
-  after: (sql: string, run: (sql: string) => void) => void = () => undefined
+  /** A statement this driver claims to run but neither runs nor answers - a dropped statement. */
+  skipped: (sql: string) => boolean = () => false
 ): Promise<IStorage> {
   // Reached through `process.getBuiltinModule`, never an `import`: the test environment is a
   // browser one, and Vite refuses to bundle a Node built-in named in an import.
@@ -33,13 +34,13 @@ async function sqlite(
     execute: async (sql: string, params: unknown[] = []) => {
       if (skipped(sql)) return {};
       const result = engine.prepare(positional(sql)).run(...(params as never[]));
-      after(sql, (other) => engine.prepare(other).run());
       return { rowsAffected: Number(result.changes) };
     },
     select: async (sql: string, params: unknown[] = []) =>
-      engine.prepare(positional(sql)).all(...(params as never[])),
+      skipped(sql) ? [] : engine.prepare(positional(sql)).all(...(params as never[])),
     close: async () => undefined,
   };
+  engineOfLast = engine;
   vi.doMock('@tauri-apps/plugin-sql', () => ({ default: { load: async () => db } }));
   const storage = new SqliteStorage(`graine-cas-${n++}`);
   await storage.init();
@@ -217,12 +218,14 @@ describe('Graine sessions in SQLite - what a received write was refused for, and
       }
     );
     await expect(write).rejects.toBeInstanceOf(StoreWriteUnconfirmedError);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('not to be trusted'));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('a driver fault, or a purge and re-admission in between')
+    );
     error.mockRestore();
   });
 });
 
-describe('Graine sessions in SQLite - a read that may pass, a row with no seal, a purge in between', () => {
+describe('Graine sessions in SQLite - a read that may pass, a row with no IV, a dropped statement', () => {
   it('answers a failure that may pass as a failure, never as a row it may replace', async () => {
     const storage = await sqlite();
     await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
@@ -234,9 +237,9 @@ describe('Graine sessions in SQLite - a read that may pass, a row with no seal, 
     expect((await storage.readGraineSession('sess-1', KEY)).kind).toBe('held');
   });
 
-  it('answers a row with no IV as unsealed - no seal a replacement could name', async () => {
+  it('refuses to import a row with no IV, and replaces one only while it still has none', async () => {
     const storage = await sqlite();
-    await storage.importEncryptedGraineRow({
+    const bare = {
       sessionId: 'sess-1',
       workspaceId: 'w1',
       channelId: 'c1',
@@ -245,34 +248,54 @@ describe('Graine sessions in SQLite - a read that may pass, a row with no seal, 
       createdAt: 1,
       iv: new Uint8Array(0),
       cipherText: new Uint8Array(8),
+    };
+    await expect(storage.importEncryptedGraineRow(bare)).rejects.toMatchObject({
+      why: 'it carries no IV',
     });
-    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({ kind: 'unsealed' });
+    // Corruption the store's own writes cannot make, made on the engine itself.
+    await storage.saveGraineSession(session({ firstIndex: 70 }), KEY);
+    engineOfLast.prepare('UPDATE graine SET iv = NULL').run();
+    expect(await storage.readGraineSession('sess-1', KEY)).toEqual({
+      kind: 'unreadable',
+      ivB64: null,
+    });
+
+    const replace = { kind: 'unreadable', ivWas: null } as const;
+    await storage.saveGraineSession(
+      session({ firstIndex: 10 }),
+      KEY,
+      undefined,
+      undefined,
+      replace
+    );
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 10 }));
+    // The first replacement gave it an IV: a second one read at "no IV" is refused.
+    await expect(
+      storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, replace)
+    ).rejects.toMatchObject({ why: expect.stringContaining('rewritten') });
+    expect((await storage.getGraineSession('sess-1', KEY))?.firstIndex).toBe(10);
   });
 
-  it('refuses, as a race, an insert that met a row purged before its read-back', async () => {
-    const storage = await sqlite(
-      () => false,
-      (sql, run) => {
-        if (sql.trimStart().startsWith('INSERT INTO graine')) run('DELETE FROM graine');
-      }
-    );
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await storage.importEncryptedGraineRow({
-      sessionId: 'sess-1',
-      workspaceId: 'w1',
-      channelId: 'c1',
-      senderId: 'u1',
-      firstIndex: 10,
-      createdAt: 1,
-      iv: new Uint8Array(12).fill(1),
-      cipherText: new Uint8Array(8),
-    });
+  it('takes the answer of a first save from the statement: a met row is a proven conflict', async () => {
+    const storage = await sqlite();
+    await storage.saveGraineSession(session({ firstIndex: 10 }), KEY);
     await expect(
       storage.saveGraineSession(session({ firstIndex: 50 }), KEY, undefined, undefined, {
         kind: 'absent',
       })
-    ).rejects.toMatchObject({ why: expect.stringContaining('purged') });
-    expect(error).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ why: expect.stringContaining('already held (floor 10)') });
+    // The conflict changed nothing: the row is the first writer's, floor and seal.
+    expect(await storage.getGraineSession('sess-1', KEY)).toEqual(session({ firstIndex: 10 }));
+  });
+
+  it('ACCUSES a first save the driver dropped, rather than calling it a purge to re-run on', async () => {
+    const storage = await sqlite((sql) => sql.trimStart().startsWith('INSERT INTO graine'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const write = storage.saveGraineSession(session(), KEY, undefined, undefined, {
+      kind: 'absent',
+    });
+    await expect(write).rejects.toBeInstanceOf(StoreWriteUnconfirmedError);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('dropped the statement'));
     error.mockRestore();
   });
 });
