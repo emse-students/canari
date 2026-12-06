@@ -120,7 +120,7 @@ describe('AppController - reportStrandedDeviceMemberships', () => {
         { provide: 'REDIS_CLIENT', useValue: { srem: jest.fn(), keys: jest.fn() } },
         {
           provide: MessagingService,
-          useValue: { purgeDeviceFootprintRows: jest.fn(), drainOwedRoutes: jest.fn() },
+          useValue: { purgeDeviceFootprintRows: jest.fn(), retireOwedRoutes: jest.fn() },
         },
       ],
     }).compile();

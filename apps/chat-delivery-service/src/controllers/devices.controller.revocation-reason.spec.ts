@@ -66,7 +66,7 @@ describe('DevicesController - the cause of a ban', () => {
     },
     owed: { id: 'owed-1', userId: 'u1', deviceId: 'd1', groupIds: [] },
   });
-  const settleRoutes = jest.fn().mockResolvedValue({ settled: 1, stillOwed: 0 });
+  const settleRoutes = jest.fn().mockResolvedValue({ failed: 0 });
 
   beforeAll(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
@@ -120,7 +120,7 @@ describe('DevicesController - the cause of a ban', () => {
           provide: MessagingService,
           useValue: {
             purgeDeviceFootprintRows: purge,
-            settleOwedRoutes: settleRoutes,
+            dropOwedRoutes: settleRoutes,
             notifyDeviceRevoked: notify,
           },
         },

@@ -1175,22 +1175,21 @@ export interface DeviceFootprintPurge {
 }
 
 /**
- * One `device_routes_owed` row ({@link DeviceRoutesOwed}): the routes of `userId` (of `deviceId`
- * alone, when set) a committed purge still owes. `groupIds` - the groups the purge's rows named -
- * is known only to the caller that just ran the purge; a row drained later has none, and its routes
- * are then found by walking the routing sets ({@link findRoutesOfTargets}).
+ * One `device_routes_owed` row ({@link DeviceRoutesOwed}): the routes of `deviceId` (a device of
+ * `userId`) a committed purge still owes, and the groups its rows named - where the purge's caller
+ * and the PIN reset's fence drop them without a keyspace scan ({@link MessagingService.dropOwedRoutes}).
  */
 export interface OwedRoutes {
   id: string;
   userId: string;
-  deviceId: string | null;
-  groupIds?: readonly string[];
+  deviceId: string;
+  groupIds: readonly string[];
 }
 
 /**
  * What {@link MessagingService.purgeDeviceRows} deleted in its caller's transaction: the counts,
  * the groups whose seats went, and the `device_routes_owed` row it wrote for them - the routes its
- * caller drops once it commits ({@link MessagingService.settleOwedRoutes}).
+ * caller drops once it commits ({@link MessagingService.dropOwedRoutes}).
  */
 export interface DeviceRowsPurge {
   groupIds: string[];
@@ -1323,8 +1322,8 @@ export class MessagingService {
    * Deletes every database row of one device's footprint in ONE transaction of its own
    * ({@link purgeDeviceRows}): device<->group memberships, static KeyPackage, one-time prekeys, push
    * tokens, undelivered queued messages - and writes, in that transaction, the `device_routes_owed`
-   * row for its Redis routes, which its caller settles once this committed
-   * ({@link settleOwedRoutes}, with the groups returned here).
+   * row for its Redis routes, whose known groups its caller drops once this committed
+   * ({@link dropOwedRoutes}); the GC retires the row ({@link retireOwedRoutes}).
    *
    * Does NOT touch `dm_group_members` (user-level membership shared across the user's devices) nor
    * the `RevokedDevice` denylist (specific to explicit deletion, outside GC). Shared between the
@@ -1370,7 +1369,7 @@ export class MessagingService {
   /**
    * Deletes every database row of the footprint of `deviceIds` (devices of `userId`) through
    * `manager`, which MUST be transactional, and returns, per device, what went - with the groups
-   * whose seats went. Each purged device owes its routes by a `device_routes_owed` row written here; its caller settles them once this commits ({@link settleOwedRoutes}).
+   * whose seats went. Each purged device owes its routes by a `device_routes_owed` row written here; its caller drops them once this commits ({@link dropOwedRoutes}).
    *
    * IN THE ONE ORDER OF `utils/seat-eviction.ts`, so no admit, eviction or send waits on it in a
    * cycle:
@@ -1392,7 +1391,7 @@ export class MessagingService {
    *    after them: the key groups held (`recordKeyGroupsHeld`), the key packages, the queue and the
    *    device rows ({@link endDeviceMemberships}, queue first), the one-time prekeys, the push
    *    tokens - and the device's `device_routes_owed` row, so the routes the commit leaves in Redis
-   *    are owed exactly when the rows are gone ({@link settleOwedRoutes}).
+   *    are owed exactly when the rows are gone ({@link dropOwedRoutes}).
    *
    * WHY A CALLER'S TRANSACTION: the PIN reset purges inside the transaction that deletes the
    * verifier, under the account's enrolment lock, so a device registering after it - with the SAME
@@ -1476,8 +1475,8 @@ export class MessagingService {
         .delete({ userId, deviceId });
       await manager.getRepository(PushToken).delete({ userId, deviceId });
       const [owedRow] = (await manager.query(
-        `INSERT INTO device_routes_owed ("userId", "deviceId") VALUES ($1, $2) RETURNING id`,
-        [userId, deviceId]
+        `INSERT INTO device_routes_owed ("userId", "deviceId", "groupIds") VALUES ($1, $2, $3) RETURNING id`,
+        [userId, deviceId, groupIds]
       )) as { id: string }[];
       this.logger.debug(
         `[PURGE_DEVICE] rows of device=${cutUserId(userId)}:${cutDeviceId(deviceId)} deleted: keyPackages=${keyPackages.affected ?? 0} groups=${groupIds.length} queued=${ended.queued} - routes owed`
@@ -1495,113 +1494,161 @@ export class MessagingService {
   }
 
   /**
-   * SETTLES `device_routes_owed` ROWS: drops, from the routing sets, the routes each row owes that
-   * NO ACTIVE SEAT stands behind, and deletes the row only once every one of its groups was dropped.
+   * DROPS THE ROUTES `owed` ROWS NAME IN THE GROUPS THEY CARRY - the groups the purge's rows named,
+   * one `SSCAN` walk each, never a keyspace scan: what a user's request runs (the purge's caller
+   * right after its commit, and the PIN reset's fence reading `applied`, {@link dropOwedRoutesOfUser}).
    *
-   * THE ROW IS THE RETRY, not the caller: written in the purge's own transaction
-   * ({@link purgeDeviceRows}), it exists exactly when the rows are gone and the routes may not be.
-   * Three settlers run this - the purge's caller right after its commit (with the groups it knows),
-   * the PIN reset's fence reading `applied` and the hourly stale-device GC (both through
-   * {@link drainOwedRoutes}, which knows no group). A drop that fails keeps the row, accused once
-   * here, for the next of them. Idempotent: settling a row twice drops nothing more, and a row
-   * already deleted is deleted by no one.
+   * IT NEVER DELETES A ROW. A row is retired only by a FULL walk of the device's routes
+   * ({@link retireOwedRoutes}, the hourly stale-device GC): a route another path's failed SREM left
+   * in a group the rows did not name is found there and nowhere else. Idempotent: dropping twice
+   * drops nothing more.
    *
-   * WHERE THE ROUTES ARE FOUND ({@link findRoutesOfTargets}): in the groups a row carries, one
-   * `SSCAN` walk each; for the rows carrying none, in ONE walk of every routing set, all those rows
-   * matched together.
-   *
-   * EACH GROUP'S ROUTES GO UNDER ITS SEAT LOCK, AGAINST A RE-READ ({@link withdrawUnseatedRoutes}):
-   * a route is written under the same lock, and only for an `active` seat ({@link routeActiveSeat},
-   * {@link restoreRoutes}). A route found beside an active seat is that seat's and is kept - the
-   * device enrolled again under the same id after the purge (the device that asked for a PIN reset,
-   * set up again), or, for an account-wide row, another device of the account the purge never
-   * touched. Removed with no lock, the route of a seat written in between was lost.
-   *
-   * @returns how many rows were settled (deleted) and how many are still owed.
+   * @returns how many rows had a group that failed (each accused once here, with its device).
    */
-  async settleOwedRoutes(
-    owed: readonly OwedRoutes[]
-  ): Promise<{ settled: number; stillOwed: number }> {
-    const found = new Map<OwedRoutes, Map<string, string[]>>();
-    try {
-      for (const row of owed.filter((o) => o.groupIds !== undefined)) {
-        const byTarget = await findRoutesOfTargets(this.redis, [row], row.groupIds);
-        found.set(row, byTarget.get(0) ?? new Map());
-      }
-      const unknown = owed.filter((o) => o.groupIds === undefined);
-      const walked = await findRoutesOfTargets(this.redis, unknown);
-      unknown.forEach((row, i) => found.set(row, walked.get(i) ?? new Map()));
-    } catch (e) {
-      this.logger.error(
-        `[ROUTES_OWED] the routing sets could not be read - ${owed.length} row(s) stay owed ` +
-          `(${owed.map((o) => `${cutUserId(o.userId)}:${o.deviceId === null ? '*' : cutDeviceId(o.deviceId)}`).join(',')}), ` +
-          `drained by the PIN reset's fence or the hourly GC: ${String(e)}`
-      );
-      return { settled: 0, stillOwed: owed.length };
-    }
-
-    let settled = 0;
-    let stillOwed = 0;
+  async dropOwedRoutes(owed: readonly OwedRoutes[]): Promise<{ failed: number }> {
+    let failed = 0;
     for (const row of owed) {
-      const who =
-        row.deviceId === null
-          ? `user=${cutUserId(row.userId)}`
-          : `device=${cutUserId(row.userId)}:${cutDeviceId(row.deviceId)}`;
-      let failedGroups = 0;
-      let firstFailure: unknown;
-      for (const [groupId, routes] of found.get(row) ?? new Map<string, string[]>()) {
-        try {
-          const { kept } = await this.withdrawUnseatedRoutes(groupId, row.userId, routes);
-          if (kept > 0) {
-            this.logger.log(
-              `[ROUTES_OWED] ${kept} route(s) KEPT group=${groupId} ${who} - an active seat stands behind each`
-            );
-          }
-        } catch (e) {
-          failedGroups++;
-          firstFailure ??= e;
-        }
+      let byGroup: Map<string, string[]>;
+      try {
+        byGroup = (await findRoutesOfTargets(this.redis, [row], row.groupIds)).get(0) ?? new Map();
+      } catch (e) {
+        failed++;
+        this.logger.error(
+          `[ROUTES_OWED] ${this.owedWho(row)}: its ${row.groupIds.length} known group(s) could not be read - ` +
+            `the row stays for the hourly GC walk: ${String(e)}`
+        );
+        continue;
       }
-      if (failedGroups === 0) {
-        try {
-          await this.deviceGroupRepo.manager.query(`DELETE FROM device_routes_owed WHERE id = $1`, [
-            row.id,
-          ]);
-          settled++;
-          continue;
-        } catch (e) {
-          firstFailure = e;
-        }
+      const { failedGroups, firstFailure } = await this.withdrawOwed(row, byGroup);
+      if (failedGroups > 0) {
+        failed++;
+        this.logger.error(
+          `[ROUTES_OWED] ${this.owedWho(row)}: ${failedGroups} known group(s) failed to drop - ` +
+            `the row stays for the hourly GC walk: ${String(firstFailure)}`
+        );
       }
-      stillOwed++;
-      this.logger.error(
-        `[ROUTES_OWED] ${who}: routes NOT settled (${failedGroups} group(s) failed) - the row stays, ` +
-          `drained by the PIN reset's fence or the hourly GC: ${String(firstFailure)}`
-      );
     }
-    return { settled, stillOwed };
+    return { failed };
   }
 
   /**
-   * Settles every `device_routes_owed` row left - of `userId` alone, when given (the PIN reset's
-   * fence), or all of them (the hourly stale-device GC) - in ONE walk of the routing sets
-   * ({@link settleOwedRoutes}). Rows left are those whose caller's own drop failed or never ran (a
-   * crash between the commit and the drop).
+   * The PIN reset's fence reading `applied`: drops, in their known groups, the routes every owed row
+   * of `userId` names ({@link dropOwedRoutes}) - the client's real next step after a 5xx, so a drop
+   * the reset could not make is made here, at no scan's cost. The rows stay for the GC walk.
    */
-  async drainOwedRoutes(userId?: string): Promise<{ settled: number; stillOwed: number }> {
-    const rows = (await this.deviceGroupRepo.manager.query(
-      userId === undefined
-        ? `SELECT id, "userId", "deviceId" FROM device_routes_owed ORDER BY "createdAt"`
-        : `SELECT id, "userId", "deviceId" FROM device_routes_owed WHERE "userId" = $1 ORDER BY "createdAt"`,
-      userId === undefined ? [] : [userId]
-    )) as { id: string; userId: string; deviceId: string | null }[];
-    if (rows.length === 0) return { settled: 0, stillOwed: 0 };
-    const drained = await this.settleOwedRoutes(rows);
+  async dropOwedRoutesOfUser(userId: string): Promise<{ rows: number; failed: number }> {
+    const rows = await this.readOwedRows(userId);
+    if (rows.length === 0) return { rows: 0, failed: 0 };
+    const { failed } = await this.dropOwedRoutes(rows);
     this.logger.log(
-      `[ROUTES_OWED] drained ${rows.length} owed row(s)${userId === undefined ? '' : ` of user=${cutUserId(userId)}`}: ` +
-        `settled=${drained.settled} stillOwed=${drained.stillOwed}`
+      `[ROUTES_OWED] user=${cutUserId(userId)}: ${rows.length} owed row(s), known groups dropped, failed=${failed}`
     );
-    return drained;
+    return { rows: rows.length, failed };
+  }
+
+  /**
+   * RETIRES `device_routes_owed` ROWS - the hourly stale-device GC, and the ONLY deleter: lists the
+   * routing sets ONCE (`SCAN`) and walks each set once, every row matched together
+   * ({@link findRoutesOfTargets}), drops each route found that no active seat stands behind, and
+   * deletes a row only when that full walk found and dropped every route of its device. A failure
+   * keeps the row, accused with its device, for the next run.
+   *
+   * A row another run deleted first is said so (the delete's row count), never "the row stays".
+   */
+  async retireOwedRoutes(): Promise<{ retired: number; stillOwed: number }> {
+    const rows = await this.readOwedRows();
+    if (rows.length === 0) return { retired: 0, stillOwed: 0 };
+    let walked: Map<number, Map<string, string[]>>;
+    try {
+      walked = await findRoutesOfTargets(this.redis, rows);
+    } catch (e) {
+      this.logger.error(
+        `[ROUTES_OWED] the routing sets could not be walked - ${rows.length} row(s) stay owed ` +
+          `(${rows.map((r) => this.owedWho(r)).join(',')}) for the next run: ${String(e)}`
+      );
+      return { retired: 0, stillOwed: rows.length };
+    }
+    let retired = 0;
+    let stillOwed = 0;
+    for (const [i, row] of rows.entries()) {
+      const { failedGroups, firstFailure } = await this.withdrawOwed(
+        row,
+        walked.get(i) ?? new Map()
+      );
+      if (failedGroups > 0) {
+        stillOwed++;
+        this.logger.error(
+          `[ROUTES_OWED] ${this.owedWho(row)}: ${failedGroups} group(s) failed in the full walk - ` +
+            `the row stays for the next run: ${String(firstFailure)}`
+        );
+        continue;
+      }
+      try {
+        const deleted = (await this.deviceGroupRepo.manager.query(
+          `DELETE FROM device_routes_owed WHERE id = $1 RETURNING id`,
+          [row.id]
+        )) as unknown[];
+        if (deleted.length === 0) {
+          this.logger.log(
+            `[ROUTES_OWED] ${this.owedWho(row)}: row already retired by another run - nothing left to do`
+          );
+          continue;
+        }
+        retired++;
+      } catch (e) {
+        stillOwed++;
+        this.logger.error(
+          `[ROUTES_OWED] ${this.owedWho(row)}: every route dropped, but the row could not be deleted - ` +
+            `it stays, the next run walks it again: ${String(e)}`
+        );
+      }
+    }
+    this.logger.log(
+      `[ROUTES_OWED] full walk of ${rows.length} owed row(s): retired=${retired} stillOwed=${stillOwed}`
+    );
+    return { retired, stillOwed };
+  }
+
+  /** The owed rows - of `userId` alone, when given - oldest first. */
+  private async readOwedRows(userId?: string): Promise<OwedRoutes[]> {
+    return (await this.deviceGroupRepo.manager.query(
+      userId === undefined
+        ? `SELECT id, "userId", "deviceId", "groupIds" FROM device_routes_owed ORDER BY "createdAt"`
+        : `SELECT id, "userId", "deviceId", "groupIds" FROM device_routes_owed WHERE "userId" = $1 ORDER BY "createdAt"`,
+      userId === undefined ? [] : [userId]
+    )) as OwedRoutes[];
+  }
+
+  /** `device=<user>:<device>` for an owed row's log lines. */
+  private owedWho(row: OwedRoutes): string {
+    return `device=${cutUserId(row.userId)}:${cutDeviceId(row.deviceId)}`;
+  }
+
+  /**
+   * Withdraws an owed row's routes found in `byGroup`, each group under its seat lock against a
+   * re-read ({@link withdrawUnseatedRoutes}): a route beside an ACTIVE seat was written after the
+   * purge (the device enrolled again under the same id) and is kept; each group is its own try.
+   */
+  private async withdrawOwed(
+    row: OwedRoutes,
+    byGroup: Map<string, string[]>
+  ): Promise<{ failedGroups: number; firstFailure: unknown }> {
+    let failedGroups = 0;
+    let firstFailure: unknown;
+    for (const [groupId, routes] of byGroup) {
+      try {
+        const { kept } = await this.withdrawUnseatedRoutes(groupId, row.userId, routes);
+        if (kept > 0) {
+          this.logger.log(
+            `[ROUTES_OWED] ${kept} route(s) KEPT group=${groupId} ${this.owedWho(row)} - an active seat stands behind each`
+          );
+        }
+      } catch (e) {
+        failedGroups++;
+        firstFailure ??= e;
+      }
+    }
+    return { failedGroups, firstFailure };
   }
 
   private makeTraceId(scope: string): string {
@@ -5229,7 +5276,7 @@ export class MessagingService {
   /**
    * Under `groupId`'s seat lock, removes those of `routes` (routes of `userId`) that no ACTIVE seat
    * of the account stands behind, re-read there - the one decision of both
-   * {@link removeUnseatedRoutes} and {@link settleOwedRoutes}.
+   * {@link removeUnseatedRoutes} and the owed-route drops ({@link withdrawOwed}).
    */
   private async withdrawUnseatedRoutes(
     groupId: string,

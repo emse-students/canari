@@ -6,10 +6,14 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
  * A purge deletes a device's rows in one transaction (`MessagingService.purgeDeviceRows`), and its
  * routes in `group:members:<g>` - what the gateway delivers on and elects peers from - can only go
  * after that commit, in another store. One row is written IN THE PURGE'S TRANSACTION, so it exists
- * exactly when the rows are gone, and is deleted only once the routes are really dropped
- * (`MessagingService.settleOwedRoutes`): by the purge's caller right after the commit, by the PIN
- * reset's fence reading `applied`, or by the hourly stale-device GC, which drains every row left.
- * A drop that fails keeps the row, accused - durable state, never a clock.
+ * exactly when the rows are gone, with the groups those rows named.
+ *
+ * The purge's caller and the PIN reset's fence drop the routes in those KNOWN groups at once
+ * (`MessagingService.dropOwedRoutes`) - no keyspace scan on a user's request - and never delete the
+ * row. ONLY the hourly stale-device GC deletes it (`MessagingService.retireOwedRoutes`), once its
+ * single walk of every routing set found and dropped every route of the device: a route left in a
+ * group the rows did not name, by another path's failed SREM, is dropped there too. A failure keeps
+ * the row, accused - durable state, never a clock.
  *
  * Deleted with the account.
  */
@@ -19,13 +23,17 @@ export class DeviceRoutesOwed {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  /** The account whose routes are owed. */
+  /** The account of the purged device. */
   @Column({ type: 'varchar', length: 255 })
   userId: string;
 
-  /** The purged device; NULL for every route of the account. */
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  deviceId: string | null;
+  /** The purged device. */
+  @Column({ type: 'varchar', length: 255 })
+  deviceId: string;
+
+  /** The groups the purge's rows named: where its routes are dropped without a scan. */
+  @Column({ type: 'text', array: true, default: () => "'{}'" })
+  groupIds: string[];
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

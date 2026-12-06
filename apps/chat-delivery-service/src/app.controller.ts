@@ -1407,7 +1407,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Full GC of stale devices, then the drain of every Redis route a purge still owes.
+   * Full GC of stale devices, then the full walk that retires every Redis route a purge still owes.
    *
    * A device whose static KeyPackage predates the retention window AND has no active membership is
    * considered permanently offline. Its rows (KeyPackage, one-time prekeys, push tokens, queued
@@ -1416,17 +1416,34 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
    * writes the device's `device_routes_owed` row in the same transaction. Aligned with the
    * retention window so a recoverable device (visible in the list) is never purged prematurely.
    *
-   * THEN, EVERY RUN, whatever the purge did: {@link MessagingService.drainOwedRoutes} settles every
-   * owed row left - this run's purges, and any a ban, a PIN reset or an earlier run could not settle
-   * - in ONE walk of the routing sets for all of them together. This is the drain that makes a
-   * route drop durable: nothing else is guaranteed to come back for a device whose rows are gone.
+   * THEN, EVERY RUN, whatever the purge did: {@link MessagingService.retireOwedRoutes} walks the
+   * routing sets ONCE for every owed row - this run's purges, a ban's, a PIN reset's, an earlier
+   * run's - drops what is left and deletes each row whose device's routes are all gone. It is the
+   * only deleter of those rows: a route outside the groups a row names (another path's failed SREM)
+   * is found only by this walk.
+   *
+   * When both halves throw, the purge's error is logged here before the walk's replaces it.
    */
   private async cleanupStaleDevices() {
+    let purgeFailed = false;
+    let purgeFailure: unknown;
     try {
       await this.purgeStaleDevices();
-    } finally {
-      await this.messagingService.drainOwedRoutes();
+    } catch (e) {
+      purgeFailed = true;
+      purgeFailure = e;
     }
+    try {
+      await this.messagingService.retireOwedRoutes();
+    } catch (e) {
+      if (purgeFailed) {
+        this.logger.error(
+          `[CLEANUP] stale-device purge failed, then the owed-route walk failed too - the purge's error: ${String(purgeFailure)}`
+        );
+      }
+      throw e;
+    }
+    if (purgeFailed) throw purgeFailure;
   }
 
   /** The purge half of {@link cleanupStaleDevices}: the stale devices' rows, one device per try. */
@@ -1519,7 +1536,7 @@ export class AppController implements OnModuleInit, OnModuleDestroy {
       }
       this.logger.log(
         `[CRON] cleanupStaleDevices: rows purged device=${userId}:${deviceId} ` +
-          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted} - routes owed, drained below`
+          `groups=${purged.groupsCleaned} queued=${purged.queuedMessagesDeleted} - routes owed, retired by the walk below`
       );
     }
 

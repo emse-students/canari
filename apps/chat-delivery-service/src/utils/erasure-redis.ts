@@ -142,25 +142,25 @@ export async function findRoutesOfUser(
   return found;
 }
 
-/** Whose routes a lookup is for: an account's device, or (`deviceId` null) the whole account. */
+/** Whose routes a lookup is for: one device of an account. */
 export interface RouteTarget {
   userId: string;
-  deviceId: string | null;
+  deviceId: string;
 }
 
 /**
  * The routes each of `targets` still holds, by target then by group - in ONE pass over the routing
  * sets, whatever the number of targets.
  *
- * - `groupIds` given (the groups a purge's rows named, known to its caller): only those sets are
- *   read - one `SSCAN` walk each, no keyspace scan.
+ * - `groupIds` given (the groups a purge's rows named, kept on its owed row): only those sets are
+ *   read - one `SSCAN` walk each, no keyspace scan. What a user's request (a PIN reset, its fence,
+ *   a device delete) runs.
  * - Otherwise the routing sets are listed ONCE (`SCAN MATCH group:members:*`) and each is walked
- *   once, every member matched against all the targets together: the hourly drain of a whole
- *   table of owed routes costs one walk of the routing sets, not one per row.
+ *   once, every member matched against all the targets together: the hourly GC's walk of a whole
+ *   table of owed rows costs one pass over the routing sets, not one per row.
  *
- * A member is `<userId>:<deviceId>`, and a user id holds no ':' (core-service `user-id.ts`), so the
- * first ':' splits it. Only FOUND here: whether a route may go is decided under its group's seat
- * lock (`MessagingService.settleOwedRoutes`).
+ * Only FOUND here: whether a route may go is decided under its group's seat lock
+ * (`MessagingService.withdrawUnseatedRoutes`).
  */
 export async function findRoutesOfTargets(
   redis: Redis,
@@ -169,12 +169,10 @@ export async function findRoutesOfTargets(
 ): Promise<Map<number, Map<string, string[]>>> {
   const found = new Map<number, Map<string, string[]>>();
   if (targets.length === 0) return found;
-  const accounts = new Map<string, number[]>();
-  const devices = new Map<string, number[]>();
+  const byMember = new Map<string, number[]>();
   targets.forEach((t, i) => {
-    const index = t.deviceId === null ? accounts : devices;
-    const key = t.deviceId === null ? t.userId : `${t.userId}:${t.deviceId}`;
-    index.set(key, [...(index.get(key) ?? []), i]);
+    const member = `${t.userId}:${t.deviceId}`;
+    byMember.set(member, [...(byMember.get(member) ?? []), i]);
   });
   const keys =
     groupIds === undefined
@@ -183,13 +181,7 @@ export async function findRoutesOfTargets(
   for (const key of keys) {
     const groupId = key.slice(ROUTES_PREFIX.length);
     for (const member of await setMembersMatching(redis, key, '*')) {
-      const cut = member.indexOf(':');
-      if (cut < 0) continue;
-      const owners = [
-        ...(accounts.get(member.slice(0, cut)) ?? []),
-        ...(devices.get(member) ?? []),
-      ];
-      for (const i of owners) {
+      for (const i of byMember.get(member) ?? []) {
         const byGroup = found.get(i) ?? new Map<string, string[]>();
         found.set(i, byGroup);
         byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), member]);

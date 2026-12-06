@@ -22,11 +22,11 @@ import { memoryRedis, type MemoryRedis } from '../testing/memoryRedis';
  * queued for it - Welcomes included - then its one-time prekeys and push tokens, so no Welcome
  * outlives the membership it was for. THE LOCKS COME FIRST, in the one order of
  * `utils/seat-eviction.ts`: every seat lock sorted, then the key packages, then the deletes. Its
- * routes are OWED by a `device_routes_owed` row written in that same transaction, and SETTLED after
- * the commit (`settleOwedRoutes`): dropped under each group's seat lock against a re-read - a seat
- * written since keeps its route - and the row deleted only once every group was dropped. The row
- * is the retry: a failure keeps it for the drains (`drainOwedRoutes`), which find the routes in ONE
- * walk of the routing sets.
+ * routes are OWED by a `device_routes_owed` row written in that same transaction with the groups
+ * its rows named. The caller drops them in those groups after the commit (`dropOwedRoutes`, no
+ * scan, never deleting the row): under each group's seat lock against a re-read - a seat written
+ * since keeps its route. ONLY the GC's full walk (`retireOwedRoutes`) deletes a row - ONE walk of
+ * the routing sets for every row, and only once it found and dropped every route of the device.
  */
 describe('MessagingService - purgeDeviceFootprintRows', () => {
   let service: MessagingService;
@@ -54,8 +54,8 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
   let deviceGroupRepo: ReturnType<typeof repo> & {
     manager: { transaction: jest.Mock; query: jest.Mock };
   };
-  /** The `device_routes_owed` rows the settle reads and deletes, by id. */
-  let owedTable: Map<string, { id: string; userId: string; deviceId: string | null }>;
+  /** The `device_routes_owed` rows the drops read and the walk deletes, by id. */
+  let owedTable: Map<string, { id: string; userId: string; deviceId: string; groupIds: string[] }>;
   let queuedRepo: ReturnType<typeof repo>;
   /** Seeds a routing set. */
   const route = (groupId: string, ...members: string[]) =>
@@ -92,7 +92,12 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
           if (sql.includes('INTO device_routes_owed')) {
             txSteps.push('INSERT INTO device_routes_owed');
             const id = `owed-${String(params[1])}`;
-            owedTable.set(id, { id, userId: String(params[0]), deviceId: String(params[1]) });
+            owedTable.set(id, {
+              id,
+              userId: String(params[0]),
+              deviceId: String(params[1]),
+              groupIds: params[2] as string[],
+            });
             return Promise.resolve([{ id }]);
           }
           if (sql.trim().startsWith('SELECT "groupId"')) {
@@ -127,11 +132,11 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
       ...repo(),
       manager: {
         transaction,
-        // The settle's delete of a row, and the drain's read of what is left.
+        // The walk's delete of a row (RETURNING what it deleted), and the reads of what is left.
         query: jest.fn(async (sql: string, params: unknown[] = []) => {
           if (sql.startsWith('DELETE FROM device_routes_owed')) {
-            owedTable.delete(String(params[0]));
-            return [];
+            const id = String(params[0]);
+            return owedTable.delete(id) ? [{ id }] : [];
           }
           return [...owedTable.values()].filter(
             (r) => params.length === 0 || r.userId === params[0]
@@ -218,15 +223,15 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
     });
   });
 
-  it('settles the owed routes in the groups the rows named, under each seat lock, then deletes the row', async () => {
+  it('drops the owed routes in the groups the rows named, under each seat lock - no scan, the row kept', async () => {
     await route('g-1', 'bob:b1', 'carol:c1');
     await route('g-2', 'bob:b1', 'bob:b2');
-    // A group the rows did not name: known groups are read, never the whole keyspace.
+    // A group the rows did not name: a user's request never scans for it.
     await route('g-9', 'bob:b1');
     const scan = jest.spyOn(redis, 'scan');
     const { owed } = await service.purgeDeviceFootprintRows('bob', 'b1');
 
-    await expect(service.settleOwedRoutes([owed])).resolves.toEqual({ settled: 1, stillOwed: 0 });
+    await expect(service.dropOwedRoutes([owed])).resolves.toEqual({ failed: 0 });
     expect(scan).not.toHaveBeenCalled();
     // One transaction for the rows, then one per group holding a route of the device.
     expect(transaction).toHaveBeenCalledTimes(3);
@@ -234,48 +239,92 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
     // The device's routes only: another person's and another device's stay.
     expect(routesOf('g-1')).toEqual(['carol:c1']);
     expect(routesOf('g-2')).toEqual(['bob:b2']);
+    expect(routesOf('g-9')).toEqual(['bob:b1']);
+    // Never deleted by a drop: only the full walk knows g-9.
+    expect([...owedTable.keys()]).toEqual(['owed-b1']);
+  });
+
+  it('the full walk drops a route outside the known groups, and only then retires the row', async () => {
+    await route('g-1', 'bob:b1');
+    await route('g-9', 'bob:b1', 'carol:c1');
+    const { owed } = await service.purgeDeviceFootprintRows('bob', 'b1');
+    await service.dropOwedRoutes([owed]);
+    const scan = jest.spyOn(redis, 'scan');
+
+    await expect(service.retireOwedRoutes()).resolves.toEqual({ retired: 1, stillOwed: 0 });
+    expect(routesOf('g-9')).toEqual(['carol:c1']);
+    expect(owedTable.size).toBe(0);
+    // One walk of the keyspace: started from cursor '0' once.
+    expect(scan.mock.calls.filter(([cursor]) => cursor === '0')).toHaveLength(1);
+  });
+
+  it('a group that fails in the walk keeps the row, accused with its device; the next walk retires it', async () => {
+    await route('g-1', 'bob:b1');
+    await route('g-2', 'bob:b1');
+    await service.purgeDeviceFootprintRows('bob', 'b1');
+    srem.mockRejectedValueOnce(new Error('redis down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(service.retireOwedRoutes()).resolves.toEqual({ retired: 0, stillOwed: 1 });
+    expect([...owedTable.keys()]).toEqual(['owed-b1']);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('device=bob:b1'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('the row stays'));
+    error.mockRestore();
+
+    await expect(service.retireOwedRoutes()).resolves.toEqual({ retired: 1, stillOwed: 0 });
+    expect(routesOf('g-1')).toEqual([]);
+    expect(routesOf('g-2')).toEqual([]);
     expect(owedTable.size).toBe(0);
   });
 
-  it('a group that fails to drop keeps the row owed; the drain, finding the routes in one walk, settles it', async () => {
+  it('a known group that fails to drop is accused once with its device, the row left for the walk', async () => {
     await route('g-1', 'bob:b1');
     await route('g-2', 'bob:b1');
     const { owed } = await service.purgeDeviceFootprintRows('bob', 'b1');
     srem.mockRejectedValueOnce(new Error('redis down'));
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
-    await expect(service.settleOwedRoutes([owed])).resolves.toEqual({ settled: 0, stillOwed: 1 });
-    // The other group still dropped; the row kept, accused once.
+    await expect(service.dropOwedRoutes([owed])).resolves.toEqual({ failed: 1 });
     expect(routesOf('g-1')).toEqual(['bob:b1']);
     expect(routesOf('g-2')).toEqual([]);
-    expect([...owedTable.keys()]).toEqual(['owed-b1']);
     expect(error).toHaveBeenCalledTimes(1);
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('the row stays'));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('device=bob:b1'));
     error.mockRestore();
-
-    // The drain knows no group: one listing of the routing sets, every row matched together.
-    const scan = jest.spyOn(redis, 'scan');
-    await expect(service.drainOwedRoutes()).resolves.toEqual({ settled: 1, stillOwed: 0 });
-    expect(routesOf('g-1')).toEqual([]);
-    expect(owedTable.size).toBe(0);
-    // One walk of the keyspace: started from cursor '0' once.
-    expect(scan.mock.calls.filter(([cursor]) => cursor === '0')).toHaveLength(1);
   });
 
-  it('one drain walks the routing sets ONCE for every row left, account-wide rows included', async () => {
+  it('one walk covers every row, and a row another run retired first is said so, never "stays"', async () => {
     await route('g-1', 'bob:b1', 'bob:b2', 'bobby:x1', 'carol:c1');
     await route('g-2', 'carol:c1', 'dave:d1');
     activeSeats.add('g-1:bob:b2');
-    owedTable.set('o-1', { id: 'o-1', userId: 'bob', deviceId: null });
-    owedTable.set('o-2', { id: 'o-2', userId: 'carol', deviceId: 'c1' });
+    owedTable.set('o-1', { id: 'o-1', userId: 'bob', deviceId: 'b1', groupIds: [] });
+    owedTable.set('o-2', { id: 'o-2', userId: 'carol', deviceId: 'c1', groupIds: [] });
+    owedTable.set('o-3', { id: 'o-3', userId: 'bob', deviceId: 'b2', groupIds: [] });
     const scan = jest.spyOn(redis, 'scan');
+    // A concurrent run deletes o-2 between this run's read and its delete.
+    const query = deviceGroupRepo.manager.query.getMockImplementation()!;
+    deviceGroupRepo.manager.query.mockImplementation(
+      async (sql: string, params: unknown[] = []) => {
+        const rows = await query(sql, params);
+        if (sql.startsWith('SELECT')) owedTable.delete('o-2');
+        return rows;
+      }
+    );
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
-    await expect(service.drainOwedRoutes()).resolves.toEqual({ settled: 2, stillOwed: 0 });
+    await expect(service.retireOwedRoutes()).resolves.toEqual({ retired: 2, stillOwed: 0 });
     // Starting from cursor '0' once: a single walk, not one per row.
     expect(scan.mock.calls.filter(([cursor]) => cursor === '0')).toHaveLength(1);
-    // `bobby` shares the letters, not the prefix `bob:`; b2 has an active seat, so it is kept.
+    // `bobby` shares the letters, not the member `bob:b1`; b2 has an active seat, so it is kept.
     expect(new Set(routesOf('g-1'))).toEqual(new Set(['bob:b2', 'bobby:x1']));
     expect(routesOf('g-2')).toEqual(['dave:d1']);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('device=carol:c1: row already retired')
+    );
+    expect(error).not.toHaveBeenCalled();
+    log.mockRestore();
+    error.mockRestore();
   });
 
   it('keeps the route of a seat written after the purge - the same device id enrolled again', async () => {
@@ -284,7 +333,7 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
     const { owed } = await service.purgeDeviceFootprintRows('bob', 'b1');
     activeSeats.add('g-2:bob:b1');
 
-    await expect(service.settleOwedRoutes([owed])).resolves.toEqual({ settled: 1, stillOwed: 0 });
+    await expect(service.dropOwedRoutes([owed])).resolves.toEqual({ failed: 0 });
     expect(srem.mock.calls).toEqual([['group:members:g-1', 'bob:b1']]);
     expect(routesOf('g-2')).toEqual(['bob:b1']);
   });

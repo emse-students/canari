@@ -44,12 +44,16 @@ describe('DevicesController.registerDevice - the push registration it answers ab
       andWhere: jest.fn(() => qb),
       getRawOne: jest.fn(() => Promise.resolve({ n: '0' })),
     };
+    const keyPackageRepo = {
+      findOne: jest.fn(async () => null),
+      createQueryBuilder: jest.fn(() => qb),
+    };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [DevicesController],
       providers: [
         {
           provide: getRepositoryToken(KeyPackage),
-          useValue: { findOne: jest.fn(async () => null), createQueryBuilder: jest.fn(() => qb) },
+          useValue: keyPackageRepo,
         },
         { provide: getRepositoryToken(OneTimeKeyPackage), useValue: {} },
         { provide: getRepositoryToken(GroupMember), useValue: { find: jest.fn(() => []) } },
@@ -71,6 +75,8 @@ describe('DevicesController.registerDevice - the push registration it answers ab
               work({
                 query: (sql: string, params?: unknown[]) =>
                   sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
+                // The reads under the enrolment lock go through the transaction's manager.
+                getRepository: () => keyPackageRepo,
               }),
           },
         },

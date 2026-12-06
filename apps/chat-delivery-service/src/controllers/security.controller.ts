@@ -545,12 +545,13 @@ export class SecurityController {
    *     `utils/seat-eviction.ts`: the enrolment lock, the seat locks of every group the devices
    *     hold, sorted, then their key packages in device order, then the rows device by device.
    *   - In that same transaction, one `device_routes_owed` row per purged device: the Redis routes
-   *     the commit leaves behind are OWED, durably. After the commit the reset settles them in the
-   *     groups the rows named (`MessagingService.settleOwedRoutes`, each group under its seat lock,
-   *     a route beside an active seat kept). A failure keeps the rows and answers 5xx; the client
-   *     then asks the attempt's fate (`pin-reset-fence`), and the fence reading `applied` drains
-   *     them (`drainOwedRoutes`) - as does the hourly stale-device GC. The client never asks the
-   *     reset again, so no retry rests on it.
+   *     the commit leaves behind are OWED, durably, with the groups the rows named. After the
+   *     commit the reset drops them in those groups (`MessagingService.dropOwedRoutes`, no scan,
+   *     each group under its seat lock, a route beside an active seat kept). A failure answers
+   *     5xx; the client then asks the attempt's fate (`pin-reset-fence`), and the fence reading
+   *     `applied` drops them again in those groups (`dropOwedRoutesOfUser`). Neither deletes a
+   *     row: the hourly stale-device GC's full walk retires it (`retireOwedRoutes`). The client
+   *     never asks the reset again, so no retry rests on it.
    *   - KEEPS GroupMember rows: the user stays a member of their groups/DMs and is
    *     re-invited automatically (re-add flow) once a fresh device registers.
    *
@@ -610,15 +611,15 @@ export class SecurityController {
       // A REPLAY IS ANSWERED BEFORE ANYTHING ELSE: the revocations and the purge ran with the first
       // application, and running them again would clear the revocations and purge the devices
       // registered SINCE - a new device enrolled under the PIN chosen after the reset. Routes the
-      // first left are owed by their rows, drained by the fence and the GC.
+      // first left are owed by their rows, dropped by the fence and retired by the GC.
       if (applied.fate === 'replayed') return { ok: true, devicesPurged: 0, outcome: 'applied' };
       if (applied.fate !== 'applied') return { ok: true, devicesPurged: 0, outcome: applied.fate };
       purged = applied.purged;
     }
 
     // The devices are told whatever the routes did: the reset is committed either way. A failed
-    // drop was accused in `settleOwedRoutes`, its rows kept.
-    const { stillOwed } = await this.messagingService.settleOwedRoutes(purged.owed);
+    // drop was accused in `dropOwedRoutes`; the rows stay for the GC walk either way.
+    const { failed } = await this.messagingService.dropOwedRoutes(purged.owed);
     for (const deviceId of purged.devices) {
       if (deviceId !== askingDeviceId) {
         // Best effort and logged inside. The durable half is the client's own check on its next
@@ -630,12 +631,12 @@ export class SecurityController {
     const devicesPurged = purged.devices.length;
 
     this.logger.log(
-      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routesStillOwed=${stillOwed} (GroupMember rows kept for re-add)`
+      `[PIN_RESET] user=${safeUserId} devicesPurged=${devicesPurged} routeDropsFailed=${failed} (GroupMember rows kept for re-add)`
     );
-    if (stillOwed > 0) {
-      // 5xx: the client settles it by the attempt's fate, and that fence drains the rows kept.
+    if (failed > 0) {
+      // 5xx: the client settles it by the attempt's fate, and that fence drops the routes again.
       throw new InternalServerErrorException(
-        'the PIN is reset; some routes are still owed - the attempt fence drains them'
+        'the PIN is reset; some routes are still owed - the attempt fence drops them'
       );
     }
 
@@ -794,9 +795,10 @@ export class SecurityController {
    * BEFORE it decides anything, and the answer is final.
    *
    * - `applied` - the attempt reset the PIN: the client commits its staged reset. The account's
-   *   `device_routes_owed` rows are drained here too ({@link MessagingService.drainOwedRoutes}): a
-   *   client reaches this fence exactly when it lost the reset's answer - a 5xx after the commit
-   *   included, which a drop that failed answers - and it never asks the reset again.
+   *   `device_routes_owed` routes are dropped here too, in the groups each row names, no scan
+   *   ({@link MessagingService.dropOwedRoutesOfUser}): a client reaches this fence exactly when it
+   *   lost the reset's answer - a 5xx after the commit included, which a drop that failed answers -
+   *   and it never asks the reset again. The rows stay for the hourly GC's full walk.
    * - `fenced` - it did not, and from now on it never will: a request still in flight is refused
    *   when it arrives ({@link applyResetAttempt}). The client then reads the salt: the same PIN
    *   rolls its state back; another or none means ANOTHER reset happened, and it commits.
@@ -832,10 +834,10 @@ export class SecurityController {
     }
     this.logger.log(`[PIN_RESET] fence of an attempt of ${safeUserId}: ${row.state}`);
     if (row.state === 'applied') {
-      // The fate is the answer and is given whatever the drain does: a row it cannot settle stays
-      // owed, accused in `settleOwedRoutes`, for the hourly GC.
+      // The fate is the answer and is given whatever the drop does: a group it cannot drop is
+      // accused in `dropOwedRoutes`, its row left to the hourly GC walk.
       try {
-        await this.messagingService.drainOwedRoutes(safeUserId);
+        await this.messagingService.dropOwedRoutesOfUser(safeUserId);
       } catch (e) {
         this.logger.error(
           `[PIN_RESET] fence of ${safeUserId}: the owed routes could not be read - left for the hourly GC: ${String(e)}`

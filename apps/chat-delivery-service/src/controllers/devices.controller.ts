@@ -19,7 +19,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, MoreThanOrEqual, DataSource, In, Not } from 'typeorm';
+import { Repository, MoreThanOrEqual, DataSource, EntityManager, In, Not } from 'typeorm';
 import * as crypto from 'crypto';
 import Redis from 'ioredis';
 import {
@@ -134,10 +134,18 @@ export class DevicesController {
    * `updatedAt` on either table is deliberately NOT consulted. A liveness clock must be written by
    * the thing whose liveness it measures, and both of those are written by whatever last touched
    * the row - the server included.
+   *
+   * Read through `m`, the registration's transaction, which holds the enrolment lock: through the
+   * injected repository it took a second pool connection while the lock was held.
    */
-  private async countLiveDevices(userId: string, excludeDeviceId: string): Promise<number> {
+  private async countLiveDevices(
+    m: EntityManager,
+    userId: string,
+    excludeDeviceId: string
+  ): Promise<number> {
     const graceCutoff = new Date(Date.now() - DEVICE_ENROLMENT_GRACE_MS);
-    const rows = await this.keyPackageRepo
+    const rows = await m
+      .getRepository(KeyPackage)
       .createQueryBuilder('kp')
       .select('COUNT(DISTINCT kp."deviceId")', 'n')
       .where('kp."userId" = :userId', { userId })
@@ -412,14 +420,16 @@ export class DevicesController {
     // and the one-owner check, read before the lock, decided on rows a reset committing in between
     // had already purged. Read once the lock is held, they see every committed purge (the reset
     // that held the lock committed before it was granted); a refusal rolls this transaction back,
-    // nothing written.
+    // nothing written. EVERY READ AND WRITE GOES THROUGH `m` (sixth review of #4486): through an
+    // injected repository each took a SECOND pool connection while the lock was held, so N
+    // registrations waiting on one account's lock could hold 2N connections and starve the pool.
     const { inserted: isNew } = await this.dataSource.transaction(async (m) => {
       await takeEnrolmentLock(m, userId);
       // Enforce the per-user device limit (M5) against LIVE devices - see countLiveDevices for what
       // that means and why the old row count was the wrong quantity. The device being registered is
       // excluded: re-registering an id the account already holds adds nothing, and counting it
       // refused exactly the devices that were already paid for.
-      const deviceCount = await this.countLiveDevices(userId, deviceId);
+      const deviceCount = await this.countLiveDevices(m, userId, deviceId);
       if (deviceCount >= MAX_DEVICES_PER_USER) {
         // A REFUSAL NOBODY COULD SEE. Until 2026-08-28 this threw a bare sentence and logged nothing at
         // all - it fired BEFORE the `[REGISTER_DEVICE] START` line, so a full account produced a
@@ -445,7 +455,7 @@ export class DevicesController {
       // fan-out name a device by its id, so an id held by two accounts would let one stand in for the
       // other's. A client mints its id per account (`resolveDeviceId`), so only a forged registration
       // lands here - 0 shared ids on production, 2026-10-22.
-      const heldElsewhere = await this.keyPackageRepo.findOne({
+      const heldElsewhere = await m.getRepository(KeyPackage).findOne({
         where: { deviceId, userId: Not(userId) },
         select: { id: true },
       });
@@ -462,7 +472,8 @@ export class DevicesController {
         userId,
         deviceId,
         [keyPackagePayload],
-        'register-device'
+        'register-device',
+        m
       );
       return upsertDeviceKeyPackage(
         m,

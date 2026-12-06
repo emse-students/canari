@@ -34,7 +34,7 @@ describe('InternalController - a passing-computer session ends its device', () =
   let controller: InternalController;
   let messaging: {
     purgeDeviceFootprintRows: jest.Mock;
-    settleOwedRoutes: jest.Mock;
+    dropOwedRoutes: jest.Mock;
     notifyDeviceRevoked: jest.Mock;
   };
   let revokedQuery: jest.Mock;
@@ -54,7 +54,7 @@ describe('InternalController - a passing-computer session ends its device', () =
         },
         owed: { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
       }),
-      settleOwedRoutes: jest.fn().mockResolvedValue({ settled: 1, stillOwed: 0 }),
+      dropOwedRoutes: jest.fn().mockResolvedValue({ failed: 0 }),
       notifyDeviceRevoked: jest.fn().mockResolvedValue(false),
     };
     revokedQuery = jest.fn().mockResolvedValue([{ reason: 'retired' }]);
@@ -107,9 +107,9 @@ describe('InternalController - a passing-computer session ends its device', () =
         owed: { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
       };
     });
-    messaging.settleOwedRoutes.mockImplementation(async () => {
+    messaging.dropOwedRoutes.mockImplementation(async () => {
       order.push('routes');
-      return { settled: 1, stillOwed: 0 };
+      return { failed: 0 };
     });
     revokedQuery.mockImplementation(async () => {
       order.push('ban');
@@ -131,7 +131,7 @@ describe('InternalController - a passing-computer session ends its device', () =
       recordKeyGroupsHeld: true,
     });
     // The row the purge wrote in its transaction, with the groups its rows named.
-    expect(messaging.settleOwedRoutes).toHaveBeenCalledWith([
+    expect(messaging.dropOwedRoutes).toHaveBeenCalledWith([
       { id: 'owed-1', userId: 'user-1', deviceId: 'web-visitor-1', groupIds: ['g-1'] },
     ]);
     const [sql, params] = revokedQuery.mock.calls[0] as [string, unknown[]];
@@ -153,7 +153,7 @@ describe('InternalController - a passing-computer session ends its device', () =
   });
 
   it('a route drop that fails comes AFTER the ban: banned, told, answered - the routes owed, never a 5xx', async () => {
-    messaging.settleOwedRoutes.mockResolvedValue({ settled: 0, stillOwed: 1 });
+    messaging.dropOwedRoutes.mockResolvedValue({ failed: 1 });
 
     // Durable: the owed row stays for the hourly GC, so nothing rests on the outbox asking again.
     await expect(controller.endVisitorDevice(SECRET, 'user-1', 'web-visitor-1')).resolves.toEqual({

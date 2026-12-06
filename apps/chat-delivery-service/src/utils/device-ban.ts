@@ -11,7 +11,7 @@ export interface DeviceBanOutcome {
   recordedReason: RevocationReason;
   /** Whether a live socket of the device was told at once (`device_revoked`). */
   signalled: boolean;
-  /** Whether its routes are still owed - its `device_routes_owed` row kept for the drains. */
+  /** Whether a known group's drop failed - left to the hourly GC walk, which retires the row. */
   routesOwed: boolean;
 }
 
@@ -29,11 +29,11 @@ export interface DeviceBanOutcome {
  * 2. the id is banned (`revoked_device`), the cause merged in ONE statement ({@link upsertRevocation});
  *    an active ban is what the roster answers as `revoked`, and what `removeStrayLeaves` and the key
  *    groups' roster pass remove the leaf on - the tree half no server can do;
- * 3. its Redis routes go (`settleOwedRoutes`, in the groups the rows named) - AFTER the ban, so a
- *    Redis that fails here can never leave the device unbanned. A failed drop KEEPS the owed row,
- *    accused there, and the hourly GC drains it: nothing depends on this caller asking again, so
- *    nothing is thrown (`routesOwed` says it) - a throw here skipped the owner's session end that
- *    follows in the device delete, for a step a durable row already guarantees;
+ * 3. its Redis routes go (`dropOwedRoutes`, in the groups the rows named, no scan) - AFTER the ban,
+ *    so a Redis that fails here can never leave the device unbanned. The owed row stays either way,
+ *    and the hourly GC's full walk drops what is left and retires it: nothing depends on this caller
+ *    asking again, so nothing is thrown (`routesOwed` says it) - a throw here skipped the owner's
+ *    session end that follows in the device delete, for a step a durable row already guarantees;
  * 4. a live socket of the device is told (`device_revoked`), whatever Redis did.
  *
  * Idempotent: a second call purges nothing more and re-stamps the ban's date.
@@ -42,7 +42,7 @@ export async function banAndPurgeDevice(
   deps: {
     messagingService: Pick<
       MessagingService,
-      'purgeDeviceFootprintRows' | 'settleOwedRoutes' | 'notifyDeviceRevoked'
+      'purgeDeviceFootprintRows' | 'dropOwedRoutes' | 'notifyDeviceRevoked'
     >;
     dataSource: Pick<DataSource, 'query'>;
   },
@@ -60,8 +60,8 @@ export async function banAndPurgeDevice(
     reason,
     crypto.randomUUID()
   );
-  // Accused in `settleOwedRoutes` when it fails; the row stays owed for the drains.
-  const { stillOwed } = await deps.messagingService.settleOwedRoutes([owed]);
+  // Accused in `dropOwedRoutes` when it fails; the row stays for the GC walk either way.
+  const { failed } = await deps.messagingService.dropOwedRoutes([owed]);
   const signalled = await deps.messagingService.notifyDeviceRevoked(userId, deviceId);
-  return { purge, recordedReason, signalled, routesOwed: stillOwed > 0 };
+  return { purge, recordedReason, signalled, routesOwed: failed > 0 };
 }

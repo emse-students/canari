@@ -20,9 +20,9 @@ import { MessagingService, SeatLockBusy } from './services/messaging.service';
  * THE STALE-DEVICE GC PURGES EACH DEVICE IN ITS OWN TRY (second review of #4486): a purge that fails
  * - its rows rolled back, nothing done - is accused for that device, and the devices after it are
  * still purged. One failure used to end the whole run. Its routes are not dropped per device: each
- * purge owes them by a `device_routes_owed` row written with its rows, and EVERY run then drains
- * every row left - this run's and any a ban or a PIN reset could not settle - in one walk of the
- * routing sets (`drainOwedRoutes`), even when there is nothing stale to purge.
+ * purge owes them by a `device_routes_owed` row written with its rows, and EVERY run then walks
+ * the routing sets ONCE for every row left - this run's, a ban's, a PIN reset's - and retires those
+ * whose routes are all gone (`retireOwedRoutes`), even when there is nothing stale to purge.
  */
 describe('AppController - cleanupStaleDevices', () => {
   let controller: AppController;
@@ -57,7 +57,7 @@ describe('AppController - cleanupStaleDevices', () => {
       if (d === 'd-fails') throw new Error('connection reset');
       return { purge: { groupsCleaned: 1, queuedMessagesDeleted: 0 }, owed: { id: `o-${d}` } };
     });
-    drain.mockResolvedValue({ settled: 1, stillOwed: 0 });
+    drain.mockResolvedValue({ retired: 1, stillOwed: 0 });
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
       providers: [
@@ -74,7 +74,7 @@ describe('AppController - cleanupStaleDevices', () => {
         { provide: 'REDIS_CLIENT', useValue: { srem: jest.fn(), keys: jest.fn() } },
         {
           provide: MessagingService,
-          useValue: { purgeDeviceFootprintRows: purge, drainOwedRoutes: drain },
+          useValue: { purgeDeviceFootprintRows: purge, retireOwedRoutes: drain },
         },
       ],
     }).compile();
@@ -97,7 +97,7 @@ describe('AppController - cleanupStaleDevices', () => {
       expect.stringContaining('rows purged device=u2:d-ok groups=1 queued=0 - routes owed')
     );
     expect(log).toHaveBeenCalledWith(expect.stringContaining('purged 1 of 2 stale device(s)'));
-    // Then ONE drain of every owed row, all accounts.
+    // Then ONE walk retiring every owed row, all accounts.
     expect(drain.mock.calls).toEqual([[]]);
     error.mockRestore();
     log.mockRestore();
@@ -123,7 +123,7 @@ describe('AppController - cleanupStaleDevices', () => {
     log.mockRestore();
   });
 
-  it('drains every owed row even when nothing is stale - the drain a failed ban relies on', async () => {
+  it('walks every owed row even when nothing is stale - the walk a failed ban relies on', async () => {
     keyPackageRepo.find.mockResolvedValue([]);
 
     await run();
@@ -132,10 +132,22 @@ describe('AppController - cleanupStaleDevices', () => {
     expect(drain.mock.calls).toEqual([[]]);
   });
 
-  it('drains even when the purge half throws, and the purge failure still surfaces', async () => {
+  it('walks even when the purge half throws, and the purge failure still surfaces', async () => {
     keyPackageRepo.find.mockRejectedValue(new Error('db down'));
 
     await expect(run()).rejects.toThrow('db down');
     expect(drain).toHaveBeenCalledTimes(1);
+  });
+
+  it('when both halves throw, the purge error is logged before the walk error replaces it', async () => {
+    keyPackageRepo.find.mockRejectedValue(new Error('db down'));
+    drain.mockRejectedValue(new Error('redis down'));
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+    await expect(run()).rejects.toThrow('redis down');
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("the purge's error: Error: db down")
+    );
+    error.mockRestore();
   });
 });

@@ -95,7 +95,7 @@ maybe('migration 040 (revoked_device.reason) against PostgreSQL', () => {
       dataSource: ds,
       messagingService: {
         purgeDeviceFootprintRows: purge,
-        settleOwedRoutes: jest.fn().mockResolvedValue({ settled: 1, stillOwed: 0 }),
+        dropOwedRoutes: jest.fn().mockResolvedValue({ failed: 0 }),
         notifyDeviceRevoked: jest.fn().mockResolvedValue(false),
       },
       deviceSignatureKeys: { record: jest.fn() },

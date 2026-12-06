@@ -43,6 +43,8 @@ describe('DevicesController.registerDevice - revoked device', () => {
   /** The number `countLiveDevices` reads back, set per test. */
   let liveDevices: number;
   let recordKeys: jest.Mock;
+  /** The registration transaction's manager: every read under the enrolment lock goes through it. */
+  let txManager: { query: unknown; getRepository: jest.Mock };
 
   const BODY = {
     userId: 'u1',
@@ -67,6 +69,11 @@ describe('DevicesController.registerDevice - revoked device', () => {
       andWhere: jest.fn(() => qb),
       getRawOne: jest.fn(() => Promise.resolve({ n: String(liveDevices) })),
     };
+    txManager = {
+      query: (sql: string, params?: unknown[]) =>
+        sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
+      getRepository: jest.fn(() => keyPackageRepo),
+    };
     keyPackageRepo = {
       findOne: jest.fn().mockResolvedValue(null),
       createQueryBuilder: jest.fn(() => qb),
@@ -90,14 +97,11 @@ describe('DevicesController.registerDevice - revoked device', () => {
         {
           provide: DataSource,
           // The registration's key package is written under the account's enrolment lock, in a
-          // transaction (`takeEnrolmentLock`); the lock is not a statement these cases read.
+          // transaction (`takeEnrolmentLock`); the lock is not a statement these cases read. The
+          // reads it depends on go through that transaction's manager (`txManager`).
           useValue: {
             query,
-            transaction: async (work: (m: unknown) => Promise<unknown>) =>
-              work({
-                query: (sql: string, params?: unknown[]) =>
-                  sql.includes('pg_advisory_xact_lock') ? Promise.resolve([]) : query(sql, params),
-              }),
+            transaction: async (work: (m: unknown) => Promise<unknown>) => work(txManager),
           },
         },
         { provide: MessagingService, useValue: {} },
@@ -195,7 +199,21 @@ describe('DevicesController.registerDevice - revoked device', () => {
 
     // The owner itself re-registers the same id as before.
     await controller.registerDevice({ ...BODY, userId: 'u2' }, 'u2');
-    expect(recordKeys).toHaveBeenCalledWith('u2', 'd1', ['a2V5'], 'register-device');
+    expect(recordKeys).toHaveBeenCalledWith('u2', 'd1', ['a2V5'], 'register-device', txManager);
+  });
+
+  /**
+   * Every read the write depends on goes through the transaction holding the enrolment lock: through
+   * the injected repository each took a SECOND pool connection while the lock was held, and N
+   * registrations waiting on one account could starve the pool (sixth review of #4486).
+   */
+  it('reads the cap and the one-owner check, and records the keys, through the locked transaction', async () => {
+    revokedDeviceRepo.findOne.mockResolvedValue(null);
+    await controller.registerDevice(BODY, 'u1');
+
+    // The cap (`countLiveDevices`) and the one-owner lookup: both from the transaction's manager.
+    expect(txManager.getRepository.mock.calls).toEqual([[KeyPackage], [KeyPackage]]);
+    expect(recordKeys.mock.calls[0][4]).toBe(txManager);
   });
 
   it('records the device signature key BEFORE storing the package, so a failure is retried', async () => {
@@ -204,7 +222,7 @@ describe('DevicesController.registerDevice - revoked device', () => {
 
     await expect(controller.registerDevice(BODY, 'u1')).rejects.toThrow('db down');
 
-    expect(recordKeys).toHaveBeenCalledWith('u1', 'd1', ['a2V5'], 'register-device');
+    expect(recordKeys).toHaveBeenCalledWith('u1', 'd1', ['a2V5'], 'register-device', txManager);
     expect(upserted()).toHaveLength(0);
   });
 

@@ -27,10 +27,11 @@
  * - a seat admitted mid-purge into a group whose lock is held rolls the reset back: 409, nothing done;
  * - a device registering during the reset - `DevicesController.registerDevice` itself - waits on the
  *   account's enrolment lock for its commit and keeps its key package;
- * - a route drop failing after the commit keeps the `device_routes_owed` row the purge wrote in the
- *   reset's transaction and answers 5xx; the client's REAL next step - the fence, reading `applied`
- *   - drains it, the routes then gone (migration 062);
- * - a device ban whose route drop failed leaves its row owed, and the hourly GC's drain settles it;
+ * - a route drop failing after the commit answers 5xx, the `device_routes_owed` row the purge wrote
+ *   in the reset's transaction kept; the client's REAL next step - the fence, reading `applied` -
+ *   drops the routes in the row's known groups at once, and the GC's full walk retires the row
+ *   (migration 062);
+ * - a device ban whose route drop failed leaves its row owed, and the GC's full walk settles it;
  * - a metadata update is one `UPDATE ... RETURNING` that answers 404 once a purge took the row, and
  *   never writes it back;
  * - a body with no attempt (an older app) still resets unconditionally;
@@ -470,8 +471,9 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       });
       // The asking device's seat was written again: its route is kept; the purged one's goes.
       expect(routesOf(group)).toEqual([`${user}:d-ask`]);
-      // Settled in the groups the rows named: nothing left owed.
-      expect(await countOf('device_routes_owed', user)).toBe(0);
+      // Dropped in the groups the rows named; one row per purged device waits for the GC walk,
+      // the only deleter.
+      expect(await countOf('device_routes_owed', user)).toBe(2);
       expect(await countOf('revoked_device', user)).toBe(1);
       expect(await verifierOf(user)).toBe(NEW_VERIFIER);
     }
@@ -661,12 +663,13 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
   const owedOf = async (userId: string) => countOf('device_routes_owed', userId);
 
   /**
-   * A ROUTE DROP THAT FAILED IS SETTLED BY THE CLIENT'S REAL NEXT STEP. The reset owes the routes by
-   * a row written IN its transaction; a Redis failure after the commit keeps the row and answers
-   * 5xx. The client then does what `decideStagedReset` does - it never asks the reset again: it
-   * FENCES the attempt, reads `applied`, and commits. That fence drains the row.
+   * A ROUTE DROP THAT FAILED IS MADE BY THE CLIENT'S REAL NEXT STEP. The reset owes the routes by a
+   * row written IN its transaction, with the groups its rows named; a Redis failure after the commit
+   * answers 5xx. The client then does what `decideStagedReset` does - it never asks the reset again:
+   * it FENCES the attempt, reads `applied`, and commits. That fence drops the routes in the known
+   * groups at once; the hourly GC's full walk retires the row.
    */
-  it('a route drop failing after the commit is drained by the fence the client asks next - never by a re-POST', async () => {
+  it('a route drop failing after the commit is made by the fence the client asks next - never by a re-POST', async () => {
     const user = 'u-route-fence';
     const salt = await withPin(user);
     const group = await newGroup();
@@ -682,9 +685,12 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       expect(new Set(routesOf(group))).toEqual(new Set([`${user}:d1`, 'someone-else:x1']));
       expect(await owedOf(user)).toBe(1);
 
-      // The client's settle: the fence, and nothing else.
+      // The client's settle: the fence, and nothing else - the routes go right then.
       await expect(fence(user, attempt)).resolves.toEqual({ state: 'applied' });
       expect(routesOf(group)).toEqual(['someone-else:x1']);
+      // The row is retired by the GC's full walk alone.
+      expect(await owedOf(user)).toBe(1);
+      await expect(messaging.retireOwedRoutes()).resolves.toMatchObject({ stillOwed: 0 });
       expect(await owedOf(user)).toBe(0);
     } finally {
       srem.mockRestore();
@@ -692,7 +698,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
     }
   });
 
-  it('a reset whose drop succeeds owes nothing once it answers', async () => {
+  it('a reset whose drop succeeds has dropped every route when it answers; the walk retires its row', async () => {
     const user = 'u-route-ok';
     const salt = await withPin(user);
     const group = await newGroup();
@@ -701,14 +707,17 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
 
     await expect(reset(user, attemptFor(salt))).resolves.toMatchObject({ outcome: 'applied' });
     expect(routesOf(group)).toEqual([]);
+    expect(await owedOf(user)).toBe(1);
+    await expect(messaging.retireOwedRoutes()).resolves.toMatchObject({ stillOwed: 0 });
     expect(await owedOf(user)).toBe(0);
   });
 
   /**
-   * A BAN WHOSE DROP FAILED: banned, told, its row owed - and the hourly GC's drain, one walk of the
-   * routing sets for every row left, settles it. Nothing rests on the caller asking again.
+   * A BAN WHOSE DROP FAILED: banned, told, its row owed - and the hourly GC's full walk, one pass
+   * over the routing sets for every row left, drops the route and retires the row. Nothing rests on
+   * the caller asking again.
    */
-  it('a device ban whose route drop failed leaves its row owed, and the GC drain settles it', async () => {
+  it('a device ban whose route drop failed leaves its row owed, and the GC walk settles it', async () => {
     const user = 'u-ban-owed';
     const group = await newGroup();
     await enrol(user, 'd-stolen', group);
@@ -730,7 +739,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
       expect(await owedOf(user)).toBe(1);
       expect(routesOf(group)).toContain(`${user}:d-stolen`);
 
-      await expect(messaging.drainOwedRoutes()).resolves.toMatchObject({ stillOwed: 0 });
+      await expect(messaging.retireOwedRoutes()).resolves.toMatchObject({ stillOwed: 0 });
       expect(routesOf(group)).toEqual(['someone-else:x1']);
       expect(await owedOf(user)).toBe(0);
       // The other device was never touched.
