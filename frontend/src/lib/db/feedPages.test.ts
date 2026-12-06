@@ -162,7 +162,9 @@ describe('the v9 -> v10 upgrade', () => {
   it('a tab holding the older connection lets go when a newer one upgrades, instead of blocking it', async () => {
     const storage = await idbStorage();
     const { dbName: name } = storage as unknown as { dbName: string };
-    const db = await (storage as unknown as { ensureDb(): Promise<IDBDatabase> }).ensureDb();
+    const db = await (
+      storage as unknown as { connection: { open(): Promise<IDBDatabase> } }
+    ).connection.open();
     // Read, not written down: a literal "next version" goes stale on the next schema bump.
     const next = db.version + 1;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
