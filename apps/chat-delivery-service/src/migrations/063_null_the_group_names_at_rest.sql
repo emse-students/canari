@@ -20,7 +20,9 @@
 --                                     `a::b`; nulling it would destroy what a DM needs. Such a row is
 --                                     COUNTED and left alone. A chosen name that merely contains '::'
 --                                     is not that shape and is nulled; one that is exactly x::y is
---                                     spared, the safe side.)
+--                                     spared, the safe side. Purely conservative: since slice C an
+--                                     isGroup = true row is served '' whatever it holds, so no
+--                                     reader depends on a group row keeping its key.)
 -- NULL, not '': the column is nullable and a group created since slice C is written with none, so NULL
 -- is the value a fresh group has; every reader answers '' for a group whatever the column holds.
 --

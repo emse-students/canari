@@ -134,6 +134,21 @@ maybe('migration 063 nulls group names at rest, against PostgreSQL', () => {
     expect((await names())['g-keyshaped']).toBe('alice::bob');
   });
 
+  it('refuses and rolls back when a name reappears during the update (the guard RAISE)', async () => {
+    await ds.query(`
+      CREATE FUNCTION it_063_resurrect() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        UPDATE dm_groups SET name = 'sneaked back' WHERE id = 'g-null';
+        RETURN NULL;
+      END $f$;
+      CREATE TRIGGER it_063_resurrect AFTER UPDATE ON dm_groups
+        FOR EACH ROW WHEN (NEW.name IS NULL AND NEW.id <> 'g-null') EXECUTE FUNCTION it_063_resurrect();`);
+    const before = await names();
+    await expect(apply()).rejects.toThrow('[063]');
+    expect(await names()).toEqual(before);
+    await ds.query('DROP TRIGGER it_063_resurrect ON dm_groups; DROP FUNCTION it_063_resurrect()');
+  });
+
   it('is a no-op on an estate with no dm_groups table', async () => {
     await ds.query('DROP TABLE dm_groups');
     const notices = await apply();

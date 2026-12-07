@@ -703,7 +703,8 @@ preflight check that would enforce the order by machine is named there and not b
   '^[^:]+::[^:]+$'`. A DM's row holds its `self::peer` key in this column (the 1:1 lookup reads it), and a
   legacy 1:1 flagged as a group may carry the same key: a name of exactly that shape is COUNTED and
   left alone, never nulled. A chosen name that merely contains `::` is not that shape and is nulled;
-  a chosen name that is exactly `x::y` is spared, the safe side. A self conversation is `isGroup = false` and never matched.
+  a chosen name that is exactly `x::y` is spared, the safe side - purely conservative, since from slice C an `isGroup = true` row is served `''`
+  whatever it holds and no reader depends on a group row keeping its key. A self conversation is `isGroup = false` and never matched.
 - **NULL, not the empty string**: the column is nullable and slice C already writes a new group with
   none (`name: undefined`), so NULL is what a fresh group holds. No reader sees the difference: every
   server reader goes through `servedConversationName`, which answers `''` for a group whatever the
