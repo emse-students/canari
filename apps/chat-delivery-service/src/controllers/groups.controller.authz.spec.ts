@@ -143,13 +143,6 @@ describe('the group routes enforce membership', () => {
   /** Each route, called as `caller`, and whether it wrote anything. */
   const ROUTES = [
     {
-      name: 'rename',
-      handler: 'renameGroup',
-      call: (c: GroupsController, caller: string) =>
-        c.renameGroup(GROUP, { name: 'Nouveau nom' }, caller),
-      wrote: () => t.groupRepo.update.mock.calls.length > 0,
-    },
-    {
       name: 'set the photo',
       handler: 'setGroupImage',
       call: (c: GroupsController, caller: string) =>
@@ -410,12 +403,9 @@ describe('the group routes enforce membership', () => {
     expect(redis.del).not.toHaveBeenCalled();
   });
 
-  it('a group that is no key-distribution group keeps "any admitted member" for all three routes', async () => {
+  it('a group that is no key-distribution group keeps "any admitted member" for both routes', async () => {
     t.groupRepo.manager.transaction.mockResolvedValue({});
 
-    await expect(groups.renameGroup(GROUP, { name: 'x' }, MEMBER)).resolves.toEqual({
-      status: 'renamed',
-    });
     await expect(groups.setGroupImage(GROUP, { mediaId: null }, MEMBER)).resolves.toBeDefined();
     await expect(groups.deleteGroup(GROUP, MEMBER)).resolves.toBeDefined();
   });

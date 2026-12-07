@@ -69,7 +69,7 @@ export function mlsHostCapability(log: (line: string) => void): MlsHostCapabilit
   chosen = chooseMlsHostCapability(facts);
   const engine = typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown';
   log(
-    `[MLS-HOST] capability=${chosen.capability} (${chosen.reason}); facts=${JSON.stringify(facts)} engine="${engine}"`
+    `[MLS-HOST] capability=${chosen.capability} (${chosen.reason}); build=${import.meta.env.VITE_WEB_BUILD}; facts=${JSON.stringify(facts)} engine="${engine}"`
   );
   return chosen.capability;
 }

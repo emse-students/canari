@@ -20,10 +20,11 @@ gateway relays socket payloads opaquely).
 | Reader | What it does | Who receives the name | Where it goes |
 | --- | --- | --- | --- |
 | `GroupsController` create (`POST mls/groups`) and rename (`PATCH`) | writes it | - | the client stops sending it (step 3 part 2, built 2026-12-01); the server refuses it (slice C) |
-| `MembersController` `GET mls/users/:userId/groups` | serves it to the members' list; `repairGroupLabel` on the device used to treat it as the authority | members | the device's dated name (step 1, built) |
-| `MessagingService` push composition (`groupName` in `PushMessageInput`) | the push title when the device cannot decrypt | Google and Apple, in clear | closed by [content-free push](content-free-push.md); the device names the group from its own row |
-| `utils/join-ask-announce.ts` | "X veut rejoindre <groupName>" as push text and `contentArg` | Google and Apple, in clear | the device composes it from its row (`contentKey` already exists) |
-| `utils/group-invite.ts` `resolveGroupInvitePreview` | the `/g/join/<token>` card and its Open Graph head (`frontend/src/lib/seo/serverSeo.ts`) | ANY holder of the link, unfurlers included - a non-member | the name moves to the link's `#fragment` (decided, below) |
+| `MembersController` `GET mls/users/:userId/groups` | serves it to the members' list; `repairGroupLabel` on the device used to treat it as the authority | members | answers `''` for a group (slice C, built); the device's dated name (step 1) |
+| `GroupsController` `GET mls/groups/:groupId` | the group row; read by the Welcome to label a new row | members | answers `''` for a group (slice C, built); the Welcome labels a group by its id |
+| `MessagingService` push composition (`groupName` in `PushMessageInput`) | the push title when the device cannot decrypt | Google and Apple, in clear | always `''` (slice C, built); the device names the group from its own copy (slice B) |
+| `utils/join-ask-announce.ts` | "X veut rejoindre <groupName>" as push text and `contentArg` | Google and Apple, in clear | no name, no `contentArg` (slice C, built); the device names the conversation from its own copy |
+| `utils/group-invite.ts` `resolveGroupInvitePreview` | the `/g/join/<token>` card and its Open Graph head (`frontend/src/lib/seo/serverSeo.ts`) | ANY holder of the link, unfurlers included - a non-member | no `groupName` (slice C, built); the name is in the link's `#fragment` (step 3 part 1) |
 
 ### `channel_workspaces.name`, `channel_workspaces.slug`, `channels.name` (social-service, `channel.service.ts`)
 
@@ -511,7 +512,7 @@ the CLIENT only; the server keeps accepting and serving a name an older build se
   id is (`isRawId`), so the list draws the group by its members' first names until the join push or a
   frame names it.
 - **Accepted meanwhile**, and recorded with its removal condition in
-  [legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01),
+  [legacy-compatibility](../legacy-compatibility.md#removed-with-sealed-names-slice-c---the-server-accepting-and-serving-a-groups-name-2026-12-01-removed-2026-12-06),
   each until the device updates (a `1.8.6` device is covered by slice B, below):
   - a NEW named group has no name on the server, so a killed app's notification on a build below
     `1.8.6` titles it by the members' first names, never its name;
@@ -607,6 +608,81 @@ the FFI gains one argument, changed in both headers); Kotlin and the Android JNI
 B): a killed app's notification for a NEW named group shows its name; after a rename made on a
 `1.8.6` device, a killed app's notification shows the NEW name.
 
+## Slice C - built (2026-12-06): the server knows no group's name
+
+Gated on the floor `1.8.6` on both estates (read 2026-12-06,
+[legacy-compatibility](../legacy-compatibility.md#the-floor-rule-raised-when-both-stores-serve-the-latest-update-owner-2026-10-24))
+and the device-held name copy (slice B, shipped in `1.8.6`): every build the floor admits already
+sends no name, no rename, and titles a group push from its own copy. Principle 1 of
+[Nos principes](../../principes.md): from this slice no group name reaches the server from a client
+or leaves it toward a client, Google or Apple.
+
+- **Creation refuses a name** (`POST mls/groups`, `creationStatesAGroupName` in
+  `apps/chat-delivery-service/src/utils/sealed-group-name.ts`): any `name` on a group (`isGroup`
+  absent or true) or a self conversation is refused 400 `GROUP_NAME_REFUSED` before anything is
+  written, and its text is never read or printed. A DM keeps its canonical `self::peer` key, an id
+  pair the 1:1 lookup reads. The client declares the code typed elsewhere (`refusalCodes.ts`): this
+  build never sends one, so a refusal is a bug of ours, logged and never worded.
+- **The rename route is gone** (`PATCH mls/groups/:groupId`); a call now meets Nest's 404.
+- **ONE rule serves the column** (`servedConversationName`): the EMPTY STRING for every group, a
+  DM's key otherwise - used by the list (`getUserGroups`) and the group row (`getGroup`). Empty,
+  never `null` (review of slice C): the builds the floor still admits (`1.8.6` to `1.9.0-alpha.6`)
+  label a joined group `str(name) ?? senderNorm`, so a `null` named it after its SENDER (the
+  2026-09-08 defect) and a re-Welcome wrote that id over a dated name; `''` survives the `??`, and
+  such a build draws the group by its members. The invite preview
+  has no `groupName` field; the message push no longer selects the column and sends `groupName: ''`
+  (the key stays: the native readers of every build since `1.8.6` read it as their last resort); the
+  join-request push carries no `contentArg` and its fallback text says "la conversation".
+- **The device names the join-request push** (`chat_join_ask`): the three native composers
+  (`heldGroupName` in `CanariFirebaseMessagingService.kt` and `canari_NSE/NotificationService.swift`,
+  `CanariHeldGroupName` in `canari_push.mm`) ask the one Rust rule (`unnamed_group_title_from_json`)
+  with no members, and take only its `"source": "sealed"` answer - the name `group_names.json` holds
+  for the push's `groupId`; then a `contentArg` a server before slice C still carries; then the fixed
+  phrase. Each reason there is none is said, under `[JOIN_ASK]`.
+- **The client's legacy readers of the server's name go:**
+  - the invite card reads the fragment alone (`inviteCardName`), so a link with none names no group;
+  - `repairGroupLabel` and its once-per-name disagreement line are deleted: the list relabels no
+    row, a placeholder included - drawn by its members until a frame, the join push or the register
+    answer names it;
+  - a group row discovery creates is labelled by its id, never the list's name;
+  - the Welcome (`upsertConversation`, `setupMessageHandler.ts`) reads the server's `name` only as a
+    DM's key: a group row it already has keeps its name (a re-Welcome no longer overwrote a dated
+    name with the server's - or, with no server name, the SENDER's id), and a new one is labelled by
+    its id;
+  - `nameStatementDue` reads the row alone: only this device's own recorded statement is sent. The
+    step-2 RESTATEMENT of an undated group, which needed the list to tell a chosen name from a
+    placeholder, is over (decision taken here, reversible). One member device per group sufficed,
+    and any device on `1.7.2` or later ran it at its first sweep; a device dormant on an older build
+    updates straight to this one and restates nothing - never measured (frames are opaque to the
+    server). An undated name this device never stated is `no-statement`.
+- **Accepted**, recorded with removal conditions in
+  [legacy-compatibility](../legacy-compatibility.md#removed-with-sealed-names-slice-c---the-server-accepting-and-serving-a-groups-name-2026-12-01-removed-2026-12-06):
+  a link minted before `1.7.3` shows "a group" until re-shared; a group no device restated keeps an
+  undated name on each device and hands none to a newcomer until its next rename; a row a build up
+  to `1.8.5` labelled by a push's SENDER (no placeholder, never relabelled since step 3) keeps that
+  label on a device updating straight from such a build, until the group's next rename; on a build
+  the floor still admits (`1.8.6` to `1.9.0-alpha.6`), a re-Welcome into a group whose row holds a
+  dated name blanks it (`''`, drawn by the members) until its next rename - the floor at this
+  build ends it; the native title
+  branches that read a push's `groupName` serve only an estate without slice C, and go once both
+  estates serve it ([the dated entry](../legacy-compatibility.md#removal-once-minclientversion-passes-the-stable-carrying-sealed-names-slice-c---a-group-push-title-from-a-groupname-the-push-carries-2026-12-06-dated-2027-01-15)).
+- **What remains at rest:** `dm_groups.name` still holds what builds up to `1.8.5` wrote, served to
+  nobody. Slice D nulls it.
+
+Tests: `sealed-group-name.spec.ts` (the refusal, the DM key, no rename route, the preview, the push),
+`groups.controller.get-group.spec.ts` and `members.controller.user-groups.spec.ts` (no group name,
+a DM's key), `join-ask-announce.push.spec.ts` (no name, no `contentArg`), `canariLinkPreview.groupInvite.test.ts`
+(the card ignores a server name), `groupInviteName.test.ts`, `groupName.test.ts` and
+`serverGroupConversation.nameSync.test.ts` (only an own statement is sent; the list relabels nothing),
+`actions.discovery.test.ts` (no label from the list, a new row by its id), `setupMessageHandler.test.ts`
+(a re-Welcome keeps the row's name, a new group row by its id), `messageNotificationShape.test.ts`
+(the three join-request composers ask the device first). Each was proven by a mutation that restored
+the old read. **Unverified:** Swift and Objective-C compile only on the release runner, Kotlin in CI.
+**Readings owed** (the first alpha carrying slice C, on dev, the Mi 9T AND the iPhone): a killed app's
+join-request notification names the group; `GET /api/mls/users/:id/groups` answers `name: ""` for
+every group (web rig); a group created and renamed on a phone keeps its name on the other members'
+devices.
+
 ## The remaining steps, in order - the slicing (2026-12-01)
 
 Each slice is its own draft pull request, safe alone. A, B and C close step 3; D is step 4; E is
@@ -628,8 +704,8 @@ step 5.
    the server knows no name, "`groupName` empty" no longer means "unnamed". The push's `groupName`
    stays the last resort while a server still sends it. Swift and Objective-C compile only on the
    release runner; the reading is the one already owed for unnamed groups, extended to a named one.
-3. **Slice C - the server stops knowing group names** (behind the floor at the build carrying A and
-   B, so `1.8.7` at the earliest). `POST mls/groups` refuses a `name` on a group (400, typed), keeps
+3. **Slice C - built (2026-12-06): the server stops knowing group names** (above; behind the floor
+   `1.8.6`, the build carrying A and B). The plan as written: `POST mls/groups` refuses a `name` on a group (400, typed), keeps
    it on a DM (the `self::peer` key); `PATCH mls/groups/:groupId` goes; the group list, the group row
    and `GET mls/group-invites/:token` answer no name for a group; `MessagingService` sends
    `groupName: ''` and the join-ask push composes its text from `contentKey` alone (the device names

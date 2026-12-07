@@ -5,15 +5,17 @@ import { GroupInvite } from '../entities/group-invite.entity';
 /**
  * What a shared `/g/join/:token` link reveals before the invitee joins.
  *
- * `imageMediaId` is the group avatar, and it is here for the SAME reason the name is: the card an
- * invitee sees before joining is the only thing they have to recognise the group by. It is a raw
- * public blob (`/api/media/public/:id`, like a community image and an association logo), never a
- * ciphertext - which is what makes it something an unfurler with no session can actually fetch.
+ * NO NAME (sealed names, slice C): the server knows none. The sharer's device writes it into the
+ * link's `#fragment`, which no request carries, and the card reads it there
+ * (`frontend/src/lib/mls/groupInviteName.ts`); a link with no fragment names no group.
+ *
+ * `imageMediaId` is the group avatar: the card an invitee sees before joining is the only thing they
+ * have to recognise the group by. It is a raw public blob (`/api/media/public/:id`, like a community
+ * image and an association logo), never a ciphertext.
  */
 export interface GroupInvitePreview {
   valid: boolean;
   groupId: string | null;
-  groupName: string | null;
   imageMediaId: string | null;
 }
 
@@ -24,7 +26,6 @@ export interface GroupInvitePreview {
 const REFUSED: GroupInvitePreview = {
   valid: false,
   groupId: null,
-  groupName: null,
   imageMediaId: null,
 };
 
@@ -54,7 +55,6 @@ export async function resolveGroupInvitePreview(
   return {
     valid: true,
     groupId: group.id,
-    groupName: group.name ?? null,
     imageMediaId: group.imageMediaId ?? null,
   };
 }

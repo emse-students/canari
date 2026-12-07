@@ -124,6 +124,22 @@ describe('MembersController.getUserGroups - the distribution group is not a conv
 
   afterEach(() => jest.restoreAllMocks());
 
+  it("names no group, and keeps a DM's canonical key (sealed names, slice C)", async () => {
+    const DM = { ...ORDINARY, id: 'g-dm', name: 'u1::u2', isGroup: false };
+    groupMemberRepo.find.mockResolvedValue([
+      { groupId: 'g-ordinary', userId: 'u1' },
+      { groupId: 'g-dm', userId: 'u1' },
+    ]);
+    groupRepo.find.mockResolvedValue([ORDINARY, DM]);
+
+    const got = await controller.getUserGroups('u1', 'u1');
+
+    // `ORDINARY.name` is a name a build up to 1.8.5 wrote: it never leaves the server again.
+    expect(got.find((g) => g.groupId === 'g-ordinary')?.name).toBe('');
+    expect(JSON.stringify(got)).not.toContain('Amis');
+    expect(got.find((g) => g.groupId === 'g-dm')?.name).toBe('u1::u2');
+  });
+
   it('omits a distribution group from the conversation list', async () => {
     groupMemberRepo.find.mockResolvedValue([
       { groupId: 'g-ordinary', userId: 'u1' },

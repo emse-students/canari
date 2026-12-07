@@ -135,6 +135,9 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // panel keeps the row listed for the user's retry, a PIN reset reads the 4xx as a refusal and
   // rolls its stage back, the visitor-end outbox retries; no screen words it.
   'DEVICE_PURGE_CONTENDED',
+  // A group creation stating a name (sealed names, slice C): this build never sends one
+  // (`createRemoteGroup(null, true)`), so a refusal is a bug of ours and is logged, never worded.
+  'GROUP_NAME_REFUSED',
 ];
 
 /** Every code {@link describeRefusalCode} words. */

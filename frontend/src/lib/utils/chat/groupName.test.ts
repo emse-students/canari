@@ -520,53 +520,45 @@ describe('a silent name statement is ranked below every rename', () => {
 describe('when the sweep states a name, read off the row (nameStatementDue)', () => {
   const OWN = { name: 'Groupe', messageId: 'm-1', sentAt: T };
 
-  it('an undated group named as the list names it: a fresh statement', () => {
-    expect(nameStatementDue(group(), 'Groupe')).toEqual({ due: 'mint' });
+  // Sealed names, slice C: the server's list names no group, so an undated name this device never
+  // stated may be a placeholder or a Welcome's guess, and a guess must never become the members'
+  // word. Only this device's own recorded statement is sent.
+  it('an undated name this device never stated is not stated: no list tells it from a guess', () => {
+    expect(nameStatementDue(group())).toEqual({ not: 'no-statement' });
+    expect(nameStatementDue(group({ name: 'g1' }))).toEqual({ not: 'no-statement' });
   });
 
   it('a dated row is never stated again - the date is the durable "once"', () => {
-    expect(nameStatementDue(group({ nameAt: T }), 'Groupe')).toEqual({ not: 'dated' });
-    expect(nameStatementDue(group({ nameAt: T, nameFromStatement: true }), 'Groupe')).toEqual({
+    expect(nameStatementDue(group({ nameAt: T }))).toEqual({ not: 'dated' });
+    expect(nameStatementDue(group({ nameAt: T, nameFromStatement: true }))).toEqual({
       not: 'dated',
     });
   });
 
   it('an unanswered statement of this name is re-sent; an answered one never again', () => {
-    expect(nameStatementDue(group({ nameSync: { statement: OWN } }), 'Groupe')).toEqual({
+    expect(nameStatementDue(group({ nameSync: { statement: OWN } }))).toEqual({
       due: 'resend',
       statement: OWN,
     });
     expect(
-      nameStatementDue(group({ nameSync: { statement: { ...OWN, answered: true } } }), 'Groupe')
+      nameStatementDue(group({ nameSync: { statement: { ...OWN, answered: true } } }))
     ).toEqual({ not: 'answered' });
   });
 
-  it("a name the server's list does not hold, an empty one, a DM, a pending row: nothing", () => {
-    expect(nameStatementDue(group({ name: 'g1' }), '')).toEqual({ not: 'unnamed' });
-    expect(nameStatementDue(group({ name: '' }), '')).toEqual({ not: 'unnamed' });
-    expect(nameStatementDue(group({ name: 'Guess' }), 'Groupe')).toEqual({ not: 'unnamed' });
-    expect(nameStatementDue(group({ conversationType: 'direct' }), 'Groupe')).toEqual({
-      not: 'not-a-group',
-    });
-    expect(nameStatementDue(group({ lifecycle: 'pending' }), 'Groupe')).toEqual({
-      not: 'not-active',
+  it('a statement of another name than the row shows is not sent', () => {
+    expect(nameStatementDue(group({ name: 'Autre', nameSync: { statement: OWN } }))).toEqual({
+      not: 'no-statement',
     });
   });
 
-  // Sealed names, step 3: a group this build created has NO name in the server's list, so a recorded
-  // own statement of the row's name is re-sent whatever the list says.
-  it('an own recorded statement of the shown name is re-sent even when the list names nothing', () => {
-    const own = { name: 'Groupe', messageId: 's1', sentAt: T };
-    expect(nameStatementDue(group({ nameSync: { statement: own } }), '')).toEqual({
-      due: 'resend',
-      statement: own,
+  it('an empty name, a DM, a pending row: nothing', () => {
+    expect(nameStatementDue(group({ name: '' }))).toEqual({ not: 'unnamed' });
+    expect(nameStatementDue(group({ conversationType: 'direct' }))).toEqual({
+      not: 'not-a-group',
     });
-    expect(nameStatementDue(group({ nameSync: { statement: own } }), 'Autre')).toEqual({
-      due: 'resend',
-      statement: own,
+    expect(nameStatementDue(group({ lifecycle: 'pending' }))).toEqual({
+      not: 'not-active',
     });
-    // With no record, an empty list still states nothing: a guess never becomes the members' word.
-    expect(nameStatementDue(group(), '')).toEqual({ not: 'unnamed' });
   });
 
   it("a statement the receivers' bound refused stays recorded, for a sweep with a sound clock", () => {
@@ -579,12 +571,12 @@ describe('when the sweep states a name, read off the row (nameStatementDue)', ()
 
   it("a rename of this device's own still owed blocks it; an unconfirmed one does not", () => {
     const pending = { name: 'N', messageId: 'p', sentAt: T, over: { name: 'Groupe' } };
-    expect(nameStatementDue(group({ nameSync: { pending } }), 'Groupe')).toEqual({
+    expect(nameStatementDue(group({ nameSync: { pending, statement: OWN } }))).toEqual({
       not: 'rename-owed',
     });
-    expect(nameStatementDue(group({ nameSync: { unconfirmed: pending } }), 'Groupe')).toEqual({
-      due: 'mint',
-    });
+    expect(nameStatementDue(group({ nameSync: { unconfirmed: pending, statement: OWN } }))).toEqual(
+      { due: 'resend', statement: OWN }
+    );
   });
 });
 
