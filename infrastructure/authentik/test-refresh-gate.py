@@ -76,7 +76,8 @@ def minted(provider, user):
 # a. The applications the guard covers, read from the instance.
 gated = {}
 for application in Application.objects.all():
-    if PolicyBinding.objects.including_expired().filter(target=application).exists():
+    # Enabled bindings only: the WP5 bindings are written disabled (60-applications.yaml) and gate nothing.
+    if PolicyBinding.objects.including_expired().filter(target=application, enabled=True).exists():
         gated[application.slug] = application
 missing = MUST_BE_GATED - set(gated)
 assert not missing, f"the D43 applications carry no binding on this instance: {sorted(missing)}"

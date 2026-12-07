@@ -206,11 +206,13 @@ refresh_closed = all(name in declared and "refresh_token" not in declared[name] 
 gated = sorted(
     application.slug
     for application in Application.objects.all()
-    if PolicyBinding.objects.including_expired().filter(target=application).exists()
+    # ENABLED bindings only (WP5, 2026-12-07): a disabled binding gates nothing, so its provider's refresh
+    # grant outlives nothing. The moment one is enabled while its provider keeps refresh_token, this fires.
+    if PolicyBinding.objects.including_expired().filter(target=application, enabled=True).exists()
 )
 print(
     f"the refresh grant is {'closed' if refresh_closed else 'not yet closed'} by the blueprint given; "
-    f"applications with policy bindings: {gated}",
+    f"applications with enabled policy bindings: {gated}",
     flush=True,
 )
 for slug in gated:

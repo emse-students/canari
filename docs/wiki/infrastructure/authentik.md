@@ -1071,7 +1071,14 @@ account's profile and groups, refusing `alumni_cotisant_required` otherwise; any
    (those are provider-hashed ids; resolve each to its MiConnect user, Directory > Groups > `acces-sky` > Users, or one
    `ak shell` script run by the lead). ICM students need no entry: the policy admits them. Verify one non-ICM administrator
    and one ICM student with the application's "Check access" tab BEFORE the next step.
-3. Only then a pull request changes Sky's two bindings to `enabled: true` (the one-line change per binding). The release
+3. Only then a pull request changes Sky's two bindings to `enabled: true`, AND IN THE SAME PULL REQUEST closes Sky's refresh
+   grant (`miconnect-sky` in `50-providers.yaml`: `authorization_code` alone, no `offline_access` mapping), as D43 did for
+   MiGallery and Le Cercle ([why](#the-refresh-grant-is-closed-on-gated-providers-181)). Without it `editor-reach.py` (and
+   `test-refresh-gate.py`) turn red by name, since a refresh token would outlive the gate: both count ENABLED bindings only, so
+   the disabled bindings of this tree are green. **Effect on Sky's sessions:** Sky redeems the code once and never refreshes
+   (it keeps its own session), so no session breaks; a session already open stays valid, and a person removed from
+   `acces-sky` is only refused at their next MiConnect sign-in, as on the other gated sites. Read 2026-12-07: Sky's OIDC client only
+   declares the `refresh_token` field of the token answer and never sends a refresh request. The release
    applies it; the next core-service boot line for `site=sky` must read `gate_bindings=2` and no warn.
 4. Only after step 3 is live, a Sky pull request deletes Sky's own ICM gate (callback and `hooks.server.ts`, `SKY_ADMIN_SUBS`):
    two copies of a rule are what D15 forbids, and deleting first would open Sky to every account.
