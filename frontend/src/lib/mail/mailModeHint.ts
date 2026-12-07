@@ -7,10 +7,10 @@ import { MAIL_MODES, type MailMode } from '$lib/utils/appVersion';
  * come (docs/wiki/mail-client.md, "the tab offline"). The first live answer corrects it, and
  * a correction is logged by the caller as an accusation.
  */
-export const MAIL_MODE_HINT_KEY = 'canari.mail.mode.hint';
+const MAIL_MODE_HINT_KEY = 'canari.mail.mode.hint';
 
 /** Parses the stored record; anything else (absent, torn, another shape or version) is `null`. */
-export function parseMailModeHint(raw: string | null): MailMode | null {
+function parseMailModeHint(raw: string | null): MailMode | null {
   if (!raw) return null;
   try {
     const obj: unknown = JSON.parse(raw);
