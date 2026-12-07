@@ -10,6 +10,7 @@ import {
   commentAuthorKind,
   commentAuthorName,
   commentRevealedAuthorId,
+  replyTargetOf,
 } from './commentAuthor';
 
 const base: PostComment = {
@@ -73,5 +74,25 @@ describe('commentRevealedAuthorId', () => {
     expect(
       commentRevealedAuthorId({ ...base, association: card, anonymous: true, userId: 'u1' })
     ).toBeNull();
+  });
+});
+
+describe('replyTargetOf', () => {
+  const alice: PostComment = { ...base, id: 'root', firstName: 'Alice' };
+  const bob: PostComment = { ...base, id: 'r1', parentId: 'root', firstName: 'Bob' };
+  const comments = [alice, bob];
+
+  it('names the comment answered, not the thread root, on a reply to a reply', () => {
+    const reply: PostComment = { ...base, id: 'r2', parentId: 'root', replyToId: 'r1' };
+    expect(replyTargetOf(reply, comments)).toBe(bob);
+  });
+
+  it('falls back to the root for an older reply or a reply to the root', () => {
+    expect(replyTargetOf({ ...base, id: 'r3', parentId: 'root' }, comments)).toBe(alice);
+  });
+
+  it('falls back to the root when the answered comment is gone', () => {
+    const reply: PostComment = { ...base, id: 'r4', parentId: 'root', replyToId: 'deleted' };
+    expect(replyTargetOf(reply, comments)).toBe(alice);
   });
 });

@@ -48,7 +48,8 @@
     onAddComment: (
       parentId?: string,
       picture?: PreparedPicture,
-      identity?: CommentIdentity
+      identity?: CommentIdentity,
+      replyToId?: string
     ) => Promise<CommentOutcome>;
     /** Called when the user toggles a like on a comment. */
     onLikeComment: (commentId: string) => void;
@@ -176,6 +177,8 @@
   );
 
   let replyingToId = $state<string | null>(null);
+  /** The comment actually tapped; differs from `replyingToId` (the thread root) on a reply to a reply. */
+  let replyingToCommentId = $state<string | null>(null);
   let replyingToName = $state<string>('');
   /** The mention token the reply box was pre-filled with, so a cancel can undo it untouched. */
   let replyPrefill = '';
@@ -205,6 +208,7 @@
    */
   function initiateReply(comment: PostComment) {
     replyingToId = comment.parentId ?? comment.id;
+    replyingToCommentId = comment.id;
     replyingToName = commentAuthorName(comment);
     replyPrefill = replyMentionPrefill(comment);
     if (replyPrefill) void onCommentTextChange(replyPrefill);
@@ -222,6 +226,7 @@
       return;
     }
     replyingToId = target.parentId ?? target.id;
+    replyingToCommentId = target.id;
     replyingToName = commentAuthorName(target);
   }
 
@@ -232,22 +237,25 @@
     }
     replyPrefill = '';
     replyingToId = null;
+    replyingToCommentId = null;
     replyingToName = '';
   }
 
   /** An inline edit starts on some comment: the reply being composed is dropped. */
   function dropReplyForEdit() {
     replyingToId = null;
+    replyingToCommentId = null;
     replyingToName = '';
   }
 
   /** Sends through the host, then leaves reply mode; the outcome goes back to the composer. */
   async function handleSend(send: {
     parentId?: string;
+    replyToId?: string;
     picture?: PreparedPicture;
     identity: CommentIdentity;
   }): Promise<CommentOutcome> {
-    const outcome = await onAddComment(send.parentId, send.picture, send.identity);
+    const outcome = await onAddComment(send.parentId, send.picture, send.identity, send.replyToId);
     cancelReply();
     return outcome;
   }
@@ -369,7 +377,13 @@
             : m.post_comment_placeholder()}
         submitting={submittingComment}
         {currentUserId}
-        replyTo={replyingToId ? { id: replyingToId, name: replyingToName } : null}
+        replyTo={replyingToId
+          ? {
+              id: replyingToId,
+              answeredId: replyingToCommentId ?? replyingToId,
+              name: replyingToName,
+            }
+          : null}
         onCancelReply={cancelReply}
         onRestoreReply={restoreReply}
         onSubmit={handleSend}
