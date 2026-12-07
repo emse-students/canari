@@ -2,7 +2,6 @@ import { Logger } from '@nestjs/common';
 import { In, type EntityManager } from 'typeorm';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
 import { GroupMember, isGroupUuid } from '../entities/group-member.entity';
-import { Group } from '../entities/group.entity';
 import { readGroupNotificationLevel } from '../services/notification-preferences';
 import { resolveUserDisplayName } from './display-name';
 import { isBlockedBetween } from './user-blocks';
@@ -309,7 +308,7 @@ export const JOIN_ASK_CONTENT_KEY = 'chat_join_ask';
 
 /**
  * SENDS THE ONE ORDINARY, USER-VISIBLE PUSH PER ASK to the members already admitted: "X veut
- * rejoindre {group}" (owner, 2026-11-01). It is NOT the background-add wake, which an awaiting seat
+ * rejoindre {group}" (owner, 2026-11-01), the group named by the device (sealed names, slice C). It is NOT the background-add wake, which an awaiting seat
  * suppresses on purpose (`notifyWelcomeRequest`): that wake lets a phone answer by itself, and no
  * push answers an ask. This one only tells a person, who answers by opening the app.
  *
@@ -371,19 +370,13 @@ export function pushJoinAsk(
       logger.log(`[JOIN_ASK] push for ask=${short} not sent - no admitted member to tell`);
       return;
     }
-    const [asker, group] = await Promise.all([
-      resolveUserDisplayName(m, ask.userId),
-      m
-        .getRepository(Group)
-        .findOne({ where: { id: groupId }, select: { name: true, isGroup: true } }),
-    ]);
+    const asker = await resolveUserDisplayName(m, ask.userId);
     if (!asker) {
       // The lock screen must not show an id, so the devices say "Someone": accuse the lookup.
       logger.warn(
         `[JOIN_ASK] name of asker=${cutUserId(ask.userId)} not resolved for ask=${short} - pushed as "someone"`
       );
     }
-    const groupName = group?.isGroup ? (group.name ?? '') : '';
     let sent = 0;
     let failed = 0;
     let muted = 0;
@@ -408,12 +401,13 @@ export function pushJoinAsk(
           userId,
           asker || 'Canari',
           // Old clients, with no table for the key, show this; the device's own wording replaces it.
-          `${asker || "Quelqu'un"} veut rejoindre ${groupName || 'la conversation'}`,
+          // NO GROUP NAME (sealed names, slice C): the server knows none, and the device names the
+          // conversation from its own copy (`group_names.json`) in the push's body.
+          `${asker || "Quelqu'un"} veut rejoindre la conversation`,
           {
             type: 'social',
             contentKey: JOIN_ASK_CONTENT_KEY,
             actorName: asker,
-            contentArg: groupName,
             deepLink: `fr.emse.canari://chat/${groupId}`,
             groupId,
             // The asker, so the device can fetch their avatar.

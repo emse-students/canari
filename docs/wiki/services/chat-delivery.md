@@ -1651,7 +1651,7 @@ guard.
   routes handed it to a uuid column and answered the database's refusal as a `500`
   (`groups.route-params.http.spec.ts` shows it over HTTP: no lookup is built, and the session guard
   has not run);
-- the routes that go through `assertCallerActsOnGroup` before any query (rename, photo,
+- the routes that go through `assertCallerActsOnGroup` before any query (photo,
   `revoked-leaves`, ending another user's device membership) answered such an id `403
   NOT_A_MEMBER`; they answer `400` now. The two exits a client replays (`DELETE mls/groups/:groupId`
   and `DELETE mls/groups/:groupId/members/:userId`) did NOT answer `403` to a malformed id - their
@@ -1719,11 +1719,15 @@ Any authenticated caller may read it, like `key-package`, which already serves t
 
 ### Group management
 
+**THE SERVER KNOWS NO GROUP'S NAME** (sealed names slice C, 2026-12-06,
+[sealed-names](../protocols/sealed-names.md#slice-c---built-2026-12-06-the-server-knows-no-groups-name)):
+there is no rename route, and every reader answers a group's `name` as `''`
+(`servedConversationName`, `utils/sealed-group-name.ts`) - the members carry it in their frames.
+
 | Method | Path | Description |
 |---|---|---|
-| POST | `/api/mls/groups` | Create group record |
-| GET | `/api/mls/groups/:groupId` | Get group metadata |
-| PATCH | `/api/mls/groups/:groupId` | Rename group (admitted member; never a key-distribution group) |
+| POST | `/api/mls/groups` | Create group record (a group's `name` is refused 400 `GROUP_NAME_REFUSED`; a DM keeps its `self::peer` key) |
+| GET | `/api/mls/groups/:groupId` | Get group metadata (`name` is `''` for a group) |
 | PATCH | `/api/mls/groups/:groupId/image` | Set/clear group avatar (admitted member; never a key-distribution group) |
 | DELETE | `/api/mls/groups/:groupId` | Soft-delete group (admitted member, or its creator while nobody holds a seat; never a key-distribution group) |
 
@@ -1731,13 +1735,13 @@ Any authenticated caller may read it, like `key-package`, which already serves t
 says who is asking; `assertCallerActsOnGroup` (`utils/group-membership.ts`) says whether that person
 may act on THIS group, and is the one check the group's metadata and lifecycle routes, the add-lock's
 two doors and the device-membership deletions share. An admitted member passes - any member, as the
-conversation panel offers rename, photo and delete to every member; a caller with no seat (never a
+conversation panel offers photo and delete to every member; a caller with no seat (never a
 member, removed, or the group absent or tombstoned) gets the 403 `NOT_A_MEMBER`, the same for an
 unknown and a known id; a seat awaiting admission gets the 409 `awaiting_admission`. A key group
 answers from its active device rows (`standingOnGroupOfKind`, which `memberOfGroupKind` also reads).
 A tombstoned group is read as absent by its `deletedAt`, never inferred from the purge of its seats,
 so a replayed delete is the 403 the client's owed-exit drain reads as done. Two narrower rules sit on
-top: rename, photo and delete-for-everyone refuse a key-distribution group to EVERY caller (403
+top: photo and delete-for-everyone refuse a key-distribution group to EVERY caller (403
 `KEY_DISTRIBUTION_GROUP`, after the membership check, so a stranger still reads `NOT_A_MEMBER`) -
 its lifecycle is the internal `mls/distribution-groups` routes'; and a member ending ANOTHER user's
 device row may end only a row that is not `active` (the pending invitation the group cannot honour),

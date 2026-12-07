@@ -47,9 +47,13 @@ import {
   sanitizeQueryValue,
 } from '../utils/sanitize';
 import { MessagingService } from '../services/messaging.service';
+import { creationStatesAGroupName, servedConversationName } from '../utils/sealed-group-name';
 import { RouteParams } from '../common/route-params';
 
-/** MLS group lifecycle: create, read, rename, delete, and epoch management. */
+/**
+ * MLS group lifecycle: create, read, delete, and epoch management. There is no rename: a group's name
+ * is carried by its members' frames, never by the server (sealed names, slice C).
+ */
 @RouteParams({ groupId: 'uuid' })
 @Controller()
 export class GroupsController {
@@ -70,7 +74,7 @@ export class GroupsController {
   /**
    * The caller must be an admitted member of `groupId` ({@link assertCallerActsOnGroup}): the
    * metadata and lifecycle routes below act on the conversation for EVERY member, so being signed in
-   * is not enough. Any admitted member of an ordinary or 1:1 group may rename, set the photo or
+   * is not enough. Any admitted member of an ordinary or 1:1 group may set the photo or
    * delete for everyone - the rule the conversation panel offers - and there is no role requirement.
    *
    * **A KEY-DISTRIBUTION GROUP IS REFUSED TO EVERY CALLER** (403 `KEY_DISTRIBUTION_GROUP`): it is no
@@ -244,7 +248,8 @@ export class GroupsController {
   async createGroup(
     @Body()
     body: {
-      name: string;
+      /** A DM's canonical `self::peer` key only - a group's name is refused (sealed names, slice C). */
+      name?: string | null;
       createdBy: string;
       isGroup?: boolean;
       creatorDeviceId?: string;
@@ -258,6 +263,16 @@ export class GroupsController {
     const header = sanitizeOptionalQueryValue(headerUserId, 'x-user-id');
     const caller = header ? canonicalUserId(header) : null;
     const kind = this.readCreationKind(body.kind, traceId);
+    // THE SERVER KNOWS NO GROUP'S NAME (sealed names, slice C): refused before anything is written,
+    // and its text is never read - only that one was stated. A DM's `self::peer` key passes.
+    if (creationStatesAGroupName(body)) {
+      this.logger.warn(
+        `[CREATE_GROUP][${traceId}] REFUSED a group name stated (isGroup=${body.isGroup ?? true} kind=${kind} caller=${caller ? cutUserId(caller) : 'none'}) - the members carry it in their frames; no group row was written`
+      );
+      throw new BadRequestException(
+        refusalBody(RefusalCode.GROUP_NAME_REFUSED, 'a group name is not accepted')
+      );
+    }
     if (caller && body.createdBy && canonicalUserId(String(body.createdBy)) !== caller) {
       this.logger.warn(
         `[CREATE_GROUP][${traceId}] REFUSED createdBy=${cutUserId(String(body.createdBy))} caller=${cutUserId(caller)} - a group is created by its caller; no group row was written`
@@ -319,14 +334,11 @@ export class GroupsController {
     }
 
     const groupId = crypto.randomUUID();
-    // THE NAME IS NOT PRINTED, AND THE LENGTH IS WHAT THE LINE WAS ACTUALLY FOR. The server stores
-    // it in clear because it has to compose a push title it cannot decrypt - that is an accepted
-    // exposure, written down in `SECURITY.md`. A LOG line is not covered by it: it copies the same
-    // text into journald, where it outlives the row, escapes every deletion the group can ask for,
-    // and is read by anyone with shell on the box. `[PUSH_SEND]` already reached this conclusion
-    // for the identical value and prints `groupName=<n>B`; this is the same shape.
+    // THE NAME IS NOT PRINTED, only its length: what reaches here is a DM's `self::peer` key (a
+    // group's name is refused above), and a log line copies it into journald, where it outlives the
+    // row and escapes every deletion the conversation can ask for.
     this.logger.log(
-      `[CREATE_GROUP][${traceId}] nameBytes=${Buffer.byteLength(body.name ?? '', 'utf8')} createdBy=${body.createdBy} isGroup=${body.isGroup ?? true} kind=${kind} creatorDevice=${body.creatorDeviceId ?? 'none'} groupId=${groupId}`
+      `[CREATE_GROUP][${traceId}] nameBytes=${Buffer.byteLength(typeof body.name === 'string' ? body.name : '', 'utf8')} createdBy=${body.createdBy} isGroup=${body.isGroup ?? true} kind=${kind} creatorDevice=${body.creatorDeviceId ?? 'none'} groupId=${groupId}`
     );
     let newGroup: Group;
     if (kind === GROUP_KIND_SELF) {
@@ -339,10 +351,12 @@ export class GroupsController {
         traceId
       );
     } else {
+      const isGroup = body.isGroup ?? true;
       newGroup = this.groupRepo.create({
         id: groupId,
-        name: body.name,
-        isGroup: body.isGroup ?? true,
+        // A DM's `self::peer` key; a group stores none, a blank one included (sealed names, slice C).
+        name: isGroup ? undefined : (body.name ?? undefined),
+        isGroup,
         createdBy: caller,
       });
       await this.groupRepo.save(newGroup);
@@ -383,7 +397,7 @@ export class GroupsController {
     this.logger.log(`[CREATE_GROUP][${traceId}] DONE groupId=${groupId}`);
     return {
       groupId,
-      name: newGroup.name ?? body.name,
+      name: servedConversationName(newGroup),
       createdBy: body.createdBy,
       isGroup: newGroup.isGroup,
       kind: newGroup.kind,
@@ -537,29 +551,14 @@ export class GroupsController {
     this.logger.log(`[GET_GROUP] groupId=${groupId} found=true`);
     // `createdBy` is internal - it decides the creation bootstrap and nothing a client reads - so it
     // never leaves the service, whoever holds the id.
+    // Nor does a GROUP's name: the server answers none (sealed names, slice C) - a DM's key only.
     const { createdBy: _createdBy, ...visible } = g;
-    return { ...visible, groupId: g.id, baseEpoch: base?.baseEpoch ?? null };
-  }
-
-  @UseGuards(HeaderAuthGuard)
-  @Patch('mls/groups/:groupId')
-  /** Renames a group. The caller must be an admitted member of it. */
-  async renameGroup(
-    @Param('groupId') groupId: string,
-    @Body() body: { name: string },
-    @Headers('x-user-id') headerUserId?: string
-  ) {
-    const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
-    await this.assertMayEditConversation('RENAME_GROUP', safeGroupId, headerUserId);
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      throw new BadRequestException('name is required');
-    }
-    await this.groupRepo.update({ id: safeGroupId }, { name: body.name.trim() });
-    // The new name is not printed, for the reason spelt out in `createGroup` above.
-    this.logger.log(
-      `[RENAME_GROUP] group=${safeGroupId} newNameBytes=${Buffer.byteLength(body.name.trim(), 'utf8')}`
-    );
-    return { status: 'renamed' };
+    return {
+      ...visible,
+      name: servedConversationName(g),
+      groupId: g.id,
+      baseEpoch: base?.baseEpoch ?? null,
+    };
   }
 
   @UseGuards(HeaderAuthGuard)

@@ -5,6 +5,7 @@ import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation
 // A replayed notice resolves its actor's name: offline here, so the replay never reaches the network.
 vi.mock('$lib/utils/users/displayName', () => ({
   resolveDisplayNames: vi.fn(async () => (id: string) => id),
+  knownDisplayNameOrId: vi.fn((id: string) => id),
 }));
 import type { ChatMessage, Conversation, MessageReaction, ReadWatermarks } from '$lib/types';
 import type { StoredMessagePatch } from '$lib/db/types';

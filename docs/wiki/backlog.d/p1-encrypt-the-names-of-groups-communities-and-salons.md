@@ -67,23 +67,32 @@ acceptance of its frame, and the inviter's join push hands it to a newcomer.
   call sites call for EVERY group push - the fix for the native unnamed-group discriminator (review
   of #4188): once the server knows no name, "`groupName` empty" no longer means "unnamed"
   ([sealed-names](../protocols/sealed-names.md#slice-b---built-2026-12-01-the-dead-app-push-names-a-group-from-the-device)).
-  Swift and Objective-C compile only on the release runner. **Accepted until a device updates**
-  ([legacy-compatibility](../legacy-compatibility.md#removal-once-minclientversion-passes-186---the-server-still-accepting-and-serving-a-groups-name-2026-12-01)):
-  a build below `1.8.6` titles a new named group's killed-app notification by its members and a
-  group renamed on `1.8.6` by its old server name; the join-request push ends in "la conversation"
-  until slice C; a `1.8.3`-`1.8.5` newcomer admitted through the register answer learns no name.
+  Swift and Objective-C compile only on the release runner. What it accepted for builds below
+  `1.8.6` is moot since the floor reads `1.8.6` on both estates (2026-12-06).
 - **Readings owed on the first `1.8.6` alpha, on the Mi 9T AND the iPhone:** a killed app's
   notification for a NEW named group shows its name; after a rename made on a `1.8.6` device, a
   killed app's notification shows the NEW name.
+- **Slice C - BUILT (2026-12-06), behind the floor `1.8.6` (read on both estates that day):** the
+  server knows no group's name - `POST mls/groups` refuses one (400 `GROUP_NAME_REFUSED`, a DM's
+  `self::peer` key kept), `PATCH mls/groups/:groupId` is gone, and the list, the group row, the invite
+  preview, the message push (`groupName: ''`) and the join-request push answer none. The three native
+  composers name the join-request push from the device's copy; the client's legacy readers of the
+  server's name go (the invite card's server name, the list's label repair, the Welcome's and
+  discovery's server label, the step-2 restatement that needed the list). No migration
+  ([sealed-names](../protocols/sealed-names.md#slice-c---built-2026-12-06-the-server-knows-no-groups-name),
+  [legacy-compatibility](../legacy-compatibility.md#removed-with-sealed-names-slice-c---the-server-accepting-and-serving-a-groups-name-2026-12-01-removed-2026-12-06)).
+- **Readings owed on the first alpha carrying slice C** (dev; the Mi 9T AND the iPhone, the web rig):
+  a killed app's join-request notification names the group; `GET /api/mls/users/:id/groups` answers
+  `name: ""` for every group; a group created and renamed on a phone keeps its name on the other
+  members' devices.
 - **Left, in order - the slicing, one draft pull request each, each safe alone** (the detail is on
   [sealed-names](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01)):
-  1. **Slice C (behind the floor at the build carrying A and B):** the server stops knowing group
-     names - create refuses a group `name`, the rename route goes, the list, the group row, the
-     invite preview's `groupName`, the push `groupName` and the join-ask push's name go. About 1 week.
-  2. **Slice D:** a HELD migration nulls `dm_groups.name` for GROUPS only (`"isGroup" = true`; a DM's
-     row holds its `self::peer` key there), with a before and after count. About 1 day plus the
+  1. **Slice D:** a HELD migration nulls `dm_groups.name` for GROUPS only (`"isGroup" = true`; a DM's
+     row holds its `self::peer` key there), with a before and after count - and the count of
+     `"isGroup" = true AND name LIKE '%::%'` beside them (legacy 1:1s flagged as groups, whose key the
+     UPDATE would destroy; review of slice C). About 1 day plus the
      owner's line.
-  3. **Slice E:** the sealed community state (E1 format and sealing beside the plaintext, E2 the
+  2. **Slice E:** the sealed community state (E1 format and sealing beside the plaintext, E2 the
      readers move to the device, E3 the server stops, E4 the held migration and the slug's index).
      2 to 4 weeks.
 - **Owner decisions taken (2026-11-17)**, on the page:

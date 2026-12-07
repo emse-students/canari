@@ -90,14 +90,11 @@ export function fragmentOf(href: string): string {
 }
 
 /**
- * The name an invite card shows: the fragment's when the link carries one; otherwise the name the
- * server's preview still answers - a LEGACY branch for links minted by builds older than this one,
- * which carry no fragment (docs/wiki/legacy-compatibility.md, "a group invite link with no name in
- * its fragment"). It goes when the server's preview stops naming the group (step 3, a later part).
- * `null` means the card names no group.
+ * The name an invite card shows: the fragment's, or `null` when the link carries none - the card
+ * then names no group. The server's preview names nothing since sealed names slice C, so a link
+ * minted before the name moved to the fragment (`1.7.3`) shows "a group" until it is re-shared
+ * (docs/wiki/legacy-compatibility.md, "a group invite link with no name in its fragment").
  */
-export function inviteCardName(read: InviteNameRead, serverName: string | null): string | null {
-  if ('name' in read) return read.name;
-  const legacy = serverName?.trim() ?? '';
-  return legacy === '' ? null : legacy;
+export function inviteCardName(read: InviteNameRead): string | null {
+  return 'name' in read ? read.name : null;
 }

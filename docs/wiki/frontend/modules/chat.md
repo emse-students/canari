@@ -5087,16 +5087,34 @@ first. The live handler and the Welcome's replay already kept it. The walk now k
   `history_bundle` re-queues only the rows it actually rewrote (`rowsToRewrite`, a before/after
   snapshot), never every queued row.
 - **A mark never spans a request.** That was the reason the session-long mark was refused, and it
-  holds per page too: a notice resolves display names, a bundle reads the group's exclusions. So the
-  walk applies under the mark only the events on its allowlist, `REPLAY_EVENTS_UNDER_THE_MARK`:
-  `SYSTEM_EVENTS_OWING_THEIR_ROW` (now in its own module, `systemEventsOwingTheirRow.ts`, read by both
-  paths) plus the purely local ones (`read_watermark`, `read_receipt`, `pin`, `unpin`,
-  `history_digest`, `history_pull`). Everything else is applied AFTER the page's mark settled
-  (`deferredEvents`). `groupRenamed` stays off the list: its notice resolves names over the network.
-  What that costs: a kill between a checkpoint and the end write loses a deferred notice, nickname,
-  bundle or invitation here, and the reconcile re-asks it - the remaining hole, filed with its fix and
-  its test in [p2-rows-before-ratchet-walk-events-that-fetch](../../backlog.d/p2-rows-before-ratchet-walk-events-that-fetch.md). A notice keeps its
-  server time, so its place among the page's rows does not move.
+  holds per page too. So every event the replay handles awaits none, and all of them are applied
+  under the mark (`REPLAY_EVENTS_UNDER_THE_MARK`, closed 2026-12-06 - the events that fetched were
+  applied after the settle, and a kill between a checkpoint and the end write lost their row here):
+  - **a notice names its people from what this device already holds** (`visibleNoticeContentKnown`,
+    `knownDisplayNameOrId`: the cache, this user's own name, a name resolved in an earlier launch).
+    A name not held stays an id - the choice `resolveDisplayNames` already made for a failed lookup -
+    which the hex-id pass names once the row is stored (`retroactivelyResolveHexIds`, run on the
+    reload that follows every walk) and the renderer names from the ids the notice carries;
+  - **a nickname reads its roster from the local tree** (`getGroupMemberIdentities`: WASM, or one
+    Rust call under the manager mutex, which no checkpoint holds while it waits for its rows), and a
+    channel invitation builds its card locally;
+  - **a bundle is split into its request and the rest.** Its vetting reads only local keys (the tree,
+    the pins); the one request, our own withheld windows (`readOwnWithheldWindows`, split out of
+    `dropOwnExcludedMessages`), is made ONCE per walk decrypting in place, BEFORE its first page's
+    mark, and the filter under the mark is pure (`keepOutsideOwnWindows`). A read that fails keeps
+    none of a bundle's messages, as before - but once per walk: a transient failure at its start now
+    costs every archived bundle of that walk (re-asked by the reconciliation), and windows changed
+    mid-walk are not re-read. Its line names that cost, not a bundle's. A worker session (no mark)
+    reads them where a bundle needs them. A bundle may rewrite a queued row a checkpoint already wrote: the ones it changed are
+    written again (`rowsToRewrite`, in the one `replaySystemEvent`).
+
+  The list stays an ALLOWLIST - an event off it is applied after the mark settled - and a test reads
+  `historySystemEvents.ts` for every event it branches on and fails unless each is listed: an event
+  added to the replay is read for a request and a checkpoint before it is listed, never by accident.
+  A notice keeps its server time, so its place among the page's rows does not move. What it costs:
+  one read of our windows per walk that decrypts in place (Tauri, the web fallback), whether or not
+  a bundle shows up - an archived bundle is legacy (every answer is transport since step A), and a
+  request under the mark is what the rule forbids.
 - **A walk that throws after decrypting still writes its buffers** (`catch`, any session - a worker's
   advance is handed over at `finish`): the rows are written, the marks may follow, and the next replay
   skips those rows. If that write fails, the buffer is registered (or stays so): every checkpoint
@@ -5179,8 +5197,11 @@ as every row hold does.
   and a write starting during a deletion is refused (at INFO), then dropped once the deletion
   committed; a deletion named by the conversation key still waits for the write; a released buffer
   called from a stale snapshot does nothing;
-  a read receipt is stored by a checkpoint taken while a notice hangs; the post-save pass does not
-  re-merge an unchanged row. Each case was mutation-checked against the line it pins.
+  a read receipt is stored by a checkpoint asked during its page; a notice is in the store at a
+  checkpoint asked during its page while a name lookup would hang, and so is a replayed bundle's row;
+  a hanging read of our windows takes no mark and holds no checkpoint; every event the replay branches
+  on is on the list; the post-save pass does not re-merge an unchanged row. Each case was
+  mutation-checked against the line it pins.
 - `rowWriteFailure.test.ts`: `mergeMessagesIsolated` drops a poison row and rethrows a transient
   failure; IndexedDB types a refused conversation row as `ConversationRefusedError`.
 - `conversationDeletion.test.ts`: the deletion marks at once, waits for the write in flight, then
@@ -8863,8 +8884,8 @@ reached the ones already stored.
 - **Discovery** (`ensureConversationForServerGroup`, the one pass that reaches every listed group on
   every connection): a known row typed `direct` whose server row says `isGroup: true` (and not
   `kind: 'self'`) is re-typed (`isGroupHeldAsDirect`, `retypedAsGroup`) - its peer dropped, its name
-  set to the group id, everything else kept - and saved, BEFORE the label repair, which then gives it
-  the server's name if an older build named it. An unnamed group is drawn by its members' first names
+  set to the group id, everything else kept - and saved. The list names no group since sealed names
+  slice C, so its name comes from a frame, the join push or the register answer. An unnamed group is drawn by its members' first names
   on a group tile (the section above); the header and the group panel follow the type. The stored
   name is now the id, which never parses as a 1:1, so the next boot reads a group.
 - **The boot merge of crossed 1:1 pairs** (`mergeDirectConversationDuplicates`) found its candidates

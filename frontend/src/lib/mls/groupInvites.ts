@@ -4,10 +4,13 @@ import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 
 /** Shareable invite links for MLS group chats (server only queues a pending add; members do the crypto). */
 
+/**
+ * What `GET mls/group-invites/:token` answers. NO NAME (sealed names, slice C): the server knows
+ * none - a card reads it from the link's `#fragment` (`groupInviteName.ts`).
+ */
 export interface GroupInvitePreview {
   valid: boolean;
   groupId: string | null;
-  groupName: string | null;
 }
 
 /** Creates a shareable invite-link token for a group (caller must be a member). */
@@ -27,7 +30,7 @@ export async function createGroupInvite(
   return res.json() as Promise<{ token: string }>;
 }
 
-/** Previews a group invite (group name) before joining. */
+/** Previews a group invite (its validity) before joining. */
 export async function getGroupInvitePreview(token: string): Promise<GroupInvitePreview> {
   const res = await apiFetch(`${deliveryUrl()}/api/mls/group-invites/${encodeURIComponent(token)}`);
   if (!res.ok) throw await refusalFromResponse(res, 'Invite lookup failed');
