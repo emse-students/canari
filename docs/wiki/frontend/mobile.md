@@ -974,7 +974,7 @@ one" - the Rust plugin holds it for the life of the process - so the four cold-s
 (immediately, then 250/750/2000 ms) must be deduplicated. The guard was a module variable, which a
 WebView reload wipes, so a reload replayed a launch url fifteen minutes old and yanked the user into
 whatever it pointed at. `$lib/mobile/deepLinkClaims.ts` moved it to `sessionStorage`, whose lifetime
-is exactly the WebView's: **"module variable" is a LIFETIME, not a detail, and it must be chosen
+is the WebView's (on Android a recreated activity makes a NEW WebView inside the SAME process, so there the process-scoped claim below decides): **"module variable" is a LIFETIME, not a detail, and it must be chosen
 against the event the state has to survive.**
 
 **Verified on hardware 2026-08-11**, with the reproduction kept because it is what makes the pass
@@ -1514,6 +1514,41 @@ right answer for a given install, and **the app has to work it out at runtime**.
 
 `android.yml` must therefore keep attaching the APK to every GitHub release - it is the only
 update path sideload users have.
+
+
+#### A recreated activity replayed the consumed sign-in callback (2026-12-07)
+
+**Seen** on the Mi 9T, `1.9.0-alpha.7`: changing the system text size recreates `MainActivity`
+(`fontScale` and `density` are not in the manifest `configChanges`), and the new page showed "Echec de
+la connexion" (`auth_callback_exchange_failed`). Cause, measured over CDP: the deep-link plugin keeps
+`currentUrl` for the PROCESS, `hooks.client.ts` re-reads it (`getCurrent()`) at start, and the guard
+in `deepLinkClaims.ts` lived in `sessionStorage`, which is EMPTY in the new WebView - so the morning's
+callback URL was claimed again, `goto`'d, and its exchange failed on a spent state. Not the cause: the
+activity intent (`MAIN`), WebView state restore, history (the callback page already uses `replace`).
+
+**Fix, three parts, no timer.**
+
+- **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
+  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
+  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws is logged with
+  `console.error` and the local claim stands. The URL is never logged.
+- **A spent callback is typed, not guessed.** `handleOidcCallback` throws
+  `OidcSignInError('no-sign-in-pending')` when no state is saved (a different state stays the CSRF
+  error). The page, on that failure WITH a saved identity (`currentUserId()`), leaves to
+  `getOidcReturnTo` and draws nothing; with no identity it shows the new
+  `auth_oidc_no_sign_in_pending` sentence. Classified at the throw, never on message text.
+- **The bridge no longer asks a destroyed WebView.** The vendored wry (`patches/wry`) records
+  `RustWebView.destroy()` in `isDestroyed`, and `Ipc` drops, with a `Log.w`, a message arriving after
+  it, instead of calling `WebView.getUrl` (the `cr_AwContents` stack). Guard:
+  `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
+
+**Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
+for these two settings; any other recreation (locale, process death with
+restore) would replay the same way. And a declared change means the app must re-layout itself, which
+Compose-less WebView text scaling already does through the system. The defect was the replay, so the
+replay is fixed where it starts.
+
+**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
 
 ### The install-source probe
 
@@ -4457,6 +4492,25 @@ when the user opened the conversation.
   Every post of the line and every withdrawal goes through `WakeLineShade` under `HeldStore.LOCK`, so
   a failure never held cannot post between a replay reading the shade and cancelling it
   (`WakeLineShadeTest` races it on threads, and fails without the lock).
+- **The not-loaded notice is an ANNOUNCEMENT of its queue row (2026-12-07, Mi 9T, `1.9.0-alpha.7`).**
+  A wake the network refused knew nothing but `queuedMessageId`, drew the notice (id 9995) WITH sound,
+  then the app opened and its socket delivered the same message with sound again: one message
+  alerted twice. The identity both paths know is the queue row id (the page's `frameId` is the same
+  string). `showWakeUnavailableNotification` writes it to a durable set (`canari_alerted_messages`,
+  key `wakes`, cap 128) only when it alerted (a silent notice announced nothing). The page hands the
+  row id with each announced message (`<at>:<serverAt>:<sender>:<queuedId>`), and
+  `AlertedMessage.coveredByNotice` marks the ones a notice announced: a banner whose messages are all
+  covered posts the real line SILENTLY (still posted, the text must replace the notice), a catch-up
+  still alerts for the earlier messages no notice covered, and the rows are forgotten once posted.
+  No timer, nothing lost on a process kill. `AlertedMessageTest` fails without it.
+- **The app's read settles the held wake of the same row.** After the notify,
+  `HeldFrameWorker.settleWakesRead` settles every held wake whose `frameKey` is among the announced
+  row ids, so `handBack` and `takenOverByApp` no longer keep a frame the app has read. Rows the page
+  reads without drawing a banner are still settled by the replay's `gone` answer, as before.
+  **Not closed:** a held wake's own replay that draws the real message may still alert (the notice's
+  set is not read there). **iOS** has the same hole (the NSE's refused fetch alerts, the page's
+  claim is keyed conv:sender:at, which the wake does not know) and it is not a symmetric edit: left
+  unchanged, the page already sends the field and the Swift ledger ignores it.
 - **Ended by durable state, never a clock.** The server's row: `gone` ends it; a frame read without
   its ACK landing is refused for good (`CONSUMED`). A server still unreachable on the validated
   network the job waited for (WorkManager's `CONNECTED` requires a validated network) is NOT retried

@@ -188,17 +188,16 @@ published base names the current epoch of its group* in 33 of 33 hourly runs, an
 (the others found none); the table read zero pending rows of 1470 on 2026-10-09. The local `[KICK] Stale
 leaf` sighting stays as a reproduction pointer, not a defect.
 
-## A roster seat without a Welcome - the typed reason (prod, 2026-09-01)
+## A roster seat without a Welcome - the typed reason (prod, 2026-09-01; closed 2026-12-07)
 
 The inviter carries a typed reason per skipped KeyPackage (`SkippedKeyPackageReason`; mechanism in
 [chat-delivery](../services/chat-delivery.md#a-roster-seat-is-not-a-key-and-only-a-welcome-tells-the-two-apart)).
-The hourly `reportStrandedDeviceMemberships` still partitions on the queue because the reason lives only
-in the inviter's console. Closing it is a client-to-server write (endpoint plus a column or table keyed
-by device and group), i.e. a migration. Two facts to settle with it: the client CANNOT say last-resort vs
-one-time (the extension is unreadable on a refused package; the server, which chose the row, would have to
-record which it served), and the first `skipped` lines from real inviters say whether a spent OTK pool
-(the original hypothesis: all four of the peer's web devices showed 0 one-time packages) or a rejected
-package is the cause. Read those before designing the write.
+Since 2026-12-07 it reaches the server: the inviter posts it after the Add, the seat stores it
+(`skippedReason`, migration 063, additive) and the hourly `reportStrandedDeviceMemberships` prints a
+per-reason breakdown of the never-added seats. The client still CANNOT say last-resort vs one-time (the
+extension is unreadable on a refused package), so that split is not in the column. What is left is a
+reading, not a build: the first real breakdowns say whether a spent OTK pool (the original hypothesis:
+all four of the peer's web devices showed 0 one-time packages) or a rejected package is the cause.
 
 ## The placeholder and the MLS tree
 

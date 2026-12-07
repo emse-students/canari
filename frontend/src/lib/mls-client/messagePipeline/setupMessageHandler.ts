@@ -1617,6 +1617,11 @@ async function handleKnownGroup({
               ...envelope.options,
               serverTimestamp: deliveryMeta?.queuedCreatedAt,
               ...(authorship ? { authorship } : {}),
+              // HOW THE FRAME ARRIVED, said here where it is known: a frame that was not live is a
+              // catch-up's, and raises no per-message tone or notification downstream.
+              ...(deliveryMeta !== undefined && !isLiveDelivery(deliveryMeta)
+                ? { catchUp: true }
+                : {}),
               // The frame whose ack waits while this row is shown and not stored.
               ...(deliveryMeta?.queuedMessageId ? { frameId: deliveryMeta.queuedMessageId } : {}),
             });

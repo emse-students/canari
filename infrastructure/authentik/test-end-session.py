@@ -13,6 +13,8 @@ may pass between the sign-in and that leave, so:
   c. that no-return path, the `canari-passing-leave` flow, ends the authentik session AND sends the
      browser on to the school CAS's logout with no interactive stage, signed in or not - if a stage
      ever asks something there, a passing leave stops on it and the CAS stays signed in;
+  c2. the same for an Alumni sign-in, `canari-passing-leave-alumni`: it ends on Alumnforce's single
+     logout instead of the CAS's (the leave picks one by the source of the sign-in);
   d. that flow is NOT the brand's logout: `/flows/-/default/invalidation/` (/if/user/'s "Sign out", any
      application sending its people there) still resolves to `default-invalidation-flow`. With no
      brand flow, authentik takes the first invalidation flow by slug, which would be ours - and would
@@ -41,11 +43,13 @@ CANARI_SLUGS = ["canari", "canari-dev", "canari-local"]
 STATE = "passing-leave-probe"
 PASSING_LEAVE_FLOW = "canari-passing-leave"
 CAS_LOGOUT = "https://cas.emse.fr/cas/logout"
+ALUMNI_LEAVE_FLOW = "canari-passing-leave-alumni"
+ALUMNI_SLO = "https://mines-saint-etienne.org/sso/saml/sloservice"
 
 
-def run_passing_leave_flow(client):
+def run_passing_leave_flow(client, slug=PASSING_LEAVE_FLOW):
     """Drives the flow as its interface does (the executor API, redirects followed); the last answer."""
-    answer = client.get(f"/api/v3/flows/executor/{PASSING_LEAVE_FLOW}/?query=", follow=True)
+    answer = client.get(f"/api/v3/flows/executor/{slug}/?query=", follow=True)
     assert answer.status_code == 200, f"the flow executor answered {answer.status_code}"
     return answer.json()
 
@@ -144,6 +148,15 @@ try:
     assert anonymous.get("component") == "xak-flow-redirect", f"anonymous: {anonymous!r}"
     assert anonymous.get("to") == CAS_LOGOUT, f"anonymous: the flow goes to {anonymous.get('to')!r}"
     print(f"  {PASSING_LEAVE_FLOW}: with no session, still on to {CAS_LOGOUT}")
+
+    # c2. The Alumni sign-in's no-return path: the same, ending on Alumnforce's single logout.
+    alumni_client = signed_in_client(user, password)
+    assert signed_in_user(alumni_client) == USERNAME, "the probe could not sign in (Alumni flow)"
+    challenge = run_passing_leave_flow(alumni_client, ALUMNI_LEAVE_FLOW)
+    assert challenge.get("component") == "xak-flow-redirect", f"an interactive stage: {challenge!r}"
+    assert challenge.get("to") == ALUMNI_SLO, f"the Alumni flow goes to {challenge.get('to')!r}"
+    assert signed_in_user(alumni_client) is None, "the authentik session survived the Alumni flow"
+    print(f"  {ALUMNI_LEAVE_FLOW}: signed out, then on to {ALUMNI_SLO}")
 
     # d. The brand's logout is still authentik's own, for a person signed in and for nobody.
     for label, client in (

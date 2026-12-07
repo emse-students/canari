@@ -847,8 +847,8 @@ floor refuses them. The column still holds what older builds wrote, until slice 
 **Site:** `LiveSegmentsService.drainObjectStore`, run by `onApplicationBootstrap`
 (`apps/media-service/src/media/live-segments.service.ts`).
 **What it humours:** a media-service before live replays WP-R3 wrote live segments and posters into
-the backed-up object store (Garage) under `live/`; since WP-R3 they live on the `live_segments`
-volume ([live-replays](live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), and
+the backed-up object store (Garage) under `live/`; since WP-R3 they live outside it (a volume, then since
+slice 4 of the media-service gap the `garage-live` node) ([live-replays](live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)), and
 `StorageService` refuses a `live/` key. The segments of a live on air at that deploy stayed in Garage,
 where no purge and no reaper looks any more. Each boot deletes every live segment key of the object
 store (`live/<uuid>/<uuid>`, an allowlist: any other `live/` object is logged at WARN and kept) and

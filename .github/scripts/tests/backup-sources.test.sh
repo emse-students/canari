@@ -101,5 +101,38 @@ for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compo
   fi
 done
 
+echo "the live segments' own Garage node (slice 4) is never in a backup either"
+case " $mounted " in
+  *" garage_live_data "* | *" garage_live_meta "*) fail "it mounts the live node's volumes: every replay would be in the snapshots" ;;
+  *) pass "it never mounts garage_live_data or garage_live_meta" ;;
+esac
+if grep -rln --exclude='*.md' -e 'garage_live' -e 'garage-live' "$SRC" >/dev/null 2>&1; then
+  fail "a backup script names the live node: $(grep -rln --exclude='*.md' -e 'garage_live' -e 'garage-live' "$SRC" | tr '\n' ' ')"
+else
+  pass "no script of infrastructure/backup names the live node"
+fi
+for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compose.yml; do
+  file="$ROOT/infrastructure/$compose"
+  block="$(awk '/^  garage-live:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
+  if grep -q -- '- garage_live_data:/var/lib/garage/data' <<<"$block" &&
+    grep -q -- '- garage_live_meta:/var/lib/garage/meta' <<<"$block" &&
+    grep -q 'GARAGE_DEFAULT_BUCKET: canari-live$' <<<"$block"; then
+    pass "$compose: garage-live holds its own two volumes and the canari-live bucket"
+  else
+    fail "$compose: garage-live must mount garage_live_data and garage_live_meta and provision canari-live"
+  fi
+  if grep -q '^  garage_live_data:' "$file" && grep -q '^  garage_live_meta:' "$file"; then
+    pass "$compose: declares the live node's volumes"
+  else
+    fail "$compose: the live node's volumes are not declared"
+  fi
+  media="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
+  if grep -q 'GARAGE_LIVE_ENDPOINT: garage-live$' <<<"$media" && grep -q 'GARAGE_LIVE_BUCKET: canari-live$' <<<"$media"; then
+    pass "$compose: media-service points its live segments at garage-live"
+  else
+    fail "$compose: media-service must set GARAGE_LIVE_ENDPOINT=garage-live and GARAGE_LIVE_BUCKET=canari-live"
+  fi
+done
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

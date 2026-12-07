@@ -26,6 +26,12 @@ export type AnnouncedMessage = {
    * #4340, 2026-12-01).
    */
   serverAt?: number;
+  /**
+   * The queue row the message was decrypted from (`frameId`), absent when no queued frame produced
+   * it. The Android builder matches it against the rows a wake push's "could not be loaded" notice
+   * alerted for: that notice knows nothing else of the message (2026-12-07).
+   */
+  frameId?: string;
 };
 
 /** What the ledger answered for one banner (`claim_message_announcement`). */

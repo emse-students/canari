@@ -87,3 +87,44 @@ describe('a bulk Add some of whose devices the gate did not admit', () => {
     expect(result.welcome).toBe(WELCOME);
   });
 });
+
+describe('a bulk Add that skipped devices reports the typed reason to the server', () => {
+  const skipped = [{ deviceId: 'd-x', reason: 'expired' as const }];
+
+  /** A service whose Add skipped `skipped`, with a delivery stub recording the report. */
+  function skippingService(report: () => Promise<boolean>) {
+    const reportSkippedKeyPackages = vi.fn(report);
+    const c = service([], ['d-c']) as unknown as Record<string, unknown>;
+    c.runCommitTransaction = vi.fn(async () => ({
+      welcome: WELCOME,
+      ratchetTree: TREE,
+      addedDeviceIds: ['d-c'],
+      skipped,
+      notAdmitted: [],
+    }));
+    c.delivery = { reportSkippedKeyPackages };
+    return {
+      svc: c as unknown as { addMembersBulk: (g: string, d: unknown[]) => Promise<unknown> },
+      reportSkippedKeyPackages,
+    };
+  }
+
+  const devices = [{ keyPackage: new Uint8Array([3]), userId: 'u-c', deviceId: 'd-c' }];
+
+  it('hands the skipped list, typed, to the delivery client', async () => {
+    const { svc, reportSkippedKeyPackages } = skippingService(async () => true);
+    await svc.addMembersBulk(G, devices);
+    expect(reportSkippedKeyPackages).toHaveBeenCalledWith(G, skipped);
+  });
+
+  it('reports nothing when nothing was skipped', async () => {
+    const { svc, reportSkippedKeyPackages } = skippingService(async () => true);
+    (svc as unknown as Record<string, unknown>).runCommitTransaction = vi.fn(async () => ({
+      addedDeviceIds: ['d-c'],
+      skipped: [],
+      notAdmitted: [],
+    }));
+    await svc.addMembersBulk(G, devices);
+    expect(reportSkippedKeyPackages).not.toHaveBeenCalled();
+  });
+});

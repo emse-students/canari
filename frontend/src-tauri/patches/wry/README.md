@@ -20,8 +20,13 @@
 > every Android build (written there instead, it was lost for four months). A vendored fork: an
 > upstream release is rebased by hand, every hunk re-applied. **The fork can no longer simply be
 > deleted once a release carries the main-pipe hunks**: it stays, as a re-applied template patch, for
-> that Kotlin hunk. Guarded by `.github/scripts/tests/wry-main-pipe-patch.test.mjs` and
-> `.github/scripts/tests/android-keyboard-media-hook.test.mjs`. Why:
+> that Kotlin hunk. **Two more Kotlin hunks are PERMANENT** (2026-12-07): `RustWebView.kt` records `destroy()` in a
+> `@Volatile isDestroyed` (the property and the `override fun destroy()`, both marked `CANARI PATCH`) and `Ipc.kt` drops, with a log
+> line, a message arriving from a destroyed WebView before it calls `requestUrl` - the WebView of a recreated
+> activity. Re-apply both on every rebase, and keep `gen/android/.../generated/Ipc.kt` and `RustWebView.kt` in step.
+> Guarded by `.github/scripts/tests/wry-main-pipe-patch.test.mjs`,
+> `.github/scripts/tests/android-keyboard-media-hook.test.mjs` and
+> `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`. Why:
 > `docs/wiki/frontend/mobile.md#wry-main-pipe-patch`.
 
 <p align="center"><img height="100" src="https://raw.githubusercontent.com/tauri-apps/wry/refs/heads/dev/.github/splash.png" alt="WRY Webview Rendering library" /></p>

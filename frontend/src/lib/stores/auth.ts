@@ -52,6 +52,8 @@ import {
 } from '$lib/stores/visitorSession';
 import {
   OIDC_ID_TOKEN_KEY,
+  OIDC_SIGNIN_VIA_ALUMNI_KEY,
+  signInViaAlumniEntry,
   carryPassingNotice,
   continueOwedPassingLeave,
   forgetOwedPassingLeave,
@@ -735,9 +737,17 @@ export async function startOidcLogin(
  * - `visitor-refused`: a passing-computer sign-in of an account this browser already keeps durably
  *   (review of #4427): the session the server just opened is ended, nothing local is touched, and the
  *   person is told to sign that account out first.
+ * - `no-sign-in-pending`: the callback names a `state` and this browsing context holds none, because
+ *   the sign-in it belongs to was already redeemed (the state is spent with the first exchange) or was
+ *   never started here. It is the shape of a REPLAYED callback: the page decides from the saved
+ *   identity whether that is a stale link or a sign-in already done.
  * The message is already localized; the callback page renders it on `instanceof`, never on its text.
  */
-export type OidcSignInFailure = 'verifier-lost' | 'code-refused' | 'visitor-refused';
+export type OidcSignInFailure =
+  | 'verifier-lost'
+  | 'code-refused'
+  | 'visitor-refused'
+  | 'no-sign-in-pending';
 
 /** A sign-in failure classified where it is known - see {@link OidcSignInFailure}. */
 export class OidcSignInError extends Error {
@@ -747,7 +757,9 @@ export class OidcSignInError extends Error {
         ? m.auth_oidc_verifier_lost()
         : failure === 'visitor-refused'
           ? m.auth_visitor_refused_durable()
-          : m.auth_oidc_code_refused()
+          : failure === 'no-sign-in-pending'
+            ? m.auth_oidc_no_sign_in_pending()
+            : m.auth_oidc_code_refused()
     );
     this.name = 'OidcSignInError';
   }
@@ -765,7 +777,8 @@ export class OidcSignInError extends Error {
  */
 async function refuseVisitorOnDurableBrowser(
   userId: string,
-  idToken: string | undefined
+  idToken: string | undefined,
+  viaAlumni: boolean | undefined
 ): Promise<void> {
   console.warn(
     `[VISITOR] passing sign-in refused: this browser keeps ${userId.slice(0, 8)} durably - ending the session just opened, nothing local touched`
@@ -774,7 +787,14 @@ async function refuseVisitorOnDurableBrowser(
   // passing ending (review of #4438): the leave is owed BEFORE the logout below, and the refusal's
   // sentence is carried to `/login` across it. The callback hands this sign-in's id_token; a refresh
   // has none, and the one kept here (this account's) serves as the hint.
-  if (idToken) await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
+  // The source is kept the same way: a sign-in callback (it has an id_token) says it, a refresh has
+  // none and must KEEP the one stored by the sign-in it continues, or the leave below would lose it.
+  if (idToken) {
+    await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
+    await rememberSignInSource(viaAlumni);
+  } else {
+    alog('visitor refused on a refresh: the stored sign-in source is kept as it is');
+  }
   owePassingLeave();
   carryPassingNotice('visitor-refused');
   try {
@@ -862,7 +882,15 @@ async function handleOidcCallbackUnderway(
   console.debug('[auth] handleOidcCallback isDesktop:', isTauriRuntime());
   const savedState = await getOidcEntry(OIDC_STATE_KEY);
   console.debug('[auth] savedState present:', !!savedState, 'matches:', savedState === state);
-  if (!savedState || savedState !== state) {
+  if (!savedState) {
+    // Typed at the throw: a spent or absent state is a replay, not an attack, and the callback page
+    // tells it from the mismatch below without reading a message.
+    console.warn(
+      '[auth] OIDC callback with no sign-in pending here - the state was spent or never held'
+    );
+    throw new OidcSignInError('no-sign-in-pending');
+  }
+  if (savedState !== state) {
     throw new Error('Invalid OIDC state - possible CSRF attack');
   }
   await removeOidcEntry(OIDC_STATE_KEY);
@@ -945,7 +973,7 @@ async function handleOidcCallbackUnderway(
 
   const data = (await res.json()) as SignedInSession;
   if (data.visitor === true && hasDurableLocalState(data.user.id)) {
-    await refuseVisitorOnDurableBrowser(data.user.id, data.id_token);
+    await refuseVisitorOnDurableBrowser(data.user.id, data.id_token, data.signin_via_alumni);
     leaveAfterPassingEnding();
     throw new OidcSignInError('visitor-refused');
   }
@@ -965,6 +993,12 @@ export interface SignedInSession {
   avatar_token?: string;
   /** MiConnect's id_token, kept for ONE use: the `id_token_hint` of the sign-out. */
   id_token?: string;
+  /**
+   * Whether THIS sign-in came through the Alumni SAML source (MiConnect claim `signin_via_alumni`):
+   * a passing leave then ends on Alumnforce's single logout instead of the CAS logout. ABSENT when
+   * MiConnect did not say - see {@link rememberSignInSource}.
+   */
+  signin_via_alumni?: boolean;
   /**
    * The account's school address (MiConnect claim `school_mail`), handed to this device ONCE and
    * stored nowhere on the server, which keeps only its class - see {@link schoolMailAddress}.
@@ -1047,9 +1081,11 @@ async function adoptSignedInSession(
   markRestoreAttempted();
   if (via === 'miconnect') {
     await rememberMiconnectIdToken(data.id_token);
+    await rememberSignInSource(data.signin_via_alumni);
     await rememberSchoolMail(data.school_mail, data.no_school_mail === true);
   } else {
     await removeOidcEntry(OIDC_ID_TOKEN_KEY);
+    await removeOidcEntry(OIDC_SIGNIN_VIA_ALUMNI_KEY);
     await forgetSchoolMail();
     alog(
       'restored session: no MiConnect id_token nor school address, by construction - the sign-out will not end MiConnect, and the mail sign-in will not be prefilled'
@@ -1193,6 +1229,26 @@ async function rememberMiconnectIdToken(idToken: string | undefined): Promise<vo
   awarn('login✓ but no id_token in the response - the sign-out will NOT end the MiConnect session');
 }
 
+/**
+ * Keeps which source THIS sign-in came through, beside the id_token, until the leave (or the next
+ * sign-in) takes it: a passing leave ends on Alumnforce's single logout for an Alumni sign-in and on
+ * the CAS logout otherwise ({@link owePassingLeave} copies it into the owed marker before the reset
+ * erases the profile). An answer the server did not give REPLACES the previous one with nothing -
+ * a stale answer from another sign-in would pick the wrong hop - and is said at warn; the leave
+ * accuses it again when it finds none.
+ */
+async function rememberSignInSource(viaAlumni: boolean | undefined): Promise<void> {
+  if (typeof viaAlumni === 'boolean') {
+    alog(`sign-in source kept: ${viaAlumni ? 'Alumni' : 'not Alumni'}`);
+    await setOidcEntry(OIDC_SIGNIN_VIA_ALUMNI_KEY, signInViaAlumniEntry(viaAlumni));
+    return;
+  }
+  awarn(
+    'login✓ but no signin_via_alumni in the response - a passing leave will end on the CAS only'
+  );
+  await removeOidcEntry(OIDC_SIGNIN_VIA_ALUMNI_KEY);
+}
+
 /** What a sign-out the USER chose does with the MiConnect session - see {@link leaveSignedOut}. */
 export type MiconnectSignOutPlan =
   /** Web and desktop: the document goes to end-session, which sends it back to `/login`. */
@@ -1285,6 +1341,7 @@ export async function leaveSignedOut(): Promise<void> {
   if (leaveAfterPassingEnding()) return;
   const idToken = await getOidcEntry(OIDC_ID_TOKEN_KEY);
   await removeOidcEntry(OIDC_ID_TOKEN_KEY);
+  await removeOidcEntry(OIDC_SIGNIN_VIA_ALUMNI_KEY);
   const [{ goto }, { resolve }] = await Promise.all([
     import('$app/navigation'),
     import('$app/paths'),
@@ -1776,7 +1833,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   if (data.visitor === true) {
     const passingSub = decodeTokenClaims(data.access_token)?.sub ?? null;
     if (passingSub && hasDurableLocalState(passingSub)) {
-      await refuseVisitorOnDurableBrowser(passingSub, undefined);
+      await refuseVisitorOnDurableBrowser(passingSub, undefined, undefined);
       _accessToken = null;
       clearWsSessionCookie();
       _refreshCredentialProvenDead = true;

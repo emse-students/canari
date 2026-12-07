@@ -37,7 +37,7 @@ export interface StoredObject {
 
 /**
  * The key prefix of every live segment, and the one prefix this store REFUSES to write: the sealed
- * segments of lives live in `LiveSegmentStore` (the `live_segments` volume) because this store is
+ * segments of lives live in `LiveSegmentStore` (the `garage-live` node) because this store is
  * backed up and they must never be (live replays WP-R3, docs/wiki/live-replays.md, D2). Declared
  * here, the module both live files import, so the three uses are one value.
  */
