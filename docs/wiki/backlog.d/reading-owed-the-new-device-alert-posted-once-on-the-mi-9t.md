@@ -1,6 +1,6 @@
-## P2 - reading owed: the new-device alert posted once on the Mi 9T (2026-11-01)
+## Reading owed - Reading owed: the new-device alert posted once on the Mi 9T (2026-11-01)
 
-target: 1.9.1
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

@@ -1,6 +1,6 @@
-## P3 - reading owed: a photo sent as a reply has no frame, and its quote shows a thumbnail
+## Reading owed - Reading owed: a photo sent as a reply has no frame, and its quote shows a thumbnail
 
-target: 1.10.0
+target: 1.9.0
 
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

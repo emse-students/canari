@@ -1,4 +1,4 @@
-## The universal search - one bar for the whole app (owner, 2026-11-26)
+## Reading owed - The universal search - one bar for the whole app (owner, 2026-11-26)
 
 target: 1.9.0
 

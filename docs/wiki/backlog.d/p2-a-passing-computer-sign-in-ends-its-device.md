@@ -1,6 +1,6 @@
-## P2 - a passing-computer web sign-in ends its device, so one-off visits stop minting orphans
+## Reading owed - A passing-computer web sign-in ends its device, so one-off visits stop minting orphans
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

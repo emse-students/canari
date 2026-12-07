@@ -1,6 +1,6 @@
-## P2 - a call that never paired, and a ring for a call already hung up (2026-10-20)
+## Reading owed - A call that never paired, and a ring for a call already hung up (2026-10-20)
 
-target: 1.9.1
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

@@ -1,4 +1,4 @@
-## P3 - Reading owed - a start command pending at a Recents swipe resumes the mail watch (`ResumeLost`)
+## Reading owed - A start command pending at a Recents swipe resumes the mail watch (`ResumeLost`)
 
 target: 1.9.0
 

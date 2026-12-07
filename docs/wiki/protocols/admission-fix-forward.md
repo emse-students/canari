@@ -4,7 +4,7 @@
 shipped and the owner disarmed on 2026-10-31: a group conversation refusing an external commit by a
 user who holds no leaf in its tree. The mechanism as it stands today (the verdict, the count, the
 member-side card) is on [mls-protocol](mls-protocol.md#who-admits-a-new-person-2026-10-23); the
-plan's entries are [the fix-forward](../backlog.d/p1-the-admission-rule-fix-forward.md) and the
+plan's entries are [the fix-forward](admission-fix-forward.md) and the
 later slices it links. This page is the only copy of the order and of the gate.
 
 ## The end state

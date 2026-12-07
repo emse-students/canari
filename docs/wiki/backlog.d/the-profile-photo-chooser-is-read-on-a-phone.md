@@ -1,6 +1,6 @@
-## P2 - the profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
+## Reading owed - The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
 
-target: 1.9.1
+target: 1.9.0
 
 Built 2026-12-06 ([core-service](../services/core-service.md#the-avatar-choice-owner-2026-12-06)): the
 camera on the own profile opens "Choisir sur MiGallery" (MiGallery's own picker) and "Aucune photo".

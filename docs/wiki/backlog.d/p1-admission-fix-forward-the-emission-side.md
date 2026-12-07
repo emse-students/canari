@@ -1,6 +1,6 @@
 ## P1 - the admission fix-forward, slice 3: a user holding no leaf asks a member instead of entering a group conversation alone
 
-target: 1.9.0
+target: 1.9.1
 
 _2026-12-05: moved to 1.9.0 when 1.8.6 and 1.8.7 shipped._
 
@@ -40,7 +40,7 @@ member must add them; an Android phone still woken refuses it before the lock an
   with why a read four days after `1.8.4` is still the baseline.
 
 Slice 3 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order),
-planned 2026-11-25. **Waited on slice 2's floor** ([the fix-forward](p1-the-admission-rule-fix-forward.md),
+planned 2026-11-25. **Waited on slice 2's floor** ([the fix-forward](../protocols/admission-fix-forward.md),
 `1.8.1`): before every client allowed to connect raises the member-side card, an asker would wait for
 ever. **Met 2026-11-29**: the floor reads `1.8.3`, and slice 2 first shipped in `1.7.1`.
 

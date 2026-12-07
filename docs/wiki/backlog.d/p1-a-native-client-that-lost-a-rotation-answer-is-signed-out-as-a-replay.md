@@ -1,4 +1,4 @@
-## P1 - a native client that lost the answer of its last rotation is signed out as a replay, hours later (production, 2026-12-02)
+## Reading owed - A native client that lost the answer of its last rotation is signed out as a replay, hours later (production, 2026-12-02)
 
 target: 1.9.0
 

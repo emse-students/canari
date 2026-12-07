@@ -1,6 +1,6 @@
-## P2 - a new device's restore is paced by one member device adding it group by group
+## Reading owed - A new device's restore is paced by one member device adding it group by group
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 
