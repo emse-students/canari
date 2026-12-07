@@ -148,7 +148,7 @@ and one inline script, `prefers-color-scheme`, real links and buttons, a status 
   (harmless, see the header list above).
 - **The client guard is LOAD-BEARING** (`lib/mobile/inAppBrowserGuard.ts`): it is what stands
   wherever the server's answer was skipped - `@app_shell` (nginx's shell while `frontend-ssr` is
-  down), and dev's Cloudflare cache until the bypass rule below exists (a page cached for a real
+  down), and dev's Cloudflare cache, where the owner declined the bypass rule (a page cached for a real
   browser, or filled by a link-preview fetch, served to an in-app browser). Reaching it accuses that
   path, so it logs at **warn**. The root `load` asks it FIRST and returns - no silent refresh, no
   redirect to login - so the address it captures is the one the visitor was sent; the root layout
@@ -233,25 +233,17 @@ The step, in one window, by the lead:
    compose file back, then `docker compose up -d --no-deps server` (it takes `AUTHENTIK_PUBLISH`
    again), then `deploy-stack.sh health --project <stack>`.
 
-### Dev's Cloudflare cache - the owner's one-off rule
+### Dev's Cloudflare cache - the rule the owner declined (2026-12-07)
 
 Cloudflare's cache does not key on `User-Agent`, and dev's pages are cached 60 s, so a page cached
-for a real browser would be served to an in-app browser for up to a minute. One Cache Rule on the
-`canari-emse.fr` zone closes it (the project's token cannot read or write rulesets):
+for a real browser can be served to an in-app browser for up to a minute. A Cache Rule on the
+`canari-emse.fr` zone (bypass the cache when the User-Agent carries a Meta app marker) would close it;
+the owner declined it ([decisions](../decisions/owner-decisions-of-2026-12-07.md)), so on dev the
+client guard above is what stands, logging at warn. Production is not behind Cloudflare.
 
-- Dashboard: `canari-emse.fr` -> Caching -> Cache Rules -> Create rule.
-- Name: `Meta in-app browsers bypass the cache`.
-- Expression (Edit expression):
-  `(http.user_agent contains "FBAN/") or (http.user_agent contains "FBAV/") or (http.user_agent contains "FB_IAB/") or (http.user_agent contains "FBIOS") or (http.user_agent contains "Instagram ") or (http.user_agent contains "Barcelona ")`
-- Cache eligibility: **Bypass cache**.
-- Order: **last** (below the rule that makes pages eligible): among Cache Rules a later match
-  overrides an earlier one.
-- Check: `curl -sI -A "<a Messenger fixture>" -H 'Sec-Fetch-Dest: document' https://dev.canari-emse.fr/`
-  answers `cf-cache-status: BYPASS` (or `DYNAMIC`) and `cache-control: no-store`.
+## 4. The phone readings (closed by the owner, 2026-12-07)
 
-## 4. What the owner reads on his phone
-
-For each of Messenger, Facebook, Instagram and Threads, on the iPhone (iOS 17+, and 16 if one is at
+The owner took these as OK on 2026-12-07 and no reading is owed. The list stays as the checklist for a later regression. For each of Messenger, Facebook, Instagram and Threads, on the iPhone (iOS 17+, and 16 if one is at
 hand) and on Android, open a link to a page of the pre-release (dev) and to MiConnect, sent in a
 conversation or a post:
 
