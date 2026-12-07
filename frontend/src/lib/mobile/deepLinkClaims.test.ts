@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createDeepLinkClaims } from './deepLinkClaims';
 
@@ -80,5 +80,50 @@ describe('deepLinkClaims', () => {
     claims.reset();
     expect(claims.claim(URL_A)).toBe(true);
     expect(storage.raw.get('canari:deeplink:handled')).toBe(URL_A);
+  });
+
+  describe('the process-scoped claim of an Android activity that was recreated', () => {
+    /** A native claim: a Set that outlives every fake WebView below, as the process does. */
+    function nativeClaim() {
+      const seen = new Set<string>();
+      return { seen, claim: (url: string) => !seen.has(url) && !!seen.add(url) };
+    }
+    const CALLBACK = 'fr.emse.canari://callback?code=spent&state=s';
+
+    it('refuses a launch URL a previous WebView of this process already acted on', () => {
+      const bridge = nativeClaim();
+      // Morning: the first WebView takes the sign-in callback.
+      expect(createDeepLinkClaims(fakeStorage(), () => bridge).claim(CALLBACK)).toBe(true);
+      // A text-size change: a NEW WebView, an EMPTY sessionStorage, the same plugin answer.
+      const recreated = createDeepLinkClaims(fakeStorage(), () => bridge);
+      expect(recreated.claim(CALLBACK)).toBe(false);
+    });
+
+    it('still lets a different link through, and refuses it again in the next WebView', () => {
+      const bridge = nativeClaim();
+      createDeepLinkClaims(fakeStorage(), () => bridge).claim(CALLBACK);
+      const second = createDeepLinkClaims(fakeStorage(), () => bridge);
+      expect(second.claim(URL_A)).toBe(true);
+      expect(createDeepLinkClaims(fakeStorage(), () => bridge).claim(URL_A)).toBe(false);
+    });
+
+    it('accuses a bridge that throws and falls back to the WebView-local claim', () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const claims = createDeepLinkClaims(fakeStorage(), () => ({
+        claim: () => {
+          throw new Error('bridge gone');
+        },
+      }));
+      expect(claims.claim(URL_A)).toBe(true);
+      expect(claims.claim(URL_A)).toBe(false);
+      expect(error).toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('asks no bridge where there is none (iOS, desktop, web)', () => {
+      const claims = createDeepLinkClaims(fakeStorage(), () => null);
+      expect(claims.claim(URL_A)).toBe(true);
+      expect(claims.claim(URL_A)).toBe(false);
+    });
   });
 });

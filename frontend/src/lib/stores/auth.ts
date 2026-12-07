@@ -735,9 +735,17 @@ export async function startOidcLogin(
  * - `visitor-refused`: a passing-computer sign-in of an account this browser already keeps durably
  *   (review of #4427): the session the server just opened is ended, nothing local is touched, and the
  *   person is told to sign that account out first.
+ * - `no-sign-in-pending`: the callback names a `state` and this browsing context holds none, because
+ *   the sign-in it belongs to was already redeemed (the state is spent with the first exchange) or was
+ *   never started here. It is the shape of a REPLAYED callback: the page decides from the saved
+ *   identity whether that is a stale link or a sign-in already done.
  * The message is already localized; the callback page renders it on `instanceof`, never on its text.
  */
-export type OidcSignInFailure = 'verifier-lost' | 'code-refused' | 'visitor-refused';
+export type OidcSignInFailure =
+  | 'verifier-lost'
+  | 'code-refused'
+  | 'visitor-refused'
+  | 'no-sign-in-pending';
 
 /** A sign-in failure classified where it is known - see {@link OidcSignInFailure}. */
 export class OidcSignInError extends Error {
@@ -747,7 +755,9 @@ export class OidcSignInError extends Error {
         ? m.auth_oidc_verifier_lost()
         : failure === 'visitor-refused'
           ? m.auth_visitor_refused_durable()
-          : m.auth_oidc_code_refused()
+          : failure === 'no-sign-in-pending'
+            ? m.auth_oidc_no_sign_in_pending()
+            : m.auth_oidc_code_refused()
     );
     this.name = 'OidcSignInError';
   }
@@ -862,7 +872,15 @@ async function handleOidcCallbackUnderway(
   console.debug('[auth] handleOidcCallback isDesktop:', isTauriRuntime());
   const savedState = await getOidcEntry(OIDC_STATE_KEY);
   console.debug('[auth] savedState present:', !!savedState, 'matches:', savedState === state);
-  if (!savedState || savedState !== state) {
+  if (!savedState) {
+    // Typed at the throw: a spent or absent state is a replay, not an attack, and the callback page
+    // tells it from the mismatch below without reading a message.
+    console.warn(
+      '[auth] OIDC callback with no sign-in pending here - the state was spent or never held'
+    );
+    throw new OidcSignInError('no-sign-in-pending');
+  }
+  if (savedState !== state) {
     throw new Error('Invalid OIDC state - possible CSRF attack');
   }
   await removeOidcEntry(OIDC_STATE_KEY);

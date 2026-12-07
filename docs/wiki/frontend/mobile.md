@@ -974,7 +974,7 @@ one" - the Rust plugin holds it for the life of the process - so the four cold-s
 (immediately, then 250/750/2000 ms) must be deduplicated. The guard was a module variable, which a
 WebView reload wipes, so a reload replayed a launch url fifteen minutes old and yanked the user into
 whatever it pointed at. `$lib/mobile/deepLinkClaims.ts` moved it to `sessionStorage`, whose lifetime
-is exactly the WebView's: **"module variable" is a LIFETIME, not a detail, and it must be chosen
+is the WebView's (on Android a recreated activity makes a NEW WebView inside the SAME process, so there the process-scoped claim below decides): **"module variable" is a LIFETIME, not a detail, and it must be chosen
 against the event the state has to survive.**
 
 **Verified on hardware 2026-08-11**, with the reproduction kept because it is what makes the pass
@@ -1514,6 +1514,41 @@ right answer for a given install, and **the app has to work it out at runtime**.
 
 `android.yml` must therefore keep attaching the APK to every GitHub release - it is the only
 update path sideload users have.
+
+
+#### A recreated activity replayed the consumed sign-in callback (2026-12-07)
+
+**Seen** on the Mi 9T, `1.9.0-alpha.7`: changing the system text size recreates `MainActivity`
+(`fontScale` and `density` are not in the manifest `configChanges`), and the new page showed "Echec de
+la connexion" (`auth_callback_exchange_failed`). Cause, measured over CDP: the deep-link plugin keeps
+`currentUrl` for the PROCESS, `hooks.client.ts` re-reads it (`getCurrent()`) at start, and the guard
+in `deepLinkClaims.ts` lived in `sessionStorage`, which is EMPTY in the new WebView - so the morning's
+callback URL was claimed again, `goto`'d, and its exchange failed on a spent state. Not the cause: the
+activity intent (`MAIN`), WebView state restore, history (the callback page already uses `replace`).
+
+**Fix, two halves, no timer.**
+
+- **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
+  companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
+  `deepLinkClaims.ts` asks it after its WebView-local check. A bridge that throws is logged with
+  `console.error` and the local claim stands. The URL is never logged.
+- **A spent callback is typed, not guessed.** `handleOidcCallback` throws
+  `OidcSignInError('no-sign-in-pending')` when no state is saved (a different state stays the CSRF
+  error). The page, on that failure WITH a saved identity (`currentUserId()`), leaves to
+  `getOidcReturnTo` and draws nothing; with no identity it shows the new
+  `auth_oidc_no_sign_in_pending` sentence. Classified at the throw, never on message text.
+- **The bridge no longer asks a destroyed WebView.** The vendored wry (`patches/wry`) records
+  `RustWebView.destroy()` in `isDestroyed`, and `Ipc` drops, with a `Log.w`, a message arriving after
+  it, instead of calling `WebView.getUrl` (the `cr_AwContents` stack). Guard:
+  `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
+
+**Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
+for these two settings; any other recreation (locale, night mode on some OEMs, process death with
+restore) would replay the same way. And a declared change means the app must re-layout itself, which
+Compose-less WebView text scaling already does through the system. The defect was the replay, so the
+replay is fixed where it starts.
+
+**Reading owed:** [the reading](../backlog.d/reading-owed-a-recreated-activity-keeps-the-session-and-shows-no-failure.md).
 
 ### The install-source probe
 

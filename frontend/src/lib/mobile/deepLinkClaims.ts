@@ -22,6 +22,16 @@
  * THE LIVE `onOpenUrl` PATH WRITES THE SAME CLAIM, without being gated by it. A tap on a
  * backgrounded app is delivered there AND is what `getCurrent()` answers on the resume right after,
  * so the re-read must know it was already acted on (measured twice per tap, Mi 9T, 2026-10-01).
+ *
+ * ON ANDROID THE BOUNDARY IS THE PROCESS, NOT THE WEBVIEW (Mi 9T, 2026-12-07). The paragraph above
+ * said "a new WebView is the same boundary as the plugin's `currentUrl`", and it is not: a text-size
+ * or display-size change recreates the ACTIVITY (`fontScale` and `density` are not in
+ * `configChanges`), which builds a new WebView with an empty `sessionStorage` while the plugin keeps
+ * answering the morning's `fr.emse.canari://callback?code=...`. The empty storage let it through, the
+ * callback page was routed to again, and a signed-in app showed "the sign-in failed". So on Android the
+ * claim is ALSO taken in native memory (`window.canariDeepLink`, `MainActivity`), which outlives every
+ * WebView and dies with the process exactly like `currentUrl`. `sessionStorage` stays the claim
+ * everywhere else (iOS and desktop never recreate the WebView under a running process).
  */
 
 const STORAGE_KEY = 'canari:deeplink:handled';
@@ -42,6 +52,17 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+/** The Android bridge (`MainActivity.DeepLinkBridge`): the claim a process keeps across WebViews. */
+export interface NativeLaunchClaim {
+  claim(url: string): boolean;
+}
+
+/** The bridge when this WebView has one (Android), else null. */
+function nativeLaunchClaim(): NativeLaunchClaim | null {
+  const bridge = (globalThis as { canariDeepLink?: NativeLaunchClaim }).canariDeepLink;
+  return bridge && typeof bridge.claim === 'function' ? bridge : null;
+}
+
 export interface DeepLinkClaims {
   /**
    * Claims `url` for this session. Returns `true` the first time it is seen and `false` for every
@@ -58,7 +79,10 @@ export interface DeepLinkClaims {
  * The in-memory mirror is not redundant with the storage: it keeps the guard working when storage
  * is denied, and it makes a claim survive a `sessionStorage` write that silently fails on quota.
  */
-export function createDeepLinkClaims(store: Storage | null = safeSessionStorage()): DeepLinkClaims {
+export function createDeepLinkClaims(
+  store: Storage | null = safeSessionStorage(),
+  native: () => NativeLaunchClaim | null = nativeLaunchClaim
+): DeepLinkClaims {
   let memo: string | null = null;
 
   const read = (): string | null => {
@@ -78,6 +102,23 @@ export function createDeepLinkClaims(store: Storage | null = safeSessionStorage(
         store?.setItem(STORAGE_KEY, url);
       } catch {
         // Memory-only from here; the guard still holds until the next reload.
+      }
+      // The process-scoped claim, asked AFTER the local one is recorded so a refusal here is also
+      // remembered by this WebView. A bridge that throws is accused and treated as no claim held:
+      // the local guard above already decided, and a replay is the lesser harm than a lost link.
+      try {
+        const bridge = native();
+        if (bridge && !bridge.claim(url)) {
+          console.log(
+            '[deeplink] launch URL already acted on earlier in this process (the activity was recreated), ignoring the replay'
+          );
+          return false;
+        }
+      } catch (err) {
+        console.error(
+          '[deeplink] the native launch-URL claim failed, using this WebView only:',
+          err
+        );
       }
       return true;
     },

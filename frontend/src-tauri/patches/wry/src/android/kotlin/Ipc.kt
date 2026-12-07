@@ -19,6 +19,13 @@ class Ipc(val webView: RustWebView, val webViewClient: RustWebViewClient) {
                 // getData throws on ArrayBuffer payloads.
                 val body = try { message.data } catch (e: IllegalStateException) { null }
                 body?.let { m ->
+                    // CANARI PATCH: a message from a WebView that is already destroyed has no page to
+                    // answer and no URL to read (calling WebView.getUrl on it logs a cr_AwContents
+                    // stack), so it is dropped, and said once per message.
+                    if (webView.isDestroyed) {
+                        android.util.Log.w("Ipc", "message from a destroyed WebView dropped (the activity was recreated)")
+                        return@let
+                    }
                     val url = requestUrl(sourceOrigin, isMainFrame)
                     // Keep the UI thread available for handlers that wait on the main pipe.
                     // TODO: call the handler on the UI thread once WebView methods called from IPC handlers no longer wait on it,

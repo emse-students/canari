@@ -169,6 +169,23 @@ describe('PKCE on the MiConnect sign-in', () => {
     warn.mockRestore();
   });
 
+  it('types a callback whose state is already spent, and never posts it', async () => {
+    await startOidcLogin('/chat');
+    const state = openedAuthorizeUrl().searchParams.get('state')!;
+    await callbackBody(state);
+    // The replay: the same callback again, once the first exchange spent the state.
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) => new Response('{}', { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const err = await handleOidcCallback('code', state).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OidcSignInError);
+    expect((err as OidcSignInError).failure).toBe('no-sign-in-pending');
+    expect(fetchMock).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('still posts an unchallenged code from any context, and clears a stale mark', async () => {
     env.oidcPkce = false;
     localStorage.setItem(CHALLENGED_KEY, 'S256');
