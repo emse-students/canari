@@ -46,7 +46,7 @@ export interface ListingHoldInput {
 export type ListingGateAnswer = 'idle' | 'hold-announce' | 'hold' | 'start';
 
 /** The pure rule, before the latch: whether this landing still waits for its screen. */
-export function communityListingHeldForLanding(
+function communityListingHeldForLanding(
   input: Omit<ListingHoldInput, 'listingMayStart' | 'landing'>
 ): boolean {
   if (input.pendingTarget === null) return false;
