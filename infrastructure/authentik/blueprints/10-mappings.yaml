@@ -223,12 +223,25 @@ entries:
         if authenticated is None:
             ak_logger.warning("miconnect-claim-signin-source: the token names no session, the source of this sign-in is unknown")
             return {"signin_via_alumni": None}
+        # The browser session is read through authentik's OWN session store (the one every request
+        # uses), never through the model's `get_decoded()`, which raises on 2026.11 (measured in CI,
+        # 2026-12-07). A session the store cannot find (expired, superseded) is UNKNOWN, not false.
+        import traceback
+        from authentik.core.sessions import SessionStore
         try:
-            stamp = authenticated.session.get_decoded().get("canari_signin_source")
+            store = SessionStore(session_key=authenticated.session_id)
+            data = store.load()
+            if store.session_key is None:
+                ak_logger.warning("miconnect-claim-signin-source: the session of the token is gone, the source of this sign-in is unknown")
+                return {"signin_via_alumni": None}
+            stamp = data.get("canari_signin_source")
+            owner = str(grant.user.pk)
         except Exception as exc:
-            ak_logger.warning("miconnect-claim-signin-source: the session could not be read, the source of this sign-in is unknown", exc=str(exc))
+            ak_logger.warning("miconnect-claim-signin-source: the session could not be read, the source of this sign-in is unknown", exc=str(exc), exc_type=type(exc).__name__, trace=traceback.format_exc())
             return {"signin_via_alumni": None}
-        return {"signin_via_alumni": stamp == "alumni"}
+        # The stamp names the ACCOUNT the Alumni flow signed in: one left in a session by a refused
+        # login, or by a person who left, never reads as the next person's sign-in.
+        return {"signin_via_alumni": stamp == "alumni:" + owner}
       scope_name: "profile"
       description: "Says whether this sign-in came through the Alumni account"
   # THE SCHOOL ADDRESS, FOR CANARI'S MAIL CLIENT ONLY (owner, 2026-11-27;

@@ -399,10 +399,21 @@ entries:
     attrs:
       execution_logging: false
       expression: |-
-        source = request.context.get("source")
-        if source is not None and getattr(source, "slug", None) == "alumni":
-            request.http_request.session["canari_signin_source"] = "alumni"
-            ak_logger.info("miconnect-stamp-alumni-sign-in: this session is stamped as an Alumni sign-in")
+        # Never raises, always passes: an error here must not drop the login stage from the Alumni
+        # flows (the sign-in would end on the sign-in page), it only leaves the source unknown.
+        try:
+            source = request.context.get("source")
+            pending = request.context.get("pending_user")
+            if source is not None and getattr(source, "slug", None) == "alumni":
+                if pending is None or getattr(pending, "pk", None) is None:
+                    ak_logger.warning("miconnect-stamp-alumni-sign-in: an Alumni sign-in with no pending user, nothing stamped (the source will read as unknown or CAS)")
+                else:
+                    # The stamp names the account it signs in: a stamp left by a refused login or by
+                    # someone who left never reads as the next person's (the mapping compares it).
+                    request.http_request.session["canari_signin_source"] = "alumni:" + str(pending.pk)
+                    ak_logger.info("miconnect-stamp-alumni-sign-in: this session is stamped as an Alumni sign-in")
+        except Exception as exc:
+            ak_logger.error("miconnect-stamp-alumni-sign-in: could not stamp, the leave will not know the source", exc=str(exc), exc_type=type(exc).__name__)
         return True
   - model: authentik_flows.flowstagebinding
     identifiers:

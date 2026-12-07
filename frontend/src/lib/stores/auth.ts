@@ -777,8 +777,14 @@ async function refuseVisitorOnDurableBrowser(
   // passing ending (review of #4438): the leave is owed BEFORE the logout below, and the refusal's
   // sentence is carried to `/login` across it. The callback hands this sign-in's id_token; a refresh
   // has none, and the one kept here (this account's) serves as the hint.
-  if (idToken) await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
-  await rememberSignInSource(viaAlumni);
+  // The source is kept the same way: a sign-in callback (it has an id_token) says it, a refresh has
+  // none and must KEEP the one stored by the sign-in it continues, or the leave below would lose it.
+  if (idToken) {
+    await setOidcEntry(OIDC_ID_TOKEN_KEY, idToken);
+    await rememberSignInSource(viaAlumni);
+  } else {
+    alog('visitor refused on a refresh: the stored sign-in source is kept as it is');
+  }
   owePassingLeave();
   carryPassingNotice('visitor-refused');
   try {

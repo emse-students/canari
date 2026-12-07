@@ -327,11 +327,16 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
   1. **Born** in authentik: the expression policy `miconnect-stamp-alumni-sign-in` (`20-enrollment.yaml`),
      bound to the `miconnect-login` stage of BOTH flows an Alumni sign-in ends in
      (`miconnect-alumni-authentication` and the shared `miconnect-enrollment`), writes
-     `canari_signin_source = "alumni"` into the browser session when the plan context's `source` is
-     the `alumni` one. A CAS sign-in writes nothing.
+     `canari_signin_source = "alumni:<pk of the pending user>"` into the browser session when the plan
+     context's `source` is the `alumni` one. A CAS sign-in writes nothing. The stamp names the ACCOUNT
+     because it is written BEFORE the login stage and only a logout clears it: a login refused after
+     the stamp would otherwise leave it in an anonymous session for the next person's CAS sign-in. The
+     policy never raises and always passes (an error is logged, the source then reads as CAS).
   2. **Carried** by the scope mapping `miconnect-claim-signin-source` (`10-mappings.yaml`, the three
-     Canari providers): it reads the session the token was issued for and returns the userinfo claim
-     `signin_via_alumni` (true or false, or null when the session cannot be read - warned). core-service
+     Canari providers): it reads the session the token was issued for, through authentik's own `SessionStore` (the
+     model's `get_decoded()` raises on 2026.11), and returns the userinfo claim `signin_via_alumni`
+     (true only when the stamp names the token's own user; false otherwise; null when the session
+     cannot be read or is gone - warned, with the exception's type and trace). core-service
      (`readSignInViaAlumni`) hands it to the client in the sign-in response; an absent or non-boolean
      claim is accused `[SIGNIN_SOURCE_UNKNOWN]` and omitted. Nothing is stored server-side.
   3. **Kept** on the device (`canari_oidc_signin_via_alumni`, written by `rememberSignInSource`, replaced
@@ -341,11 +346,18 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
      flow `canari-passing-leave-alumni`); `false` and UNKNOWN end on the CAS. Unknown is accused by
      `owePassingLeave` and is the old behaviour, a leave that may leave the Alumni session open - never
      a guess from `alumni_linked` or the username.
-  Residual risks: the stamp relies on authentik session internals that no CI can pin without a real
-  sign-in through the Alumni source (the blueprint test proves the policy, the mapping and the token
-  path on a synthetic session), so the dev reading in
-  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) is the proof; `auth_visitor_alumni_hint`
-  stays until it passes.
+  Residual risks: (a) the blueprint test (`test-signin-source-claim.py`, part 2b) drives the REAL Alumni
+  authentication flow to its login stage and reads the claim with the very session it logged in, so
+  the stamp surviving `login()`'s `cycle_key` is proven; what no CI drives is Alumnforce's own SAML
+  round trip and its logout, so the dev reading in
+  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) stays, and
+  `auth_visitor_alumni_hint` with it until it passes. (b) The same account signing in through Alumni and
+  then through the CAS in the SAME browser session, with no sign-out between, still reads Alumni (the
+  stock CAS flow is not ours to stamp): a passing leave always signs out first. (c) **On the
+  Alumni-chose-CAS enrolment path** (`20-enrollment.yaml`, the `alumni_route = cas` branch of the
+  enrolment flow) the person leaves Alumnforce's session open while they sign in through the CAS; the
+  resulting sign-in is a CAS one, so its leave ends on the CAS hop and the Alumnforce session stays
+  open. Stated, not fixed: ending it would need a hop per source on one leave.
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.
