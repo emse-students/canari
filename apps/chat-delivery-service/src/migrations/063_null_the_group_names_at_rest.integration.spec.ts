@@ -3,7 +3,8 @@
 /**
  * MIGRATION 063 AGAINST A REAL POSTGRESQL (sealed names, slice D; docs/wiki/protocols/sealed-names.md):
  * `dm_groups.name` is NULLed for GROUPS only - never a DM's `self::peer` key, never a legacy 1:1
- * flagged as a group whose name still looks like that key (counted and left alone), never a self row.
+ * flagged as a group whose name is exactly that key shape (counted and left alone), never a self row;
+ * a chosen name that merely contains `::` is nulled.
  *
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL`, the one name every chat-delivery integration spec reads:
  * skipped without it, and run by the `test-chat-delivery-integration` job in `ci.yml`. Works in a
@@ -93,6 +94,8 @@ maybe('migration 063 nulls group names at rest, against PostgreSQL', () => {
         ('g-empty', '', true, 'conversation'),
         ('g-null', NULL, true, 'conversation'),
         ('g-keyshaped', 'alice::bob', true, 'conversation'),
+        ('g-colons', 'a::b::c', true, 'conversation'),
+        ('g-amp', 'Alice & Bob', true, 'conversation'),
         ('dm', 'alice::bob', false, 'conversation'),
         ('dm-named', 'Bob', false, 'conversation'),
         ('self', NULL, false, 'self')`
@@ -105,6 +108,8 @@ maybe('migration 063 nulls group names at rest, against PostgreSQL', () => {
       'g-named': null,
       'g-empty': null,
       'g-null': null,
+      'g-colons': null,
+      'g-amp': null,
       'g-keyshaped': 'alice::bob',
       dm: 'alice::bob',
       'dm-named': 'Bob',
@@ -115,10 +120,10 @@ maybe('migration 063 nulls group names at rest, against PostgreSQL', () => {
   it('logs the counts before and after, and the key-shaped rows it leaves', async () => {
     const notices = await apply();
     expect(notices.join('\n')).toContain(
-      '[063] before: 3 group row(s) hold a name, of which 1 look like a 1:1 key (left alone)'
+      '[063] before: 5 group row(s) hold a name, of which 1 look like a 1:1 key (left alone) and 1 are named like "A & B"'
     );
     expect(notices.join('\n')).toContain(
-      '[063] after: 2 group row(s) nulled, 1 group row(s) still hold a name (expected 1)'
+      '[063] after: 4 group row(s) nulled, 1 group row(s) still hold a name (expected 1)'
     );
   });
 

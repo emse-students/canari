@@ -81,10 +81,9 @@ acceptance of its frame, and the inviter's join push hands it to a newcomer.
   discovery's server label, the step-2 restatement that needed the list). No migration
   ([sealed-names](../protocols/sealed-names.md#slice-c---built-2026-12-06-the-server-knows-no-groups-name),
   [legacy-compatibility](../legacy-compatibility.md#removed-with-sealed-names-slice-c---the-server-accepting-and-serving-a-groups-name-2026-12-01-removed-2026-12-06)).
-- **Slice D - BUILT (2026-12-07), HELD:** migration `063` nulls `dm_groups.name` for groups only, an
-  allowlist sparing a DM and any key-shaped name (counted, left alone), before/after counts logged
-  ([sealed-names](../protocols/sealed-names.md#slice-d---built-2026-12-07-the-held-migration-that-nulls-the-names-at-rest)).
-  **Owed:** its approval line (after the adversarial review), the run on dev read, the counts on production.
+- **Slice D - BUILT (2026-12-07), HELD, and SPLIT OUT of this entry:** it ships one stable after slice C,
+  not with it (a NULL served by `1.8.7` code, in the deploy window or after a rollback, overwrites a
+  dated name). Its own entry, `1.9.1`: [slice D](p1-sealed-names-slice-d-null-the-group-names-at-rest.md).
   Slice E remains.
 - **Readings owed on the first alpha carrying slice C** (dev; the Mi 9T AND the iPhone, the web rig):
   a killed app's join-request notification names the group; `GET /api/mls/users/:id/groups` answers

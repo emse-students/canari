@@ -690,23 +690,37 @@ Migration `apps/chat-delivery-service/src/migrations/063_null_the_group_names_at
 in `infrastructure/migration-approvals.txt` (merged separately, by the owner or by the lead under the
 2026-11-03 delegation, after an adversarial review and a pass on dev).
 
-- **An allowlist of the rows it may touch**: `"isGroup" = true AND name IS NOT NULL AND name NOT LIKE
-  '%::%'`. A DM's row holds its `self::peer` key in this column (the 1:1 lookup reads it), and a
-  legacy 1:1 flagged as a group may carry the same key: such a row is COUNTED and left alone, never
-  nulled. A self conversation is `isGroup = false` and never matched.
+**TIMING: it ships ONE STABLE AFTER slice C, and its pull request is merged only after the `1.9.0`
+stable is out** (review of #4560). A release before slice C (`1.8.7`, production at the time) serves
+the stored name as is and its clients label a Welcome `name ?? senderId`, so a NULL served by that
+code - in the deploy window, while the old container still serves during the migration, or after a
+rollback of `1.9.0` to `1.8.7` - makes a device overwrite a dated name with a sender id. Once the
+`1.9.0` stable is out the rollback target serves `''`. Tracked as its own entry,
+[slice D](../backlog.d/p1-sealed-names-slice-d-null-the-group-names-at-rest.md), `1.9.1`; the
+preflight check that would enforce the order by machine is named there and not built.
+
+- **An allowlist of the rows it may touch**: `"isGroup" = true AND name IS NOT NULL AND name !~
+  '^[^:]+::[^:]+$'`. A DM's row holds its `self::peer` key in this column (the 1:1 lookup reads it), and a
+  legacy 1:1 flagged as a group may carry the same key: a name of exactly that shape is COUNTED and
+  left alone, never nulled. A chosen name that merely contains `::` is not that shape and is nulled;
+  a chosen name that is exactly `x::y` is spared, the safe side. A self conversation is `isGroup = false` and never matched.
 - **NULL, not the empty string**: the column is nullable and slice C already writes a new group with
   none (`name: undefined`), so NULL is what a fresh group holds. No reader sees the difference: every
   server reader goes through `servedConversationName`, which answers `''` for a group whatever the
   column holds (the builds the floor admits need that `''`, above), and no other service reads the
   column.
 - **Counts, as NOTICE lines in the deploy log** (`[063]`): the group rows holding a name before, of
-  which how many look like a key (left alone); the rows nulled; the group rows still holding a name
+  which how many look like a key (left alone) and how many are named like `A & B` (a legacy label of
+  two people, to inspect); the rows nulled; the group rows still holding a name
   after. Those last must equal the left-alone count, or the migration raises and rolls back (a
-  re-run is safe; a replica still on older code writing a name meanwhile would trip it, loudly).
+  re-run is safe). That guard catches only a name written between the UPDATE and the final count;
+  a name written earlier is nulled by the UPDATE, and the timing above is what keeps old code from
+  being served the NULL.
 - **`down` is nothing**: the column stays; the names return only from the dump the deploy takes right
   before a held file. Idempotent: a second run nulls zero rows.
-- **Owed**: read the `[063]` counts on dev after the approval line, and the key-shaped count on
-  production before the stable (a non-zero count is a legacy 1:1 to inspect, not an error).
+- **Owed**: the order above; read the `[063]` counts on dev after the approval line, and the
+  key-shaped and `A & B` counts on production before the stable (a non-zero count is a legacy row to
+  inspect, not an error).
 
 Tests: `063_null_the_group_names_at_rest.integration.spec.ts` (against PostgreSQL, run by the
 `test-chat-delivery-integration` job: a group, an empty name, a NULL, a key-shaped group, a DM, a
@@ -746,7 +760,8 @@ step 5.
    Migration `063` in chat-delivery nulls `dm_groups.name` for groups, with the counts logged. Held
    because the names come back only from the pre-migration dump
    ([cicd](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). Reverting the code
-   needs no schema change.
+   needs no schema change, but a rollback to a build before slice C would be served NULL: so it
+   ships one stable after C (`1.9.1`).
 5. **Slice E - step 5, the sealed community state (2 to 4 weeks)**, itself in four pull requests:
    E1 the state's format and its sealing under a key the community's key group (Graine) distributes,
    versioned by a monotone counter, written BESIDE the plaintext columns; E2 every reader of the

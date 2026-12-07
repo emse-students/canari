@@ -23,7 +23,15 @@ describe('migration 063 file shape', () => {
     const where = update![1];
     expect(where).toContain(`"isGroup" = true`);
     expect(where).toContain('name IS NOT NULL');
-    expect(where).toContain(`name NOT LIKE '%::%'`);
+    expect(where).toContain(`name !~ '^[^:]+::[^:]+$'`);
+  });
+
+  it('refuses when a name outside the key shape survives the update', () => {
+    expect(code).toMatch(/IF named_after <> key_shaped THEN\s+RAISE EXCEPTION/);
+  });
+
+  it('looks the table up with to_regclass', () => {
+    expect(code).toContain("to_regclass('dm_groups')");
   });
 
   it('deletes no row and changes no schema', () => {
@@ -33,5 +41,6 @@ describe('migration 063 file shape', () => {
   it('logs a before and an after count', () => {
     expect(code).toContain('[063] before:');
     expect(code).toContain('[063] after:');
+    expect(code).toContain("LIKE '% & %'");
   });
 });
