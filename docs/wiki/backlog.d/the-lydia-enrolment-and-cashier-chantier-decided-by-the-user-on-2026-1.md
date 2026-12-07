@@ -8,8 +8,6 @@ target: 1.9.1
 
 - the SUCCESS path of a refund, measured once: a validated sandbox Business's payment, or the first production refund read in its logs (none could be made on 2026-10-31);
 - one switch that is OFF: the payer's refund notice (`LYDIA_REFUND_NOTIFICATIONS_ENABLED`);
-- one Business waits on the owner (decided 2026-10-31): **Le Cercle** is untouched, not even the read-only recording of its Responsable, until it is re-enrolled cleanly through Canari (it already has cashiers of its own). **Les Rootz** has no Lydia account, so nothing is re-enrolled (below).
 
 **Not in scope, decided:** payouts to people (`payment/send`); ease of payment (instalments), a question to Lydia first (still offered, instalments, fees, who bears non-payment). A total refund withdraws the membership or frees the seat, except a Cercle top-up, never reversed automatically (the manager is told); the statement is Canari's own records only, no `transaction/list`.
 
-**No re-enrolment is planned (owner, 2026-11-19: *"On oublie tout ça"*).** Read in production the same day: five associations are linked to Lydia, all recorded in `lydia_enrolled_businesses`; two still carry a `historical` bridge, and Les Rootz has no Lydia account at all, so the 2026-10-31 item "Le Cercle and Les Rootz re-enrolled with the owner" is dropped ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).

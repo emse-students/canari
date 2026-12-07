@@ -222,5 +222,4 @@ something a blueprint can keep.
   changes them turns `test-consent-flow.py` steps 10-12 red before any release applies it; the
   other way would be the Enterprise Source stage ([authentik](authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23)).
 
-Readings owed on production with a real Alumni account:
-[the entry](../backlog.d/reading-owed-miconnect-one-sign-in-per-path.md).
+Readings on production with a real Alumni account: considered passed (owner, 2026-12-07).

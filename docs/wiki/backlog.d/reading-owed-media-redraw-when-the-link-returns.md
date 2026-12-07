@@ -10,3 +10,9 @@ with pictures and its shared-media panel, a reel and a comment thread with a pic
 network back on and touch nothing: every picture that failed draws within a few seconds. (3) The
 log shows one "media waiting for the link" line and one "link back" line for the episode, not one
 per card.
+
+Re-targeted for the first 1.9.0 alpha carrying the connectivity fix (#4553): the 2026-12-07 reading
+on alpha.7 was taken on a build that still ran the reconnect twice, so it does not count. Add to
+step (3): the log shows ONE `link back` line for the episode and NO `media waiting for the link`
+line after it (no media retry spent against a dead link); the `online` hint itself emits nothing,
+the first answered request does.

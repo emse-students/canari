@@ -382,12 +382,52 @@ describe('prompt resume: the store asks the server instead of waiting to be told
 
     online();
     await vi.advanceTimersByTimeAsync(0);
-    // The `online` handler runs the listeners once (the gate may refuse them, the server not yet
-    // known reachable); the probe, sent in the same breath, is what makes the SECOND, accepted one -
-    // no unrelated request needed.
+    // The `online` hint runs NO listener (a link not yet proven is a spent reconnect); the probe,
+    // sent in the same breath, earns the ONE emit of the episode - no unrelated request needed.
     expect(probe).toHaveBeenCalledTimes(1);
     expect(connectivity.isOffline).toBe(false);
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('an `online` hint alone emits no reconnect while the probe has no answer, and one emit follows the first answer', async () => {
+    const probe = vi.fn(async () => false);
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    connectivity.notifyServerUnreachable('test');
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    listener.mockClear();
+    const before = connectivity.reconnectCount;
+
+    online();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(listener).not.toHaveBeenCalled();
+    expect(connectivity.reconnectCount).toBe(before);
+
+    connectivity.notifyServerReachable();
+    connectivity.notifyServerReachable();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(connectivity.reconnectCount).toBe(before + 1);
+  });
+
+  it('a link the browser called offline but no request ever failed still emits exactly once, on its first answer', async () => {
+    const probe = vi.fn(async () => {
+      connectivity.notifyServerReachable();
+      return true;
+    });
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    window.dispatchEvent(new Event('offline'));
+    listener.mockClear();
+
+    online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    connectivity.notifyServerReachable();
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('is bounded: a server that never answers gets exactly the planned probes, then silence', async () => {
@@ -478,6 +518,51 @@ describe('prompt resume: the store asks the server instead of waiting to be told
     } finally {
       delete (window as unknown as Record<string, unknown>).__canariForeground;
     }
+  });
+
+  it('an app resume while a reconnect is owed emits once, on the answer', async () => {
+    try {
+      const probe = vi.fn(async () => false);
+      connectivity.setReachabilityProbe(probe);
+      connectivity.setProbePausesOffScreen(true);
+      const listener = vi.fn();
+      connectivity.onReconnect(listener);
+      window.dispatchEvent(new Event('offline'));
+      setForeground(false);
+      online();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(probe).not.toHaveBeenCalled();
+      expect(listener).not.toHaveBeenCalled();
+
+      probe.mockImplementation(async () => {
+        connectivity.notifyServerReachable();
+        return true;
+      });
+      setForeground(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+  });
+
+  it('an online hint then an answered request that is NOT the probe emits once (guards the `|| reconnectOwed` term)', async () => {
+    // The browser said offline but no request ever failed: `isOffline` is false after the hint, so
+    // only `reconnectOwed` tells `notifyServerReachable` this answer closes an episode.
+    const probe = vi.fn(async () => false);
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    window.dispatchEvent(new Event('offline'));
+    online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listener).not.toHaveBeenCalled();
+
+    connectivity.trackRequest().answered(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    connectivity.trackRequest().answered(true);
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   // Review F10 of #2830: a web or desktop tab is not paused by its OS, so it keeps probing.
