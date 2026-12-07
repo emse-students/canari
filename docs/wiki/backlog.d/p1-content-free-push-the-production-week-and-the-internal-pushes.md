@@ -13,7 +13,10 @@ finish by then:
   It RESTARTS FROM ZERO, counts only days under `wake`, and starts when production's switch is flipped
   back to `wake` (the parent keeps the readings that come before it). Above 1 % the switch goes back to
   `full`. Owner of the reading: the lead, SQL, read-only.
-- **Step 2, the internal pushes** (`sendPushToUser`: salons, social, forms, the call ring): they have no
-  durable server row to fetch by id, so a wake for them needs one - an envelope table whose rows die
-  with the fetch, and a retention answer for a device that never fetches. Designed when step 1 had its
-  readings ([the design](push-payloads-carry-nothing-for-google-and-apple.md#the-design-2026-11-02)).
+- **Step 2, the internal pushes** (`sendPushToUser`: salons, social, forms, the call ring): the SERVER half
+  is BUILT (WP-W3, 2026-11-07: migration 046 `push_envelope`, `sendPushToUser` stores and wakes,
+  `GET /mls/push/wake?envelopeId=`), inert until a client declares `wakeVersion` 2. What remains is the
+  client declaration (WP-W4 on Android, then iOS) and the readings that follow it
+  ([the parent's list](push-payloads-carry-nothing-for-google-and-apple.md#what-is-left-in-order-with-an-honest-size-re-measured-against-main-on-2026-11-17)).
+
+`1.9.0` may finish with production still on `full`. G6 starts only once the switch is on `wake`.
