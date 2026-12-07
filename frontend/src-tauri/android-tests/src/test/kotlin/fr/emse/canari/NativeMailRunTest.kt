@@ -29,6 +29,9 @@ class NativeMailRunTest {
         val erased = mutableListOf<NativeEraseReason>()
         val notified = mutableListOf<List<NativeInboxItem>>()
         val pauses = mutableListOf<Long>()
+
+        /** `attempt` and `pause`, in the order the run called them. */
+        val rhythm = mutableListOf<String>()
         var vaultOpens = 0
 
         /** The estate's mail switch, by the ask's number (1-based); every sign-in asks it first. */
@@ -144,7 +147,12 @@ class NativeMailRunTest {
             return if (shown.isEmpty()) MailGroupSummary.CANCEL else MailGroupSummary.KEEP
         }
 
+        override fun attemptStarting() {
+            rhythm += "attempt"
+        }
+
         override fun pause(ms: Long) {
+            rhythm += "pause"
             pauses += ms
             if (pauses.size >= stopAtPause) {
                 stopped = true
@@ -279,6 +287,16 @@ class NativeMailRunTest {
         fake.wait = { throw java.io.IOException("reset") }
         assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
         assertTrue("DestroyWaitSetRequest" !in fake.requests)
+    }
+
+    @Test
+    fun `every attempt starts by telling the network flag, so an arrival before the pause is not lost`() {
+        // 2026-12-06: the wifi returned 3 ms after a failed wait and before its pause began.
+        val fake = Fake()
+        fake.wait = { throw java.io.IOException("UnknownHost") }
+        assertEquals(NativeRunEnd.STOPPED, NativeMailRun(fake).watch())
+        // The sign-in turn, the wait that failed, and only then the pause that reads the flag.
+        assertEquals(listOf("attempt", "attempt", "pause"), fake.rhythm)
     }
 
     @Test

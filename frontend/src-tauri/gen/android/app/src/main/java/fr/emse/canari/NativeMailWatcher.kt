@@ -3,6 +3,7 @@ package fr.emse.canari
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
 import fr.emse.canari.mail.MailGroupSummary
@@ -24,6 +25,7 @@ import fr.emse.canari.mail.NativeNoticeTexts
 import fr.emse.canari.mail.NativeRunEnd
 import fr.emse.canari.mail.NativeStopped
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.NetworkWake
 import fr.emse.canari.mail.claimMailOp
 import fr.emse.canari.mail.forgetMailOp
 import fr.emse.canari.mail.forgetTellsService
@@ -153,6 +155,9 @@ object NativeMailWatcher {
     @Volatile private var pageHolds = false
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** The validated network's arrival, kept as state so a pause that begins after it still sees it. */
+    private val networkWake = NetworkWake()
 
     /** Whether a persistent native run is going (not stopping). */
     val running: Boolean get() = lock.withLock { watchRun?.let { !it.stopping && it.thread?.isAlive == true } == true }
@@ -427,10 +432,18 @@ object NativeMailWatcher {
             return MailShownNotices.clear(context, account, gone)
         }
 
-        override fun pause(ms: Long) = run.lock.withLock {
+        override fun attemptStarting() = networkWake.attemptStarting()
+
+        override fun pause(ms: Long): Unit = run.lock.withLock {
             checkStopped()
-            run.wake.await(ms, TimeUnit.MILLISECONDS)
-            checkStopped()
+            // The network may have come back between the failure and this pause: the flag says so.
+            if (!networkWake.takePending()) {
+                run.wake.await(ms, TimeUnit.MILLISECONDS)
+                checkStopped()
+                if (networkWake.takePending()) Log.i(TAG, "a validated network arrived - the pause ends, retry now")
+            } else {
+                Log.i(TAG, "a validated network arrived before the pause - retry now")
+            }
         }
 
         override fun checkStopped() {
@@ -544,20 +557,24 @@ object NativeMailWatcher {
         Log.e(TAG, "notice refused: $why") // log-safe: an enum constant or a class name, never the notice's text
     }
 
-    /** Wakes the persistent run's pause when a network comes back. */
+    /** Ends the persistent run's backoff when a VALIDATED network comes back ([NetworkWake]). */
     private fun registerNetwork(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         lock.withLock {
             if (networkCallback != null) return
             val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    guardedMailOp(threw("network wake")) {
-                        val run = lock.withLock { watchRun } ?: return@guardedMailOp
-                        run.lock.withLock { run.wake.signalAll() }
-                    }.run()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    onNetworkState(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                }
+
+                override fun onLost(network: Network) {
+                    networkWake.onLost(network)
                 }
             }
             try {
+                val active = cm.activeNetwork
+                networkWake.seed(active, active != null &&
+                    cm.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
                 cm.registerDefaultNetworkCallback(cb)
                 networkCallback = cb
             } catch (e: Exception) {
@@ -566,10 +583,24 @@ object NativeMailWatcher {
         }
     }
 
+    /**
+     * The default network's validated state changed: records it, and wakes the pause when a validated
+     * network ARRIVED (the flag, not the signal, is what a pause that has not started yet will read).
+     */
+    private fun onNetworkState(network: Network, validated: Boolean) {
+        guardedMailOp(threw("network wake")) {
+            if (!networkWake.onState(network, validated)) return@guardedMailOp
+            Log.i(TAG, "a validated network arrived")
+            val run = lock.withLock { watchRun } ?: return@guardedMailOp
+            run.lock.withLock { run.wake.signalAll() }
+        }.run()
+    }
+
     private fun unregisterNetwork(context: Context) {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = lock.withLock {
             if (watchRun != null) return
+            networkWake.reset()
             networkCallback.also { networkCallback = null }
         } ?: return
         try {

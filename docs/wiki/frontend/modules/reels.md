@@ -235,8 +235,8 @@ nothing) and when it goes disabled under one, so a stop tap racing the cap or a 
 it dead; the lock is announced through a polite live line (`reels_shutter_locked`); a non-primary mouse
 button starts nothing. The padlock shows only while recording, when the gallery slot left of the shutter is
 empty, so the two never overlap. Charter: principle 2
-(the essential is never lost): a take no longer needs a thumb held for a minute and a half. Reading
-owed: [backlog](../../backlog.d/reading-owed-canareels-record-lock.md).
+(the essential is never lost): a take no longer needs a thumb held for a minute and a half. Read on
+both phones, 2026-11-30 ([device-verification](../../device-verification.md#the-readings-of-2026-11-30-184-alpha6-the-mi-9t-and-the-iphone-12-the-arrow-the-catch-up-writes-an-open-at-the-end)).
 
 **The ring fills to the server's cap and the take ends there.** `GET /api/posts/reel-limits` is the
 one copy of the 90 s, so the shutter (and the gallery) stay disabled until it has answered. The
