@@ -337,6 +337,13 @@ map "" $target_call_service {\n\
     include /etc/nginx/targets/frontend-call-service.entrie[s];\n\
 }\n\
 \n\
+# media-service is replaced beside its old replica since 2026-12-07 and is a side file for the same\n\
+# reason as call-service above (a rollback's older library knows no line for it).\n\
+map "" $target_media_service {\n\
+    default media-service:3011;\n\
+    include /etc/nginx/targets/frontend-media-service.entrie[s];\n\
+}\n\
+\n\
 server {\n\
     listen 80;\n\
     # SERVER LEVEL ON PURPOSE: the base image's nginx.conf declares `access_log ... main` at http level,\n\
@@ -1012,9 +1019,8 @@ server {\n\
     proxy_set_header X-Global-Admin "false";\n\
     proxy_set_header X-Internal-Token "";\n\
     proxy_set_header X-Session-Id "";\n\
-    set $upstream_media_public media-service:3011;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_media_public;\n\
+    proxy_pass http://$target_media_service;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
@@ -1085,9 +1091,8 @@ server {\n\
     proxy_set_header Origin "";\n\
     proxy_set_header Range "";\n\
     proxy_set_header If-Range "";\n\
-    set $upstream_media_live media-service:3011;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_media_live$uri;\n\
+    proxy_pass http://$target_media_service$uri;\n\
     proxy_http_version 1.1;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
@@ -1150,9 +1155,8 @@ server {\n\
     proxy_set_header Origin "";\n\
     proxy_set_header Range "";\n\
     proxy_set_header If-Range "";\n\
-    set $upstream_media_live media-service:3011;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_media_live$live_poster_path;\n\
+    proxy_pass http://$target_media_service$live_poster_path;\n\
     proxy_http_version 1.1;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
@@ -1186,9 +1190,8 @@ server {\n\
     proxy_set_header X-Global-Admin $global_admin;\n\
     proxy_set_header X-Internal-Token $internal_token;\n\
     proxy_set_header X-Session-Id $session_id;\n\
-    set $upstream_media media-service:3011;\n\
     proxy_set_header X-Internal-Secret "";\n\
-    proxy_pass http://$upstream_media;\n\
+    proxy_pass http://$target_media_service;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\

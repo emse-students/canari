@@ -282,6 +282,12 @@ if printf '%s' '{"services":{"a":{'"$L"':"overlap",'"$R"'},"image":"own/a:1",'"$
 else
   fail "refuses overlap on a read-only bind mount, or prints no rotation or no image"
 fi
+if printf '%s' '{"services":{"a":{'"$L"':"overlap",'"$R"'},"image":"own/a:1",'"$HC"',"volumes":[{"type":"volume","source":"d","target":"/d","read_only":true}]},'"$P"'}}' |
+  "$PYTHON" "$MODES" own/ | grep -x 'a overlap no p:80 own/a:1' >/dev/null; then
+  ok "accepts overlap on a read-only NAMED volume (two readers of one file), as on a read-only bind"
+else
+  fail "refuses overlap on a read-only named volume"
+fi
 R2='"canari.deploy.rotation":"p:80,m:80"'
 M='"m":{'"$L"':"pinned"},"image":"x"}'
 if printf '%s' '{"services":{"a":{'"$L"':"overlap",'"$R2"'},"image":"own/a:1",'"$HC"'},'"$P"','"$M"'}}' |
@@ -435,6 +441,69 @@ if [ -n "$resting" ] && [ "$baked" = "$resting" ]; then
 else
   fail "the frontend image's baked list differs from the resting list rolling.sh writes: $(diff <(printf '%s\n' "$baked") <(printf '%s\n' "$resting") | grep '^[<>]' | tr '\n' ' ')"
 fi
+
+# media-service IS REPLACED BESIDE ITS OLD REPLICA (2026-12-07): both proxies reach it through a side file,
+# never a line of the list, so an older release's library (a rollback) cannot leave a variable undefined;
+# every location that sends to it names that variable, never a fixed `set $upstream_media...` address.
+media_sides=0
+grep -qF 'include /etc/nginx/targets/frontend-media-service.entrie[s];' "$FRONTEND_NGINX" && media_sides=$((media_sides + 1))
+grep -qF 'include /etc/nginx/edge/targets/mesh-media-service.entrie[s];' "$MESH_NGINX" && media_sides=$((media_sides + 1))
+# shellcheck disable=SC2016 # literal `$` patterns
+fixed="$(grep -c 'set \$upstream_media' "$FRONTEND_NGINX" || true)"
+# shellcheck disable=SC2016
+sent="$(grep -c 'proxy_pass http://\$target_media_service' "$FRONTEND_NGINX" || true)"
+if [ "$media_sides" = 2 ] && [ "$fixed" = 0 ] && [ "$sent" = 4 ] && grep -q '^ROTATION_SIDE_SERVICES=.*media-service' "$ROLLING"; then
+  ok "media-service is a side service: both proxies read its optional entry, and all 4 frontend locations send to its target"
+else
+  fail "media-service's side files are not wired (sides=$media_sides, fixed addresses=$fixed, locations on the target=$sent)"
+fi
+
+# THE FIRST OVERLAP OF media-service IS A STOP, THEN A START (2026-12-07 review): production ran a build that
+# keeps the index in a file only one process may write, so a replica deployed `exclusive` must never have a
+# sibling started beside it, whatever its new label says. The fact is the running container's own label.
+# Docker-free: replace_overlap runs against a stub CLI that answers the label and records what the deploy
+# asks of compose. (A mutation - dropping the HANDOVER_SERVICES check - makes the first case start a sibling.)
+handover_case() {
+  local STUB_LABEL="$1" service="$2"
+  (
+    set +e
+    # shellcheck source-path=SCRIPTDIR source=../../../infrastructure/lib/rolling.sh
+    . "$ROLLING"
+    PROJECT=p
+    DOCKER_CLI=stubdocker
+    CALLS=""
+    # shellcheck disable=SC2317 # the stub is called through DOCKER_CLI
+    stubdocker() {
+      case "$1" in
+      ps) case " $* " in *" -a "*) ;; *) printf 'aaaaaaaaaaaa\n' ;; esac ;;
+      inspect) printf '%s\n' "$STUB_LABEL" ;;
+      esac
+    }
+    dc() { CALLS="$CALLS|$*"; }
+    containers_of() { printf 'aaaaaaaaaaaa\n'; }
+    wait_healthy() { return 0; }
+    rotation_restore() { return 0; }
+    rotation_route() { return 0; }
+    replace_overlap "$service" >/dev/null 2>&1
+    printf '%s' "$CALLS"
+  )
+}
+in_place="$(handover_case exclusive media-service)"
+overlapped="$(handover_case overlap media-service)"
+other="$(handover_case exclusive call-service)"
+if [ "$in_place" = "|up -d --no-deps media-service" ]; then
+  ok "media-service whose running replica is labelled exclusive is recreated in place, never overlapped"
+else
+  fail "media-service over an exclusive replica was not a plain stop-then-start (compose asked: '$in_place')"
+fi
+case "$overlapped" in
+*"--no-recreate --scale media-service=2"*) ok "media-service whose running replica is labelled overlap is started beside it" ;;
+*) fail "media-service over an overlap replica was not overlapped (compose asked: '$overlapped')" ;;
+esac
+case "$other" in
+*"--scale call-service=2"*) ok "a service outside HANDOVER_SERVICES overlaps whatever its old label says" ;;
+*) fail "call-service was not overlapped (compose asked: '$other')" ;;
+esac
 
 # THE RESOLVER LIFETIME, ONE NUMBER: the resolver both proxies resolve a resting target with, the
 # fixtures', and the wait of the libraries older releases ship - a rollback runs one against these lists.

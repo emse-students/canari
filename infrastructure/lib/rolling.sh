@@ -239,7 +239,7 @@ rotation_existing_block() {
 # A glob that matches nothing is not an error, and the map's own `default` is the resting form, so an
 # absent file (what an older library leaves behind, or never wrote) loads and names the service by
 # its DNS name.
-ROTATION_SIDE_SERVICES="call-service"
+ROTATION_SIDE_SERVICES="call-service media-service"
 
 # rotation_is_side <service> - whether <service>'s target lives in its side file, not in the list.
 rotation_is_side() {
@@ -977,6 +977,25 @@ retire() {
   done
 }
 
+# HANDOVER_SERVICES are the services whose previous deployed mode, `exclusive`, ran a build that cannot
+# share its state with a second replica (see replace_overlap). Services not listed overlap at once.
+HANDOVER_SERVICES="media-service"
+
+# handover_is_stop_start <service> <old container ids> - whether <service> is a handover service and any
+# running replica of it carries a `canari.deploy.replace` label other than `overlap`.
+handover_is_stop_start() {
+  local service="$1" old="$2" cid label
+  case " $HANDOVER_SERVICES " in *" $service "*) ;; *) return 1 ;; esac
+  for cid in $old; do
+    label="$($DOCKER_CLI inspect -f '{{index .Config.Labels "canari.deploy.replace"}}' "$cid" 2>/dev/null)" || label=""
+    if [ "$label" != overlap ]; then
+      printf '%s: replica %s carries the label "%s", not overlap\n' "$service" "${cid:0:12}" "${label:-none}" >&2
+      return 0
+    fi
+  done
+  return 1
+}
+
 # replace_overlap <service> - the new replica beside the old, then the old one out of rotation, then
 # out, then the list back at rest.
 replace_overlap() {
@@ -999,6 +1018,24 @@ replace_overlap() {
   fi
   old="$(containers_of "$service")"
   count="$(printf '%s' "$old" | grep -c . || true)"
+
+  # THE FIRST OVERLAP OF A SERVICE THAT HELD ITS STATE ALONE IS A STOP, THEN A START (2026-12-07 review).
+  # A replica whose own label says it was deployed `exclusive` was built for one process: it keeps its
+  # state in a file or in memory and knows nothing of a sibling. Started beside it, the new replica
+  # imports what the old one has written so far, and everything the old one commits before it drains
+  # is lost (media-service: the pre-Postgres 1.8.x index in `media_metadata.json`). The fact is the
+  # running container's own label - durable, written by the release that created it, no clock - so the
+  # transition is the recreate-in-place this service always had, once; every later release finds an
+  # `overlap` label and overlaps. Only services that name this need it (HANDOVER_SERVICES).
+  if [ "$count" -gt 0 ] && handover_is_stop_start "$service" "$old"; then
+    printf '%s: the running replica was deployed exclusive (it holds its state alone) - stopped, then started, once (no overlap with a build that does not share state)\n' "$service"
+    dc up -d --no-deps "$service" || return 1
+    for cid in $(containers_of "$service"); do
+      wait_healthy "$cid" "$service" || return 1
+    done
+    rotation_restore "$service"
+    return
+  fi
 
   if [ "$count" -eq 0 ]; then
     # Nothing to overlap with: the estate's first deploy, or a service added by this release.

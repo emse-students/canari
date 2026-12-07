@@ -29,7 +29,7 @@ const ROOT_ALLOWED = {
   'Dockerfile.frontend':
     'nginx binds port 80 and writes its cache and pid under root-owned paths; moving it means a port above 1024 across the edge, both compose files and the rotation',
   'Dockerfile.media-service':
-    'its three named volumes (media_meta, live_segments, upload_sessions) hold files written by root on both estates; a USER needs them re-owned on each estate first',
+    'its named volume (media_meta, read-only since slice 5) holds files written by root on both estates; a USER needs it re-owned on each estate first, or the volume dropped with the legacy import',
 };
 
 const COMPOSE_FILES = [

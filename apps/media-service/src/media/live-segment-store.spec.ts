@@ -6,16 +6,11 @@
  *  - two stores over one node are two replicas: each serves, trims and purges what the other wrote;
  *  - the purge's proof (a re-listing that answers 0) and the reaper's folder listing hold on a
  *    delimiter listing, so a live with no object left is not listed;
- *  - the boot moves what a build before the slice left on the `live_segments` volume into the node,
- *    once, never over a newer object, keeping what it cannot move;
  *  - the boot drain empties what an older release left in the object store, and only that prefix;
  *  - the storage panel's live line is read from this store, and a `live/` key in the bucket is an
  *    accusation (`untracked`), not a live segment.
- * The node is a map (`FakeLiveNode`); the volume is a real temporary directory; the object store a stub.
+ * The node is a map (`FakeLiveNode`); the object store a stub.
  */
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { PassThrough, Readable } from 'stream';
 import { LiveSegmentStore, type LiveObjectClient } from './live-segment-store';
 import { LiveSegmentsService } from './live-segments.service';
@@ -108,22 +103,15 @@ class FakeLiveNode implements LiveObjectClient {
   }
 }
 
-let root: string;
 let node: FakeLiveNode;
-const saved = process.env.LIVE_SEGMENTS_DIR;
 const savedKey = [process.env.GARAGE_ACCESS_KEY_ID, process.env.GARAGE_SECRET_ACCESS_KEY];
 
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'live-store-spec-'));
-  process.env.LIVE_SEGMENTS_DIR = root;
   process.env.GARAGE_ACCESS_KEY_ID = 'GKtestkeytestkey';
   process.env.GARAGE_SECRET_ACCESS_KEY = 'testsecrettestsecret';
   node = new FakeLiveNode();
 });
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true });
-  if (saved === undefined) delete process.env.LIVE_SEGMENTS_DIR;
-  else process.env.LIVE_SEGMENTS_DIR = saved;
   process.env.GARAGE_ACCESS_KEY_ID = savedKey[0];
   process.env.GARAGE_SECRET_ACCESS_KEY = savedKey[1];
 });
@@ -136,14 +124,6 @@ async function store(): Promise<LiveSegmentStore> {
   return s;
 }
 
-const filesUnder = (dir: string): string[] =>
-  fs.existsSync(dir)
-    ? fs
-        .readdirSync(dir, { recursive: true, withFileTypes: true })
-        .filter((e) => e.isFile())
-        .map((e) => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
-    : [];
-
 const readAll = async (stream: Readable): Promise<string> => {
   const chunks: Buffer[] = [];
   for await (const c of stream) chunks.push(c as Buffer);
@@ -151,12 +131,11 @@ const readAll = async (stream: Readable): Promise<string> => {
 };
 
 describe('LiveSegmentStore', () => {
-  it('stores a segment in the live node, writes no file, and reads it back whole', async () => {
+  it('stores a segment in the live node and reads it back whole', async () => {
     const s = await store();
     const key = `live/${LIVE}/${SEG_A}`;
     await s.put(key, Buffer.from('sealed'), 6);
     expect([...node.objects.keys()]).toEqual([key]);
-    expect(filesUnder(root)).toEqual([]);
     expect(await s.size(key)).toBe(6);
     expect(await readAll((await s.get(key))!)).toBe('sealed');
     expect(await s.size(`live/${LIVE}/${SEG_B}`)).toBeNull();
@@ -239,90 +218,6 @@ describe('LiveSegmentStore', () => {
     );
     await expect(s.listPrefixes('')).rejects.toThrow(/live\//);
     await expect(s.listObjects('')).rejects.toThrow(/live\//);
-  });
-});
-
-describe('the legacy live_segments volume', () => {
-  const seed = (rel: string, body: string) => {
-    const file = path.join(root, rel);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, body);
-  };
-
-  it('is moved into the live node at boot, file and folder removed, nothing left behind', async () => {
-    seed(`live/${LIVE}/${SEG_A}`, 'old-a');
-    seed(`live/${LIVE}/${SEG_B}`, 'old-b');
-    seed(`live/${OTHER}/${SEG_A}`, 'old-c');
-    seed('.staging/half', 'x');
-    await store();
-    expect(await readAll(Readable.from(node.objects.get(`live/${LIVE}/${SEG_A}`)!))).toBe('old-a');
-    expect(node.objects.size).toBe(3);
-    expect(filesUnder(root)).toEqual([]);
-    expect(fs.existsSync(path.join(root, 'live', LIVE))).toBe(false);
-  });
-
-  it('never overwrites a segment the node already holds, and a second boot finds nothing', async () => {
-    node.objects.set(`live/${LIVE}/${SEG_A}`, Buffer.from('newer'));
-    seed(`live/${LIVE}/${SEG_A}`, 'older');
-    const s = await store();
-    expect(node.objects.get(`live/${LIVE}/${SEG_A}`)!.toString()).toBe('newer');
-    expect(filesUnder(root)).toEqual([]);
-    await expect(s.importLegacyVolume()).resolves.toEqual({
-      imported: 0,
-      skipped: 0,
-      alreadyMoved: 0,
-      failed: 0,
-    });
-  });
-
-  it('keeps a file the node refused for the next boot, logs it, and still boots', async () => {
-    seed(`live/${LIVE}/${SEG_A}`, 'old-a');
-    node.failPut = true;
-    const s = new LiveSegmentStore();
-    s.useClient(node);
-    const errors: string[] = [];
-    (s as unknown as { logger: unknown }).logger = {
-      log: () => {},
-      debug: () => {},
-      warn: () => {},
-      error: (m: string) => errors.push(m),
-    };
-    await s.onModuleInit();
-    expect(filesUnder(root)).toEqual([`live/${LIVE}/${SEG_A}`]);
-    expect(errors.join('\n')).toMatch(/kept for the next boot/);
-    node.failPut = false;
-    await expect(s.importLegacyVolume()).resolves.toMatchObject({ imported: 1, failed: 0 });
-    expect(filesUnder(root)).toEqual([]);
-  });
-
-  it('counts a file another replica moved first as already moved, not as a failure', async () => {
-    seed(`live/${LIVE}/${SEG_A}`, 'old-a');
-    const spy = jest
-      .spyOn(fs.promises, 'readFile')
-      .mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }));
-    const s = new LiveSegmentStore();
-    s.useClient(node);
-    const errors: string[] = [];
-    (s as unknown as { logger: unknown }).logger = {
-      log: () => {},
-      debug: () => {},
-      warn: () => {},
-      error: (m: string) => errors.push(m),
-    };
-    const result = await s.importLegacyVolume();
-    spy.mockRestore();
-    expect(result).toEqual({ imported: 0, skipped: 0, alreadyMoved: 1, failed: 0 });
-    expect(errors).toEqual([]);
-  });
-
-  it('leaves a file that is not exactly live/<folder>/<name>, or not a file, alone', async () => {
-    seed('live/stray-file-at-top', 'x');
-    fs.mkdirSync(path.join(root, 'live', LIVE, 'a-directory'), { recursive: true });
-    seed(`live/${LIVE}/${SEG_A}`, 'ok');
-    await store();
-    expect([...node.objects.keys()]).toEqual([`live/${LIVE}/${SEG_A}`]);
-    expect(filesUnder(root)).toEqual(['live/stray-file-at-top']);
-    expect(fs.existsSync(path.join(root, 'live', LIVE, 'a-directory'))).toBe(true);
   });
 });
 

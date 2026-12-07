@@ -830,7 +830,7 @@ serving the last addresses it knew while its resolver is silent. Nothing in this
 silent Docker resolver; the daily `resolver` job of `scheduled.yml` (`resolver-report.sh`) counts the
 edge's and the frontend's `could not be resolved` lines and goes red on any that no design explains -
 a timeout or server failure, an overlap service or a take-out's container name not found - so the
-day it happens is read rather than inferred. An exclusive service's own gap (media-service, recreated in place)
+day it happens is read rather than inferred. An exclusive service's own gap (adminer, recreated in place)
 is printed with its count. And the URI, Host, keep-alive and
 WebSocket behaviour of every location is unchanged: each `proxy_pass` was already a variable
 (`set $upstream_x <service>; proxy_pass http://$upstream_x...;`, the value naming the `upstream` group),
@@ -846,8 +846,8 @@ declaration cannot hold:
 
 | Mode        | Meaning                                         | Services                                                                                            | What it requires                                             |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
-| `exclusive` | recreated in place - a short gap remains        | media-service (its upload sessions, budgets and live segments are still per replica; its index moved to Postgres on 2026-12-05, [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)), adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
+| `overlap`   | two replicas at once, as above                  | gateway, chat-delivery, core, social, call-service (2026-12-02), media-service (2026-12-07, [slice 5](services/media-service.md#slice-5-the-flip-built-2026-12-07)), frontend-ssr, frontend                                      | no host port, no writable volume, a healthcheck with `start_interval`, a `canari.deploy.rotation` naming every proxy in front (`frontend:3012,mesh:3012`) |
+| `exclusive` | recreated in place - a short gap remains        | adminer (built here while upstream lacks a fixed `libpq`, [legacy](legacy-compatibility.md)) | -                                                            |
 | `pinned`    | a third-party image, never changed by a release | postgres, redis, garage, `edge`, `mesh`                                                             | not an image this repository builds                          |
 
 **A PINNED DIGEST THAT MOVES IS PULLED BEFORE ANY `up`, THROUGH THE REGISTRY RETRY.** The release's
@@ -911,8 +911,10 @@ log (the redirect failed before `2>/dev/null` applied); that noise is gone too.
   its cause in the log itself.
 - A WebSocket on the retired gateway or frontend is closed, and the client reconnects - a drop, not
   an error the member sees.
-- media-service is `exclusive`: its few seconds of gap remain
-  ([backlog](backlog.md)).
+- media-service is `overlap` since 2026-12-07 (its state is in Postgres and two object stores,
+  [the slices](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05)): no gap remains
+  after the first release, which is a stop-then-start because the running replica is labelled `exclusive`
+  (`HANDOVER_SERVICES` in `rolling.sh`, [why](services/media-service.md#slice-5-the-flip-built-2026-12-07)).
 - **A call from one service to another goes through the mesh** since 2026-11-07, and is covered by
   the same take-out ([below](#service-to-service-calls-go-through-the-mesh)); what it still does not
   cover is said there.
@@ -1026,8 +1028,8 @@ running proxies' logs, so the next failure names its hop. The cause itself is st
   callers not yet rolled back still call through it and can be reset as before this, and a mesh that
   restarted in that window could not load its configuration. `--remove-orphans` removes it once every
   caller is back on DNS, which bounds the window to that one deploy.
-- media-service is `exclusive`: a call to it keeps its stop-first gap, which a
-  caller's address cache lengthened to up to 30 s before the 2 s setting above.
+- media-service was `exclusive` until 2026-12-07: a call to it kept a stop-first gap, which a
+  caller's address cache lengthened to up to 30 s before the 2 s setting above. It overlaps now.
 - A public throttled route called from inside (the SSR to `/api/public/*`, no `X-Real-IP`) is keyed
   on the mesh's address instead of the SSR's - one internal caller either way.
 

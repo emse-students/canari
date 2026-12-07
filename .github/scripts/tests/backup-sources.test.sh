@@ -16,9 +16,9 @@
 #   1. backup-objects.sh mounts exactly garage_data, garage_meta and media_meta of the project.
 #   2. No script of infrastructure/backup names `live_segments` (its README.md, which says why the
 #      volume is left out, is the one file allowed to).
-#   3. The deployed compose files mount `live_segments` into media-service at the path its
-#      LIVE_SEGMENTS_DIR names, so the segments are on that volume and not in the container layer
-#      (where a recreate would lose them) nor on a backed-up volume.
+#   3. Since slice 5 of the media move the segments live in garage-live (asserted below) and the
+#      compose files carry no `live_segments` or upload-sessions volume; media-service's one volume,
+#      media_meta, is read-only and its deploy mode is `overlap`.
 #
 # Run by `make test-ci-scripts`.
 # =================================================================================================
@@ -85,19 +85,31 @@ else
   pass "no script of infrastructure/backup names live_segments"
 fi
 
-echo "the deployed compose files put the segments on that volume"
+echo "the deployed compose files no longer carry the live_segments directory (slice 5)"
 for compose in docker-compose.prod.yml docker-compose.dev.yml local/docker-compose.yml; do
   file="$ROOT/infrastructure/$compose"
   # The media-service block: from its key to the next service key at the same indent.
   block="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$file")"
-  dir="$(printf '%s\n' "$block" | sed -n 's/^ *LIVE_SEGMENTS_DIR: *//p' | tr -d '"')"
-  if [ -n "$dir" ] && grep -q -- "- live_segments:$dir\$" <<<"$block"; then
-    pass "$compose: media-service mounts live_segments at LIVE_SEGMENTS_DIR ($dir)"
+  if grep -q -e 'LIVE_SEGMENTS_DIR' -e 'live_segments' -e 'upload_sessions' <<<"$block" ||
+    grep -q -e '^  live_segments:' -e '^  media_upload_sessions:' "$file"; then
+    fail "$compose: media-service still names the live_segments or upload_sessions volume"
   else
-    fail "$compose: media-service must set LIVE_SEGMENTS_DIR and mount live_segments there (dir=[$dir])"
+    pass "$compose: media-service mounts neither live_segments nor upload_sessions"
   fi
-  if grep -q '^  live_segments:' "$file"; then pass "$compose: declares the live_segments volume"; else
-    fail "$compose: the live_segments volume is not declared"
+  # Its one remaining volume is the pre-Postgres JSON index, read once: READ-ONLY, which is what lets
+  # the service overlap (deploy-replace.test.sh refuses `overlap` on a writable volume).
+  if grep -q -- '- media_meta:/app/media_meta:ro$' <<<"$block"; then
+    pass "$compose: media-service mounts media_meta read-only"
+  else
+    fail "$compose: media-service must mount media_meta:/app/media_meta:ro"
+  fi
+done
+for compose in docker-compose.prod.yml docker-compose.dev.yml; do
+  block="$(awk '/^  media-service:/ { on = 1; print; next } on && /^  [a-z]/ { on = 0 } on' "$ROOT/infrastructure/$compose")"
+  if grep -q 'canari.deploy.replace: overlap$' <<<"$block"; then
+    pass "$compose: media-service is overlap"
+  else
+    fail "$compose: media-service must be replaced in overlap"
   fi
 done
 

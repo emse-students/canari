@@ -305,7 +305,7 @@ services:
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-}
       # Server-to-server media fetch for rich media notifications (WP-XP-3): the push proxy relays
       # the encrypted blob from media-service using INTERNAL_SECRET.
-      MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://media-service:3011}
+      MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://mesh:3011}
       # Its two peers, through the mesh. Set here although the code has a default: that default names
       # each peer directly, around its rotation (deploy-replace.test.sh fails a default no file sets).
       CORE_SERVICE_INTERNAL_URL: http://mesh:3012
@@ -396,7 +396,7 @@ services:
   # NEVER backed up (D2, docs/wiki/live-replays.md): backup-objects.sh copies the raw `garage_data`
   # volume, where an object is content-addressed blocks, so no bucket or prefix of THAT node can be left
   # out. A node of its own, on volumes the backup's allowlist never names, is what can. It lets two
-  # media-service replicas serve segments at once (the old `live_segments` directory was per replica).
+  # media-service replicas serve segments at once (the old `live_segments` directory was per replica, gone with slice 5).
   # No published port. The SAME key as the media node (one S3 identity, no new secret): the two nodes
   # share no cluster, so the key opens only what each node holds.
   # ─────────────────────────────────────────────────────
@@ -431,7 +431,8 @@ services:
   media-service:
     logging: *logging
     labels:
-      canari.deploy.replace: exclusive
+      canari.deploy.replace: overlap
+      canari.deploy.rotation: frontend:3011,mesh:3011
     image: ${REGISTRY:-ghcr.io}/${IMAGE_PREFIX:-emse-students/canari}/media-service:${TAG:-latest}
     restart: always
     build:
@@ -477,27 +478,22 @@ services:
       DB_USERNAME: ${POSTGRES_USER}
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       DB_DATABASE: auth_db
-      # The live segments' own store, the `live_segments` volume below: a live's segments become its
-      # replay, and replays are NEVER backed up (docs/wiki/live-replays.md, D2). backup-objects.sh
-      # mounts an allowlist of volumes that does not name it, asserted by backup-sources.test.sh.
-      # LEGACY: the volume a build before slice 4 wrote segments to. Read once at boot, each file copied
-      # into garage-live and removed; nothing writes there any more. The mount goes with slice 5.
-      LIVE_SEGMENTS_DIR: /app/live_segments
       # THE LIVE SEGMENTS' OWN GARAGE (garage-live above), the same key and region as the media node.
       GARAGE_LIVE_ENDPOINT: garage-live
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
     volumes:
-      - media_meta:/app/media_meta
-      - live_segments:/app/live_segments
-      # Staging of resumable upload sessions (parts land here before the object store takes the blob).
-      - media_upload_sessions:/app/upload_sessions
+      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-service.md "Slice 5"): the
+      # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
+      # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
+      - media_meta:/app/media_meta:ro
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3011/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
+      start_interval: 2s
     depends_on:
       postgres:
         condition: service_started
@@ -576,7 +572,7 @@ services:
       # chat-delivery through the mesh: the code's default names it directly, around its rotation.
       CHAT_DELIVERY_URL: http://mesh:3010
       # Account deletion fans out to media-service to remove the user's own uploads.
-      MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://media-service:3011}
+      MEDIA_SERVICE_URL: ${MEDIA_SERVICE_URL:-http://mesh:3011}
       INTERNAL_SECRET: ${INTERNAL_SECRET:-}
       SERVICE_ACCOUNT_USER_ID: ${SERVICE_ACCOUNT_USER_ID:-}
       # TEMPORARY (owner, 2026-11-10): who is offered the profile-photo prompt, as FORMATION:campus pairs
@@ -658,7 +654,7 @@ services:
       USER_SERVICE_URL: http://mesh:3012
       PAYMENT_SERVICE_URL: http://mesh:3012
       JWT_SECRET: "${JWT_SECRET:?JWT_SECRET is required - see .env.example}"
-      MEDIA_SERVICE_URL: http://media-service:3011
+      MEDIA_SERVICE_URL: http://mesh:3011
       # THE LIVE SWITCH (docs/wiki/services/lives.md): every live route answers 404 unless this is
       # exactly `true`. render-env.sh writes `true` on both estates; lives_mode closes them at runtime.
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
@@ -855,13 +851,15 @@ services:
     # One port per routed service, each the service's own: a caller's URL changes by its host alone.
     expose:
       - "3010"
+      - "3011"
       - "3012"
       - "3014"
-    # HEALTHY MEANS LISTENING, on all three ports, by the edge's test: the pid file the master writes
-    # once its listeners are open, and each LISTEN row (0x0BC2 = 3010, 0x0BC4 = 3012, 0x0BC6 = 3014).
+    # HEALTHY MEANS LISTENING, on all four ports, by the edge's test: the pid file the master writes
+    # once its listeners are open, and each LISTEN row (0x0BC2 = 3010, 0x0BC3 = 3011, 0x0BC4 = 3012,
+    # 0x0BC6 = 3014).
     # Nothing is proxied: a probe through the mesh would call a service every 30 s.
     healthcheck:
-      test: ["CMD-SHELL", "test -s /var/run/nginx.pid && grep -q ' 00000000:0BC2 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC4 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC6 00000000:0000 0A ' /proc/net/tcp"]
+      test: ["CMD-SHELL", "test -s /var/run/nginx.pid && grep -q ' 00000000:0BC2 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC3 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC4 00000000:0000 0A ' /proc/net/tcp && grep -q ' 00000000:0BC6 00000000:0000 0A ' /proc/net/tcp"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -882,12 +880,7 @@ volumes:
   redis_data:
   garage_meta:
   garage_data:
-  # The live segments' Garage node: DELIBERATELY not backed up (D2), like live_segments before it.
+  # The live segments' Garage node: DELIBERATELY not backed up (D2), like the `live_segments` directory before it (gone with slice 5).
   garage_live_meta:
   garage_live_data:
   media_meta:
-  # Transient staging, DELIBERATELY not backed up: a session is a day of resumable work at most.
-  media_upload_sessions:
-  # Live segments and replays, DELIBERATELY not backed up (owner decision D2, 2026-11-09): a replay
-  # promised gone after 3 days must not survive in a snapshot (docs/wiki/live-replays.md).
-  live_segments:

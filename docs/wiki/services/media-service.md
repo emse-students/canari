@@ -1242,8 +1242,8 @@ last one lands.
 | Upload sessions (WP-S1): the session, its received parts, the open-session caps | Postgres since slice 3 (`media_upload_sessions`, `media_upload_session_parts`; was a sidecar per session on the `media_upload_sessions` volume + process memory) | the session routes, their sweep | **yes, since slice 3** |
 | The staged bytes of those sessions | the object store since slice 3, one object per part attempt under `upload-staging/` (was a sparse file on the same volume) | `complete`, the disposal, the staging sweep | **yes, since slice 3** |
 | Legacy chunk uploads (`upload/chunk/*`): the session, its chunks | Postgres since slice 3b (`media_upload_sessions` with `part_bytes = 0`, `media_chunk_upload_parts`; was `chunks_temp/`, `chunkOwners` and the `.done` memos) | the chunk routes, the erasure | **yes, since slice 3b** |
-| Live segments | the `garage-live` node, bucket `canari-live` (slice 4); the `live_segments` volume is only the legacy import source until slice 5 | the live routes, social-service's live sweep | no (D2) |
-| The JSON file `media_meta/media_metadata.json` | the `media_meta` volume | a ROLLBACK to a build before slice 1, and the import at boot | written by each replica (see slice 5) |
+| Live segments | the `garage-live` node, bucket `canari-live` (slice 4); the `live_segments` volume is no longer mounted (slice 5) | the live routes, social-service's live sweep | no (D2) |
+| The JSON file `media_meta/media_metadata.json` | the `media_meta` volume, mounted read-only since slice 5 | the import at boot of a pre-Postgres file, once; never written since slice 5 | **yes** (read-only) |
 
 ### Slice 1: the index (built 2026-12-05)
 
@@ -1803,10 +1803,65 @@ disposable.
 delete, the listings and the legacy import; the "already in the node" check was mutated and a test
 failed. Garage itself is not exercised: that is the reading owed on dev (see the backlog entry).
 
+### Slice 5: the flip (built 2026-12-07)
+
+media-service is `canari.deploy.replace: overlap`: the new container starts beside the old one, the
+proxies take the old one out of rotation and it drains (`drainOnSigterm`).
+
+**What `overlap` needed, beyond the label.** (1) No writable volume: `media_upload_sessions` and
+`live_segments` are no longer mounted (their top-level volumes are gone from the compose files; the
+hosts keep the orphans until an operator prunes them, which needs the user's yes), and `media_meta` is
+mounted `:ro`. `replace-modes.py` now accepts a read-only mount of any kind (two readers of one file),
+not only a read-only bind. (2) The rotation: `canari.deploy.rotation: frontend:3011,mesh:3011`, a
+`start_interval` on the healthcheck, and callers on `http://mesh:3011` (they no longer resolve
+`media-service` by Docker DNS around the rotation). The mesh got a `listen 3011` server and its
+healthcheck reads that port too. (3) Both proxies read the target through a SIDE FILE
+(`ROTATION_SIDE_SERVICES="call-service media-service"` in `rolling.sh`, a glob include `...entrie[s]`
+with the resting address as the default), the pattern call-service uses, so a rollback's older library,
+which writes no line for media-service, can never leave a variable undefined. The four frontend
+locations send to `$target_media_service`.
+
+**The JSON.** Nothing writes `media_metadata.json` any more: the snapshot, its queue, its set-asides
+and `markSnapshot` are deleted. What stays is a READ-ONLY import: production has never run slice 1, so
+the first production boot after the stable still imports the pre-Postgres file once (the `import` mark
+under the lock, merged against the base when rows exist). A file stamped ahead of Postgres, or refused,
+is logged at ERROR and left as it is (it used to be moved aside), so it logs again at every boot until
+an operator deals with it. The follow-up that deletes this code is a backlog entry (once the stable has
+run everywhere).
+
+**The legacy volumes.** The `live_segments` import into `garage-live` and the `media_upload_sessions`
+sidecar cleanup are deleted, so the boot's `rm -rf .staging` question slice 4 left open is gone with the
+directory. Replays in flight at the first release carrying this are lost (D2: disposable).
+
+**The first deploy is a stop, then a start (review of 2026-12-07).** Production ran a pre-Postgres build that
+writes `media_metadata.json` on every change, so a new replica started BESIDE it would import the file once
+and lose everything the old replica commits before it drains (later 404s, orphaned blobs, a lost erasure).
+`replace_overlap` (`infrastructure/lib/rolling.sh`) therefore asks, for a service in `HANDOVER_SERVICES`, the
+running container's own `canari.deploy.replace` label - a durable fact written by the release that made it, no
+clock: anything but `overlap` means a build that cannot share its state, and the deploy recreates the service in
+place, once (the old build has persisted every acknowledged change - each mutating request awaits its temp-then-rename write - and SIGTERM drains its in-flight requests within the default 10 s grace; the new one imports the file at boot). Every later release
+finds an `overlap` label and overlaps. Pinned by `deploy-replace.test.sh` (a stub CLI: an exclusive-labelled
+replica gets a plain `up`, an overlap-labelled one a sibling, a service outside the list always overlaps;
+mutated by emptying `HANDOVER_SERVICES`). The cost is one short gap on that first release, the one the label
+flip was meant to end, taken once.
+
+**Costs.** In-flight resumable upload sessions of the pre-Postgres build are LOST at the first release: they
+lived on the `media_upload_sessions` volume, no longer mounted, so the client's resume answers 404 and it
+re-sends from the start; so are the replays in flight (above). A rollback to a build before slice 5 reads a JSON
+file that is stale (nothing has written it since). After that first release nothing pre-Postgres runs beside
+the new build, which closes the erasure window a pre-Postgres rollback left.
+
+**Proof and what is not proven.** `media-index.spec.ts` plants a snapshot pair and asserts the file is
+never written (re-adding a write fails it); `deploy-replace.test.sh` asserts the read-only named volume,
+the side-service wiring in both nginx configs and that no frontend location keeps a fixed address. The
+integration specs, `test:boot` and `deploy-rolling.test.sh` need Docker and run in CI. The reading is on
+dev: the resolver report no longer names the gap, the old replica drains across a deploy, and an upload
+and a live segment complete across it.
+
 ### The slices after it, in order
 
 Each is its own pull request, deployable alone, and changes nothing an earlier one relies on. The
-service stays `exclusive` until slice 5.
+service stayed `exclusive` until slice 5 (built).
 
 1. **The index** - built above.
 2. **The process-local ledgers** - built above (2026-12-06): the two daily budgets' reservations and
@@ -1821,13 +1876,7 @@ service stays `exclusive` until slice 5.
      request budget through `upload/chunk/*`), so it moved onto the session store.
 4. **The live segments** - built above (2026-12-07): to a second Garage node, `garage-live`, that the
    backup never names.
-5. **The flip** (after 4) - drop the JSON snapshot (one release after slice 1, once a rollback past it is no
-   longer on the table: two replicas would otherwise write the same `media_metadata.json.tmp` on a
-   shared volume; two replicas BOOTING on a pre-Postgres file import it once between them, the
-   `import` mark under the lock), drop the `media_meta`, `media_upload_sessions` and `live_segments`
-   mounts that two replicas cannot share, and turn the label to `overlap` with the drain the other
-   services carry (`drainOnSigterm` is already wired). The deploy's resolver report stops naming the
-   gap; that line's absence on the first release carrying it is the reading.
+5. **The flip** - built above (2026-12-07): the label is `overlap`, the JSON is no longer written.
 
 ### call-service
 

@@ -488,8 +488,7 @@ base is missing
 on the volumes of the `garage-live` node (`garage_live_meta`, `garage_live_data`, bucket `canari-live`),
 which no backup reads, so a restored host starts with none. Nothing to bootstrap: `docker compose`
 creates the volumes empty at the first deploy, the node reuses the media node's `GARAGE_*` secrets and
-media-service creates the bucket at boot (the old `live_segments` volume is only emptied into the node
-at boot, until it is dropped). What that loses is the lives on air
+media-service creates the bucket at boot (the old `live_segments` volume is no longer mounted). What that loses is the lives on air
 and the replays of the last 3 days; their post rows come back with the database and are dropped by
 the reel worker at their `expiresAt`, and the live sweep purges their (empty) prefixes
 ([live-replays](../docs/wiki/live-replays.md#wp-r3-as-built-the-segments-outside-the-backup)).

@@ -20,9 +20,6 @@
  *    each delete what is theirs.
  */
 import { Readable } from 'stream';
-import * as fs from 'fs-extra';
-import * as os from 'os';
-import * as path from 'path';
 import {
   BadRequestException,
   ConflictException,
@@ -1037,46 +1034,6 @@ describe('the staging sweep judges an object by its SESSION', () => {
     expect(r.store.objects.has(orphan)).toBe(false);
     expect(r.staged).toHaveLength(1);
     expect((await r.svc.status('alice', s.uploadId)).received).toEqual([0]);
-  });
-});
-
-describe('the staging a build before slice 3 left on the replica volume', () => {
-  it('never removes a DIRECTORY that has a matching name, nor what is in it', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-dir-'));
-    try {
-      const id = '33333333-3333-4333-8333-333333333333';
-      await fs.mkdirp(path.join(dir, id + '.data'));
-      await fs.writeFile(path.join(dir, id + '.data', 'precious'), 'x');
-      await fs.writeFile(path.join(dir, id + '.json'), 'x');
-      process.env.MEDIA_UPLOAD_SESSION_DIR = dir;
-      const r = rig();
-      await r.svc.onModuleInit();
-      expect((await fs.readdir(dir)).sort()).toEqual([id + '.data']);
-      expect(await fs.pathExists(path.join(dir, id + '.data', 'precious'))).toBe(true);
-      expect(r.warned.some((m) => m.includes('is not a file'))).toBe(true);
-    } finally {
-      await fs.remove(dir);
-    }
-  });
-
-  afterEach(() => {
-    delete process.env.MEDIA_UPLOAD_SESSION_DIR;
-  });
-
-  it('is removed at boot, session files only', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-sessions-'));
-    try {
-      const id = '33333333-3333-4333-8333-333333333333';
-      for (const f of [`${id}.data`, `${id}.json`, `${id}.json.tmp`, 'keep.txt']) {
-        await fs.writeFile(path.join(dir, f), 'x');
-      }
-      process.env.MEDIA_UPLOAD_SESSION_DIR = dir;
-      const r = rig();
-      await r.svc.onModuleInit();
-      expect(await fs.readdir(dir)).toEqual(['keep.txt']);
-    } finally {
-      await fs.remove(dir);
-    }
   });
 });
 
