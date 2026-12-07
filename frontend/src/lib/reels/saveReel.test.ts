@@ -37,6 +37,10 @@ function deps(native: boolean): SaveReelDeps {
     hasNativeGallery: () => native,
     saveToGallery: vi.fn(async () => 'saved' as const),
     saveBlobAs: vi.fn(async () => true),
+    portablePicture: vi.fn(async (blob: Blob, name: string) => ({
+      blob,
+      fileName: name.replace(/\.webp$/, '.jpg'),
+    })),
   };
 }
 
@@ -171,7 +175,8 @@ describe('a picture saved from the viewer (owner, 2026-11-26)', () => {
     const out = await saveReel({ ...reel, media: [picture] }, d);
     expect(out).toBe('downloaded');
     expect(d.saveToGallery).not.toHaveBeenCalled();
-    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe('canari-photo-2026-10-01-01234567.webp');
+    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe('canari-photo-2026-10-01-01234567.jpg');
+    expect(d.portablePicture).toHaveBeenCalledTimes(1);
     expect(d.release).toHaveBeenCalledWith(picture);
   });
 
@@ -184,8 +189,28 @@ describe('a picture saved from the viewer (owner, 2026-11-26)', () => {
   it('takes the visible picture of a carousel, numbered by its place', async () => {
     const d = deps(false);
     await saveReel({ ...reel, media: [video, picture], mediaIndex: 1 }, d);
-    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe(
-      'canari-photo-2026-10-01-01234567-2.webp'
-    );
+    expect(vi.mocked(d.saveBlobAs).mock.calls[0][1]).toBe('canari-photo-2026-10-01-01234567-2.jpg');
+  });
+
+  it('hands the portable file, not the stored one, to the save', async () => {
+    const d = deps(false);
+    const portable = new Blob([new Uint8Array([9])], { type: 'image/jpeg' });
+    vi.mocked(d.portablePicture).mockResolvedValue({ blob: portable, fileName: 'x.jpg' });
+    await saveReel({ ...reel, media: [picture] }, d);
+    expect(vi.mocked(d.saveBlobAs).mock.calls[0]).toEqual([portable, 'x.jpg']);
+  });
+
+  it('saves NOTHING when the conversion fails, and still gives the cache hold back', async () => {
+    const d = deps(false);
+    vi.mocked(d.portablePicture).mockRejectedValue(new Error('undecodable'));
+    await expect(saveReel({ ...reel, media: [picture] }, d)).rejects.toThrow('undecodable');
+    expect(d.saveBlobAs).not.toHaveBeenCalled();
+    expect(d.release).toHaveBeenCalledWith(picture);
+  });
+
+  it('never converts a video', async () => {
+    const d = deps(false);
+    await saveReel(reel, d);
+    expect(d.portablePicture).not.toHaveBeenCalled();
   });
 });
