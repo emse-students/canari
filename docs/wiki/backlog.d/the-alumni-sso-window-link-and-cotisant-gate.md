@@ -48,8 +48,7 @@ property, so `cotisant` is first read at the next Alumni sign-in; the routing pa
 1. an account CREATED through the Alumni button (the routing page, "I have none"): `alumni-<af_id>`,
    the Alumni e-mail, a membership read dated today;
 2. a LINK through the CAS (the routing page, "I have a School account"): linked with no second
-   Alumnforce sign-in, `alumni_linked` true in Canari (read with the other 2026-11-25 paths,
-   [reading-owed-miconnect-one-sign-in-per-path](reading-owed-miconnect-one-sign-in-per-path.md));
+   Alumnforce sign-in, `alumni_linked` true in Canari;
 3. the `cotisant` READ at a later Alumni sign-in: `attributes.alumni.read_on` today, username and name
    unchanged;
 4. the LINK STEP (D44): the reminder (a feed card dismissed once per account, and a settings row that stays), the block after its date;

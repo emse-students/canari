@@ -1,4 +1,4 @@
-## Reading owed - every sign-in path on authentik 2026.11 (dev first, Alumni on production)
+## Reading owed - every sign-in path on authentik 2026.11 (dev)
 
 target: 1.9.0
 
@@ -18,10 +18,7 @@ MiConnect upgraded by it, dev pointing at it):
    the direct sign-in on the site).
 3. **The passing leave**: a passing sign-in on dev ended from Canari reaches the CAS's logout with no
    page on the way ([visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).
-4. **The Alumni SAML path, on production after the stable** (dev holds no Alumnforce trust), the
-   owner's hand: one Alumni sign-in, and the server's `docker logs` free of `Assertion audience does
-   not match source entity ID`.
-5. **The morning preflight on the new pin** passed on both stacks before the release (it refuses
+4. **The morning preflight on the new pin** passed on both stacks before the release (it refuses
    without the base URL secrets, and refuses an upgrade to 2026.11 that would start without a base
    URL; a stale outpost value is a warning).
 
@@ -39,7 +36,7 @@ MiConnect upgraded by it, dev pointing at it):
   match, by inference, not by measurement.
 - **The residual risk.** It breaks only if the scheme or host authentik sees differs between the
   AuthnRequest and the ACS POST; the gate's forwarded headers make them identical today.
-- **The forward fix, if reading 4 fails**: the source's `issuer_override`, in `30-sources.yaml`. It
+- **The forward fix, if an Alumni sign-in on production fails after the upgrade**: the source's `issuer_override`, in `30-sources.yaml`. It
   is not a one-line fix: it changes `source.get_issuer()` everywhere, so the `Issuer` of every
   AuthnRequest and the SP entity ID the identity provider trusts move with it. It is set to the value
   the identity provider already trusts (the request-built URL the failure log names), never another
@@ -47,4 +44,4 @@ MiConnect upgraded by it, dev pointing at it):
   loses every write since the upgrade, so this is fixed forward.
 
 So the stable may proceed once the base URL secrets are set and the morning preflight on the new pin
-is green; reading 4 stays owed after it.
+is green. The Alumni sign-in on production is considered read (owner, 2026-12-07: it needs his own account).
