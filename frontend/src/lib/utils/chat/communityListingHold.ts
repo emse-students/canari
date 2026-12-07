@@ -11,7 +11,9 @@
  * THE HOLD ENDS BY STATE, NEVER BY A CLOCK, AND IT CAN NEVER OUTLIVE THE LANDING'S WAY:
  *  - the target is on screen, or nothing is pending (abandoned, signed out);
  *  - the landing's route request ended without arriving (the reader went elsewhere mid-`goto`, or a
- *    `goto` that no-oped), or the reader left the route after the arrival: `notifNav.pending` stays set in that case for ever, so the route is read too;
+ *    `goto` that no-oped);
+ *  - the reader left the route after the arrival: `notifNav.pending` stays set in that case for
+ *    ever, so the route is read too;
  *  - a salon target is never held: a salon exists only in that listing.
  * Once the listing is asked for, the gate stays idle for the rest of the rise of its trigger: a
  * release is final, so a restore that rebuilds the map and un-displays the target cannot hold again.

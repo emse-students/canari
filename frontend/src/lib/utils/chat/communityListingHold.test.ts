@@ -151,3 +151,17 @@ describe('sign-out clears the landing (source guard: the shell is not mounted by
     );
   });
 });
+
+describe('the landing settles its goto (source guard: the shell is not mounted by a unit test)', () => {
+  it('the route request ends with markRoutingSettled(routedLanding) in a .finally', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const source = readFileSync(
+      join(process.cwd(), 'src/lib/components/layout/ChatBackgroundService.svelte'),
+      'utf8'
+    );
+    expect(source).toMatch(
+      /goto\(resolve\(targetRoute\)\)[\s\S]{0,400}\.finally\(\(\) =>\s*notifNav\.markRoutingSettled\(routedLanding\)/
+    );
+  });
+});
