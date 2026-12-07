@@ -16,10 +16,11 @@ import { dropGroupState } from './dropGroupState';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { clearGroupNotReady } from './notReadyRegistry';
 import { historyRangeStart, isWithinHistoryRange } from './historyWindow';
-import { cachedHistoryStateKey } from './historyStateKey';
+import { cachedHistoryStateKey, encodeUnentitledWindows } from './historyStateKey';
+import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 import { sendVisibleNotice, type OwnNotice, type SentNotice } from './visibleNotices';
 import { serverTimeSeen } from './serverClock';
-import { readerHistorySelection } from './historyEntitlement';
+import { readOwnWithheldWindows, readerHistorySelection } from './historyEntitlement';
 import { mintHistoryRequestId, noteHistoryAsk } from './historyAddressing';
 import {
   HISTORY_GRANT_ASK_EVENT,
@@ -1780,9 +1781,16 @@ export async function readHistoryMessages(
 export async function historyStateKeyFor(
   groupId: string,
   since: number,
-  deps: HistoryStoreDeps
+  deps: HistoryStoreDeps,
+  /** The spans the ASKER was not entitled to: excluded from the key on both sides. */
+  unentitled: readonly ExclusionWindow[] = []
 ): Promise<string | null> {
-  return cachedHistoryStateKey(groupId, since, () => readHistoryMessages(groupId, deps, since));
+  return cachedHistoryStateKey(
+    groupId,
+    since,
+    () => readHistoryMessages(groupId, deps, since),
+    unentitled
+  );
 }
 
 /**
@@ -1810,7 +1818,20 @@ export async function sendHistoryStateKey(
   const { mlsService, log, storage } = deps;
   if (followerTabSendsNoHistoryFrame('state key', groupId, log)) return false;
   const since = await historyRangeStartFor(groupId, storage);
-  const key = await historyStateKeyFor(groupId, since, deps);
+  // THE SPANS THIS DEVICE WAS NOT ENTITLED TO are left out of what it says it holds, and stated so
+  // the responder leaves them out too: the answering peers withhold them by policy, and counting
+  // them made every connection's key differ for ever (the entitlement floor). A server that cannot
+  // say (or a list too long) states none, which is today's behaviour, said by the read.
+  const windows = await readOwnWithheldWindows(
+    groupId,
+    userIdOfLeaf(from),
+    deps,
+    undefined,
+    'describing the store over everything, as before'
+  );
+  const stated = windows === null ? null : encodeUnentitledWindows(windows);
+  const unentitled = stated === null || windows === null ? [] : windows;
+  const key = await historyStateKeyFor(groupId, since, deps, unentitled);
   if (key === null) {
     log(`[HISTORY_STATE] Cannot describe ${groupId.slice(0, 8)}… - no readable store`);
     return false;
@@ -1820,7 +1841,13 @@ export async function sendHistoryStateKey(
   const bytes = encodeAppMessage(
     mkSystem(
       'history_state',
-      JSON.stringify({ from, key, since, ...(incomplete ? { incomplete: true } : {}) })
+      JSON.stringify({
+        from,
+        key,
+        since,
+        ...(stated !== null && stated.length > 0 ? { unentitled: stated } : {}),
+        ...(incomplete ? { incomplete: true } : {}),
+      })
     )
   );
   try {

@@ -1,4 +1,5 @@
 import type { HistoryDigest } from './historyManifest';
+import type { ExclusionWindow } from '$lib/mls-client/mlsDeliveryApi';
 
 /**
  * The meeting point between the two halves of a history solicitation, which travel by different
@@ -43,6 +44,11 @@ export type SolicitedProbe =
       /** What the asker holds in `[since, now]`, folded to 64 bits. See `historyStateKey`. */
       key: string;
       since: number;
+      /**
+       * The spans the asker was not entitled to, stated by it: the responder leaves them out of its
+       * own key so the two compare over what the asker could ever hold. Absent from older builds.
+       */
+      unentitled?: readonly ExclusionWindow[];
       /**
        * The asker holds frames of this group it cannot read and no repair has landed since. A
        * responder that then holds nothing the asker lacks ANSWERS so (`history_cannot_repair`)

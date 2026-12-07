@@ -43,6 +43,7 @@ import {
   resolveMessageTimestamp,
 } from '$lib/utils/chat/messageUtils';
 import { parseServerTimestampMs } from '$lib/mls-client/incomingDelivery';
+import { isBeforeEntitlement } from '$lib/utils/chat/entitlementFloor';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import {
   frameFingerprint,
@@ -1161,6 +1162,12 @@ export async function replayConversationHistory(params: {
      * are the two readings a reader needs, and only a number tells them apart.
      */
     let evictedFramesSkipped = 0;
+    /**
+     * Frames the server queued BEFORE this device's latest admission, unreadable by construction
+     * (`past-epoch-application`): not a loss, so they raise no reconciliation (`entitlementFloor.ts`).
+     * Counted for the same reason as the two above.
+     */
+    let preEntitlementFramesSkipped = 0;
     const myDeviceId = mlsService.getDeviceId();
     // The store of mutations that came before their message, reached through this replay's own
     // accessors: the conversation is filed under `contactName` in memory and under `id` at rest.
@@ -1982,6 +1989,18 @@ export async function replayConversationHistory(params: {
               continue;
             }
 
+            // QUEUED BEFORE THIS DEVICE WAS ADMITTED: the ratchet working, not a loss. The row is
+            // marked so the replay stops offering it, and nothing is flagged for reconciliation. A
+            // device with no floor (admitted before the floor existed) never takes this branch.
+            if (
+              kind === 'past-epoch-application' &&
+              isBeforeEntitlement(userId, id, parseServerTimestampMs(msg.timestamp))
+            ) {
+              markSeen(rowKey);
+              preEntitlementFramesSkipped++;
+              continue;
+            }
+
             // Nothing here has read these bytes, at either moment asked. That is real loss, and a
             // reconciliation is the only thing that can recover it. A false positive costs exactly
             // one comparison, which is what makes reconciling on suspicion safe.
@@ -2095,6 +2114,12 @@ export async function replayConversationHistory(params: {
       // only after the encrypted checkpoint holding their ratchet advance.
       if (!hasMore) break;
       fetchCursor = pageLastId!;
+    }
+
+    if (preEntitlementFramesSkipped > 0) {
+      log(
+        `[History] ${preEntitlementFramesSkipped} frame(s) of ${contactName} predate this device's entitlement - skipped, not a loss`
+      );
     }
 
     // Everything the walk holds is written - the rows, then the mutations onto them.

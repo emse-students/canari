@@ -65,6 +65,8 @@ import {
   emptyConversation,
 } from '../test/fixtures/conversationMap';
 
+import { noteEntitlementFloor } from '$lib/utils/chat/entitlementFloor';
+
 const groupId = '22222222-2222-4222-8222-222222222222';
 
 /** The exact OpenMLS wording `classifyIncomingDecryptError` keys on. */
@@ -98,7 +100,11 @@ function baseDeps(overrides: Record<string, unknown> = {}) {
 }
 
 /** Feeds one inbound application frame and returns what the handler answered. */
-async function deliver(deps: ReturnType<typeof baseDeps>, body: number[]): Promise<boolean> {
+async function deliver(
+  deps: ReturnType<typeof baseDeps>,
+  body: number[],
+  meta?: { queuedCreatedAt?: number; queuedMessageId?: string }
+): Promise<boolean> {
   setupMessageHandler(deps as never);
   const onMsg = (deps.mlsService as never as { onMessage: { mock: { calls: unknown[][] } } })
     .onMessage.mock.calls[0][0] as (
@@ -107,9 +113,10 @@ async function deliver(deps: ReturnType<typeof baseDeps>, body: number[]): Promi
     c?: string,
     d?: boolean,
     e?: Uint8Array,
-    f?: boolean
+    f?: boolean,
+    g?: unknown
   ) => Promise<boolean>;
-  return onMsg('peer-user', new Uint8Array(body), groupId, false, undefined, false);
+  return onMsg('peer-user', new Uint8Array(body), groupId, false, undefined, false, meta);
 }
 
 /**
@@ -257,6 +264,32 @@ describe('a frame from an epoch whose secrets are gone', () => {
       groupId,
       expect.any(Function)
     );
+  });
+
+  /**
+   * THE ENTITLEMENT FLOOR: a past-epoch frame the server queued before this device's admission is
+   * not a loss. One at or after the floor still is.
+   */
+  it('does not reconcile for a frame queued before this device was admitted, but still ACKs it', async () => {
+    noteEntitlementFloor('user-a', groupId, 5000);
+
+    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).not.toHaveBeenCalled();
+  });
+
+  it('still reconciles for a frame queued after the admission', async () => {
+    noteEntitlementFloor('user-a', groupId, 5000);
+
+    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 6000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
+  });
+
+  it('still reconciles with no floor at all (a device admitted before the floor existed)', async () => {
+    expect(await deliver(pastEpochDeps(), [4, 4, 4], { queuedCreatedAt: 4000 })).toBe(true);
+
+    expect(vi.mocked(reconcileGroup)).toHaveBeenCalled();
   });
 
   it('never re-adds: the group is healthy, only this one frame is unreadable', async () => {

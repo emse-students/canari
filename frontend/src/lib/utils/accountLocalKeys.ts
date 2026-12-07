@@ -142,6 +142,11 @@ export const ACCOUNT_KEY = {
    */
   registerOwed: (userId: string) => `mls_register_owed:v1:${userId}`,
   /**
+   * `chat/entitlementFloor.ts`: per group, the server instant of this device's latest entitlement
+   * START (a Welcome install) - frames at or below it are pre-entitlement, never a loss.
+   */
+  entitlementFloor: (userId: string) => `mls_entitlement_floor:v1:${userId}`,
+  /**
    * `chat/historyAddressing.ts`: the admissions whose inviter's push this device still awaits (group,
    * inviter), so a page started after the Welcome accepts the push the admission solicited.
    */
@@ -403,6 +408,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
+    ACCOUNT_KEY.entitlementFloor(userId),
     ACCOUNT_KEY.historyJoinAsks(userId),
     ACCOUNT_KEY.historyAsksMade(userId),
     ACCOUNT_KEY.notepadMoved(userId),

@@ -60,6 +60,7 @@ import { retryOverheardPull } from '$lib/utils/chat/historyDiffAnswer';
 import { takeOwedPulls } from '$lib/utils/chat/historyOverheardPull';
 import { noteJoinSolicited, startHistoryAskSession } from '$lib/utils/chat/historyAddressing';
 import { noteRegisterOwed } from '$lib/utils/chat/registerOwed';
+import { isBeforeEntitlement, noteEntitlementFloor } from '$lib/utils/chat/entitlementFloor';
 import { forgetBackgroundJoin, takeBackgroundJoined } from '$lib/utils/chat/backgroundJoins';
 import {
   hasHistoryFrameBeenConsumed,
@@ -806,6 +807,7 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     // owed was written at the start.
     if (takeBackgroundJoined(terminalId)) {
       noteJoinSolicited(terminalId, sender);
+      noteEntitlementFloor(userId, terminalId, admittedAt);
       if (groupId) mlsService.noteWelcomeInstalled(groupId);
       log(
         `[WELCOME] ${terminalId.slice(0, 8)}… joined in the background - its redelivered Welcome taken as the admission`
@@ -862,6 +864,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
       // carries no request id: recorded here, before any frame of the group can be read, so the
       // push is accepted as the answer to it (`historyAddressing.ts`).
       noteJoinSolicited(joinedGroupId, sender);
+      // AND IT STARTS OUR ENTITLEMENT: every frame the server queued before this Welcome is one this
+      // device was never a member for (`entitlementFloor.ts`), whether it is new or re-admitted.
+      noteEntitlementFloor(userId, joinedGroupId, admittedAt);
       // AND OUR ADMISSION IS WHAT MAKES US OWE THE CONVERSATION'S STATE (`registerOwed.ts`), written
       // durably here so a device the push never reached - offline at the delivery, or reloaded
       // before it - asks for it by its own reconciliation. A key group has no conversation state.
@@ -1930,6 +1935,15 @@ async function handleKnownGroup({
     // handshake printed the same line and this whole ladder was unreachable from a value saying
     // nothing had failed (measured on prod 2026-08-11, HEAL-W2).
     if (kind === 'past-epoch-application') {
+      // QUEUED BEFORE THIS DEVICE'S ADMISSION: not a loss, the device was not a member (the
+      // entitlement floor). Said, acknowledged, and never reconciled for - the rest of the ladder
+      // stays for a frame queued after the floor.
+      if (isBeforeEntitlement(userId, groupId, deliveryMeta?.queuedCreatedAt)) {
+        log(
+          `[MLS] Frame ${deliveryMeta?.queuedMessageId ?? 'without a queue id'} of ${convoKey.slice(0, 8)}… predates this device's entitlement (queued at ${deliveryMeta?.queuedCreatedAt}) - past epoch, not a loss, no reconciliation`
+        );
+        return true;
+      }
       handleUnreadableFrame(
         'past epoch application frame',
         'sent in an epoch whose secrets this device no longer holds - most likely before it re-joined'

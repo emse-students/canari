@@ -63,6 +63,7 @@ vi.mock('$lib/utils/chat/recovery', () => ({
 import { registerFollowingOutbox, registerMovingOutbox } from '../../../test/groupFollowerFakes';
 import { setupMessageHandler } from './setupMessageHandler';
 import { isRegisterOwed } from '$lib/utils/chat/registerOwed';
+import { entitlementFloorOf } from '$lib/utils/chat/entitlementFloor';
 import { adoptBackgroundJoins, forgetBackgroundJoin } from '$lib/utils/chat/backgroundJoins';
 import { takeAddressedAsk } from '$lib/utils/chat/historyAddressing';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
@@ -367,6 +368,33 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     // A FRESH JOIN, told to the announcement as a fact: what runs the newcomer's reconciliation. A
     // key group's Welcome takes the Graine handler, which announces nothing to the conversation layer.
     expect(mls.noteWelcomeInstalled.mock.calls).toEqual(keyGroup ? [] : [[groupId]]);
+  });
+
+  /**
+   * THE ADMISSION STARTS THE ENTITLEMENT (`entitlementFloor.ts`): the Welcome's server instant is
+   * written as the group's floor, so frames queued before it are never read as a loss.
+   */
+  it('a processed Welcome writes the entitlement floor from its server instant', async () => {
+    const deps = baseDeps();
+    const mls = deps.mlsService as any;
+    mls.processWelcome = vi.fn().mockResolvedValue(groupId);
+    mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
+    mls.isDistributionGroup = vi.fn(() => false);
+    setupMessageHandler(deps as any);
+    const onMsg = mls.onMessage.mock.calls[0][0] as (
+      a: string,
+      b: Uint8Array,
+      c?: string,
+      d?: boolean,
+      e?: Uint8Array,
+      f?: boolean,
+      g?: unknown
+    ) => Promise<boolean>;
+    await onMsg('peer-user', new Uint8Array([1, 2]), groupId, true, undefined, false, {
+      queuedCreatedAt: 1_700_000_000_000,
+    });
+
+    expect(entitlementFloorOf('user-a', groupId)).toBe(1_700_000_000_000);
   });
 
   it("the page's own install forgets the group's background note - the next start owes nothing again (P2-2)", async () => {

@@ -1384,9 +1384,64 @@ messages, and says so.
   are not withheld.
 - **A stale leaf after a failed commit** survives until `removeStrayLeaves` runs on some holder; the
   stream filter keeps the gap from it, but live frames sent after a re-add reach it like any member.
-- Reconciliation still READS a withheld message as missing: the asker's digest lacks it and asks
-  again on its next connection. That is the open P2 in [backlog](../backlog.md) (an exclusion window
-  called a loss), unchanged in cost by this.
+- Reconciliation used to READ a withheld message as missing: the asker's digest lacked it and asked
+  again on every connection. Closed by [the entitlement floor](#the-entitlement-floor---a-span-the-device-was-not-entitled-to-is-never-a-loss-2026-12-07) below.
+
+### The entitlement floor - a span the device was not entitled to is never a loss (2026-12-07)
+
+**The defect.** A device whose entitlement STARTS - re-admitted after an eviction, or a fresh device
+after a revocation wipe - cannot read the frames of epochs it was not a member of, and the answering
+peers withhold the messages of the spans it was out of the group. Both were read as a LOSS: the
+replay and the live path raised a reconciliation for every `past-epoch-application` frame, and the
+state key counted the withheld messages on the peers' side only, so it differed on every connection
+and the device re-asked for what it will never be given (measured:
+[campaign-measured-defects](campaign-measured-defects.md#a-re-admitted-device-calls-its-own-exclusion-window-a-loss-2026-08-26)).
+The policy is decided (a Remove holds); this section only stops the device calling it a loss.
+
+**Two facts, each already known to the server and carried to where the decision is made** (never
+learned by failing, never a clock):
+
+1. **The floor: the server instant of the admission.** Processing a Welcome writes, per group, the
+   Welcome's `queuedCreatedAt` - the one clock chat-delivery owns, stamped by the server - into
+   `entitlementFloor.ts` (`mls_entitlement_floor:v1:<account>`, a per-account `localStorage` key in
+   the account-deletion list, a FIFO of 512 groups, max-merged so an older redelivered Welcome never
+   lowers it). It is written on the three install paths: a fresh install, a re-admission after an
+   eviction, and the idempotent adoption of a background join. A `past-epoch-application` frame whose
+   server time (`queuedCreatedAt` live, the row's `timestamp` in the replay) is at or below the floor
+   was queued before this device was admitted: it is acknowledged, the replay marks its row seen,
+   it is counted and said (`predate this device's entitlement`), and NO reconciliation is raised.
+   A frame above the floor, and every other unreadable kind (`secret-reuse`, `same-epoch-refusal`),
+   keeps the old ladder. The comparison is two server stamps; the device's wall clock is never read.
+2. **The asker's unentitled windows, stated on the state key.** The server's `withheld` windows of
+   this person (`readOwnWithheldWindows`, the very read the receiver already filters with) are
+   left out of the asker's `history_state` key and sent on the frame as `unentitled:
+   [[from, until|null], ...]` (at most 16; more states none). The responder computes its key over the
+   SAME windows (`historyStateKey(messages, since, unentitled)`, one placement rule,
+   `withholdReason`), so what it withholds from the asker no longer makes the keys differ and it
+   stays silent as on any agreement. The cache is keyed on the windows as well as `since`. This is
+   why the floor alone is not enough: a re-admitted device's gap [left, re-added) lies BELOW the
+   re-add instant yet is not a prefix of its history, and the stream position cannot express a hole.
+
+**What it does not change.** What peers withhold is unchanged: the window still never reaches the
+device. The install-time newcomer reconcile still repairs the span BEFORE the removal, which the
+device is entitled to; the windows-excluded key then converges on it. Nothing silences a real loss:
+a message inside the entitled span that is missing still makes the keys differ.
+
+**Migration, and no server change.** Both facts already exist (the Welcome's delivery time, the
+`withheld` windows of migration `030`); no migration, no new endpoint. A device admitted before this
+build has no floor and keeps today's classification until its next Welcome (a re-admission writes
+it); its state key still carries the windows from the first connection, so the re-ask stops at once.
+An OLDER answerer ignores the unknown `unentitled` field and compares over everything: the behaviour
+is exactly today's, never worse. A server that predates `withheld` gives the union gaps, as the
+receiver already does.
+
+**No clock.** The floor is a server stamp compared with a server stamp; the windows are server
+intervals; termination of the re-ask is the keys agreeing, a state, not a timer.
+
+**Readings owed on the rig:** GRP-8 (a re-admitted device raises no `LOST frame` reconciliation for
+its exclusion window and stops re-asking) and HEAL-REVOKE-5 (a fresh device after a revocation wipe
+counts its pre-admission frames, reconciles for none). Never read "no fingerprint repeats across
+runs" as "new messages".
 
 ### Why it converges, and why a third device needs nothing extra
 

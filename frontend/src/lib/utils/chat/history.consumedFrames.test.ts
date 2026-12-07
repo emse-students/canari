@@ -33,6 +33,7 @@ import {
   stagePendingHistoryMarks,
 } from './history';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { noteEntitlementFloor } from '$lib/utils/chat/entitlementFloor';
 
 const USER = 'user-1';
 const GROUP = 'group-1';
@@ -473,6 +474,55 @@ describe('a frame the archive replay consumed', () => {
       expect(accusations).toHaveLength(1);
       expect(accusations[0]).toContain('secret-reuse');
       warn.mockRestore();
+    });
+
+    /**
+     * THE ENTITLEMENT FLOOR (docs/wiki/protocols/history-reconciliation.md): a `past-epoch-application`
+     * frame the server queued at or before this device's admission is the ratchet working, not a loss.
+     * Without the floor the same frame is a loss and reconciles, as it always did.
+     */
+    describe('with an entitlement floor', () => {
+      const FIRST = 1786655250946;
+      /** The server stamps rows in ISO, which is what the replay compares with the floor. */
+      const isoRows = (n: number) =>
+        rowsOf(n).map((r, i) => ({ ...r, timestamp: new Date(FIRST + i).toISOString() }));
+
+      it('does not count a frame queued before the admission as a loss, and raises no reconciliation', async () => {
+        noteEntitlementFloor(USER, GROUP, FIRST + 2);
+        const log = vi.fn();
+
+        await replayPage(isoRows(3), Array(3).fill({ ok: false, error: pastEpoch }), log);
+
+        const lines = log.mock.calls.map(([l]) => String(l));
+        expect(lines.some((l) => l.includes('frame(s) it can never read'))).toBe(false);
+        expect(lines.some((l) => l.includes('predate this device'))).toBe(true);
+        expect(vi.mocked(escalateReconciliation)).not.toHaveBeenCalled();
+        // The row is marked, so the replay stops offering it.
+        expect(hasHistoryFrameBeenConsumed(USER, GROUP, `${FIRST}-0`)).toBe(true);
+      });
+
+      it('still counts a frame queued AFTER the admission as a loss', async () => {
+        noteEntitlementFloor(USER, GROUP, FIRST);
+        const log = vi.fn();
+
+        await replayPage(isoRows(3), Array(3).fill({ ok: false, error: pastEpoch }), log);
+
+        const summary = String(
+          log.mock.calls.map(([l]) => String(l)).find((l) => l.includes('[HISTORY]'))
+        );
+        // Row 0 is at the floor (pre-entitlement); rows 1 and 2 are after it.
+        expect(summary).toContain('holds 2 frame(s) it can never read');
+      });
+
+      it('never excuses a secret-reuse frame, whatever its time', async () => {
+        noteEntitlementFloor(USER, GROUP, FIRST + 10);
+        const log = vi.fn();
+
+        await replayPage(isoRows(1), [{ ok: false, error: secretReuse }], log);
+
+        const lines = log.mock.calls.map(([l]) => String(l));
+        expect(lines.some((l) => l.includes('holds 1 frame(s) it can never read'))).toBe(true);
+      });
     });
 
     it('counts the real loss into the same total, because the summary claims to hold it too', async () => {
