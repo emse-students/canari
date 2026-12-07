@@ -30,6 +30,6 @@ Dockerfile `FROM` and compose `image:` is `tag@sha256:digest` (garage and coturn
 the images this repository builds, the fixture and the archive. **One deliberate exception stays:** the
 authentik server image in `infrastructure/authentik/compose.yml`, because the release gate
 (`ak_pin_image` / `ak_decide`) reads that line as one literal orderable version; teaching it a
-`tag@digest` line lets the exemption go. **Still owed:** the server-only release kind does not exist in
+`tag@digest` line lets the exemption go, and that pull request deletes the `EXEMPT` row in `image-digest-pins.test.mjs` (nothing else would notice it outliving its reason). The CI service containers in `ci.yml` (`docker run` lines) are outside that test and outside Dependabot: they are pinned by hand to the same tag and digest as production (garage `v2.6.0`, coturn `4.7.0`). **Still owed:** the server-only release kind does not exist in
 `release_kind()`, there is no weekly scan of the deployed images in `scheduled.yml`, and no scan
 exception carries a re-check date.

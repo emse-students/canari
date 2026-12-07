@@ -352,7 +352,7 @@ jobs:
             -e GARAGE_DEFAULT_ACCESS_KEY=GKb007b007b007b007b007b007 \
             -e GARAGE_DEFAULT_SECRET_KEY=b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007b007 \
             -e GARAGE_DEFAULT_BUCKET=boot-probe \
-            dxflrs/garage:v2.4.1 /garage server --single-node --default-bucket
+            dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013 /garage server --single-node --default-bucket
           # Wait on the endpoint ANSWERING, not on a clock. Garage refuses anonymous requests with a
           # 403, which still proves the server is up - so any HTTP reply ends it.
           for i in $(seq 1 30); do
