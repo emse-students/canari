@@ -90,12 +90,14 @@ export function replyMentionPrefill(comment: PostComment): string {
  * THE COMMENT A REPLY ANSWERS, for its "in reply to" line. Replies are threaded flat under the
  * thread root (`parentId`), so the root alone names the wrong person on a reply to a reply; the
  * server also stores `replyToId`, the comment actually answered. A comment without it (an older
- * one, or a reply to the root) falls back to the root, which is then the right answer.
+ * one, or a reply to the root) reads the root, which is then the right answer. When `replyToId` is
+ * set but that comment is gone there is NO target: the root would name the wrong person, so the
+ * caller draws no badge.
  */
 export function replyTargetOf(
   comment: Pick<PostComment, 'parentId' | 'replyToId'>,
   comments: readonly PostComment[]
 ): PostComment | undefined {
-  const answered = comment.replyToId ? comments.find((c) => c.id === comment.replyToId) : undefined;
-  return answered ?? comments.find((c) => c.id === comment.parentId);
+  if (comment.replyToId) return comments.find((c) => c.id === comment.replyToId);
+  return comments.find((c) => c.id === comment.parentId);
 }

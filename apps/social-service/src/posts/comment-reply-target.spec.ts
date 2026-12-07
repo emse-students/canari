@@ -18,9 +18,12 @@ describe('resolveReplyToId', () => {
     expect(resolveReplyToId(thread, 'root', undefined)).toBeNull();
   });
 
-  it('refuses a target of another thread, an unknown one, or one without a thread', () => {
+  it('refuses a target that exists in another thread, or a reply with no thread', () => {
     expect(() => resolveReplyToId(thread, 'root', 'o1')).toThrow(BadRequestException);
-    expect(() => resolveReplyToId(thread, 'root', 'ghost')).toThrow(BadRequestException);
     expect(() => resolveReplyToId(thread, undefined, 'r1')).toThrow(BadRequestException);
+  });
+
+  it('downgrades a target that no longer exists to a reply under the root, never a 400', () => {
+    expect(resolveReplyToId(thread, 'root', 'ghost')).toBeNull();
   });
 });

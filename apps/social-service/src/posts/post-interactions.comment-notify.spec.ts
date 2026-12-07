@@ -117,6 +117,53 @@ describe('PostInteractionsService.addComment notifications', () => {
     expect(push.notifyContent).not.toHaveBeenCalled();
   });
 
+  it('stores the comment answered, downgrades a vanished one, and an edit keeps it', async () => {
+    const post = {
+      id: 'p1',
+      authorId: 'author',
+      associationId: null,
+      comments: [
+        { id: 'root', userId: 'alice', parentId: null },
+        { id: 'r1', userId: 'bob', parentId: 'root' },
+      ] as Array<Record<string, unknown>>,
+    };
+    const { service } = makeService(post);
+    await service.addComment('p1', {
+      userId: 'alice',
+      text: 'a',
+      parentId: 'root',
+      replyToId: 'r1',
+    });
+    await service.addComment('p1', {
+      userId: 'alice',
+      text: 'b',
+      parentId: 'root',
+      replyToId: 'vanished',
+    });
+    // The fixture post is also appended to in memory, so rows are read by their text.
+    const byText = (t: string) =>
+      post.comments.find((c) => c.text === t) as Record<string, unknown>;
+    const a = byText('a');
+    const b = byText('b');
+    expect(a).toMatchObject({ parentId: 'root', replyToId: 'r1' });
+    expect(b).toMatchObject({ parentId: 'root' });
+    expect(b).not.toHaveProperty('replyToId');
+
+    (service as unknown as { identity: unknown }).identity = {
+      viewerFor: jest.fn(() =>
+        Promise.resolve({
+          viewerId: 'alice',
+          isGlobalAdmin: false,
+          isModerator: false,
+          managedAssociationIds: new Set<string>(),
+        })
+      ),
+      serve: jest.fn((c: unknown[]) => Promise.resolve(c)),
+    };
+    await service.editComment('p1', String(a.id), 'alice', 'edited');
+    expect(byText('edited')).toMatchObject({ replyToId: 'r1' });
+  });
+
   it('never notifies the author of their own comment', async () => {
     const { service, created } = makeService({
       id: 'p1',

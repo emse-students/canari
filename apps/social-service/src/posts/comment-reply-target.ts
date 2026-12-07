@@ -12,8 +12,9 @@ const logger = new Logger('CommentReplyTarget');
  * therefore also sends the id of the comment it actually answered (`replyToId`), kept here only when
  * it is a different comment than the root and sits in the same thread.
  *
- * @returns the id to store, or `null` when the reply answers the root itself (nothing to add).
- * @throws BadRequestException when `replyToId` is not a comment of the thread `parentId` heads.
+ * @returns the id to store, or `null` when the reply answers the root itself, or when the answered
+ * comment no longer exists (a logged downgrade: the reply posts under the root).
+ * @throws BadRequestException when `replyToId` names a comment that EXISTS in another thread.
  */
 export function resolveReplyToId(
   existing: readonly StoredComment[],
@@ -22,8 +23,15 @@ export function resolveReplyToId(
 ): string | null {
   if (!replyToId || replyToId === parentId) return null;
   const target = existing.find((c) => c.id === replyToId);
-  const inThread = !!parentId && !!target && (target.parentId ?? null) === parentId;
-  if (!inThread) {
+  if (!target) {
+    // GONE between the tap and the send (deleted, a cascade, a queued reply retried later): the
+    // reply is still valid, so it posts under the root; a 400 here would fail every Retry.
+    logger.warn(
+      `[COMMENT-CREATE] replyToId ${replyToId.slice(0, 8)} no longer exists: posted under the root`
+    );
+    return null;
+  }
+  if (!parentId || (target.parentId ?? null) !== parentId) {
     logger.warn(
       `[COMMENT-CREATE] replyToId ${replyToId.slice(0, 8)} is not in thread ${String(parentId).slice(0, 8)}: refused`
     );

@@ -91,8 +91,8 @@ describe('replyTargetOf', () => {
     expect(replyTargetOf({ parentId: 'root' }, comments)).toBe(alice);
   });
 
-  it('falls back to the root when the answered comment is gone', () => {
+  it('names nobody when the answered comment is gone (the root would be the wrong person)', () => {
     const reply: PostComment = { ...base, id: 'r4', parentId: 'root', replyToId: 'deleted' };
-    expect(replyTargetOf(reply, comments)).toBe(alice);
+    expect(replyTargetOf(reply, comments)).toBeUndefined();
   });
 });

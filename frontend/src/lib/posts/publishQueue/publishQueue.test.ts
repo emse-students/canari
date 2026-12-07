@@ -1538,13 +1538,18 @@ function queueEditRecord(
 }
 
 /** A COMMENT with one picture ALREADY PREPARED by the composer, as `queueComment` records it. */
-function queueCommentRecord(store: ReturnType<typeof memoryStore>, id: string, queuedAt = 1) {
+function queueCommentRecord(
+  store: ReturnType<typeof memoryStore>,
+  id: string,
+  queuedAt = 1,
+  extra: { replyToId?: string } = {}
+) {
   store.posts.set(id, {
     kind: 'comment',
     id,
     queuedAt,
     postId: 'post-9',
-    payload: { text: 'nice', parentId: 'parent-1', anonymous: true },
+    payload: { text: 'nice', parentId: 'parent-1', anonymous: true, ...extra },
     media: [
       {
         name: 'c.webp',
@@ -1622,6 +1627,14 @@ describe('PublishQueue - an edit that adds media, and a comment with a picture (
       ['iv', 'key', 'mediaId', 'mimeType', 'size', 'type'].sort()
     );
     expect(r.results).toEqual([{ comment: { id: 'comment-1' } }]);
+  });
+
+  it('a queued reply to a reply reaches addComment with the comment it answers', async () => {
+    const r = rig();
+    queueCommentRecord(r.store, 'comment-2', 1, { replyToId: 'reply-1' });
+    await r.queue.drain();
+    const sent = r.sent[0] as { payload: { parentId: string; replyToId: string } };
+    expect(sent.payload).toMatchObject({ parentId: 'parent-1', replyToId: 'reply-1' });
   });
 
   it('an edit or a comment WAITS for queuedWrites while a post goes on', async () => {
