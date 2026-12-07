@@ -66,8 +66,8 @@ act() {
 }
 
 # The open issues of this family, `<number><TAB><title>`. A refusal is not "none".
-if ! open_issues="$("$GH" issue list --repo "$REPO" --state open --search "$PREFIX in:title" --limit 200 \
-  --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\t\(.title)\"" 2>&1)"; then
+# No `--search`: its index lags and ranks, and a miss would open a duplicate. The title filter is ours.
+if ! open_issues="$("$GH" issue list --repo "$REPO" --state open --limit 1000 --json number,title --jq ".[] | select(.title | startswith(\"$PREFIX\")) | \"\(.number)\t\(.title)\"" 2>&1)"; then
   printf '%s\n' "$open_issues" | tail -5
   die 'could not read the issue list. A refusal is not an answer: without it this run cannot tell an open report from none.'
 fi
@@ -77,6 +77,11 @@ desired=''
 while IFS=$'\t' read -r target id pkg installed fixed; do
   [ -n "$target" ] || continue
   title="${PREFIX}$(short "$target") carries $id"
+  # One advisory on two packages is ONE issue: the title is the identity.
+  if grep -qxF -- "$title" <<<"$desired"; then
+    echo "skip: $id on $(short "$target") is already handled this run (another package)"
+    continue
+  fi
   desired="${desired}${title}"$'\n'
   body="The image \`$target\` is what the release tag \`prod-released\` names for production, and the weekly scan of it found a HIGH or CRITICAL advisory with a published fix, outside \`.github/image-scan-allowlist.yaml\`.
 

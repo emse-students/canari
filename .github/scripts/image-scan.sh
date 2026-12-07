@@ -294,17 +294,21 @@ while IFS= read -r target; do
     3) found="$found $target" ;;
     *) unread="$unread $target"; continue ;;
   esac
-  [ -z "$IMAGE_SCAN_SCANNED_FILE" ] || printf '%s
-' "$target" >>"$IMAGE_SCAN_SCANNED_FILE"
+  # A TARGET IS "SCANNED" ONLY ONCE ITS FINDINGS ARE READ AS DATA TOO. With findings (rc 3) a failed JSON
+  # run or jq read leaves the target UNREAD: counting it scanned-clean would let the reporter close
+  # the issues of an image that is still vulnerable.
   if [ "$rc" = 3 ] && [ -n "$IMAGE_SCAN_FINDINGS_FILE" ]; then
     # A second, JSON run with the allowlist applied: the findings as data, not a table.
-    if trivy image "${common[@]}" "${src[@]}" --ignorefile "$allowlist" --exit-code 0 --format json --output "$work/findings.json" "$image"; then
-      jq -r --arg t "$target" '.Results[]?.Vulnerabilities[]? | [$t, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "-")] | @tsv' "$work/findings.json" >>"$IMAGE_SCAN_FINDINGS_FILE" ||
-        echo "    could not read the findings of $target as data"
+    if trivy image "${common[@]}" "${src[@]}" --ignorefile "$allowlist" --exit-code 0 --format json --output "$work/findings.json" "$image" &&
+      jq -r --arg t "$target" '.Results[]?.Vulnerabilities[]? | [$t, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "-")] | @tsv' "$work/findings.json" >"$work/findings.tsv"; then
+      cat "$work/findings.tsv" >>"$IMAGE_SCAN_FINDINGS_FILE"
     else
-      echo "    could not list the findings of $target as data"
+      echo "    could not read the findings of $target as data: it counts as UNREAD, so no issue of it is closed"
+      unread="$unread $target"
+      continue
     fi
   fi
+  [ -z "$IMAGE_SCAN_SCANNED_FILE" ] || printf '%s\n' "$target" >>"$IMAGE_SCAN_SCANNED_FILE"
   # The same image WITHOUT the allowlist, for the retirement check below.
   trivy image "${common[@]}" "${src[@]}" --exit-code 0 --list-all-pkgs --format json --output "$work/raw-$(printf '%s' "$target" | tr -c 'A-Za-z0-9.-' '_').json" "$image" ||
     unread="$unread $target"

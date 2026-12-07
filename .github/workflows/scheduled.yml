@@ -1111,11 +1111,14 @@ jobs:
     steps:
       # The scripts and the allowlist come from the default branch; the images come from the tag.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/checkout@v7
         with:
           ref: prod-released
           path: released-prod
+          persist-credentials: false
 
       - name: Install Trivy ${{ env.TRIVY_VERSION }}, checked against its SHA-256
         run: |

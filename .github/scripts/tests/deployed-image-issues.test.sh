@@ -149,6 +149,7 @@ out=''
 prev=''
 for a in "$@"; do [ "$prev" = --output ] && out="$a"; prev="$a"; done
 if [ -n "$out" ]; then
+  [ -z "${FAKE_JSON_FAIL:-}" ] || case "$*" in *--ignorefile*) exit 1 ;; esac
   echo '{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-9","PkgName":"zlib","InstalledVersion":"1","FixedVersion":"2"}]}]}' >"$out"
   exit 0
 fi
@@ -163,6 +164,19 @@ RC=$?
 grep -q 'postgres:18@sha256:' "$TMP/f2" && grep -q 'CVE-2026-9' "$TMP/f2" && ok 'the finding is written as a TSV line for the reporter' || fail "findings: $(cat "$TMP/f2" 2>/dev/null)"
 grep -q 'alpine:3.20' "$TMP/s2" && ok 'a clean image is in the scanned file' || fail "scanned: $(cat "$TMP/s2" 2>/dev/null)"
 grep -q 'deployed mode: true' "$TMP/scan.out" && grep -q "retirement is judged on main's images" "$TMP/scan.out" && ok 'the allowlist retirement is not judged on the released tree' || fail 'retirement judged in deployed mode'
+
+# A findings run that fails leaves the image UNREAD: it must not reach the scanned file, or the
+# reporter would close the issues of an image that is still vulnerable.
+FAKE_JSON_FAIL=1 PATH="$BIN:$PATH" IMAGE_SCAN_ROOT="$TREE" IMAGE_SCAN_SCANNED_FILE="$TMP/s3" IMAGE_SCAN_FINDINGS_FILE="$TMP/f3" \
+  bash "$REPO_ROOT/.github/scripts/image-scan.sh" >"$TMP/scan3.out" 2>&1
+grep -q 'postgres:18@sha256:' "$TMP/s3" && fail 'an image whose findings could not be read is in the scanned file' || ok 'an image whose findings could not be read is NOT in the scanned file'
+grep -q 'alpine:3.20' "$TMP/s3" && ok 'a clean image still is' || fail 'the clean image vanished from the scanned file'
+
+printf '\none advisory on two packages\n'
+reset
+two="$(printf '%s\tCVE-2026-7\tlibssl3\t3.0.1\t3.0.2;%s\tCVE-2026-7\tlibcrypto3\t3.0.1\t3.0.2' "$PG" "$PG")"
+run "$PG" "$two"
+[ "$(count_open)" = 1 ] && ok 'one advisory on two packages is ONE issue' || fail "open $(count_open)"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
