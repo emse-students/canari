@@ -1,6 +1,6 @@
-## P2 - Reading owed - the reported nicknames of a community, from a moderator's phone and from the admin queue
+## P2 - Reading owed - The reported nicknames of a community, from a moderator's phone and from the admin queue
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

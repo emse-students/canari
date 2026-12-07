@@ -55,7 +55,7 @@ the counts.
   200 ms budget moves to the [slow-link chantier](../backlog.d/slow-link-local-first-chantier.md) (`1.7.1`).
 - **The admission rule: step 1 (#3774, the count as a table) ships in `1.7.0`; steps 2-5 in `1.7.1`
   and `1.8.0`.** Step 2's card reuses "X veut rejoindre la conversation - Accepter / Refuser" as it
-  is, and **a Decline removes the seat** ([entry](../backlog.d/p1-the-admission-rule-fix-forward.md)).
+  is, and **a Decline removes the seat** ([entry](../protocols/admission-fix-forward.md)).
 - **The live viewer cap: NO Cloudflare R2, NO Cloudflare Stream.** Stream must read the cleartext,
   which breaks principle 1 of [the charter](../../principes.md), and it bills per viewer-minute. The
   owner: *"rester totalement sur le serveur, quitte a degrader la qualite si trop de spectateurs"*
