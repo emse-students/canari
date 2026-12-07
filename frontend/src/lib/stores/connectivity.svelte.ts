@@ -252,8 +252,8 @@ class ConnectivityStore {
   /**
    * True when the BROWSER says there is no network at all (`navigator.onLine` false, kept by the
    * `online`/`offline` events). The one negative it gives is reliable - no interface, airplane
-   * mode - and its return is announced by an `online` event, which re-runs every reconnect listener
-   * and the probe. So a request that needs the server may be refused on this fact without being
+   * mode - and its return is announced by an `online` event, which starts the probe, and the first answer
+   * then runs every reconnect listener once. So a request that needs the server may be refused on this fact without being
    * sent: it could only fail, and the event that ends the condition is guaranteed to be heard.
    *
    * A NEGATIVE ONLY: `false` here proves nothing about reachability (captive portal, server down).
@@ -572,7 +572,9 @@ class ConnectivityStore {
 
   /**
    * Subscribes to connectivity being regained. Returns an unsubscribe function.
-   * Listeners must be idempotent and cheap to re-enter: a flapping link fires this repeatedly.
+   * A reconnect is emitted once per episode and only on PROOF: the first answered request after an
+   * unreachable spell, or after an `online` hint (which alone emits nothing and owes the reconnect
+   * until an answer). Listeners must be idempotent and cheap to re-enter: a flapping link fires this repeatedly.
    */
   onReconnect(listener: ReconnectListener): () => void {
     this.ensureGlobalListeners();

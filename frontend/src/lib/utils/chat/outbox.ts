@@ -1572,8 +1572,8 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
    * makes this the outbox's fault and nobody else's.
    *
    * `connectivity.onReconnect` is the seam that means exactly "the condition that blocked you has
-   * cleared". It fires on BOTH transitions - the store emits it from the `online` handler and from
-   * `notifyServerReachable` - so it strictly supersedes the listener it replaces rather than adding
+   * cleared". It fires once per episode, from `notifyServerReachable`, on the first answer after
+   * an unreachable spell or an `online` hint (the hint itself emits nothing) - so it strictly supersedes the listener it replaces rather than adding
    * a second one. Listeners here must stay idempotent and cheap: a flapping link fires it often,
    * and `runFlush` already collapses re-entry through the per-conversation lanes.
    */

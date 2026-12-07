@@ -1776,8 +1776,8 @@ export function useChannelWorkspaces() {
   }
 
   /**
-   * Connectivity came back (`connectivity.onReconnect`: the browser's `online` event, or the server
-   * answering again after a transport failure) or the app returned to the foreground: a listing that
+   * Connectivity came back (`connectivity.onReconnect`: the first answer after the browser's `online`
+   * event or after a transport failure) or the app returned to the foreground: a listing that
    * GAVE UP is listed again, and the salon sends it held are released or refused by that one.
    *
    * WHY THE RECONNECT AND NOT ONLY `online`. The Mi 9T (`v1.2.7-alpha.1`, 2026-10-14) started

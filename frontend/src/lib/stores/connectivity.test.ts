@@ -520,6 +520,51 @@ describe('prompt resume: the store asks the server instead of waiting to be told
     }
   });
 
+  it('an app resume while a reconnect is owed emits once, on the answer', async () => {
+    try {
+      const probe = vi.fn(async () => false);
+      connectivity.setReachabilityProbe(probe);
+      connectivity.setProbePausesOffScreen(true);
+      const listener = vi.fn();
+      connectivity.onReconnect(listener);
+      window.dispatchEvent(new Event('offline'));
+      setForeground(false);
+      online();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(probe).not.toHaveBeenCalled();
+      expect(listener).not.toHaveBeenCalled();
+
+      probe.mockImplementation(async () => {
+        connectivity.notifyServerReachable();
+        return true;
+      });
+      setForeground(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+  });
+
+  it('an online hint then an answered request that is NOT the probe emits once (guards the `|| reconnectOwed` term)', async () => {
+    // The browser said offline but no request ever failed: `isOffline` is false after the hint, so
+    // only `reconnectOwed` tells `notifyServerReachable` this answer closes an episode.
+    const probe = vi.fn(async () => false);
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    window.dispatchEvent(new Event('offline'));
+    online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listener).not.toHaveBeenCalled();
+
+    connectivity.trackRequest().answered(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    connectivity.trackRequest().answered(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   // Review F10 of #2830: a web or desktop tab is not paused by its OS, so it keeps probing.
   it('in a web or desktop tab, probes on while the tab is hidden', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
