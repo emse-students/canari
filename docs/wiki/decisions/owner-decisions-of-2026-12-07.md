@@ -38,3 +38,11 @@ the owner declares done is not kept open.
    ([entry](../backlog.d/p1-admission-fix-forward-the-production-readings.md)). Each keeps P1 and links
    back; each parent says what it hands over. The Meta in-app browser entry shrinks to the lead's
    host step, which is not a repository change (the generated `nginx.conf` already carries the route).
+7. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable
+   1.9.0). Storage stays WebP and upload is unchanged; the conversion happens CLIENT-SIDE AT DOWNLOAD
+   TIME: a still WebP becomes a JPEG (0.92), or a PNG when it declares transparency; an animated
+   WebP, and every other format, stays byte-identical; a file sent as a file is never transcoded; a
+   failed conversion saves nothing rather than falling back to the WebP. Charter
+   ([principes](../../principes.md)): simplicity and durability - a photo the member takes out of
+   Canari must open anywhere, today and in ten years. Mechanism:
+   [posts](../frontend/modules/posts.md#several-media-square-cells-and-a-n-past-four-2026-10-05) (the saved-photo bullet of the viewer).

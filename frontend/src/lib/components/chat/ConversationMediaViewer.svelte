@@ -24,6 +24,7 @@
     type MediaFailureCause,
   } from '$lib/utils/mediaErrors';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import { isPhotoRef } from '$lib/utils/portablePicture';
   import { viewerBounds, viewerItemKey } from '$lib/utils/chat/viewerSequence';
   import type { SharedMediaItem } from '$lib/utils/chat/sharedContent';
   import { Log } from '$lib/utils/Log';
@@ -123,7 +124,10 @@
       height: current.media.height,
     }}
     onDownload={url
-      ? () => void downloadDecryptedFile(url!, current.media.fileName ?? 'media')
+      ? () =>
+          void downloadDecryptedFile(url!, current.media.fileName ?? 'media', {
+            photo: isPhotoRef(current.media),
+          })
       : undefined}
     showPrev={bounds.showPrev}
     showNext={bounds.showNext}

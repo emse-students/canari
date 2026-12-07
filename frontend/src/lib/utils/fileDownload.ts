@@ -23,6 +23,7 @@
 import { isTauriRuntime } from './openExternal';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { toPortablePicture } from './portablePicture';
 
 /** The web path: hand the object URL to the browser's own download machinery. */
 function anchorDownload(url: string, fileName: string): void {
@@ -199,16 +200,26 @@ export async function saveBlobAs(blob: Blob, fileName: string): Promise<boolean>
  * without a log.
  *
  * @param source - Either an object URL the caller owns, or the bytes themselves.
+ * @param options.photo - The ref is a PHOTO (`isPhotoRef`): a still WebP leaves as a JPEG or PNG
+ *   (`toPortablePicture`, owner 2026-12-07). A failed conversion is reported like a failed save and
+ *   nothing is written: the WebP is never the fallback. Absent for every file sent as a file.
  */
 export async function downloadDecryptedFile(
   source: string | Blob,
-  fileName: string
+  fileName: string,
+  options: { photo?: boolean } = {}
 ): Promise<void> {
   try {
+    let name = fileName;
+    let bytes: string | Blob = source;
+    if (options.photo) {
+      const blob = typeof source === 'string' ? await (await fetch(source)).blob() : source;
+      ({ blob: bytes, fileName: name } = await toPortablePicture(blob, fileName));
+    }
     const saved =
-      typeof source === 'string'
-        ? await saveObjectUrlAs(source, fileName)
-        : await saveBlobAs(source, fileName);
+      typeof bytes === 'string'
+        ? await saveObjectUrlAs(bytes, name)
+        : await saveBlobAs(bytes, name);
     if (saved && isTauriRuntime()) showToast(m.common_download_saved(), 'info');
   } catch (err) {
     console.error('[download] failed', err);

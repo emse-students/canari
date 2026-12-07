@@ -1526,6 +1526,22 @@ longer a post viewer; it stays for a comment picture, the conversation and PDF s
   `MediaLightbox` so both viewers draw the same lines (publisher, date, name, size, pixels), as a
   bottom sheet that Back closes first, and a right-hand column over the right edge from `md` up
   (`column="overlay"`).
+- **A saved PHOTO leaves as a JPEG or PNG, never `.webp`** (owner, 2026-12-07, [decision](../../decisions/owner-decisions-of-2026-12-07.md)).
+  Storage stays WebP and upload is unchanged; the conversion is CLIENT-SIDE, AT DOWNLOAD TIME, one
+  implementation: `toPortablePicture` (`utils/portablePicture.ts`). A still WebP becomes a JPEG at
+  0.92, or a PNG when its header declares alpha (VP8X alpha flag or VP8L alpha bit, `webpMayHaveAlpha`,
+  the one parser `compressImage` uses; no pixel is guessed at), with the extension rewritten. An
+  animated WebP (VP8X animation flag, `isAnimatedWebp`), JPEG, PNG, GIF, HEIC stay byte-identical.
+  WHETHER IT IS A PHOTO is never sniffed: `isPhotoRef` reads the ref's declared `type === 'image'`; a
+  file sent as a file (`type: 'file'`) is never offered to it. A decode or encode failure is a typed
+  `PortablePictureError`, logged at error, surfaced as a failed save (the save button's error toast,
+  or `downloadDecryptedFile`'s), and nothing is written: the WebP is never the fallback. Wired at
+  every path that saves a photo: the viewer's save (`saveReel`), the chat message image's download
+  (`MessageMediaRenderer`), the post media lightbox (`PostMedia`), and the conversation media viewer
+  (`ConversationMediaViewer`), the last three through `downloadDecryptedFile(..., { photo: true })`.
+  NOT converted on purpose: the composer's own pending-file preview (the member's original, not a
+  stored copy), a chat file/document, association documents, the agenda sheet. Pinned by
+  `portablePicture.test.ts`, `fileDownload.photo.test.ts`, `saveReel.test.ts`.
   - **The panel owns the keyboard and the gestures while open**: Escape closes the panel (a capture
     handler in the slide, as the reaction drawer's), then the next one the viewer - a reel has no
     zoom to peel; the arrows never page the viewer (`ReelViewer`'s `infoOpen`, bound from the

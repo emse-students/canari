@@ -6,6 +6,8 @@
  * the reader's writing (review of #4211, P2-3 and P2-4).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MailTransportError } from '$lib/mail/transport';
+import { toastStore } from '$lib/stores/toast.svelte';
 import { flushSync, mount, unmount } from 'svelte';
 import { emptyMessage } from '$lib/mail/mailCompose';
 import type { OutgoingMessage } from '$lib/mail/mailTypes';
@@ -33,7 +35,8 @@ const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
 function render(
   initial: OutgoingMessage,
-  device?: { userId: string; mailbox?: string; kind?: string }
+  device?: { userId: string; mailbox?: string; kind?: string },
+  unreachable = false
 ) {
   const api = {
     send: vi.fn(async (_message: OutgoingMessage): Promise<SendOutcome> => ({ kind: 'sent' })),
@@ -63,6 +66,7 @@ function render(
       api,
       send: api.send,
       initial,
+      unreachable,
       ...(device
         ? {
             drafts,
@@ -196,5 +200,42 @@ describe('MailCompose device copy (offline rule, 2026-11-30)', () => {
     const second = render(emptyMessage(), { userId: 'user-a' });
     await second.restored();
     expect(second.target.querySelector('textarea')!.value).toBe('');
+  });
+});
+
+describe('MailCompose with the mailbox out of reach', () => {
+  function typeInTo(target: HTMLElement, value: string) {
+    const input = target.querySelector<HTMLInputElement>('#mail-to')!;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  }
+
+  it('asks the directory for each keystroke while the mailbox is reachable', async () => {
+    const { api, target } = render(emptyMessage());
+    typeInTo(target, 'le');
+    typeInTo(target, 'lec');
+    expect(api.directory).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask the directory at all while the mailbox is known unreachable', async () => {
+    const { api, target } = render(emptyMessage(), undefined, true);
+    typeInTo(target, 'le');
+    typeInTo(target, 'lec');
+    typeInTo(target, 'leca');
+    expect(api.directory).not.toHaveBeenCalled();
+  });
+
+  it('maps a draft save refused by the network to the no-connection toast (toast mapping only, the session side is proven in mailSession.test.ts)', async () => {
+    const { app, api, target } = render(prefilledReply());
+    const body = target.querySelector('textarea')!;
+    body.value = 'Merci !';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    api.saveDraft.mockRejectedValue(new MailTransportError('unreachable', 'no network'));
+    await app.close();
+    const texts = toastStore.toasts.map((t) => t.message).join('|');
+    expect(texts).toContain('pas de connexion au serveur mail');
+    expect(texts).not.toContain('session mail a expiré');
   });
 });
