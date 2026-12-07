@@ -356,6 +356,74 @@ fun nativeBaselineOf(page: NativeInboxPage): Long =
 fun nativeNextHighest(cursor: NativeCursor, above: List<NativeInboxItem>): Long =
     above.mapNotNull { nativeItemNumber(it.id) }.fold(cursor.highest) { top, n -> maxOf(top, n) }
 
+/**
+ * THE NETWORK'S RETURN AS DURABLE STATE, NOT A SIGNAL (2026-12-06, owner's mail reading on the Mi 9T).
+ * The wifi came back 3 ms AFTER a failed attempt and BEFORE its pause began: a bare `signalAll` on the
+ * pause's condition reached nobody, and the run slept its whole 128 s backoff on a network that was
+ * already up. So the callback RECORDS that a validated network arrived ([onState]) and the pause
+ * READS it ([takePending]) before it waits, whichever came first.
+ *
+ * - Only the VALIDATED edge counts: `onAvailable` fires before the network can resolve a name
+ *   (`isAndroidValidated = false` in the same log), and a retry on it fails again and lengthens the ladder.
+ * - The edge is per NETWORK HANDLE ([tracked]): the default network becoming a DIFFERENT validated one
+ *   (a wifi to cellular handover, usually with no `onLost` of the old one first) is an arrival, and so
+ *   is the same network going from unvalidated to validated. A repeated capabilities call on the
+ *   tracked network is not, so a capability change never cuts a backoff short: the ladder stays for
+ *   failures WITH a network. [onLost] clears only the tracked network, so a late loss of the OLD one
+ *   cannot clear the new one.
+ * - [attemptStarting] clears the flag: an arrival before the attempt about to run is served by it.
+ *
+ * Pure (no Android: a handle is any object with value equality), held by `NetworkWakeTest`.
+ */
+class NetworkWake {
+    private var tracked: Any? = null
+    private var pending = false
+
+    /** The state at registration (the active network's), so the first callback is not a false arrival. */
+    @Synchronized
+    fun seed(network: Any?, validated: Boolean) {
+        tracked = if (validated) network else null
+        pending = false
+    }
+
+    /** The registration is gone: forget everything. */
+    @Synchronized
+    fun reset() {
+        tracked = null
+        pending = false
+    }
+
+    /** A callback said whether [network] is validated now; returns whether that is a new arrival. */
+    @Synchronized
+    fun onState(network: Any, validated: Boolean): Boolean {
+        if (!validated) {
+            // A default-network callback: whatever calls, that network is the default now.
+            tracked = null
+            return false
+        }
+        if (tracked == network) return false
+        tracked = network
+        pending = true
+        return true
+    }
+
+    /** [network] was lost: forgotten only when it is the tracked one. */
+    @Synchronized
+    fun onLost(network: Any) {
+        if (tracked == network) tracked = null
+    }
+
+    /** Whether a validated network arrived since the last attempt started; consumes the answer. */
+    @Synchronized
+    fun takePending(): Boolean = pending.also { pending = false }
+
+    /** An attempt is about to run: whatever arrived before it is served by it. */
+    @Synchronized
+    fun attemptStarting() {
+        pending = false
+    }
+}
+
 /** The page's `retryDelayMs`: 2 s, doubling, at most 5 min. A RATE bound only. */
 fun nativeRetryDelayMs(failures: Int): Long {
     val exp = (failures - 1).coerceIn(0, 20)

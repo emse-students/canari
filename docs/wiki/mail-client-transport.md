@@ -1659,7 +1659,7 @@ file and the shade in `MailShownNotices.kt`.
   NotificationManager receives the two in the lock's order. Cancel first, then the list shortened: a
   kill between the two leaves an id whose next cancel is a no-op.
 - **The logs (the NOISE rule).** A recheck that cancelled something is ONE info line: `recheck:
-  checked N, cancelled K (<ids>) read, deleted or moved - summary kept|cancelled`. One that changed
+  checked N, cancelled K (<ids>) read, deleted or moved - group summary kept|cancelled, flood notice ...`; it names the GROUP summary (`canari_mail_group`), never the flood notice (`canari_mail_summary`), whose own cancel is a second line from `MailShownNotices`. One that changed
   nothing is a debug line, and so is an empty list. A dismissal or a tap that changed the list is one
   info line from `MailShownNotices`.
 
@@ -2131,6 +2131,10 @@ a server that capped it lower would answer sooner (one more empty round trip), n
 
 **Its timers bound a rate or a transport.** The ladder (2 s doubling to 5 min) ends early when a
 network comes back (`ConnectivityManager` default-network callback, hence `ACCESS_NETWORK_STATE`).
+It is the VALIDATED edge (`onCapabilitiesChanged`; `onAvailable` fires before a name resolves), kept as
+STATE (`NetworkWake`) and read by the pause before it waits: the wifi of 2026-12-06 came back 3 ms
+after a failed wait and before its pause began, a bare signal reached nobody, and the run slept 128 s
+on a live network. A failure WITH a network keeps its backoff (only the edge counts).
 The read timeout (360 s, over the 300 s wait) only cuts a connection the server stopped answering: a
 transport failure, retried. Neither question reads a clock.
 
