@@ -1,0 +1,84 @@
+// @vitest-environment happy-dom
+/**
+ * THE NETWORK RETURNS, THE MAILBOX RESUMES (Mi 9T, 1.9.0-alpha.7, 2026-12-07): the mail client followed
+ * the browser's `online` event, which fires BEFORE DNS works - its one retry failed as `unreachable`
+ * and nothing retried until a background-to-foreground cycle, the outbox stuck on "1 mail en attente".
+ *
+ * It now follows the app's PROVEN reachability (`connectivity.onReconnect`, the first answer after an
+ * unreachable spell), and the bare `online` hint resumes nothing.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeZimbra, zimbraBody } from '../../test/mailFakes';
+
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({ globalSession: { deviceKeyB64: '' } }));
+vi.mock('./connect', () => ({ mailStreamOpener: vi.fn(), platformTransport: vi.fn() }));
+vi.mock('./mailNotify', () => ({ forgetMailNoticeTaps: vi.fn(async () => {}) }));
+
+import { connectivity } from '$lib/stores/connectivity.svelte';
+import { MailClient } from './mailClient.svelte';
+import { rememberMailPassword } from './sealedMailPassword';
+import { ZimbraSoapClient } from './soapClient';
+
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+const ADDRESS = 'ada.lovelace@etu.emse.fr';
+
+async function openClient(userId: string, resume = true): Promise<MailClient> {
+  await rememberMailPassword(userId, KEY, { account: ADDRESS, password: 'pw' });
+  const zimbra = new FakeZimbra((r) =>
+    r.soap!.name === 'AuthRequest'
+      ? zimbraBody({ AuthResponse: { authToken: [{ _content: 't-1' }] } })
+      : zimbraBody({ GetInfoResponse: { name: ADDRESS, attrs: { _attrs: {} } } })
+  );
+  const client = new MailClient(new ZimbraSoapClient(zimbra.openStream), {
+    userId,
+    deviceKey: () => KEY,
+    mailAddress: async () => ADDRESS,
+    noSchoolAddress: async () => false,
+  });
+  if (resume) expect(await client.session.resume()).toBe(true);
+  return client;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  connectivity.reset();
+});
+afterEach(() => connectivity.reset());
+
+describe('MailClient.followReconnect', () => {
+  it('an open mailbox drains its outbox when connectivity is proven again, and only then', async () => {
+    const client = await openClient('user-rc');
+    const drain = vi.spyOn(client.outbox, 'drain').mockResolvedValue(undefined);
+    client.followReconnect();
+
+    // The browser says online while the server still does not answer: nothing is retried.
+    connectivity.notifyServerUnreachable('test: no DNS yet');
+    window.dispatchEvent(new Event('online'));
+    expect(drain).not.toHaveBeenCalled();
+
+    // The first answer proves the link: the outbox drains, with no clock.
+    connectivity.notifyServerReachable();
+    expect(drain).toHaveBeenCalledTimes(1);
+    await client.end('test');
+  });
+
+  it('a mailbox shown from the device copy tries to open on the proven return', async () => {
+    const client = await openClient('user-rc2', false);
+    const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
+    client.store.deviceAccount = { address: ADDRESS, displayName: null, aliases: [] };
+    client.followReconnect();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(warmUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('ending the client stops following: a later return resumes nothing', async () => {
+    const client = await openClient('user-rc3');
+    const drain = vi.spyOn(client.outbox, 'drain').mockResolvedValue(undefined);
+    client.followReconnect();
+    await client.end('test');
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(drain).not.toHaveBeenCalled();
+  });
+});

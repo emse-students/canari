@@ -5,6 +5,7 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { gatewayUrl } from '$lib/utils/apiUrl';
 import { onAppScreenChange } from '$lib/utils/appForeground';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { Log } from '$lib/utils/Log';
 import { mailStreamOpener, platformTransport } from './connect';
 import { MailApi } from './mailApi';
@@ -156,9 +157,12 @@ export class MailClient {
   }
 
   /**
-   * The app came back on screen, or the browser says it is online again - each only a reason to TRY
-   * (`navigator.onLine` proves nothing): a mailbox shown from the device copy tries to open, an open
-   * one replays what it owes. The attempt is what proves the network.
+   * The app came back on screen, or connectivity was PROVEN again (`connectivity.onReconnect`: the
+   * first answered request after an unreachable spell) - each a reason to TRY: a mailbox shown from
+   * the device copy tries to open, an open one replays what it owes. The browser's `online` event is
+   * deliberately NOT followed: it fires before DNS works, the one retry it bought failed as
+   * `unreachable` and nothing retried again until a background-to-foreground cycle (1.9.0-alpha.7,
+   * Mi 9T, 2026-12-07). `navigator.onLine` proves nothing; the app's own answer does, with no timer.
    */
   followReconnect(): void {
     this.stopFollowingReconnect?.();
@@ -169,16 +173,17 @@ export class MailClient {
       } else if (this.store.deviceAccount) {
         Log.d('MAIL', `${why}: the mailbox shown offline tries to open`);
         void this.warmUp();
+      } else {
+        Log.d('MAIL', `${why}: no mailbox is open or shown offline, nothing to resume`);
       }
     };
     const stopScreen = onAppScreenChange((onScreen) => {
       if (onScreen) reconnect('the app came back on screen');
     });
-    const onOnline = () => reconnect('the browser is online again');
-    if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
+    const stopReachable = connectivity.onReconnect(() => reconnect('connectivity is proven again'));
     this.stopFollowingReconnect = () => {
       stopScreen();
-      if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
+      stopReachable();
     };
   }
 
