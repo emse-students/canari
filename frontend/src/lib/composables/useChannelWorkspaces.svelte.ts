@@ -372,6 +372,12 @@ export function useChannelWorkspaces() {
    * question went out: a counter, never a clock.
    */
   let railOrderEpoch = 0;
+  /**
+   * Rail reorders whose PATCH has not settled. While one is pending the server still holds the OLD
+   * order, so a listing that starts inside that window must not adopt it either; the epoch is bumped
+   * again when the PATCH settles (success or failure) so a listing begun during it stays skipped.
+   */
+  let railReordersInFlight = 0;
   /** The text last saved, so a change that does not change the snapshot writes nothing. */
   let lastSnapshotText = '';
 
@@ -485,7 +491,7 @@ export function useChannelWorkspaces() {
     // THE RAIL'S ORDER IS THE ACCOUNT'S, so a reorder made on another device lands here on the next
     // listing (app open, foreground, reconnect). A reorder made on THIS device after the question
     // went out is newer than the answer: the answer's order is then left alone.
-    if (railOrderEpoch === railOrderAtRequest) {
+    if (railOrderEpoch === railOrderAtRequest && railReordersInFlight === 0) {
       const adopted = adoptServerOrder(
         channelWorkspaces,
         prepared.map((p) => p.sidebarWorkspace.id)
@@ -496,7 +502,7 @@ export function useChannelWorkspaces() {
       }
     } else {
       ctx.log(
-        '[WORKSPACE-LOAD] rail order kept: a reorder on this device is newer than the answer'
+        '[WORKSPACE-LOAD] rail order kept: a reorder on this device is newer than the answer or still being written'
       );
     }
 
@@ -2787,6 +2793,7 @@ export function useChannelWorkspaces() {
   ) {
     const previous = channelWorkspaces;
     railOrderEpoch += 1;
+    railReordersInFlight += 1;
     channelWorkspaces = newOrder;
     try {
       const orderedIds = newOrder
@@ -2796,6 +2803,9 @@ export function useChannelWorkspaces() {
     } catch (error) {
       channelWorkspaces = previous;
       ctx.log(toUiActionError(m.channel_action_community_reorder(), error));
+    } finally {
+      railReordersInFlight -= 1;
+      railOrderEpoch += 1;
     }
   }
 

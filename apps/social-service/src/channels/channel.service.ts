@@ -375,11 +375,11 @@ export function roleLabelOfBody(body: unknown): unknown {
  * The whole top-to-bottom order of one member's communities after they arranged `orderedIds`.
  *
  * The rail's order belongs to the ACCOUNT (it is the member's own row, `channel_members.sortOrder`),
- * and one write must leave it total and dense, whatever the caller sent:
+ * and one write must leave it total, whatever the caller sent:
  * - an id the member is not in is ignored (stale, or never theirs), a repeated id counts once;
  * - a community the list does not name (joined meanwhile) goes AFTER the named ones, in the order
  *   it already held, ties broken by id;
- * - positions are rewritten 0..n-1 for every row, so the same list sent twice is the same state.
+ * - positions are rewritten 0..n-1 for every row (dense right after a write; a later join takes max + 1, and ties break by id), so the same list sent twice is the same state.
  */
 export function rankMemberCommunities(
   rows: readonly { workspaceId: string; sortOrder: number }[],
@@ -3436,12 +3436,19 @@ export class ChannelService implements OnApplicationBootstrap {
     this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId.slice(0, 8)}`);
     await this.memberRepo.manager.transaction(async (m) => {
       const repo = m.getRepository(ChannelMember);
-      const rows = await repo.find({ where: { userId } });
+      // The member's rows are locked in a fixed order first, so two devices reordering at once
+      // serialise instead of deadlocking on each other's row order.
+      const rows = await repo.find({
+        where: { userId },
+        order: { workspaceId: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
       const ranked = rankMemberCommunities(rows, orderedIds);
       const heldIds = new Set(rows.map((r) => r.workspaceId));
       const ignored = orderedIds.filter((id) => !heldIds.has(id)).length;
       if (ignored > 0) {
-        this.logger.warn(
+        // Expected input (a stale or partial list from an older client), so not a warning.
+        this.logger.log(
           `[RAIL_ORDER] ${ignored} id(s) ignored (not a member) user=${userId.slice(0, 8)}`
         );
       }
