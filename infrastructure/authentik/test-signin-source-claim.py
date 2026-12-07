@@ -3,7 +3,7 @@ source THIS sign-in came through, and travels the way core-service and the clien
 
 Run through `ak shell` by test-blueprints.sh, after the blueprints applied (NEVER on production: it
 creates users and redeems codes). A passing computer's leave ends on the source's own logout
-(docs/wiki/visitor-sign-in.md#the-alumni-leave-ends-on-alumnforces-single-logout), so Canari needs to
+(docs/wiki/visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04), so Canari needs to
 know, per sign-in, whether it was the Alumni one. The Alumni flows stamp the browser session
 (`miconnect-stamp-alumni-sign-in`) and the mapping reads the stamp from the session of the token. It
 prints `SIGNIN-SOURCE-OK` when every assertion held.
@@ -247,6 +247,28 @@ try:
     check(
         mapping.evaluate(user=person, request=None) == {"signin_via_alumni": None},
         "a token with no session says null (unknown), which core-service accuses",
+    )
+    # A token whose session is None, and one whose session the store no longer holds (expired, deleted):
+    # unknown as well, never false.
+    class SessionlessGrant:
+        user = person
+        session = None
+
+    check(
+        mapping.evaluate(user=person, request=None, token=SessionlessGrant()) == {"signin_via_alumni": None},
+        "a token whose session is None says null",
+    )
+
+    class GoneSession:
+        session_id = "no-such-session-" + secrets.token_hex(8)
+
+    class GoneGrant:
+        user = person
+        session = GoneSession()
+
+    check(
+        mapping.evaluate(user=person, request=None, token=GoneGrant()) == {"signin_via_alumni": None},
+        "a token whose session is gone (expired or deleted) says null",
     )
 finally:
     for user in made:

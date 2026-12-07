@@ -313,7 +313,7 @@ export type PassingLeaveStep =
       reason: 'no-id-token' | 'foreign-issuer' | 'never-returned';
     }
   /** The last hop, once MiConnect's return proved its leg: the school CAS's logout, or Alumnforce's. */
-  | { kind: 'school'; url: string; source: 'cas' | 'alumni' }
+  | { kind: 'last-hop'; url: string; source: 'cas' | 'alumni' }
   /** MiConnect is not configured on this build: nothing to leave. */
   | { kind: 'none' };
 
@@ -349,8 +349,8 @@ export function planPassingLeave(input: {
     input.arrivedAt?.pathname === new URL(input.loginUrl).pathname
   ) {
     return input.viaAlumni === true
-      ? { kind: 'school', url: ALUMNI_SLO_URL, source: 'alumni' }
-      : { kind: 'school', url: SCHOOL_CAS_LOGOUT_URL, source: 'cas' };
+      ? { kind: 'last-hop', url: ALUMNI_SLO_URL, source: 'alumni' }
+      : { kind: 'last-hop', url: SCHOOL_CAS_LOGOUT_URL, source: 'cas' };
   }
   const base = input.authentikBase.replace(/\/+$/, '');
   const issuer = input.idToken ? (decodeTokenClaims(input.idToken)?.iss ?? null) : null;
@@ -474,7 +474,7 @@ export function continueOwedPassingLeave(deps: {
       );
       endLeave();
       return false;
-    case 'school':
+    case 'last-hop':
       endLeave();
       log(
         `MiConnect signed out (its return carried the state) - leaving through ${step.source === 'alumni' ? 'the Alumni single logout' : 'the school CAS'}`

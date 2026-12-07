@@ -386,9 +386,9 @@ entries:
       policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-merge-status"]]
       order: 0
   # WHICH SOURCE THIS SIGN-IN CAME THROUGH, STAMPED WHERE IT IS KNOWN (2026-12-07, docs/wiki/
-  # visitor-sign-in.md#the-alumni-leave-ends-on-alumnforces-single-logout): the flow's context names
+  # visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04): the flow's context names
   # the source it was started by. When it is the Alumni one, the browser session this sign-in creates
-  # carries `canari_signin_source = "alumni"`, and `miconnect-claim-signin-source` (10-mappings.yaml)
+  # carries `canari_signin_source = "alumni:<pk of the account signed in>"`, and `miconnect-claim-signin-source` (10-mappings.yaml)
   # reads it back from the session of the token. Bound to the login stage of BOTH flows an Alumni
   # sign-in can end in (the enrolment flow here, the Alumni authentication flow in 30-sources.yaml);
   # the stock CAS flow is never stamped, so a CAS session never carries it. Always passes: it must
@@ -430,6 +430,9 @@ entries:
       target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-enrollment"], [flowstagebinding__stage__name, "miconnect-login"], [flowstagebinding__order, 30]]
       policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-stamp-alumni-sign-in"]]
       order: 0
+    attrs:
+      # A policy that escapes its own try never drops the login stage: it only leaves the source unknown.
+      failure_result: true
   # DELETED (WP2, 2026-10-01). The alumni flow asked promo and formation only and shared its stages
   # with the CAS one; the source is re-pointed at the single flow in 30-sources.yaml, and the old
   # status question ("Je suis : Élève / Personnel") is replaced by the first page above. Delete
