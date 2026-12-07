@@ -1839,7 +1839,7 @@ and lose everything the old replica commits before it drains (later 404s, orphan
 `replace_overlap` (`infrastructure/lib/rolling.sh`) therefore asks, for a service in `HANDOVER_SERVICES`, the
 running container's own `canari.deploy.replace` label - a durable fact written by the release that made it, no
 clock: anything but `overlap` means a build that cannot share its state, and the deploy recreates the service in
-place, once (the old build writes its snapshot at SIGTERM, the new one imports it at boot). Every later release
+place, once (the old build has persisted every acknowledged change - each mutating request awaits its temp-then-rename write - and SIGTERM drains its in-flight requests within the default 10 s grace; the new one imports the file at boot). Every later release
 finds an `overlap` label and overlaps. Pinned by `deploy-replace.test.sh` (a stub CLI: an exclusive-labelled
 replica gets a plain `up`, an overlap-labelled one a sibling, a service outside the list always overlaps;
 mutated by emptying `HANDOVER_SERVICES`). The cost is one short gap on that first release, the one the label
