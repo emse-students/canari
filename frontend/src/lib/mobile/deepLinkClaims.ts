@@ -68,7 +68,9 @@ export interface NativeLaunchClaim {
 
 /** The bridge when this WebView has one (Android), else null. */
 function nativeLaunchClaim(): NativeLaunchClaim | null {
-  const bridge = (globalThis as Record<string, NativeLaunchClaim | undefined>)[NATIVE_BRIDGE_NAME];
+  const bridge = (globalThis as unknown as Record<string, NativeLaunchClaim | undefined>)[
+    NATIVE_BRIDGE_NAME
+  ];
   return bridge && typeof bridge.claim === 'function' ? bridge : null;
 }
 
