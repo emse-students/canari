@@ -9,7 +9,7 @@ import {
 
 /**
  * EVERY MODERATION ACT IS JOURNALED, AND A NEW ONE CANNOT FORGET IT (owner, 2026-11-15, decision 13;
- * docs/wiki/backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+ * docs/wiki/moderation-and-blocking.md#the-moderation-journal-decision-13).
  *
  * Read from the SOURCE, as the account erasure's coverage is read from the schema: every controller
  * route whose handler asks a moderation predicate (or sits behind the platform admin's guard) must be

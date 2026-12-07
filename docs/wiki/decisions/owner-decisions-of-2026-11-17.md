@@ -96,7 +96,7 @@ the counts.
 - **(lead, reversible, #3784)** A mention in the sender's own bubble takes the own-bubble variant
   (`currentColor`, no tint); incoming bubbles keep the accent.
 - **Noise filed** (P3, `1.7.1`, none of them a regression shown since `1.6.12`):
-  a CSP refusal on every dev page load (a Cloudflare-injected script, now item 2 of [the web-readings noise entry](../backlog.d/p3-noise-met-during-the-2026-12-04-web-readings.md)),
+  a CSP refusal on every dev page load (a Cloudflare-injected script, forgiven by owner decision 2026-12-07, the edge side being the owner's),
   a dropped 1:1 logged as a key group (fixed in `1.7.1`, entry deleted),
   and [the iPhone's landscape close circle clipped](../device-verification.md).
 - **Seat counting for capped forms stays at submit, under the form's lock, for now.** A hold taken

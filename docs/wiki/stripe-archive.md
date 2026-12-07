@@ -104,8 +104,7 @@ never edited.
 
 ## Owed by the user (one-off)
 
-- The GitHub secrets `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PUB_KEY`: DONE (none listed
-  on 2026-11-19, repository or environment).
-- Delete the webhook endpoint at Stripe and, when no refund can still be asked, close the Stripe
-  account; purging the Stripe-side customers is that account's closure, nothing in this repo does it
-  ([backlog](backlog.md#owed-to-the-user---decisions-rotations-and-one-off-clicks)).
+Nothing is tracked any more (owner, 2026-12-07: a reading or click that needs the owner's own hand is
+considered passed). What stays outside the code: the Stripe webhook endpoint and the account closure
+(which purges the Stripe-side customers; nothing in this repo does it), the Lydia contract, and the
+payer e-mail proof.

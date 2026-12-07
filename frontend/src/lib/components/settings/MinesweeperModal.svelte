@@ -92,6 +92,7 @@
     scriptedInput,
     witnessDig,
   } from '$lib/minesweeper/trust';
+  import { AUDIT_EVERY_DIGS, boardTampered, watchDom } from '$lib/minesweeper/domAudit';
   import { m } from '$lib/paraglide/messages';
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 
@@ -204,6 +205,11 @@
   let cheatWatch = createCheatWatch();
   /** The last trusted input and the digs made with none behind them (`trust.ts`): a script's digs have no hand. */
   let inputWitness = createInputWitness();
+  /** The grid of cells, audited for anything the game did not draw (`domAudit.ts`). */
+  let gridEl: HTMLElement | null = $state(null);
+  /** Something other than the game drew on the board during this game: evidence for a moderator, never a verdict. */
+  let domTampered = false;
+  let rankedDigs = 0;
   /** Set once `startMinesweeperChallenge` succeeds; null means casual (unranked) play. */
   let challengeId = $state<string | null>(null);
   let rankedMode = $state(false);
@@ -341,6 +347,8 @@
     moves = [];
     cheatWatch = createCheatWatch();
     inputWitness = createInputWitness();
+    domTampered = false;
+    rankedDigs = 0;
     submitMessage = null;
     submitError = false;
     submitPending = false;
@@ -529,7 +537,14 @@
       claimedDurationMs,
     });
     // DURABLE BEFORE SENT: it leaves this device only once the server has answered.
-    keepPendingSubmit(userId, { challengeId, moves, claimedDurationMs });
+    if (!domTampered && boardTampered(vp.layerEl ?? null, gridEl, board.cells.length))
+      domTampered = true;
+    keepPendingSubmit(userId, {
+      challengeId,
+      moves,
+      claimedDurationMs,
+      domTampered,
+    });
     submitPending = true;
     winRank = null;
     winRanksGained = 0;
@@ -571,6 +586,10 @@
     };
     for (const type of INPUT_EVENTS)
       window.addEventListener(type, seeInput, { capture: true, passive: true });
+    const stopDomWatch = watchDom(vp.layerEl ?? null, () => {
+      if (!domTampered) console.warn('[minesweeper] the board was drawn on by something else');
+      domTampered = true;
+    });
     // A resend that settles THIS game's win while the page is open is shown inline (the app-wide
     // resend, `pendingResend.ts`, toasts the others and runs the online/foreground triggers).
     const stopSettled = onPendingSettled((settled) => {
@@ -592,6 +611,7 @@
       for (const type of INPUT_EVENTS)
         window.removeEventListener(type, seeInput, { capture: true });
       stopSettled();
+      stopDomWatch();
       stopTimer();
       clearLongPressTimer();
       vp.dispose();
@@ -651,6 +671,11 @@
     watchReveal(cheatWatch, board, index);
     // A dig with no trusted input behind it (`trust.ts`): a few of them are a script, and are trapped like a pace.
     witnessDig(inputWitness, performance.now());
+    if (
+      ++rankedDigs % AUDIT_EVERY_DIGS === 0 &&
+      boardTampered(vp.layerEl ?? null, gridEl, board.cells.length)
+    )
+      domTampered = true;
     if (cheatVerdict(cheatWatch) === null && !scriptedInput(inputWitness)) return;
     if (springTrap(board, index)) console.debug('[minesweeper] reveal settled', { index });
   }
@@ -825,6 +850,7 @@
       >
         <!-- One set of handlers for all cells (delegated), instead of five per cell. -->
         <div
+          bind:this={gridEl}
           role="presentation"
           class="grid w-max gap-px [--ms-cell:1.75rem] sm:[--ms-cell:2rem]"
           style="grid-template-columns: repeat({board.width}, var(--ms-cell));"

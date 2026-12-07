@@ -469,6 +469,7 @@ export class MinesweeperService {
       verifiedAt: now,
       witnessed,
       honestOdds: Math.exp(watch.logOdds),
+      domTampered: dto.domTampered ?? null,
     });
     // ONE TRANSACTION: the status and the score land together or not at all, so a failed save leaves
     // the challenge submittable for the retry instead of `submitted` with no score.
@@ -608,6 +609,7 @@ export class MinesweeperService {
       verifiedAt: Date;
       witnessed: boolean | null;
       honestOdds: number | null;
+      domTampered: boolean | null;
     }> = await this.scores.query(
       `
       SELECT DISTINCT ON (s."userId")
@@ -617,7 +619,8 @@ export class MinesweeperService {
         s."moveCount" AS "moveCount",
         s."verifiedAt" AS "verifiedAt",
         s.witnessed AS witnessed,
-        s."honestOdds" AS "honestOdds"
+        s."honestOdds" AS "honestOdds",
+        s."domTampered" AS "domTampered"
       FROM minesweeper_scores s
       WHERE NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
         AND ${sameSideAsSql(viewerId, 's."userId"')}
@@ -654,6 +657,7 @@ export class MinesweeperService {
         rank,
         witnessed: r.witnessed ?? null,
         honestOdds: r.honestOdds ?? null,
+        domTampered: r.domTampered ?? null,
         rejections: refused.get(r.userId) ?? 0,
       });
 
