@@ -33,12 +33,9 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
-  OnModuleInit,
   PayloadTooLargeException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import * as fs from 'fs-extra';
-import * as path from 'path';
 import { Readable, Transform, Writable, type TransformCallback } from 'stream';
 import { pipeline } from 'stream/promises';
 import { v4 as uuidv4 } from 'uuid';
@@ -82,8 +79,6 @@ import { ByteBudget } from './byte-budget';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HOUR_MS = 60 * 60 * 1000;
-/** A sidecar or staging file of a build before slice 3, on the old per-replica volume. */
-const LEGACY_SESSION_FILE = /^[0-9a-f-]{36}\.(data|json|json\.tmp)$/i;
 /** The refusal the chunk routes have always answered when a session outgrows the policy. */
 const CHUNK_OVER_POLICY = 'Chunked upload exceeds 100 MB policy';
 
@@ -157,7 +152,7 @@ function completingConflict(): ConflictException {
 }
 
 @Injectable()
-export class UploadSessionService implements OnModuleInit {
+export class UploadSessionService {
   private readonly logger = new Logger(UploadSessionService.name);
   private readonly ttlMs = uploadSessionTtlMs();
   private readonly maxOpenPerOwner = positiveIntEnv('MEDIA_UPLOAD_SESSION_MAX_OPEN', 4);
@@ -201,11 +196,6 @@ export class UploadSessionService implements OnModuleInit {
   private readonly completions = new Map<string, Promise<{ mediaId: string }>>();
   /** Serialises the claim step and the reclaim of a stale claim, per session, in this process. */
   private readonly claimLocks = new Map<string, Promise<void>>();
-  /** The per-replica directory a build before slice 3 staged into; emptied once at boot. */
-  private readonly legacyDir = process.env.MEDIA_UPLOAD_SESSION_DIR
-    ? path.resolve(process.env.MEDIA_UPLOAD_SESSION_DIR)
-    : path.join(process.cwd(), 'upload_sessions');
-
   constructor(
     private readonly media: MediaService,
     private readonly storage: StorageService,
@@ -220,50 +210,6 @@ export class UploadSessionService implements OnModuleInit {
 
   private get store(): UploadSessionStore {
     return this.meta.sessions;
-  }
-
-  /**
-   * Empties the per-replica staging directory the builds before slice 3 wrote: their sessions are
-   * not in Postgres, no replica can serve them (their clients get a 404 and open a new session, the
-   * protocol's own path), and each sidecar names its owner - kept, it would outlive an erasure that
-   * no longer looks there. Every removal failure is a WARN naming the file. (The legacy chunk
-   * route's `chunks_temp` has no such pass: no volume is mounted for it, so a new image always
-   * starts without it.)
-   */
-  async onModuleInit(): Promise<void> {
-    await this.removeLegacyFiles(this.legacyDir, LEGACY_SESSION_FILE, 'resumable session');
-  }
-
-  /** Removes the regular files of `dir` whose names match `pattern`; never a directory, never recursive. */
-  private async removeLegacyFiles(dir: string, pattern: RegExp, what: string): Promise<void> {
-    let names: string[];
-    try {
-      names = await fs.readdir(dir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
-      this.logger.warn(`[SESSIONS] the legacy staging ${dir} could not be listed: ${String(err)}`);
-      return;
-    }
-    let removed = 0;
-    for (const name of names) {
-      if (!pattern.test(name)) continue;
-      try {
-        const file = path.join(dir, name);
-        if (!(await fs.lstat(file)).isFile()) {
-          this.logger.warn(`[SESSIONS] legacy staging entry ${name} is not a file, left as it is`);
-          continue;
-        }
-        await fs.remove(file);
-        removed += 1;
-      } catch (err) {
-        this.logger.warn(`[SESSIONS] legacy staging file ${name} not removed: ${String(err)}`);
-      }
-    }
-    if (removed > 0) {
-      this.logger.log(
-        `[SESSIONS] removed ${removed} file(s) of ${what}s a previous build staged on this replica's volume`
-      );
-    }
   }
 
   // --- routes' operations ---------------------------------------------------------------------

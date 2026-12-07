@@ -279,7 +279,7 @@ services:
   # NEVER backed up (D2, docs/wiki/live-replays.md): backup-objects.sh copies the raw `garage_data`
   # volume, where an object is content-addressed blocks, so no bucket or prefix of THAT node can be left
   # out. A node of its own, on volumes the backup's allowlist never names, is what can. It lets two
-  # media-service replicas serve segments at once (the old `live_segments` directory was per replica).
+  # media-service replicas serve segments at once (the old `live_segments` directory was per replica, gone with slice 5).
   # No published port. The SAME key as the media node (one S3 identity, no new secret): the two nodes
   # share no cluster, so the key opens only what each node holds.
   # ─────────────────────────────────────────────────────
@@ -363,19 +363,15 @@ services:
       # Like core and social here: the local schema is built at boot, from this service's own
       # migration files (media-index-postgres.ts); refused next to NODE_ENV=production.
       TYPEORM_SYNCHRONIZE: "1"
-      # The live segments' own store, the `live_segments` volume below: a live's segments become its
-      # replay, and replays are NEVER backed up (docs/wiki/live-replays.md, D2). backup-objects.sh
-      # mounts an allowlist of volumes that does not name it, asserted by backup-sources.test.sh.
-      # LEGACY: the volume a build before slice 4 wrote segments to. Read once at boot, each file copied
-      # into garage-live and removed; nothing writes there any more. The mount goes with slice 5.
-      LIVE_SEGMENTS_DIR: /app/live_segments
       # THE LIVE SEGMENTS' OWN GARAGE (garage-live above), the same key and region as the media node.
       GARAGE_LIVE_ENDPOINT: garage-live
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
     volumes:
-      - media_meta:/app/media_meta
-      - live_segments:/app/live_segments
+      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-service.md "Slice 5"): the
+      # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
+      # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
+      - media_meta:/app/media_meta:ro
     depends_on:
       postgres:
         condition: service_started
@@ -706,9 +702,7 @@ volumes:
   postgres_data_18:
   garage_meta:
   garage_data:
-  # The live segments' Garage node: DELIBERATELY not backed up (D2), like live_segments before it.
+  # The live segments' Garage node: DELIBERATELY not backed up (D2), like the `live_segments` directory before it (gone with slice 5).
   garage_live_meta:
   garage_live_data:
   media_meta:
-  # The live segments, never backed up (docs/wiki/live-replays.md, D2).
-  live_segments:

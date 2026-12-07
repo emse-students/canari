@@ -27,7 +27,6 @@ import { ObservatoryAccumulator, kindOfClass, type MediaObservatory } from './me
 import { PostgresIndexBackend, mediaIndexPool } from './media-index-postgres';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 import { v4 as uuidv4 } from 'uuid';
-import * as fs from 'fs-extra';
 import * as path from 'path';
 import { Readable } from 'stream';
 import sharp from 'sharp';
@@ -35,9 +34,9 @@ import sharp from 'sharp';
 /** UUID v4 pattern - used to validate user-supplied IDs before path joins and property accesses. */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // THE INDEX LIVES IN POSTGRES since slice 1 of the move (owner, 2026-12-05; media-index.ts). This
-// file, on the `media_meta` volume, is its ROLLBACK SNAPSHOT: written after every commit, carrying
-// `postgresSeq`, so a rollback to a build that still reads it finds the index as it is - and read at
-// boot, where one WITHOUT `postgresSeq` (written by such a build) is imported as the truth.
+// file, on the `media_meta` volume (mounted READ-ONLY since slice 5: two replicas run at once), is
+// what a build without Postgres left: read at boot, where one WITHOUT `postgresSeq` is imported as
+// the truth, once. Nothing writes it any more.
 const MEDIA_DATA_DIR = path.join(process.cwd(), 'media_meta');
 const MEDIA_META_FILE = path.join(MEDIA_DATA_DIR, 'media_metadata.json');
 
@@ -64,31 +63,18 @@ export async function bootMediaIndex(): Promise<MediaIndex<MediaMetaEntry>> {
       'JWT_SECRET is unset: media-service keys every upload ledger row and erased-owner record with it - refusing to start'
     );
   }
-  fs.ensureDirSync(MEDIA_DATA_DIR);
   const pool = mediaIndexPool();
   pool.on('error', (err) => {
     // An idle connection the server closed: the pool replaces it; a section in flight fails on its own.
     new Logger('MediaIndexPool').error(`[INDEX] idle Postgres connection lost: ${err.message}`);
   });
   // The estate's lock namespace, and an EXIT when the liveness lock is lost (media-index-postgres.ts):
-  // every other replica then reads this boot as dead. Before it, the rollback snapshot of the
-  // committed state - local I/O only, after the one section running now settles.
-  let index: MediaIndex<MediaMetaEntry> | undefined;
-  const backend = new PostgresIndexBackend<MediaMetaEntry>(pool, {
-    onLivenessLost: () => {
-      void (async () => {
-        try {
-          await index?.snapshotBeforeExit();
-        } finally {
-          process.exit(1);
-        }
-      })();
-    },
-  });
+  // every other replica then reads this boot as dead (the backend's default).
+  const backend = new PostgresIndexBackend<MediaMetaEntry>(pool);
   await backend.prepareSchema();
   // A tombstone is a removal in all but name: one Postgres wrote after the rollback's base wins the
   // roll-forward merge, as a NULL row does (media-index.ts, mergeRows).
-  index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
+  const index = new MediaIndex<MediaMetaEntry>(backend, MEDIA_META_FILE, undefined, (entry) =>
     Boolean(entry.purgedAt)
   );
   await index.boot();
@@ -962,7 +948,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     this.logger.log('[SWEEP] stopped for the shutdown');
   }
 
-  /** The sweep stopped, the pending rollback snapshot written, then the pool closed. */
+  /** The sweep stopped, then the index closed (its ledger rows released, the pool ended). */
   async onModuleDestroy(): Promise<void> {
     await this.stopSweep();
     await this.meta.close();

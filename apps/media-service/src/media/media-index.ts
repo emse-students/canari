@@ -40,7 +40,6 @@
 import { Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs-extra';
-import * as path from 'path';
 import { ERASED_OWNER_KEY_REGEX } from './erased-owners';
 import type { UploadSessionStore } from './upload-session-store';
 
@@ -380,8 +379,6 @@ export interface IndexBackend<E> {
    * it happened once, durably, or not at all. Then reads everything.
    */
   boot(file: UnstampedFile<E> | null): Promise<BootResult<E>>;
-  /** Records that the snapshot file holding every row up to `seq` was written (monotonic). */
-  markSnapshot(seq: number): Promise<void>;
   /**
    * Under the index lock: deletes the REMOVAL rows (NULL value) last written more than
    * `olderThanMs` ago, never the row holding the highest seq (the next seq is computed from it), and
@@ -559,7 +556,7 @@ class IndexTable<V> {
 }
 
 /**
- * The replica: the two tables, the section queue, the watermark, and the rollback snapshot file.
+ * The replica: the two tables, the section queue and the watermark.
  *
  * `E` is the entry type (`MediaMetaEntry`, private to `media.service.ts`); the index never reads it.
  */
@@ -568,7 +565,6 @@ export class MediaIndex<E extends object> {
   private open = false;
   private seq = 0;
   private queue: Promise<unknown> = Promise.resolve();
-  private snapshotWrites: Promise<void> = Promise.resolve();
   private readonly itemTable: IndexTable<E>;
   private readonly erasedTable: IndexTable<number>;
   /** This replica's boot ({@link IndexBackend.acquireBoot}): every ledger row it writes carries it. */
@@ -591,8 +587,6 @@ export class MediaIndex<E extends object> {
   private ledgerLoaded = false;
   /** A section that writes the pending releases is queued and has not started: no second one. */
   private flushQueued = false;
-  /** The section running now, if any: what {@link snapshotBeforeExit} waits for, and only that. */
-  private runningSection: Promise<unknown> | null = null;
 
   /** Every object's entry, by media id. Touchable inside {@link section} only. */
   readonly items: Record<string, E>;
@@ -601,14 +595,13 @@ export class MediaIndex<E extends object> {
 
   /**
    * @param backend      where the rows live
-   * @param snapshotFile the JSON index a build WITHOUT Postgres reads: written after every commit
-   *   (carrying `postgresSeq`) so a rollback to such a build finds the index as it is, and read at
-   *   boot - one WITHOUT `postgresSeq` was written by such a build and is imported as the truth.
-   *   `null` in the specs that need no file.
+   * @param legacyFile the JSON index a build WITHOUT Postgres wrote, READ at boot only: one without
+   *   `postgresSeq` is imported as the truth, once. Never written (two replicas run at once, and the
+   *   volume is mounted read-only). `null` in the specs that need no file.
    */
   constructor(
     private readonly backend: IndexBackend<E>,
-    private readonly snapshotFile: string | null,
+    private readonly legacyFile: string | null,
     planted?: {
       items: Record<string, E>;
       erasedOwners: Record<string, number>;
@@ -777,10 +770,10 @@ export class MediaIndex<E extends object> {
   }
 
   /**
-   * Boots the replica: judges the JSON file (imported once, durably, when a build without Postgres
-   * wrote it and that is safe - {@link importVerdict}), loads every row, then writes the snapshot file
-   * at once, stamped, so the file on disk names Postgres from the first second. Called once, before
-   * the service answers anything.
+   * Boots the replica: judges the legacy JSON file (imported once, durably, when a build without
+   * Postgres wrote it and that is safe - {@link importVerdict}) and loads every row. The file is only
+   * ever READ, never written: two replicas run at once and the volume is mounted read-only. Called
+   * once, before the service answers anything.
    */
   async boot(): Promise<void> {
     this.bootId = await this.backend.acquireBoot();
@@ -792,11 +785,10 @@ export class MediaIndex<E extends object> {
     this.seq = state.seq;
     if (read.kind === 'stamped' && read.postgresSeq > state.seq) {
       // A restore paired a database OLDER than the file (or a file from another estate): the file
-      // names rows Postgres does not hold. Never imported - a stamped file is never the truth - and
-      // kept aside, as the evidence of what the database is missing.
-      const aside = await this.keepAside('ahead-of-postgres', state.seq);
+      // names rows Postgres does not hold. Never imported - a stamped file is never the truth -
+      // and left where it is, as the evidence of what the database is missing.
       this.logger.error(
-        `[INDEX] the JSON index says postgresSeq ${read.postgresSeq} but Postgres holds rows up to ${state.seq} only: a restore paired a database older than the file - not imported, Postgres is the index; the file is kept as ${aside} (deleted with the removal rows, after ${KEPT_ASIDE_DAYS} days)`
+        `[INDEX] the JSON index says postgresSeq ${read.postgresSeq} but Postgres holds rows up to ${state.seq} only: a restore paired a database older than the file - not imported, Postgres is the index (the file is read-only here and left as it is)`
       );
     }
     if (state.verdict === 'import') {
@@ -812,86 +804,30 @@ export class MediaIndex<E extends object> {
         '[INDEX] the JSON index without postgresSeq is the one already imported (same digest): not imported again'
       );
     } else if (state.verdict === 'refused') {
-      const aside = await this.keepAside('refused', state.seq);
       this.logger.error(
-        `[INDEX] the JSON index was written by a build without Postgres, Postgres holds ${state.committedSinceSnapshot} row(s) committed after the last snapshot written (seq ${state.facts.snapshotSeq}, rows up to ${state.facts.maxSeq}), and the base ${this.baseFile} is gone, so what that build changed cannot be told apart - NOT imported, Postgres stays the index; the file is kept as ${aside} (deleted after ${KEPT_ASIDE_DAYS} days)`
+        `[INDEX] the JSON index was written by a build without Postgres, Postgres holds ${state.committedSinceSnapshot} row(s) committed after the last snapshot written (seq ${state.facts.snapshotSeq}, rows up to ${state.facts.maxSeq}), and the base ${this.baseFile} is gone, so what that build changed cannot be told apart - NOT imported, Postgres stays the index (the file is read-only here and left as it is)`
       );
     }
     this.logger.log(
       `[INDEX] ${Object.keys(state.items).length} entries and ${Object.keys(state.erasedOwners).length} erased-owner record(s) loaded from Postgres, watermark ${state.seq}`
     );
-    if (this.snapshotFile) await this.writeSnapshot(this.capture());
   }
 
-  /** The base file beside the snapshot: a build without Postgres never touches it. */
+  /** The base file beside the legacy file: what a build without Postgres started from. */
   private get baseFile(): string {
-    return baseFileOf(this.snapshotFile as string);
-  }
-
-  /**
-   * Moves the file aside under a name no other file has (its kind, the watermark, the time in ms) -
-   * a hard link, which FAILS rather than replace an existing name, then the unlink. A failure refuses
-   * the boot: the next snapshot would otherwise overwrite the evidence.
-   */
-  private async keepAside(kind: 'ahead-of-postgres' | 'refused', seq: number): Promise<string> {
-    const file = this.snapshotFile as string;
-    const aside = `${file}.${kind}-${seq}-${Date.now()}`;
-    try {
-      await fs.link(file, aside);
-      await fs.unlink(file);
-    } catch (err) {
-      throw new Error(
-        `[INDEX] ${file} could not be kept as ${aside} - refusing to boot rather than overwrite it: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-    }
-    return aside;
+    return baseFileOf(this.legacyFile as string);
   }
 
   /**
    * The sweep's call, past the privacy horizon: deletes the removal rows older than `olderThanMs`
-   * (raising the `reaped` mark a lagging replica reloads by), and the kept-aside JSON files older
-   * than it (their age is in their name). A trimmed tombstone, a forgotten erased-owner record or a
-   * set-aside index stops being on this host within the horizon.
+   * (raising the `reaped` mark a lagging replica reloads by). A trimmed tombstone or a forgotten
+   * erased-owner record stops being on this host within the horizon.
    */
   async reapRemovals(olderThanMs: number): Promise<number> {
     const reaped = await this.backend.reapRemovals(olderThanMs);
     if (reaped > 0)
       this.logger.log(`[INDEX] ${reaped} removal row(s) older than the horizon reaped`);
-    if (this.snapshotFile) await this.reapAsides(olderThanMs);
     return reaped;
-  }
-
-  private async reapAsides(olderThanMs: number): Promise<void> {
-    const file = this.snapshotFile as string;
-    const dir = path.dirname(file);
-    // The file's own name is a prefix, never part of a pattern: no escaping to get wrong.
-    const prefix = `${path.basename(file)}.`;
-    const horizon = Date.now() - olderThanMs;
-    let names: string[];
-    try {
-      names = await fs.readdir(dir);
-    } catch (err) {
-      this.logger.error(
-        `[INDEX] ${dir} could not be listed - kept-aside index files not reaped: ${err instanceof Error ? err.message : String(err)}`
-      );
-      return;
-    }
-    for (const name of names) {
-      const at = name.startsWith(prefix)
-        ? ASIDE_SUFFIX.exec(name.slice(prefix.length))?.[1]
-        : undefined;
-      if (at === undefined || Number(at) >= horizon) continue;
-      try {
-        await fs.unlink(path.join(dir, name));
-        this.logger.log(`[INDEX] ${name} reaped: kept aside past the horizon`);
-      } catch (err) {
-        this.logger.error(
-          `[INDEX] ${name} could not be reaped: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
-    }
   }
 
   /**
@@ -919,9 +855,7 @@ export class MediaIndex<E extends object> {
   /** The queue behind {@link section}; `flush` marks the one section a release queued. */
   private enqueue<T>(body: () => T, options: SectionOptions & { flush?: boolean }): Promise<T> {
     const run = this.queue.then(() => {
-      const running = this.runSection(body, options);
-      this.runningSection = running;
-      return running;
+      return this.runSection(body, options);
     });
     this.queue = run.catch(() => undefined);
     return run;
@@ -933,7 +867,6 @@ export class MediaIndex<E extends object> {
   ): Promise<T> {
     if (options.flush) this.flushQueued = false;
     let result!: T;
-    let wrote = 0;
     let releasing: string[] = [];
     // Pending releases are written by any section; reading the ledger with them keeps this replica's
     // own liveness checked at every section that writes the ledger for a reason of its own.
@@ -994,7 +927,6 @@ export class MediaIndex<E extends object> {
             erasedOwners: this.erasedTable.writes(),
             ledger: { inserts: [...this.sectionInserts.values()], deletes: releasing },
           };
-          wrote = writes.items.length + writes.erasedOwners.length;
           return writes;
         },
         readLedger ? this.bootId : null
@@ -1018,21 +950,10 @@ export class MediaIndex<E extends object> {
     for (const id of this.pendingReleases) this.ledgerView.delete(id);
     this.itemTable.undo.clear();
     this.erasedTable.undo.clear();
-    if (wrote > 0 && this.snapshotFile) this.queueSnapshot();
     return result;
   }
 
-  // --- The rollback snapshot (the JSON file a build without Postgres reads) ---
-
-  /** The pair's two files, temp then rename, the main file FIRST ({@link writeSnapshot}). */
-  private async writeSnapshotFiles(state: Required<SnapshotFile<E>>): Promise<void> {
-    const file = this.snapshotFile as string;
-    const base = this.baseFile;
-    await fs.writeJson(`${file}.tmp`, state, { spaces: 2 });
-    await fs.writeJson(`${base}.tmp`, state, { spaces: 2 });
-    await fs.rename(`${file}.tmp`, file);
-    await fs.rename(`${base}.tmp`, base);
-  }
+  // --- The legacy JSON file (read-only: only a build without Postgres ever wrote it) ---
 
   /**
    * What the JSON file is: absent, stamped (a Postgres build wrote it), or unstamped (a build without
@@ -1042,19 +963,19 @@ export class MediaIndex<E extends object> {
     | { kind: 'none' }
     | { kind: 'stamped'; postgresSeq: number }
     | { kind: 'unstamped'; file: UnstampedFile<E> } {
-    if (!this.snapshotFile || !fs.existsSync(this.snapshotFile)) {
+    if (!this.legacyFile || !fs.existsSync(this.legacyFile)) {
       this.logger.log('[INDEX] no JSON index file: nothing to import');
       return { kind: 'none' };
     }
     let bytes: Buffer;
     let raw: SnapshotFile<E>;
     try {
-      bytes = fs.readFileSync(this.snapshotFile);
+      bytes = fs.readFileSync(this.legacyFile);
       raw = JSON.parse(bytes.toString('utf8')) as SnapshotFile<E>;
     } catch (err) {
       // An unreadable file is NOT an empty index: importing it would remove every row. Refused.
       throw new Error(
-        `the JSON index ${this.snapshotFile} is unreadable - refusing to boot rather than import nothing over Postgres: ${
+        `the JSON index ${this.legacyFile} is unreadable - refusing to boot rather than import nothing over Postgres: ${
           err instanceof Error ? err.message : String(err)
         }`
       );
@@ -1118,49 +1039,8 @@ export class MediaIndex<E extends object> {
     };
   }
 
-  /** The committed state, as the snapshot file holds it. Called between sections only. */
-  private capture(): Required<SnapshotFile<E>> {
-    return {
-      items: { ...this.itemTable.target },
-      erasedOwners: { ...this.erasedTable.target },
-      postgresSeq: this.seq,
-    };
-  }
-
   /**
-   * Queues one write of the snapshot file, coalesced: commits landing while one is queued ride on it.
-   * The state is CAPTURED in the section queue - between two sections, never between a body and its
-   * commit - so the file only ever holds committed state, under the watermark that names it.
-   */
-  private queueSnapshot(): void {
-    if (this.exiting) {
-      // The exit write is the last one: a write queued behind it would rewrite the same temp files
-      // after the process is gone, or race them while it goes.
-      this.logger.debug(
-        '[INDEX] snapshot not queued: the replica is exiting after a liveness loss'
-      );
-      return;
-    }
-    if (this.snapshotQueued) return;
-    this.snapshotQueued = true;
-    this.snapshotWrites = this.snapshotWrites.then(async () => {
-      const capture = this.queue.then(() => {
-        this.snapshotQueued = false;
-        return this.capture();
-      });
-      this.queue = capture.catch(() => undefined);
-      await this.writeSnapshot(await capture);
-    });
-  }
-
-  private snapshotQueued = false;
-
-  /** Set by {@link snapshotBeforeExit}: nothing is queued after the exit write. */
-  private exiting = false;
-
-  /**
-   * At shutdown: the sections in flight settle, then the snapshot writes they queued land (repeated
-   * until nothing new was queued while waiting), then this boot's ledger rows are deleted, then the
+   * At shutdown: the sections in flight settle, then this boot's ledger rows are deleted, then the
    * store is released (its liveness lock with it). Idempotent.
    */
   close(): Promise<void> {
@@ -1172,12 +1052,7 @@ export class MediaIndex<E extends object> {
   private closing?: Promise<void>;
 
   private async closeOnce(): Promise<void> {
-    let settled: Promise<void>;
-    do {
-      settled = this.snapshotWrites;
-      await this.queue;
-      await settled;
-    } while (settled !== this.snapshotWrites);
+    await this.queue;
     try {
       const released = await this.backend.releaseBoot(this.bootId);
       if (released > 0) {
@@ -1198,84 +1073,9 @@ export class MediaIndex<E extends object> {
     this.logger.log('[INDEX] closed');
   }
 
-  /**
-   * When this replica's liveness lock is lost: refuses every later snapshot, waits for the ONE section
-   * running now (bounded by its own `lock_timeout` and the server), then writes the rollback snapshot
-   * FILES of the committed state - local I/O only, never the `snapshot` mark, which needs a database
-   * that may be restarting. The write is CHAINED behind the snapshot writes already queued, on the same
-   * temp files, and its state is captured only once they settled: two writers never interleave on
-   * `${file}.tmp` / `${base}.tmp`, and the pair left on disk is one capture. What the process owes a
-   * rollback before it exits; the exit itself is the caller's.
-   */
-  async snapshotBeforeExit(): Promise<void> {
-    this.exiting = true;
-    await this.runningSection?.catch(() => undefined);
-    if (!this.snapshotFile) return;
-    const exitWrite = this.snapshotWrites
-      .catch(() => undefined)
-      .then(async () => {
-        const state = this.capture();
-        await this.writeSnapshotFiles(state);
-        return state;
-      });
-    this.snapshotWrites = exitWrite.then(
-      () => undefined,
-      () => undefined
-    );
-    try {
-      const state = await exitWrite;
-      this.logger.log(
-        `[INDEX] rollback snapshot written at seq ${state.postgresSeq} before the exit`
-      );
-    } catch (err) {
-      this.logger.error(
-        `[INDEX] the rollback snapshot could not be written before the exit (Postgres holds the index): ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-    }
-  }
-
-  /** The sections in flight and the snapshot writes they queued, settled (specs, orderly stop). */
-  async flushSnapshots(): Promise<void> {
+  /** Specs: the sections in flight, settled. */
+  async settle(): Promise<void> {
     await this.queue;
-    await this.snapshotWrites;
-  }
-
-  /**
-   * One write of the snapshot PAIR: the file a build without Postgres reads, and the base beside it
-   * (the same bytes, a file that build never touches - what a roll-forward diffs against). Both are
-   * written to temp files first, then renamed, the main file FIRST: a crash between the two renames
-   * leaves a base OLDER than the main file, never one newer than what the rollback read. Its extra
-   * differences carry the newer snapshot's values: a no-op to merge ONLY if nothing was committed
-   * after that snapshot's capture. A removal committed since still wins ({@link mergeRows}); what is
-   * left is a LIVE value Postgres changed after the newer capture and the rollback never touched,
-   * which the merge sets back to the newer snapshot's value (a clock, a hold: never a revived entry).
-   * The window needs a crash between two renames AND a commit after it AND a rollback. Then the `snapshot`
-   * mark. A failure is logged at ERROR and swallowed: Postgres holds the truth, the files only matter
-   * to a rollback, and an import's idempotence rests on the `import` mark.
-   */
-  private async writeSnapshot(state: Required<SnapshotFile<E>>): Promise<void> {
-    const file = this.snapshotFile as string;
-    try {
-      await this.writeSnapshotFiles(state);
-    } catch (err) {
-      this.logger.error(
-        `[INDEX] the rollback snapshot ${file} or its base could not be written (Postgres holds the index; a rollback to a build without Postgres would read an older file): ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-      return;
-    }
-    try {
-      await this.backend.markSnapshot(state.postgresSeq);
-    } catch (err) {
-      this.logger.error(
-        `[INDEX] the snapshot at seq ${state.postgresSeq} is on disk, but its mark could not be written to Postgres - a roll-forward will merge rather than import: ${
-          err instanceof Error ? err.message : String(err)
-        }`
-      );
-    }
   }
 }
 
@@ -1310,15 +1110,9 @@ function readErasedOwnerRecords(raw: unknown, dropped: string[]): Record<string,
   return records;
 }
 
-/** The suffix of a kept-aside file after `<snapshot file>.`: its kind, seq and time in ms. */
-const ASIDE_SUFFIX = /^(?:ahead-of-postgres|refused)-\d+-(\d+)$/;
-
-/** How long a kept-aside index file and a removal row stay: the sweep's horizon, in days. */
-export const KEPT_ASIDE_DAYS = 7;
-
 /** `media_metadata.json` -> `media_metadata.postgres.json`, in the same directory. */
-export function baseFileOf(snapshotFile: string): string {
-  return snapshotFile.replace(/(\.json)?$/, '.postgres.json');
+export function baseFileOf(legacyFile: string): string {
+  return legacyFile.replace(/(\.json)?$/, '.postgres.json');
 }
 
 /** The live rows of a whole reload, as a map. */

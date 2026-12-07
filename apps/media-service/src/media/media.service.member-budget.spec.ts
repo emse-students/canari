@@ -38,7 +38,7 @@ const stores = new WeakMap<object, MemoryIndexBackend<Entry>>();
  * section (a release's among them) has committed - what another replica would read.
  */
 async function memberReserved(internals: ServiceInternals): Promise<Map<string, number>> {
-  await internals.meta.flushSnapshots();
+  await internals.meta.settle();
   const out = new Map<string, number>();
   for (const row of (stores.get(internals.meta) as MemoryIndexBackend<Entry>).ledger.values()) {
     if (row.kind !== 'member-upload') continue;

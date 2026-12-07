@@ -78,7 +78,7 @@ describe('the real AppModule boots', () => {
         )
       ).toEqual([held.id]);
       held.release();
-      await index.flushSnapshots();
+      await index.settle();
       expect(
         await index.section(() => index.ledgerRows('upload-in-flight', owner), ledger)
       ).toEqual([]);

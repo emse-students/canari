@@ -239,7 +239,7 @@ rotation_existing_block() {
 # A glob that matches nothing is not an error, and the map's own `default` is the resting form, so an
 # absent file (what an older library leaves behind, or never wrote) loads and names the service by
 # its DNS name.
-ROTATION_SIDE_SERVICES="call-service"
+ROTATION_SIDE_SERVICES="call-service media-service"
 
 # rotation_is_side <service> - whether <service>'s target lives in its side file, not in the list.
 rotation_is_side() {

@@ -162,10 +162,6 @@ export class MemoryIndexBackend<E> implements IndexBackend<E> {
     return released;
   }
 
-  async markSnapshot(seq: number): Promise<void> {
-    this.marks.snapshot = Math.max(this.marks.snapshot, seq);
-  }
-
   async reapRemovals(olderThanMs: number): Promise<number> {
     const top = this.maxSeq();
     const horizon = this.now() - olderThanMs;

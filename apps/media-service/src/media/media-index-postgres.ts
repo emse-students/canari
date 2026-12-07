@@ -90,8 +90,8 @@ export interface LivenessOptions {
    * Called ONCE, after the backend's ERROR line, when the lock is lost while the replica runs: its
    * connection ended, or a ledger section found the lock no longer held. Every other replica now
    * reads this boot as dead and deletes its rows, so the process must not go on acting on them: the
-   * default EXITS (the container's `restart: always` boots a new replica under a new boot id);
-   * `bootMediaIndex` writes the rollback snapshot first. A spec records the call instead.
+   * default EXITS (the container's `restart: always` boots a new replica under a new boot id).
+   * A spec records the call instead.
    */
   onLivenessLost?: (err: Error) => void;
 }
@@ -564,15 +564,6 @@ export class PostgresIndexBackend<E> implements IndexBackend<E> {
         committedSinceSnapshot,
       };
     });
-  }
-
-  async markSnapshot(seq: number): Promise<void> {
-    // Monotonic, and outside the index lock: it only ever names a file already on disk.
-    await this.pool.query(
-      `INSERT INTO media_index_marks (name, seq) VALUES ('snapshot', $1::bigint)
-       ON CONFLICT (name) DO UPDATE SET seq = GREATEST(media_index_marks.seq, EXCLUDED.seq)`,
-      [seq]
-    );
   }
 
   async reapRemovals(olderThanMs: number): Promise<number> {

@@ -225,7 +225,7 @@ a same request is one a cache answers.
 
 - `proxy_buffering on` IN the location - it is off server-wide, and nginx never caches an
   unbuffered response.
-- `proxy_cache_key $uri` and `proxy_pass http://$upstream_media_live$uri`: a query string is neither
+- `proxy_cache_key $uri` and `proxy_pass http://$target_media_service$uri`: a query string is neither
   in the key nor forwarded, so `?x=<random>` cannot bust the cache of an unauthenticated route.
 - `proxy_cache_lock on` (10 s): viewers arriving together wait for the FIRST fetch instead of each
   reaching media-service.

@@ -24,26 +24,18 @@
  * "Folders": S3 has none, so a live with no object left does not exist, which is what the orphan
  * reaper's folder listing ({@link listPrefixes}, a delimiter listing) must report.
  *
- * THE LEGACY VOLUME. A build before this slice wrote to `LIVE_SEGMENTS_DIR`. At boot each segment file
- * left there is copied into the node and removed ({@link importLegacyVolume}), so a replay promised
- * for three days survives the release and nothing stays behind on a volume the purge would not reach.
- * A file that cannot be moved is kept and retried at the next boot.
+ * NO LEGACY VOLUME. The directory a build before slice 4 wrote to (`live_segments`) is no longer
+ * mounted (slice 5: an `overlap` service holds no writable volume), so its segments are not moved
+ * into the node: a replay in flight at the first release carrying it is lost, which D2 declares
+ * disposable ([media-service](../../../../docs/wiki/services/media-service.md#slice-5-the-flip-built-2026-12-07)).
  *
  * The interface is the subset of {@link StorageService} the live segments use, so
  * {@link LiveSegmentsService} reads the same over either store.
  */
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import * as fs from 'fs';
-import * as path from 'path';
 import * as Minio from 'minio';
 import { Readable } from 'stream';
 import { LIVE_KEY_PREFIX as STORE_PREFIX, type StoredObject } from './storage.service';
-
-/** Where a build before slice 4 kept segments: `LIVE_SEGMENTS_DIR`, else `./live_segments`. Read only to import it. */
-export function liveSegmentsRoot(): string {
-  const configured = process.env.LIVE_SEGMENTS_DIR;
-  return configured ? path.resolve(configured) : path.join(process.cwd(), 'live_segments');
-}
 
 /** The default bucket of the live node (`GARAGE_LIVE_BUCKET`). */
 export const LIVE_BUCKET_DEFAULT = 'canari-live';
@@ -82,11 +74,6 @@ function isAbsent(err: unknown): boolean {
   return code === 'NoSuchKey' || code === 'NotFound';
 }
 
-/** Whether a node error is "no such file or directory". */
-function isMissing(err: unknown): boolean {
-  return (err as NodeJS.ErrnoException)?.code === 'ENOENT';
-}
-
 @Injectable()
 export class LiveSegmentStore implements OnModuleInit {
   private readonly logger = new Logger(LiveSegmentStore.name);
@@ -120,7 +107,7 @@ export class LiveSegmentStore implements OnModuleInit {
     this.bucket = bucket;
   }
 
-  /** Makes sure the bucket exists, then moves the legacy volume's segments into it. */
+  /** Makes sure the bucket exists. */
   async onModuleInit(): Promise<void> {
     if (!(await this.client.bucketExists(this.bucket))) {
       await this.client.makeBucket(this.bucket);
@@ -129,104 +116,6 @@ export class LiveSegmentStore implements OnModuleInit {
     this.logger.log(
       `[LIVE_STORE] live segments are stored in bucket ${this.bucket} of the live node (not backed up)`
     );
-    await this.importLegacyVolume();
-  }
-
-  /**
-   * Copies every segment file a build before slice 4 left under `LIVE_SEGMENTS_DIR` into the node,
-   * then removes it. Idempotent and replica-safe: a segment already in the node is not rewritten, a
-   * file another replica removed first is a no-op. A file whose key is not exactly `live/<folder>/<name>`
-   * is logged and left alone (an allowlist of one shape, never a recursive wipe). A failure on one file
-   * is logged and keeps that file for the next boot; it never stops the boot.
-   */
-  async importLegacyVolume(): Promise<{
-    imported: number;
-    skipped: number;
-    alreadyMoved: number;
-    failed: number;
-  }> {
-    const root = liveSegmentsRoot();
-    const result = { imported: 0, skipped: 0, alreadyMoved: 0, failed: 0 };
-    this.logger.debug(`[LIVE_STORE] importing the legacy volume ${root}`);
-    let folders: fs.Dirent[];
-    try {
-      folders = await fs.promises.readdir(path.join(root, STORE_PREFIX), { withFileTypes: true });
-    } catch (err) {
-      if (!isMissing(err)) {
-        this.logger.error(
-          `[LIVE_STORE] legacy volume unreadable, left for the next boot: ${String(err)}`
-        );
-        result.failed += 1;
-      } else {
-        this.logger.debug('[LIVE_STORE] no legacy volume to import');
-      }
-      return result;
-    }
-    for (const folder of folders) {
-      const dir = path.join(root, STORE_PREFIX, folder.name);
-      if (!folder.isDirectory()) {
-        this.logger.warn(`[LIVE_STORE] legacy ${folder.name} is not a live folder - left alone`);
-        continue;
-      }
-      let files: fs.Dirent[];
-      try {
-        files = await fs.promises.readdir(dir, { withFileTypes: true });
-      } catch (err) {
-        this.logger.error(`[LIVE_STORE] legacy folder ${folder.name} unreadable: ${String(err)}`);
-        result.failed += 1;
-        continue;
-      }
-      for (const file of files) {
-        const key = `${STORE_PREFIX}${folder.name}/${file.name}`;
-        if (!file.isFile()) {
-          this.logger.warn(`[LIVE_STORE] legacy ${key} is not a file - left alone`);
-          continue;
-        }
-        try {
-          this.assertKey(key);
-          const source = path.join(dir, file.name);
-          if ((await this.size(key)) === null) {
-            let data: Buffer;
-            try {
-              data = await fs.promises.readFile(source);
-            } catch (readErr) {
-              if (isMissing(readErr)) {
-                // Another replica booting at the same time moved this file first: not a failure.
-                result.alreadyMoved += 1;
-                this.logger.debug(`[LIVE_STORE] legacy ${key} already moved by another replica`);
-                continue;
-              }
-              throw readErr;
-            }
-            await this.put(key, data, data.length);
-            result.imported += 1;
-          } else {
-            result.skipped += 1;
-          }
-          await fs.promises.rm(source, { force: true });
-        } catch (err) {
-          result.failed += 1;
-          this.logger.error(
-            `[LIVE_STORE] legacy ${key} not moved, kept for the next boot: ${String(err)}`
-          );
-        }
-      }
-      try {
-        await fs.promises.rmdir(dir);
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOENT') {
-          this.logger.error(
-            `[LIVE_STORE] legacy folder ${folder.name} not removed: ${String(err)}`
-          );
-        }
-      }
-    }
-    await fs.promises.rm(path.join(root, '.staging'), { recursive: true, force: true });
-    this.logger.log(
-      `[LIVE_STORE] legacy volume moved into the live node: imported=${result.imported} skipped=${result.skipped} alreadyMoved=${result.alreadyMoved} failed=${result.failed}`
-    );
-    return result;
   }
 
   /** Refuses a key that is not exactly `live/<folder>/<name>` (so a listing or delete can never name more). */
