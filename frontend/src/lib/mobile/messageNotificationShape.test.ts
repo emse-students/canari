@@ -347,3 +347,46 @@ describe('sealed names slice B: every group push asks the device for its name fi
     }
   });
 });
+
+/**
+ * SEALED NAMES SLICE C: the server knows no group's name, so the join-request push (`chat_join_ask`)
+ * carries none - the device names the conversation from its own copy (`group_names.json`), through the
+ * one Rust rule asked with no members, in all three native composers. A name the push still carries
+ * (a server before slice C) comes next, then the fixed phrase.
+ */
+describe('sealed names slice C: the join-request push is named by the device', () => {
+  const APPLE = resolve(here, '../../../src-tauri/gen/apple');
+  const nse = readFileSync(join(APPLE, 'canari_NSE/NotificationService.swift'), 'utf8');
+  const app = readFileSync(join(APPLE, 'Sources/canari/canari_push.mm'), 'utf8');
+
+  it("the body is the device's name first, then a carried name, then the fixed phrase", () => {
+    expect(kotlin).toMatch(
+      /heldGroupName\(data\["groupId"\]\.orEmpty\(\)\)\s*\?: arg\.ifEmpty \{ res\.getString\(R\.string\.notif_chat_join_ask_body\) \}/
+    );
+    expect(nse).toMatch(
+      /heldGroupName\(Self\.string\(userInfo\["groupId"\]\) \?\? ""\)\s*\?\? \(arg\.isEmpty \? Self\.localized\("notif\.social\.join_ask\.body"/
+    );
+    expect(app).toContain('NSString *held = CanariHeldGroupName(groupId);');
+    expect(app).toContain(
+      '*body = held ?: (arg.length > 0 ? arg : CanariLocalized(@"notif.social.join_ask.body"));'
+    );
+  });
+
+  it('asks the one Rust rule with no members, and takes only its sealed answer', () => {
+    const held = body('private fun heldGroupName(groupId: String): String? {');
+    expect(held).toMatch(
+      /ctx\.userId, groupId, "", ctx\.locale,\s*NativeCacheKey\.retrieve\(this\),/
+    );
+    expect(held).toContain('answer.optString("source") == "sealed"');
+    expect(nse).toContain(
+      'dir.path, ctx.userId, groupId, "", ctx.locale, Self.retrieveNativeCacheKey())'
+    );
+    expect(app).toMatch(
+      /groupId\.UTF8String, "",\s*\(ctx\.locale \?: @""\)\.UTF8String,\s*CanariRetrieveNativeCacheKey\(\)\.UTF8String\);/
+    );
+    for (const source of [nse, app]) {
+      expect(source).toContain('[JOIN_ASK]');
+      expect(source).toMatch(/\[JOIN_ASK\][^\n]*no name held/);
+    }
+  });
+});

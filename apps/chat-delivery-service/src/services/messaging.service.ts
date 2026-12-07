@@ -1824,14 +1824,11 @@ export class MessagingService {
       }
     }
 
-    // Resolve group name for a meaningful fallback when the Android service
-    // cannot decrypt (app killed, JNI state unavailable).
-    //
-    // THE NAME AND THE KIND ARE TWO ANSWERS AND TRAVEL AS TWO FIELDS. The single `groupName`
-    // that used to carry both read `''` for a DM, for a group nobody named, and for a row this
-    // query could not fetch - three states the client then had to guess between, and 33% of
-    // production's groups are the second one. See `PushMessageInput.isGroup`.
-    let groupName = '';
+    // THE KIND TRAVELS, NEVER THE NAME (sealed names, slice C): the server knows no group's name,
+    // so `groupName` is always empty and the device titles a group push from its own copy
+    // (`group_names.json`). The kind is its own field - see `PushMessageInput.isGroup` for why
+    // an empty name never answered "group or DM".
+    const groupName = '';
     let isGroup: boolean | undefined;
     let isKeyDistribution: boolean | undefined;
     try {
@@ -1840,7 +1837,6 @@ export class MessagingService {
         // The two `distribution*` columns cost this query nothing and answer WHAT THE FRAME IS.
         // See `PushMessageInput.isKeyDistribution` for why the answer has to travel.
         select: {
-          name: true,
           isGroup: true,
           distributionWorkspaceId: true,
           distributionChannelId: true,
@@ -1848,7 +1844,6 @@ export class MessagingService {
       });
       if (group) {
         isGroup = group.isGroup;
-        groupName = group.isGroup ? (group.name ?? '') : '';
         isKeyDistribution = !!(group.distributionWorkspaceId || group.distributionChannelId);
       } else {
         // The queued message names a group that is not there. Nothing here can recover it, and the

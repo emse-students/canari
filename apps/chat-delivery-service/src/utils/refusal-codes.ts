@@ -144,6 +144,13 @@ export const RefusalCode = {
    * whole. Nothing was done; the same call again is the cure.
    */
   DEVICE_PURGE_CONTENDED: 'DEVICE_PURGE_CONTENDED',
+  /**
+   * 400 - `POST mls/groups` stated a `name` for a group or a self conversation (sealed names,
+   * slice C): the server knows no group's name, the members carry it in their own frames. Nothing
+   * was written. Only a DM keeps its canonical `self::peer` key there. No build above the floor
+   * (`1.8.6`) sends one, so a refusal is a bug of ours or a forged call.
+   */
+  GROUP_NAME_REFUSED: 'GROUP_NAME_REFUSED',
 } as const;
 
 /** A stable refusal code of this service. */

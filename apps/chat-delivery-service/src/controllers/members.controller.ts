@@ -73,6 +73,7 @@ import { announceJoinAskSettled } from '../utils/join-ask-announce';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
+import { servedConversationName } from '../utils/sealed-group-name';
 
 /**
  * The most groups `POST /api/mls/group-rosters` answers in one request.
@@ -480,7 +481,8 @@ export class MembersController {
     // `@CreateDateColumn`, so it exists for every row ever written and never moves.
     return activeGroups.map((g) => ({
       groupId: g.id,
-      name: g.name,
+      // A DM's canonical key; a GROUP's name never (sealed names, slice C) - the device holds it.
+      name: servedConversationName(g),
       isGroup: g.isGroup,
       // `self` for "Mes notes" (migration 056): the client builds that row with no peer to resolve.
       // An older client ignores the field. Listed alone, the row reads to it as a 1:1 whose peer it
