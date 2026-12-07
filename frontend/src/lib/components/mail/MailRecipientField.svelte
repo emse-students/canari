@@ -27,9 +27,11 @@
     id: string;
     recipients: MailAddress[];
     api: Pick<MailApi, 'directory'>;
+    /** The mailbox is known unreachable: the directory is not asked, one call per keystroke would fail. */
+    unreachable?: boolean;
   }
 
-  let { label, id, recipients = $bindable(), api }: Props = $props();
+  let { label, id, recipients = $bindable(), api, unreachable = false }: Props = $props();
 
   let text = $state('');
   let suggestions = $state<DirectoryMatch[]>([]);
@@ -41,6 +43,11 @@
   async function ask(value: string) {
     const ticket = ++asked;
     if (value.trim().length < MIN_QUERY) {
+      suggestions = [];
+      return;
+    }
+    if (unreachable) {
+      Log.d('MAIL-UI', 'the mailbox is unreachable: the directory is not asked');
       suggestions = [];
       return;
     }
