@@ -3683,7 +3683,7 @@ export class MessagingService {
               .getRepository(DeviceGroupMembership)
               .update(
                 { userId: a.userId, deviceId: a.deviceId, groupId, status: 'pending' as const },
-                { admittedAtEpoch: baseEpoch + 1, kickedAt: null }
+                { admittedAtEpoch: baseEpoch + 1, kickedAt: null, skippedReason: null }
               );
             // ITS ADMISSION, guarded on `pending` like `admittedAtEpoch`: a kicked seat is pending, so
             // its re-add moves the floor past the commits made while it was out; an `active` seat a
@@ -3712,6 +3712,17 @@ export class MessagingService {
                 })
                 .orIgnore()
                 .execute();
+              // The Welcome is the Add the inviter's reason described, landing: a reason on a seat
+              // that already existed (the insert above ignored it) would be a stale cause.
+              await m.getRepository(DeviceGroupMembership).update(
+                {
+                  userId: target.userId,
+                  deviceId: target.deviceId,
+                  groupId,
+                  status: 'pending' as const,
+                },
+                { skippedReason: null }
+              );
               // The Welcome this commit carries admits its target with this advance, declared or not -
               // a pending seat only, as for `admits`.
               await this.recordAdmission(
@@ -6563,7 +6574,12 @@ export class MessagingService {
         .getRepository(DeviceGroupMembership)
         .createQueryBuilder()
         .update(DeviceGroupMembership)
-        .set({ status: 'active' as const, kickedAt: null, admittedAtEpoch: null })
+        .set({
+          status: 'active' as const,
+          kickedAt: null,
+          admittedAtEpoch: null,
+          skippedReason: null,
+        })
         .where('"userId" = :userId AND "deviceId" = :deviceId AND "groupId" = :groupId', {
           userId,
           deviceId,

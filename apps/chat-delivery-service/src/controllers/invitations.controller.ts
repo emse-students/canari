@@ -677,6 +677,8 @@ export class InvitationsController {
    * of a message. The caller must be an admitted member of the group (the authority that already lets
    * it Add). Only `pending` rows are written: a seat already `active` was admitted, so a reason about
    * it would be false. A device with no such row is counted and logged, never created.
+   * The row records no inviter, so any admitted member may label any pending seat of the group (the
+   * worst case is a mislabelled hourly breakdown; see the wiki).
    *
    * @returns how many seats were written and how many named devices had no pending seat.
    */
