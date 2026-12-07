@@ -647,6 +647,8 @@ export function useMessaging() {
     const staged = pendingByConversation.size;
     const replies = replyByConversation.size;
     const drafts = draftByConversation.size;
+    // A drain's owed trill belongs to the account that drained: never the next one's.
+    catchUpHeardWhereSeen = false;
     pendingByConversation.clear();
     photoHdByConversation.clear();
     photoSyncByConversation.clear();
@@ -898,6 +900,8 @@ export function useMessaging() {
     messageCatchupDepth = 0;
     isMessageCatchupActive = false;
     isCatchupOverlayVisible = false;
+    // The drain it ended owes no trill any more.
+    catchUpHeardWhereSeen = false;
   }
 
   /**
@@ -3790,7 +3794,10 @@ export function useMessaging() {
         console.log(
           `[NOTIF] Batch into "${normalized}" holds ${caughtUp} message(s) from a catch-up - no per-message banner or tone.`
         );
-        if (arrival.seen) catchUpHeardWhereSeen = true;
+        // Owed only while a drain is open to spend it: with none, nothing would ever clear it.
+        if (arrival.seen && (bulkIngestActive() || messageCatchupDepth > 0)) {
+          catchUpHeardWhereSeen = true;
+        }
       }
       // AND IT ASKS THE APP, NOT THE DOCUMENT - THIS GUARD WAS THE ONE SITE IN THIS FILE THAT STILL
       // DID NOT (2026-09-24). `document.visibilityState` is permanently `'visible'` in a backgrounded

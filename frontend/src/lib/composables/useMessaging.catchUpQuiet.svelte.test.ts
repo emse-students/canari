@@ -197,4 +197,31 @@ describe('a catch-up is quiet per message', () => {
     expect(playReceiveTone).not.toHaveBeenCalled();
     expect(sendSystemNotification).not.toHaveBeenCalled();
   });
+
+  it('a reset of the catch-up state (sign-out, desync) leaves no trill owed to the next drain', async () => {
+    seen.value = true;
+    const messaging = useMessaging();
+    const { ctx, playReceiveTone } = makeContext();
+    const phase = { bufferUi: true, showOverlay: false };
+
+    messaging.beginBulkMessageIngest(phase);
+    await messaging.batchAddMessages(drained(3, 'z'), CONVO, ctx, 'arrival');
+    messaging.resetMessageCatchupState();
+    await messaging.endBulkMessageIngest(ctx, phase);
+
+    expect(playReceiveTone).not.toHaveBeenCalled();
+  });
+
+  it('a catch-up flush with no drain open owes no trill to a later one', async () => {
+    seen.value = true;
+    const messaging = useMessaging();
+    const { ctx, playReceiveTone } = makeContext();
+    const phase = { bufferUi: true, showOverlay: false };
+
+    await messaging.batchAddMessages(drained(3, 'n'), CONVO, ctx, 'arrival');
+    messaging.beginBulkMessageIngest(phase);
+    await messaging.endBulkMessageIngest(ctx, phase);
+
+    expect(playReceiveTone).not.toHaveBeenCalled();
+  });
 });
