@@ -26,7 +26,11 @@ import { AccountThrottlerGuard } from '../common/guards/account-throttler.guard'
 import { ClientIpThrottlerGuard } from '../common/guards/client-ip-throttler.guard';
 import * as jwt from 'jsonwebtoken';
 import { createHmac } from 'crypto';
-import { parseProfileClaims, type MiconnectClaims } from '../users/miconnect-profile';
+import {
+  parseProfileClaims,
+  readSignInViaAlumni,
+  type MiconnectClaims,
+} from '../users/miconnect-profile';
 import { NO_SCHOOL_MAIL, readSchoolMail } from '../users/mail-class';
 import { UsersService } from '../users/users.service';
 import { UserRowGoneError } from '../users/user-write';
@@ -630,6 +634,13 @@ export class AuthController {
        */
       id_token?: string;
       /**
+       * Whether THIS sign-in came through the Alumni SAML source (claim `signin_via_alumni`): the
+       * passing leave ends on Alumnforce's single logout instead of the CAS logout for such a
+       * sign-in. Handed on for the client to keep, stored nowhere here; ABSENT when MiConnect did
+       * not say (accused as `[SIGNIN_SOURCE_UNKNOWN]`), which the client treats as the CAS case.
+       */
+      signin_via_alumni?: boolean;
+      /**
        * The account's SCHOOL address (claim `school_mail`), handed to the client for ONE use - it
        * prefills the mail client's sign-in on this device - and stored nowhere on the server, which
        * keeps only its class (`users.mailClass`, charter principle 1). Absent when MiConnect sent
@@ -810,9 +821,11 @@ export class AuthController {
       `[AUTH] sign-in user=${userinfo.sub.slice(0, 8)} mail scope=${schoolMailGranted ? 'granted' : 'not granted'} class=${schoolMail?.mailClass ?? (noSchoolMail ? NO_SCHOOL_MAIL : 'not handed')}`
     );
 
+    const viaAlumni = readSignInViaAlumni(userinfo, userinfo.sub.slice(0, 8));
     return {
       ...issued,
       ...(tokenData.id_token ? { id_token: tokenData.id_token } : {}),
+      ...(viaAlumni === null ? {} : { signin_via_alumni: viaAlumni }),
       ...(schoolMail ? { school_mail: schoolMail.address } : {}),
       ...(noSchoolMail ? { no_school_mail: true as const } : {}),
     };

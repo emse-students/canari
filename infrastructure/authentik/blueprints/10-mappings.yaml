@@ -198,6 +198,52 @@ entries:
         return {"alumni_linked": UserSourceConnection.objects.filter(user=request.user, source__slug="alumni").exists()}
       scope_name: "profile"
       description: "Says whether the account is linked to its Alumni account"
+  # WHICH SOURCE THIS SIGN-IN CAME THROUGH (2026-12-07), on Canari's providers only: a passing
+  # computer's leave must end on the source's own logout (Alumnforce's single logout for an Alumni
+  # sign-in, the school CAS's otherwise), and by then nothing else says which it was - the id_token
+  # names no source, `alumni_linked` says the account HOLDS the link, not that THIS sign-in used it.
+  # Per sign-in, so it is read from the SESSION of the token (`token.session`), where the Alumni
+  # flows stamped it (`miconnect-stamp-alumni-sign-in`, 20-enrollment.yaml): `true` when stamped,
+  # `false` when the session exists and was not (a CAS sign-in - the stock CAS flow stamps nothing),
+  # and `null` - UNKNOWN, never `false` - when the token names no session or it cannot be read.
+  # core-service accuses the null (`[SIGNIN_SOURCE_UNKNOWN]`) and the client then keeps the CAS hop.
+  # A boolean and nothing else: no source name, no alumni id. Never stored by core-service; kept by
+  # the client only until the leave. The name `signin_via_alumni` is read by core-service and the
+  # client; renaming it is a change on both sides. Asserted by test-signin-source-claim.py.
+  - model: authentik_providers_oauth2.scopemapping
+    identifiers:
+      name: "miconnect-claim-signin-source"
+    attrs:
+      expression: |-
+        try:
+            grant = token
+        except NameError:
+            grant = None
+        authenticated = getattr(grant, "session", None)
+        if authenticated is None:
+            ak_logger.warning("miconnect-claim-signin-source: the token names no session, the source of this sign-in is unknown")
+            return {"signin_via_alumni": None}
+        # The browser session is read through authentik's OWN session store (the one every request
+        # uses), never through the model's `get_decoded()`, which raises on 2026.11 (measured in CI,
+        # 2026-12-07). A session the store cannot find (expired, superseded) is UNKNOWN, not false.
+        import traceback
+        from authentik.core.sessions import SessionStore
+        try:
+            store = SessionStore(session_key=authenticated.session_id)
+            data = store.load()
+            if store.session_key is None:
+                ak_logger.warning("miconnect-claim-signin-source: the session of the token is gone, the source of this sign-in is unknown")
+                return {"signin_via_alumni": None}
+            stamp = data.get("canari_signin_source")
+            owner = str(grant.user.pk)
+        except Exception as exc:
+            ak_logger.warning("miconnect-claim-signin-source: the session could not be read, the source of this sign-in is unknown", exc=str(exc), exc_type=type(exc).__name__, trace=traceback.format_exc())
+            return {"signin_via_alumni": None}
+        # The stamp names the ACCOUNT the Alumni flow signed in: one left in a session by a refused
+        # login, or by a person who left, never reads as the next person's sign-in.
+        return {"signin_via_alumni": stamp == "alumni:" + owner}
+      scope_name: "profile"
+      description: "Says whether this sign-in came through the Alumni account"
   # THE SCHOOL ADDRESS, FOR CANARI'S MAIL CLIENT ONLY (owner, 2026-11-27;
   # docs/wiki/mail-client-transport.md#eligibility). Its OWN scope, `school_mail`, bound to Canari's
   # production and dev providers and no other (50-providers.yaml), so no other site can ask for it:

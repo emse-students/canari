@@ -170,6 +170,39 @@ describe('from sign-in to sign-out', () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it('keeps which source THIS sign-in came through, replaced by every sign-in, accused when absent', async () => {
+    const KEY = 'canari_oidc_signin_via_alumni';
+    const base = { access_token: 'h.e30.s', id_token: idToken(), user: { id: 'user-1' } };
+    await signIn({ ...base, signin_via_alumni: true });
+    expect(localStorage.getItem(KEY)).toBe('yes');
+    await signIn({ ...base, signin_via_alumni: false });
+    expect(localStorage.getItem(KEY)).toBe('no');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await signIn(base);
+    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no signin_via_alumni'));
+    warn.mockRestore();
+  });
+
+  it('forgets the source at sign-out and on a non-MiConnect adoption, so none outlives its sign-in', async () => {
+    const KEY = 'canari_oidc_signin_via_alumni';
+    await signIn({
+      access_token: 'h.e30.s',
+      id_token: idToken(),
+      user: { id: 'user-1' },
+      signin_via_alumni: true,
+    });
+    expect(localStorage.getItem(KEY)).toBe('yes');
+    await leaveSignedOut();
+    expect(localStorage.getItem(KEY)).toBeNull();
+
+    // A restored session is not a MiConnect sign-in: the previous source must not survive it.
+    localStorage.setItem(KEY, 'yes');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await adoptRestoredSession({ access_token: 'h.e30.s', user: { id: 'user-1' } } as never);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
   it('keeps the school address a sign-in carried for the mail sign-in, and drops it at sign-out', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await signIn({
