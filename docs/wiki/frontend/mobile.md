@@ -3013,7 +3013,7 @@ on its edge (the range ignores a bottom inset since 2026-11-30, below), and leav
 **The frame is the keyboard's ONE inset, on both sides (2026-11-30).** On the iPhone 12
 (`1.8.0-alpha.6`, 2026-11-24) the page twice read `keyboard open 602px` for a 301 pt keyboard, the
 screen blank below a 195 px page and the native "+" stranded mid-screen until the keyboard hid
-([the entry](../backlog.d/p2-the-iphone-page-reads-a-doubled-keyboard-inset-and-stops-painting.md)).
+([the entry](../device-verification.md)).
 Two sources had taken the keyboard off: the shell's frame and WebKit's own scroll-view inset. #4058
 detached WebKit's keyboard observers (`CanariDetachWebKitKeyboardInset`); three more pieces make the
 frame the only source whatever survives:

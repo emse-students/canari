@@ -1,6 +1,6 @@
 -- Migration 195: the moderation journal - every moderation act, visible to the actor's peers (owner,
 -- 2026-11-15, decision 13: "Oui, visible des pairs"; docs/wiki/moderation-authority.md#the-journal-and-the-notice,
--- docs/wiki/backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+-- docs/wiki/moderation-and-blocking.md#the-moderation-journal-decision-13).
 --
 -- ONE ROW PER ACT, APPEND-ONLY. Written by ONE helper (`moderation/moderation-journal.ts`,
 -- `journalModerationAct`) in the SAME transaction as the act wherever the act is a database write, so

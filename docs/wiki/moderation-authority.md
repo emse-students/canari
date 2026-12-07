@@ -131,7 +131,7 @@ questions the first draft of this page left open, the same day.
     meme lieu (BDE, bureau, institution)"* and to the platform admin, the owner answered *"Oui,
     visible des pairs"*. Who counts as a peer for each kind of act is the lead's reading, reversible
     ([the journal table](#the-journal-and-the-notice)).
-    [WP](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+    [WP](moderation-and-blocking.md#the-moderation-journal-decision-13).
     **The red line in the journal, read by the lead (2026-12-02, reversible):** *"an institution never
     moderates students"* is read as **acts on a PERSON**. An institution's moderators and bureau read
     the acts on CONTENT within the institution's own place - its posts, its lives, the lines and
@@ -449,9 +449,9 @@ moderation read (`allowHidden` passes it, `SS/posts/post-openable.ts`). Unchange
 | --- | --- | --- | --- |
 | `GRID` | nothing asserts this page | [the grid as table-driven specs](backlog.d/the-moderation-authority-grid-is-asserted-by-table-driven-specs.md) | `1.8.0` |
 | `LIVE` | built 2026-12-02 but for the bureau's queue: its holders do not see the `live_chat` reports of their lives | [the live's moderators](backlog.d/p2-an-association-live-is-moderated-by-its-co-holders.md) | `1.8.6` |
-| `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.6` |
+| `JOURNAL` | built 2026-12-02, the co-holder acts of the `LIVE` entry included | [the journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.6` |
 | `NOTICE` | built 2026-12-06, the bio erasure's included | [the notice](moderation-and-blocking.md#the-notice-of-a-moderation-act-decision-14-built-2026-12-06), [the bio's](moderation-and-blocking.md#the-person-is-told-of-an-erased-bio-decision-16-built-2026-12-06) | `1.9.0` |
-| `BIO` | built, recorded and told; no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md) | `1.8.4` |
+| `BIO` | built, recorded and told; no peer reads the row | [the reading](backlog.d/a-moderator-erases-a-bio-reading.md), [journal](moderation-and-blocking.md#the-moderation-journal-decision-13) | `1.8.4` |
 | `MLS` | an unread `role` column promises group admins | [drop the column (held migration)](backlog.d/p3-the-unread-mls-group-role-column-is-dropped.md) | `1.9.0` |
 
 The P1 entries and the grid spec they are proven by go first, in `1.8.0` (the plan's order: P1 first);

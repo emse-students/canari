@@ -153,7 +153,7 @@ gated by the community's own grant (`memberCanModerate`) - not under `/api/moder
   when none can - and leaves their bells once anyone clears or dismisses it
   ([admin](frontend/modules/admin.md#pending-counts-and-the-admin-notices-owner-2026-11-18)).
 - The journal and the notice of these acts wait for their own entries
-  ([journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
+  ([journal](#the-moderation-journal-decision-13)).
 
 ### One reason list, everywhere
 
@@ -226,7 +226,7 @@ in the `posts.comments` jsonb (no migration), written only by `writeComments` un
   comes back on a restore (nothing is rewritten).
 - **Likes and replies are not refused** on a hidden comment (unlike a tombstone): refusing them would tell
   its writer, whom the decision keeps silent. Its likes are not served to those who read the trace.
-- **The journal** ([the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md), 1.8.6) is
+- **The journal** ([the entry](#the-moderation-journal-decision-13), 1.8.6) is
   not built yet: until it lands the hide and the restore leave a `[MODERATION]` log line, and the
   journal's helper is to be called from `setCommentHidden`.
 - **A live chat line is never auto-hidden** (decision 17): the live's chat reports are not `comment` reports.
@@ -254,7 +254,7 @@ Sunday 04:35): a row is deleted 90 days after the act. ONE constant, `HANDLED_MO
 
 ### The moderation journal (decision 13)
 
-Built 2026-12-02 (migration 195, [the entry](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)).
+Built 2026-12-02 (migration 195, [the entry](#the-moderation-journal-decision-13)).
 Every moderation act writes ONE row of `moderation_journal`, append-only, **in the act's own
 transaction**, through ONE helper, `journalModerationAct` (`moderation/moderation-journal.ts`): a
 failed or refused act writes none, and a journal write that fails takes the act down with it.
@@ -724,7 +724,7 @@ erased, never rewritten).
   their role (`platform-admin` or `bde-moderator`), a REQUIRED reason and THE ERASED TEXT - in the SAME transaction as
   `bio = NULL` (`UsersService.eraseBio`, the user row read `FOR UPDATE`), so a wrongful erasure is put back by hand
   from the row and no record exists of an erasure that did not happen. A bio already empty writes nothing. The
-  reason is mandatory in the DTO and asked by the queue's dialog. [The journal](backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md)
+  reason is mandatory in the DTO and asked by the queue's dialog. [The journal](#the-moderation-journal-decision-13)
   (1.8.6) adopts this row rather than adding a store. Logs carry the full ids and the role, never the text.
 - **Retention** (lead, 2026-11-30, reversible: a fixed window, not a setting): the ERASED TEXT is kept 90 days, then
   blanked by `BioErasureRetentionService` (hourly, idempotent, `BIO_ERASED_TEXT_RETENTION_DAYS`); the accountability

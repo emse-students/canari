@@ -20,4 +20,4 @@ hidden work any faster, and that is this entry.
 trip, an IndexedDB transaction). The drain's summary already carries its time, and a STUCK line now
 carries `(+Ns hidden)`. Then take those awaits off the hidden path. A notification is the essential
 (charter principle 2) and must not wait for a checkpoint. Related, older:
-[p2-mls-queue-and-checkpoint-stalls-of-30-to-54-seconds-on-web](p2-mls-queue-and-checkpoint-stalls-of-30-to-54-seconds-on-web.md).
+the STUCK line of the 2026-11-28 web log, now counted on screen (`startVisibleStopwatch`).

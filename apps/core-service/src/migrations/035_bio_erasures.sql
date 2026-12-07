@@ -5,7 +5,7 @@
 -- holds who erased (the actor's id and role - a platform admin, or a BDE moderator), why (a reason is
 -- REQUIRED) and THE ERASED TEXT, so a wrongful erasure can be put back by hand (charter, principle 2:
 -- the essential is never lost). It is also the row the moderation journal adopts
--- (docs/wiki/backlog.d/p2-every-moderation-act-is-journaled-for-its-peers.md).
+-- (docs/wiki/moderation-and-blocking.md#the-moderation-journal-decision-13).
 --
 -- Written in the SAME transaction as `users.bio = NULL`. Nothing is written when the bio was already empty.
 --
