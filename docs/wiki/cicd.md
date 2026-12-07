@@ -2971,7 +2971,7 @@ fork's `[package]` version with crates.io:
   nothing;
 - **a fork of a PRE-release is compared with `max_version`, upstream's newest release of ANY kind**,
   in semver precedence (`alpha.2` is past `alpha.1`, `rc.10` past `rc.2`, `2.1.0` past every
-  `2.1.0-*`). `tauri-plugin-keystore` is forked from `2.1.0-alpha.1` and the crate has never had a
+  `2.1.0-*`). `tauri-plugin-keystore` is forked from `2.1.0-alpha.2` (rebased 2026-12-07: upstream's alpha.2 rewrote only the single-secret `store`/`retrieve`/`remove` API Canari deleted, so the rebase took its manifest, Gradle and docs.rs changes and kept Canari's `*_key_bytes` sources; its async `run_mobile_plugin_async` hand-off and `cfg(mobile)`-only crate were NOT taken, the fork keeping a desktop keyring path) and the crate has never had a
   stable release, so a stable-only rule would read null and watch nothing. **Lead decision,
   2026-11-11, reversible**: the next alpha is exactly what such a fork owes a look at. Pinned by the
   "a fork of a PRE-release" cases of `vendored-upstream-report.test.sh`.
