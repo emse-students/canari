@@ -25,6 +25,7 @@ import {
   forgetSalonSendsOfEndedSession,
   deliverSalonAttachment,
   quoteReference,
+  queueSalonPoll,
   runInSalonTurn,
   SalonLaneHeldError,
   SalonTurnAbandonedError,
@@ -172,6 +173,7 @@ import {
 import {
   isChannelConversationId,
   sendEncryptedChannelMessage,
+  type ChannelPollDraft,
 } from '$lib/utils/chat/channelCrypto';
 import { forgetSalonRemovals, wasSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
@@ -2215,6 +2217,24 @@ export function useMessaging() {
     // A retry may wait for its salon to load: the banner goes to the conversation still on screen.
     if (ctx.selectedNow() === key) ctx.setSendError(refusal);
     else ctx.log(`[SEND] retry refusal not shown: the conversation changed (${refusal})`);
+  }
+
+  /**
+   * Creates a community poll in the selected salon: drawn at once as a pending row and sent through
+   * the salon send machinery, so a poll made with the link down is queued, not refused
+   * (`queueSalonPoll`). Throws only when no row could be drawn - the composer keeps its draft and
+   * says so; any other refusal is the row's own failed state and its banner.
+   */
+  async function sendPoll(ctx: MessagingContext, draft: ChannelPollDraft): Promise<void> {
+    const key = ctx.selectedContact;
+    const convo = key ? ctx.conversations.get(key) : undefined;
+    if (!key || !convo) {
+      ctx.log(`[SEND] poll not queued: no open salon (${key ?? 'none'})`);
+      throw new Error('no salon open for the poll');
+    }
+    const outcome = await queueSalonPoll(draft, key, makeSendDeps(ctx, convo));
+    if (!outcome.echoed) throw new Error('the poll row could not be drawn');
+    if (outcome.refusal && ctx.selectedNow() === key) ctx.setSendError(outcome.refusal);
   }
 
   /**
@@ -5976,6 +5996,7 @@ export function useMessaging() {
     /** Main send handler: uploads pending media then sends a text message. */
     handleSendChat,
     retrySend,
+    sendPoll,
     discardSend,
     takeBackSend,
     resumeUnsentSends,

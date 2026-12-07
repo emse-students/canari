@@ -13,7 +13,9 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { createReport, ModerationApiError } from '$lib/moderation/api';
 import { whenSalonSendable, SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
-import { sendChannelEdit, sendChannelReaction } from './channelCrypto';
+import { sendChannelEdit, sendChannelPoll, sendChannelReaction } from './channelCrypto';
+import { liveSalonSendIds } from './messaging';
+import { OWED_SALON_POLL, type SalonPollPayload } from './salonPollOwed';
 import {
   OwedWriteNotReadyError,
   registerOwedHandler,
@@ -124,9 +126,25 @@ const report: OwedHandler = async (entry: OwedWrite, userId: string) => {
   }
 };
 
+/**
+ * A community poll created while the link was down (`queueSalonPoll`). While THIS page life still
+ * holds the poll as a live salon send, its own retry delivers it and this entry only waits (it is
+ * cleared with the send); in a page life that did not draw it - after a kill - this delivers it under
+ * the entry's client id, the poll's message id, so a poll that did land is never created twice.
+ */
+const salonPoll: OwedHandler = async (entry: OwedWrite, userId: string) => {
+  if (liveSalonSendIds().has(entry.clientId)) {
+    throw new OwedWriteNotReadyError('this page life still holds the poll as a live send');
+  }
+  const p = entry.payload as SalonPollPayload;
+  await awaitSalonFor(p.channelId, userId);
+  await sendChannelPoll(p.channelId, p.draft, entry.clientId, p.sentAt);
+};
+
 /** Binds every kind to its handler. Idempotent. */
 export function registerOwedWriteHandlers(): void {
   registerOwedHandler(OWED_SALON_EDIT, salonEdit);
   registerOwedHandler(OWED_SALON_REACTION, salonReaction);
   registerOwedHandler(OWED_REPORT, report);
+  registerOwedHandler(OWED_SALON_POLL, salonPoll);
 }

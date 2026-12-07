@@ -5423,7 +5423,7 @@
   "leave_iab_copy": "Copier le lien",
   "leave_iab_copied": "Lien copié.",
   "leave_iab_copy_failed": "Copie impossible : sélectionnez le lien ci-dessus.",
-  "offline_banner_desc": "Vous pouvez lire vos conversations. Vos messages partiront dès le retour du réseau ; dans un salon, les photos, vidéos et sondages attendent la connexion.",
+  "offline_banner_desc": "Vous pouvez lire vos conversations. Vos messages partiront dès le retour du réseau ; dans un salon, les photos et vidéos attendent la connexion.",
   "offline_banner_reconnecting": "Synchronisation…",
   "connection_back_label": "Connexion rétablie.",
   "slow_indicator_label": "Connexion lente. Vos messages partent quand même ; les chargements peuvent prendre plus de temps.",

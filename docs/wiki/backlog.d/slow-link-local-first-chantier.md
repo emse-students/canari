@@ -113,7 +113,7 @@ the upload outside the send lane shipped, and the file's bytes left the outbox r
 Still real: a CHAT attachment restarts at byte 0 after a failure - only a chat reel (RC-5) and a feed
 post resume, the general writer is S2 of [media-streaming-upload](../services/media-streaming-upload.md)
 ([section 13](../frontend/offline-and-weak-network.md#13-audit-of-2026-10-10-a-13-mb-attachment-on-a-poor-link-and-what-navigation-waits-for));
-and a salon poll is not queued while the link is down.
+a salon poll created while the link is down is queued since 2026-12-07 (drawn pending, sent on the reconnect under its message id, kept across a kill: [section](../frontend/offline-and-weak-network.md#a-community-poll-created-offline-is-queued-2026-12-07); the reading on both phones is owed).
 
 **The community-open 200 ms budget** (moved here from the deleted community entry, 2026-11-20). The goal
 (user, 2026-10-14): on a slow network and a poor phone, opening a community is almost instantaneous -
