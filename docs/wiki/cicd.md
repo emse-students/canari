@@ -3706,6 +3706,26 @@ install` with recommends. Two images stay root BY NAME in its allowlist, each wi
 the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
 (root-owned volumes) - [backlog](backlog.d/p3-two-service-images-still-run-as-root.md).
 
+### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
+
+The nightly scan reads `main`'s files, so a digest bump merged and not yet released makes `main` clean
+while the estate still runs the vulnerable image. `scheduled.yml`'s `deployed-images` job (Mondays,
+`0 4 * * 1`, no fifth workflow) checks out the tag `prod-released` into its own directory and runs
+`image-scan.sh` with `IMAGE_SCAN_ROOT` pointing at it: the targets come from THAT tree, the allowlist
+stays `main`'s, and **the allowlist's retirement is not judged** (it is judged on the images `main`
+ships; the released ones may still carry a package an entry covers).
+
+`image-scan.sh` also writes two files when asked (`IMAGE_SCAN_SCANNED_FILE`, every target Trivy
+ANSWERED about; `IMAGE_SCAN_FINDINGS_FILE`, one TSV line per finding outside the allowlist), and
+`deployed-image-issues.sh` turns them into issues, per image and advisory: open once, refresh the body
+(never a second issue), close when the scan no longer reports it. **An image that was not read neither
+opens nor closes anything** - an outage proves no recovery - and a refused issue list is an error, never
+"none". The run goes red only when the reporter itself is broken. `deployed-image-issues.test.sh` holds
+each transition against a `gh` stub, and the deployed mode of `image-scan.sh` against a fake `trivy`.
+The scan exception re-check DATE of the backlog entry is not built: the allowlist retires an entry on
+evidence, never on a clock, and `image-scan-allowlist.test.mjs` refuses `expired_at` on purpose; the
+entry says so. Still owed: the server-only release kind, and the trigger from a finding to it.
+
 ### A suppression is dead when the image moved, not when the feed forgot (2026-11-21)
 
 **The defect.** The retirement check called an entry dead when the scan WITHOUT the allowlist no longer

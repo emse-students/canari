@@ -51,7 +51,7 @@ on:
     # Daily, and TWO jobs read this one. Did the last stable release actually reach both stores? And
     # does a Dependabot cargo pull request need its committed lockfiles completed?
     - cron: '0 9 * * *'
-    # Mondays, and TWO jobs read this one. Ask what the cargo directories Dependabot cannot reach
+    # Mondays, and THREE jobs read this one (the third: `deployed-images`). Ask what the cargo directories Dependabot cannot reach
     # are behind on, and whether upstream released past a vendored fork. The dev copy
     # from production read this slot too until 2026-10-16; its successor, `dev-reset`, has no clock.
     # Adding a job here means editing this line too: a schedule serves whichever `if:` names it, and
@@ -70,13 +70,13 @@ on:
         description: 'Which one to run by hand'
         type: choice
         default: all
-        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe]
+        options: [all, hosts, backups, log-retention, resolver, drift, miconnect-preflight, analysis, alerts, arming-bypass, caches, ghcr-cleanup, upstream, dev-reset, stores, cargo-unreachable, vendored-upstream, cargo-lock-refresh, sfu-probe, deployed-images]
       upstream_targets:
         description: "upstream only: replace the probed targets (name|url lines) - for a drill; with dry_run unchecked it really opens and closes issues"
         type: string
         default: ''
       dry_run:
-        description: 'dev-reset, upstream and stores: report what would happen and change nothing'
+        description: 'dev-reset, upstream, deployed-images and stores: report what would happen and change nothing'
         type: boolean
         default: false
 
@@ -1074,6 +1074,89 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: bash .github/scripts/cargo-blocked-update-report.sh
+
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  # THE IMAGES PRODUCTION RUNS, SCANNED WEEKLY (docs/wiki/backlog.d/container-auto-update.md)
+  #
+  # The nightly image scan (`analysis`, `ci.yml`) reads `main`'s files. A digest bump merged on `main`
+  # and not yet released makes `main` clean while the estate still runs the vulnerable image, and
+  # nothing read THAT tree. This scans the tree the release tag `prod-released` names, and the report
+  # is an ISSUE per image and finding (`deployed-image-issues.sh`: opened once, refreshed, closed when
+  # the scan stops reporting it; an image that was not read neither opens nor closes anything).
+  #
+  # IT RIDES THE MONDAY CRON, and reports through issues rather than a red run: a run goes red only
+  # when THIS reporter is broken (an unread image, a gh refusal, a build that fails with no finding).
+  # What it does NOT do yet is trigger the server-only release for a digest bump already on `main`:
+  # that release kind does not exist, and the backlog entry says what is still owed.
+  # Trivy is installed as `code-analysis.yml`'s `image-scan` does, pinned by version and SHA-256.
+  # ═══════════════════════════════════════════════════════════════════════════════════════════════
+  deployed-images:
+    name: Images production runs, scanned
+    if: >
+      github.event.schedule == '0 4 * * 1' ||
+      (github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all", "deployed-images"]'), inputs.job))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The report IS an issue. It is the only thing this job writes.
+      issues: write
+    concurrency:
+      group: deployed-images
+      cancel-in-progress: false
+    env:
+      TRIVY_VERSION: "0.75.0"
+      TRIVY_SHA256: "c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f"
+    steps:
+      # The scripts and the allowlist come from the default branch; the images come from the tag.
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          ref: prod-released
+          path: released-prod
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }}, checked against its SHA-256
+        run: |
+          set -euo pipefail
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          mkdir -p "$RUNNER_TEMP/trivy-archive"
+          archive="$RUNNER_TEMP/trivy-archive/$tarball"
+          curl -fsSL --retry 3 -o "$archive"             "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+          echo "${TRIVY_SHA256}  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/trivy" trivy
+          echo "$RUNNER_TEMP/trivy" >> "$GITHUB_PATH"
+
+      # `rc=0` then `|| rc=$?`: GitHub runs this block as `bash -e`. Exit 1 with findings is the
+      # EXPECTED way to learn something; only an exit with no findings read is this job's failure.
+      - name: Scan the released tree
+        id: scan
+        env:
+          IMAGE_SCAN_ROOT: ${{ github.workspace }}/released-prod
+          IMAGE_SCAN_SCANNED_FILE: ${{ runner.temp }}/deployed-scanned.txt
+          IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/deployed-findings.tsv
+          REGISTRY_OUTAGE_IS_FAILURE: "true"
+        run: |
+          set -uo pipefail
+          rc=0
+          bash .github/scripts/image-scan.sh || rc=$?
+          echo "image-scan.sh exited $rc"
+          if [ "$rc" -eq 1 ] && [ ! -s "$IMAGE_SCAN_FINDINGS_FILE" ]; then
+            echo "::error title=Deployed image scan::exit 1 with no finding read: a build or a stage failed, which is this scan's own breakage"
+            exit 1
+          fi
+          [ "$rc" -le 1 ] || exit "$rc"
+
+      - name: Open, refresh or close the issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          IMAGE_SCAN_SCANNED_FILE: ${{ runner.temp }}/deployed-scanned.txt
+          IMAGE_SCAN_FINDINGS_FILE: ${{ runner.temp }}/deployed-findings.tsv
+          DEPLOYED_IMAGE_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+        run: bash .github/scripts/deployed-image-issues.sh
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # A VENDORED FORK IS A DEPENDENCY NOTHING ELSE WATCHES
