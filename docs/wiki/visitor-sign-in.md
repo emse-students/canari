@@ -320,9 +320,14 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
 
 - **The Alumni (SAML) session stays open.** Alumnforce publishes a single-logout endpoint
   (HTTP-Redirect), but authentik 2026.8's SAML source `SLOView` only logs out locally and redirects
-  to it bare, with no signed `LogoutRequest`, and the source has no `slo_url` set. Not read; the owner
-  closed it 2026-12-07 ([decisions](decisions/owner-decisions-of-2026-12-07.md)). The passing box says
-  so (`auth_visitor_alumni_hint`: close the browser).
+  to it bare, with no signed `LogoutRequest`, and the source has no `slo_url` set. The owner counted the
+  reading "a bare GET of that endpoint ends the session" as passed 2026-12-07
+  ([decisions](decisions/owner-decisions-of-2026-12-07.md)), but the hop is NOT built: it never returns,
+  so it can only be the last one and would replace the CAS hop, and nothing on the client says which
+  source THIS sign-in used (no claim names the sign-in source; `alumni_linked` only says the link exists; the
+  source's `slo_url` is reached from a live authentik session the leave has already ended). It needs a
+  per-sign-in claim first ([entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md)). The
+  passing box says so meanwhile (`auth_visitor_alumni_hint`: close the browser).
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.

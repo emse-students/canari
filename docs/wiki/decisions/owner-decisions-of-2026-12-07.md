@@ -1,4 +1,4 @@
-# The owner's decisions of 2026-12-07: three readings closed, the Cloudflare gestures dropped
+# The owner's decisions of 2026-12-07: readings closed, the Cloudflare gestures dropped, 1.9.0 split, the Alumni hop tracked
 
 Recorded so no question answered here is asked again. Owner, 2026-12-07 (French): *"pour les points 1
 et 2 je t'ai deja dit de considerer que c'etait okay et a supprimer, plusieurs fois. Pour Cloudflare
@@ -9,7 +9,7 @@ the owner declares done is not kept open.
    entries that carried them (the MiConnect and CAS sign-out reading, and the Alumni SAML session
    entry) are deleted. What stays true is written in
    [visitor-sign-in](../visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04):
-   the CAS ticket and the Alumnforce session were never read as gone.
+   the CAS ticket and the Alumnforce session were never read as gone. (The Alumni half is superseded by item 5: its premise is counted passed and the hop is wanted.)
 2. **The Meta in-app browser phone readings are CLOSED, taken as OK** (the owner's readings on the
    pre-release and on the four siblings). The entry shrinks to the lead's own production step.
    Mechanism: [leaving-in-app-browsers](../frontend/leaving-in-app-browsers.md).
@@ -24,7 +24,21 @@ the owner declares done is not kept open.
    the school mail, which stay owed. Such an entry is deleted (or cut to what the lead can still do),
    not parked. P3 entries are kept; only stale ones are pruned. Indexed in `CLAUDE.md`'s agent
    directives.
-5. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable
+5. **The Alumni single-logout reading is counted PASSED** ("a bare GET of Alumnforce's SLO endpoint ends
+   the session"), under the rule of item 4. It is the premise of the Alumni hop, which is NOT built
+   yet: the leave does not know which source a passing sign-in came through, and a hop that never
+   returns can only be the last one ([visitor-sign-in](../visitor-sign-in.md), "Not covered"). Tracked
+   by [its entry](../backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md).
+6. **1.9.0 ships on Wednesday 2026-12-09 with every P1 done, and the three parts that cannot finish by
+   then are SPLIT into their own entries** (owner: "Les separer"): the sealed community state, slice E
+   of the sealed names, `1.10.0` ([entry](../backlog.d/p1-sealed-community-state-slice-e.md)); the
+   content-free push's G6 and step 2, `1.9.1`
+   ([entry](../backlog.d/p1-content-free-push-the-production-week-and-the-internal-pushes.md)); the
+   admission fix-forward's production readings behind their two-week waits, `1.9.1`
+   ([entry](../backlog.d/p1-admission-fix-forward-the-production-readings.md)). Each keeps P1 and links
+   back; each parent says what it hands over. Also split: slice 4's DEV reading of the admission gate stays at `1.9.0` as [its own reading entry](../backlog.d/p1-reading-owed-the-admission-gate-on-dev.md), and slice 5 (the re-arm, about a week of build) moves to `1.9.1` with the readings it waits on. The Meta in-app browser entry shrinks to the lead's
+   host step, which is not a repository change (the generated `nginx.conf` already carries the route).
+7. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable
    1.9.0). Storage stays WebP and upload is unchanged; the conversion happens CLIENT-SIDE AT DOWNLOAD
    TIME: a still WebP becomes a JPEG (0.92), or a PNG when it declares transparency; an animated
    WebP, and every other format, stays byte-identical; a file sent as a file is never transcoded; a
