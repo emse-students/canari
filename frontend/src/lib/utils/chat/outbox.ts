@@ -6073,8 +6073,16 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       }
       // Re-read each round: a flush that passed its gate before the hand-off may still claim a
       // lane, which stops at its first check - so this ends.
-      for (let running = [...lanes.values()]; running.length > 0; running = [...lanes.values()]) {
-        await Promise.allSettled(running);
+      try {
+        for (let running = [...lanes.values()]; running.length > 0; running = [...lanes.values()]) {
+          await Promise.allSettled(running);
+        }
+      } catch (e) {
+        // The MLS hold below is what stops the ratchet: a failed wait on the lanes must not skip it.
+        console.error(
+          '[OUTBOX] Waiting for the lanes before the hand-off failed - taking the MLS hold anyway:',
+          e
+        );
       }
       // THEN THE MLS SEAM: the outbox is only one of the paths that advance the ratchet. Every other
       // one - a group action's send, a history answer, a commit, a frame's decrypt - is parked there

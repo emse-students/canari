@@ -1603,16 +1603,13 @@ The leave runs, in order:
 The four steps are `runLeave` (`screenLifecycle.ts`), and **the release is owed once the hand-off is
 held, and only then**. After the hold, the release and the heartbeat stop sit in a `finally`: a failed
 checkpoint is said and still releases, since nothing in the page advances the ratchet any more.
-Before the hold - a rejected `holdForHandOff`, the outbox, or a leaving delivery (`runLeavingFlushes`
-catches per delivery and does not reject today) - **nothing is released and the heartbeat is not
-stopped**, said at ERROR: releasing there would start the native engines at once from the last export
-while the warm lane may still spend generations from it (`SecretReuseError` at the peer, `live-ahead`
-at the return). **That POSTPONES the race by about 30 s, it does not close it**: off screen the
-heartbeat is a 10 s `setInterval` that Android and iOS throttle or suspend, so the guard lapses on its
-own clock (`FOREGROUND_GRACE_MS`, 30 s, `concurrency.rs`) and the background engines may then start
-from that export. The return's reload settles the state, and `live-ahead` is how it finds a loss
-(review of #4254). Closing it - the page stops advancing the ratchet when the hold fails - is
-[a backlog entry](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md). A
+A failed hold is
+still a hold (2026-12-07): `holdForHandOff` finishes a failed acquisition from facts that cannot fail
+(`parkAfterFailedHandOff`: the mutex taken, the hold installed, the gate closed, the sends drained),
+so no step of it leaves the page advancing the ratchet, and a failed leaving delivery or lane wait
+no longer skips it. The one rejection that can still reach `runLeave` is a layer that made no such
+promise (a remote host call): it releases nothing and keeps the heartbeat, said at ERROR (review of
+#4254). A
 native guard command that fails is said too (`invokeNative`), never dropped. **A commit in flight is not a way in**: it lends the MLS mutex while its request
 is on the network (`lendMlsLockWhile`), but only a frame of another group may borrow that loan; the
 hold is an exclusive acquirer, so the commit merges, on the manager it staged on, before the hand-off

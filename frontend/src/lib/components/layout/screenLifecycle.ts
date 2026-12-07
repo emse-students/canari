@@ -102,16 +102,12 @@ export interface LeaveSteps {
  * THE RELEASE IS OWED ONCE THE HAND-OFF IS HELD, AND ONLY THEN (reviews of #4254). Once the hold is
  * taken, nothing in this page advances the ratchet until the return's reload, so the release is in a
  * `finally`: a failed checkpoint is said and still releases - holding the guard over it would strand
- * background delivery, a worse failure. BEFORE the hold, a rejection (a leaving delivery, the outbox
- * or `holdForHandOff`) means this page may still advance the ratchet: releasing then would start the
- * native engines from the last export while the warm lane keeps spending generations from it
- * (`SecretReuseError` at the peer, or `live-ahead` at the return). So nothing is released and the
- * heartbeat is not stopped - but that only POSTPONES the race, it does not close it: off screen the
- * heartbeat is a 10 s `setInterval` the OS throttles or suspends, so the guard lapses on its own
- * clock (`FOREGROUND_GRACE_MS`, 30 s) and the background engines may then start from the last export
- * while the page still holds unparked MLS work. Said at ERROR; the return's reload settles the state
- * (`live-ahead` is how it finds the loss). Closing it - the page stops advancing the ratchet when the
- * hold fails - is `backlog.d/hand-off-hold-failure-stops-the-ratchet.md`.
+ * background delivery, a worse failure. THE HOLD ITSELF CANNOT BE LEFT HALF-TAKEN: a failed
+ * `holdForHandOff` parks the client from facts that cannot fail (`BaseMlsService.parkAfterFailedHandOff`)
+ * and a failed leaving delivery no longer skips the hold, so the one rejection that reaches here is a
+ * layer that gave no such promise. That one still releases nothing and keeps the heartbeat - said at
+ * ERROR; the guard then lapses on its own clock (`FOREGROUND_GRACE_MS`) and the return's reload
+ * settles the state.
  *
  * The heartbeat is stopped only by the NEWEST leave: one a return superseded (L1 in a quick
  * L1 -> R2 -> L3) would stop it while L3 still awaits its own steps, and the guard would lapse on its
@@ -120,6 +116,11 @@ export interface LeaveSteps {
 export async function runLeave(steps: LeaveSteps, isLatestEdge: () => boolean): Promise<void> {
   try {
     await steps.deliverLeaving();
+  } catch (e) {
+    // A leaving delivery is best effort: parking the ratchet must never wait on, or be skipped by, it.
+    steps.error('[MLS] A leaving delivery failed - the hand-off still runs:', e);
+  }
+  try {
     await steps.handOff();
   } catch (e) {
     steps.error(

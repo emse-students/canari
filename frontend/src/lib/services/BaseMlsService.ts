@@ -2766,16 +2766,7 @@ export abstract class BaseMlsService implements IMlsService {
         // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
         // not wait at the gate itself - set only after the sends past the gate had finished, it let
         // one open in between and advance a receive ratchet after the checkpoint.
-        let resolveTakenBack!: () => void;
-        const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
-        this.handOff = {
-          takenBack,
-          release: () => {
-            this.endCatchUp(HAND_OFF_SESSION);
-            releaseMutex();
-            resolveTakenBack();
-          },
-        };
+        const takenBack = this.installHandOff(releaseMutex);
         await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
         // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
         if (this.handOff?.takenBack !== takenBack) return;
@@ -2784,10 +2775,64 @@ export abstract class BaseMlsService implements IMlsService {
         );
         return;
       }
-    })().finally(() => {
-      this.handOffAcquiring = null;
-    });
+    })()
+      // A FAILED ACQUISITION STILL LEAVES THE CLIENT PARKED (review of #4254). A rejection here used
+      // to leave the page advancing the ratchet until the return, and the leave could only wait out
+      // the native guard's clock. Parking needs no step that failed, so it is finished from the
+      // facts instead: the mutex taken, the hold installed, the gate closed, the sends drained.
+      .catch((e: unknown) => this.parkAfterFailedHandOff(e))
+      .finally(() => {
+        this.handOffAcquiring = null;
+      });
     return this.handOffAcquiring;
+  }
+
+  /** Installs {@link handOff} over a taken mutex; returns the promise parked callers wait on. */
+  private installHandOff(releaseMutex: () => void): Promise<void> {
+    let resolveTakenBack!: () => void;
+    const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
+    this.handOff = {
+      takenBack,
+      release: () => {
+        this.endCatchUp(HAND_OFF_SESSION);
+        releaseMutex();
+        resolveTakenBack();
+      },
+    };
+    return takenBack;
+  }
+
+  /**
+   * Completes a hand-off whose acquisition threw, from facts that cannot throw: `acquireMlsLock`
+   * only ever resolves, {@link beginCatchUp} is synchronous bookkeeping, and the sends past the gate
+   * are waited for on a promise only their last passage resolves. Idempotent over whichever step
+   * failed. Said at ERROR: the failed step is a defect, the parking is what contains it.
+   */
+  private async parkAfterFailedHandOff(cause: unknown): Promise<void> {
+    console.error(
+      '[MLS] The hand-off acquisition failed - parking this client from facts instead, so no ratchet advances before the return reload:',
+      cause
+    );
+    if (this.isDestroyed()) return;
+    if (!this.handOff) {
+      const releaseMutex = await this.messageScheduler.acquireMlsLock(
+        this.catchUpMutexHolder(HAND_OFF_SESSION)
+      );
+      if (this.isDestroyed()) {
+        releaseMutex();
+        return;
+      }
+      this.installHandOff(releaseMutex);
+    }
+    if (!this.openCatchUps.some((s) => s.groupId === HAND_OFF_SESSION)) {
+      this.beginCatchUp(HAND_OFF_SESSION, true);
+    }
+    if (this.sendsPastGate > 0) {
+      await new Promise<void>((resolve) => this.sendsPastGateDrained.push(resolve));
+    }
+    console.log(
+      '[MLS] state handed off to the background engines (after a failed acquisition) - every MLS operation waits for the return reload'
+    );
   }
 
   /**

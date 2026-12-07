@@ -1171,9 +1171,9 @@ Notification Center over an open app was lost. The fix:
   holds - the page sends its own queue`), never as `encryptQueuedMessages: ok=false`.
   **The guard is partly a DEADLINE.** It is the in-flight critical section OR a deadline the page's
   10 s heartbeat refreshes (`FOREGROUND_GRACE_MS`, 30 s). A leave releases it at once
-  (`pause_mls_foreground`); a leave that never ran it - its hold failed, or the page was frozen
+  (`pause_mls_foreground`); a leave that never ran it - the page was frozen
   first - leaves it to lapse 30 s after the last heartbeat, and a reply in that span is routed to the
-  page ([the failed hold](../backlog.d/hand-off-hold-failure-stops-the-ratchet.md)). **A reply that
+  page ([the hold](offline-and-weak-network.md#the-pause-follows-the-screen-not-the-visibility-api-184-alpha1-2026-11-29)). **A reply that
   arrives DURING the leave, after the hand-off and before the release**, sees the guard held and goes
   to the page, whose MLS operations are parked by then: its send waits for the return, the page
   answers `pending`, and the line leaves with the next native drain once the release has run.
