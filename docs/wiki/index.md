@@ -96,6 +96,7 @@
 - [The browser-wide MLS worker](frontend/mls-shared-worker.md) - one `SharedWorker` holds the MLS state for every tab: design, measured feasibility, slices
 - [Backup and restore](frontend/backup.md) - the `.canari` file, and why a refusal is a code rather than a sentence
 - [Auth module](frontend/modules/auth.md) - Login flow, PIN, biometrics, device registration
+- [Community rail order](frontend/community-rail-order.md) - The rail's order is the account's (2026-12-07): whole-order write, join at the end, every listing adopts it
 - [Chat module](frontend/modules/chat.md) - Conversations, groups, channels, communities
 - [Calls module](frontend/modules/calls.md) - WebRTC audio/video calls, CallKit, SFU relay
 - [Lives in production](frontend/modules/live-production.md) - the gates, the order of the switch, the read-only preflight, the viewer-cap steps from 24 to none, and the HELD privacy wording

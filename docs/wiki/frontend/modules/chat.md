@@ -197,7 +197,7 @@ apps themselves (no WebView here), a real account, and the keyboard on a phone.
 | `ConversationMediaPanel.svelte` | Side panel showing shared media for a conversation |
 | `MessageEmojiPicker.svelte` | Emoji reaction picker (locale-aware FR/EN i18n) |
 | `ComposerEmojiPicker.svelte` | Emoji picker for the text input itself, desktop only |
-| `Sidebar.svelte` | Conversation list, community/workspace switcher. The community rail supports drag-and-drop reordering (`svelte-dnd-action`); order is optimistic locally then persisted via `ChannelService.reorderWorkspaces` |
+| `Sidebar.svelte` | Conversation list, community/workspace switcher. The community rail supports drag-and-drop reordering (`svelte-dnd-action`); order is optimistic locally then persisted via `ChannelService.reorderWorkspaces`, and is the ACCOUNT's: every listing adopts the server order ([community-rail-order](../community-rail-order.md)) |
 
 ### A community in the rail carries a dot when any of its salons has unread messages (2026-10-05)
 

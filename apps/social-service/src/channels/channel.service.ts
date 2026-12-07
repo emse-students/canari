@@ -371,6 +371,43 @@ export function roleLabelOfBody(body: unknown): unknown {
   return (body as { label: unknown }).label;
 }
 
+/**
+ * The whole top-to-bottom order of one member's communities after they arranged `orderedIds`.
+ *
+ * The rail's order belongs to the ACCOUNT (it is the member's own row, `channel_members.sortOrder`),
+ * and one write must leave it total, whatever the caller sent:
+ * - an id the member is not in is ignored (stale, or never theirs), a repeated id counts once;
+ * - a community the list does not name (joined meanwhile) goes AFTER the named ones, in the order
+ *   it already held, ties broken by id;
+ * - positions are rewritten 0..n-1 for every row (dense right after a write; a later join takes max + 1, and ties break by id), so the same list sent twice is the same state.
+ */
+export function rankMemberCommunities(
+  rows: readonly { workspaceId: string; sortOrder: number }[],
+  orderedIds: readonly string[]
+): { workspaceId: string; sortOrder: number }[] {
+  const held = new Set(rows.map((r) => r.workspaceId));
+  const named: string[] = [];
+  const seen = new Set<string>();
+  for (const id of orderedIds) {
+    if (!held.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    named.push(id);
+  }
+  const rest = rows
+    .filter((r) => !seen.has(r.workspaceId))
+    .sort((a, b) => a.sortOrder - b.sortOrder || (a.workspaceId < b.workspaceId ? -1 : 1))
+    .map((r) => r.workspaceId);
+  return [...named, ...rest].map((workspaceId, sortOrder) => ({ workspaceId, sortOrder }));
+}
+
+/** Compares two communities of one member's rail: stored position, then id so it is total. */
+export function compareRailOrder(
+  a: { id: string; position: number },
+  b: { id: string; position: number }
+): number {
+  return a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 /** The community's own order: the arranged position, then age, then id so it is total. */
 export function sortChannels<T extends Pick<Channel, 'id' | 'sortOrder' | 'createdAt'>>(
   channels: T[]
@@ -2389,6 +2426,7 @@ export class ChannelService implements OnApplicationBootstrap {
       workspaceId: savedWs.id,
       userId: input.createdBy,
       roleIds: [savedAdminRole.id],
+      sortOrder: await this.nextMemberSortOrder(input.createdBy, this.memberRepo),
     });
     await this.memberRepo.save(adminMember);
 
@@ -3376,22 +3414,61 @@ export class ChannelService implements OnApplicationBootstrap {
         viewerCanModerate: canModerateByWorkspace.get(w.id) ?? false,
         viewerCanManageChannels: canManageChannelsByWorkspace.get(w.id) ?? false,
       }))
-      .sort(
-        (a, b) => (sortOrderByWorkspace.get(a.id) ?? 0) - (sortOrderByWorkspace.get(b.id) ?? 0)
+      .sort((a, b) =>
+        compareRailOrder(
+          { id: a.id, position: sortOrderByWorkspace.get(a.id) ?? 0 },
+          { id: b.id, position: sortOrderByWorkspace.get(b.id) ?? 0 }
+        )
       );
   }
 
   /**
-   * Persists the calling user's personal top-to-bottom order for their communities.
-   * Ids absent from `orderedIds` keep their previous sortOrder (sort after the reordered ones).
+   * Persists the calling user's top-to-bottom order for their communities: the account's order, read
+   * back by every device (charter principle 1 - the server already knows the membership, so the
+   * order reveals nothing new). ONE idempotent whole-order write in one transaction, merged by
+   * {@link rankMemberCommunities}: unknown ids ignored, communities the list omits kept after it.
    */
   async reorderWorkspacesForUser(userId: string, orderedIds: string[]): Promise<void> {
-    this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId}`);
-    await Promise.all(
-      orderedIds.map((workspaceId, index) =>
-        this.memberRepo.update({ userId, workspaceId }, { sortOrder: index })
-      )
-    );
+    if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
+      this.logger.warn(`[RAIL_ORDER] REFUSED malformed order user=${userId.slice(0, 8)}`);
+      throw new BadRequestException('orderedIds must be an array of workspace ids');
+    }
+    this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId.slice(0, 8)}`);
+    await this.memberRepo.manager.transaction(async (m) => {
+      const repo = m.getRepository(ChannelMember);
+      // The member's rows are locked in a fixed order first, so two devices reordering at once
+      // serialise instead of deadlocking on each other's row order.
+      const rows = await repo.find({
+        where: { userId },
+        order: { workspaceId: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const ranked = rankMemberCommunities(rows, orderedIds);
+      const heldIds = new Set(rows.map((r) => r.workspaceId));
+      const ignored = orderedIds.filter((id) => !heldIds.has(id)).length;
+      if (ignored > 0) {
+        // Expected input (a stale or partial list from an older client), so not a warning.
+        this.logger.log(
+          `[RAIL_ORDER] ${ignored} id(s) ignored (not a member) user=${userId.slice(0, 8)}`
+        );
+      }
+      for (const { workspaceId, sortOrder } of ranked) {
+        await repo.update({ userId, workspaceId }, { sortOrder });
+      }
+      this.logger.log(`[RAIL_ORDER] wrote ${ranked.length} positions user=${userId.slice(0, 8)}`);
+    });
+  }
+
+  /**
+   * The rail position a community joined now takes: one past this member's last, so a join lands at
+   * the END of the account's order instead of tying with the first.
+   */
+  private async nextMemberSortOrder(
+    userId: string,
+    repo: Repository<ChannelMember>
+  ): Promise<number> {
+    const last = await repo.maximum('sortOrder', { userId });
+    return last === null || last === undefined ? 0 : last + 1;
   }
 
   /** The sortOrder a salon created now takes: one past the community's current last. */
@@ -4720,6 +4797,10 @@ export class ChannelService implements OnApplicationBootstrap {
             )
           );
         }
+        row.sortOrder = await this.nextMemberSortOrder(
+          input.targetUserId,
+          m.getRepository(ChannelMember)
+        );
         await m.getRepository(ChannelMember).save(row);
       });
       this.logger.log(

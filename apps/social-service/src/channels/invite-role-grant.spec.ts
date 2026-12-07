@@ -93,6 +93,7 @@ describe('the role an invitation grants', () => {
       save: jest.fn((x: Record<string, unknown>) => Promise.resolve(x)),
       // An admission re-checks under the removal lock that the community still has members.
       count: jest.fn().mockResolvedValue(1),
+      maximum: jest.fn().mockResolvedValue(null),
     };
     const roleRepo = {
       find: jest.fn(
