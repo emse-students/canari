@@ -1,4 +1,4 @@
-## Reading owed - On the iPhone a conversation landed from a banner tap was not read until a touch (2026-11-26; fix built, reading owed)
+## P2 - Reading owed - On the iPhone a conversation landed from a banner tap was not read until a touch (2026-11-26; fix built, reading owed)
 
 target: 1.9.0
 

@@ -1,4 +1,4 @@
-## Reading owed - The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
+## P2 - Reading owed - The profile-photo screen: "Aucune photo" and the return from MiGallery, read on dev and a phone
 
 target: 1.9.0
 

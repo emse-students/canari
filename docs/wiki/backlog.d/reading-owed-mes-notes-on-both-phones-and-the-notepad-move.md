@@ -1,4 +1,4 @@
-## Reading owed - "Mes notes" on both phones, and a profile notepad arriving in it (2026-11-26)
+## P2 - Reading owed - "Mes notes" on both phones, and a profile notepad arriving in it (2026-11-26)
 
 target: 1.9.0
 

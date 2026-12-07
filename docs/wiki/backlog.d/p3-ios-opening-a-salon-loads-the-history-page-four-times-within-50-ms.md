@@ -1,4 +1,4 @@
-## Reading owed - Perf: iOS opening a salon loads the history page 4 times within 50 ms (S17, 2026-11-20)
+## P3 - Reading owed - Perf: iOS opening a salon loads the history page 4 times within 50 ms (S17, 2026-11-20)
 
 target: 1.9.0
 

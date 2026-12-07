@@ -1,4 +1,4 @@
-## Reading owed - Reading owed: a dismissed biometric sheet is logged as `biometric_dismissed`, on both phones (1.8.3)
+## P3 - Reading owed - a dismissed biometric sheet is logged as `biometric_dismissed`, on both phones (1.8.3)
 
 target: 1.9.0
 

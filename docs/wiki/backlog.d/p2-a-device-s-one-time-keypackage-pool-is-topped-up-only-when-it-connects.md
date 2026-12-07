@@ -1,4 +1,4 @@
-## Reading owed - A device's KeyPackage pool is topped up while connected, and its last-resort row renewed at half its life
+## P2 - Reading owed - A device's KeyPackage pool is topped up while connected, and its last-resort row renewed at half its life
 
 target: 1.9.0
 

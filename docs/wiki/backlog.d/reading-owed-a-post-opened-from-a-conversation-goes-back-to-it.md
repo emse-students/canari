@@ -1,4 +1,4 @@
-## Reading owed - A post opened from a conversation goes back to that conversation
+## P2 - Reading owed - A post opened from a conversation goes back to that conversation
 
 target: 1.9.0
 

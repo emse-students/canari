@@ -1,4 +1,4 @@
-## Reading owed - The admission commit gate's disarmed reading on dev (slice 4)
+## P1 - Reading owed - The admission commit gate's disarmed reading on dev (slice 4)
 
 target: 1.9.0
 

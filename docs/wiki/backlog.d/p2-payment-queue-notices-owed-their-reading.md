@@ -1,4 +1,4 @@
-## Reading owed - The payment-queue notices: built, owed their reading
+## P2 - Reading owed - The payment-queue notices: built, owed their reading
 
 target: 1.9.0
 

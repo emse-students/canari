@@ -1,4 +1,4 @@
-## Reading owed - Read the next release's Android log: the Gradle cache restored from the new key, no Maven Central request (2026-11-25)
+## P2 - Reading owed - Read the next release's Android log: the Gradle cache restored from the new key, no Maven Central request (2026-11-25)
 
 target: 1.9.0
 

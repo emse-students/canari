@@ -1,4 +1,4 @@
-## Reading owed - A member sends their history to a new group member (owner, 2026-11-25)
+## P2 - Reading owed - A member sends their history to a new group member (owner, 2026-11-25)
 
 target: 1.9.0
 

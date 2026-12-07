@@ -1,4 +1,4 @@
-## Reading owed - IPhone message banners as communication notifications: one iPhone reading owed, the sign-out row (2026-11-21)
+## P2 - Reading owed - iPhone message banners as communication notifications: one iPhone reading owed, the sign-out row (2026-11-21)
 
 target: 1.9.0
 

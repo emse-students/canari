@@ -1,4 +1,4 @@
-## Reading owed - Reading owed: a salon `@tous` the server did not vouch for reads as plain text
+## P3 - Reading owed - a salon `@tous` the server did not vouch for reads as plain text
 
 target: 1.9.0
 

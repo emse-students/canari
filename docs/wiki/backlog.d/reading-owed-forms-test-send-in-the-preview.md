@@ -1,4 +1,4 @@
-## Reading owed - "Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2
+## P2 - Reading owed - "Tester l'envoi" in a form's preview, and the two form entries built in 1.8.2
 
 target: 1.9.0
 

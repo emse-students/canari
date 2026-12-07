@@ -1,4 +1,4 @@
-## Reading owed - A hidden comment: the post owner's hide, its restore, and the five-report auto-hide
+## P2 - Reading owed - A hidden comment: the post owner's hide, its restore, and the five-report auto-hide
 
 target: 1.9.0
 

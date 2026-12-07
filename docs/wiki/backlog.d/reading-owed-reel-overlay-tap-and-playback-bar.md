@@ -1,4 +1,4 @@
-## Reading owed - The CanaReel overlay tap and the fixed playback bar, on both phones
+## P3 - Reading owed - The CanaReel overlay tap and the fixed playback bar, on both phones
 
 target: 1.9.0
 

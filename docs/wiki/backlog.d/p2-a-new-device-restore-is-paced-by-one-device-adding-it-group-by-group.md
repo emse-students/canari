@@ -1,4 +1,4 @@
-## Reading owed - A new device's restore is paced by one member device adding it group by group
+## P2 - Reading owed - A new device's restore is paced by one member device adding it group by group
 
 target: 1.9.0
 

@@ -1,4 +1,4 @@
-## Reading owed - Reading owed: a photo sent as a reply has no frame, and its quote shows a thumbnail
+## P3 - Reading owed - a photo sent as a reply has no frame, and its quote shows a thumbnail
 
 target: 1.9.0
 

@@ -1,4 +1,4 @@
-## Reading owed - The system actor's picture (Canari mark, never "CA"): built, owed its reading
+## P2 - Reading owed - The system actor's picture (Canari mark, never "CA"): built, owed its reading
 
 target: 1.9.0
 

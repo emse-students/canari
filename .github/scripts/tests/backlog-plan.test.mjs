@@ -22,7 +22,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { join, relative, resolve, sep } from 'node:path';
-import { collect, PAGE, READING_PREFIX, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
+import { collect, PAGE, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
 
 const ROOT = resolve(process.argv[2] ?? join(import.meta.dirname, '..', '..', '..'));
 let failures = 0;
@@ -54,7 +54,7 @@ const misplaced = entries
   .map((e) => `${e.file}: targets ${e.target}, listed under ${(sections.get(e.file) ?? ['nothing']).join(' and ')}`);
 if (misplaced.length) no(`${misplaced.length} entr(ies) missing, doubled or misplaced on the page`, misplaced);
 else ok(`${sections.size} entries listed, each once, under the version it targets`);
-const readings = entries.some((e) => e.title.startsWith(READING_PREFIX));
+const readings = entries.some((e) => READING_TITLE.test(e.title));
 if (readings && !/^### Readings owed$/m.test(page)) no('readings exist and the page has no `### Readings owed` heading - every `plan.md#readings-owed` link is dead');
 else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading, so no `Readings owed` anchor is owed');
 

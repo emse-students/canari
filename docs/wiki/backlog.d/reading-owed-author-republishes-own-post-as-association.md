@@ -1,4 +1,4 @@
-## Reading owed - An author republishes their own post as an association (2026-11-29)
+## P3 - Reading owed - An author republishes their own post as an association (2026-11-29)
 
 target: 1.9.0
 

@@ -1,4 +1,4 @@
-## Reading owed - Salon texts held by a `502` are posted in the order their backoffs end, not the order they were written
+## P3 - Reading owed - Salon texts held by a `502` are posted in the order their backoffs end, not the order they were written
 
 target: 1.9.0
 

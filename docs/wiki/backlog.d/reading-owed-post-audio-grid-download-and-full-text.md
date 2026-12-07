@@ -1,4 +1,4 @@
-## Reading owed - A post's audio, the grid viewer's Download and the post page's full text, on both phones
+## P3 - Reading owed - A post's audio, the grid viewer's Download and the post page's full text, on both phones
 
 target: 1.9.0
 

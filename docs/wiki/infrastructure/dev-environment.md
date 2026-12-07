@@ -735,8 +735,7 @@ workflow migration: **a run deploys exactly one estate, decided by the RELEASE**
 pre-release deploys dev and nothing else, a stable deploys production and nothing else, and a push
 deploys neither. The three deploy files - `build.yml`, `serve-dev.yml` and `serve-prod.yml` - are
 `workflow_call` libraries carrying no `workflow_dispatch` at all, deliberately: a dispatch is a
-second door onto one machine. Do not re-open it as a design question
-([backlog](../backlog.d/dev-canari-emse-fr-the-two-things-that-outlived-the-chantier.md)).
+second door onto one machine. Do not re-open it as a design question.
 
 **The dev OIDC client, and why it is not created here.** Authentik has one Canari application
 (provider `pk=1`, `default-provider-authorization-implicit-consent`, `sub_mode=hashed_user_id`, six

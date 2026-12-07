@@ -1,4 +1,4 @@
-## Reading owed - Reading owed: the native chat socket's typed connect failure and the media bubble's redraw on reconnection (batch 10, 2026-11-25)
+## P3 - Reading owed - the native chat socket's typed connect failure and the media bubble's redraw on reconnection (batch 10, 2026-11-25)
 
 target: 1.9.0
 
