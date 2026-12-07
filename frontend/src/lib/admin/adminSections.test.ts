@@ -75,6 +75,8 @@ describe('admin sections', () => {
     expect(mayOpenAdminPath('/admin/people/abc', GLOBAL)).toBe(true);
     expect(mayOpenAdminPath('/admin/users', TIERS.moderator)).toBe(false);
     expect(mayOpenAdminPath('/admin/users', GLOBAL)).toBe(true);
+    expect(mayOpenAdminPath('/admin/users/', GLOBAL)).toBe(true);
+    expect(mayOpenAdminPath('/admin/users/', TIERS.moderator)).toBe(false);
     expect(mayOpenAdminPath('/admin/carte/abc', TIERS.moderator)).toBe(false);
     expect(mayOpenAdminPath('/admin/carte/abc', TIERS.superAdmin)).toBe(true);
     expect(mayOpenAdminPath('/admin/users-and-more', GLOBAL)).toBe(false);

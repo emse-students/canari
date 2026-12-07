@@ -284,19 +284,19 @@ function entryForPath(path: string): AdminEntry | undefined {
 }
 
 /**
- * Whether `path` may render for a reader holding `tiers`. The hub is open to anyone the layout
- * admitted; an admin page needs its entry's tier; a path matching NO entry is refused too, so a
- * typo or a page added without an entry fails closed rather than open.
- */
-/**
  * Routes kept only to redirect an old address to its page (a bookmark, a shared link): they have no
  * entry and no hub row, and open to the tier of the page they forward to.
  */
 export const REDIRECT_ONLY_PATHS: readonly string[] = ['/admin/users'];
 
+/**
+ * Whether `path` may render for a reader holding `tiers`. The hub is open to anyone the layout
+ * admitted; an admin page needs its entry's tier; a path matching NO entry is refused too, so a
+ * typo or a page added without an entry fails closed rather than open.
+ */
 export function mayOpenAdminPath(path: string, tiers: AdminTiers): boolean {
   if (path === '/admin' || path === '/admin/') return true;
-  if (REDIRECT_ONLY_PATHS.includes(path)) return tiers.isGlobalAdmin;
+  if (REDIRECT_ONLY_PATHS.includes(path.replace(/\/+$/, ''))) return tiers.isGlobalAdmin;
   const entry = entryForPath(path);
   return entry !== undefined && entry.may(tiers);
 }
