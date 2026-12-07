@@ -61,7 +61,6 @@ function render(mediaRef: MediaRef, props: Record<string, unknown> = {}) {
       senderId: 'u-ada',
       sentAt: SENT_AT,
       messageId: 'msg-1',
-      authToken: 'tok',
       ...props,
     },
   });

@@ -68,7 +68,6 @@ function makeContext(lookingAt = 'something-else') {
     conversations,
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     // Not the open conversation: a hidden tab showing this very thread is a different question.
     selectedContact: lookingAt,
     selectedNow(this: { selectedContact: string | null }) {
@@ -82,7 +81,6 @@ function makeContext(lookingAt = 'something-else') {
       saveMessage: vi.fn().mockResolvedValue(undefined),
       saveMessages: vi.fn().mockResolvedValue(undefined),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

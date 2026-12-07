@@ -63,7 +63,6 @@
     comments: PostComment[];
     /** The reader, for the heart only. */
     currentUserId: string;
-    authToken?: string;
     /** Local ids of comments the server has not acknowledged: their controls are withheld. */
     pendingCommentIds?: ReadonlySet<string>;
     /** The comment a notification tap opened the post at. */
@@ -96,7 +95,6 @@
     isReply = false,
     comments,
     currentUserId,
-    authToken = '',
     pendingCommentIds,
     focusCommentId,
     onLike,
@@ -337,10 +335,9 @@
             </button>
           {/if}
         {/if}
-        {#if comment.media && authToken}
+        {#if comment.media}
           <CommentMedia
             media={comment.media}
-            {authToken}
             info={{ senderName: authorName, sentAt: comment.createdAt }}
           />
         {/if}
@@ -467,7 +464,6 @@
               isReply
               {comments}
               {currentUserId}
-              {authToken}
               {pendingCommentIds}
               {focusCommentId}
               {onLike}

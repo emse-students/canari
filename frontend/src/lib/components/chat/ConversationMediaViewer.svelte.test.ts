@@ -57,7 +57,6 @@ async function open(items: SharedMediaItem[], start: string, extra: object = {})
       items,
       startKey: viewerItemKey(startItem),
       onClose: () => {},
-      authToken: 't',
       ...extra,
     },
   });

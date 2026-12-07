@@ -55,7 +55,6 @@ function mountSlide(props: { active?: boolean; onLike?: () => boolean; post?: Po
   const instance = mount(ReelSlide, {
     target,
     props: {
-      authToken: 't',
       active: props.active ?? true,
       preload: false,
       ...props,

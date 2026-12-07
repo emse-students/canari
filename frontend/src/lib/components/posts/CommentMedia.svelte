@@ -21,13 +21,12 @@
    */
   interface Props {
     media: NonNullable<PostComment['media']>;
-    authToken: string;
     compact?: boolean;
     /** The comment's author and date, for the viewer's title and information panel. */
     info?: Pick<MediaViewerInfo, 'senderName' | 'sentAt'>;
   }
 
-  let { media, authToken, compact = false, info }: Props = $props();
+  let { media, compact = false, info }: Props = $props();
 
   let near = $state(false);
 
@@ -50,5 +49,5 @@
   style={reserved ? mediaAspectStyle(media.width, media.height) : ''}
   use:nearViewport={{ onnear: () => (near = true) }}
 >
-  <PostMedia {media} {authToken} deferred={compact && !near} postInfo={info} />
+  <PostMedia {media} deferred={compact && !near} postInfo={info} />
 </div>

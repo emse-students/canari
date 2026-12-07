@@ -1,7 +1,7 @@
 /**
  * A FILE SENT IN A SALON CARRIES A LIVE TOKEN, NOT THE COPY TAKEN AT SIGN-IN.
  *
- * `ctx.authToken` is set once and never renewed, so a tab open for more than the access token's
+ * The copy the context once held was set once and never renewed, so a tab open for more than the access token's
  * lifetime sent `POST /api/media/upload` out as `401 JWT expired` - shown to the member as "your
  * session expired" while every other call, which asks `getToken`, kept working. The channel branch
  * only asked `getToken` when the copy was EMPTY; it must ask every time.
@@ -79,13 +79,11 @@ function makeContext() {
     conversations,
     userId: 'me',
     // A non-empty copy that has long expired: the old code trusted it.
-    authToken: 'stale-copy-from-sign-in',
     selectedContact: CHANNEL,
     // Live, like the page's: a test that moves the selection moves what is on screen.
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
     },
-    setAuthToken: vi.fn(),
     setSendError: vi.fn(),
     log: vi.fn(),
   } as unknown as MessagingContext;
@@ -113,7 +111,7 @@ describe('a salon upload asks for a live token', () => {
     openSalonSendGate(CHANNEL);
   });
 
-  it("sends getToken()'s token even though ctx.authToken is a non-empty stale copy", async () => {
+  it("sends getToken()'s token: the context holds no copy of it", async () => {
     const { useMessaging } = await import('./useMessaging.svelte');
     const messaging = useMessaging();
     const ctx = makeContext();
@@ -125,7 +123,7 @@ describe('a salon upload asks for a live token', () => {
     await vi.waitFor(() => expect(uploadMock).toHaveBeenCalledTimes(1));
     expect(getTokenMock).toHaveBeenCalledTimes(1);
     expect(uploadMock.mock.calls[0][1]).toBe('fresh-token');
-    expect(ctx.setAuthToken).toHaveBeenCalledWith('fresh-token');
+    expect('authToken' in ctx).toBe(false);
   });
 });
 

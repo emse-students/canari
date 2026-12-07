@@ -905,7 +905,6 @@
   "post_first_comment_placeholder": "Be the first to comment…",
   "post_remove_image_label": "Remove image",
   "post_send_comment_label": "Send comment",
-  "post_missing_auth_token": "Missing authentication token",
   "post_image_load_error": "Could not load media",
   "media_error_unreachable": "No connection: the media could not be downloaded.",
   "media_error_not_found": "This media no longer exists.",

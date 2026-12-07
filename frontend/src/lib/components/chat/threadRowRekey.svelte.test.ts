@@ -39,7 +39,6 @@ describe('a salon echo settling on its server id', () => {
     const props = $state({
       visibleMessageGroups: [{ type: 'message' as const, message: echo }],
       switchTime: 0,
-      authToken: 't',
       currentUserId: 'me',
     });
     const target = document.createElement('div');

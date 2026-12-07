@@ -54,7 +54,6 @@ const { adoptVisitorAnswer, forgetVisitorAccount } = await import('$lib/stores/v
 /** Minimal SessionContext covering only what the promotion reads or writes. */
 function makeCtx(over: { loggedIn?: boolean; offline?: boolean } = {}) {
   const state = {
-    authToken: '',
     offlineSession: over.offline ?? true,
     loggedIn: over.loggedIn ?? true,
   };
@@ -65,9 +64,6 @@ function makeCtx(over: { loggedIn?: boolean; offline?: boolean } = {}) {
       isOfflineSession: () => state.offlineSession,
       setIsOfflineSession: (v: boolean) => {
         state.offlineSession = v;
-      },
-      setAuthToken: (v: string) => {
-        state.authToken = v;
       },
       getHistoryBaseUrl: () => 'https://example.test',
       getMyDeviceId: () => 'device-1',
@@ -101,7 +97,7 @@ describe('promoteOfflineSession', () => {
 
     await promoteOfflineSession(ctx, cb, makeDeps);
 
-    expect(state.authToken).toBe('fresh-token');
+    expect(getToken).toHaveBeenCalledTimes(1);
     expect(state.offlineSession).toBe(false);
     expect(initializeConnection).toHaveBeenCalledTimes(1);
     expect(flushOutbox).toHaveBeenCalledTimes(1);
@@ -173,7 +169,6 @@ describe('promoteOfflineSession', () => {
     await promoteOfflineSession(ctx, cb, makeDeps);
 
     expect(cb.onSessionExpired).toHaveBeenCalledTimes(1);
-    expect(state.authToken).toBe('');
     // Still offline: nothing was promoted, and no socket was opened for a dead session.
     expect(state.offlineSession).toBe(true);
     expect(initializeConnection).not.toHaveBeenCalled();

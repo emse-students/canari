@@ -171,7 +171,6 @@ export interface SessionContext {
   getPinIntent?(): PinIntent;
   getDeviceKey(): string;
   setDeviceKey(v: string): void;
-  setAuthToken(v: string): void;
   getMyDeviceId(): string;
   setMyDeviceId(v: string): void;
 

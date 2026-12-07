@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   import { untrack } from 'svelte';
   import { FileText, Download, Image as ImageIcon, LoaderCircle, Mic } from '@lucide/svelte';
   import MediaLoadFailure from '$lib/components/shared/MediaLoadFailure.svelte';
@@ -70,8 +71,6 @@
      * sought in (`segmentedMediaStream`, owner 2026-11-10).
      */
     durationMs?: number | null;
-    /** Non-empty once the session is authenticated; the download resolves its own live token. */
-    authToken: string;
     /** When set, clicking the image calls this instead of opening its own lightbox. */
     onOpen?: () => void;
     /** When true, renders the image/video filling its container (used inside gallery lightbox). */
@@ -155,7 +154,6 @@
 
   let {
     media,
-    authToken,
     onOpen,
     galleryMode = false,
     letterbox = false,
@@ -234,8 +232,6 @@
   /** What the inline player shows: the stream while there is one, the blob otherwise. */
   const playUrl = $derived(streamUrl ?? blobUrl);
   let loading = $state(true);
-  /** Set when no session token was handed down: nothing can be asked for. */
-  let authMissing = $state(false);
   /** Why the media could not be shown, typed at the throw - see `mediaFailureCause`. */
   let failure = $state<MediaFailureCause | null>(null);
   /** Bumped by "Reessayer": the download effect reads it, so a bump runs it again in place. */
@@ -294,12 +290,6 @@
   $effect(() => {
     void attempt;
     void mediaIdentity;
-    if (!authToken) {
-      loading = false;
-      authMissing = true;
-      return;
-    }
-    authMissing = false;
     const mediaRef = untrack(buildMediaRef);
 
     // A deferred VIDEO holds nothing, not even a warm blob: a mounted `<video>` with a source is a
@@ -424,6 +414,12 @@
       blobUrl = null;
     };
   });
+
+  // The link coming back repairs an `unreachable` media.
+  retryMediaOnReconnect(
+    () => failure,
+    () => (attempt += 1)
+  );
 
   /** "Reessayer": the same effect again, in place - no reload, the rest of the feed untouched. */
   function retry() {
@@ -574,8 +570,6 @@
       {/if}
       <MediaSpinner live={announceLoading} />
     </div>
-  {:else if authMissing}
-    <div class="p-4 text-center text-xs text-white/60">{m.post_missing_auth_token()}</div>
   {:else if failure}
     <div class="p-4">
       <MediaLoadFailure
@@ -618,7 +612,7 @@
   {/if}
 {:else}
   <!-- Standalone rendering -->
-  {#if mediaType === 'file' && !failure && !authMissing}
+  {#if mediaType === 'file' && !failure}
     <!-- A file card never waits on its download: it is drawn from metadata alone, and the hero's
          first page has its 4:3 box reserved up front, filled once the file is in. -->
     {@render fileCard()}
@@ -666,8 +660,6 @@
         <div class="ml-3 h-2 flex-1 rounded-full bg-current opacity-10"></div>
       </div>
     {/if}
-  {:else if authMissing}
-    <p class="text-text-muted w-full p-4 text-center text-xs">{m.post_missing_auth_token()}</p>
   {:else if failure}
     <div
       class="{fillsReservedBox

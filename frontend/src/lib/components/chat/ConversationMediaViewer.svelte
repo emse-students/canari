@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { retryMediaOnReconnect } from '$lib/composables/useMediaReconnectRetry.svelte';
   /**
    * The full-screen viewer over a LIST of a conversation's images and videos: previous and next
    * (arrows, swipe and Left/Right are {@link MediaLightbox}'s), the current item decrypted on
@@ -34,13 +35,11 @@
     /** The key (`viewerItemKey`) of the item to open on. */
     startKey: string;
     onClose: () => void;
-    /** Non-empty once the session is authenticated; a download resolves its own live token. */
-    authToken: string;
     /** An item the caller already decrypted: shown as is, and never released here (it is theirs). */
     known?: { key: string; url: string } | null;
   }
 
-  let { items, startKey, onClose, authToken, known = null }: Props = $props();
+  let { items, startKey, onClose, known = null }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   let currentKey = $state(startKey);
@@ -66,6 +65,12 @@
     currentKey = viewerItemKey(target);
   }
 
+  // The link coming back repairs an `unreachable` viewer.
+  retryMediaOnReconnect(
+    () => failure,
+    () => (attempt += 1)
+  );
+
   $effect(() => {
     void attempt;
     // Keyed on the item, not the list: the list arriving later must not restart the decrypt.
@@ -77,7 +82,6 @@
       failed = null;
       return;
     }
-    if (!authToken) return;
     const ref = item.media;
     let destroyed = false;
     let acquired = false;

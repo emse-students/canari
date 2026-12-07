@@ -73,7 +73,6 @@ function makeContext() {
     conversations,
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     selectedContact: '',
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
@@ -82,7 +81,6 @@ function makeContext() {
       saveMessage: vi.fn().mockResolvedValue(undefined),
       saveMessages: vi.fn().mockResolvedValue(undefined),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

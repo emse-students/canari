@@ -32,7 +32,7 @@
 # and node:25-alpine has not been rebuilt since, so its OpenSSL and bundled npm
 # carry fixed advisories the image scan reports (#2308 moved off it, Dependabot's
 # #2338 moved back; `.github/dependabot.yml` now leaves node majors to a hand move).
-FROM node:24-alpine
+FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 
 # BUSYBOX AND OPENSSL PAST THE BASE, AND NO NPM (2026-12-02): `node:24-alpine` still carries busybox
 # 1.37.0-r31 (CVE-2026-140044) and openssl 3.5.9-r0 (CVE-2026-107494), fixed in Alpine's r32 and

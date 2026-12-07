@@ -156,7 +156,7 @@ describe('the offline session never re-enters the destructive catch', () => {
     // This call sits inside the try whose catch runs resetMls() + clearDeviceKey(). Letting it
     // throw offline would destroy the session that just unlocked.
     expect(loginImplBody).toMatch(
-      /const sessionToken = offlineSession \? '' : await untilSignedOut\(getToken\(\), 'auth-token-final'\);/
+      /if \(!offlineSession\) await untilSignedOut\(getToken\(\), 'auth-token-final'\);/
     );
     expect(loginImplBody).toContain('ctx.setIsOfflineSession(offlineSession);');
   });

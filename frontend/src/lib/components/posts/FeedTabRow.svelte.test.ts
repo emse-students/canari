@@ -81,7 +81,7 @@ function render() {
   document.body.append(target);
   mounted = mount(FeedTabRow, {
     target,
-    props: { feed: 'all', onFeed: () => {}, authToken: 't' },
+    props: { feed: 'all', onFeed: () => {} },
   });
   flushSync();
   return target.querySelector<HTMLElement>('[data-feed-tabs]')!;
@@ -151,7 +151,7 @@ it('never draws an ink label on the glass: not before the pill is measured, not 
   const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get');
   left.mockReturnValue(0);
   width.mockReturnValue(0);
-  const props = $state({ feed: 'all' as string, onFeed: () => {}, authToken: 't' });
+  const props = $state({ feed: 'all' as string, onFeed: () => {} });
   const target = document.createElement('div');
   document.body.append(target);
   mounted = mount(FeedTabRow, { target, props: props as never });
@@ -185,7 +185,7 @@ it('never draws an ink label on the glass: not before the pill is measured, not 
 it('keeps its labels tight enough for 360-390 px: 10 px padding, one text step down when the row is crowded', () => {
   mounted = mount(FeedTabRow, {
     target: document.body,
-    props: { feed: 'all', onFeed: () => {}, authToken: 't' },
+    props: { feed: 'all', onFeed: () => {} },
   });
   flushSync();
   const tab = document.querySelector<HTMLElement>('[data-feed-tab="all"]')!;

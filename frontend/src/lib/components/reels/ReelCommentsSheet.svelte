@@ -29,7 +29,6 @@
     post: PostEntity;
     /** The signed-in reader. */
     currentUserId: string;
-    authToken: string;
     /** Replaces the viewer's copy of the post: every write lands there, and the rail's count follows. */
     onChange: (next: PostEntity) => void;
     onClose: () => void;
@@ -37,7 +36,7 @@
     onClosing?: () => void;
   }
 
-  let { post, currentUserId, authToken, onChange, onClose, onClosing }: Props = $props();
+  let { post, currentUserId, onChange, onClose, onClosing }: Props = $props();
 
   let commentText = $state('');
   /** Why the last comment did not go, said beside the box. */
@@ -116,7 +115,6 @@
     submittingComment={thread.submitting}
     pendingCommentIds={thread.pending}
     {currentUserId}
-    {authToken}
     readOnly={post.canParticipate === false}
     canLike={post.canLikeComments !== false}
     onCommentTextChange={async (text) => {

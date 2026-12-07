@@ -106,7 +106,6 @@ function message(over: Partial<ChatMessage>): ChatMessage {
 const groupsProps = (messages: ChatMessage[]) => ({
   visibleMessageGroups: messages.map((message) => ({ type: 'message' as const, message })),
   switchTime: 0,
-  authToken: 't',
   currentUserId: 'me',
 });
 

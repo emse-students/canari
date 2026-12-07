@@ -1,6 +1,6 @@
 # The base production's frontend image is built on (infrastructure/local/Dockerfile.frontend, held
 # equal by deploy-replace.test.sh), so the fixture's frontend is the nginx production runs.
-FROM nginx:stable-alpine
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 ARG VERSION
 # frontend.conf reads the target lists; frontend-upstream-lists.conf is an image of 1.6.2 (its
 # `upstream` lists), frontend-pre-rotation.conf one from before any list.

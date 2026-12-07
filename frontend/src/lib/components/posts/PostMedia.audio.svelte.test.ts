@@ -50,7 +50,7 @@ describe('PostMedia - an audio file is the voice-note player', () => {
     download.mockResolvedValue('blob:song');
     const target = document.createElement('div');
     document.body.appendChild(target);
-    const component = mount(PostMedia, { target, props: { media: AUDIO, authToken: 'token' } });
+    const component = mount(PostMedia, { target, props: { media: AUDIO } });
     mounted.push(() => unmount(component));
     flushSync();
     await tick();

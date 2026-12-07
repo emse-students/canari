@@ -5,7 +5,6 @@
   import SharedReelViewer from '$lib/components/reels/SharedReelViewer.svelte';
   import VideoRestingPlay from '$lib/components/ui/player/VideoRestingPlay.svelte';
   import { nearViewport } from '$lib/actions/nearViewport';
-  import { getToken } from '$lib/stores/auth';
   import { navigateInAppFromHref } from '$lib/utils/appLinkNavigation';
   import { OWNS_CLICK_ATTRIBUTE } from '$lib/utils/openExternal';
   import { inAppPathFromHref } from '$lib/utils/publicAppUrl';
@@ -77,7 +76,6 @@
   /** Whether the picture failed for another reason: the card drops the picture and keeps the text. */
   let mediaFailed = $state(false);
   let isNear = $state(false);
-  let authToken = $state('');
   let PostMedia = $state<typeof import('$lib/components/posts/PostMedia.svelte').default | null>(
     null
   );
@@ -116,16 +114,9 @@
   $effect(() => {
     if (ready?.mediaKind !== 'image' || PostMedia) return;
     let cancelled = false;
-    void Promise.all([getToken(), import('$lib/components/posts/PostMedia.svelte')])
-      .then(([token, mod]) => {
+    void import('$lib/components/posts/PostMedia.svelte')
+      .then((mod) => {
         if (cancelled) return;
-        if (!token) {
-          // No session to decrypt with: the picture would never draw, so say so and drop it.
-          Log.d('SHARED_POST', 'no session token for the picture: the card keeps its text');
-          mediaFailed = true;
-          return;
-        }
-        authToken = token;
         PostMedia = mod.default;
       })
       .catch((error: unknown) => {
@@ -241,15 +232,11 @@
           data-shared-post-media={ready.mediaKind}
         >
           {#if ready.mediaKind === 'image'}
-            {#if PostMedia && authToken}
+            {#if PostMedia}
               <!-- Inert: the whole card is the one link, so the picture's own lightbox button must
                    neither take focus nor a tap. -->
               <div class="absolute inset-0" inert>
-                <PostMedia
-                  media={ready?.media ?? NO_MEDIA}
-                  {authToken}
-                  onFailure={onMediaFailure}
-                />
+                <PostMedia media={ready?.media ?? NO_MEDIA} onFailure={onMediaFailure} />
               </div>
             {/if}
           {:else}

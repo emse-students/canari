@@ -40,7 +40,7 @@ describe('SharedMediaThumb play glyph', () => {
     mounted.push(
       mount(SharedMediaThumb, {
         target,
-        props: { media: { mediaId: 'm1', type: 'video' } as MediaRef, authToken: 't' },
+        props: { media: { mediaId: 'm1', type: 'video' } as MediaRef },
       })
     );
     flushSync();

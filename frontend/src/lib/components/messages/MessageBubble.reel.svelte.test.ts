@@ -91,7 +91,6 @@ function render(ref: MediaRef, onForward = vi.fn(), extra: Record<string, unknow
     messageId: 'm1',
     senderId: 'u-other',
     currentUserId: 'u-me',
-    authToken: 'tok',
     content: serializeEnvelope(mkMediaEnvelope(ref)),
     timestamp: new Date('2026-10-05T10:00:00Z'),
     isOwn: false,

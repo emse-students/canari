@@ -118,7 +118,7 @@ async function settle() {
 
 describe('PostMedia - a streamed feed video', () => {
   it('is paced and handed its inline <video>; deferred again, it closes and unmounts; back, it reopens', async () => {
-    const props = $state({ media: REEL, authToken: 'token', letterbox: true, deferred: false });
+    const props = $state({ media: REEL, letterbox: true, deferred: false });
     const target = document.createElement('div');
     document.body.appendChild(target);
     const component = mount(PostMedia, { target, props });
@@ -148,7 +148,7 @@ describe('PostMedia - a streamed feed video', () => {
    * v1.2.9-alpha.3): the stream reopened on the same `<video>` and its `play()` was interrupted.
    */
   it('an equal media in a new object keeps its stream; a different media opens a new one', async () => {
-    const props = $state({ media: REEL, authToken: 'token', letterbox: true, deferred: false });
+    const props = $state({ media: REEL, letterbox: true, deferred: false });
     const target = document.createElement('div');
     document.body.appendChild(target);
     const component = mount(PostMedia, { target, props });
@@ -174,7 +174,7 @@ describe('PostMedia - a streamed feed video', () => {
    * and goes away with the card if the card leaves.
    */
   it('a tap opens the viewer at once on a fork of the stream, and leaving closes it', async () => {
-    const props = $state({ media: REEL, authToken: 'token', letterbox: true, deferred: false });
+    const props = $state({ media: REEL, letterbox: true, deferred: false });
     const target = document.createElement('div');
     document.body.appendChild(target);
     const component = mount(PostMedia, { target, props });
@@ -214,7 +214,7 @@ describe('PostMedia - a streamed feed video', () => {
     document.body.appendChild(target);
     const component = mount(PostMedia, {
       target,
-      props: { media: REEL, authToken: 'token', letterbox: true, deferred: true },
+      props: { media: REEL, letterbox: true, deferred: true },
     });
     mounted.push(() => unmount(component));
     await settle();
@@ -229,7 +229,7 @@ describe('PostMedia - a streamed feed video', () => {
     document.body.appendChild(target);
     const component = mount(PostMedia, {
       target,
-      props: { media: REEL, authToken: 'token', galleryMode: true },
+      props: { media: REEL, galleryMode: true },
     });
     mounted.push(() => unmount(component));
     await settle();

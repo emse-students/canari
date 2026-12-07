@@ -47,7 +47,6 @@ function mountMedia() {
         mimeType: 'image/jpeg',
         size: 10,
       },
-      authToken: 'token',
       deferred: true,
       letterbox: false,
     },

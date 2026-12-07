@@ -43,11 +43,11 @@ reference-counted blob URL (`BlobUrlPool`, 5-minute delayed eviction).
 
 **The bearer token is resolved inside that seam, per request, never passed in.** An access token
 lives in memory for minutes and refreshes itself silently through `getToken`; the copy the chat
-session hands down its component tree (`session.authToken`) is captured once at login and never
-updated. Passing that copy down to the fetch meant a tab open past the expiry kept rendering
+session used to hand down its component tree (`session.authToken`) was captured once at login and
+never updated. Passing that copy down to the fetch meant a tab open past the expiry kept rendering
 already-cached media while every newly received image 401'd - a bug that reads as "the image only
-appears after a reload", because a reload is what mints a fresh token. `authToken` still travels as
-a prop, but only as a signal that the session is authenticated.
+appears after a reload", because a reload is what mints a fresh token. The copy and its prop chain were deleted
+(2026-12-07): `getToken` is the one owner and `PostMedia` takes no token.
 
 ### Loading order: what the gate decides when a conversation scrolls (2026-12-06)
 

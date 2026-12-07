@@ -63,7 +63,6 @@ function makeContext() {
     conversations,
     userId: ME,
     deviceKeyB64: 'device-key',
-    authToken: 'token',
     selectedContact: CONVO,
     selectedNow(this: { selectedContact: string | null }) {
       return this.selectedContact;
@@ -81,7 +80,6 @@ function makeContext() {
       mergeMessages: vi.fn(async () => new Set()),
       getPendingMutations: vi.fn(async () => ({ entries: [], unreadable: 0 })),
     } as never,
-    setAuthToken: vi.fn(),
     getSendError: () => '',
     setSendError: vi.fn(),
     ensureMls: vi.fn(),

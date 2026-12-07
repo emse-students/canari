@@ -71,7 +71,6 @@ function render(post: Record<string, unknown>, forms?: string[]) {
     target,
     props: {
       post: { id: 'p1', createdAt: new Date(0).toISOString(), ...post } as never,
-      authToken: 'tok',
       attachedForms,
     },
   });

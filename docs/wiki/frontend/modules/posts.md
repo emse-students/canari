@@ -3180,8 +3180,7 @@ infinite scroll read `data.feedParams` AFTER their await, so a refresh of one ta
 switch was drawn over the next tab and written into its cache and stored page - a race the reconnect
 made ordinary. Both now take the tab's params and a tab-load count BEFORE the await
 (`refreshFirstPage` in `feedStore.ts`); an answer whose count is no longer current is dropped
-(logged at debug), and the tab switch resets `loading`/`loadingMore`, which belonged to the old tab. The same reconnect reads the access token again when the launch
-had none: offline, `getToken` failed and the cards' media (`authToken`) stayed hidden for the session.
+(logged at debug), and the tab switch resets `loading`/`loadingMore`, which belonged to the old tab. The cards no longer hold a token (2026-12-07): media asks `getToken` at the download, so there is nothing to read again on reconnect.
 
 **Noise of the offline cold start, the feed's share.** `[Posts] Failed to get token` (an error with a
 raw `TypeError`) is now one `[POSTS]` line saying the media wait for the link, and an error only for

@@ -55,7 +55,7 @@ function renderRow() {
   const target = document.body.appendChild(document.createElement('div'));
   const instance = mount(FeedTabRow, {
     target,
-    props: { feed: 'foryou', onFeed, authToken: 't' },
+    props: { feed: 'foryou', onFeed },
   });
   flushSync();
   mounted.push(() => unmount(instance));

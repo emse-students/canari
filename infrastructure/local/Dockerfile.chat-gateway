@@ -1,5 +1,5 @@
 # ── Build stage ──────────────────────────────────────────────────────────────
-FROM rust:slim-bookworm AS builder
+FROM rust:slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS builder
 
 # System deps for `aws-lc-sys`, the rustls backend reqwest resolves to: it builds its C sources
 # with cmake and a C++ compiler. `pkg-config`, `libssl-dev`, `libcurl4-openssl-dev` and `zlib1g-dev`
@@ -22,7 +22,7 @@ COPY apps/chat-gateway ./apps/chat-gateway
 RUN cd apps/chat-gateway && cargo build --release
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # `curl` is the healthcheck's command, `ca-certificates` the trust store reqwest needs. `libssl3`
 # and `zlib1g` were what rdkafka linked against dynamically and went with it.

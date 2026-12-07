@@ -76,7 +76,6 @@ function render(initial: MediaRef) {
       messageId: 'm1',
       senderId: 'u-other',
       currentUserId: 'u-me',
-      authToken: 'tok',
       get content() {
         return row.msg.content;
       },

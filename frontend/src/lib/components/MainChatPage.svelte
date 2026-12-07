@@ -515,10 +515,6 @@
       conversations: convs.conversations,
       userId: session.userId,
       deviceKeyB64: session.deviceKeyB64,
-      authToken: session.authToken,
-      setAuthToken: (v: string) => {
-        session.authToken = v;
-      },
       selectedContact: convs.selectedContact,
       selectedNow: () => convs.selectedContact,
       getSendError: () => convs.sendError,
@@ -1955,7 +1951,6 @@
           onReelPurged={(msgId, at, conversationKey) =>
             void messaging.recordReelPurged(conversationKey, msgId, at, msgCtx())}
           onCancelReply={() => messaging.cancelReply(convs.selectedContact ?? '')}
-          authToken={session.authToken}
           onFilesSelected={handleFilesSelected}
           onSendVoiceNote={handleSendVoiceNote}
           pendingFiles={messaging.pendingMediaFilesFor(convs.selectedContact)}
@@ -2011,7 +2006,6 @@
         {:else if sidePanelKind === 'media' && selectedConversationId}
           <ConversationMediaPanel
             conversationId={selectedConversationId}
-            authToken={session.authToken}
             {loadSharedContent}
             {nicknameScope}
           />
