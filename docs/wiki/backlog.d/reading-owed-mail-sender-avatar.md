@@ -30,3 +30,5 @@ AGAIN after the deploy, so its digest is written):
 5. A new mail on the web from a sender the page has NOT drawn raises a plain banner and NO
    `POST /api/users/mail-senders`; from a sender already drawn in the inbox, the banner carries the
    photo, still with no request.
+
+**2026-12-06, `1.9.0-alpha.6`, Mi 9T (the owner's mail session): item 1 partial PASS.** The owner's own mails show his Canari photo in the inbox rows. A sender outside the school was not checked; items 2 to 5 still owed.

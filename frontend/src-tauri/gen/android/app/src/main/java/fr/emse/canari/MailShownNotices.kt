@@ -242,7 +242,7 @@ object MailShownNotices {
             cancelNotices(context, gone)
             if (cleared.floodGone) {
                 cancelFlood(context)
-                Log.i(TAG, "the flood notice of ${loaded.flood.size} cancelled: none of its mails is unread in the inbox") // log-safe: a count
+                Log.i(TAG, "the flood notice cancelled: none of its mails is unread in the inbox (it stood for ${loaded.flood.size} still listed, the last ones read)") // log-safe: a count
             }
             if (!write(context, f, loaded.token, cleared.ids, cleared.flood)) Log.e(TAG, "ERROR: the shown list was not shortened - the next recheck cancels again")
             val summary = mailGroupSummaryAfter(cleared.ids)
