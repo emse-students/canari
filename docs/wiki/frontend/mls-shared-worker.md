@@ -341,6 +341,55 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
      clock; and the attachment gets an `onConnection` hook, so a consumer of a closed view is told.
      The switch goes on for DEV in the change that moves the MLS client in, never before: on its own,
      a worker takes the leader lock from every tab's election and leaves each a follower of no one.
+
+   **The rest of slice 3 is five pull requests, in this order** (plan approved under the owner's
+   delegation, 2026-12-06):
+   1. **The host interface, with an IN-PAGE host and no behaviour change** (`mlsHostInPage.ts`).
+      `IMlsService` IS the host interface: every caller already holds it, through `mlsHolder.ts`,
+      and `createMlsService` now returns `createInPageMlsHost(service)`, which forwards each member
+      to the page's client (the same arguments, `this`, answer and throw; the method looked up at
+      each call). `MLS_HOST_MEMBERS` enumerates the 169 members with a kind the COMPILER derives from
+      the interface (`MlsHostMemberKinds`), so a member added or a kind written wrong fails to build:
+      115 `async`, 53 `sync`, one `handler` (`onChannelEvent`, an assigned property, forwarded as a
+      get and a set). One piece of state keyed by the service instance is written as `this` and read
+      with the host: the external-commit window (`externalCommitVerdict.ts`), which resolves its owner
+      through `mlsHostServiceOf` (`mlsHostIdentity.ts`) - a test proves the answer unchanged, and fails
+      without the resolution.
+   2. **The worker hosts the real `WebMlsService`**, with `mlsCrypto`, `mlsEncrypt` and
+      `mlsKeyPackage` run inline (no nested worker, measured above), and a port-backed host
+      implementing the same interface over `call` / `result`.
+   3. **The socket and the persister move into the worker.**
+   4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
+      `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
+   5. **Only then `SHARED_WORKER_MLS_COMPILED` goes on for DEV**, together with the deletion of the
+      leader-tab model on engines that have the worker.
+
+   **What a port cannot carry as it is - the risk pull requests 2 and 3 settle** (pull request 1
+   changes none of it):
+   - **53 members answer in the same turn** (`sync` in `MLS_HOST_MEMBERS`). Reads a tab must answer
+     from a mirrored snapshot: `getEpoch`, `getLocalGroups`, `heldGroupsKnown`, `getDeviceId`,
+     `socketFence`, `isWsOpen`, `isDestroyed`, `isDistributionGroup`, `isDistributionBaseSettled`,
+     `distributionGroupFor`, `distributionScopes`, `keyGroupWaitsOnKeptFrame`, `isGroupDrained`,
+     `groupDrainedNow`, `mailboxListing`. Fire-and-forget notes that become a one-way post:
+     `releaseHandOff`, `holdInboundUntilRowsSeeded`, `endRowSeedingHold`, `notifyCommitsApplied`,
+     `registerDistributionGroup`, `noteDistributionGroup`, `notifyConversationsRestored`,
+     `notifyConversationRowsSeeded`, `notifyConversationAvailable`, `forgetGroup`,
+     `noteWelcomeInstalled`, `sendDisconnect`, `pauseSocket`, `sendTyping`, `logKeyPackageCensus`,
+     `destroy` - each ordered against the calls around it today by being synchronous, which a post
+     keeps only if the port's order is the order the caller relied on.
+   - **Members that hand over or return a FUNCTION or an object with methods**, which no structured
+     clone carries: the registrations (`onMessage`, `onDisconnect`, `onWelcomeProcessed`,
+     `onWelcomeDelivered`, `onBaseRefreshRequest`, `onWelcomeRequest`, `onDeviceRevoked`,
+     `onPinResetElsewhere`, `onKeyPackagesLow`, `onHistoryRequest`, `onDistributionFrame`,
+     `onDistributionGapVerdict`, `onChannelEvent`, `addBulkIngestObserver`,
+     `setDeviceEventConsumer`, `setOwedInvitationReplanner`, `setDistributionGroupInfoTransport`,
+     `setDistributionGroupStore`) become worker events; `runUnderMlsLock` and `runUnderGroupHold`
+     run a tab's closure under the worker's lock, and `addMembersBulk`, `acquireAddLockAnswer` and
+     `addRowBuffer` take callbacks - each needs its work moved into the worker or a lock of its own;
+     `leadGroup` and `addRowBuffer` return a release function, `beginBulkIngest` a handle,
+     `createDecryptSession` a session, `graineSignatureEngine` and `historySealEngine` engines.
+   - **An `AbortSignal`** (`whenGroupDrained`, `whenGroupFrameApplied`) does not cross a port: an
+     abort becomes a call of its own.
 4. **The unlock moves into the worker** (the decision above).
 5. **The deletion**, on the `shared-worker` engines: the promotion reload, the hand-over, the freeze
    release, eligibility, `stateAuthority`'s load fact, the follower boot, `tabCommitDelegation`'s
