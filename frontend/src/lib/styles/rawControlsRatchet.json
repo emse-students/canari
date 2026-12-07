@@ -1134,11 +1134,6 @@
     "select": 0,
     "input": 0
   },
-  "src/routes/admin/users/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 1
-  },
   "src/routes/associations/+page.svelte": {
     "button": 1,
     "select": 0,

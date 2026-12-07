@@ -66,6 +66,8 @@ interface AdminEntry {
   summary: () => string;
   icon: Component<{ size?: number }>;
   may: (t: AdminTiers) => boolean;
+  /** The crumb of a page BELOW the entry's own (the cartography editor, one person); none: no sub-page crumb. */
+  subpage?: () => string;
 }
 
 const GLOBAL = (t: AdminTiers) => t.isGlobalAdmin;
@@ -117,6 +119,7 @@ const ENTRIES: readonly AdminEntry[] = [
     summary: () => m.carte_card_desc(),
     icon: Map,
     may: BDE_OR_GLOBAL,
+    subpage: () => m.admin_crumb_carte_editor(),
   },
   {
     key: 'platform',
@@ -128,13 +131,14 @@ const ENTRIES: readonly AdminEntry[] = [
     may: GLOBAL,
   },
   {
-    key: 'users',
-    href: '/admin/users',
+    key: 'people',
+    href: '/admin/people',
     group: 'people',
     label: () => m.admin_card_users_label(),
     summary: () => m.admin_card_users_desc(),
     icon: UserCog,
     may: GLOBAL,
+    subpage: () => m.admin_person_crumb(),
   },
   {
     key: 'profile-corrections',
@@ -284,8 +288,15 @@ function entryForPath(path: string): AdminEntry | undefined {
  * admitted; an admin page needs its entry's tier; a path matching NO entry is refused too, so a
  * typo or a page added without an entry fails closed rather than open.
  */
+/**
+ * Routes kept only to redirect an old address to its page (a bookmark, a shared link): they have no
+ * entry and no hub row, and open to the tier of the page they forward to.
+ */
+export const REDIRECT_ONLY_PATHS: readonly string[] = ['/admin/users'];
+
 export function mayOpenAdminPath(path: string, tiers: AdminTiers): boolean {
   if (path === '/admin' || path === '/admin/') return true;
+  if (REDIRECT_ONLY_PATHS.includes(path)) return tiers.isGlobalAdmin;
   const entry = entryForPath(path);
   return entry !== undefined && entry.may(tiers);
 }
@@ -335,8 +346,8 @@ export function adminTrail(path: string, rootLabel: string): Crumb[] | undefined
     { label: group.label(), href: adminGroupHref(group.key) },
     { label: entry.label(), href: entry.href },
   ];
-  if (path !== entry.href) {
-    trail.push({ label: m.admin_crumb_carte_editor(), href: path });
+  if (path !== entry.href && entry.subpage) {
+    trail.push({ label: entry.subpage(), href: path });
   }
   return trail;
 }
