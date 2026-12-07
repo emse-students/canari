@@ -1,6 +1,8 @@
 ## P1 - the admission rule's fix-forward: a conversation may refuse an entry no member made only once nothing legitimate produces one
 
-target: 1.9.0
+target: 1.9.1
+
+_2026-12-07: the production readings behind their waits (slice 1, the members' count) are HANDED OVER (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [their own entry](p1-admission-fix-forward-the-production-readings.md), `1.9.1`; nothing else is open here, so its target moves there with them and the two are deleted together._
 
 _2026-12-06: the floor items are met: `minClientVersion` reads `1.8.6` on dev and production; the 14-day measurement of [the emission side](p1-admission-fix-forward-the-emission-side.md) runs 2026-12-06 to 2026-12-20._
 

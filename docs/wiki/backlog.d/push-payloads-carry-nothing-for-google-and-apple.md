@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-07: **G6 and step 2 are HANDED OVER** (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [their own entry](p1-content-free-push-the-production-week-and-the-internal-pushes.md), `1.9.1`: `1.9.0` ships on 2026-12-09 without them._
+
 _2026-12-06: **production is on `full`, NOT `wake`, and has been since before 2026-12-05 23:00 UTC.**
 Production `/api/version` answers `push.mode: full`, and every `[PUSH_SEND]` in the chat-delivery
 logs reads `mode=full` from at least that hour. The revert from `wake` happened by hand between

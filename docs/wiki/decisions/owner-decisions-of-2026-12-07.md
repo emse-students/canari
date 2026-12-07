@@ -24,3 +24,17 @@ the owner declares done is not kept open.
    the school mail, which stay owed. Such an entry is deleted (or cut to what the lead can still do),
    not parked. P3 entries are kept; only stale ones are pruned. Indexed in `CLAUDE.md`'s agent
    directives.
+5. **The Alumni single-logout reading is counted PASSED** ("a bare GET of Alumnforce's SLO endpoint ends
+   the session"), under the rule of item 4. It is the premise of the Alumni hop, which is NOT built
+   yet: the leave does not know which source a passing sign-in came through, and a hop that never
+   returns can only be the last one ([visitor-sign-in](../visitor-sign-in.md), "Not covered"). Tracked
+   by [its entry](../backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md).
+6. **1.9.0 ships on Wednesday 2026-12-09 with every P1 done, and the three parts that cannot finish by
+   then are SPLIT into their own entries** (owner: "Les separer"): the sealed community state, slice E
+   of the sealed names, `1.10.0` ([entry](../backlog.d/p1-sealed-community-state-slice-e.md)); the
+   content-free push's G6 and step 2, `1.9.1`
+   ([entry](../backlog.d/p1-content-free-push-the-production-week-and-the-internal-pushes.md)); the
+   admission fix-forward's production readings behind their two-week waits, `1.9.1`
+   ([entry](../backlog.d/p1-admission-fix-forward-the-production-readings.md)). Each keeps P1 and links
+   back; each parent says what it hands over. The Meta in-app browser entry shrinks to the lead's
+   host step, which is not a repository change (the generated `nginx.conf` already carries the route).

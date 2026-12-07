@@ -2,6 +2,8 @@
 
 target: 1.9.0
 
+_2026-12-07: slice 4's production reading (c) is HANDED OVER (owner, "Les separer", [decisions](../decisions/owner-decisions-of-2026-12-07.md)) to [the production readings entry](p1-admission-fix-forward-the-production-readings.md), `1.9.1`; the re-arm stays here and waits on it._
+
 _2026-12-05: moved to 1.9.0 when 1.9.0 was cut to a weekly size (every P1 stays in 1.9.0; owner, 2026-12-05)._
 
 Slices 4 and 5 of [the admission fix-forward](../protocols/admission-fix-forward.md#the-slices-in-order).
