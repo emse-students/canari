@@ -111,6 +111,11 @@ class AlertedMessageTest {
             listOf(AlertedMessage.Identity("u-1", 1_000L, 1_100L), AlertedMessage.Identity("u-2", 2_000L, 0L)),
             AlertedMessage.parseAnnounced("1000:1100:u-1;2000:0:u-2"),
         )
+        // With the queue row id after the sender (empty when no queued frame produced the message).
+        assertEquals(
+            listOf(AlertedMessage.Identity("u-1", 1_000L, 1_100L, "q-1"), AlertedMessage.Identity("u-2", 2_000L, 0L)),
+            AlertedMessage.parseAnnounced("1000:1100:u-1:q-1;2000:0:u-2:"),
+        )
         assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced(""))
         assertEquals(emptyList<AlertedMessage.Identity>(), AlertedMessage.parseAnnounced("0:0:u-1;x:1:u-2;5:u-3;nosep"))
     }
@@ -130,5 +135,49 @@ class AlertedMessageTest {
         // Without the server instant (the wire before this fix) neither matched: a second alert.
         val blindless = probes.map { it.substringBeforeLast('|') + "|0" }
         assertEquals(blindless, AlertedMessage.unannounced(stored, blindless))
+    }
+
+    // 2026-12-07, Mi 9T, 1.9.0-alpha.7: a wake's "could not be loaded" notice alerted, then the app's
+    // post of the same message rang again. The notice knows only the queue row id.
+
+    private val drawn = AlertedMessage.Identity("alice", instant, serverAt, "Q-1")
+
+    @Test
+    fun `a message a wake notice announced is recognised by its queue row id`() {
+        val covered = AlertedMessage.coveredByNotice(listOf("q-1"), drawn, listOf(drawn))
+        assertTrue(covered.drawnNoticed)
+        assertEquals(listOf("q-1"), covered.noticedIds)
+        assertEquals(emptyList<AlertedMessage.Identity>(), covered.others)
+    }
+
+    @Test
+    fun `without a notice for its row the message is news`() {
+        val covered = AlertedMessage.coveredByNotice(listOf("q-9"), drawn, listOf(drawn))
+        assertFalse(covered.drawnNoticed)
+        assertEquals(emptyList<String>(), covered.noticedIds)
+    }
+
+    @Test
+    fun `a message with no queue row id is never taken for a noticed one`() {
+        val blind = AlertedMessage.Identity("alice", instant, serverAt)
+        assertFalse(AlertedMessage.coveredByNotice(listOf(""), blind, listOf(blind)).drawnNoticed)
+        assertFalse(AlertedMessage.coveredByNotice(listOf("q-1"), blind, listOf(blind)).drawnNoticed)
+    }
+
+    @Test
+    fun `a catch-up counts only the earlier messages no notice announced`() {
+        val noticed = AlertedMessage.Identity("bob", instant - 2_000, 0L, "q-0")
+        val fresh = AlertedMessage.Identity("bob", instant - 1_000, 0L, "q-2")
+        val covered = AlertedMessage.coveredByNotice(listOf("q-0", "q-1"), drawn, listOf(noticed, fresh, drawn))
+        assertTrue(covered.drawnNoticed)
+        assertEquals(listOf(fresh), covered.others)
+        assertEquals(listOf("q-0", "q-1"), covered.noticedIds)
+    }
+
+    @Test
+    fun `the notice set keeps one entry per row and the newest of the cap`() {
+        assertEquals(listOf("a", "b"), AlertedMessage.rememberedWake(listOf("b", "a"), "B", 5))
+        assertEquals(listOf("b", "c"), AlertedMessage.rememberedWake(listOf("a", "b"), "c", 2))
+        assertEquals(listOf("a", "b"), AlertedMessage.rememberedWake(listOf("a", "b"), " ", 5))
     }
 }

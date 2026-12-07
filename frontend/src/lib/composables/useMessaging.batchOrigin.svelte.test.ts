@@ -132,6 +132,9 @@ describe('what a batch of messages IS decides whether it notifies', () => {
       senderId: native.senderId,
       at: native.sentAt,
       serverAt: native.serverAt,
+      // The queue row id rides along (empty here: the fixture has no frame id), so a wake notice
+      // that announced the row is recognised by it.
+      frameId: '',
     });
   });
 

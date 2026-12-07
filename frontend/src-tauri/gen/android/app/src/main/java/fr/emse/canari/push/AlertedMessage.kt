@@ -47,9 +47,11 @@ object AlertedMessage {
 
     /**
      * One message as a trigger knows it. [sender] empty when the trigger had none; an instant 0
-     * when the trigger did not know it.
+     * when the trigger did not know it. [queuedId] is the server's queue row id, the one fact a
+     * content-free wake push carries ([noticedByWake]); empty when the trigger had none. It is NOT
+     * part of [same]: the instants decide that, as before.
      */
-    data class Identity(val sender: String, val sentAt: Long, val serverAt: Long) {
+    data class Identity(val sender: String, val sentAt: Long, val serverAt: Long, val queuedId: String = "") {
         /** Whether anything identifies this message at all - a reaction from an old reactor does not. */
         val known: Boolean get() = sentAt > 0L || serverAt > 0L
     }
@@ -112,8 +114,54 @@ object AlertedMessage {
             if (second < 0) return@mapNotNull null
             val at = item.substring(0, first).toLongOrNull() ?: return@mapNotNull null
             val serverAt = item.substring(first + 1, second).toLongOrNull() ?: return@mapNotNull null
-            Identity(item.substring(second + 1), at, serverAt).takeIf { it.known }
+            // `<sender>` or `<sender>:<queuedId>`: a sender id is a UUID, which holds no colon.
+            val rest = item.substring(second + 1)
+            val third = rest.indexOf(':')
+            val sender = if (third < 0) rest else rest.substring(0, third)
+            val queuedId = if (third < 0) "" else rest.substring(third + 1)
+            Identity(sender, at, serverAt, queuedId).takeIf { it.known }
         }
+
+    /**
+     * WHAT A WAKE'S "COULD NOT BE LOADED" NOTICE STANDS FOR (2026-12-07, Mi 9T, 1.9.0-alpha.7).
+     * A content-free wake push whose fetch the network refused draws a notice that ALERTS, and knows
+     * nothing of the message but its queue row id - no conversation, no sender, no instant. The
+     * app then drains that row and posts the real line, which rang a second time for one message.
+     * The notice is recorded by the queue id ([rememberedWake]); the later post carries the same id
+     * (the page hands its frame's queue id in [parseAnnounced]'s wire form), so it can tell which of
+     * the messages it stands for were ALREADY announced by a notice.
+     */
+    class Covered(
+        /** The banner's own (drawn) message was announced by a notice: its post alerts nothing. */
+        val drawnNoticed: Boolean,
+        /** The OTHER messages of the banner no notice announced: the ones that can still make it alert. */
+        val others: List<Identity>,
+        /** Every queue id of the banner a notice had announced, to be forgotten once it is posted. */
+        val noticedIds: List<String>,
+    )
+
+    /**
+     * Splits one banner's messages by whether a wake notice announced them. [banner] is every message
+     * it stands for (the drawn one included); [storedWakes] the queue ids notices alerted for.
+     * An identity with no queue id is never noticed: nothing here guesses.
+     */
+    fun coveredByNotice(storedWakes: Collection<String>, drawn: Identity, banner: List<Identity>): Covered {
+        val noticed = storedWakes.mapTo(HashSet()) { normalise(it) }
+        fun noticedBy(identity: Identity) = identity.queuedId.isNotBlank() && normalise(identity.queuedId) in noticed
+        return Covered(
+            drawnNoticed = banner.any { same(it, drawn) && noticedBy(it) } || (drawn.queuedId.isNotBlank() && noticedBy(drawn)),
+            others = banner.filter { it.known && !same(it, drawn) && !noticedBy(it) },
+            noticedIds = banner.filter { noticedBy(it) }.map { normalise(it.queuedId) }.distinct(),
+        )
+    }
+
+    /** [stored] with [queuedId] added, bounded to the newest [cap] - the notice set's own bound. */
+    fun rememberedWake(stored: List<String>, queuedId: String, cap: Int): List<String> {
+        val id = normalise(queuedId)
+        if (id.isEmpty()) return stored
+        val kept = stored.filter { it.isNotEmpty() && it != id } + id
+        return if (kept.size > cap) kept.takeLast(cap) else kept
+    }
 
     /** The conversation and the identity a key carries; null for the oldest, two-part form. */
     private fun split(key: String): Pair<String, Identity>? {

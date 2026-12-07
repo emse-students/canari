@@ -1556,6 +1556,40 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             prefs.edit().putString(ALERTED_KEY, kept.joinToString("\n")).commit()
         }
 
+        private const val WAKE_NOTICES_KEY = "wakes"
+        // A notice is spent when its message is posted; the bound is for the ones whose message never
+        // comes (the row was deleted, or read before the app drained it).
+        private const val MAX_WAKE_NOTICES = 128
+
+        /**
+         * THE QUEUE ROWS A WAKE'S "COULD NOT BE LOADED" NOTICE ALERTED FOR ([AlertedMessage.coveredByNotice]).
+         * Durable, `commit()`ed: the case it serves is the app opened after the process died.
+         */
+        private fun Context.wakeNoticesStored(): List<String> = synchronized(ALERTED_LOCK) {
+            getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+                .getString(WAKE_NOTICES_KEY, "")
+                .orEmpty()
+                .split('\n')
+                .filter { it.isNotEmpty() }
+        }
+
+        /** Records that a notice which ALERTED stood for [queuedId]'s message. Written after the notice is posted. */
+        private fun Context.rememberWakeNotice(queuedId: String) = synchronized(ALERTED_LOCK) {
+            val prefs = getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n')
+            val next = AlertedMessage.rememberedWake(stored, queuedId, MAX_WAKE_NOTICES)
+            val ok = prefs.edit().putString(WAKE_NOTICES_KEY, next.joinToString("\n")).commit()
+            Log.d(TAG, "[PUSH_WAKE] the notice's alert is remembered for queued=$queuedId recorded=$ok held=${next.size}")
+        }
+
+        /** Takes spent notices out of the set. */
+        private fun Context.forgetWakeNotices(queuedIds: List<String>) = synchronized(ALERTED_LOCK) {
+            if (queuedIds.isEmpty()) return@synchronized
+            val prefs = getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
+            val kept = prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n').filter { it.isNotEmpty() && it !in queuedIds }
+            prefs.edit().putString(WAKE_NOTICES_KEY, kept.joinToString("\n")).commit()
+        }
+
         internal fun getStableNotifId(context: Context, groupId: String): Int =
             synchronized(NOTIF_ID_LOCK) {
                 val prefs = context.getSharedPreferences("canari_notif_ids", Context.MODE_PRIVATE)
@@ -3789,6 +3823,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             alsoAnnounces = alsoAnnounces,
                         )
                     }
+                    // THE APP HAS READ THESE ROWS: a wake held for one of them has nothing left to replay.
+                    // Settled by the same queue id the notice is recognised by, durable, not by a clock.
+                    HeldFrameWorker.settleWakesRead(context, alsoAnnounces.map { it.queuedId })
                 } catch (e: Exception) {
                     // EVERY SWALLOWED BRANCH LOGS: this lane is the only path to a banner for a
                     // message the server will never push, so a silent throw here is a message the
@@ -4604,6 +4641,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             var endedShortcut: String? = null
             // The channel the post went out on: a banner held after an inline answer keeps ITS channel.
             var endedChannel: String? = channel
+            var noticedIdsOfPost: List<String> = emptyList()
             val (postedStamp, postedAlertedKeys) = try { synchronized(READ_ELSEWHERE.lock) {
                 val held = if (channel == CHANNEL_REACTIONS) {
                     READ_ELSEWHERE.reactionBaseOf(groupId) { shadeBannerOf(manager, notifId) }
@@ -4755,11 +4793,22 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // to alert, and every one is recorded with the post.
                 val alertedKey = if (sentAt > 0L || serverAt > 0L) alertedKey(notifKey, senderId, sentAt, serverAt) else null
                 val drawn = AlertedMessage.Identity(senderId, sentAt, serverAt)
+                // AND A WAKE'S "COULD NOT BE LOADED" NOTICE ANNOUNCED THESE TOO (2026-12-07, Mi 9T): it
+                // alerted, knowing only the queue row id ([ALERTED_PREFS]'s wake set), and the page's
+                // post of the same row carries that id. The messages a notice announced are no news:
+                // the post still goes up - the shade shows the real text, the notice being retired by
+                // the app's takeover - but it alerts nothing for them, and they are not "fresh".
+                val covered = AlertedMessage.coveredByNotice(wakeNoticesStored(), drawn, alsoAnnounces)
                 val otherKeys = alsoAnnounces
                     .filter { it.known && !AlertedMessage.same(it, drawn) }
                     .map { alertedKey(notifKey, it.sender, it.sentAt, it.serverAt) }
                     .distinct()
-                val freshCount = unannouncedOf(otherKeys).size
+                val freshCount = unannouncedOf(
+                    covered.others.map { alertedKey(notifKey, it.sender, it.sentAt, it.serverAt) }.distinct()
+                ).size
+                if (covered.noticedIds.isNotEmpty()) {
+                    Log.d(TAG, "showMessageNotification: ${covered.noticedIds.size} message(s) of this banner were announced by a wake notice drawnNoticed=${covered.drawnNoticed} fresh=$freshCount (groupId=${ConversationRef.of(groupId)})")
+                }
                 if (otherKeys.isNotEmpty()) {
                     Log.d(TAG, "showMessageNotification: the banner stands for ${otherKeys.size + 1} message(s), $freshCount earlier one(s) not announced yet (groupId=${ConversationRef.of(groupId)})")
                 }
@@ -4809,7 +4858,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // the mention's own channel is the one let through (review of #4340, 2026-12-01).
                 val mentionTakesPlace = standIn != null && channel == CHANNEL_MENTIONS && held?.channelId != CHANNEL_MENTIONS
                 val repostMode = RepostAlert.of(
-                    redraw = (alreadyPosted || replaces != 0L) && freshCount == 0 && !mentionTakesPlace,
+                    redraw = (alreadyPosted || replaces != 0L || covered.drawnNoticed) && freshCount == 0 && !mentionTakesPlace,
                     switchesChannel = switchesChannel,
                     hasExistingPost = held != null,
                 )
@@ -4969,6 +5018,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 endedChannel = postChannel
                 // [holdsDirectReply]'s answer for this post: the platform holds the banner after an inline answer.
                 if (heldByReply) endedDetail = "heldByReply=true"
+                if (covered.drawnNoticed && endedDetail == null) endedDetail = "announcedByWakeNotice=true"
+                noticedIdsOfPost = covered.noticedIds
                 stamp to (listOfNotNull(alertedKey) + otherKeys)
             } } finally {
                 // Every return sets `ended`, so null means an exception escaped the section: it is
@@ -4980,6 +5031,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // announcement that never reached the shade - the record would then suppress the retry.
             // Outside the lock: its `commit()` (durable on purpose) must not hold up a read.
             rememberAlerted(postedAlertedKeys)
+            // THE NOTICES THIS POST ANSWERED ARE SPENT: recorded as announced messages just above.
+            forgetWakeNotices(noticedIdsOfPost)
 
             // Rebuild the group summary and refresh the launcher badge count (WP-XP-2) now that this
             // conversation's notification is active. IT IS NAMED, not looked up: the post above has
@@ -7216,7 +7269,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         else -> "drawn as not loaded, the frame stays queued for the next open"
                     })
                 if (!outcome.held) {
-                    if (!silent) wakeLineShade(mentionsOnly).post()
+                    if (!silent) wakeLineShade(mentionsOnly, queuedMessageId).post()
                     return
                 }
                 // THE SERVER WAS NEVER REACHED: the row is intact and the same fetch on a working
@@ -7225,7 +7278,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 // cannot take this one down. The line's identity is what the replay withdraws; a
                 // silent wake drew none. The account is kept with it ([HeldFrames.belongsTo]).
                 val userId = MlsContextLoader.loadUserId(this)
-                wakeLineShade(mentionsOnly).postAndHold(drawn = !silent) { lineId ->
+                wakeLineShade(mentionsOnly, queuedMessageId).postAndHold(drawn = !silent) { lineId ->
                     HeldFrameWorker.hold(this, HeldFrames.wake(data, lineId, userId))
                 }
             }
@@ -7311,7 +7364,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * back from the shade to know the line showing now is one a held wake drew. Posted only through
      * [wakeLineShade], under the store's lock.
      */
-    private fun showWakeUnavailableNotification(mentionsOnly: Boolean, lineId: Long) {
+    private fun showWakeUnavailableNotification(mentionsOnly: Boolean, lineId: Long, queuedId: String = "") {
         val res = appLocaleContext(this)
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannels(manager)
@@ -7335,8 +7388,17 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             .setSilent(mentionsOnly || callHoldsSound())
             .addExtras(android.os.Bundle().apply { putLong(EXTRA_WAKE_LINE_ID, lineId) })
             .build()
-        Log.d(TAG, "[PUSH_WAKE] not-loaded notification posted notifId=$notifId silent=${mentionsOnly || callHoldsSound()}")
+        val silent = mentionsOnly || callHoldsSound()
+        Log.d(TAG, "[PUSH_WAKE] not-loaded notification posted notifId=$notifId silent=$silent queued=$queuedId")
         manager.notify(notifId, notification)
+        // A NOTICE THAT ALERTED IS AN ANNOUNCEMENT OF THE MESSAGE IT STANDS FOR (2026-12-07): the later
+        // post of that row must not ring again. Recorded AFTER the post - a kill between the two costs a
+        // second alert, never a message nobody was told of. A silent notice told nobody.
+        if (!silent && queuedId.isNotEmpty()) {
+            applicationContext.rememberWakeNotice(queuedId)
+        } else {
+            Log.d(TAG, "[PUSH_WAKE] the notice announced nothing (silent=$silent queued=${queuedId.isNotEmpty()}) -> nothing remembered")
+        }
     }
 
     /**
@@ -7344,10 +7406,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * from the shade (never remembered, so a line swiped or retired by the app's takeover is seen
      * gone), and removed. Every post and withdrawal goes through it, under [HeldStore.LOCK].
      */
-    private fun wakeLineShade(mentionsOnly: Boolean): WakeLineShade = WakeLineShade(object : WakeLineShade.Shade {
+    private fun wakeLineShade(mentionsOnly: Boolean, queuedId: String = ""): WakeLineShade = WakeLineShade(object : WakeLineShade.Shade {
         private val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId)
+        override fun post(lineId: Long) = showWakeUnavailableNotification(mentionsOnly, lineId, queuedId)
 
         override fun shownLineId(): Long? = try {
             manager.activeNotifications.firstOrNull { it.id == WAKE_UNAVAILABLE_NOTIF_ID }

@@ -3076,7 +3076,7 @@ export function useMessaging() {
           resolvedTimestamp.getTime(),
           newMsg.serverTimestamp,
           1,
-          [{ senderId, at: resolvedTimestamp.getTime() }],
+          [{ senderId, at: resolvedTimestamp.getTime(), frameId: options.frameId ?? '' }],
           options.authorProven === true,
           arrival.seen
         )
@@ -3801,6 +3801,7 @@ export function useMessaging() {
             senderId: msg.senderId,
             at: msg.timestamp.getTime(),
             serverAt: msg.serverTimestamp ?? 0,
+            frameId: msg.frameId ?? '',
           })),
           // The banner's message is the LAST one, so its proof is the one that names the speaker.
           authorProvenIds.has(lastInbound.id),
