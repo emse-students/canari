@@ -10,7 +10,6 @@ import {
   HttpException,
   HttpStatus,
   InternalServerErrorException,
-  NotFoundException,
   PayloadTooLargeException,
 } from '@nestjs/common';
 import { StorageService, type StoredObject } from './storage.service';
@@ -35,9 +34,6 @@ import sharp from 'sharp';
 
 /** UUID v4 pattern - used to validate user-supplied IDs before path joins and property accesses. */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-/** How many finished legacy chunk sessions are remembered (uploadId -> mediaId) for an idempotent `complete`. */
-
-const CHUNK_DIR = path.join(process.cwd(), 'chunks_temp');
 // THE INDEX LIVES IN POSTGRES since slice 1 of the move (owner, 2026-12-05; media-index.ts). This
 // file, on the `media_meta` volume, is its ROLLBACK SNAPSHOT: written after every commit, carrying
 // `postgresSeq`, so a rollback to a build that still reads it finds the index as it is - and read at
@@ -893,14 +889,6 @@ type PublicDownloadResult =
   | { status: 'ok'; data: Buffer; contentType: string }
   | { status: 'not_found' };
 
-/** A chunked upload that declared itself a `chat-reel` at init and so holds budget until it ends. */
-interface ChunkSession {
-  ownerId: string;
-  /** The total the client declared; appends beyond it are refused. */
-  declaredBytes: number;
-  /** Gives the reserved bytes back; idempotent. */
-  release: () => void;
-}
 /** The bytes the given ledger rows hold reserved. */
 function reservedBytes(rows: ReadonlyArray<{ bytes: number }>): number {
   let total = 0;
@@ -914,24 +902,9 @@ const DELETED_OWNER = '[deleted]';
 @Injectable()
 export class MediaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MediaService.name);
-  /** Per-uploadId locks that serialize concurrent chunk writes to prevent TOCTOU races. */
-  private readonly uploadLocks = new Map<string, Promise<void>>();
   // The bytes reserved and not yet registered, and the uploads running now, are rows of the upload
   // LEDGER in Postgres since slice 2 (media-index.ts, `reserve` / `ledgerRows`): every replica's,
   // read and written in the section that checks them. See {@link reserveChatReelBudget}.
-  /**
-   * Chunked sessions that hold a reservation, by uploadId. Lazily created (specs build the service
-   * without its constructor).
-   */
-  private chunkSessions?: Map<string, ChunkSession>;
-  /**
-   * Who opened each LEGACY chunk session, by uploadId (every session, not only the ones holding a
-   * reservation). It exists so a client can abandon its own session ({@link abortChunkedUpload}) and
-   * nobody else can. In memory: after a restart the answer is "unknown", and the staged file is
-   * left to the orphan sweeper. Lazily created, same reason as above. Retired with the legacy chunk
-   * routes (media-streaming-upload WP-S6).
-   */
-  private chunkOwners?: Map<string, string>;
   /**
    * The sweep in flight, if any: every caller of {@link purgeExpiredMedia} while it runs gets THIS
    * promise, so boot and the interval share one run and {@link PURGE_MAX_PER_RUN} is a real ceiling
@@ -952,9 +925,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly storage: StorageService,
     @Inject(MEDIA_INDEX) private readonly meta: MediaIndex<MediaMetaEntry>
-  ) {
-    fs.ensureDirSync(CHUNK_DIR);
-  }
+  ) {}
 
   /** The index is booted (the provider awaited it): the legacy backfill, then the sweep's schedule. */
   async onModuleInit(): Promise<void> {
@@ -2787,15 +2758,39 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * 3): they live while the session is open, whichever replica serves it, and the ledger section
    * that next reads them deletes them once the session is gone or completed - so nothing here
    * returns a release, and no restart has to put a reservation back.
+   *
+   * `replace` makes the reservation REPLACE whatever the session already holds, in the same ledger
+   * section: a legacy chunk session budgeted at its `complete` is reserved again by every retry,
+   * and by the takeover of a `complete` whose boot died after reserving - so a member near the cap
+   * is never refused by their own earlier row.
    */
   async reserveUploadBudget(
     retentionClass: RetentionClass | undefined,
     ownerId: string,
     bytes: number,
-    sessionId: string
+    sessionId: string,
+    replace = false
   ): Promise<void> {
     await this.meta.section(() => {
+      if (replace) {
+        const dropped = this.meta.releaseSessionReservations(sessionId);
+        this.logger.debug(
+          `upload session ${sessionId}: ${dropped} earlier reservation row(s) replaced`
+        );
+      }
       this.reserveUploadBudgets(retentionClass, ownerId, bytes, sessionId);
+    }, LEDGER);
+  }
+
+  /**
+   * Gives back every reservation a session holds, in one ledger section: a legacy chunk session's
+   * `complete` that reserved its budget at assembly and then failed (the store refused, the member
+   * was over a budget) leaves the session open for a retry, which reserves again.
+   */
+  async releaseSessionBudget(sessionId: string): Promise<void> {
+    this.logger.debug(`upload session ${sessionId}: releasing its reservation row(s)`);
+    await this.meta.section(() => {
+      this.meta.releaseSessionReservations(sessionId);
     }, LEDGER);
   }
 
@@ -2973,10 +2968,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
     deleted += done.deleted;
     failed += done.failed;
 
-    // The legacy chunk uploads too: an open one's staging, and a completed one's `.done` memo, which
-    // names its opener for a day. A file that could not be removed is a failure: the retry removes it.
-    failed += await this.endChunkUploadsOf(ownerId);
-
     this.logger.log(
       `Account deletion for ${ownerId.slice(0, 8)}...: ${deleted} media deleted, ${failed} failed`
     );
@@ -3080,67 +3071,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return { deleted, failed };
-  }
-
-  /**
-   * Ends the LEGACY chunk uploads of an erased owner: each open session they opened (staging and
-   * reservation, under its own lock) and each completion memo (`<uploadId>.done`) that names them,
-   * with the staging a memo-less completion kept. Part of the erasure, so idempotent: a retry finds
-   * nothing left.
-   *
-   * @returns how many files could not be removed - each one logged, and left for the erasure's retry
-   */
-  private async endChunkUploadsOf(ownerId: string): Promise<number> {
-    let failed = 0;
-    const removeOrCount = async (file: string): Promise<void> => {
-      try {
-        await fs.remove(file);
-      } catch (err) {
-        failed += 1;
-        this.logger.error(
-          `Account deletion could not remove the chunk upload file ${path.basename(file)} - left for the erasure retry: ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        );
-      }
-    };
-    const opened = new Set<string>();
-    for (const [uploadId, opener] of this.chunkOwners ?? [])
-      if (opener === ownerId) opened.add(uploadId);
-    for (const [uploadId, session] of this.chunkSessions ?? []) {
-      if (session.ownerId === ownerId) opened.add(uploadId);
-    }
-    for (const uploadId of opened) {
-      await this.withUploadLock(uploadId, async () => {
-        await removeOrCount(this.chunkTempPath(uploadId));
-        this.dropChunkSession(uploadId);
-        this.chunkOwners?.delete(uploadId);
-      });
-    }
-    let names: string[];
-    try {
-      names = await fs.readdir(CHUNK_DIR);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return failed;
-      this.logger.error(`Account deletion could not list the chunk uploads: ${String(err)}`);
-      return failed + 1;
-    }
-    for (const name of names) {
-      if (!name.endsWith('.done')) continue;
-      const uploadId = name.slice(0, -'.done'.length);
-      if (!UUID_REGEX.test(uploadId)) continue;
-      const done = await this.readCompletedChunkUpload(uploadId);
-      if (done?.ownerId !== ownerId) continue;
-      await this.withUploadLock(uploadId, async () => {
-        await removeOrCount(`${this.chunkTempPath(uploadId)}.done`);
-        await removeOrCount(this.chunkTempPath(uploadId));
-        this.chunkOwners?.delete(uploadId);
-      });
-    }
-    if (opened.size > 0) {
-      this.logger.log(`Account deletion ended ${opened.size} open chunk upload(s)`);
-    }
-    return failed;
   }
 
   /**
@@ -3354,387 +3284,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
-  }
-
-  // --- Chunked upload ---
-
-  /**
-   * Opens a staged upload. A `chat-reel` MUST declare its `totalBytes` here: the daily budget is
-   * checked and reserved NOW, so a member over budget is refused before staging anything, and the
-   * staged file cannot grow past what was reserved. (The budget used to be checked only at assembly,
-   * after up to 100 MB had already been staged.) A session that declares nothing keeps the older
-   * behaviour and, if it then names `chat-reel` at completion, is checked there.
-   */
-  async initChunkedUpload(
-    ownerId?: string,
-    retentionClass?: RetentionClass,
-    totalBytes?: number,
-    maxBytes?: number,
-    issuedAt?: number
-  ): Promise<string> {
-    // Nothing staged for an erased owner's old credential: its `complete` would be refused anyway.
-    await this.assertOwnerNotErased(ownerId, issuedAt, 'chunked upload init');
-    const uploadId = uuidv4();
-    if (retentionClass === 'chat-reel') {
-      if (!Number.isInteger(totalBytes) || (totalBytes as number) <= 0) {
-        throw new BadRequestException("A 'chat-reel' chunked upload declares totalBytes at init");
-      }
-      if (maxBytes !== undefined && (totalBytes as number) > maxBytes) {
-        throw new PayloadTooLargeException('Chunked upload exceeds 100 MB policy');
-      }
-      const release = await this.meta.section(
-        () => this.reserveUploadBudgets(retentionClass, ownerId, totalBytes as number),
-        LEDGER
-      );
-      (this.chunkSessions ??= new Map()).set(uploadId, {
-        ownerId: ownerId as string,
-        declaredBytes: totalBytes as number,
-        release,
-      });
-    }
-    try {
-      await fs.ensureFile(this.chunkTempPath(uploadId));
-    } catch (err) {
-      this.dropChunkSession(uploadId);
-      throw err;
-    }
-    // THE OPENER IS RECORDED ONLY ONCE THE STAGING EXISTS: an init refused earlier (a budget, a
-    // size, a disk error) never registers an entry, so the sweeper - which forgets an opener whose
-    // file is absent - can neither race the registration nor be left a stray one.
-    if (ownerId) (this.chunkOwners ??= new Map()).set(uploadId, ownerId);
-    return uploadId;
-  }
-
-  /**
-   * Abandons a staged legacy upload: removes its temp file and gives back its reservation. Called by
-   * a client that cancelled, was refused, or gave up on this session and is about to start a new one
-   * - without it every such attempt strands up to the whole file on disk until the 24 h sweep.
-   *
-   * IDEMPOTENT: a session that is already gone (completed, swept, never existed, restarted away) is a
-   * success, so a retried or doubled call never errors. OWNER-CHECKED: when the opener is known and
-   * is somebody else, `ForbiddenException`; an unknown opener (the process restarted) is allowed,
-   * since the uploadId is an unguessable UUID that only its opener was given.
-   */
-  async abortChunkedUpload(uploadId: string, ownerId?: string): Promise<'removed' | 'absent'> {
-    if (!UUID_REGEX.test(uploadId)) {
-      throw new BadRequestException('Invalid uploadId');
-    }
-    return this.withUploadLock(uploadId, async () => {
-      const opener = this.chunkOwners?.get(uploadId);
-      if (opener && opener !== ownerId) {
-        this.logger.warn(`Chunked upload ${uploadId} abort refused: not its opener`);
-        throw new ForbiddenException('Not your upload session');
-      }
-      const tempFile = this.chunkTempPath(uploadId);
-      const existed = await fs.pathExists(tempFile);
-      if (existed) await fs.remove(tempFile);
-      this.dropChunkSession(uploadId);
-      this.chunkOwners?.delete(uploadId);
-      this.logger.log(
-        `Chunked upload ${uploadId} abandoned by its client (${existed ? 'staged bytes removed' : 'nothing staged'})`
-      );
-      return existed ? 'removed' : 'absent';
-    });
-  }
-
-  /** Gives a session's reservation back and forgets it; a no-op for a session that held none. */
-  private dropChunkSession(uploadId: string): void {
-    const session = this.chunkSessions?.get(uploadId);
-    if (!session) return;
-    session.release();
-    this.chunkSessions?.delete(uploadId);
-  }
-
-  /**
-   * Appends one chunk to a staged session. OWNER-CHECKED like abort and complete: when the opener
-   * is known and is somebody else, `ForbiddenException` and nothing is written (an unknown opener,
-   * after a restart, is allowed - the uploadId is an unguessable UUID only its opener was given).
-   */
-  async appendChunk(
-    uploadId: string,
-    chunk: Buffer,
-    maxBytes: number,
-    ownerId: string | undefined
-  ): Promise<void> {
-    // Validate uploadId is a UUID to prevent path traversal (uncontrolled data in path).
-    if (!UUID_REGEX.test(uploadId)) {
-      throw new BadRequestException('Invalid uploadId');
-    }
-    // Serialize concurrent chunk writes for the same uploadId to prevent TOCTOU race conditions.
-    await this.withUploadLock(uploadId, async () => {
-      const opener = this.chunkOwners?.get(uploadId) ?? this.chunkSessions?.get(uploadId)?.ownerId;
-      if (opener && opener !== ownerId) {
-        this.logger.warn(`Chunked upload ${uploadId} append refused: not its opener`);
-        throw new ForbiddenException('Not your upload session');
-      }
-      const tempFile = this.chunkTempPath(uploadId);
-
-      // ONE DESCRIPTOR, OPENED ONCE, AND THAT IS WHAT REMOVES THE RACE RATHER THAN HIDING IT.
-      //
-      // This was `pathExists` then `stat` then `appendFile`: three trips to the same PATH, each
-      // one able to find something different from the last. Collapsing it to `stat` then
-      // `appendFile` was an improvement and still a check followed by an act - correctly reported
-      // as such - because a size measured through a path says nothing about the file the next
-      // path lookup finds. The lock above serialises this process's own writers for one uploadId;
-      // it says nothing about the sweeper that removes expired sessions.
-      //
-      // `r+` FAILS IF THE FILE IS ABSENT, which is exactly the "session not found" answer this
-      // needs - `a` would create one and turn an expired upload into a new one. Everything after
-      // it - the size, the write - happens on that one open handle, so there is no second lookup
-      // to disagree with the first, and the write goes to the offset the size was read at rather
-      // than to wherever the end happens to be by then.
-      // `fs.promises.open`, NOT `fs.open`: fs-extra's promisified `open` resolves to a numeric
-      // descriptor, which has no methods and would need the same path-free operations spelt as
-      // free functions. The promises API hands back a handle that carries them.
-      const handle = await fs.promises.open(tempFile, 'r+').catch(() => {
-        throw new NotFoundException('Upload session not found or expired');
-      });
-
-      let overCap = false;
-      try {
-        const { size } = await handle.stat();
-        // A session that declared its total may not stage more than it reserved.
-        const cap = Math.min(
-          maxBytes,
-          this.chunkSessions?.get(uploadId)?.declaredBytes ?? maxBytes
-        );
-        overCap = size + chunk.length > cap;
-        if (!overCap) await handle.write(chunk, 0, chunk.length, size);
-      } finally {
-        await handle.close();
-      }
-
-      // AFTER THE HANDLE IS CLOSED, and the partial upload still goes: a session that can never
-      // complete is not worth the volume it occupies until the sweeper notices. Removing it while
-      // the descriptor was open is what a Windows runner refuses, so the decision is taken inside
-      // and acted on outside.
-      if (overCap) {
-        await fs.remove(tempFile);
-        this.dropChunkSession(uploadId);
-        this.chunkOwners?.delete(uploadId);
-        throw new PayloadTooLargeException('Chunked upload exceeds 100 MB policy');
-      }
-    });
-  }
-
-  async completeChunkedUpload(
-    uploadId: string,
-    maxBytes: number,
-    ownerId?: string,
-    retentionClass?: RetentionClass,
-    issuedAt?: number
-  ): Promise<string> {
-    // Validate uploadId is a UUID to prevent path traversal.
-    if (!UUID_REGEX.test(uploadId)) {
-      throw new BadRequestException('Invalid uploadId');
-    }
-    const where = 'chunked upload complete';
-    // An erased owner: refused before the lock, and the staging of THEIR session goes with the
-    // refusal - nothing will ever complete it.
-    const refusal = await this.meta.section(() =>
-      this.erasedOwnerRefusal(ownerId, issuedAt, where)
-    );
-    if (refusal) {
-      await this.withUploadLock(uploadId, async () => {
-        const opener =
-          this.chunkOwners?.get(uploadId) ?? this.chunkSessions?.get(uploadId)?.ownerId;
-        if (opener && opener !== ownerId) return;
-        await fs.remove(this.chunkTempPath(uploadId));
-        this.dropChunkSession(uploadId);
-        this.chunkOwners?.delete(uploadId);
-      });
-      throw refusal;
-    }
-    return this.admitUploader(ownerId, issuedAt, where, () =>
-      this.completeChunkedUploadLocked(uploadId, maxBytes, ownerId, retentionClass, issuedAt)
-    );
-  }
-
-  /** The body of {@link completeChunkedUpload}, run as an admitted upload. */
-  private completeChunkedUploadLocked(
-    uploadId: string,
-    maxBytes: number,
-    ownerId: string | undefined,
-    retentionClass: RetentionClass | undefined,
-    issuedAt: number | undefined
-  ): Promise<string> {
-    return this.withUploadLock(uploadId, async () => {
-      // A `complete` asked again for a session that already produced its object answers with the
-      // SAME id (a lost or abandoned response, a client retry) - never a second stored copy. The lock
-      // serialises it behind a first call still assembling, so the memo is read after it lands.
-      const done = await this.readCompletedChunkUpload(uploadId);
-      if (done) {
-        if (done.ownerId !== ownerId) throw new ForbiddenException('Not your upload session');
-        this.logger.log(
-          `Chunked upload ${uploadId} completed again: answering the same ${done.mediaId}`
-        );
-        return done.mediaId;
-      }
-      const session = this.chunkSessions?.get(uploadId);
-      // THE OPENER IS KEPT ACROSS A FAILED COMPLETE (the staged bytes stay for the re-ask), so a
-      // member who merely knows the uploadId cannot assemble another's bytes under their own name.
-      // Forgotten only on success, abort, an over-cap append or the sweep. Unknown after a restart.
-      const opener = this.chunkOwners?.get(uploadId) ?? session?.ownerId;
-      if (opener && opener !== ownerId) {
-        // Not the member who opened (and reserved for) this session.
-        this.logger.warn(`Chunked upload ${uploadId} completed by another member than its opener`);
-        throw new ForbiddenException('Not your upload session');
-      }
-      // THE RESERVATION IS HELD UNTIL THE ENTRY IS REGISTERED, whichever way this ends.
-      let release: () => void = () => {};
-      try {
-        const tempFile = this.chunkTempPath(uploadId);
-        if (!(await fs.pathExists(tempFile))) {
-          throw new NotFoundException('Upload session not found or expired');
-        }
-
-        const stat = await fs.stat(tempFile);
-        if (stat.size > maxBytes) {
-          await fs.remove(tempFile);
-          this.chunkOwners?.delete(uploadId);
-          throw new PayloadTooLargeException('Chunked upload exceeds 100 MB policy');
-        }
-        if (!(session && retentionClass === 'chat-reel')) {
-          // No declaration at init (or another class): checked here, at assembly. A declared
-          // session is already covered by its own reservation, appends being capped to it.
-          try {
-            release = await this.meta.section(
-              () => this.reserveUploadBudgets(retentionClass, ownerId, stat.size),
-              LEDGER
-            );
-          } catch (err) {
-            // The member is over their daily budget: the staged bytes are of no use to anyone.
-            await fs.remove(tempFile);
-            this.chunkOwners?.delete(uploadId);
-            throw err;
-          }
-        }
-        const mediaId = uuidv4();
-        // Read before the store is touched: an unreadable duration leaves the staged bytes for a
-        // re-ask rather than a file kept under a window nobody chose.
-        const stamp = this.retentionStampFor(retentionClass);
-
-        await this.storage.putFileStream(mediaId, tempFile, stat.size);
-
-        try {
-          await this.registerUnlessErased(
-            mediaId,
-            ownerId,
-            issuedAt,
-            'chunked upload complete',
-            () => this.setAccess(mediaId, Date.now(), ownerId, retentionClass, stat.size, stamp)
-          );
-        } catch (err) {
-          // Erased while the bytes were being stored: the object is already deleted, and the staging
-          // will never be completed by anyone.
-          await fs.remove(tempFile);
-          this.chunkOwners?.delete(uploadId);
-          throw err;
-        }
-        // THE RECORD IS WRITTEN BEFORE THE STAGING IS REMOVED: a crash between the two leaves the
-        // record (a re-ask answers from it) and the staging (swept at 24 h), never neither.
-        const recorded = await this.writeCompletedChunkUpload(uploadId, { mediaId, ownerId });
-        // Entry registered (committed): the reservation hands over to it.
-        release();
-        this.dropChunkSession(uploadId);
-        if (recorded) {
-          await fs.remove(tempFile);
-          this.chunkOwners?.delete(uploadId);
-        } else {
-          // NO RECORD, SO THE STAGING IS THE ONLY THING A RE-ASK CAN ANSWER FROM: it stays, with
-          // its opener, so the re-ask re-assembles under the opener check (never a 404 for a
-          // member whose answer was lost). The 24 h sweep takes both if nobody comes back.
-          this.logger.warn(
-            `Chunked upload ${uploadId}: completed as ${mediaId} but unrecorded, staging kept for a re-ask`
-          );
-        }
-
-        return mediaId;
-      } finally {
-        release();
-        this.dropChunkSession(uploadId);
-      }
-    });
-  }
-
-  /**
-   * THE ANSWER OF A COMPLETED LEGACY SESSION, kept as a sidecar file next to the staging
-   * (`<uploadId>.done`) so a `complete` whose answer was lost, and is asked again, gets the SAME
-   * mediaId instead of storing the object twice. On disk, not in memory, so it survives a restart or
-   * a redeploy (the common moment for a lost answer); it ages out with the 24 h orphan sweep, which
-   * is also the lifetime of the session it answers for. A failure is logged and reported as
-   * `false`, never thrown: the caller then KEEPS the staging, which is what a re-ask answers from.
-   */
-  private async writeCompletedChunkUpload(
-    uploadId: string,
-    done: { mediaId: string; ownerId?: string }
-  ): Promise<boolean> {
-    try {
-      // Temp + rename: a reader sees the whole record or none, never a truncated one.
-      const target = `${this.chunkTempPath(uploadId)}.done`;
-      await fs.writeFile(`${target}.tmp`, JSON.stringify(done));
-      await fs.rename(`${target}.tmp`, target);
-      return true;
-    } catch (err) {
-      this.logger.warn(
-        `Chunked upload ${uploadId}: could not record its completion: ${String(err)}`
-      );
-      return false;
-    }
-  }
-
-  private async readCompletedChunkUpload(
-    uploadId: string
-  ): Promise<{ mediaId: string; ownerId?: string } | null> {
-    const file = `${this.chunkTempPath(uploadId)}.done`;
-    if (!(await fs.pathExists(file))) return null;
-    try {
-      return JSON.parse(await fs.readFile(file, 'utf8')) as { mediaId: string; ownerId?: string };
-    } catch (err) {
-      this.logger.warn(`Chunked upload ${uploadId}: unreadable completion record: ${String(err)}`);
-      return null;
-    }
-  }
-
-  /**
-   * Serializes concurrent operations on the same uploadId to prevent TOCTOU races.
-   * A lightweight chain-of-promises mutex: each new operation waits for the previous to finish.
-   */
-  private async withUploadLock<T>(uploadId: string, fn: () => Promise<T>): Promise<T> {
-    const prior = this.uploadLocks.get(uploadId) ?? Promise.resolve();
-    let releaseLock!: () => void;
-    const nextLock = new Promise<void>((resolve) => {
-      releaseLock = resolve;
-    });
-    this.uploadLocks.set(uploadId, nextLock);
-    await prior;
-    try {
-      return await fn();
-    } finally {
-      releaseLock();
-      if (this.uploadLocks.get(uploadId) === nextLock) {
-        this.uploadLocks.delete(uploadId);
-      }
-    }
-  }
-
-  /** Resolved temp directory with trailing sep for stable prefix checks (path traversal defense). */
-  private chunkDirRoot(): string {
-    return path.resolve(CHUNK_DIR) + path.sep;
-  }
-
-  /**
-   * Single temp file path for an upload UUID, confined under CHUNK_DIR.
-   */
-  private chunkTempPath(uploadId: string): string {
-    if (!UUID_REGEX.test(uploadId)) {
-      throw new BadRequestException('Invalid uploadId');
-    }
-    const resolved = path.resolve(CHUNK_DIR, uploadId);
-    if (!resolved.startsWith(this.chunkDirRoot())) {
-      throw new BadRequestException('Invalid upload path');
-    }
-    return resolved;
   }
 
   /** Reads an object storage stream into a single buffer. */
@@ -4118,10 +3667,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
           `Forgot ${forgottenOwners} erased owner record(s): ${Math.round(ERASED_OWNER_KEPT_MS / 3_600_000)} h past their latest erasure call, no upload of theirs running`
         );
     }
-
-    // Purge orphaned chunked upload temp files older than 24 hours.
-    // These are left behind when a client starts a chunked upload but never completes it.
-    await this.purgeOrphanedChunks();
   }
 
   /**
@@ -4161,42 +3706,5 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
       forgotten += 1;
     }
     return forgotten;
-  }
-
-  /** Deletes temp files in CHUNK_DIR that are older than 24 hours (abandoned uploads). */
-  private async purgeOrphanedChunks(): Promise<void> {
-    const maxAgeMs = 24 * 60 * 60 * 1000;
-    let removed = 0;
-    try {
-      const entries = await fs.readdir(CHUNK_DIR);
-      for (const name of entries) {
-        const filePath = path.join(CHUNK_DIR, name);
-        try {
-          const stat = await fs.stat(filePath);
-          if (Date.now() - stat.mtimeMs > maxAgeMs) {
-            await fs.remove(filePath);
-            removed++;
-          }
-        } catch {
-          // File may have been removed concurrently - ignore.
-        }
-      }
-    } catch {
-      // CHUNK_DIR may not exist yet on first run - ignore.
-    }
-    // A reservation must not outlive its staged file (swept above, or lost with the volume), and
-    // neither must the record of who opened it.
-    for (const uploadId of [
-      ...(this.chunkSessions?.keys() ?? []),
-      ...(this.chunkOwners?.keys() ?? []),
-    ]) {
-      if (!(await fs.pathExists(this.chunkTempPath(uploadId)))) {
-        this.dropChunkSession(uploadId);
-        this.chunkOwners?.delete(uploadId);
-      }
-    }
-    if (removed > 0) {
-      this.logger.log(`Purged ${removed} orphaned chunked upload temp file(s) (>24h)`);
-    }
   }
 }

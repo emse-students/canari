@@ -255,7 +255,12 @@ import {
 } from '$lib/mediaSegmented';
 import { getToken, refresh, SessionExpiredError } from '$lib/stores/auth';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
-import { isOverBudgetBody, uploadRefusalFrom } from '$lib/utils/mediaErrors';
+import {
+  isOverBudgetBody,
+  refusalCodeOf,
+  UPLOAD_COMPLETING,
+  uploadRefusalFrom,
+} from '$lib/utils/mediaErrors';
 import { responseOrigin } from '$lib/utils/apiRefusal';
 import type { ReleaseAnswer } from '$lib/utils/chat/uploadReleaseMarks';
 import { readApiJson } from '$lib/utils/apiJson';
@@ -925,9 +930,20 @@ export class MediaService {
           authToken,
           transport && { ...transport, onProgress: undefined }
         );
-        if (res.status >= 500 && attempt < COMPLETE_ATTEMPTS) {
+        // A 5xx is no answer. A 409 coded UPLOAD_COMPLETING is none either: another replica is
+        // assembling THIS session and will write its memo, so the same uploadId is asked again
+        // (the code is the discriminator, never the message).
+        const beingCompleted =
+          res.status === 409 &&
+          refusalCodeOf(
+            await res
+              .clone()
+              .text()
+              .catch(() => '')
+          ) === UPLOAD_COMPLETING;
+        if ((res.status >= 500 || beingCompleted) && attempt < COMPLETE_ATTEMPTS) {
           console.warn(
-            `[media] complete ${uploadId} answered ${res.status}: asking again (${attempt})`
+            `[media] complete ${uploadId} answered ${res.status}${beingCompleted ? ' (being completed elsewhere)' : ''}: asking again (${attempt})`
           );
           continue;
         }

@@ -19,7 +19,6 @@
  */
 import { Injectable, OnModuleInit, Logger } from '@nestjs/common';
 import * as Minio from 'minio';
-import * as fs from 'fs';
 import { Readable } from 'stream';
 import { UPLOAD_STAGING_PREFIX } from './upload-session-store';
 
@@ -80,7 +79,7 @@ export const STORE_PART_BYTES = 5 * 1024 * 1024;
 export class StorageService implements OnModuleInit {
   private readonly logger = new Logger(StorageService.name);
   private readonly client: Minio.Client;
-  /** Same store, 5 MiB part size: `putFileStream` only. */
+  /** Same store, 5 MiB part size: `putConcatenated` only. */
   private readonly streamClient: Minio.Client;
   private readonly bucket: string;
 
@@ -106,7 +105,7 @@ export class StorageService implements OnModuleInit {
     };
     this.client = new Minio.Client(options);
     // minio-js reads a whole object into ONE buffer when it is no larger than `partSize` (default
-    // 64 MiB) and only goes multipart above it. A SECOND client, used by `putFileStream` alone, so
+    // 64 MiB) and only goes multipart above it. A SECOND client, used by `putConcatenated` alone, so
     // that a staged upload is sent in 5 MiB parts (heap bounded to one part) while `put()` and every
     // other call keep the default behaviour. `partSize` is a CLIENT option; nothing per call.
     this.streamClient = new Minio.Client({ ...options, partSize: STORE_PART_BYTES });
@@ -136,32 +135,6 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Store an opaque encrypted blob from a local file, streamed (one 5 MiB part in memory at a time
-   * above that size). minio-js never aborts a multipart upload that failed, so on failure the read
-   * stream is destroyed and the incomplete upload of this key is removed here, with the cause logged;
-   * the original error is rethrown.
-   */
-  async putFileStream(objectId: string, filePath: string, size: number): Promise<void> {
-    assertBackedUpKey(objectId);
-    const source = fs.createReadStream(filePath);
-    try {
-      await this.streamClient.putObject(this.bucket, objectId, source, size, {
-        'Content-Type': 'application/octet-stream',
-        'x-amz-meta-encrypted': 'true',
-      });
-    } catch (err) {
-      this.logger.error(`Streamed store of ${objectId} failed, aborting it: ${String(err)}`);
-      source.destroy();
-      try {
-        await this.streamClient.removeIncompleteUpload(this.bucket, objectId);
-      } catch (abortErr) {
-        this.logger.error(`Incomplete upload of ${objectId} not removed: ${String(abortErr)}`);
-      }
-      throw err;
-    }
-  }
-
-  /**
    * Stores one staged PART of an upload session (slice 3) under its attempt key
    * (`upload-staging/<session>/<index>-<attempt>`). A PUT of an object is atomic: the key holds the
    * whole part or nothing, so no torn part is ever recorded.
@@ -179,7 +152,7 @@ export class StorageService implements OnModuleInit {
    * Stores `objectId` as the concatenation of the staged parts `keys`, in order, streamed (one 5 MiB
    * part of the destination in memory at a time): what an upload session's `complete` stores, read
    * back from the store rather than from a replica's disk, so any replica can run it. On failure the
-   * read is ended and the incomplete multipart upload removed, as {@link putFileStream} does.
+   * read is ended and the incomplete multipart upload removed, as the abort of a failed multipart upload does.
    */
   async putConcatenated(objectId: string, keys: readonly string[], size: number): Promise<void> {
     assertBackedUpKey(objectId);

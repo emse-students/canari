@@ -321,7 +321,7 @@ two in flight double it, so the streaming writer MUST NOT send parts through `wi
   WHOLE object, about 2x transiently, for every object up to the 50 MB ceiling; `put()` (single POST) does the
   same through `Readable.from(data)`. Dev's media-service container is capped at 768 MiB
   (`docker-compose.dev.yml`); no cap was found for prod. **S1 fix: a SECOND client with
-  `partSize: 5 * 1024 * 1024` (the minimum), used ONLY by `putFileStream`, which sends objects over 5 MiB
+  `partSize: 5 * 1024 * 1024` (the minimum), used ONLY by `putConcatenated` (formerly `putFileStream`), which sends objects over 5 MiB
   through `uploadStream` (multipart, one part buffered).** DONE in S1 (`STORE_PART_BYTES`); `put()` keeps the
   default client (a Buffer already in memory gains nothing) and a failed streamed upload is aborted with
   `removeIncompleteUpload`. **Owed, the first reading: a real 6 MB and a real 50 MB upload through dev Garage**

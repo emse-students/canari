@@ -54,7 +54,6 @@ type ServiceInternals = {
   };
   logger: { log: (msg: string) => void; warn: (msg: string) => void };
   purgeExpiredMedia: () => Promise<void>;
-  purgeOrphanedChunks: () => Promise<void>;
   sweepIntervalMs: number;
 };
 
@@ -84,7 +83,6 @@ function serviceWith(
     log: (msg: string) => void logs.push(msg),
     warn: (msg: string) => void logs.push(msg),
   };
-  internals.purgeOrphanedChunks = () => Promise.resolve();
   internals.sweepIntervalMs = 60_000;
   return { service, deleted, logs };
 }

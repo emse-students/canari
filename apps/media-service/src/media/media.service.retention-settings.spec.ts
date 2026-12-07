@@ -41,7 +41,6 @@ type Internals = {
   logger: Record<string, () => void>;
   purgeExpiredMedia: () => Promise<void>;
   sweepIntervalMs: number;
-  uploadLocks: Map<string, Promise<void>>;
 };
 
 function serviceWith(items: Record<string, Entry>) {
@@ -62,7 +61,6 @@ function serviceWith(items: Record<string, Entry>) {
     listObjects: () => Promise.resolve([]),
   };
   internals.logger = { log: () => {}, debug: () => {}, warn: () => {}, error: () => {} };
-  internals.uploadLocks = new Map();
   internals.sweepIntervalMs = 60_000;
   return { service, internals, deleted, put };
 }

@@ -76,6 +76,7 @@ const RELATIONS: ReadonlyArray<readonly [name: string, file: string]> = [
   ['media_replica_boot_seq', '002_media_upload_ledger.sql'],
   ['media_upload_sessions', '003_media_upload_sessions.sql'],
   ['media_upload_session_parts', '003_media_upload_sessions.sql'],
+  ['media_chunk_upload_parts', '004_media_chunk_uploads.sql'],
 ];
 
 /** What the replica does when its liveness lock is lost, and the lock space (a spec isolates its own). */
