@@ -124,6 +124,7 @@
           est servie par MiGallery : vous la choisissez et la recadrez sur MiGallery, parmi les
           photos où il vous reconnaît. Canari ne garde que votre choix éventuel de n'afficher aucune
           photo, jamais une photo. {m.legal_privacy_alumni_duplicate_review()}
+          {m.legal_privacy_signin_source()}
         </dd>
       </div>
       <div>

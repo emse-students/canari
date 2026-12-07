@@ -278,6 +278,35 @@ entries:
       target: !Find [authentik_flows.flow, [slug, "canari-passing-leave"]]
       stage: !Find [authentik_stages_redirect.redirectstage, [name, "canari-passing-leave-cas"]]
       order: 20
+  # THE SAME LEAVE FOR AN ALUMNI SIGN-IN (2026-12-07): the authentik logout, then Alumnforce's single
+  # logout (a bare GET of it ends the Alumni session, counted passed by the owner 2026-12-07) in
+  # place of the school CAS's - a hop to a provider that never returns can only be the last one, so
+  # the leave picks ONE of the two by the source of THIS sign-in (`signin_via_alumni`, 10-mappings.yaml).
+  # Same shape and same reach as the flow above, and the brand does not name it either.
+  - model: authentik_flows.flow
+    identifiers:
+      slug: "canari-passing-leave-alumni"
+    attrs:
+      name: "canari-passing-leave-alumni"
+      title: "Tu es déconnecté de MiConnect."
+      designation: "invalidation"
+      authentication: "none"
+  - model: authentik_stages_redirect.redirectstage
+    identifiers:
+      name: "canari-passing-leave-alumni-slo"
+    attrs:
+      mode: "static"
+      target_static: "https://mines-saint-etienne.org/sso/saml/sloservice"
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, "canari-passing-leave-alumni"]]
+      stage: !Find [authentik_stages_user_logout.userlogoutstage, [name, "default-invalidation-logout"]]
+      order: 10
+  - model: authentik_flows.flowstagebinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, "canari-passing-leave-alumni"]]
+      stage: !Find [authentik_stages_redirect.redirectstage, [name, "canari-passing-leave-alumni-slo"]]
+      order: 20
   # AUTHENTIK'S OWN TOTP SETUP FLOW, its TITLE only (2026-11-30). Set by hand in French on 2026-09-25
   # with an ASCII apostrophe, which its loading card printed as `&#x27;` (45-consent.yaml, the title);
   # still reachable - it is the configure flow of the live TOTP stage, offered under the MFA settings

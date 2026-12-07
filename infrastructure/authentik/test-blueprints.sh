@@ -244,6 +244,16 @@ if ! run_ak_shell "$worker" <"$here/test-school-mail-claim.py" 2>&1 | tee >(cat 
 fi
 echo "the school address goes to CAS-created accounts on a school domain, on Canari's providers only"
 
+# WHICH SOURCE A SIGN-IN CAME THROUGH. The Alumni flows stamp the browser session and a scope mapping
+# reads the stamp from the token's session, so a passing leave can end on the source's own logout
+# (infrastructure/authentik/test-signin-source-claim.py).
+echo "signin_via_alumni claim: stamping the session and reading it on the real endpoints"
+if ! run_ak_shell "$worker" <"$here/test-signin-source-claim.py" 2>&1 | tee >(cat >&2) | grep -x 'SIGNIN-SOURCE-OK' >/dev/null; then
+  echo "::error::the signin_via_alumni claim does not say which source a sign-in came through - read the assertion above"
+  exit 1
+fi
+echo "an Alumni sign-in says true, any other false, and the id_token carries neither"
+
 # THE EDITOR'S REACH, REPORTED as production's daily job reports it (editor-reach.sh): after the token
 # test above wrote through the flow and was refused everything else, the account holds exactly the
 # blueprint's grant and every write it authored is an expected one.

@@ -1,0 +1,3 @@
+### Fixed - a passing-computer leave of an Alumni sign-in ends the Alumni session
+
+The leave always ended on the school CAS logout, leaving the Alumni session open. authentik now stamps the browser session when the sign-in came through the Alumni source, a new claim `signin_via_alumni` carries it to the client and into the owed marker, and the leave ends on Alumnforce's single logout for such a sign-in; a CAS sign-in keeps the CAS hop, and an unknown source is accused and ends on the CAS ([the rule](docs/wiki/visitor-sign-in.md#the-identity-providers-are-signed-out-with-every-passing-ending-p1-2026-12-04)).

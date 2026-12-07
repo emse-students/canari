@@ -56,11 +56,37 @@ export interface MiconnectClaims {
   cursus?: unknown;
   posts?: unknown;
   alumni_linked?: unknown;
+  /**
+   * Whether THIS sign-in came through the Alumni SAML source (claim `signin_via_alumni`, scope
+   * `profile`, Canari's providers only). Per sign-in, never stored: see {@link readSignInViaAlumni}.
+   */
+  signin_via_alumni?: unknown;
   /** Scope `school_mail`, Canari's providers only: a CAS account's school address. */
   school_mail?: unknown;
 }
 
 const logger = new Logger('MiconnectProfile');
+
+/**
+ * Reads the claim naming whether THIS sign-in came through the Alumni source (authentik stamps the
+ * session at the source's own flow, `10-mappings.yaml` `miconnect-claim-signin-source`). `true` or
+ * `false` is the answer; `null` is UNKNOWN - the claim is absent (a blueprint not applied yet) or
+ * the mapping could not read the session (it sends `null`) - and is ACCUSED, never read as `false`:
+ * the client then ends a passing session through the school CAS only, and the Alumni session stays.
+ *
+ * Not part of {@link MiconnectProfile}: it describes one sign-in, and nothing of it is stored.
+ */
+export function readSignInViaAlumni(claims: MiconnectClaims, who = 'an account'): boolean | null {
+  const value = claims.signin_via_alumni;
+  if (typeof value === 'boolean') {
+    logger.debug(`[AUTH] ${who}: sign-in via the Alumni source = ${value}`);
+    return value;
+  }
+  logger.warn(
+    `[SIGNIN_SOURCE_UNKNOWN] ${who}: claim signin_via_alumni is ${value === undefined ? 'absent' : value === null ? 'null (the session could not be read)' : `not a boolean (${typeof value})`} - a passing leave ends on the school CAS only`
+  );
+  return null;
+}
 
 /**
  * Reads the profile claims into the stored shape. A claim that is absent or malformed yields the

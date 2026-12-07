@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ALUMNI_SLO_URL,
   OIDC_ID_TOKEN_KEY,
+  OIDC_SIGNIN_VIA_ALUMNI_KEY,
+  PASSING_LEAVE_ALUMNI_FLOW_SLUG,
   PASSING_LEAVE_FLOW_SLUG,
   PASSING_LEAVE_KEY,
   PASSING_LEG_KEY,
@@ -123,6 +126,7 @@ describe('the chain of one passing leave', () => {
       authentikBase: 'https://auth.example',
       loginUrl: LOGIN,
       arrivedAt: null,
+      viaAlumni: null,
     });
     expect(step.kind).toBe('miconnect');
   });
@@ -149,6 +153,7 @@ describe('the chain of one passing leave', () => {
         authentikBase: 'https://auth.example',
         loginUrl: LOGIN,
         arrivedAt: null,
+        viaAlumni: null,
       })
     ).toMatchObject({ kind: 'miconnect-no-return', reason: 'foreign-issuer' });
   });
@@ -560,5 +565,91 @@ describe('the school CAS logout is the CAS the identity provider signs in with',
     const cas = new URL(authorize![1]!);
     expect(new URL(SCHOOL_CAS_LOGOUT_URL).origin).toBe(cas.origin);
     expect(new URL(SCHOOL_CAS_LOGOUT_URL).pathname).toBe('/cas/logout');
+  });
+});
+
+describe('the last hop follows the source THIS sign-in came through', () => {
+  const ALUMNI_FLOW = `https://auth.example/if/flow/${PASSING_LEAVE_ALUMNI_FLOW_SLUG}/`;
+
+  it('the owed marker carries the source, read before the reset erases it', () => {
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'yes');
+    owePassingLeave();
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({ viaAlumni: true });
+    localStorage.clear();
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'no');
+    owePassingLeave();
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({
+      viaAlumni: false,
+    });
+  });
+
+  it('an unknown source is accused and leaves no guess in the marker', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    owePassingLeave();
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).not.toHaveProperty('viaAlumni');
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('source of this sign-in is unknown')
+    );
+  });
+
+  it('an Alumni sign-in returning from MiConnect ends on the Alumni single logout', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'yes');
+    owePassingLeave();
+    const { went } = leave(`${LOGIN}?state=${owedState()}`);
+    expect(went).toEqual([{ url: ALUMNI_SLO_URL, owed: false, token: null }]);
+  });
+
+  it('a CAS sign-in keeps the CAS hop', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'no');
+    owePassingLeave();
+    const { went } = leave(`${LOGIN}?state=${owedState()}`);
+    expect(went[0]!.url).toBe(SCHOOL_CAS_LOGOUT_URL);
+  });
+
+  it('an unknown source ends on the CAS hop, never on a guess', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    owePassingLeave();
+    const { went } = leave(`${LOGIN}?state=${owedState()}`);
+    expect(went[0]!.url).toBe(SCHOOL_CAS_LOGOUT_URL);
+  });
+
+  it('with no id_token, an Alumni sign-in goes through the Alumni passing-leave flow', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'yes');
+    owePassingLeave();
+    const { went } = leave(null);
+    expect(went[0]!.url).toBe(ALUMNI_FLOW);
+  });
+
+  it('the source survives the marker being rewritten as sent', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'yes');
+    owePassingLeave();
+    leave(null);
+    expect(JSON.parse(localStorage.getItem(PASSING_LEAVE_KEY)!)).toMatchObject({
+      viaAlumni: true,
+      sent: [owedState()],
+    });
+  });
+
+  it('the finished leave removes the source entry', () => {
+    localStorage.setItem(OIDC_ID_TOKEN_KEY, ID_TOKEN);
+    localStorage.setItem(OIDC_SIGNIN_VIA_ALUMNI_KEY, 'yes');
+    owePassingLeave();
+    leave(`${LOGIN}?state=${owedState()}`);
+    expect(localStorage.getItem(OIDC_SIGNIN_VIA_ALUMNI_KEY)).toBeNull();
+  });
+
+  it("the Alumni single logout is the origin of the Alumni source's own sso_url", () => {
+    const yaml = readFileSync(
+      join(process.cwd(), '..', 'infrastructure', 'authentik', 'blueprints', '30-sources.yaml'),
+      'utf-8'
+    );
+    const sso = /sso_url:\s*"([^"]+)"/.exec(yaml)?.[1];
+    expect(sso).toBeDefined();
+    expect(new URL(ALUMNI_SLO_URL).origin).toBe(new URL(sso!).origin);
   });
 });
