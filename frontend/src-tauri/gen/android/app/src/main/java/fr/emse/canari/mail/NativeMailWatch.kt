@@ -397,7 +397,8 @@ class NetworkWake {
     @Synchronized
     fun onState(network: Any, validated: Boolean): Boolean {
         if (!validated) {
-            if (tracked == network) tracked = null
+            // A default-network callback: whatever calls, that network is the default now.
+            tracked = null
             return false
         }
         if (tracked == network) return false

@@ -61,6 +61,16 @@ class NetworkWakeTest {
     }
 
     @Test
+    fun `an unvalidated default network clears the tracked one even with no onLost of the old`() {
+        val w = NetworkWake()
+        w.onState("wifi", true)
+        w.takePending()
+        assertFalse(w.onState("cell", false))
+        assertTrue("wifi validated again is an arrival", w.onState("wifi", true))
+        assertTrue(w.takePending())
+    }
+
+    @Test
     fun `a seeded state makes the first callback on that network no arrival, and reset forgets it`() {
         val w = NetworkWake()
         w.seed("wifi", true)

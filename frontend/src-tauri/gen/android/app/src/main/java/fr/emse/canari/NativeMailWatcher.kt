@@ -599,9 +599,9 @@ object NativeMailWatcher {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = lock.withLock {
             if (watchRun != null) return
+            networkWake.reset()
             networkCallback.also { networkCallback = null }
         } ?: return
-        networkWake.reset()
         try {
             cm.unregisterNetworkCallback(cb)
         } catch (e: Exception) {
