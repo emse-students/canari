@@ -8906,8 +8906,8 @@ reached the ones already stored.
 No new user-visible string: the group title and tile are the existing Paraglide ones. Tests:
 `serverGroupConversation.groupHeldAsDirect.test.ts` (the re-type, the named case, the reload, a real
 1:1 left alone, the merge refusing a listed group in both orders, a row the list does not name, no
-answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **Owed on
-the owner's phone**: [the reading](../../backlog.d/reading-owed-a-group-held-as-a-1-1-is-re-typed.md).
+answer, and the anti-vacuity fold), `fcmCache.test.ts` (an empty name without `isGroup` is untyped). **The owner's
+phone reading is considered passed (owner, 2026-12-07).**
 
 ## Per-conversation nicknames ("Modifier les pseudos", 2026-11-08)
 
