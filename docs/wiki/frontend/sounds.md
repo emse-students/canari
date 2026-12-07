@@ -346,3 +346,23 @@ destination's configuration (one explicit channel, `speakers` interpretation); t
 engine's and the encoder's, read on a phone for the channel count only. `recordingConstraints.test.ts` pins the
 pair: `incall` asks the call's own constraints, `none` asks `RECORDING_AUDIO_CONSTRAINTS`; the page never sets an OS
 audio mode (`CallSoundHoldTest.kt` holds the call's).
+
+## A catch-up is quiet per message (owner, 2026-12-07)
+
+**Report:** *"Quand je me reconnecte sur un PC depuis longtemps, je ne veux pas 14000 sons de notification sur les anciens messages."* The drain after a reconnect or a resume decrypted each queued frame and handed it to the same tone and notification decisions as a live one; the 600 ms rate limit only spread them out.
+
+**The discriminator is a fact of the source, not a clock.** `setupMessageHandler` knows the delivery route of every MLS frame (`deliveryMeta`) and already derives `isLiveDelivery` from it for reactions (a live socket frame, not ahead of the mailbox listing, not an address-only history answer). A message of a frame that is NOT live carries `AddMessageToChatOptions.catchUp = true` from there down through the bulk buffer and `batchAddMessages`. Messages with no queue route (own sends, notices, FCM previews, salon events) never carry it and behave as before.
+
+**Every consumer of the arrival that plays a sound or notifies:**
+
+| Consumer | Rule now |
+| --- | --- |
+| Single-path trill (`addMessageToChatOnce`, "Message" row above) | silent for `catchUp` |
+| Single-path OS notification (`notifyInbound`) | not asked for `catchUp` (one `[NOTIF]` line says so) |
+| Batch-path banner (`batchAddMessages`, one per flush) | stands for the live messages of the flush only; a flush of catch-up rows raises none |
+| Reaction notification (`reactionNotification.ts`) | already live-only (`InboundReaction.live`) |
+| "Read" and "Send" trills | not arrival events, unchanged |
+
+Native: an Android or iOS resume drain pulls rows the app had not acknowledged, which is exactly what the push announced, so the same rule removes the double there; the native push channels are untouched. Unread badges update as always.
+
+**Decision (charter principle 3, your attention is not for sale; reversible):** the end of a drain that brought messages from others yields AT MOST ONE plain trill, and only when the reader could see the arrival land (`arrival.seen`, the same predicate as the live trill); it yields nothing when the reader cannot see it, and never a notification. It is `quietSignalAfterCatchUp`, spent at the close of the last buffering window; deleting its call makes a drain fully silent. Pinned by `useMessaging.catchUpQuiet.svelte.test.ts` (a drain of N gives 0 per-message sounds or banners, a live frame after it still sounds, the drain's end gives one trill or none) and `setupMessageHandler.test.ts` (which frames are marked).

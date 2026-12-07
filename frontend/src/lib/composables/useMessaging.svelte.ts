@@ -738,6 +738,14 @@ export function useMessaging() {
   /** The video preparations queued behind each other - see `prepareChatVideo`. */
   let videoPreparationChain: Promise<unknown> = Promise.resolve();
 
+  /**
+   * Whether a catch-up brought, since the last quiet signal, an inbound message into a place the
+   * reader could SEE it land (`arrival.seen`). A fact of the drain, set by its flushes and spent by
+   * the close of the last window: the drain's ONE audible signal (decision of 2026-12-07, charter
+   * principle 3), never one per message and never a notification.
+   */
+  let catchUpHeardWhereSeen = false;
+
   /** Depth of nested MLS queue catch-up sessions (overlay stays until zero). */
   let messageCatchupDepth = 0;
   let isMessageCatchupActive = $state(false);
@@ -1561,6 +1569,25 @@ export function useMessaging() {
   }
 
   /** Ends catch-up: flushes bulk buffer when used, then hides the loading overlay. */
+  /**
+   * The ONE signal a catch-up may give: a single plain trill when it brought messages from others
+   * into a place the reader could see land, nothing otherwise (reversible: delete the call to make a
+   * drain fully silent). Unread badges are already updated by the flush.
+   */
+  function quietSignalAfterCatchUp(ctx: MessagingContext) {
+    if (!catchUpHeardWhereSeen) return;
+    catchUpHeardWhereSeen = false;
+    console.log(
+      '[NOTIF] Catch-up ended with news the reader can see - one trill, no notification.'
+    );
+    try {
+      if (ctx.playReceiveTone) ctx.playReceiveTone(false);
+      else ctx.playNotificationTone();
+    } catch (e) {
+      console.error('[NOTIF] the end-of-catch-up trill threw:', e);
+    }
+  }
+
   async function endBulkMessageIngest(ctx: MessagingContext, phase: BulkIngestPhase) {
     const { bufferUi, showOverlay } = phase;
     if (!bufferUi && !showOverlay) return;
@@ -1592,6 +1619,7 @@ export function useMessaging() {
         // Never cleared here: a store that did not take everything leaves it for the next one.
         // (While another window is open, what it buffers is its own close's to store.)
         if (bulkIngestBuffer.size > 0) noteBufferedRowsCarried('the last window closed');
+        quietSignalAfterCatchUp(ctx);
         // A banner this window raised with no overlay depth behind it ends with the window: its
         // rows are on screen now (see `isCatchupOverlayVisible`).
         if (messageCatchupDepth === 0) isCatchupOverlayVisible = false;
@@ -3051,6 +3079,9 @@ export function useMessaging() {
         !newMsg.isDeleted &&
         // Stale by the SERVER's clock when the row has it: a message delivered late arrives now.
         !isStaleInboundMessage(messageDate(newMsg)) &&
+        // A CATCH-UP'S MESSAGE IS NOT HEARD ONE BY ONE (`AddMessageToChatOptions.catchUp`): the drain
+        // that brought it gives at most one quiet signal at its end (`quietSignalAfterCatchUp`).
+        options.catchUp !== true &&
         arrival.seen
       ) {
         if (ctx.playReceiveTone) {
@@ -3062,7 +3093,11 @@ export function useMessaging() {
     });
 
     // ONE DECISION, ASKED BY BOTH INBOUND PATHS - see `notifyInbound`.
-    if (!newMsg.isDeleted) {
+    if (!newMsg.isDeleted && options.catchUp === true && !isOwn && !isSystem) {
+      console.log(
+        `[NOTIF] Inbound ${newMsg.id.slice(0, 8)} in ${normalized} came by catch-up - no tone, no notification (unread counts as usual).`
+      );
+    } else if (!newMsg.isDeleted) {
       afterTheRow('notifying the arrival', newMsg.id, () =>
         notifyInbound(
           ctx,
@@ -3427,6 +3462,8 @@ export function useMessaging() {
     const authorProvenIds = new SvelteSet<string>();
     // The salon rows whose `@tous` the server vouched for - see `AddMessageToChatOptions.everyoneVouched`.
     const everyoneVouchedIds = new SvelteSet<string>();
+    // The rows a catch-up brought - see `AddMessageToChatOptions.catchUp`: counted, never announced.
+    const catchUpIds = new SvelteSet<string>();
 
     let processedCount = 0;
     for (const pm of messages) {
@@ -3565,6 +3602,7 @@ export function useMessaging() {
       brandNew.push(newMsg);
       if (pm.authorProven === true) authorProvenIds.add(id);
       if (pm.everyoneVouched === true) everyoneVouchedIds.add(id);
+      if (pm.catchUp === true) catchUpIds.add(id);
       // The index is also the dedup set: a batch carrying the same id twice must add it once.
       byId.set(id, newMsg);
 
@@ -3730,9 +3768,21 @@ export function useMessaging() {
     // re-run of this batch would meet them there and write nothing (rows before ratchet). A failed
     // announcement costs the banner or the other tabs' copy, never the row.
     try {
+      const isInbound = (msg: ChatMessage) =>
+        !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId);
+      // ONLY A LIVE ARRIVAL IS ANNOUNCED (`AddMessageToChatOptions.catchUp`): the flush's banner
+      // stands for the live messages alone. A catch-up's own rows are counted unread and heard at
+      // most once, when the drain ends (`quietSignalAfterCatchUp`).
       const lastInbound = [...toAdd]
         .reverse()
-        .find((msg) => !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId));
+        .find((msg) => isInbound(msg) && !catchUpIds.has(msg.id));
+      const caughtUp = toAdd.filter((msg) => isInbound(msg) && catchUpIds.has(msg.id)).length;
+      if (caughtUp > 0) {
+        console.log(
+          `[NOTIF] Batch into "${normalized}" holds ${caughtUp} message(s) from a catch-up - no per-message banner or tone.`
+        );
+        if (arrival.seen) catchUpHeardWhereSeen = true;
+      }
       // AND IT ASKS THE APP, NOT THE DOCUMENT - THIS GUARD WAS THE ONE SITE IN THIS FILE THAT STILL
       // DID NOT (2026-09-24). `document.visibilityState` is permanently `'visible'` in a backgrounded
       // Android Tauri WebView - `hidden: false` and `hasFocus: true` too, byte for byte its
@@ -3773,9 +3823,7 @@ export function useMessaging() {
           `[NOTIF] Batch into "${normalized}" restored ${toAdd.length} message(s) from an archive - a replay is not an arrival, nothing raised.`
         );
       } else if (lastInbound) {
-        const inbound = toAdd.filter(
-          (msg) => !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId)
-        );
+        const inbound = toAdd.filter((msg) => isInbound(msg) && !catchUpIds.has(msg.id));
         notifyInbound(
           ctx,
           normalized,
