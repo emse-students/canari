@@ -21,8 +21,10 @@
  * Usage: bun .github/scripts/tests/backlog-plan.test.mjs [repo root]
  */
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { collect, PAGE, READING_PREFIX, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
+import { collect, PAGE, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
 
 const ROOT = resolve(process.argv[2] ?? join(import.meta.dirname, '..', '..', '..'));
 let failures = 0;
@@ -54,9 +56,24 @@ const misplaced = entries
   .map((e) => `${e.file}: targets ${e.target}, listed under ${(sections.get(e.file) ?? ['nothing']).join(' and ')}`);
 if (misplaced.length) no(`${misplaced.length} entr(ies) missing, doubled or misplaced on the page`, misplaced);
 else ok(`${sections.size} entries listed, each once, under the version it targets`);
-const readings = entries.some((e) => e.title.startsWith(READING_PREFIX));
+const readings = entries.some((e) => READING_TITLE.test(e.title));
 if (readings && !/^### Readings owed$/m.test(page)) no('readings exist and the page has no `### Readings owed` heading - every `plan.md#readings-owed` link is dead');
 else ok(readings ? 'the `Readings owed` anchor is there' : 'no reading, so no `Readings owed` anchor is owed');
+
+// A reading keeps the severity it was filed with: `P2 - Reading owed - x` is a reading AND a P2.
+const scratch = mkdtempSync(join(tmpdir(), 'backlog-plan-'));
+try {
+  mkdirSync(join(scratch, 'docs', 'wiki', 'backlog.d'), { recursive: true });
+  writeFileSync(join(scratch, 'docs', 'wiki', 'backlog.d', 'p2-x.md'), `## P2 - Reading owed - x\n\ntarget: ${TIERS[0]}\n`);
+  const sample = collect(scratch);
+  const e = sample.entries[0];
+  const listed = render(sample.entries).includes('[x](backlog.d/p2-x.md)');
+  if (sample.problems.length || !e?.reading || e.severity !== 'P2' || !listed) {
+    no('a `P2 - Reading owed - x` entry is not a reading that keeps its P2', [JSON.stringify(e), ...sample.problems]);
+  } else ok('a `P2 - Reading owed - x` entry lands under Readings owed with its P2 kept');
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
 
 console.log('\ndocs/wiki/plan.md is generated where it is read, never committed');
 const rel = relative(ROOT, PAGE(ROOT)).split(sep).join('/');

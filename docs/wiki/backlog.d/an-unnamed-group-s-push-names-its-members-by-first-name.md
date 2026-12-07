@@ -1,4 +1,4 @@
-## Read on both phones: a push raised while the app is dead titles an unnamed group by its members' first names (owner, 2026-11-17)
+## Reading owed - Read on both phones: a push raised while the app is dead titles an unnamed group by its members' first names (owner, 2026-11-17)
 
 target: 1.9.0
 
