@@ -1045,6 +1045,41 @@ Traps found while writing this, each measured on authentik 2026.8.0:
 - **`oidc_jwks` is a cache** of the CAS's keys, refreshed from `oidc_jwks_url`, so it is left out.
   Freezing it would rewrite stale keys at every release.
 
+## WP5: the per-application gates, written disabled (2026-12-07)
+
+**What is in the tree.** `60-applications.yaml` defines the two expression policies of D15 and the groups `acces-<app>`:
+`miconnect-profile-valid` (a profile of `version` 1 with a cursus entry - a formation and an integer year - or a post) and
+`miconnect-cursus-icm` (Sky: ANY cursus of the ICM formation), and the groups `acces-sky`, `acces-canari`, `acces-jeu-bde`.
+The bindings (Sky: `cursus-icm` + `acces-sky`; Canari and Jeu BDE: `profile-valid` + their group; engine mode `any`, order
+0 and 1) are written `enabled: false`, so NOTHING is gated by them yet, and a disabled binding is invisible to the handoff
+gate (it lists enabled bindings only). MiGallery, Le Cercle and MinoWiki keep the cotisant gate, which already carries
+D15's "any valid profile" for them. The dev and local Canari applications and the Reseau console are untouched.
+
+**Proven by CI.** `libs/contracts/app-access.json` is the table both sides run: `test-consent-flow.py` (step 8, through
+`test-blueprints.sh`) runs every case through the two real policies, then through Sky's binding switched on (and restored),
+and asserts no enabled binding on the three applications; core-service's `alumni-access.spec.ts` runs `cursusIcm` of every case
+(`cursusIcmAdmits`). The handoff gate (`miconnect-reader.client.ts`, `APPLICATION_GATE_POLICIES`) now recognises Sky's
+enabled shape EXACTLY (mode `any`, `miconnect-cursus-icm`, `acces-sky`, nothing else, none negated) and re-evaluates it from the
+account's profile and groups, refusing `alumni_cotisant_required` otherwise; any other Sky shape still refuses
+`policy_bound`. `handoff-access.spec.ts` covers both. A Sky handoff therefore keeps minting through the switch-on.
+
+**The apply order - the lead's production steps, in this order, never reversed.**
+
+1. Ship this tree to dev, then production, as any blueprint release (the apply is idempotent, a dry run reports the new
+   objects). Nothing changes for anyone: the bindings are disabled.
+2. FILL `acces-sky` first. Its members are Sky's non-ICM people today: the administrators listed in Sky's `SKY_ADMIN_SUBS`
+   (those are provider-hashed ids; resolve each to its MiConnect user, Directory > Groups > `acces-sky` > Users, or one
+   `ak shell` script run by the lead). ICM students need no entry: the policy admits them. Verify one non-ICM administrator
+   and one ICM student with the application's "Check access" tab BEFORE the next step.
+3. Only then a pull request changes Sky's two bindings to `enabled: true` (the one-line change per binding). The release
+   applies it; the next core-service boot line for `site=sky` must read `gate_bindings=2` and no warn.
+4. Only after step 3 is live, a Sky pull request deletes Sky's own ICM gate (callback and `hooks.server.ts`, `SKY_ADMIN_SUBS`):
+   two copies of a rule are what D15 forbids, and deleting first would open Sky to every account.
+5. Canari's and Jeu BDE's `profile-valid` bindings stay disabled until the owner decides to gate them: a binding there gates
+   AUTHORIZATION (an account whose profile is not valid could no longer sign in at all).
+
+Undoing step 3 is the same one-line change back to `enabled: false`; Sky's code gate (until step 4) keeps holding meanwhile.
+
 ## OIDC flow
 
 Authentik acts as the OIDC **Provider**; Canari's [`core-service`](../services/core-service.md) acts as the **Relying Party**:

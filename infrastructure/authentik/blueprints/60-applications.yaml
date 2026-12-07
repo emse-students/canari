@@ -106,6 +106,8 @@ entries:
         role: !Find [authentik_rbac.role, [name, "miconnect-handoff-reader"]]
     attrs:
       name: "Sky"
+      # Explicit: the WP5 binding below is recognised by the handoff gate in mode `any` only.
+      policy_engine_mode: "any"
       provider: !Find [authentik_providers_oauth2.oauth2provider, [name, "miconnect-sky"]]
       meta_launch_url: "https://sky.emse.fr"
   # THE COTISANT GATE (D42-D43, owner 2026-11-23), on MiGallery and Le Cercle, and on MinoWiki since
@@ -206,7 +208,7 @@ entries:
   # SAME predicate as the claim (a DIRECT group whose name starts with `mino-`), so whoever the wiki
   # gives a role to can reach it; no message, so a refused person reads the gate's own. It is not a
   # copy of the gate's rule: the gate stays ONE policy for the three sites. core-service's handoff gate
-  # recognises MiGallery and Le Cercle's two-binding shape only, and would refuse MinoWiki
+  # recognises the two-binding shape of MiGallery, Le Cercle and (WP5) Sky only, and would refuse MinoWiki
   # `policy_bound` - which nothing asks, since the wiki is in no handoff registry.
   - model: authentik_policies_expression.expressionpolicy
     identifiers:
@@ -220,6 +222,92 @@ entries:
       target: !Find [authentik_policies.policybindingmodel, [application__slug, "mino-wiki"]]
       policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-mino-wiki-roles"]]
       order: 2
+  # WP5 - ACCESS TO EACH APPLICATION, DECIDED BY MICONNECT (D15; backlog.d/the-miconnect-profile-
+  # reform-wp5-is-next.md). Two expression policies and a group `acces-<app>` per application, engine
+  # mode `any`, in the shape of the cotisant gate above:
+  #   - `miconnect-profile-valid`: a profile of `version` 1 with a well-formed cursus entry (a
+  #     formation and an integer entry year) or a post - the explicit rule is run by test-consent-flow.py
+  #     from libs/contracts/app-access.json;
+  #   - `miconnect-cursus-icm` (Sky only): ANY cursus of the ICM formation - the gate Sky keeps in its
+  #     own code today, to be deleted once this binding is live and `acces-sky` is filled.
+  # THE BINDINGS BELOW ARE WRITTEN `enabled: false` (decided 2026-12-07): the policies, the groups and
+  # the binding rows exist and are proven by CI, but NOTHING is gated by them. Turning Sky's two on
+  # before `acces-sky` holds Sky's non-ICM administrators would lock them out of Sky; the apply order is
+  # in docs/wiki/infrastructure/authentik.md ("WP5: the per-application gates"). Enabling is the
+  # one-line change `enabled: true`, made by the lead after filling the group. core-service's handoff
+  # gate recognises Sky's enabled shape exactly (engine mode `any`, `miconnect-cursus-icm` and
+  # `acces-sky`, nothing else) and keeps minting for who passes it (miconnect-reader.client.ts).
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-profile-valid"
+    attrs:
+      execution_logging: false
+      expression: |-
+        profile = request.user.attributes.get("profile")
+        if isinstance(profile, dict) and profile.get("version") == 1:
+            cursus = profile.get("cursus")
+            posts = profile.get("posts")
+            # A well-formed entry: an object with a non-empty formation and an int (not bool) entry year.
+            if any(isinstance(c, dict) and isinstance(c.get("formation"), str) and c["formation"] != "" and type(c.get("promo")) is int for c in (cursus if isinstance(cursus, list) else [])):
+                return True
+            if any(post in ("EMSE", "ME", "ALUMNI") for post in (posts if isinstance(posts, list) else [])):
+                return True
+        ak_message("Ton profil MiConnect est incomplet : renseigne ton cursus ou ta fonction pour accéder à ce service.")
+        return False
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-cursus-icm"
+    attrs:
+      execution_logging: false
+      expression: |-
+        profile = request.user.attributes.get("profile")
+        profile = profile if isinstance(profile, dict) else {}
+        cursus = profile.get("cursus")
+        if any(isinstance(c, dict) and c.get("formation") == "ICM" for c in (cursus if isinstance(cursus, list) else [])):
+            return True
+        ak_message("Sky est réservé aux élèves de la formation ICM.")
+        return False
+  - model: authentik_core.group
+    identifiers:
+      name: "acces-sky"
+  - model: authentik_core.group
+    identifiers:
+      name: "acces-canari"
+  - model: authentik_core.group
+    identifiers:
+      name: "acces-jeu-bde"
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "sky"]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-cursus-icm"]]
+      order: 0
+    attrs:
+      enabled: false
+      negate: false
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "sky"]]
+      group: !Find [authentik_core.group, [name, "acces-sky"]]
+      order: 1
+    attrs:
+      enabled: false
+      negate: false
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "canari"]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-profile-valid"]]
+      order: 0
+    attrs:
+      enabled: false
+      negate: false
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "canari"]]
+      group: !Find [authentik_core.group, [name, "acces-canari"]]
+      order: 1
+    attrs:
+      enabled: false
+      negate: false
   # THE RESEAU CONSOLE (owner, 2026-11-25): the groups alone admit. Their members are the population,
   # not the configuration: an authentik administrator adds them by hand, and no apply touches the list.
   - model: authentik_core.group
@@ -251,7 +339,8 @@ entries:
       negate: false
   # JEU BDE (owner, 2026-11-30): made by hand on production on 2026-11-29 and kept, written here as it
   # runs (its provider, 50-providers.yaml). NO policy binding, as on production: every account may sign
-  # in to it. Shown on the dashboard, without a launch URL (none was set).
+  # in to it (the WP5 bindings at the end of this file are DISABLED, as Sky's). Shown on the
+  # dashboard, without a launch URL (none was set).
   - model: authentik_core.application
     identifiers:
       slug: "jeu-bde"
@@ -259,3 +348,19 @@ entries:
       name: "Jeu BDE"
       policy_engine_mode: "any"
       provider: !Find [authentik_providers_oauth2.oauth2provider, [name, "miconnect-jeu-bde"]]
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "jeu-bde"]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-profile-valid"]]
+      order: 0
+    attrs:
+      enabled: false
+      negate: false
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [application__slug, "jeu-bde"]]
+      group: !Find [authentik_core.group, [name, "acces-jeu-bde"]]
+      order: 1
+    attrs:
+      enabled: false
+      negate: false
