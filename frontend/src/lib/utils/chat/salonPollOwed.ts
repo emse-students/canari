@@ -16,6 +16,8 @@ export const OWED_SALON_POLL = 'salon-poll';
 /** Payload of an owed poll: everything its request is rebuilt from after a kill. */
 export interface SalonPollPayload {
   channelId: string;
+  /** The salon's name when the poll was made, for the notice if it is dropped later. */
+  salonName?: string;
   draft: ChannelPollDraft;
   /** The author's clock, sealed inside: both attempts carry the same poll. */
   sentAt: number;

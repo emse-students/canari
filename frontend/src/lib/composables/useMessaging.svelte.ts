@@ -2232,7 +2232,7 @@ export function useMessaging() {
       ctx.log(`[SEND] poll not queued: no open salon (${key ?? 'none'})`);
       throw new Error('no salon open for the poll');
     }
-    const outcome = await queueSalonPoll(draft, key, makeSendDeps(ctx, convo));
+    const outcome = await queueSalonPoll(draft, key, makeSendDeps(ctx, convo), convo.name);
     if (!outcome.echoed) throw new Error('the poll row could not be drawn');
     if (outcome.refusal && ctx.selectedNow() === key) ctx.setSendError(outcome.refusal);
   }

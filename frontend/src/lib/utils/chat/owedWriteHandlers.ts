@@ -14,9 +14,12 @@ import { currentUserId } from '$lib/stores/userState.svelte';
 import { createReport, ModerationApiError } from '$lib/moderation/api';
 import { whenSalonSendable, SalonNotLoadableError } from '$lib/utils/graine/salonSendGate';
 import { sendChannelEdit, sendChannelPoll, sendChannelReaction } from './channelCrypto';
+import { m } from '$lib/paraglide/messages';
+import { showToast } from '$lib/stores/toast.svelte';
 import { liveSalonSendIds } from './messaging';
 import { OWED_SALON_POLL, type SalonPollPayload } from './salonPollOwed';
 import {
+  isTerminalRefusal,
   OwedWriteNotReadyError,
   registerOwedHandler,
   type OwedHandler,
@@ -138,7 +141,25 @@ const salonPoll: OwedHandler = async (entry: OwedWrite, userId: string) => {
   }
   const p = entry.payload as SalonPollPayload;
   await awaitSalonFor(p.channelId, userId);
-  await sendChannelPoll(p.channelId, p.draft, entry.clientId, p.sentAt);
+  try {
+    await sendChannelPoll(p.channelId, p.draft, entry.clientId, p.sentAt);
+  } catch (error) {
+    if (isTerminalRefusal(error)) {
+      // No row of this page life shows it: the ledger drops the entry, so the author is told here
+      // (charter 2, the essential is never lost) with what they need to make it again.
+      console.warn(
+        `[OWED] poll ${entry.clientId.slice(0, 8)}... refused after a restart: telling the author`
+      );
+      showToast(
+        m.salon_poll_dropped_toast({
+          question: p.draft.question,
+          salon: p.salonName ?? m.salon_poll_dropped_salon_fallback(),
+        }),
+        'error'
+      );
+    }
+    throw error;
+  }
 };
 
 /** Binds every kind to its handler. Idempotent. */

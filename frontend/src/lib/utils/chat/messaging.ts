@@ -971,7 +971,8 @@ async function queueSalonSend(
 export async function queueSalonPoll(
   draft: ChannelPollDraft,
   conversationKey: string,
-  deps: SendMessageDeps
+  deps: SendMessageDeps,
+  salonName?: string
 ): Promise<{ echoed: false } | { echoed: true; refusal: string | null }> {
   const messageId = crypto.randomUUID();
   const sentAt = Date.now();
@@ -1018,7 +1019,7 @@ export async function queueSalonPoll(
   }
   salonSends.set(messageId, send);
   // Before the POST leaves: a kill from here on delivers it at the next start (same client id).
-  const payload: SalonPollPayload = { channelId, draft, sentAt };
+  const payload: SalonPollPayload = { channelId, salonName, draft, sentAt };
   oweWrite(deps.userId, { kind: OWED_SALON_POLL, target: messageId, payload, clientId: messageId });
   try {
     return { echoed: true, refusal: await deliverSalonSend(messageId, send) };

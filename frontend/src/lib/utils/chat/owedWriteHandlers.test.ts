@@ -13,7 +13,10 @@ const h = vi.hoisted(() => ({
   sendChannelReaction: vi.fn(),
   sendChannelPoll: vi.fn(),
   liveIds: new Set<string>(),
+  showToast: vi.fn(),
 }));
+
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: h.showToast }));
 
 vi.mock('$lib/utils/graine/salonSendGate', async (orig) => ({
   ...(await orig<typeof import('$lib/utils/graine/salonSendGate')>()),
@@ -27,6 +30,7 @@ vi.mock('./channelCrypto', () => ({
 // The handler asks only which sends this page life holds; the rest of the module is not its business.
 vi.mock('./messaging', () => ({ liveSalonSendIds: () => h.liveIds }));
 
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { flushOwedWrites, listOwedWrites, oweWrite, resetOwedWritesForTest } from './owedWrites';
 import { OWED_SALON_POLL } from './salonPollOwed';
 import {
@@ -47,6 +51,7 @@ beforeEach(() => {
   h.sendChannelReaction.mockReset().mockResolvedValue(undefined);
   h.sendChannelPoll.mockReset().mockResolvedValue(undefined);
   h.liveIds.clear();
+  h.showToast.mockReset();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -172,6 +177,30 @@ describe('an owed community poll', () => {
     await flushOwedWrites(USER, 'test');
     expect(h.sendChannelPoll).not.toHaveBeenCalled();
     expect(listOwedWrites(USER)).toHaveLength(1);
+  });
+
+  it('tells the author, naming the salon and the question, when a refusal after a kill drops it', async () => {
+    h.sendChannelPoll.mockRejectedValue(new ApiRefusalError(400, null, 'poll deadline passed'));
+    oweWrite(USER, {
+      kind: OWED_SALON_POLL,
+      target: 'poll-1',
+      clientId: 'poll-1',
+      payload: { channelId: 'channel_c', salonName: 'Salon Z', draft: DRAFT, sentAt: 42 },
+    });
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toEqual([]);
+    expect(h.showToast).toHaveBeenCalledTimes(1);
+    const text = String(h.showToast.mock.calls[0][0]);
+    expect(text).toContain('Q?');
+    expect(text).toContain('Salon Z');
+  });
+
+  it('says nothing while the refusal is not a verdict (a 500 keeps the entry)', async () => {
+    h.sendChannelPoll.mockRejectedValue(new ApiRefusalError(500, null, 'boom'));
+    owePoll();
+    await flushOwedWrites(USER, 'test');
+    expect(listOwedWrites(USER)).toHaveLength(1);
+    expect(h.showToast).not.toHaveBeenCalled();
   });
 
   it('is dropped, not repeated, when the salon is no longer one this account holds', async () => {

@@ -5197,6 +5197,8 @@
   "join_request_pending_badge_label": "Requests to join: {count}",
   "chat_awaiting_admission_notice": "Your request was passed on. You can write here as soon as a member adds you.",
   "chat_asked_as_new_person_notice": "A member has to add you to this conversation: your request was passed on. You can write here as soon as they have.",
+  "salon_poll_dropped_salon_fallback": "a community",
+  "salon_poll_dropped_toast": "Your poll \"{question}\" in {salon} was refused by the server and could not be sent. You can create it again.",
   "chat_admission_ended_toast": "Your request to join a conversation was not accepted, or it has expired.",
   "chat_system_conversation_deleted": "{sender} deleted this conversation.",
   "chat_system_message_deleted": "This message has been deleted.",
