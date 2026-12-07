@@ -1166,7 +1166,7 @@ while a read is inside its steps waits and is then refused. What only a device p
 source by `dismissedNotificationReplay.test.ts`): that the builder hands EVERY side effect to that
 step, that the stamps survive `extractMessagingStyleFromNotification`, and the binder calls.
 
-**Windows that remain.** The `channel_read` push carries no mark, so its cancel records none; it runs
+**Windows that remain.** The `channel_read` push carries a mark (`readAt`) since 2026-12-06 ([why](../frontend/mobile.md#a-salon-notice-goes-when-its-message-is-read-elsewhere-2026-12-06)); one without it (mark-all-as-read, an older web client) records none; it runs
 on `WS_NOTIF_LANE`, and a post still in flight is covered by the socket's own `channel.read`, which
 does. The push silent-from-self cancel (`handleMlsFrame`) cannot weigh the shade's lines: the mark is
 inside the ciphertext the service does not open, so it still removes the whole notification - the one

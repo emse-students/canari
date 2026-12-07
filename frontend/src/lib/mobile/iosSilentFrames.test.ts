@@ -62,7 +62,7 @@ describe('iOS silent frames', () => {
   it('a woken process dismisses and writes no MLS state (the allowlist)', () => {
     const frame = body('static void CanariHandleBackgroundFrame(');
     expect(frame).toContain('@"channel_read"');
-    expect(frame).toContain('CanariCancelConversationNotification(conversationId');
+    expect(frame).toContain('CanariCancelConversationNotificationUpTo(conversationId');
     for (const forbidden of [
       'CanariHandleFcmData',
       'CanariHandleMlsMessage',

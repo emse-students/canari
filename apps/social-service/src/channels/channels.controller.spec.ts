@@ -102,3 +102,27 @@ describe('ChannelsController - what a refused send tells the client', () => {
     );
   });
 });
+
+describe('ChannelsController.markRead - the instant read', () => {
+  function build() {
+    const service = { markChannelRead: jest.fn().mockResolvedValue(undefined) };
+    return { service, controller: new ChannelsController(service as never) };
+  }
+
+  it('forwards a numeric body.at to the service, with the caller lower-cased', async () => {
+    const { service, controller } = build();
+    await controller.markRead(' U1 ', 'ch1', { at: 1_700_000_000_123 });
+    expect(service.markChannelRead).toHaveBeenCalledWith('ch1', 'u1', 1_700_000_000_123);
+  });
+
+  it.each([
+    ['a string', { at: '1700000000123' }],
+    ['null', { at: null }],
+    ['an object', { at: {} }],
+    ['no body', undefined],
+  ])('ignores %s: the service is told no instant', async (_label, body) => {
+    const { service, controller } = build();
+    await controller.markRead('u1', 'ch1', body as never);
+    expect(service.markChannelRead).toHaveBeenCalledWith('ch1', 'u1', undefined);
+  });
+});

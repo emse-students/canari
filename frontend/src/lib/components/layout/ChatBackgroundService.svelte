@@ -1446,7 +1446,8 @@
       playReadTone: globalNotifs.playReadTone,
       sendSystemNotification: globalNotifs.sendSystemNotification,
       sendReactionNotification: globalNotifs.sendReactionNotification,
-      signalChannelRead: (channelId: string) => void channelService.markChannelRead(channelId),
+      signalChannelRead: (channelId: string, readAt: number) =>
+        void channelService.markChannelRead(channelId, readAt),
       onChannelWriteRefused: globalChannels.handleChannelWriteRefused,
     };
   }

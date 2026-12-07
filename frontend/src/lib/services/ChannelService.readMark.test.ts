@@ -40,3 +40,31 @@ describe('ChannelService.advanceReadMark - a salon that no longer exists', () =>
     );
   });
 });
+
+/**
+ * `markChannelRead` carries the instant of the newest message read, so the server can put it on the
+ * silent `channel_read` push and a phone can record it (a post still in flight is then refused, a
+ * newer line keeps its banner). With none, the body is empty and the push cancels the whole salon.
+ */
+describe('ChannelService.markChannelRead - the instant read travels with the signal', () => {
+  function spy(): { svc: ChannelService; fetch: ReturnType<typeof vi.fn> } {
+    const svc = new ChannelService();
+    const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 201 }));
+    (svc as unknown as { fetchWithAuth: unknown }).fetchWithAuth = fetch;
+    return { svc, fetch };
+  }
+
+  it('sends the instant as the body', async () => {
+    const { svc, fetch } = spy();
+    await svc.markChannelRead('channel_c1', 1234.9);
+    const init = fetch.mock.calls[0][1] as { method: string; body?: string };
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ at: 1234 });
+  });
+
+  it('sends no body when no instant is known', async () => {
+    const { svc, fetch } = spy();
+    await svc.markChannelRead('channel_c1');
+    expect((fetch.mock.calls[0][1] as { body?: string }).body).toBeUndefined();
+  });
+});

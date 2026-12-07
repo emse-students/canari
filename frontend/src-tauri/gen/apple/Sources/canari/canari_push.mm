@@ -1917,7 +1917,8 @@ void CanariRefreshNotificationCategories(void) {
  * background wake - the silent-frame hook - must not hand its completion back before then, or iOS
  * may suspend the process with the removal still queued.
  */
-static void CanariCancelConversationNotification(NSString *groupId, void (^_Nullable done)(void)) {
+static void CanariCancelConversationNotificationUpTo(NSString *groupId, long long readAt,
+                                                          void (^_Nullable done)(void)) {
   if (groupId.length == 0) {
     if (done != nil) {
       done();
@@ -1930,9 +1931,45 @@ static void CanariCancelConversationNotification(NSString *groupId, void (^_Null
   [center getDeliveredNotificationsWithCompletionHandler:^(
               NSArray<UNNotification *> *_Nonnull notifications) {
     NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    // A salon banner carries its `createdAt` (ms) in `userInfo`: the APNs payload spreads the push
+    // data at its root, and the extension keeps it. If NO banner of the thread has one, a stamp
+    // cannot be compared at all and keeping every banner would be worse than the old whole-thread
+    // removal: fall back to that, and SAY it - it is the visible end of a banner built without one.
+    long long effectiveReadAt = readAt;
+    if (readAt > 0) {
+      BOOL anyStamp = NO;
+      for (UNNotification *n in notifications) {
+        if (![n.request.content.threadIdentifier isEqualToString:groupId]) {
+          continue;
+        }
+        id stamp = n.request.content.userInfo[@"createdAt"];
+        if ([stamp respondsToSelector:@selector(longLongValue)] && [stamp longLongValue] > 0) {
+          anyStamp = YES;
+          break;
+        }
+      }
+      if (!anyStamp) {
+        effectiveReadAt = 0;
+        NSLog(@"[CanariPush] cancelConversationNotification group=%@ readAt=%lld but no delivered banner carries a createdAt - removing the whole thread",
+              groupId, readAt);
+      }
+    }
     for (UNNotification *n in notifications) {
       if ([n.request.content.threadIdentifier isEqualToString:groupId] ||
           [n.request.identifier isEqualToString:requestId]) {
+        // A READ UP TO `readAt` removes only what it covers (a salon's `channel_read` carries the
+        // server `createdAt`, ms, of the newest message read). A banner stamped LATER, or one
+        // carrying no stamp to compare, is kept: a lost banner for an unread message is a lost
+        // message, a banner for a read one is noise. `readAt` 0 removes the whole thread.
+        if (effectiveReadAt > 0) {
+          id stamp = n.request.content.userInfo[@"createdAt"];
+          long long at = [stamp respondsToSelector:@selector(longLongValue)] ? [stamp longLongValue] : 0;
+          if (at <= 0 || at > effectiveReadAt) {
+            NSLog(@"[CanariPush] cancelConversationNotification group=%@ kept one banner (stamp=%lld readAt=%lld)",
+                  groupId, at, readAt);
+            continue;
+          }
+        }
         [ids addObject:n.request.identifier];
       }
     }
@@ -1948,6 +1985,11 @@ static void CanariCancelConversationNotification(NSString *groupId, void (^_Null
       done();
     }
   }];
+}
+
+/** Removes the whole thread: the read-state callers that carry no mark. See the UpTo variant. */
+static void CanariCancelConversationNotification(NSString *groupId, void (^_Nullable done)(void)) {
+  CanariCancelConversationNotificationUpTo(groupId, 0, done);
 }
 
 static NSData *_Nullable CanariHttpRequest(NSString *method, NSURL *url, NSString *_Nullable secret,
@@ -5768,9 +5810,17 @@ static void CanariHandleBackgroundFrame(NSDictionary *data, void (^done)(UIBackg
       return;
     }
     NSString *conversationId = [NSString stringWithFormat:@"channel_%@", channelId];
-    NSLog(@"[CanariPush] type=channel_read - clearing notification channel=%@", channelId);
+    // `readAt` (server `createdAt`, ms) is how far the account read: only banners at or below it go.
+    // Absent (mark-all-as-read, an older web client): the whole salon, as before. An extension
+    // cannot refuse a LATER alert push without Apple's filtering entitlement, so the refusal half
+    // of the Android rule waits for it (content-free-push N1).
+    id readAtRaw = data[@"readAt"];
+    long long readAt =
+        [readAtRaw respondsToSelector:@selector(longLongValue)] ? [readAtRaw longLongValue] : 0;
+    NSLog(@"[CanariPush] type=channel_read - clearing notification channel=%@ readAt=%lld", channelId,
+          readAt);
     dispatch_async(dispatch_get_main_queue(), ^{
-      CanariCancelConversationNotification(conversationId, ^{
+      CanariCancelConversationNotificationUpTo(conversationId, readAt, ^{
         done(UIBackgroundFetchResultNewData);
       });
     });
