@@ -67,6 +67,8 @@
     title: string;
     onClose: () => void;
     onSent: () => void;
+    /** The mailbox is known unreachable (shown from the device copy): no directory lookups. */
+    unreachable?: boolean;
   }
 
   let {
@@ -78,6 +80,7 @@
     keep = false,
     from,
     title,
+    unreachable = false,
     onClose,
     onSent,
     onSettled,
@@ -298,19 +301,27 @@
       <span class="text-text-muted w-10 shrink-0 font-semibold">{m.mail_compose_from()}</span>
       <span class="text-text-main truncate">{from}</span>
     </div>
-    <MailRecipientField label={m.mail_compose_to()} id="mail-to" bind:recipients={draft.to} {api} />
+    <MailRecipientField
+      label={m.mail_compose_to()}
+      id="mail-to"
+      bind:recipients={draft.to}
+      {api}
+      {unreachable}
+    />
     {#if showCopies}
       <MailRecipientField
         label={m.mail_compose_cc()}
         id="mail-cc"
         bind:recipients={draft.cc}
         {api}
+        {unreachable}
       />
       <MailRecipientField
         label={m.mail_compose_bcc()}
         id="mail-bcc"
         bind:recipients={draft.bcc}
         {api}
+        {unreachable}
       />
     {:else}
       <div class="border-cn-border flex justify-end border-b px-4 py-1">
