@@ -179,23 +179,40 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
     }));
   }
 
-  async insertChunkSession(session: StoredSession): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO media_upload_sessions
-         (id, owner_id, retention_class, total_bytes, part_bytes, created_at, expires_at, touched,
-          budget_pending)
-       VALUES ($1::uuid, $2, $3, $4::bigint, 0, $5::bigint, $6::bigint, $7, $8)`,
-      [
-        session.id,
-        session.ownerId,
-        session.retentionClass ?? null,
-        session.totalBytes,
-        session.createdAt,
-        session.expiresAt,
-        session.touched,
-        session.budgetPending,
-      ]
-    );
+  async insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null> {
+    return this.tx(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [MEDIA_UPLOAD_SESSIONS_LOCK]);
+      // Chunk sessions are the rows with no part size; the count is the owner's open ones.
+      const { rows } = await client.query<{ open: string }>(
+        `SELECT count(*) AS open FROM media_upload_sessions
+          WHERE owner_id = $1 AND part_bytes = 0 AND completed_media_id IS NULL
+            AND expires_at > $2::bigint`,
+        [session.ownerId, now]
+      );
+      const open = Number(rows[0]?.open ?? 0);
+      if (open >= maxOpen) return { open };
+      await client.query(
+        `INSERT INTO media_upload_sessions
+           (id, owner_id, retention_class, total_bytes, part_bytes, created_at, expires_at, touched,
+            budget_pending)
+         VALUES ($1::uuid, $2, $3, $4::bigint, 0, $5::bigint, $6::bigint, $7, $8)`,
+        [
+          session.id,
+          session.ownerId,
+          session.retentionClass ?? null,
+          session.totalBytes,
+          session.createdAt,
+          session.expiresAt,
+          session.touched,
+          session.budgetPending,
+        ]
+      );
+      return null;
+    });
   }
 
   async appendChunkPart(

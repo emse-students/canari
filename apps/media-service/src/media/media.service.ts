@@ -2758,14 +2758,26 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * 3): they live while the session is open, whichever replica serves it, and the ledger section
    * that next reads them deletes them once the session is gone or completed - so nothing here
    * returns a release, and no restart has to put a reservation back.
+   *
+   * `replace` makes the reservation REPLACE whatever the session already holds, in the same ledger
+   * section: a legacy chunk session budgeted at its `complete` is reserved again by every retry,
+   * and by the takeover of a `complete` whose boot died after reserving - so a member near the cap
+   * is never refused by their own earlier row.
    */
   async reserveUploadBudget(
     retentionClass: RetentionClass | undefined,
     ownerId: string,
     bytes: number,
-    sessionId: string
+    sessionId: string,
+    replace = false
   ): Promise<void> {
     await this.meta.section(() => {
+      if (replace) {
+        const dropped = this.meta.releaseSessionReservations(sessionId);
+        this.logger.debug(
+          `upload session ${sessionId}: ${dropped} earlier reservation row(s) replaced`
+        );
+      }
       this.reserveUploadBudgets(retentionClass, ownerId, bytes, sessionId);
     }, LEDGER);
   }

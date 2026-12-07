@@ -84,12 +84,6 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const HOUR_MS = 60 * 60 * 1000;
 /** A sidecar or staging file of a build before slice 3, on the old per-replica volume. */
 const LEGACY_SESSION_FILE = /^[0-9a-f-]{36}\.(data|json|json\.tmp)$/i;
-/**
- * The per-replica directory the legacy chunk route staged into before slice 3b: a plain upload id,
- * and the `.done` memo (and its temp) that named the opener.
- */
-const LEGACY_CHUNK_DIR = path.join(process.cwd(), 'chunks_temp');
-const LEGACY_CHUNK_FILE = /^[0-9a-f-]{36}(\.done|\.done\.tmp)?$/i;
 /** The refusal the chunk routes have always answered when a session outgrows the policy. */
 const CHUNK_OVER_POLICY = 'Chunked upload exceeds 100 MB policy';
 
@@ -140,6 +134,19 @@ function endsSession<T>(err: T): T {
   return err;
 }
 
+/**
+ * Whether `err` is a daily-budget REFUSAL (the 422 of the member's bound, the 429 of the chat-reel
+ * budget): an answer about the member, as opposed to a ledger failure. Classified by the type the
+ * throw carries (an `HttpException` and its status), never by its message.
+ */
+function isBudgetRefusal(err: unknown): boolean {
+  return (
+    err instanceof HttpException &&
+    (err.getStatus() === HttpStatus.UNPROCESSABLE_ENTITY ||
+      err.getStatus() === HttpStatus.TOO_MANY_REQUESTS)
+  );
+}
+
 /** The 409 of a session another replica is completing: typed by `code`, never by its message. */
 function completingConflict(): ConflictException {
   return new ConflictException({
@@ -154,6 +161,12 @@ export class UploadSessionService implements OnModuleInit {
   private readonly logger = new Logger(UploadSessionService.name);
   private readonly ttlMs = uploadSessionTtlMs();
   private readonly maxOpenPerOwner = positiveIntEnv('MEDIA_UPLOAD_SESSION_MAX_OPEN', 4);
+  /**
+   * Open legacy chunk sessions one member may hold (each up to the 100 MB policy, so 8 bound a
+   * member's share of the shared object store at ~800 MB). More generous than the resumable cap:
+   * the current client opens one per blob over 8 MiB and releases it on failure, best effort.
+   */
+  private readonly maxOpenChunkPerOwner = positiveIntEnv('MEDIA_CHUNK_SESSION_MAX_OPEN', 8);
   /** Bytes the open sessions may declare in total: what the staging prefix may hold at once. */
   private readonly maxStagedBytes = positiveIntEnv(
     'MEDIA_UPLOAD_SESSION_MAX_STAGED_BYTES',
@@ -210,15 +223,15 @@ export class UploadSessionService implements OnModuleInit {
   }
 
   /**
-   * Empties the per-replica staging directories the builds before slice 3 and 3b wrote: their
-   * sessions are not in Postgres, no replica can serve them (their clients get a 404 and open a new
-   * session, the protocol's own path), and each sidecar or `.done` memo names its owner - kept, it
-   * would outlive an erasure that no longer looks there. Every removal failure is a WARN naming the
-   * file.
+   * Empties the per-replica staging directory the builds before slice 3 wrote: their sessions are
+   * not in Postgres, no replica can serve them (their clients get a 404 and open a new session, the
+   * protocol's own path), and each sidecar names its owner - kept, it would outlive an erasure that
+   * no longer looks there. Every removal failure is a WARN naming the file. (The legacy chunk
+   * route's `chunks_temp` has no such pass: no volume is mounted for it, so a new image always
+   * starts without it.)
    */
   async onModuleInit(): Promise<void> {
     await this.removeLegacyFiles(this.legacyDir, LEGACY_SESSION_FILE, 'resumable session');
-    await this.removeLegacyFiles(LEGACY_CHUNK_DIR, LEGACY_CHUNK_FILE, 'chunk upload');
   }
 
   /** Removes the regular files of `dir` whose names match `pattern`; never a directory, never recursive. */
@@ -958,11 +971,23 @@ export class UploadSessionService implements OnModuleInit {
       completingBoot: null,
       budgetPending: declared > 0,
     };
+    let refused: { open: number } | null;
     try {
-      await this.store.insertChunkSession(session);
+      refused = await this.store.insertChunkSession(session, this.maxOpenChunkPerOwner, now);
     } catch (err) {
       this.logger.error(`Chunk upload for ${ownerId} could not be opened: ${String(err)}`);
       throw new InternalServerErrorException('Could not open the upload session');
+    }
+    if (refused) {
+      // The same typed refusal as the resumable path (a 429 that is no verdict for the client: the
+      // upload is tried again later). Counted from the rows, whichever replica opened them.
+      this.logger.warn(
+        `Chunk upload refused for ${ownerId}: ${refused.open} chunk sessions already open (max ${this.maxOpenChunkPerOwner})`
+      );
+      throw new HttpException(
+        `Too many open chunk uploads (max ${this.maxOpenChunkPerOwner})`,
+        HttpStatus.TOO_MANY_REQUESTS
+      );
     }
     if (declared > 0) {
       // The budget AFTER the row, as `init`: the reservation is the session's. Refused, the row goes
@@ -1036,13 +1061,34 @@ export class UploadSessionService implements OnModuleInit {
     throw new NotFoundException('Upload session not found or expired');
   }
 
-  /** Records a stored chunk; a failure deletes its object and answers 500 (the chunk is sent again). */
+  /**
+   * Records a stored chunk; a failure answers 500 (the chunk is sent again). The object is deleted
+   * only once the row is READ and found not to name it: a failure can be a lost acknowledgement of a
+   * write that committed, and an object a committed row names is that row's, never this request's.
+   * A re-read that fails too leaves the object (logged): the session's end deletes it with the rest.
+   */
   private async recordChunk(id: string, key: string, size: number, cap: number) {
     try {
       return await this.store.appendChunkPart(id, { key, size }, cap);
     } catch (err) {
       this.logger.error(`Chunk upload ${id}: a chunk could not be recorded: ${String(err)}`);
-      await this.deleteStagedQuietly([key], `the unrecorded chunk of session ${id}`);
+      let named: boolean;
+      try {
+        const found = await this.store.get(id);
+        named = found?.parts.some((p) => p.key === key) ?? false;
+      } catch (readErr) {
+        this.logger.error(
+          `Chunk upload ${id}: the row could not be re-read, the chunk object is left for the session's end: ${String(readErr)}`
+        );
+        throw new InternalServerErrorException('Could not record the chunk');
+      }
+      if (named) {
+        this.logger.warn(
+          `Chunk upload ${id}: the record's answer was lost but the row names the chunk: its object is kept`
+        );
+      } else {
+        await this.deleteStagedQuietly([key], `the unrecorded chunk of session ${id}`);
+      }
       throw new InternalServerErrorException('Could not record the chunk');
     }
   }
@@ -1066,10 +1112,8 @@ export class UploadSessionService implements OnModuleInit {
       throw new ForbiddenException('Not your upload session');
     }
     const ended = await this.dispose(id, 'cancelled');
-    if (ended === 'ended') {
-      this.logger.log(`Chunk upload ${id} abandoned by its client (staged bytes removed)`);
-      return 'removed';
-    }
+    // `dispose` logged the end ("Upload session X cancelled"): one line, not two.
+    if (ended === 'ended') return 'removed';
     this.logger.log(`Chunk upload ${id} abandoned by its client (nothing to remove: ${ended})`);
     return 'absent';
   }
@@ -1136,12 +1180,21 @@ export class UploadSessionService implements OnModuleInit {
     let reservedHere = false;
     if (!(session.totalBytes > 0 && retentionClass === 'chat-reel')) {
       try {
-        await this.media.reserveUploadBudget(retentionClass, ownerId, total, id);
+        // `replace`: a row this session already holds (a `complete` whose boot died after reserving,
+        // or whose release failed) is dropped in the same ledger section, so the bytes count ONCE
+        // and a member near the cap is never refused by their own earlier reservation.
+        await this.media.reserveUploadBudget(retentionClass, ownerId, total, id, true);
         reservedHere = true;
       } catch (err) {
-        // The member is over their daily budget: the staged bytes are of no use to anyone.
-        this.logger.warn(`Chunk upload ${id}: its budget was refused at assembly, ended`);
-        throw endsSession(err);
+        if (isBudgetRefusal(err)) {
+          // The member is over a daily budget: the staged bytes are of no use to anyone.
+          this.logger.warn(`Chunk upload ${id}: its budget was refused at assembly, ended`);
+          throw endsSession(err);
+        }
+        // A failure of the ledger itself says nothing about the member: the session stays open and
+        // the retried `complete` reserves again.
+        this.logger.error(`Chunk upload ${id}: its budget could not be reserved: ${String(err)}`);
+        throw err;
       }
     }
     try {
@@ -1164,8 +1217,8 @@ export class UploadSessionService implements OnModuleInit {
         this.logger.error(`Chunk upload ${id}: the store refused ${mediaId}: ${String(err)}`);
         throw new InternalServerErrorException('Could not store the upload');
       }
-      // The registration hands the session's reservation over in its own section. `openedAt` is not
-      // passed: this route has always judged an erased owner on the token's mint alone.
+      // The registration hands the session's reservation over in its own section. The session's
+      // durable `createdAt` is its opening, so an erasure recorded after it refuses the object.
       await this.media.registerUpload(
         mediaId,
         ownerId,
@@ -1174,15 +1227,16 @@ export class UploadSessionService implements OnModuleInit {
         () => {},
         stamp,
         issuedAt,
-        undefined,
+        session.createdAt,
         id
       );
       reservedHere = false;
       return await this.finishChunks(id, session, parts, mediaId, total);
     } finally {
       if (reservedHere) {
-        // Failed with the session still open: what was reserved here goes back, the retry reserves
-        // again - never twice.
+        // Failed with the session still open: what was reserved here goes back. A failure of THIS
+        // release is only logged - the retry (or a takeover after a death) replaces the row, never
+        // adds to it ({@link MediaService.reserveUploadBudget} `replace`).
         await this.media
           .releaseSessionBudget(id)
           .catch((err) =>

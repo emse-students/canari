@@ -444,9 +444,7 @@ export class MediaController {
       MAX_BYTES,
       issuedAt
     );
-    this.logger.log(
-      `Initialized chunked upload: ${uploadId} (retention=${retentionClass ?? 'unclassified'})`
-    );
+    // The service logs the opening (one line); the controller adds none.
     return { uploadId };
   }
 
@@ -503,9 +501,7 @@ export class MediaController {
       retentionClass,
       issuedAt
     );
-    this.logger.log(
-      `Completed chunked upload: ${id} -> ${mediaId} (retention=${retentionClass ?? 'unclassified'})`
-    );
+    // The service logs the completion (one line); the controller adds none.
     return { mediaId };
   }
 

@@ -1720,19 +1720,35 @@ slice 3's, reused (`UploadSessionService.chunkInit`, `chunkAppend`, `chunkAbort`
 - **Budget.** A `chat-reel` declares `totalBytes` at init, and its reservation is the session's ledger rows
   from then on (appends are capped to it, a larger one ends the session with the 413). Every other session is
   budgeted at `complete`, with the size it really staged, under the session id, handed over inside
-  `registerUpload`'s section like a resumable one; an assembly that fails with the session still open gives
-  that reservation back, the retry reserves again - never twice. A `complete` refused for good (a size over
-  the policy, a daily budget, an erased owner) ends the session: its chunks, its row and its reservation.
+  `registerUpload`'s section like a resumable one. The reservation REPLACES the session's earlier ledger
+  rows in the same ledger section (`reserveUploadBudget(..., replace)`): a row owned by a session outlives
+  the boot that wrote it, so after a takeover by another replica, or a failed give-back, a plain reserve
+  would count the same bytes twice and refuse a member near the cap. A `complete` refused for good by a
+  budget (the 422 or the 429 budget refusals, classified by type) or by the policy (a size, an erased owner)
+  ends the session: its chunks, its row and its reservation; any other failure of the reservation (a
+  transient database error) leaves the session open and its chunks in place.
+- **Open sessions are capped per member** from durable state: `MEDIA_CHUNK_SESSION_MAX_OPEN` (default 8,
+  about 800 MB of staging per member at the 100 MB blob size), counted under the sessions advisory lock so
+  two replicas cannot both pass it, refused with a 429 at init. The current client opens one at a time
+  and restarts under a new id, so it survives the refusal.
 - **Concurrency.** A `complete` running in this process is awaited and answers the same id; one claimed by
   ANOTHER live boot is the typed 409 (`UPLOAD_COMPLETING`), as is a chunk arriving meanwhile (its object
-  deleted). A claim by a dead boot is taken over by fact, never by clock.
+  deleted). A claim by a dead boot is taken over by fact, never by clock. The rare case where the claim is
+  not taken over at once is a dead host whose database connection still holds the advisory lock until
+  keepalive ends; `media.ts` (`completeChunkedUpload`) re-asks the SAME upload id on that 409, like the
+  resumable client.
+- **A lost acknowledgement** (the chunk's record fails after its object was stored) re-reads the row before
+  deleting the object: it is deleted only when no committed row names it.
+- **Rollback.** The build of slice 3 (before this one) has a `judgeCaps` that does not skip `part_bytes = 0`
+  rows, so it counts chunk sessions as resumable ones; rolling back with chunk sessions open can make it
+  refuse new resumable uploads until they expire (24 h). No code change; migration 004 stays (additive).
 - **The abort** is idempotent and owner-checked as before (`removed` / `absent`, 403 for another member); a
   session a replica completes right now is left to that `complete` and answered `absent`.
 - **No timer cleans abandoned chunks.** An abandoned upload is a row whose window passed: the next init or
   the sweep ends it by that fact and deletes its chunks by prefix.
-- **At boot**, a replica removes the old per-replica `chunks_temp` files (the staged bytes and `.done` memos of
-  a build before this slice, as slice 3 does for its sessions' sidecars). A chunk upload in flight across the
-  first deploy answers its next chunk with 404 and the client restarts it under a new id.
+- **No boot cleanup of `chunks_temp`**: no volume is mounted there, so nothing survives a deploy to remove.
+  A chunk upload in flight across the first deploy fails (the client never retries a chunk) and the next
+  attempt restarts under a new id.
 
 Proven by `upload-session.service.spec.ts` ("the legacy chunk routes": two replicas and a third completing,
 a chunk whose record failed, the memo, the 409, expiry by sweep and by the lazy check, abort, owners, the cap,

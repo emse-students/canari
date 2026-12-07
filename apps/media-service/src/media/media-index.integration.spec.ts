@@ -1048,23 +1048,53 @@ maybe('the media index on PostgreSQL', () => {
 
   // --- Slice 3b: the legacy chunk sessions (migration 004) ---
 
+  it('two replicas opening chunk sessions at once never pass the per-member cap together', async () => {
+    await truncate();
+    const one = await replica();
+    const two = await replica();
+    const now = Date.now();
+    const open = (i: number) =>
+      (i % 2 ? two : one).sessions.insertChunkSession(
+        {
+          id: randomUUID(),
+          ownerId: 'alice',
+          totalBytes: 0,
+          partBytes: 0,
+          createdAt: now,
+          expiresAt: now + 86_400_000,
+          touched: true,
+          completingBoot: null,
+          budgetPending: false,
+        },
+        3,
+        now
+      );
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => open(i)));
+    expect(results.filter((r) => r === null)).toHaveLength(3);
+    expect(results.filter((r) => r !== null)).toHaveLength(5);
+  });
+
   it('two replicas appending chunks at once get distinct, gap-free indexes under the row lock', async () => {
     await truncate();
     const one = await replica();
     const two = await replica();
     const id = randomUUID();
     const now = Date.now();
-    await one.sessions.insertChunkSession({
-      id,
-      ownerId: 'alice',
-      totalBytes: 0,
-      partBytes: 0,
-      createdAt: now,
-      expiresAt: now + 86_400_000,
-      touched: true,
-      completingBoot: null,
-      budgetPending: false,
-    });
+    await one.sessions.insertChunkSession(
+      {
+        id,
+        ownerId: 'alice',
+        totalBytes: 0,
+        partBytes: 0,
+        createdAt: now,
+        expiresAt: now + 86_400_000,
+        touched: true,
+        completingBoot: null,
+        budgetPending: false,
+      },
+      8,
+      now
+    );
     const results = await Promise.all(
       Array.from({ length: 8 }, (_, i) =>
         (i % 2 ? two : one).sessions.appendChunkPart(

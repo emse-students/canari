@@ -1704,6 +1704,180 @@ describe('the legacy chunk routes', () => {
     for (let i = 0; i < 6; i++) await init(r);
     await expect(open(r, 'alice', 2000)).resolves.toBeDefined();
   });
+
+  /** The bytes the member's `member-upload` ledger rows hold, as any replica's next section reads them. */
+  const memberHeld = async (r: Rig, owner = 'alice') =>
+    r.meta.section(
+      () =>
+        r.meta.ledgerRows('member-upload', erasedOwnerKey(owner)).reduce((n, x) => n + x.bytes, 0),
+      { ledger: true }
+    );
+  /** The member's day, filled to `left` bytes below the 2 GiB cap by a session of its own. */
+  const fillDay = async (r: Rig, left: number) => {
+    const filler = await init(r);
+    await r.meta.section(
+      () => {
+        r.meta.reserve(
+          'member-upload',
+          erasedOwnerKey('alice'),
+          2 * 1024 * 1024 * 1024 - left,
+          null,
+          filler
+        );
+      },
+      { ledger: true }
+    );
+    return filler;
+  };
+
+  it('a complete whose boot died after reserving is finished by another replica, near the cap, without a second charge', async () => {
+    const one = rig();
+    await fillDay(one, 150);
+    const id = await init(one);
+    await append(one, id, chunkOf(100));
+    // The first replica reserves its 100 bytes, enters the store and dies there for good.
+    const g = gateStore(one);
+    void complete(one, id).catch(() => undefined);
+    await g.inside;
+    expect(await memberHeld(one)).toBe(2 * 1024 * 1024 * 1024 - 150 + 100);
+    // The dead boot's call stays suspended on the old gate for good; later callers pass.
+    one.store.gate.held = null;
+    const two = replicaOf(one, true);
+    // Counted twice, 100 + 100 would be 50 over the cap: the member's own row must not refuse them.
+    const mediaId = await complete(two, id);
+    expect(two.registered).toEqual([{ id: mediaId, size: 100 }]);
+    expect(two.stored.map((x) => x.id)).toEqual([mediaId]);
+    expect(await memberHeld(two)).toBe(2 * 1024 * 1024 * 1024 - 150);
+  });
+
+  it('a complete claimed by a dead boot is taken over by fact, into the media id it had chosen', async () => {
+    const one = rig();
+    const id = await init(one);
+    await append(one, id, chunkOf(40, 1));
+    await append(one, id, chunkOf(60, 2));
+    const g = gateStore(one);
+    void complete(one, id).catch(() => undefined);
+    await g.inside;
+    const chosen = row(one, id).intendedMediaId;
+    expect(chosen).toBeDefined();
+    // While the first boot lives, the claim holds: the typed 409 for a second replica.
+    await expect(complete(replicaOf(one), id)).rejects.toThrow(ConflictException);
+    one.store.gate.held = null;
+    const two = replicaOf(one, true);
+    const mediaId = await complete(two, id);
+    expect(mediaId).toBe(chosen);
+    expect(two.stored).toEqual([
+      { id: mediaId, bytes: Buffer.concat([chunkOf(40, 1), chunkOf(60, 2)]) },
+    ]);
+    expect(two.staged).toEqual([]);
+    expect(row(two, id).completed?.mediaId).toBe(mediaId);
+  });
+
+  it('a ledger failure at complete is not a budget refusal: the session and its chunks stay for the retry', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const real = r.media.reserveUploadBudget.bind(r.media);
+    let fail = true;
+    r.media.reserveUploadBudget = (async (...args: Parameters<typeof real>) => {
+      if (fail) throw new Error('ledger down');
+      return real(...args);
+    }) as never;
+    await expect(complete(r, id)).rejects.toThrow('ledger down');
+    expect(r.backend.sessions.sessions.has(id)).toBe(true);
+    expect(r.staged).toHaveLength(1);
+    fail = false;
+    await expect(complete(r, id)).resolves.toBeDefined();
+  });
+
+  it('a budget refusal at complete (422) ends the session for good, chunks deleted', async () => {
+    const r = rig();
+    await fillDay(r, 50);
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const err = await complete(r, id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpException);
+    expect((err as HttpException).getStatus()).toBe(422);
+    expect(r.backend.sessions.sessions.has(id)).toBe(false);
+    expect(r.staged).toEqual([]);
+  });
+
+  it("the registration is told the session's own opening date", async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const real = r.media.registerUpload.bind(r.media);
+    const seen: unknown[] = [];
+    r.media.registerUpload = (async (...a: Parameters<typeof real>) => {
+      seen.push(a[7]);
+      return real(...a);
+    }) as never;
+    await complete(r, id);
+    expect(seen).toEqual([row(r, id).createdAt]);
+  });
+
+  it('a chunk whose record was written but whose answer was lost keeps its object', async () => {
+    const r = rig();
+    const id = await init(r);
+    const sessions = r.backend.sessions;
+    const real = sessions.appendChunkPart.bind(sessions);
+    sessions.appendChunkPart = (async (...args: Parameters<typeof real>) => {
+      await real(...args);
+      throw new Error('connection reset after commit');
+    }) as never;
+    await expect(append(r, id, chunkOf(100))).rejects.toThrow(HttpException);
+    // The committed row names the object: deleting it would leave a chunk that cannot be read.
+    expect(r.staged).toHaveLength(1);
+    sessions.appendChunkPart = real as never;
+    expect(await complete(r, id)).toBeDefined();
+    expect(r.stored[0].bytes).toHaveLength(100);
+  });
+
+  it('a chunk whose record failed and whose row cannot be re-read keeps its object and says so', async () => {
+    const r = rig();
+    const id = await init(r);
+    const sessions = r.backend.sessions;
+    const realGet = sessions.get.bind(sessions);
+    let down = false;
+    sessions.appendChunkPart = (async () => {
+      down = true;
+      throw new Error('db down');
+    }) as never;
+    sessions.get = (async (...args: Parameters<typeof realGet>) => {
+      if (down) throw new Error('db still down');
+      return realGet(...args);
+    }) as never;
+    await expect(append(r, id, chunkOf(100))).rejects.toThrow(HttpException);
+    expect(r.staged).toHaveLength(1);
+    expect(r.errored.some((e) => e.includes('could not be re-read'))).toBe(true);
+  });
+
+  it("a member's open chunk sessions are capped from the rows, across replicas, with the 429 of the resumable path", async () => {
+    const one = rig();
+    const two = replicaOf(one);
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push(await init(i % 2 ? two : one));
+    const err = await init(one).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpException);
+    expect((err as HttpException).getStatus()).toBe(429);
+    expect(one.backend.sessions.sessions.size).toBe(8);
+    // Another member is not held by it, and an abandoned session frees its slot.
+    await expect(init(two, 'bob')).resolves.toBeDefined();
+    await one.svc.chunkAbort('alice', ids[0]);
+    await expect(init(two)).resolves.toBeDefined();
+  });
+
+  it('a completed or expired chunk session no longer holds a slot', async () => {
+    const r = rig();
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push(await init(r));
+    await append(r, ids[0], chunkOf(10));
+    await complete(r, ids[0]);
+    row(r, ids[1]).expiresAt = Date.now() - 1;
+    await expect(init(r)).resolves.toBeDefined();
+    await expect(init(r)).resolves.toBeDefined();
+    await expect(init(r)).rejects.toThrow(HttpException);
+  });
 });
 
 describe('the legacy chunk routes and an erased owner', () => {

@@ -182,10 +182,16 @@ export interface UploadSessionStore {
    */
   insertUnderCaps(session: StoredSession, caps: SessionCaps): Promise<CapRefusal>;
   /**
-   * Inserts a legacy chunk session's row. No cap is judged: the chunk routes never had one, and a
-   * chunk session is not counted against the resumable sessions' either ({@link judgeCaps}).
+   * Inserts a legacy chunk session's row if its owner has fewer than `maxOpen` chunk sessions open
+   * at `now`, judged and written under ONE lock (two `init`s on two replicas never both pass).
+   * Chunk sessions are counted among themselves only, never against the resumable sessions'
+   * ({@link judgeCaps}). Returns the refusal (how many were open), or null once inserted.
    */
-  insertChunkSession(session: StoredSession): Promise<void>;
+  insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null>;
   /**
    * Appends one chunk whose object is fully written to a chunk session, as the NEXT part: the index
    * is assigned here, under the row lock, so the order is the arbiter's, never the client's.
@@ -257,6 +263,21 @@ export function judgeCaps(
   return null;
 }
 
+/** How many chunk sessions `ownerId` has open at `now` (not completed, inside their window). */
+export function countOpenChunkSessions(
+  rows: Iterable<StoredSession>,
+  ownerId: string,
+  now: number
+): number {
+  let open = 0;
+  for (const s of rows) {
+    if (!isChunkSession(s) || s.ownerId !== ownerId) continue;
+    if (s.completed || s.expiresAt <= now) continue;
+    open += 1;
+  }
+  return open;
+}
+
 /**
  * The sessions in memory, for the specs: the semantics of the Postgres store, each call one
  * synchronous run (what the row lock gives the real one). `isLive` is the liveness of a boot - the
@@ -290,9 +311,16 @@ export class MemoryUploadSessionStore implements UploadSessionStore {
     return null;
   }
 
-  async insertChunkSession(session: StoredSession): Promise<void> {
+  async insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null> {
+    const open = countOpenChunkSessions(this.sessions.values(), session.ownerId, now);
+    if (open >= maxOpen) return { open };
     this.sessions.set(session.id, { ...session });
     this.parts.set(session.id, new Map());
+    return null;
   }
 
   async appendChunkPart(
