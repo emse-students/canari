@@ -21,6 +21,15 @@ import kotlin.collections.Map
 class RustWebView(context: Context, val initScripts: Array<String>, val id: String): WebView(context) {
     val isDocumentStartScriptEnabled: Boolean
 
+    /**
+     * Set by [destroy], never cleared. CANARI PATCH: a message the page posted just before its WebView
+     * was destroyed (an activity recreated by a text-size change) still reaches [Ipc]'s listener
+     * afterwards, and asking Chromium for the URL of a destroyed WebView logs a `cr_AwContents`
+     * stack and answers nothing (Mi 9T, 2026-12-07). [Ipc] reads this and drops such a message.
+     */
+    @Volatile var isDestroyed = false
+        private set
+
     init {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -39,6 +48,12 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
         }
 
         
+    }
+
+    // CANARI PATCH: records the destroy for [isDestroyed] (read by Ipc.kt), then delegates.
+    override fun destroy() {
+        isDestroyed = true
+        super.destroy()
     }
 
     fun loadUrlMainThread(url: String) {

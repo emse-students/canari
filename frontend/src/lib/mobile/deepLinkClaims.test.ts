@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createDeepLinkClaims } from './deepLinkClaims';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { NATIVE_BRIDGE_NAME, createDeepLinkClaims } from './deepLinkClaims';
 
 /** A `Storage` good enough for these tests, with a switch to make every access throw. */
 function fakeStorage(): Storage & { denied: boolean; raw: Map<string, string> } {
@@ -83,10 +86,19 @@ describe('deepLinkClaims', () => {
   });
 
   describe('the process-scoped claim of an Android activity that was recreated', () => {
-    /** A native claim: a Set that outlives every fake WebView below, as the process does. */
+    /**
+     * A native claim that outlives every fake WebView below, as the process does, and models
+     * `LaunchUrlClaim`: it remembers the LAST url only (the plugin's `currentUrl` is one value too).
+     */
     function nativeClaim() {
-      const seen = new Set<string>();
-      return { seen, claim: (url: string) => !seen.has(url) && !!seen.add(url) };
+      let last: string | null = null;
+      return {
+        claim: (url: string) => {
+          if (url === last) return false;
+          last = url;
+          return true;
+        },
+      };
     }
     const CALLBACK = 'fr.emse.canari://callback?code=spent&state=s';
 
@@ -105,6 +117,47 @@ describe('deepLinkClaims', () => {
       const second = createDeepLinkClaims(fakeStorage(), () => bridge);
       expect(second.claim(URL_A)).toBe(true);
       expect(createDeepLinkClaims(fakeStorage(), () => bridge).claim(URL_A)).toBe(false);
+    });
+
+    it('A, then B, then A in a new WebView: A is a new event, as in LaunchUrlClaim (last URL only)', () => {
+      const bridge = nativeClaim();
+      const first = createDeepLinkClaims(fakeStorage(), () => bridge);
+      expect(first.claim(URL_A)).toBe(true);
+      expect(first.claim(CALLBACK)).toBe(true);
+      // The plugin now answers CALLBACK, never A again; were A handed in, it is a new link.
+      expect(createDeepLinkClaims(fakeStorage(), () => bridge).claim(URL_A)).toBe(true);
+    });
+
+    it('accuses a missing bridge on Android, once, and says nothing elsewhere', () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const android = createDeepLinkClaims(
+        fakeStorage(),
+        () => null,
+        () => true
+      );
+      expect(android.claim(URL_A)).toBe(true);
+      expect(android.claim(CALLBACK)).toBe(true);
+      expect(error).toHaveBeenCalledTimes(1);
+      error.mockClear();
+      const elsewhere = createDeepLinkClaims(
+        fakeStorage(),
+        () => null,
+        () => false
+      );
+      expect(elsewhere.claim(URL_A)).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('uses the very name MainActivity registers the bridge under', () => {
+      const kotlin = readFileSync(
+        resolve(
+          __dirname,
+          '../../../src-tauri/gen/android/app/src/main/java/fr/emse/canari/MainActivity.kt'
+        ),
+        'utf8'
+      );
+      expect(kotlin).toContain(`addJavascriptInterface(DeepLinkBridge(), "${NATIVE_BRIDGE_NAME}")`);
     });
 
     it('accuses a bridge that throws and falls back to the WebView-local claim', () => {

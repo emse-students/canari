@@ -34,6 +34,8 @@
  * everywhere else (iOS and desktop never recreate the WebView under a running process).
  */
 
+import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+
 const STORAGE_KEY = 'canari:deeplink:handled';
 
 /**
@@ -52,6 +54,13 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+/**
+ * The name `MainActivity` registers the bridge under (`addJavascriptInterface(DeepLinkBridge(), ...)`).
+ * `deepLinkClaims.test.ts` pairs it with the Kotlin text: a rename on one side only would turn every
+ * recreated activity back into a replay, silently.
+ */
+export const NATIVE_BRIDGE_NAME = 'canariDeepLink';
+
 /** The Android bridge (`MainActivity.DeepLinkBridge`): the claim a process keeps across WebViews. */
 export interface NativeLaunchClaim {
   claim(url: string): boolean;
@@ -59,7 +68,7 @@ export interface NativeLaunchClaim {
 
 /** The bridge when this WebView has one (Android), else null. */
 function nativeLaunchClaim(): NativeLaunchClaim | null {
-  const bridge = (globalThis as { canariDeepLink?: NativeLaunchClaim }).canariDeepLink;
+  const bridge = (globalThis as Record<string, NativeLaunchClaim | undefined>)[NATIVE_BRIDGE_NAME];
   return bridge && typeof bridge.claim === 'function' ? bridge : null;
 }
 
@@ -81,9 +90,11 @@ export interface DeepLinkClaims {
  */
 export function createDeepLinkClaims(
   store: Storage | null = safeSessionStorage(),
-  native: () => NativeLaunchClaim | null = nativeLaunchClaim
+  native: () => NativeLaunchClaim | null = nativeLaunchClaim,
+  onAndroid: () => boolean = isAndroidTauriRuntime
 ): DeepLinkClaims {
   let memo: string | null = null;
+  let accusedMissingBridge = false;
 
   const read = (): string | null => {
     if (memo !== null) return memo;
@@ -108,6 +119,15 @@ export function createDeepLinkClaims(
       // the local guard above already decided, and a replay is the lesser harm than a lost link.
       try {
         const bridge = native();
+        if (!bridge && onAndroid() && !accusedMissingBridge) {
+          // On Android the bridge is registered by the activity for every WebView it creates, so its
+          // absence is the primary path failing (a renamed bridge, a WebView made elsewhere), not a
+          // normal case: say so, once per claim store, and fall back to this WebView's claim.
+          accusedMissingBridge = true;
+          console.error(
+            `[deeplink] Android without the ${NATIVE_BRIDGE_NAME} bridge: a recreated activity will replay its launch URL`
+          );
+        }
         if (bridge && !bridge.claim(url)) {
           console.log(
             '[deeplink] launch URL already acted on earlier in this process (the activity was recreated), ignoring the replay'

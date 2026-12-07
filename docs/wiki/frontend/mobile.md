@@ -1526,7 +1526,7 @@ in `deepLinkClaims.ts` lived in `sessionStorage`, which is EMPTY in the new WebV
 callback URL was claimed again, `goto`'d, and its exchange failed on a spent state. Not the cause: the
 activity intent (`MAIN`), WebView state restore, history (the callback page already uses `replace`).
 
-**Fix, two halves, no timer.**
+**Fix, three parts, no timer.**
 
 - **The claim has the lifetime of what it guards.** `MainActivity` holds one `LaunchUrlClaim` in its
   companion (process lifetime, pure Kotlin, JVM-tested) exposed as `window.canariDeepLink.claim(url)`;
@@ -1543,7 +1543,7 @@ activity intent (`MAIN`), WebView state restore, history (the callback page alre
   `.github/scripts/tests/wry-ipc-destroyed-webview.test.mjs`.
 
 **Why `fontScale|density` stay OUT of `configChanges`.** Declaring them would only hide the recreation
-for these two settings; any other recreation (locale, night mode on some OEMs, process death with
+for these two settings; any other recreation (locale, process death with
 restore) would replay the same way. And a declared change means the app must re-layout itself, which
 Compose-less WebView text scaling already does through the system. The defect was the replay, so the
 replay is fixed where it starts.

@@ -48,6 +48,7 @@ class RustWebView(context: Context, val initScripts: Array<String>, val id: Stri
         {{class-init}}
     }
 
+    // CANARI PATCH: records the destroy for [isDestroyed] (read by Ipc.kt), then delegates.
     override fun destroy() {
         isDestroyed = true
         super.destroy()

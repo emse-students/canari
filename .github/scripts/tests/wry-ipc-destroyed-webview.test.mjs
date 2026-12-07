@@ -46,5 +46,28 @@ check(
   'body?.let { m -> val url = requestUrl(sourceOrigin, isMainFrame) }'
 );
 
+// The tracked generated copies are what an Android build compiles until build.rs rewrites them from the
+// patched templates: a copy without the hunks ships the bug (as android-keyboard-media-hook.test.mjs does
+// for the keyboard hook).
+const GENERATED = join(ROOT, 'frontend', 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'java', 'fr', 'emse', 'canari', 'generated');
+const genIpc = readFileSync(join(GENERATED, 'Ipc.kt'), 'utf8');
+const genWebview = readFileSync(join(GENERATED, 'RustWebView.kt'), 'utf8');
+check(
+  'the generated RustWebView.kt carries the destroy() record',
+  (s) => /override fun destroy\(\)\s*\{\s*isDestroyed = true\s*super\.destroy\(\)/.test(s),
+  genWebview,
+  'class RustWebView { fun loadUrlMainThread(url: String) {} }'
+);
+check(
+  'the generated Ipc.kt carries the guard before requestUrl',
+  (s) => {
+    const guard = s.indexOf('webView.isDestroyed');
+    const read = s.indexOf('requestUrl(sourceOrigin, isMainFrame)');
+    return guard !== -1 && read > guard;
+  },
+  genIpc,
+  'body?.let { m -> val url = requestUrl(sourceOrigin, isMainFrame) }'
+);
+
 console.log(failures === 0 ? '\nthe destroyed-WebView guard holds' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);
