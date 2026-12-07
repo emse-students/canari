@@ -3776,6 +3776,7 @@ export function useMessaging() {
         const inbound = toAdd.filter(
           (msg) => !msg.isSystem && !msg.isDeleted && !isOwnMessage(msg.senderId, ctx.userId)
         );
+        const frameOfRow = framesByRowOf(messages);
         notifyInbound(
           ctx,
           normalized,
@@ -3801,7 +3802,8 @@ export function useMessaging() {
             senderId: msg.senderId,
             at: msg.timestamp.getTime(),
             serverAt: msg.serverTimestamp ?? 0,
-            frameId: msg.frameId ?? '',
+            // The queue row this message came from: the id a wake notice announced it by.
+            frameId: frameOfRow.get(msg.id)?.[0] ?? '',
           })),
           // The banner's message is the LAST one, so its proof is the one that names the speaker.
           authorProvenIds.has(lastInbound.id),
