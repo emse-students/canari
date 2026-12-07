@@ -73,6 +73,7 @@ describe('the MLS device guard on an invitation', () => {
       save: jest.fn((x: Record<string, unknown>) => Promise.resolve(x)),
       // An admission re-checks under the removal lock that the community still has members.
       count: jest.fn().mockResolvedValue(1),
+      maximum: jest.fn().mockResolvedValue(null),
     };
     const roleRepo = {
       find: jest.fn().mockResolvedValue([{ permissions: [CHANNEL_PERMISSIONS.INVITE_MEMBERS] }]),

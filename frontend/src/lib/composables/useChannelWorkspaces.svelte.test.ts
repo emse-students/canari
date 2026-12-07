@@ -88,6 +88,7 @@ const createWorkspace = vi.fn();
 const createChannel = vi.fn();
 const renameChannel = vi.fn();
 const reorderChannels = vi.fn();
+const reorderWorkspaces = vi.fn();
 const inviteToChannel = vi.fn();
 const deleteChannel = vi.fn();
 
@@ -103,6 +104,7 @@ vi.mock('$lib/services/ChannelService', async (importOriginal) => ({
     createChannel = createChannel;
     renameChannel = renameChannel;
     reorderChannels = reorderChannels;
+    reorderWorkspaces = reorderWorkspaces;
     inviteToChannel = inviteToChannel;
     deleteChannel = deleteChannel;
     // Every listing asks the unread counts at its end; a fake without them logged a TypeError there.
@@ -294,6 +296,46 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
       ['channel_c3'],
     ]);
     expect(store.workspacesLoadError).toBeNull();
+  });
+
+  // The rail's order is the ACCOUNT's: a reorder made on another device is in the next listing.
+  it('the rail follows the order the server answers on a later listing', async () => {
+    const three = [
+      makeWorkspaceDto('ws1', 'One', 'one'),
+      makeWorkspaceDto('ws2', 'Two', 'two'),
+      makeWorkspaceDto('ws3', 'Three', 'three'),
+    ];
+    listUserWorkspaces.mockResolvedValue(three);
+    listChannels.mockResolvedValue([]);
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    expect(store.channelWorkspaces.map((ws) => ws.id)).toEqual(['one', 'two', 'three']);
+
+    listUserWorkspaces.mockResolvedValue([three[2], three[0], three[1]]);
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    expect(store.channelWorkspaces.map((ws) => ws.id)).toEqual(['three', 'one', 'two']);
+  });
+
+  it('keeps a reorder made here while the listing was in flight (the answer predates it)', async () => {
+    const two = [makeWorkspaceDto('ws1', 'One', 'one'), makeWorkspaceDto('ws2', 'Two', 'two')];
+    listUserWorkspaces.mockResolvedValue(two);
+    listChannels.mockResolvedValue([]);
+    reorderWorkspaces.mockResolvedValue(undefined);
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+
+    let answer!: (rows: WorkspaceDto[]) => void;
+    listUserWorkspaces.mockReturnValue(new Promise<WorkspaceDto[]>((r) => (answer = r)));
+    const pending = store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    await store.reorderWorkspaces([store.channelWorkspaces[1], store.channelWorkspaces[0]], ctx);
+    answer(two);
+    await pending;
+
+    expect(store.channelWorkspaces.map((ws) => ws.id)).toEqual(['two', 'one']);
+    expect(reorderWorkspaces).toHaveBeenCalledWith(['ws2', 'ws1']);
   });
 
   it('a community that fails fails the attempt only once every sibling has settled', async () => {

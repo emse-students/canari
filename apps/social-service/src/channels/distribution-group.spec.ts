@@ -97,6 +97,7 @@ describe('ChannelService - the community distribution group', () => {
       create: jest.fn((x: Record<string, unknown>) => x),
       save: jest.fn((x: Record<string, unknown>) => Promise.resolve(x)),
       delete: jest.fn(),
+      maximum: jest.fn().mockResolvedValue(null),
     };
     const departures = fakeDepartureManager(() => ({ channelRepo, memberRepo, roleRepo }));
     Object.assign(memberRepo, { manager: departures });

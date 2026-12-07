@@ -2,6 +2,7 @@ import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { slugify } from '$lib/utils/textFold';
+import { adoptServerOrder } from '$lib/utils/chat/communityOrder';
 import { conversationBeingRead } from '$lib/utils/chat/arrivalRuntime';
 import { noteSalonRowRemoved } from '$lib/utils/chat/salonRemovals';
 import {
@@ -365,6 +366,12 @@ export function useChannelWorkspaces() {
    * snapshot - stale data being refreshed, which the sidebar says - or nothing at all.
    */
   let workspacesConfirmed = $state(false);
+  /**
+   * Counts the rail reorders made on THIS device. A listing asked before a reorder answers with the
+   * order from before it, so it may adopt the server's order only if no reorder happened since the
+   * question went out: a counter, never a clock.
+   */
+  let railOrderEpoch = 0;
   /** The text last saved, so a change that does not change the snapshot writes nothing. */
   let lastSnapshotText = '';
 
@@ -440,6 +447,7 @@ export function useChannelWorkspaces() {
     // whatever order the two happen to complete in.
     const epochAtRequest = ledger.tick;
     const landingAtRequest = notifNav.landing;
+    const railOrderAtRequest = railOrderEpoch;
     const backendWorkspaces = await service.listUserWorkspaces();
     assertListingSession(session, 'the community rows');
     const validChannelConversationIds: string[] = [];
@@ -472,6 +480,24 @@ export function useChannelWorkspaces() {
       if (!workspaceId) continue;
       validWorkspaceSlugs.add(sidebarWorkspace.id);
       prepared.push({ sidebarWorkspace, workspaceId });
+    }
+
+    // THE RAIL'S ORDER IS THE ACCOUNT'S, so a reorder made on another device lands here on the next
+    // listing (app open, foreground, reconnect). A reorder made on THIS device after the question
+    // went out is newer than the answer: the answer's order is then left alone.
+    if (railOrderEpoch === railOrderAtRequest) {
+      const adopted = adoptServerOrder(
+        channelWorkspaces,
+        prepared.map((p) => p.sidebarWorkspace.id)
+      );
+      if (adopted !== channelWorkspaces) {
+        ctx.log('[WORKSPACE-LOAD] the community rail follows the order the account holds');
+        channelWorkspaces = [...adopted];
+      }
+    } else {
+      ctx.log(
+        '[WORKSPACE-LOAD] rail order kept: a reorder on this device is newer than the answer'
+      );
     }
 
     // THE SALON LISTINGS OF EVERY COMMUNITY LEAVE IN ONE REQUEST (nine communities: 27 requests
@@ -2760,6 +2786,7 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext
   ) {
     const previous = channelWorkspaces;
+    railOrderEpoch += 1;
     channelWorkspaces = newOrder;
     try {
       const orderedIds = newOrder

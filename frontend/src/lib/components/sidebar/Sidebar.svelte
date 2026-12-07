@@ -323,10 +323,9 @@
     }
   });
 
-  // Local drag-and-drop order for the community rail. Mirrors `channelWorkspaces` but is only
-  // replaced wholesale when membership actually changes (join/leave) - a mid-drag reorder must
-  // not be clobbered by the prop re-rendering with the pre-drag server order, and unrelated
-  // updates (unread counts, renamed channels) must still refresh the item data in place.
+  // The drag-and-drop copy of the community rail. Mirrors `channelWorkspaces`, which follows the
+  // account's order; it diverges only DURING a drag - a mid-drag reorder must not be clobbered by
+  // the prop re-rendering with the pre-drag order.
   let orderedWorkspaces = $state<ChannelWorkspace[]>([]);
   $effect(() => {
     const incomingIds = new Set(channelWorkspaces.map((w) => w.id));
@@ -335,9 +334,12 @@
     const sameMembership =
       incomingIds.size === currentIds.size && [...incomingIds].every((id) => currentIds.has(id));
 
-    orderedWorkspaces = sameMembership
-      ? current.map((w) => channelWorkspaces.find((iw) => iw.id === w.id) ?? w)
-      : channelWorkspaces;
+    // The order is the ACCOUNT's (the listing adopts the server's): the prop's order is followed
+    // everywhere except under a finger, where the pre-drag order of the prop must not undo the drag.
+    orderedWorkspaces =
+      sameMembership && railDragActive
+        ? current.map((w) => channelWorkspaces.find((iw) => iw.id === w.id) ?? w)
+        : channelWorkspaces;
   });
 
   /**

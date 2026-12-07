@@ -3,6 +3,7 @@ import { Repository } from 'typeorm';
 import {
   ChannelService,
   DEFAULT_CHANNEL_NAME,
+  rankMemberCommunities,
   sortChannels,
   validateChannelName,
 } from './channel.service';
@@ -213,5 +214,28 @@ describe('channel order and free-format names', () => {
       expect(() => validateChannelName('bad\u0007name')).toThrow(BadRequestException);
       expect(validateChannelName('🎉'.repeat(80))).toBe('🎉'.repeat(80));
     });
+  });
+});
+
+describe('rankMemberCommunities (the account-wide rail order)', () => {
+  const rows = [
+    { workspaceId: 'a', sortOrder: 0 },
+    { workspaceId: 'b', sortOrder: 1 },
+    { workspaceId: 'c', sortOrder: 1 },
+  ];
+  const ids = (x: { workspaceId: string }[]) => x.map((r) => r.workspaceId);
+
+  it('is idempotent: the same list twice is the same state', () => {
+    const once = rankMemberCommunities(rows, ['c', 'a', 'b']);
+    expect(rankMemberCommunities(once, ['c', 'a', 'b'])).toEqual(once);
+    expect(once.map((r) => r.sortOrder)).toEqual([0, 1, 2]);
+  });
+
+  it('ignores ids the member is not in and counts a repeated id once', () => {
+    expect(ids(rankMemberCommunities(rows, ['x', 'b', 'b']))).toEqual(['b', 'a', 'c']);
+  });
+
+  it('sends an omitted (newly joined) community to the end, ties by id', () => {
+    expect(ids(rankMemberCommunities(rows, ['c']))).toEqual(['c', 'a', 'b']);
   });
 });
