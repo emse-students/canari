@@ -16,3 +16,6 @@ list is drawn. It **passes when** B opens and stays open, the log holding `[SELE
 A... dropped - B... landing published first (from=notif-click)` and no `[SELECT] A...
 from=reload-restore`. The click is on an operating-system toast that neither the debugger protocol nor
 the harness can press, so it needs a hand on a desktop browser with notifications allowed.
+
+Run 3 also keeps the unread `carried restore ... dropped - B selected first` branch, which needs a long replay
+(tens of seconds) to be reached.
