@@ -18,6 +18,7 @@ import {
   guardRefusal,
   judgeCaps,
   type CapRefusal,
+  type ChunkOutcome,
   type ClaimOutcome,
   type PartOutcome,
   type RemoveGuard,
@@ -151,17 +152,100 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
     return null;
   }
 
+  /**
+   * The parts of a session: a resumable session's from `media_upload_session_parts`, a legacy chunk
+   * session's from `media_chunk_upload_parts` (migration 004) - a session has rows in one of them.
+   */
   private async partsOf(client: PoolClient | Pool, id: string): Promise<StoredPart[]> {
     const { rows } = await client.query<{
       part_index: number;
       object_key: string;
       head_hex: string | null;
+      size_bytes: string | null;
     }>(
-      `SELECT part_index, object_key, head_hex FROM media_upload_session_parts
-       WHERE session_id = $1::uuid ORDER BY part_index`,
+      `SELECT part_index, object_key, head_hex, NULL::bigint AS size_bytes
+         FROM media_upload_session_parts WHERE session_id = $1::uuid
+       UNION ALL
+       SELECT part_index, object_key, NULL AS head_hex, size_bytes
+         FROM media_chunk_upload_parts WHERE session_id = $1::uuid
+       ORDER BY part_index`,
       [id]
     );
-    return rows.map((r) => ({ index: r.part_index, key: r.object_key, headHex: r.head_hex }));
+    return rows.map((r) => ({
+      index: r.part_index,
+      key: r.object_key,
+      headHex: r.head_hex,
+      ...(r.size_bytes !== null ? { size: num(r.size_bytes) } : {}),
+    }));
+  }
+
+  async insertChunkSession(
+    session: StoredSession,
+    maxOpen: number,
+    now: number
+  ): Promise<{ open: number } | null> {
+    return this.tx(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [MEDIA_UPLOAD_SESSIONS_LOCK]);
+      // Chunk sessions are the rows with no part size; the count is the owner's open ones.
+      const { rows } = await client.query<{ open: string }>(
+        `SELECT count(*) AS open FROM media_upload_sessions
+          WHERE owner_id = $1 AND part_bytes = 0 AND completed_media_id IS NULL
+            AND expires_at > $2::bigint`,
+        [session.ownerId, now]
+      );
+      const open = Number(rows[0]?.open ?? 0);
+      if (open >= maxOpen) return { open };
+      await client.query(
+        `INSERT INTO media_upload_sessions
+           (id, owner_id, retention_class, total_bytes, part_bytes, created_at, expires_at, touched,
+            budget_pending)
+         VALUES ($1::uuid, $2, $3, $4::bigint, 0, $5::bigint, $6::bigint, $7, $8)`,
+        [
+          session.id,
+          session.ownerId,
+          session.retentionClass ?? null,
+          session.totalBytes,
+          session.createdAt,
+          session.expiresAt,
+          session.touched,
+          session.budgetPending,
+        ]
+      );
+      return null;
+    });
+  }
+
+  async appendChunkPart(
+    id: string,
+    chunk: { key: string; size: number },
+    capBytes: number
+  ): Promise<ChunkOutcome> {
+    return this.tx(async (client) => {
+      const row = await this.locked(client, id);
+      const why = PostgresUploadSessionStore.closedBy(row);
+      if (why) return { recorded: false, why };
+      // Under the row lock: the sum and the next index are what THIS append sees, and no other
+      // append, on any replica, interleaves with it.
+      const { rows } = await client.query<{ next: number; bytes: string }>(
+        `SELECT COALESCE(MAX(part_index) + 1, 0)::integer AS next,
+                COALESCE(SUM(size_bytes), 0)::bigint AS bytes
+         FROM media_chunk_upload_parts WHERE session_id = $1::uuid`,
+        [id]
+      );
+      const receivedBytes = num(rows[0].bytes) + chunk.size;
+      if (receivedBytes > capBytes) return { recorded: false, why: 'over-cap' };
+      // A claim of a boot that is gone is taken over: nobody is completing this session any more.
+      await client.query(
+        `UPDATE media_upload_sessions SET completing_boot = NULL, touched = true WHERE id = $1::uuid`,
+        [id]
+      );
+      await client.query(
+        `INSERT INTO media_chunk_upload_parts (session_id, part_index, object_key, size_bytes)
+         VALUES ($1::uuid, $2::integer, $3, $4::bigint)`,
+        [id, rows[0].next, chunk.key, chunk.size]
+      );
+      return { recorded: true, index: rows[0].next, receivedBytes };
+    });
   }
 
   async insertUnderCaps(session: StoredSession, caps: SessionCaps): Promise<CapRefusal> {
@@ -289,6 +373,7 @@ export class PostgresUploadSessionStore implements UploadSessionStore {
       await client.query('DELETE FROM media_upload_session_parts WHERE session_id = $1::uuid', [
         id,
       ]);
+      await client.query('DELETE FROM media_chunk_upload_parts WHERE session_id = $1::uuid', [id]);
     });
   }
 

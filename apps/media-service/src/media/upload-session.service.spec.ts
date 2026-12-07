@@ -1487,3 +1487,420 @@ describe('a single-block session (a post photo: ONE AES-GCM block, no public hea
     ).resolves.toMatchObject({ totalParts: Math.ceil(total / 1024) });
   });
 });
+
+/**
+ * THE LEGACY CHUNK ROUTES (slice 3b): `upload/chunk/init`, `upload/chunk/:id`, `.../complete` and
+ * `DELETE upload/chunk/:id`, byte-identical for the current client and staged in the object store
+ * through the session rows instead of a replica's disk. Two services over one store are two replicas.
+ */
+describe('the legacy chunk routes', () => {
+  const BIG = 1 << 20;
+  const chunkOf = (n: number, seed = 1) => Buffer.alloc(n, seed);
+  const init = (r: Rig, owner = 'alice', cls?: 'chat-reel', total?: number, max = BIG) =>
+    r.svc.chunkInit(owner, cls, total, max, undefined);
+  const append = (r: Rig, id: string, data: Buffer, owner = 'alice', max = BIG) =>
+    r.svc.chunkAppend(owner, id, data, max);
+  const complete = (r: Rig, id: string, owner = 'alice', cls?: 'chat-reel', max = BIG) =>
+    r.svc.chunkComplete(owner, id, max, cls, undefined);
+
+  it('assembles the chunks in the order they arrived, whichever replica took each one', async () => {
+    const one = rig();
+    const two = replicaOf(one);
+    const id = await init(one);
+    const a = chunkOf(300, 1);
+    const b = chunkOf(500, 2);
+    const c = chunkOf(100, 3);
+    await append(one, id, a);
+    await append(two, id, b);
+    await append(one, id, c);
+    // The `complete` lands on a THIRD replica that saw none of the chunks.
+    const three = replicaOf(one);
+    const mediaId = await complete(three, id);
+    expect(three.stored).toEqual([{ id: mediaId, bytes: Buffer.concat([a, b, c]) }]);
+    expect(three.registered).toEqual([{ id: mediaId, size: 900 }]);
+    expect(three.staged).toEqual([]);
+    expect(await reserved(three)).toBe(0);
+  });
+
+  it('a chunk whose record failed leaves no object, and its re-send leaves ONE copy', async () => {
+    const r = rig();
+    const id = await init(r);
+    const data = chunkOf(200, 9);
+    const rec = r.backend.sessions;
+    const real = rec.appendChunkPart.bind(rec);
+    let fail = true;
+    rec.appendChunkPart = (async (...args: Parameters<typeof real>) => {
+      if (fail) throw new Error('db down');
+      return real(...args);
+    }) as never;
+    await expect(append(r, id, data)).rejects.toThrow(HttpException);
+    // The object the request stored is deleted: nobody owns it.
+    expect(r.staged).toEqual([]);
+    expect(r.errored.some((e) => e.includes('could not be recorded'))).toBe(true);
+    fail = false;
+    await append(r, id, data);
+    await append(r, id, chunkOf(50, 4));
+    expect(r.staged).toHaveLength(2);
+    const mediaId = await complete(r, id);
+    expect(r.stored).toEqual([{ id: mediaId, bytes: Buffer.concat([data, chunkOf(50, 4)]) }]);
+  });
+
+  it('a repeated complete answers the same media id and stores nothing more', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const first = await complete(r, id);
+    const again = await complete(replicaOf(r), id);
+    expect(again).toBe(first);
+    expect(r.registered).toHaveLength(1);
+    expect(r.stored).toHaveLength(1);
+    await expect(complete(r, id, 'mallory')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('a complete asked while another replica assembles is the typed 409; in this process it is awaited', async () => {
+    const one = rig();
+    const two = replicaOf(one);
+    const id = await init(one);
+    await append(one, id, chunkOf(100));
+    const g = gateStore(one);
+    const running = complete(one, id);
+    await g.inside;
+    const err = await complete(two, id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect((err as HttpException).getResponse()).toMatchObject({ code: UPLOAD_COMPLETING });
+    // A chunk arriving at the other replica meanwhile is refused the same way and leaves no object.
+    const before = one.staged.length;
+    await expect(append(two, id, chunkOf(10))).rejects.toThrow(ConflictException);
+    expect(one.staged).toHaveLength(before);
+    const awaited = complete(one, id);
+    g.release();
+    expect(await awaited).toBe(await running);
+    expect(one.registered).toHaveLength(1);
+  });
+
+  it('an abandoned upload is ended by its row: expiry by the sweep, objects deleted, budget released', async () => {
+    const r = rig();
+    const id = await init(r, 'alice', 'chat-reel', 5000);
+    await append(r, id, chunkOf(1000));
+    expect(await reserved(r)).toBe(5000);
+    expect(r.staged).toHaveLength(1);
+    row(r, id).expiresAt = Date.now() - 1;
+    // Another replica's sweep ends it: the state is the row, not a timer in the replica that took it.
+    expect(await replicaOf(r).svc.sweep()).toBe(1);
+    expect(r.staged).toEqual([]);
+    expect(await reserved(r)).toBe(0);
+    await expect(append(r, id, chunkOf(1))).rejects.toThrow(NotFoundException);
+    await expect(complete(r, id)).rejects.toThrow(NotFoundException);
+  });
+
+  it('an abandoned upload is ended by the lazy expiry check as well', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(10));
+    row(r, id).expiresAt = Date.now() - 1;
+    await expect(append(r, id, chunkOf(10))).rejects.toThrow(NotFoundException);
+    await tick();
+    await tick();
+    expect(r.staged).toEqual([]);
+  });
+
+  it('abort is owner-checked and idempotent, removes the chunks, and does not see a resumable session', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(10));
+    await expect(r.svc.chunkAbort('mallory', id)).rejects.toThrow(ForbiddenException);
+    expect(r.staged).toHaveLength(1);
+    expect(await r.svc.chunkAbort('alice', id)).toBe('removed');
+    expect(r.staged).toEqual([]);
+    expect(await replicaOf(r).svc.chunkAbort('alice', id)).toBe('absent');
+    await expect(r.svc.chunkAbort('alice', '../../etc')).rejects.toThrow(BadRequestException);
+    // The two route families share a table, not a protocol.
+    const s = await open(r, 'alice', 3000);
+    expect(await r.svc.chunkAbort('alice', s.uploadId)).toBe('absent');
+    await expect(append(r, s.uploadId, chunkOf(1))).rejects.toThrow(NotFoundException);
+    await expect(r.svc.status('alice', id)).rejects.toThrow(NotFoundException);
+  });
+
+  it('append and complete are owner-checked (403) and write nothing for another member', async () => {
+    const r = rig();
+    const id = await init(r);
+    await expect(append(r, id, chunkOf(10), 'mallory')).rejects.toThrow(ForbiddenException);
+    expect(r.staged).toEqual([]);
+    await expect(complete(r, id, 'mallory')).rejects.toThrow(ForbiddenException);
+    await expect(append(r, '22222222-2222-4222-8222-222222222222', chunkOf(1))).rejects.toThrow(
+      NotFoundException
+    );
+  });
+
+  it('a session over the cap is ended and answered 413, its chunk deleted', async () => {
+    const r = rig();
+    const id = await init(r, 'alice', undefined, undefined, 100);
+    await append(r, id, chunkOf(60), 'alice', 100);
+    await expect(append(r, id, chunkOf(60), 'alice', 100)).rejects.toThrow(
+      PayloadTooLargeException
+    );
+    expect(r.staged).toEqual([]);
+    expect(r.backend.sessions.sessions.has(id)).toBe(false);
+  });
+
+  it('a chat-reel declares its total at init, reserves it, and is capped to it', async () => {
+    const r = rig();
+    await expect(init(r, 'alice', 'chat-reel')).rejects.toThrow(BadRequestException);
+    await expect(init(r, 'alice', 'chat-reel', BIG + 1)).rejects.toThrow(PayloadTooLargeException);
+    const id = await init(r, 'alice', 'chat-reel', 1000);
+    expect(await reserved(r)).toBe(1000);
+    await append(r, id, chunkOf(900));
+    await expect(append(r, id, chunkOf(200))).rejects.toThrow(PayloadTooLargeException);
+    expect(await reserved(r)).toBe(0);
+  });
+
+  it('a chat-reel over the daily budget at init opens nothing', async () => {
+    const r = rig();
+    await expect(init(r, 'alice', 'chat-reel', 200_000, 1 << 30)).rejects.toThrow(HttpException);
+    expect(r.backend.sessions.sessions.size).toBe(0);
+    expect(await reserved(r)).toBe(0);
+  });
+
+  it('an unclassified upload is budgeted at complete; a refused complete ends the session', async () => {
+    const r = rig();
+    const id = await init(r, 'alice');
+    await append(r, id, chunkOf(200));
+    await expect(complete(r, id, 'alice', undefined, 100)).rejects.toThrow(
+      PayloadTooLargeException
+    );
+    expect(r.staged).toEqual([]);
+    expect(r.backend.sessions.sessions.has(id)).toBe(false);
+    expect(r.registered).toEqual([]);
+  });
+
+  it('a store failure at complete leaves the session open and the retry stores into the same id', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    r.store.failStore.value = true;
+    await expect(complete(r, id)).rejects.toThrow(HttpException);
+    expect(r.staged).toHaveLength(1);
+    expect(row(r, id).completingBoot).toBeNull();
+    r.store.failStore.value = false;
+    const mediaId = await complete(replicaOf(r), id);
+    expect(r.stored.map((x) => x.id)).toEqual([mediaId]);
+  });
+
+  it("the erasure ends an owner's chunk sessions and leaves another member's", async () => {
+    const r = rig();
+    const a = await init(r, 'alice', 'chat-reel', 1000);
+    const b = await init(r, 'bob');
+    await append(r, a, chunkOf(100));
+    await append(r, b, chunkOf(100), 'bob');
+    expect(await r.svc.cancelAllOwnedBy('alice')).toBe(1);
+    expect(await reserved(r)).toBe(0);
+    expect(r.staged).toHaveLength(1);
+    await expect(append(r, a, chunkOf(1))).rejects.toThrow(NotFoundException);
+    await expect(append(r, b, chunkOf(1), 'bob')).resolves.toBeUndefined();
+  });
+
+  it('a chunk session does not count against the resumable open-session cap', async () => {
+    const r = rig();
+    for (let i = 0; i < 6; i++) await init(r);
+    await expect(open(r, 'alice', 2000)).resolves.toBeDefined();
+  });
+
+  /** The bytes the member's `member-upload` ledger rows hold, as any replica's next section reads them. */
+  const memberHeld = async (r: Rig, owner = 'alice') =>
+    r.meta.section(
+      () =>
+        r.meta.ledgerRows('member-upload', erasedOwnerKey(owner)).reduce((n, x) => n + x.bytes, 0),
+      { ledger: true }
+    );
+  /** The member's day, filled to `left` bytes below the 2 GiB cap by a session of its own. */
+  const fillDay = async (r: Rig, left: number) => {
+    const filler = await init(r);
+    await r.meta.section(
+      () => {
+        r.meta.reserve(
+          'member-upload',
+          erasedOwnerKey('alice'),
+          2 * 1024 * 1024 * 1024 - left,
+          null,
+          filler
+        );
+      },
+      { ledger: true }
+    );
+    return filler;
+  };
+
+  it('a complete whose boot died after reserving is finished by another replica, near the cap, without a second charge', async () => {
+    const one = rig();
+    await fillDay(one, 150);
+    const id = await init(one);
+    await append(one, id, chunkOf(100));
+    // The first replica reserves its 100 bytes, enters the store and dies there for good.
+    const g = gateStore(one);
+    void complete(one, id).catch(() => undefined);
+    await g.inside;
+    expect(await memberHeld(one)).toBe(2 * 1024 * 1024 * 1024 - 150 + 100);
+    // The dead boot's call stays suspended on the old gate for good; later callers pass.
+    one.store.gate.held = null;
+    const two = replicaOf(one, true);
+    // Counted twice, 100 + 100 would be 50 over the cap: the member's own row must not refuse them.
+    const mediaId = await complete(two, id);
+    expect(two.registered).toEqual([{ id: mediaId, size: 100 }]);
+    expect(two.stored.map((x) => x.id)).toEqual([mediaId]);
+    expect(await memberHeld(two)).toBe(2 * 1024 * 1024 * 1024 - 150);
+  });
+
+  it('a complete claimed by a dead boot is taken over by fact, into the media id it had chosen', async () => {
+    const one = rig();
+    const id = await init(one);
+    await append(one, id, chunkOf(40, 1));
+    await append(one, id, chunkOf(60, 2));
+    const g = gateStore(one);
+    void complete(one, id).catch(() => undefined);
+    await g.inside;
+    const chosen = row(one, id).intendedMediaId;
+    expect(chosen).toBeDefined();
+    // While the first boot lives, the claim holds: the typed 409 for a second replica.
+    await expect(complete(replicaOf(one), id)).rejects.toThrow(ConflictException);
+    one.store.gate.held = null;
+    const two = replicaOf(one, true);
+    const mediaId = await complete(two, id);
+    expect(mediaId).toBe(chosen);
+    expect(two.stored).toEqual([
+      { id: mediaId, bytes: Buffer.concat([chunkOf(40, 1), chunkOf(60, 2)]) },
+    ]);
+    expect(two.staged).toEqual([]);
+    expect(row(two, id).completed?.mediaId).toBe(mediaId);
+  });
+
+  it('a ledger failure at complete is not a budget refusal: the session and its chunks stay for the retry', async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const real = r.media.reserveUploadBudget.bind(r.media);
+    let fail = true;
+    r.media.reserveUploadBudget = (async (...args: Parameters<typeof real>) => {
+      if (fail) throw new Error('ledger down');
+      return real(...args);
+    }) as never;
+    await expect(complete(r, id)).rejects.toThrow('ledger down');
+    expect(r.backend.sessions.sessions.has(id)).toBe(true);
+    expect(r.staged).toHaveLength(1);
+    fail = false;
+    await expect(complete(r, id)).resolves.toBeDefined();
+  });
+
+  it('a budget refusal at complete (422) ends the session for good, chunks deleted', async () => {
+    const r = rig();
+    await fillDay(r, 50);
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const err = await complete(r, id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpException);
+    expect((err as HttpException).getStatus()).toBe(422);
+    expect(r.backend.sessions.sessions.has(id)).toBe(false);
+    expect(r.staged).toEqual([]);
+  });
+
+  it("the registration is told the session's own opening date", async () => {
+    const r = rig();
+    const id = await init(r);
+    await append(r, id, chunkOf(100));
+    const real = r.media.registerUpload.bind(r.media);
+    const seen: unknown[] = [];
+    r.media.registerUpload = (async (...a: Parameters<typeof real>) => {
+      seen.push(a[7]);
+      return real(...a);
+    }) as never;
+    await complete(r, id);
+    expect(seen).toEqual([row(r, id).createdAt]);
+  });
+
+  it('a chunk whose record was written but whose answer was lost keeps its object', async () => {
+    const r = rig();
+    const id = await init(r);
+    const sessions = r.backend.sessions;
+    const real = sessions.appendChunkPart.bind(sessions);
+    sessions.appendChunkPart = (async (...args: Parameters<typeof real>) => {
+      await real(...args);
+      throw new Error('connection reset after commit');
+    }) as never;
+    await expect(append(r, id, chunkOf(100))).rejects.toThrow(HttpException);
+    // The committed row names the object: deleting it would leave a chunk that cannot be read.
+    expect(r.staged).toHaveLength(1);
+    sessions.appendChunkPart = real as never;
+    expect(await complete(r, id)).toBeDefined();
+    expect(r.stored[0].bytes).toHaveLength(100);
+  });
+
+  it('a chunk whose record failed and whose row cannot be re-read keeps its object and says so', async () => {
+    const r = rig();
+    const id = await init(r);
+    const sessions = r.backend.sessions;
+    const realGet = sessions.get.bind(sessions);
+    let down = false;
+    sessions.appendChunkPart = (async () => {
+      down = true;
+      throw new Error('db down');
+    }) as never;
+    sessions.get = (async (...args: Parameters<typeof realGet>) => {
+      if (down) throw new Error('db still down');
+      return realGet(...args);
+    }) as never;
+    await expect(append(r, id, chunkOf(100))).rejects.toThrow(HttpException);
+    expect(r.staged).toHaveLength(1);
+    expect(r.errored.some((e) => e.includes('could not be re-read'))).toBe(true);
+  });
+
+  it("a member's open chunk sessions are capped from the rows, across replicas, with the 429 of the resumable path", async () => {
+    const one = rig();
+    const two = replicaOf(one);
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push(await init(i % 2 ? two : one));
+    const err = await init(one).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpException);
+    expect((err as HttpException).getStatus()).toBe(429);
+    expect(one.backend.sessions.sessions.size).toBe(8);
+    // Another member is not held by it, and an abandoned session frees its slot.
+    await expect(init(two, 'bob')).resolves.toBeDefined();
+    await one.svc.chunkAbort('alice', ids[0]);
+    await expect(init(two)).resolves.toBeDefined();
+  });
+
+  it('a completed or expired chunk session no longer holds a slot', async () => {
+    const r = rig();
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) ids.push(await init(r));
+    await append(r, ids[0], chunkOf(10));
+    await complete(r, ids[0]);
+    row(r, ids[1]).expiresAt = Date.now() - 1;
+    await expect(init(r)).resolves.toBeDefined();
+    await expect(init(r)).resolves.toBeDefined();
+    await expect(init(r)).rejects.toThrow(HttpException);
+  });
+});
+
+describe('the legacy chunk routes and an erased owner', () => {
+  const BIG = 1 << 20;
+  const erasedRefusal = { status: 410, response: { code: 'OWNER_ERASED' } };
+
+  it('a chunk init stages nothing, and a complete of a session opened before removes its chunks', async () => {
+    const r = rig();
+    const id = await r.svc.chunkInit('alice', undefined, undefined, BIG, undefined);
+    await r.svc.chunkAppend('alice', id, Buffer.alloc(16), BIG);
+    expect(r.staged).toHaveLength(1);
+
+    await r.media.removeAllOwnedBy('alice');
+
+    await expect(
+      r.svc.chunkInit('alice', undefined, undefined, BIG, undefined)
+    ).rejects.toMatchObject(erasedRefusal);
+    await expect(r.svc.chunkComplete('alice', id, BIG, undefined, undefined)).rejects.toMatchObject(
+      erasedRefusal
+    );
+    expect(r.staged).toEqual([]);
+    expect(r.stored).toEqual([]);
+    expect(r.registered).toEqual([]);
+    expect(r.backend.sessions.sessions.has(id)).toBe(false);
+  });
+});

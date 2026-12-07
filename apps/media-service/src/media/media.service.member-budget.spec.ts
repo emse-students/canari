@@ -28,7 +28,6 @@ type ServiceInternals = {
   meta: MediaIndex<Entry>;
   storage: Record<string, unknown>;
   logger: Record<'log' | 'debug' | 'warn' | 'error', (msg: string) => void>;
-  uploadLocks: Map<string, Promise<void>>;
 };
 
 /** The store behind each service's index: what the ledger assertions read. */
@@ -90,7 +89,6 @@ function serviceWith(items: Record<string, Entry>) {
     warn: (msg) => void warned.push(msg),
     error: () => {},
   };
-  internals.uploadLocks = new Map();
   return { service, put, warned, failPut, internals };
 }
 

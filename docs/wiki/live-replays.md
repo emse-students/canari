@@ -403,7 +403,7 @@ is `media_upload_sessions`, already "DELIBERATELY not backed up".
   and the drain of its uploads). `LiveSegmentsService` reads it through the same six calls it read
   Garage with, so the trim, the purge and its empty-listing proof, the reaper and the public read are
   unchanged; the posters (`live/<liveId>/<uuid>`) move with them.
-- **The split holds whoever writes**: `StorageService.put` and `putFileStream` REFUSE a `live/` key,
+- **The split holds whoever writes**: `StorageService.put` and `putConcatenated` REFUSE a `live/` key,
   so no path can put a segment back into the backed-up store.
 - **The old segments are drained**: at each boot media-service deletes every live segment left in
   Garage (the lives on air at the deploy - no replay can be there, the switch ships after WP-R3) and

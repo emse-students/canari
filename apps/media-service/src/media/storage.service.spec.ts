@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 /**
- * StorageService.putFileStream: the 5 MiB part size is scoped to it, and a failed streamed upload is
+ * StorageService.putConcatenated: the 5 MiB part size is scoped to it, and a failed streamed upload is
  * cleaned up. The S3 client is a stub; whether Garage accepts the multipart path is NOT proven here.
  */
 import * as fs from 'fs-extra';
@@ -64,55 +64,6 @@ describe('the two clients', () => {
     await svc.put('a', Buffer.alloc(10), 10);
     expect(clients[0].putObject).toHaveBeenCalledTimes(1);
     expect(clients[1].putObject).not.toHaveBeenCalled();
-  });
-});
-
-describe('putFileStream', () => {
-  it('streams the file through the 5 MiB client with its exact size', async () => {
-    const file = path.join(dir, 'f.bin');
-    await fs.writeFile(file, Buffer.alloc(100));
-    await new StorageService().putFileStream('obj', file, 100);
-    expect(clients[1].putObject).toHaveBeenCalledWith(
-      'canari-media',
-      'obj',
-      expect.anything(),
-      100,
-      expect.anything()
-    );
-    expect(clients[1].removeIncompleteUpload).not.toHaveBeenCalled();
-  });
-
-  it('on failure destroys the read stream, removes the incomplete upload and rethrows', async () => {
-    const file = path.join(dir, 'f.bin');
-    await fs.writeFile(file, Buffer.alloc(100));
-    const svc = quiet(new StorageService());
-    let source: { destroyed: boolean; closed: boolean } | undefined;
-    clients[1].putObject.mockImplementationOnce(
-      async (_b: string, _k: string, s: { destroyed: boolean; closed: boolean }) => {
-        source = s;
-        throw new Error('part 3 refused');
-      }
-    );
-    await expect(svc.putFileStream('obj', file, 100)).rejects.toThrow('part 3 refused');
-    expect(source?.destroyed).toBe(true);
-    while (!source?.closed) await new Promise((r) => setImmediate(r));
-    expect(clients[1].removeIncompleteUpload).toHaveBeenCalledWith('canari-media', 'obj');
-  });
-
-  it('still rethrows the ORIGINAL error when the cleanup itself fails', async () => {
-    const file = path.join(dir, 'f.bin');
-    await fs.writeFile(file, Buffer.alloc(10));
-    const svc = quiet(new StorageService());
-    let source: { closed: boolean } | undefined;
-    clients[1].putObject.mockImplementationOnce(
-      async (_b: string, _k: string, s: { closed: boolean }) => {
-        source = s;
-        throw new Error('boom');
-      }
-    );
-    clients[1].removeIncompleteUpload.mockRejectedValueOnce(new Error('abort failed'));
-    await expect(svc.putFileStream('obj', file, 10)).rejects.toThrow('boom');
-    while (!source?.closed) await new Promise((r) => setImmediate(r));
   });
 });
 
@@ -208,13 +159,15 @@ describe('putConcatenated, a destination PUT that hangs', () => {
 });
 
 describe('the live segment prefix (live replays WP-R3, D2)', () => {
-  it('is refused by put() and putFileStream(): live segments never enter the backed-up store', async () => {
+  it('is refused by put() and putConcatenated(): live segments never enter the backed-up store', async () => {
     const file = path.join(dir, 'f.bin');
     await fs.writeFile(file, Buffer.alloc(10));
     const svc = new StorageService();
     const key = 'live/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222';
     await expect(svc.put(key, Buffer.alloc(10), 10)).rejects.toThrow(/live segment store/);
-    await expect(svc.putFileStream(key, file, 10)).rejects.toThrow(/live segment store/);
+    await expect(svc.putConcatenated(key, ['upload-staging/s/0-a'], 10)).rejects.toThrow(
+      /live segment store/
+    );
     expect(clients[0].putObject).not.toHaveBeenCalled();
     expect(clients[1].putObject).not.toHaveBeenCalled();
     await svc.put('lively-but-not-a-live-key', Buffer.alloc(10), 10);
