@@ -21,6 +21,7 @@ import {
   watermarkAfterReading,
   watermarkFor,
   withOwnReadAdvanced,
+  withUndatedRowsRead,
 } from './readState';
 
 /**
@@ -841,5 +842,46 @@ describe('pillCountingPoint - the arrow counts what arrived since the reader wen
   it('never rises above the live marks', () => {
     const point = pillCountingPoint({ stamped: 0, server: 1000 }, baseline, 'c1');
     expect(point.server).toBe(1000);
+  });
+});
+
+describe('withUndatedRowsRead: a reading covers a foreign row with no server time, locally', () => {
+  const convo = (extra: Record<string, unknown> = {}) => ({
+    messages: [
+      msg('own', 995, ME, { serverTimestamp: 1000 }),
+      msg('p1', 2000), // undated foreign: bounded out of the server mark
+    ],
+    serverReadWatermarks: { [ME]: 1000 },
+    unreadCount: 1,
+    localReadSeed: null as number | null,
+    ...extra,
+  });
+
+  it('raises the seed to the row and recounts to 0, the mark untouched', () => {
+    const next = withUndatedRowsRead(convo(), ME, 2500);
+    expect(next.localReadSeed).toBe(2000);
+    expect(next.unreadCount).toBe(0);
+    expect(next.serverReadWatermarks).toEqual({ [ME]: 1000 });
+    expect(derivedUnreadCount(next, ME)).toBe(0);
+  });
+
+  it('leaves a row the server has not reached (a fast author clock) counted', () => {
+    const c = convo();
+    expect(withUndatedRowsRead(c, ME, 1500)).toBe(c);
+    expect(withUndatedRowsRead(c, ME, 0)).toBe(c);
+  });
+
+  it('never covers a dated row, a row newer than the server word, or a later message', () => {
+    const c = convo({
+      messages: [...convo().messages, msg('m3', 3000, PEER, { serverTimestamp: 3000 })],
+    });
+    const next = withUndatedRowsRead(c, ME, 2500);
+    expect(next.unreadCount).toBe(1);
+    expect(derivedUnreadCount(next, ME)).toBe(1);
+  });
+
+  it('is a no-op once covered, so a re-run costs nothing', () => {
+    const once = withUndatedRowsRead(convo(), ME, 2500);
+    expect(withUndatedRowsRead(once, ME, 2500)).toBe(once);
   });
 });
