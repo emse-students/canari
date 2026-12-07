@@ -22,6 +22,17 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The Mi 9T readings of 2026-12-07 (`1.9.0-alpha.7`): Battery Saver and Data Saver hold a wake, and the next chance delivers it
+
+The Mi 9T ran `1.9.0-alpha.7` on dev (`push_mode = wake`), signed in as a bench test account, the app in the background; the DMs came from the web seat. The cut was Wi-Fi OFF, triggered ON the phone by the first `onMessageReceived: type=wake` line (a cut from the workstation always lets the fetch win). These close items 4 and 5 of the wake-replay reading (items 1, 2, 3 and 6 passed on 2026-12-03, [below](#the-mi-9t-readings-of-2026-12-03-186-alpha1-a-wake-or-a-push-the-network-refused-the-reaction-kept-the-smoke)); the entry is deleted.
+
+| Reading | Verdict |
+| --- | --- |
+| Item 4, Battery Saver ON, on battery (`dumpsys battery unplug`, every `[PUSH_SHOW]` reads `powerSave=true`) | **PASS, and Defect B is settled: the OS withholds the network, the resolver is not at fault.** With the network up the wake fetched in 0.4 s. With the cut: `[PUSH_WAKE] no response (phase=awaiting-response): ConnectException net(restrictBackground=disabled active=false ...)`, `hold: frame held ... held=1`. Wi-Fi back and VALIDATED, the `CONNECTED` job still did not run: `dumpsys netpolicy` read `effective=BATTERY_SAVER\|APP_BACKGROUND` for the app's uid, so the OS gives a background app under Battery Saver no network at all. The next push opened FCM's allowlist window and the job ran: `replay UPGRADED ... lineWithdrawn=true`, then `replay pass source=push upgraded=1 ... stoppedAt=none`; the DM's line once. Under Battery Saver a held wake waits for the next push or for the app opening, which is the designed fallback chain. |
+| Item 5, Data Saver ON for Canari | **PASS.** The SIM is out of service, so the Wi-Fi was marked metered (`cmd netpolicy set metered-network`) to give Data Saver something to withhold (`effective=APP_BACKGROUND\|DATA_SAVER`). First wake: `no response (phase=connecting): UnknownHostException net(restrictBackground=ENABLED ...)`, held. Second wake: `W ... replay pass source=push ... kept=1 ... stoppedAt=STILL_UNREACHABLE net(restrictBackground=ENABLED active=false ...)`, `watching for the network's recovery while this process lives`, a `source=network` pass at WARN with the same stop, `held=2`. Data Saver OFF: `replay pass source=job upgraded=2 ... stoppedAt=none`, then `source=data-saver ... ended=2` for the two now gone; each DM's line once, the unmetered job cancelled once nothing was held. |
+
+The phone was restored afterwards (battery reset, Data Saver off, the Wi-Fi's metered flag back to `none`).
+
 ## The readings of 2026-12-06 (`1.9.0-alpha.5`, 100900005): native SQLite 3.54, the boot pull, the mention list, a swipe from Recents, the media sessions
 
 The Mi 9T ran `1.9.0-alpha.5` (versionCode 100900005), the iPhone 12 `1.9.0` build 100900005; the web readings are on dev.
@@ -162,7 +173,7 @@ Dev served `1.8.6-alpha.1` (`/api/version` build `dev.1d8b35c`, `push.mode = wak
 
 | Reading | Verdict |
 | --- | --- |
-| [A wake the network refused](backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md), items 1-3 | **PASS.** Visible: held, then `replay pass source=job upgraded=1 ... stoppedAt=none` at `I`, the line upgraded in place and drawn once. Silent (a reaction): `replayed=1`, nothing drawn. App opened first: `takenOverByApp`, `handBack`, `drained=1`, no line |
+| A wake the network refused, items 1-3 | **PASS.** Visible: held, then `replay pass source=job upgraded=1 ... stoppedAt=none` at `I`, the line upgraded in place and drawn once. Silent (a reaction): `replayed=1`, nothing drawn. App opened first: `takenOverByApp`, `handBack`, `drained=1`, no line |
 | The same, item 4 (the `net(...)` fragment) | **PARTIAL.** Present on every failure line; only `restrictBackground` moved with Data Saver. Battery Saver did not engage on USB power (`powerSave=false` with `low_power=1`) and `validated` reads `?` under airplane mode, so Defect B is not settled |
 | The same, item 5 (Data Saver on mobile data) | **NOT TAKEN.** No SIM in service |
 | The same, item 6 (`[PROCESS_EXIT]` once) | **PASS** in logcat across four starts; the in-app export not read |

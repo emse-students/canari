@@ -37,9 +37,8 @@ _2026-11-20: moved to 1.7.3 when 1.7.2 shipped._
 Production is on `full`. The G1-G6 table below predates the revert: where it says production is on
 `wake`, read this list instead. In order, each step owed before the next:
 
-1. **Items 4 and 5 of [the wake-replay reading](reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md)
-   read for real** on the Mi 9T: item 4 with Battery Saver ON, the phone UNPLUGGED (the diagnostics
-   `net(...)` fragment), and item 5 with Data Saver ON for Canari.
+1. ~~Items 4 and 5 of the wake-replay reading~~ **PASS 2026-12-07** on `1.9.0-alpha.7`
+   ([reading](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)).
 2. (The check on the owner's own phone is considered passed, owner 2026-12-07; the `[PUSH_WAKE] fetch` failure counts of `push_delivery_daily` over the window are still read by the lead, the query of G2.)
 3. **Then the 7-day measure: `unfetched_pct` of `message/visible` under 1 %** over 7 consecutive
    days (G6). It RESTARTS FROM ZERO: the days under `wake` before the revert count for nothing.
