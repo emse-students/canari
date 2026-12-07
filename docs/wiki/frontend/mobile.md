@@ -888,7 +888,7 @@ parameters. **On iOS the `open` handler is in every store build since `v0.18.28`
 on a RUNNING app**: from `v1.2.0` to the fix of 2026-10-14 a tap that had to launch the app opened it
 on the feed instead of the page ([below](#a-cold-start-on-the-scene-lifecycle-lost-its-link)).
 Whether Messenger, Instagram, Facebook and Threads hand a tapped `fr.emse.canari://` or an
-`intent:` to the system at all is the owner's reading ([leaving-in-app-browsers](leaving-in-app-browsers.md#4-what-the-owner-reads-on-his-phone)):
+`intent:` to the system at all is the owner's reading ([leaving-in-app-browsers](leaving-in-app-browsers.md#4-the-phone-readings-closed-by-the-owner-2026-12-07)):
 no bench phone carries a Meta app.
 
 ### How a deep link actually reaches the app - two paths, only one of them gated

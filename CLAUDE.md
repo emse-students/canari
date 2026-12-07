@@ -49,6 +49,7 @@
 - NO BLIND GREP: never run generic grep or find across the project. Check SESSION STATE first, or ask for exact paths.
 - ASK EARLY: state assumptions explicitly. If uncertain about architecture or a bug, ASK during planning. No guessing.
 - **QUESTIONS TO THE USER GO FOUR AT A TIME** (user, 2026-10-22: *"Pose moi toujours tes questions 4 par 4"*): one `AskUserQuestion` call carries up to four questions, never one at a time, never a long numbered list in prose; each has a recommended option first, and a question already answered is never asked again.
+- **A READING THAT NEEDS THE OWNER'S OWN HAND IS CONSIDERED PASSED AND DELETED, never asked again** (owner, 2026-12-07: his account, his phone, a console or dashboard click; school-mail readings excepted; P3 entries are kept, only stale ones pruned, [decisions](docs/wiki/decisions/owner-decisions-of-2026-12-07.md)).
 - ONE-OFF ACTIONS GO TO THE USER (2026-08-25): *"Pour les choses qui ne se font qu'une fois, tu peux me demander de les faire hein."* Building a tool for a single click is that waste.
 - SURGICAL EDITS: touch ONLY requested code. Map changes 1:1 to the prompt.
 - FIX, NEVER DEFER: a warning or failure you meet is yours, whether or not you caused it - "pre-existing" is not a disposition. FACE THE BLOCKAGE: fix the cause of a failing hook (`bun run format`), never stash or bypass it.

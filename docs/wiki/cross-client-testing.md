@@ -22,7 +22,7 @@ build does not carry to the next. A concurrency row is five draws and its verdic
 detections inject an inline `challenge-platform` script that our `script-src` refuses, once per
 document. `watch.mjs` `DEV_EDGE_CSP_EXCEPTION` forgives exactly that refusal, on dev only, at most one
 per document, never an app script's hash; every row that used it carries `environmentException` in
-its detail. Any other CSP refusal is dirt. It goes when the owner turns the zone's detections off.
+its detail. Any other CSP refusal is dirt. The owner declined turning the zone's detections off (2026-12-07), so the exception stays.
 
 **THE iPHONE (I1) RUNS `1.4.1-alpha.4` FROM TESTFLIGHT AND READS NO ROWS (2026-10-25)** - it is
 signed out, and nothing signs it in until the owner decides; every `+I1` row stays `pending`.
