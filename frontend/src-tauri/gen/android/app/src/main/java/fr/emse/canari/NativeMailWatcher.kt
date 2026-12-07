@@ -563,14 +563,17 @@ object NativeMailWatcher {
             if (networkCallback != null) return
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    onNetworkState(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    onNetworkState(network, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
                 }
 
                 override fun onLost(network: Network) {
-                    onNetworkState(false)
+                    networkWake.onLost(network)
                 }
             }
             try {
+                val active = cm.activeNetwork
+                networkWake.seed(active, active != null &&
+                    cm.getNetworkCapabilities(active)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
                 cm.registerDefaultNetworkCallback(cb)
                 networkCallback = cb
             } catch (e: Exception) {
@@ -583,9 +586,9 @@ object NativeMailWatcher {
      * The default network's validated state changed: records it, and wakes the pause when a validated
      * network ARRIVED (the flag, not the signal, is what a pause that has not started yet will read).
      */
-    private fun onNetworkState(validated: Boolean) {
+    private fun onNetworkState(network: Network, validated: Boolean) {
         guardedMailOp(threw("network wake")) {
-            if (!networkWake.onValidated(validated)) return@guardedMailOp
+            if (!networkWake.onState(network, validated)) return@guardedMailOp
             Log.i(TAG, "a validated network arrived")
             val run = lock.withLock { watchRun } ?: return@guardedMailOp
             run.lock.withLock { run.wake.signalAll() }
@@ -598,6 +601,7 @@ object NativeMailWatcher {
             if (watchRun != null) return
             networkCallback.also { networkCallback = null }
         } ?: return
+        networkWake.reset()
         try {
             cm.unregisterNetworkCallback(cb)
         } catch (e: Exception) {

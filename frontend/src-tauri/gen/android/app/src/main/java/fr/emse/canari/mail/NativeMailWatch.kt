@@ -360,28 +360,56 @@ fun nativeNextHighest(cursor: NativeCursor, above: List<NativeInboxItem>): Long 
  * THE NETWORK'S RETURN AS DURABLE STATE, NOT A SIGNAL (2026-12-06, owner's mail reading on the Mi 9T).
  * The wifi came back 3 ms AFTER a failed attempt and BEFORE its pause began: a bare `signalAll` on the
  * pause's condition reached nobody, and the run slept its whole 128 s backoff on a network that was
- * already up. So the callback RECORDS that a validated network arrived ([onValidated]) and the pause
+ * already up. So the callback RECORDS that a validated network arrived ([onState]) and the pause
  * READS it ([takePending]) before it waits, whichever came first.
  *
  * - Only the VALIDATED edge counts: `onAvailable` fires before the network can resolve a name
  *   (`isAndroidValidated = false` in the same log), and a retry on it fails again and lengthens the ladder.
- * - Only the edge counts, so a capability change on a network that stays validated never cuts a
- *   backoff short: the ladder stays for failures WITH a network (a server fault, a refused session).
- * - [attemptStarting] clears it: an arrival before the attempt that is about to run is already served by it.
+ * - The edge is per NETWORK HANDLE ([tracked]): the default network becoming a DIFFERENT validated one
+ *   (a wifi to cellular handover, usually with no `onLost` of the old one first) is an arrival, and so
+ *   is the same network going from unvalidated to validated. A repeated capabilities call on the
+ *   tracked network is not, so a capability change never cuts a backoff short: the ladder stays for
+ *   failures WITH a network. [onLost] clears only the tracked network, so a late loss of the OLD one
+ *   cannot clear the new one.
+ * - [attemptStarting] clears the flag: an arrival before the attempt about to run is served by it.
  *
- * Pure (no Android), held by `NativeMailWatchTest`.
+ * Pure (no Android: a handle is any object with value equality), held by `NetworkWakeTest`.
  */
 class NetworkWake {
-    private var validated = false
+    private var tracked: Any? = null
     private var pending = false
 
-    /** A callback said whether the default network is validated now; returns whether that is a new arrival. */
+    /** The state at registration (the active network's), so the first callback is not a false arrival. */
     @Synchronized
-    fun onValidated(now: Boolean): Boolean {
-        val arrived = now && !validated
-        validated = now
-        if (arrived) pending = true
-        return arrived
+    fun seed(network: Any?, validated: Boolean) {
+        tracked = if (validated) network else null
+        pending = false
+    }
+
+    /** The registration is gone: forget everything. */
+    @Synchronized
+    fun reset() {
+        tracked = null
+        pending = false
+    }
+
+    /** A callback said whether [network] is validated now; returns whether that is a new arrival. */
+    @Synchronized
+    fun onState(network: Any, validated: Boolean): Boolean {
+        if (!validated) {
+            if (tracked == network) tracked = null
+            return false
+        }
+        if (tracked == network) return false
+        tracked = network
+        pending = true
+        return true
+    }
+
+    /** [network] was lost: forgotten only when it is the tracked one. */
+    @Synchronized
+    fun onLost(network: Any) {
+        if (tracked == network) tracked = null
     }
 
     /** Whether a validated network arrived since the last attempt started; consumes the answer. */

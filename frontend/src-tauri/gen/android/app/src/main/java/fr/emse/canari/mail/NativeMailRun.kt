@@ -435,7 +435,7 @@ fun recheckCancelledLine(checked: Int, cancelled: List<Long>, summary: MailGroup
     val ids = cancelled.joinToString(",")
     val stillUnread = checked - cancelled.size
     val tail = if (summary == MailGroupSummary.CANCEL) {
-        "none of its mails is unread in the inbox: group summary cancelled, flood notice cancelled if one stood"
+        "none of the shown mails is unread in the inbox: group summary cancelled, flood notice cancelled if one stood"
     } else {
         "group summary kept, flood notice kept if one stands ($stillUnread of $checked still unread)"
     }
