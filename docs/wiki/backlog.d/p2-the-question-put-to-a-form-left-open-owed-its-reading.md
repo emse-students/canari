@@ -1,6 +1,6 @@
-## P2 - the question put to a form left open: built, owed its reading and its day-one count
+## P2 - Reading owed - The question put to a form left open: built, owed its reading and its day-one count
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

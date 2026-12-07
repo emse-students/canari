@@ -1,6 +1,6 @@
-## P3 - Reading owed: the native chat socket's typed connect failure and the media bubble's redraw on reconnection (batch 10, 2026-11-25)
+## P3 - Reading owed - the native chat socket's typed connect failure and the media bubble's redraw on reconnection (batch 10, 2026-11-25)
 
-target: 1.10.0
+target: 1.9.0
 
 _2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

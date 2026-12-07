@@ -5664,7 +5664,7 @@ Dev served `1.7.1-alpha.7` (`/api/version` build `dev.a011fe3`). **Builds:** the
 
 **Seen on the way:** the Mi's sign-out is reachable only through a header button hidden on mobile (clicked by `aria-label` from the rig), which opens the PIN gate; the authorization redirect of a Mi sign-in stalls while the phone browser is not in the foreground (the rig must bring it forward after the password submit, otherwise the run times out while the identity provider logged the sign-in). Neither is a product defect.
 
-**Defects filed:** none. R2's observation is written on [the admission entry](backlog.d/p1-the-admission-rule-fix-forward.md): the card's precondition (a person with no leaf AND no automatic add) is hard to produce through the product's own revoke path, which is consistent with the rule but means the card needs a constructed state to be read.
+**Defects filed:** none. R2's observation is written on [the admission entry](protocols/admission-fix-forward.md): the card's precondition (a person with no leaf AND no automatic add) is hard to produce through the product's own revoke path, which is consistent with the rule but means the card needs a constructed state to be read.
 
 **Not seen, to say plainly:** the card itself, Refuser's seat removal and the refused external commit, Accepter, any iPhone row, and any content-free push on iOS (its rows are `wakeVersion = 0`).
 
