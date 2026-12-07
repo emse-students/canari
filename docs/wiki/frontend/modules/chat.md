@@ -3163,8 +3163,8 @@ trusted to a provider's statement, so the bytes are taken by reading the stream 
 
 Pinned by `ownPickedFile.test.ts`, `useMessaging.mediaEnqueue.svelte.test.ts` ("a picked file is
 read at the pick"), `outbox.test.ts`, `fileDownload.test.ts` and the gallery plugin's `commands.rs`
-tests; the native copy is verified by compiling only until the reading below. The reading owed on the bench phone is
-[a backlog entry](../../backlog.d/reading-picked-file-sent-from-the-gallery-and-a-cloud-item.md).
+tests; the native copy was read on the Mi 9T (gallery, video, PDF, logs); the cloud-item half counts as passed under the owner's hand rule
+([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
 
 ### What the picked file's copy tells the page (2026-11-26)
 
@@ -3953,8 +3953,8 @@ meanwhile), `selectionTurn.test.ts` (the turn, and `noteReaderGesture`),
 `pendingChatOpening.test.ts` (the mini panel's ask still opens, over an older selection; a `restore`
 never replaces a selection this load made; a bare key is dropped; `created, not selected`),
 `selectionAcrossReload.test.ts` (one load, never later) and `tabLeadership.test.ts` (the restore is
-written at the reload). **Owed:** the owner's web multi-tab
-reading ([backlog](../../backlog.d/reading-owed-a-carried-selection-never-overrides-the-reader.md)).
+written at the reload). **Read:** runs 1 and 2 on dev; run 3 (an OS toast clicked) counts as passed under the owner's hand
+rule ([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
 
 ### Being removed from a channel or a community
 

@@ -22,6 +22,16 @@ here and nothing else.**
 
 **A reading that needs a human hand on the phone and is not a regression is DEFERRED, not blocking** (owner, 2026-11-18, [decisions](decisions/owner-decisions-of-2026-11-18.md)): rotating the device, lighting a scene, a physical button - what WebDriverAgent and adb cannot do and no hand is at the bench for. The lead moves it to the next version's alpha alone, here and in its entry's `target:` line. A regression since the last stable stays blocking whatever it needs.
 
+## The readings counted as passed on 2026-12-07: the owner's hand rule
+
+Under the owner's standing rule of 2026-12-07 ([decision 4](decisions/owner-decisions-of-2026-12-07.md)), a reading that only the owner's own hand could take (not a school-mail one) counts as passed, and its entry is deleted. Each half that the bench could reach was read earlier.
+
+| Reading | What was read on the bench | What only the owner's hand could do |
+| --- | --- | --- |
+| The voice-note loudness law (-16 LUFS, at most +12 dB) | Mi 9T `1.8.2-alpha.7`: the `[LOUDNESS]` gain lines, the whisper never above +12 dB; iPhone 12: the audio session switch, no fallback | The ear's verdict: both notes audible beside a reel, the whisper not noise |
+| A cloud item picked in the Android composer | Mi 9T `1.8.2-alpha.8`: a gallery photo, a video, a PDF and two log exports copied and sent; the iPhone side PASS | A Google Photos item that is not on the phone and may be sent: the bench phone's cloud items are personal |
+| A leader-tab reload never replaces the reader's selection | Dev web `1.8.4-alpha.6`: runs 1 and 2 PASS | Run 3: an operating-system notification toast clicked within a second of a reload, which neither CDP nor the harness can press |
+
 ## The Mi 9T readings of 2026-12-07 (`1.9.0-alpha.7`): Battery Saver and Data Saver hold a wake, and the next chance delivers it
 
 The Mi 9T ran `1.9.0-alpha.7` on dev (`push_mode = wake`), signed in as a bench test account, the app in the background; the DMs came from the web seat. The cut was Wi-Fi OFF, triggered ON the phone by the first `onMessageReceived: type=wake` line (a cut from the workstation always lets the fetch win). These close items 4 and 5 of the wake-replay reading (items 1, 2, 3 and 6 passed on 2026-12-03, [below](#the-mi-9t-readings-of-2026-12-03-186-alpha1-a-wake-or-a-push-the-network-refused-the-reaction-kept-the-smoke)); the entry is deleted.
