@@ -9,8 +9,8 @@ code): `playWhileVisible play() refused AbortError` is classified by `name` and 
 accepted before the refusal (`TauriMlsService.ts`, `pausePlatformSocket`, the Mi 9T sign-out reading
 of 2026-11-08); `[QUEUE] delivery ... arrived twice` had one cause fixed (single-flight pulls,
 2026-11-04, [chat](../frontend/modules/chat.md#one-pull-at-a-time-and-the-one-asked-meanwhile-is-owed-2026-11-04))
-and its re-read is a row of the verification table. The boot restore's refusals are
-[their own entry](p2-the-boot-restore-opens-the-frame-pipeline-before-any-conversation-r.md).
+and its re-read is a row of the verification table. The boot restore's refusals are gone, read on both phones and the web,
+[the last reading](../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account).
 
 **What is left: P2 - `derived_inert` after salon sends, 48 lines.** The Svelte 5 teardown race
 ([architecture](../frontend/architecture.md)) reached from the salon send path: a `$derived` read
