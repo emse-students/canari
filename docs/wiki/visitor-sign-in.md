@@ -350,8 +350,8 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
   authentication flow to its login stage and reads the claim with the very session it logged in, so
   the stamp surviving `login()`'s `cycle_key` is proven; what no CI drives is Alumnforce's own SAML
   round trip and its logout, so the dev reading in
-  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) stays, and
-  `auth_visitor_alumni_hint` with it until it passes. (b) The same account signing in through Alumni and
+  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) stays
+  (the login card no longer carries the Alumni caveat, owner, 2026-12-07). (b) The same account signing in through Alumni and
   then through the CAS in the SAME browser session, with no sign-out between, still reads Alumni (the
   stock CAS flow is not ours to stamp): a passing leave always signs out first. (c) **On the
   Alumni-chose-CAS enrolment path** (`20-enrollment.yaml`, the `alumni_route = cas` branch of the
