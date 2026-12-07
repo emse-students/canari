@@ -385,11 +385,40 @@ entries:
       target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-enrollment"], [flowstagebinding__stage__name, "miconnect-enrollment-write"], [flowstagebinding__order, 25]]
       policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-enrollment-merge-status"]]
       order: 0
+  # WHICH SOURCE THIS SIGN-IN CAME THROUGH, STAMPED WHERE IT IS KNOWN (2026-12-07, docs/wiki/
+  # visitor-sign-in.md#the-alumni-leave-ends-on-alumnforces-single-logout): the flow's context names
+  # the source it was started by. When it is the Alumni one, the browser session this sign-in creates
+  # carries `canari_signin_source = "alumni"`, and `miconnect-claim-signin-source` (10-mappings.yaml)
+  # reads it back from the session of the token. Bound to the login stage of BOTH flows an Alumni
+  # sign-in can end in (the enrolment flow here, the Alumni authentication flow in 30-sources.yaml);
+  # the stock CAS flow is never stamped, so a CAS session never carries it. Always passes: it must
+  # never keep the login stage from running. No `execution_logging`: it runs at every sign-in.
+  - model: authentik_policies_expression.expressionpolicy
+    identifiers:
+      name: "miconnect-stamp-alumni-sign-in"
+    attrs:
+      execution_logging: false
+      expression: |-
+        source = request.context.get("source")
+        if source is not None and getattr(source, "slug", None) == "alumni":
+            request.http_request.session["canari_signin_source"] = "alumni"
+            ak_logger.info("miconnect-stamp-alumni-sign-in: this session is stamped as an Alumni sign-in")
+        return True
   - model: authentik_flows.flowstagebinding
     identifiers:
       target: !Find [authentik_flows.flow, [slug, "miconnect-enrollment"]]
       stage: !Find [authentik_stages_user_login.userloginstage, [name, "miconnect-login"]]
       order: 30
+    attrs:
+      # Decided when the stage is due, in the request that logs in - the session it stamps is the one
+      # the sign-in keeps.
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-enrollment"], [flowstagebinding__stage__name, "miconnect-login"], [flowstagebinding__order, 30]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-stamp-alumni-sign-in"]]
+      order: 0
   # DELETED (WP2, 2026-10-01). The alumni flow asked promo and formation only and shared its stages
   # with the CAS one; the source is re-pointed at the single flow in 30-sources.yaml, and the old
   # status question ("Je suis : Élève / Personnel") is replaced by the first page above. Delete

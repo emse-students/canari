@@ -318,16 +318,34 @@ not the CAS or MiConnect pages, and needs the same durable mark anyway); boundin
 
 **Not covered, stated:**
 
-- **The Alumni (SAML) session stays open.** Alumnforce publishes a single-logout endpoint
-  (HTTP-Redirect), but authentik 2026.8's SAML source `SLOView` only logs out locally and redirects
-  to it bare, with no signed `LogoutRequest`, and the source has no `slo_url` set. The owner counted the
-  reading "a bare GET of that endpoint ends the session" as passed 2026-12-07
-  ([decisions](decisions/owner-decisions-of-2026-12-07.md)), but the hop is NOT built: it never returns,
-  so it can only be the last one and would replace the CAS hop, and nothing on the client says which
-  source THIS sign-in used (the id_token names none; `alumni_linked` only says the link exists; the
-  source's `slo_url` is reached from a live authentik session the leave has already ended). It needs a
-  per-sign-in claim first ([entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md)). The
-  passing box says so meanwhile (`auth_visitor_alumni_hint`: close the browser).
+- **The Alumni (SAML) session is ended by the last hop, chosen by the source of THIS sign-in
+  (decided 2026-12-07, built for `1.9.0`).** Alumnforce publishes a single-logout endpoint
+  (HTTP-Redirect); authentik 2026.8's SAML source `SLOView` only logs out locally, with no signed
+  `LogoutRequest`, so the hop is a bare GET of `https://mines-saint-etienne.org/sso/saml/sloservice`
+  (the owner counted that reading passed). It never returns, so it replaces the CAS hop, and the
+  choice needs a per-sign-in discriminator stated where it is KNOWN:
+  1. **Born** in authentik: the expression policy `miconnect-stamp-alumni-sign-in` (`20-enrollment.yaml`),
+     bound to the `miconnect-login` stage of BOTH flows an Alumni sign-in ends in
+     (`miconnect-alumni-authentication` and the shared `miconnect-enrollment`), writes
+     `canari_signin_source = "alumni"` into the browser session when the plan context's `source` is
+     the `alumni` one. A CAS sign-in writes nothing.
+  2. **Carried** by the scope mapping `miconnect-claim-signin-source` (`10-mappings.yaml`, the three
+     Canari providers): it reads the session the token was issued for and returns the userinfo claim
+     `signin_via_alumni` (true or false, or null when the session cannot be read - warned). core-service
+     (`readSignInViaAlumni`) hands it to the client in the sign-in response; an absent or non-boolean
+     claim is accused `[SIGNIN_SOURCE_UNKNOWN]` and omitted. Nothing is stored server-side.
+  3. **Kept** on the device (`canari_oidc_signin_via_alumni`, written by `rememberSignInSource`, replaced
+     by every sign-in, removed at sign-out) and **copied into the owed marker** by `owePassingLeave`
+     BEFORE the reset erases it (`viaAlumni`).
+  4. **Used** by `planPassingLeave`: `true` ends on the Alumni single logout (or, with no id_token, the
+     flow `canari-passing-leave-alumni`); `false` and UNKNOWN end on the CAS. Unknown is accused by
+     `owePassingLeave` and is the old behaviour, a leave that may leave the Alumni session open - never
+     a guess from `alumni_linked` or the username.
+  Residual risks: the stamp relies on authentik session internals that no CI can pin without a real
+  sign-in through the Alumni source (the blueprint test proves the policy, the mapping and the token
+  path on a synthetic session), so the dev reading in
+  [the entry](backlog.d/p1-the-alumni-leave-needs-the-sign-in-source.md) is the proof; `auth_visitor_alumni_hint`
+  stays until it passes.
 - **An ending whose page never reaches the providers and is never opened again** (the browser closed
   on the error page): the CAS and MiConnect cookies are browser-session cookies, so closing the
   browser drops them; a browser that restores them restores the site's tab too, whose load leaves.

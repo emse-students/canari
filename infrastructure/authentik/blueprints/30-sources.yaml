@@ -403,6 +403,15 @@ entries:
       target: !Find [authentik_flows.flow, [slug, "miconnect-alumni-authentication"]]
       stage: !Find [authentik_stages_user_login.userloginstage, [name, "miconnect-login"]]
       order: 20
+    attrs:
+      evaluate_on_plan: false
+      re_evaluate_policies: true
+  # Stamps the session as an Alumni sign-in (policy defined in 20-enrollment.yaml).
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_policies.policybindingmodel, [flowstagebinding__target__slug, "miconnect-alumni-authentication"], [flowstagebinding__stage__name, "miconnect-login"], [flowstagebinding__order, 20]]
+      policy: !Find [authentik_policies_expression.expressionpolicy, [name, "miconnect-stamp-alumni-sign-in"]]
+      order: 0
   # THE LINK CONFIRMATION (D49, owner 2026-11-23), LIVE. A person ALREADY signed in who reaches the
   # Alumni source is LINKED by authentik at once, with no page (`handle_existing_link`): the owner
   # was, by the Alumni entry. D49 asks every link MiConnect did not propose to name the account
