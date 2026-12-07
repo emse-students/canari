@@ -46,6 +46,7 @@ function deps(over: Partial<SalonAttachmentDeps> = {}): SalonAttachmentDeps {
     // The salon never opens here: the upload is held at the gate, which is where the kill lands.
     gate: () => new Promise(() => {}),
     upload: vi.fn(),
+    release: vi.fn().mockResolvedValue(undefined),
     showContent: vi.fn(),
     deliver: vi.fn(),
     withdraw: vi.fn(),

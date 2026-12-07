@@ -179,6 +179,36 @@ export function resetUnavailableAnswers(userId: string, messageId: string): void
   writeAll(userId, all);
 }
 
+/**
+ * Records, on a FILE entry, the resumable upload session its upload opened (the id and the CEK), so
+ * a kill resumes from the parts the server holds instead of sending the file from byte 0. The state
+ * rides in `attachment.media.upload`, the field the DM outbox row uses for the same thing.
+ *
+ * @returns false when the ledger holds no file entry for `messageId` (it was never written, or it
+ *   was cleared meanwhile): the caller then keeps the state in memory only, which still serves a
+ *   Retry in this page life.
+ */
+export function recordSalonAttachmentUpload(
+  userId: string,
+  messageId: string,
+  upload: NonNullable<OutboxMediaPayload['upload']>
+): boolean {
+  const all = readAll(userId);
+  const entry = all.find((e) => e.messageId === messageId && e.attachment);
+  if (!entry?.attachment) {
+    console.warn(
+      `[SALON-UNSENT] upload session of ${messageId.slice(0, 8)}... not recorded: no file entry (memory only)`
+    );
+    return false;
+  }
+  entry.attachment = { ...entry.attachment, media: { ...entry.attachment.media, upload } };
+  writeAll(userId, all);
+  console.debug(
+    `[SALON-UNSENT] upload session ${upload.uploadId?.slice(0, 8) ?? 'pending'}... recorded on ${messageId.slice(0, 8)}...`
+  );
+  return true;
+}
+
 /** Forgets one entry: the server answered, or the member gave the message up. */
 export function clearUnsentSalonText(userId: string, messageId: string): void {
   clearUnsentSalonTexts(userId, [messageId]);

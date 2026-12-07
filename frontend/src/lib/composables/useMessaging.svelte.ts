@@ -108,7 +108,13 @@ import { chat_system_message_deleted, m } from '$lib/paraglide/messages';
 import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
 import { readSalonSendGate, whenSalonSendable } from '$lib/utils/graine/salonSendGate';
 import { salonGateRefusalMessage } from '$lib/utils/graine/sealUnavailableMessage';
-import { looksLikeVideo, MediaService, refusedBeforePreparation } from '$lib/media';
+import {
+  looksLikeVideo,
+  MediaService,
+  refusedBeforePreparation,
+  resumableEncodingFor,
+} from '$lib/media';
+import { releaseUploadDurably } from '$lib/utils/chat/uploadReleaseMarks';
 import { isReelMessage } from '$lib/reels/chatReel';
 import { isChatReelTake } from '$lib/reels/chatReelWriter';
 import { capturePosterOf } from '$lib/reels/capturePoster';
@@ -2155,11 +2161,36 @@ export function useMessaging() {
         );
         return whenSalonSendable(channelId);
       },
-      upload: async (file, transport) => {
+      upload: async (file, transport, resume) => {
+        // A FILE OVER ONE REQUEST BODY GOES THROUGH A RESUMABLE SESSION, as a DM attachment does
+        // (`MediaService.uploadQueuedAttachment`): a cut, a stall or a kill sends only the parts the
+        // server lacks, never the whole file from byte 0. The route is decided from the size alone,
+        // so a small file is not read into memory first and keeps its single POST.
+        if (resumableEncodingFor(file.size, file.type)) {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          return mediaService.uploadQueuedAttachment(
+            bytes,
+            { mimeType: file.type, fileName: file.name },
+            getToken,
+            dimensions,
+            'ephemeral',
+            resume,
+            transport
+          );
+        }
         // `getToken` is the one owner of the access token: it knows the real expiry and renews it,
         // as the DM outbox does. No copy is kept on the context.
         const authToken = await getToken();
         return mediaService.encryptAndUpload(file, authToken, dimensions, 'ephemeral', transport);
+      },
+      release: async (uploadId, why) => {
+        await releaseUploadDurably(
+          ctx.userId,
+          uploadId,
+          why,
+          (id, reason) => mediaService.releaseResumableUpload(id, getToken, reason),
+          ctx.log
+        );
       },
       showContent: (content) =>
         void applySalonEchoChange(
