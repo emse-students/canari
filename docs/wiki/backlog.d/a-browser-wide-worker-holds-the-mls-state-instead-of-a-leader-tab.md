@@ -12,7 +12,10 @@ and that page disagree, the page wins.** Slice 1 (the shell, the locks, the vers
 death proof, `SHARED_WORKER_MLS_COMPILED = false`) and slice 2 (the deploy window decided by the served build,
 one worker per account, the owner locks kept origin-wide) and the gate of slice 3 (a death before
 the welcome recovered on events, the build name proved in the worker chunk) are built; the rest of
-slice 3 (the MLS client moves in, the switch on for dev) and slices 4 and 5 remain
+slice 3 is five pull requests (approved plan, 2026-12-06): 1 the host interface with an in-page
+host and no behaviour change (built), 2 the worker hosts the real `WebMlsService` with the three
+page workers inline, 3 the socket and the persister move in, 4 the boot is wired (with the gate
+review's three items), 5 the switch on for dev with the leader-tab deletion; then slices 4 and 5
 ([the slices](../frontend/mls-shared-worker.md#the-slices)).
 
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
