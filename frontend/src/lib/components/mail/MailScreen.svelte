@@ -664,6 +664,7 @@
     <MailCompose
       bind:this={composer}
       api={client.api}
+      unreachable={store.offline}
       send={(message) => client.outbox.send(message)}
       drafts={composeMailbox ? client.draftStore(composeMailbox) : null}
       kind={compose.kind}

@@ -6,6 +6,7 @@ import type { IStorage } from '$lib/db/types';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
 import { MailError } from './mailErrors';
+import { MailTransportError } from './transport';
 import { MailSession, type MailContext, type MailSessionState, type MailSoap } from './mailSession';
 import { readRememberedMailPassword, rememberMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
@@ -101,6 +102,7 @@ function session(server: ReturnType<typeof mailbox>, options: Options = {}) {
     s,
     states,
     lock: () => (key = null),
+    unlock: () => (key = KEY),
     becomes: (next: string | null) => (address = next),
   };
 }
@@ -447,6 +449,34 @@ describe('MailSession renewal (driven by the answer, never a clock)', () => {
     server.expireAll();
     await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'session_expired' });
     expect(s.state).toEqual({ kind: 'needs_password', account: ADDRESS, reason: 'device_locked' });
+  });
+
+  it('a call after the key arrived, with the network down, is the network - never an expired session', async () => {
+    const server = mailbox();
+    const first = session(server);
+    await first.s.signIn(ADDRESS, GOOD, true);
+    // A cold start offline: the key is not held yet, so the password is asked (`device_locked`).
+    const offline = { on: true };
+    const { s, lock, unlock } = session(server, {
+      soap: (real) => ({
+        call: async (body, token) => {
+          if (offline.on) throw new MailTransportError('unreachable', 'no network');
+          return real.call(body, token);
+        },
+        exchange: (request) => real.exchange(request),
+        close: () => real.close(),
+        restart: (reason) => real.restart(reason),
+      }),
+    });
+    lock();
+    expect(await s.resume()).toBe(false);
+    expect(s.state).toMatchObject({ kind: 'needs_password', reason: 'device_locked' });
+    unlock();
+    await expect(s.call(getFolderRequest())).rejects.toMatchObject({ kind: 'not_sent' });
+    // The network returns: the same call opens the mailbox, no password typed.
+    offline.on = false;
+    await expect(s.call(getFolderRequest())).resolves.toBeTruthy();
+    expect(s.state.kind).toBe('ready');
   });
 
   it('a locked device with NOTHING remembered says nothing is remembered, not that it is locked', async () => {
