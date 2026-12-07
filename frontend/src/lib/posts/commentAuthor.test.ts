@@ -88,7 +88,7 @@ describe('replyTargetOf', () => {
   });
 
   it('falls back to the root for an older reply or a reply to the root', () => {
-    expect(replyTargetOf({ ...base, id: 'r3', parentId: 'root' }, comments)).toBe(alice);
+    expect(replyTargetOf({ parentId: 'root' }, comments)).toBe(alice);
   });
 
   it('falls back to the root when the answered comment is gone', () => {
