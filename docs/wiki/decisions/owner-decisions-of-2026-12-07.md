@@ -46,3 +46,8 @@ the owner declares done is not kept open.
    ([principes](../../principes.md)): simplicity and durability - a photo the member takes out of
    Canari must open anywhere, today and in ten years. Mechanism:
    [posts](../frontend/modules/posts.md#several-media-square-cells-and-a-n-past-four-2026-10-05) (the saved-photo bullet of the viewer).
+
+8. **The dev database is reset to the seed after the 1.9.0 stable** ("Remise à zéro après la 1.9.0"):
+   dev's accumulated test state is dropped once 1.9.0 ships, so the readings of 1.9.1 start from a
+   known population. Reversible on dev only; production is untouched. Tracked in
+   [the entry](../backlog.d/p3-dev-reset-to-the-seed-after-the-1-9-0-stable.md) (target: 1.9.1).

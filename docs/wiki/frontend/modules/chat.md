@@ -3163,8 +3163,8 @@ trusted to a provider's statement, so the bytes are taken by reading the stream 
 
 Pinned by `ownPickedFile.test.ts`, `useMessaging.mediaEnqueue.svelte.test.ts` ("a picked file is
 read at the pick"), `outbox.test.ts`, `fileDownload.test.ts` and the gallery plugin's `commands.rs`
-tests; the native copy is verified by compiling only until the reading below. The reading owed on the bench phone is
-[a backlog entry](../../backlog.d/reading-picked-file-sent-from-the-gallery-and-a-cloud-item.md).
+tests; the native copy was read on the Mi 9T (gallery, video, PDF, logs); the cloud-item half counts as passed under the owner's hand rule
+([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
 
 ### What the picked file's copy tells the page (2026-11-26)
 
@@ -3953,8 +3953,8 @@ meanwhile), `selectionTurn.test.ts` (the turn, and `noteReaderGesture`),
 `pendingChatOpening.test.ts` (the mini panel's ask still opens, over an older selection; a `restore`
 never replaces a selection this load made; a bare key is dropped; `created, not selected`),
 `selectionAcrossReload.test.ts` (one load, never later) and `tabLeadership.test.ts` (the restore is
-written at the reload). **Owed:** the owner's web multi-tab
-reading ([backlog](../../backlog.d/reading-owed-a-carried-selection-never-overrides-the-reader.md)).
+written at the reload). **Read:** runs 1 and 2 on dev; run 3 (an OS toast clicked) counts as passed under the owner's hand
+rule ([2026-12-07](../../device-verification.md#the-readings-counted-as-passed-on-2026-12-07-the-owners-hand-rule)).
 
 ### Being removed from a channel or a community
 
@@ -8359,7 +8359,7 @@ Owner, 2026-12-05: _"ca pourrait etre bien aussi d'avoir les salons recents, pas
 - **Same 20-row cap**: salons share it with the conversations, so a busy week of salons can push older conversations off the card (the card is a glance; "Tout voir" is the list).
 - **Old notices**: the server cannot tell a notice from a message (rows are opaque), so a salon whose newest visible row is a membership notice written before 2026-10-18 (when notices became `silent`) counts as active at that time; the client's `isNoticeRow` recency wins once the salon's rows are loaded. The `lastAt` probe is a second statement, not folded into the count: the count returns only salons with unread rows, and `lastAt` needs the quiet ones too. It re-joins `channel_members` on the caller, like the count.
 
-Tests: `recentSalonRows.test.ts` (the merged order, the muted, empty and unjoined exclusions), `salonUnread.test.ts` (`applySalonLastActivity`, `lastAt` parsing), `ConversationsMiniPanel.salons.svelte.test.ts` (the rendered row, the muted one absent, the tap), `channel-unread-counts.spec.ts` (`lastAt` on the server). Reading owed: [the dev reading](../../backlog.d/reading-owed-the-home-card-mixes-recent-salons-among-conversations.md).
+Tests: `recentSalonRows.test.ts` (the merged order, the muted, empty and unjoined exclusions), `salonUnread.test.ts` (`applySalonLastActivity`, `lastAt` parsing), `ConversationsMiniPanel.salons.svelte.test.ts` (the rendered row, the muted one absent, the tap), `channel-unread-counts.spec.ts` (`lastAt` on the server). Read on dev, `1.9.0-alpha.7`, 2026-12-07: PASS (the row, the tap, the muted salon absent after a reload; [verdicts](../../device-verification.md#the-web-readings-of-2026-12-07-190-alpha7-the-chain-lesson-under-the-gesture-chooser-tab-4-on-one-account)).
 
 ### A reply belongs to ONE conversation (2026-10-06)
 

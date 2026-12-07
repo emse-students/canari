@@ -4543,6 +4543,9 @@ background `fetchCommitsFromBackend` failure line now end with
 (`ConnectivityManager.getRestrictBackgroundStatus`) and the active network's `INTERNET` and
 `VALIDATED` capabilities. A validated network with no restriction leaves the resolver; `ENABLED` or no
 validated network is the OS withholding the network from a background app. Nothing else changed.
+**Settled 2026-12-07 on the Mi 9T** ([reading](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)):
+it is the OS. Under Battery Saver the app's uid reads `effective=BATTERY_SAVER|APP_BACKGROUND` even on a
+validated Wi-Fi, so the `CONNECTED` job waits; the next push's FCM allowlist window runs it.
 
 Tests (JVM): `HeldFramesTest` (the wake cases: held as it arrived under one job with its account,
 redelivery merged, the replay's next step by cause, the takeover while a fetch runs, the wake and
@@ -4557,8 +4560,8 @@ one draw; release never undoes a recorded draw; cap), `WakeLineShadeTest` (an un
 withdrawal on real threads), `WakeAnswerTest` (every failure's cause), `NetworkDiagnosticsTest`
 (`restricted`, `recovery`); the service's shape (`pushWakeReplay.test.ts`: no dispatcher in a replay,
 the pass and the fetch off the lane, the draw recorded at the post, the recovery watch on the pass
-thread and the unmetered job, the start-up hand-back off the main thread). Owed on the Mi 9T:
-[the reading](../backlog.d/reading-owed-a-wake-the-network-refused-is-replayed-on-the-mi-9t.md).
+thread and the unmetered job, the start-up hand-back off the main thread). Read on the Mi 9T, every item PASS
+(2026-12-03 and [2026-12-07](../device-verification.md#the-mi-9t-readings-of-2026-12-07-190-alpha7-battery-saver-and-data-saver-hold-a-wake-and-the-next-chance-delivers-it)).
 
 #### One lane for everything that touches `mls.bin`
 
