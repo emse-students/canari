@@ -195,6 +195,12 @@ class ConnectivityStore {
   private probePausesOffScreen = false;
   private listeners = new Set<ReconnectListener>();
   private listenersInstalled = false;
+  /**
+   * An `online` hint arrived and no answer has proven the link since: the one reconnect of this
+   * episode is owed and is emitted by the first answer ({@link notifyServerReachable}), never by
+   * the hint itself.
+   */
+  private reconnectOwed = false;
   /** How many times {@link onReconnect} fired in this document - see {@link reconnectCount}. */
   private reconnects = 0;
 
@@ -220,11 +226,12 @@ class ConnectivityStore {
     window.addEventListener('online', () => {
       console.log('[CONNECTIVITY] browser reports online');
       this.isOnline = true;
-      // The browser regaining a link says nothing about the backend, so `serverReachable` is
-      // deliberately left alone: the next successful call is what restores it. But listeners must
-      // run now - they are what performs that call. And since waiting for SOME call to happen is
-      // what made a resume take 3.8-5.3 s, the probe below makes that call right away (WP-OFF-6).
-      this.emitReconnect();
+      // The browser regaining a link says nothing about the backend: an `online` event is a HINT,
+      // never proof (measured on the Mi 9T, 1.9.0-alpha.7, 2026-12-07: listeners fired at once ran
+      // against a link still dead, gated on `isOffline`, and healed only on the second emit ~1.4 s
+      // later). So no listener runs here. The return is OWED, and the probe sent in the same
+      // breath (WP-OFF-6) earns it: its answer, or any other request's, emits ONCE.
+      this.reconnectOwed = true;
       void this.probeUntilReachable(PROBE_DELAYS_AFTER_ONLINE_MS, 'online event');
     });
     window.addEventListener('offline', () => {
@@ -237,7 +244,7 @@ class ConnectivityStore {
     onAppScreenChange((onScreen) => {
       if (!onScreen || !this.probeOwedOnScreen) return;
       this.probeOwedOnScreen = false;
-      if (this.serverReachable || !this.isOnline) return;
+      if ((this.serverReachable && !this.reconnectOwed) || !this.isOnline) return;
       void this.probeUntilReachable(PROBE_DELAYS_AFTER_ONLINE_MS, 'app back on screen');
     });
   }
@@ -270,7 +277,7 @@ class ConnectivityStore {
    */
   notifyServerReachable(stack?: NetworkStack): void {
     this.ensureGlobalListeners();
-    if (this.serverReachable && this.isOnline) return;
+    if (this.serverReachable && this.isOnline && !this.reconnectOwed) return;
     if (
       !this.serverReachable &&
       this.isOnline &&
@@ -305,7 +312,8 @@ class ConnectivityStore {
     );
     this.deadlinesWhileUnreachable = 0;
     this.unreachableStack = null;
-    const wasOffline = this.isOffline;
+    const wasOffline = this.isOffline || this.reconnectOwed;
+    this.reconnectOwed = false;
     // A new count starts with the server back, whichever answer brought it back.
     this.consecutiveStalls = 0;
     this.serverReachable = true;
@@ -376,7 +384,7 @@ class ConnectivityStore {
         const pause = delaysMs[attempt] * (0.75 + Math.random() * 0.5);
         if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
         // Someone else answered, or the link left again: nothing left to find out.
-        if (this.serverReachable || !this.isOnline) return;
+        if ((this.serverReachable && !this.reconnectOwed) || !this.isOnline) return;
         if (this.stopProbingOffScreen(reason)) return;
         // THROUGH THE STACK THAT EARNED THE VERDICT: only its answer can lift it.
         const answered = await this.probe(this.unreachableStack ?? undefined).catch(() => false);
@@ -588,6 +596,7 @@ class ConnectivityStore {
   reset(): void {
     this.isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
     this.serverReachable = true;
+    this.reconnectOwed = false;
     this.listeners.clear();
     this.probe = null;
     this.probing = false;

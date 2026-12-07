@@ -382,12 +382,52 @@ describe('prompt resume: the store asks the server instead of waiting to be told
 
     online();
     await vi.advanceTimersByTimeAsync(0);
-    // The `online` handler runs the listeners once (the gate may refuse them, the server not yet
-    // known reachable); the probe, sent in the same breath, is what makes the SECOND, accepted one -
-    // no unrelated request needed.
+    // The `online` hint runs NO listener (a link not yet proven is a spent reconnect); the probe,
+    // sent in the same breath, earns the ONE emit of the episode - no unrelated request needed.
     expect(probe).toHaveBeenCalledTimes(1);
     expect(connectivity.isOffline).toBe(false);
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('an `online` hint alone emits no reconnect while the probe has no answer, and one emit follows the first answer', async () => {
+    const probe = vi.fn(async () => false);
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    connectivity.notifyServerUnreachable('test');
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    listener.mockClear();
+    const before = connectivity.reconnectCount;
+
+    online();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(listener).not.toHaveBeenCalled();
+    expect(connectivity.reconnectCount).toBe(before);
+
+    connectivity.notifyServerReachable();
+    connectivity.notifyServerReachable();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(connectivity.reconnectCount).toBe(before + 1);
+  });
+
+  it('a link the browser called offline but no request ever failed still emits exactly once, on its first answer', async () => {
+    const probe = vi.fn(async () => {
+      connectivity.notifyServerReachable();
+      return true;
+    });
+    connectivity.setReachabilityProbe(probe);
+    const listener = vi.fn();
+    connectivity.onReconnect(listener);
+    window.dispatchEvent(new Event('offline'));
+    listener.mockClear();
+
+    online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    connectivity.notifyServerReachable();
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('is bounded: a server that never answers gets exactly the planned probes, then silence', async () => {
