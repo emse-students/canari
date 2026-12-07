@@ -2,8 +2,8 @@
  * SALON WRITES OWED TO THE NEXT RECONNECT (WP-OFF-3, WP-OFF-4): a send, an edit, a reaction, a pin
  * or a vote that met no answer while the device was offline, or was held because it was.
  *
- * The reconnect (`connectivity.onReconnect`: the browser's `online`, or the server answering again
- * after a transport failure) is the event that changes the answer, so it is the only trigger - never
+ * The reconnect (`connectivity.onReconnect`: the first answer after the browser's `online` or after
+ * a transport failure) is the event that changes the answer, so it is the only trigger - never
  * a clock. Each write is registered under a KEY naming what it decides (`send:<id>`,
  * `pin:<message>`, ...), and a later write under the same key REPLACES the owed one: a pin then an
  * unpin made offline owe the unpin alone, and a vote changed twice owes the last choice.

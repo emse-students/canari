@@ -2005,8 +2005,8 @@
       }
     });
 
-    // THE RECONNECT, NOT THE BROWSER'S `online` ALONE: `connectivity.onReconnect` fires on `online`
-    // AND when the server answers again after a transport failure - the one proof that a listing
+    // THE RECONNECT, NOT THE BROWSER'S `online` ALONE: `connectivity.onReconnect` fires on the first
+    // answer after an `online` hint or a transport failure - the one proof that a listing
     // which gave up on a dead link can now succeed. The decision (retry, or owe it to the listing in
     // flight) is the composable's: `retryFailedListing`.
     function handleReconnect(trigger: ListingRetryTrigger) {
