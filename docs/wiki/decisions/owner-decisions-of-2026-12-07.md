@@ -51,3 +51,10 @@ the owner declares done is not kept open.
    dev's accumulated test state is dropped once 1.9.0 ships, so the readings of 1.9.1 start from a
    known population. Reversible on dev only; production is untouched. Tracked in
    [the entry](../backlog.d/p3-dev-reset-to-the-seed-after-the-1-9-0-stable.md) (target: 1.9.1).
+
+9. **The dev app entry is deleted** ("not useful"): the second package id entry and the
+   one that only pointed at it (`dev.canari-emse.fr - the two things that outlived the chantier`, whose
+   last item was a dev keystore, a console gesture of the owner's own) are removed from the backlog.
+   Considered passed under the 2026-12-07 rule: nothing in it needed anything but the owner's hand. The
+   backlog sweep that day walked every reading entry and found no other reading needing only the owner's
+   own account, phone or console; the bench phones, the test accounts, dev and the web stay the lead's.

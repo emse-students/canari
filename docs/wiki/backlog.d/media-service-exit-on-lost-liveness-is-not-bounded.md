@@ -2,6 +2,8 @@
 
 target: 1.9.1
 
+_Opened 2026-12-06._
+
 `onLivenessLost` (`apps/media-service/src/media/media.service.ts`) awaits `index.snapshotBeforeExit()`
 and only then calls `process.exit(1)`. `snapshotBeforeExit` awaits `runningSection`, the one section
 running now, and that is bounded only by Postgres' `lock_timeout` and by the server answering. When the

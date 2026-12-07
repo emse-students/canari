@@ -1,4 +1,4 @@
-## The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
+## Reading owed - The admin queue badges and notices, owed on both phones (a reading for 1.7.1; owner, 2026-11-18)
 
 target: 1.9.0
 
