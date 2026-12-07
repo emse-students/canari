@@ -9470,12 +9470,16 @@ failure. **That parser is deleted.** `compressImage` (`media.ts`, used by chat, 
   transparency, so the decoded canvas is scanned for a non-opaque pixel; a JPEG is tried only when there is none (an unreadable
   canvas counts as transparent).
 - **only a RE-ENCODED picture keeps its `source`** (`CompressedImage.reencoded`), so the HD switch is offered for photos and
-  never for a GIF or an animated pass-through.
+  never for a GIF, an animated WebP or an APNG.
 - **cleans a GIF instead of re-encoding it** (`utils/gifClean.ts`): a canvas would keep one frame. It rewrites the file keeping
   the header, palette, Graphic Control extensions, `NETSCAPE2.0` and the image blocks; XMP and any other application
   extension, comments and trailing bytes are dropped, and any irregularity (a plain-text extension, a truncated block) REFUSES
-  the file. An animated WebP or an APNG is kept as it is, logged at warn level: its metadata is not stripped (a known,
-  measured-by-log residual). An SVG is kept as it is (not a photo).
+  the file. An animated WebP and an APNG take the same road (`utils/animatedImageClean.ts`, one chunk walker for both
+  containers, an allowlist per format: WebP keeps `VP8X` with its EXIF and XMP flags cleared, `ICCP`, `ANIM`, `ANMF` with
+  `ALPH`/`VP8 `/`VP8L` inside, and the RIFF size is rewritten; APNG keeps `IHDR`, `PLTE`, `IDAT`, `IEND`, `acTL`, `fcTL`,
+  `fdAT`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP` with their CRCs copied; every other chunk is dropped and an
+  unknown critical PNG chunk refuses the file). A cut or hostile file throws `IrregularAnimatedImageError` and is refused
+  as `ImageNotCleanableError`, never sent as it was. An SVG is kept as it is (not a photo).
 - **refuses what this engine cannot decode or encode** with `ImageNotCleanableError` (typed; HEIC on Android, AVIF on an old
   engine, TIFF, BMP, a corrupt file, no canvas, an encoder that produces nothing). The notice is `image_not_cleanable`
   (fr: "Ce format de photo ne peut pas etre nettoye de ses metadonnees (position, appareil) sur cet appareil : envoie-la en
