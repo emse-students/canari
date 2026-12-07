@@ -16,7 +16,7 @@
 # et ne delegue au conteneur frontend-ssr que les navigations HTML, les seules a
 # avoir besoin d'un <head> calcule (cf. frontend/src/hooks.server.ts).
 # Dev branch build trigger
-FROM nginx:stable-alpine
+FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
 
 # ONE PACKAGE MOVED PAST THE BASE (2026-11-20, raised on 2026-11-27): Alpine 3.24 fixed CVE-2026-86144
 # (HIGH) in `libxml2 2.13.9-r3`, then CVE-2026-11979 and five more in `2.13.9-r5`, and no

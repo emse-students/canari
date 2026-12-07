@@ -677,6 +677,7 @@ mode_ci_definition() {
   bun "$t/ios-compile-job.test.mjs"
   bun "$t/ci-passed-gate.test.mjs"
   bun "$t/action-pins.test.mjs"
+  bun "$t/image-digest-pins.test.mjs"
   bun "$t/secret-levels.test.mjs"
   bun "$t/codeql-category.test.mjs"
   bun "$t/shellcheck-scope.test.mjs"

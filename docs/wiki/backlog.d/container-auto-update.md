@@ -23,8 +23,13 @@ a human noticing it first, and without shipping the stores for a server-only cha
 - **Every scan exception carries a re-check date**, and an exception past its date fails the scan
   until it is renewed or removed.
 
-**State, read on 2026-11-19.** Done: Dependabot's `docker` and `docker-compose` ecosystems are configured
-(`.github/dependabot.yml`) and have opened digest bumps (#3726, #3727); some compose `image:` lines
-are digest-pinned (garage and coturn are not). **Still owed:** the Dockerfile `FROM` lines are tags (one
-of them carries a digest), the server-only release kind does not exist in `release_kind()`, there is no
-weekly scan of the deployed images in `scheduled.yml`, and no scan exception carries a re-check date.
+**State, read on 2026-12-07.** Done: Dependabot's `docker` and `docker-compose` ecosystems are configured
+(`.github/dependabot.yml`) and cover every directory holding a Dockerfile or a compose file; every
+Dockerfile `FROM` and compose `image:` is `tag@sha256:digest` (garage and coturn included), asserted by
+`.github/scripts/tests/image-digest-pins.test.mjs`, whose explicit `EXEMPT` list (each with a reason) holds
+the images this repository builds, the fixture and the archive. **One deliberate exception stays:** the
+authentik server image in `infrastructure/authentik/compose.yml`, because the release gate
+(`ak_pin_image` / `ak_decide`) reads that line as one literal orderable version; teaching it a
+`tag@digest` line lets the exemption go. **Still owed:** the server-only release kind does not exist in
+`release_kind()`, there is no weekly scan of the deployed images in `scheduled.yml`, and no scan
+exception carries a re-check date.

@@ -23,7 +23,7 @@ services:
   # Infrastructure (dépendances partagées)
   # ─────────────────────────────────────────────────────
   coturn:
-    image: coturn/coturn
+    image: coturn/coturn:latest@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
     ports:
       - "3478:3478"
       - "3478:3478/udp"
@@ -241,7 +241,7 @@ services:
   # Garage - S3-compatible object storage for encrypted media blobs (replaces MinIO)
   # ─────────────────────────────────────────────────────
   garage:
-    image: dxflrs/garage:v2.6.0
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
     command: ["/garage", "server", "--single-node", "--default-bucket"]
     ports:
       - "9000:3900"   # S3 API
