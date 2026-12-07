@@ -24,3 +24,11 @@ the owner declares done is not kept open.
    the school mail, which stay owed. Such an entry is deleted (or cut to what the lead can still do),
    not parked. P3 entries are kept; only stale ones are pruned. Indexed in `CLAUDE.md`'s agent
    directives.
+5. **A PHOTO downloaded from Canari leaves as a widely compatible file, not `.webp`** (target: stable
+   1.9.0). Storage stays WebP and upload is unchanged; the conversion happens CLIENT-SIDE AT DOWNLOAD
+   TIME: a still WebP becomes a JPEG (0.92), or a PNG when it declares transparency; an animated
+   WebP, and every other format, stays byte-identical; a file sent as a file is never transcoded; a
+   failed conversion saves nothing rather than falling back to the WebP. Charter
+   ([principes](../../principes.md)): simplicity and durability - a photo the member takes out of
+   Canari must open anywhere, today and in ten years. Mechanism:
+   [posts](../frontend/modules/posts.md#several-media-square-cells-and-a-n-past-four-2026-10-05) (the saved-photo bullet of the viewer).

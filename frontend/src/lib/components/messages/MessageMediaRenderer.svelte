@@ -22,6 +22,7 @@
   import { formatFileSize } from '$lib/utils/fileSize';
   import { isPdfAttachment } from '$lib/utils/pdfThumbnail';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import { isPhotoRef } from '$lib/utils/portablePicture';
   import PdfThumbnail from '$lib/components/shared/PdfThumbnail.svelte';
   import PdfViewerModal from '$lib/components/shared/PdfViewerModal.svelte';
   import AppLink from '$lib/components/shared/AppLink.svelte';
@@ -340,8 +341,8 @@
   );
 
   /** Saves the decrypted bytes; on Tauri an anchor download would silently do nothing. */
-  function downloadBlob(url: string, fileName: string) {
-    void downloadDecryptedFile(url, fileName);
+  function downloadBlob(url: string, fileName: string, photo = false) {
+    void downloadDecryptedFile(url, fileName, { photo });
   }
 
   /** Opens the in-app PDF reader from the attachment row. */
@@ -434,7 +435,7 @@
               type="button"
               onclick={(e) => {
                 e.stopPropagation();
-                downloadBlob(blobUrl!, mediaRef.fileName ?? 'image');
+                downloadBlob(blobUrl!, mediaRef.fileName ?? 'image', isPhotoRef(mediaRef));
               }}
               class="absolute right-2.5 bottom-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white shadow-lg transition-all duration-300 outline-none hover:scale-110 hover:bg-black/70 focus:opacity-100 md:opacity-0 md:group-hover/media:opacity-100"
               aria-label={m.msg_download_image_label()}
