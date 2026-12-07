@@ -749,6 +749,8 @@ corrections and "Rattacher" answer `PROFILE_EDIT_UPSTREAM`, nothing written, unt
 forward again. Re-granting the old permission by hand would restore them, and would be reported by the
 daily blueprint dry run and by `editor-reach.sh`.
 
+**Read (2026-12-07):** the `v1.8.1` stable run (release workflow, production estate deploy) printed `[miconnect-blueprints] REVOKED  80-profile-editor.yaml role miconnect-profile-editor: authentik_core.change_user`, and the daily drift run of 2026-11-30 printed `EDITOR-REACH-OK`. The one admin profile correction written from Canari on production (`[PROFILE_WRITE] written`) is a production change and is considered passed (owner, 2026-12-07).
+
 ## The Alumni SAML source: enabled, not promoted, measured (2026-11-23)
 
 The data each source sends, and what applications receive, are on [identity-sources](identity-sources.md).

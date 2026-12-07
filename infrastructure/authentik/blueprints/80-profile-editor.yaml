@@ -11,7 +11,7 @@
 #   - `view_usersourceconnection`: list which sources a user is linked to, which is how the merge
 #     checks the duplicate holds the Alumni link alone and the target none, and how the admin's
 #     duplicates list is made.
-# No global write permission on users (since 1.8.1, docs/wiki/backlog.d/the-miconnect-editor-token-reach.md):
+# No global write permission on users (since 1.8.1, docs/wiki/infrastructure/authentik.md#the-profile-editors-one-write-path-181):
 # the role held a broader write right before, far beyond the profile corrections and merge marks it
 # is for, and authentik has no per-field permission - hence the write flow below. NOT `delete_user`: the merge itself - the
 # Alumni link moved onto the marked account, the duplicate deleted, in one transaction - is done by
