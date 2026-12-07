@@ -489,3 +489,22 @@ describe('S2: a comment with a picture while the estate does not serve queuedWri
     estate.queuedWrites = true;
   });
 });
+
+it('a reply to a reply carries the comment answered, on the row and in the request', async () => {
+  vi.mocked(addComment).mockResolvedValue({ ok: true, comment: served({ userId: 'alice' }) });
+  const { thread, state } = threadOn({
+    id: 'p',
+    comments: [],
+    commentCount: 0,
+  } as unknown as PostEntity);
+
+  await thread.add('hi', 'root', () => {}, undefined, undefined, 'reply-1');
+
+  expect(state.rows[0][0].replyToId).toBe('reply-1');
+  expect(addComment).toHaveBeenLastCalledWith('p', {
+    text: 'hi',
+    parentId: 'root',
+    replyToId: 'reply-1',
+    media: undefined,
+  });
+});

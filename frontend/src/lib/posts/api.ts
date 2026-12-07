@@ -108,6 +108,12 @@ export interface PostComment {
   lastName?: string | null;
   text: string;
   parentId?: string | null;
+  /**
+   * The reply this one answers when that is not the thread root (replies are threaded flat under
+   * the root). Absent on older comments and on a reply to the root: the "in reply to" line then
+   * names the root's author.
+   */
+  replyToId?: string | null;
   likes: string[];
   createdAt: string;
   /** Set by the server when the text was edited; absent on a comment never touched. */
@@ -919,6 +925,8 @@ export async function addComment(
     id?: string;
     text: string;
     parentId?: string;
+    /** The reply answered, inside the thread `parentId` heads; omitted when it is the root. */
+    replyToId?: string;
     media?: PostImageRef;
     /** Comment AS this association (needs `POST_AS_ASSO` there; the server checks). */
     associationId?: string;

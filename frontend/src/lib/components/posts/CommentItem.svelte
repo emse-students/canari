@@ -39,6 +39,7 @@
     commentAuthorHref,
     commentAuthorName,
     commentRevealedAuthorId,
+    replyTargetOf,
   } from '$lib/posts/commentAuthor';
   import { preprocessPostMarkdown } from '$lib/utils/posts/postMarkdown';
   import { timeAgo, exactDate } from '$lib/utils/time';
@@ -299,7 +300,7 @@
         {/if}
         {#if isReply}
           <!-- "In reply to" badge on rendered replies. -->
-          {@const parentComment = comments.find((c) => c.id === comment.parentId)}
+          {@const parentComment = replyTargetOf(comment, comments)}
           {#if parentComment && !parentComment.removedByModeration && !(parentComment.hidden && !parentComment.canRestore)}
             <span
               class="text-text-muted text-2xs mb-1 flex items-center gap-1 font-semibold opacity-75"

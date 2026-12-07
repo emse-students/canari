@@ -56,6 +56,7 @@ import {
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { PostMediaRetentionService, commentMediaIds } from './post-media-retention.service';
 import { isExpiredPost } from './reel.constants';
+import { resolveReplyToId } from './comment-reply-target';
 import {
   reactionContent,
   reactionTypeToEmoji,
@@ -214,6 +215,8 @@ export class PostInteractionsService {
       id?: string;
       text?: string;
       parentId?: string;
+      /** The reply this one answers, inside the thread `parentId` heads (`comment-reply-target.ts`). */
+      replyToId?: string;
       media?: any;
       anonymous?: boolean;
       associationId?: string;
@@ -252,7 +255,7 @@ export class PostInteractionsService {
       }
     }
 
-    const comment = {
+    const comment: Record<string, unknown> & { id: string } = {
       id: data.id ?? crypto.randomUUID(),
       userId: data.userId,
       ...(masked ? {} : { displayName, firstName, lastName }),
@@ -293,6 +296,8 @@ export class PostInteractionsService {
               throw new BadRequestException('Comment nesting limit reached (max 3 levels)');
           }
         }
+        const replyToId = resolveReplyToId(existing, data.parentId, data.replyToId);
+        if (replyToId) comment.replyToId = replyToId;
         return { next: [...existing, comment], result: { parent: found, replay: undefined } };
       },
       { requirePublished: true }

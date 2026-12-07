@@ -207,6 +207,7 @@ export interface PublishQueueDeps {
       id: string;
       text: string;
       parentId?: string;
+      replyToId?: string;
       associationId?: string;
       anonymous?: boolean;
       media?: PostMediaRef;

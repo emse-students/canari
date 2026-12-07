@@ -3433,3 +3433,14 @@ longer opens the picker on a tap.
 - Pinned by `PostActions.oneTap.svelte.test.ts` (fake timers) and `PostCard.doubleTap.svelte.test.ts`.
 - **Owed**: a phone reading of the hold while scrolling the feed (no accidental picker, no accidental like) and of
   the picker's clearance above the bar.
+
+## Who a reply answers (the "in reply to" line)
+
+Replies are threaded FLAT under the thread root: `parentId` is always the root, one column. The root
+alone cannot say whom a reply answers, so the "in reply to" line used to name the root's author on a
+reply to a reply (Bob answers Alice's reply to Carol, and the line read "Carol"). The composer now also
+sends `replyToId`, the comment actually tapped; the server keeps it only when it is another comment of
+the same thread (`comment-reply-target.ts`: a comment of ANOTHER thread is a 400, one that no longer exists is a logged downgrade to a reply under the root) and stores it in the `posts.comments`
+JSON beside `parentId` (no migration). The line reads `replyTargetOf` (`commentAuthor.ts`): the comment
+`replyToId` names, else the root - so older comments and replies to the root are unchanged, and a
+deleted answered comment draws no badge (the root would name the wrong person). A kept draft stores the answered comment's id.

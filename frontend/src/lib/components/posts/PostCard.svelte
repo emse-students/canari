@@ -553,12 +553,20 @@
   async function handleAddComment(
     parentId?: string,
     picture?: PreparedPicture,
-    identity?: CommentIdentity
+    identity?: CommentIdentity,
+    replyToId?: string
   ): Promise<CommentOutcome> {
     const text = commentText.trim();
     if (!text && !picture) return 'refused';
     commentError = '';
-    const outcome = await thread.send(text, parentId, picture, () => (commentText = ''), identity);
+    const outcome = await thread.send(
+      text,
+      parentId,
+      picture,
+      () => (commentText = ''),
+      identity,
+      replyToId
+    );
     if (outcome === 'failed' && !commentText.trim()) commentText = text;
     return outcome;
   }

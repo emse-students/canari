@@ -79,7 +79,7 @@ function mountComposer(
   props: {
     value?: string;
     sendError?: string;
-    replyTo?: { id: string; name: string } | null;
+    replyTo?: { id: string; answeredId: string; name: string } | null;
     outcome?: CommentOutcome;
   } = {}
 ) {
