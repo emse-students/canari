@@ -17,6 +17,7 @@ vi.mock('./mailNotify', () => ({ forgetMailNoticeTaps: vi.fn(async () => {}) }))
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
 import { MailClient } from './mailClient.svelte';
+import { Log } from '$lib/utils/Log';
 import { rememberMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
 
@@ -104,6 +105,30 @@ describe('MailClient.followReconnect', () => {
     await client.end('test');
   });
 
+  it('an unavailable mailbox with no device copy resumes from the remembered password', async () => {
+    const client = await openClient('user-rc7', false);
+    const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
+    vi.spyOn(client.session, 'state', 'get').mockReturnValue({ kind: 'unavailable' } as never);
+    client.followReconnect();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(warmUp).toHaveBeenCalledTimes(1);
+    await client.end('test');
+  });
+
+  it('a member who never signed in to mail is left alone, without a line, at every edge', async () => {
+    const client = await openClient('user-rc8', false);
+    localStorage.clear();
+    const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
+    const warn = vi.spyOn(Log, 'w');
+    client.followReconnect();
+    connectivity.notifyServerUnreachable('test');
+    connectivity.notifyServerReachable();
+    expect(warmUp).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalledWith('MAIL', expect.stringContaining('nothing resumed'));
+    await client.end('test');
+  });
+
   it('a session waiting for the member resumes nothing and says so', async () => {
     const client = await openClient('user-rc6', false);
     const warmUp = vi.spyOn(client, 'warmUp').mockResolvedValue(undefined);
@@ -113,11 +138,13 @@ describe('MailClient.followReconnect', () => {
       account: ADDRESS,
       reason: 'not_remembered',
     } as never);
+    const warn = vi.spyOn(Log, 'w');
     client.followReconnect();
     connectivity.notifyServerUnreachable('test');
     connectivity.notifyServerReachable();
     expect(warmUp).not.toHaveBeenCalled();
     expect(drain).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith('MAIL', expect.stringContaining('nothing resumed'));
     await client.end('test');
   });
 

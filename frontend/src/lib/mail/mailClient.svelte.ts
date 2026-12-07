@@ -20,7 +20,7 @@ import { forgetMailNoticeTaps } from './mailNotify';
 import { MailOutbox, mailFailureWaits } from './mailOutbox.svelte';
 import { endShownMailNotices } from './mailShownNotices';
 import { MailStore } from './mailStore.svelte';
-import { readRememberedMailPassword } from './sealedMailPassword';
+import { hasRememberedMailPassword, readRememberedMailPassword } from './sealedMailPassword';
 import { ZimbraSoapClient } from './soapClient';
 
 /**
@@ -174,11 +174,18 @@ export class MailClient {
       } else if (this.store.deviceAccount) {
         Log.d('MAIL', `${why}: the mailbox shown offline tries to open`);
         void this.warmUp();
-      } else if (kind === 'signed_out' || kind === 'unavailable') {
+      } else if (
+        (kind === 'signed_out' || kind === 'unavailable') &&
+        hasRememberedMailPassword(this.userId, this.storage)
+      ) {
         // A remembered password after a cold start that failed `unreachable` and kept no device copy:
-        // the session is resumed through the same path as the cold start (nothing remembered is quiet).
+        // the session is resumed through the same path as the cold start. A member who never signed
+        // in to mail has nothing to resume and is left without a line at every screen edge.
         Log.d('MAIL', `${why}: the mailbox is not open, resuming it from the remembered password`);
         void this.warmUp();
+      } else if (kind === 'signed_out' || kind === 'unavailable') {
+        // Nothing remembered: mail was never opened on this device, so there is nothing to resume.
+        return;
       } else {
         Log.w('MAIL', `${why}: nothing resumed, the session is ${kind} and waits for the member`);
       }
