@@ -185,14 +185,25 @@ pub(crate) fn notify_native_message(
 
 /// The wire form of a banner's messages for the Kotlin builder, `<at>:<serverAt>:<sender>` joined
 /// by `;`
-/// (`AlertedMessage.parseAnnounced` reads it), with `:<frameId>` after the sender. One string rather
+/// (`AlertedMessage.parseAnnounced` reads it), with `:<frameId>` after the sender (read from the last colon). One string rather
 /// than a Java list: the JNI door is a static call with flat arguments, and a sender id and a queue
 /// row id are UUIDs, which hold neither separator.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn encode_announced(messages: &[AnnouncedMessageArg]) -> String {
     messages
         .iter()
-        .map(|m| format!("{}:{}:{}:{}", m.at, m.server_at, m.sender_id, m.frame_id))
+        .map(|m| {
+            // FAIL CLOSED: the builder reads the queue row id as everything after the LAST colon, and
+            // `;` splits messages. A row id holding either is dropped (the message is then simply
+            // not recognised as announced by a wake notice, and alerts as before), and said.
+            let frame_id = if m.frame_id.contains(':') || m.frame_id.contains(';') {
+                log::warn!("encode_announced: a queue row id holds a wire separator, sent blank");
+                ""
+            } else {
+                m.frame_id.as_str()
+            };
+            format!("{}:{}:{}:{}", m.at, m.server_at, m.sender_id, frame_id)
+        })
         .collect::<Vec<_>>()
         .join(";")
 }
@@ -1019,6 +1030,18 @@ mod announced_wire_tests {
         ];
         assert_eq!(encode_announced(&messages), "1000:1100:u-1:q-1;2000:0:u-2:");
         assert_eq!(encode_announced(&[]), "");
+    }
+
+    /// A row id holding a separator is sent blank, never half-read by the builder.
+    #[test]
+    fn a_frame_id_with_a_separator_is_sent_blank() {
+        let messages = vec![AnnouncedMessageArg {
+            sender_id: "u-1".into(),
+            at: 1_000,
+            server_at: 1_100,
+            frame_id: "q:1;2".into(),
+        }];
+        assert_eq!(encode_announced(&messages), "1000:1100:u-1:");
     }
 }
 

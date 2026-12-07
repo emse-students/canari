@@ -180,4 +180,29 @@ class AlertedMessageTest {
         assertEquals(listOf("b", "c"), AlertedMessage.rememberedWake(listOf("a", "b"), "c", 2))
         assertEquals(listOf("a", "b"), AlertedMessage.rememberedWake(listOf("a", "b"), " ", 5))
     }
+
+    @Test
+    fun `a notice is remembered, recognises its row, and is gone once forgotten`() {
+        // The set's whole life without SharedPreferences (which cannot run off-device): the I/O only
+        // reads and writes the list these three functions compute.
+        val stored = AlertedMessage.rememberedWake(emptyList(), "Q-7", 128)
+        val row = AlertedMessage.Identity("u-1", 1000, 1100, "q-7")
+        assertTrue(AlertedMessage.coveredByNotice(stored, row, listOf(row)).drawnNoticed)
+        val after = AlertedMessage.forgottenWakes(stored, listOf(" q-7 "))
+        assertEquals(emptyList<String>(), after)
+        assertFalse(AlertedMessage.coveredByNotice(after, row, listOf(row)).drawnNoticed)
+    }
+
+    @Test
+    fun `a row id is compared trimmed and lower case everywhere`() {
+        assertEquals("q-7", AlertedMessage.queueKey(" Q-7 "))
+    }
+
+    @Test
+    fun `a sender id holding a colon is not cut, the row id is read from the last colon`() {
+        val parsed = AlertedMessage.parseAnnounced("1000:1100:u:1:q-1;2000:0:u-2:")
+        assertEquals("u:1", parsed[0].sender)
+        assertEquals("q-1", parsed[0].queuedId)
+        assertEquals("", parsed[1].queuedId)
+    }
 }

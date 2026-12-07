@@ -1586,7 +1586,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         private fun Context.forgetWakeNotices(queuedIds: List<String>) = synchronized(ALERTED_LOCK) {
             if (queuedIds.isEmpty()) return@synchronized
             val prefs = getSharedPreferences(ALERTED_PREFS, Context.MODE_PRIVATE)
-            val kept = prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n').filter { it.isNotEmpty() && it !in queuedIds }
+            val kept = AlertedMessage.forgottenWakes(prefs.getString(WAKE_NOTICES_KEY, "").orEmpty().split('\n'), queuedIds)
             prefs.edit().putString(WAKE_NOTICES_KEY, kept.joinToString("\n")).commit()
         }
 
@@ -3761,6 +3761,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // and decides, under the lock ([ReadElsewhereMarks.postUnlessRead]).
                     if (READ_ELSEWHERE.covers(groupId, sentAt, serverAt)) {
                         Log.d(TAG, "notifyMessageFromWebSocket: already read on another device -> nothing built (groupId=${ConversationRef.of(groupId)} sentAt=$sentAt serverAt=$serverAt)")
+                        // A wake notice or a held wake for these rows has nothing left to stand for.
+                        context.forgetWakeNotices(alsoAnnounces.map { it.queuedId })
+                        HeldFrameWorker.settleWakesRead(context, alsoAnnounces.map { it.queuedId })
                         return@execute
                     }
                     // ONE ANSWER PER MESSAGE, WHICHEVER TRIGGER ARRIVES FIRST. A salon frame takes the

@@ -12,6 +12,7 @@ import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import fr.emse.canari.FcmLog as Log
+import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationRef
 import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
@@ -272,11 +273,11 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * Its "could not be loaded" line is not touched: the app's takeover retired it.
          */
         internal fun settleWakesRead(context: Context, queuedIds: List<String>) {
-            val ids = queuedIds.filter { it.isNotBlank() }.toSet()
+            val ids = queuedIds.filter { it.isNotBlank() }.mapTo(HashSet()) { AlertedMessage.queueKey(it) }
             if (ids.isEmpty()) return
             var settled = 0
             synchronized(HeldStore.LOCK) {
-                for (held in HeldFrames.wakesHeld(heldNow(context)).filter { it.frameKey in ids }) {
+                for (held in HeldFrames.wakesHeld(heldNow(context)).filter { AlertedMessage.queueKey(it.frameKey) in ids }) {
                     settle(context, held)
                     settled++
                 }

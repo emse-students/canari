@@ -114,11 +114,13 @@ object AlertedMessage {
             if (second < 0) return@mapNotNull null
             val at = item.substring(0, first).toLongOrNull() ?: return@mapNotNull null
             val serverAt = item.substring(first + 1, second).toLongOrNull() ?: return@mapNotNull null
-            // `<sender>` or `<sender>:<queuedId>`: a sender id is a UUID, which holds no colon.
+            // `<sender>:<queuedId>` (the native door always writes the last field, blank when unknown):
+            // the queue row id is everything after the LAST colon, so a sender id holding a colon is
+            // never cut. A row id with a colon or `;` is blanked where it is encoded (Rust).
             val rest = item.substring(second + 1)
-            val third = rest.indexOf(':')
-            val sender = if (third < 0) rest else rest.substring(0, third)
-            val queuedId = if (third < 0) "" else rest.substring(third + 1)
+            val last = rest.lastIndexOf(':')
+            val sender = if (last < 0) rest else rest.substring(0, last)
+            val queuedId = if (last < 0) "" else rest.substring(last + 1)
             Identity(sender, at, serverAt, queuedId).takeIf { it.known }
         }
 
@@ -163,6 +165,12 @@ object AlertedMessage {
         return if (kept.size > cap) kept.takeLast(cap) else kept
     }
 
+    /** [stored] without the rows in [spent] (compared normalised): the notice set after a post settled them. */
+    fun forgottenWakes(stored: List<String>, spent: Collection<String>): List<String> {
+        val gone = spent.mapTo(HashSet()) { normalise(it) }
+        return stored.filter { it.isNotEmpty() && it !in gone }
+    }
+
     /** The conversation and the identity a key carries; null for the oldest, two-part form. */
     private fun split(key: String): Pair<String, Identity>? {
         if (key.startsWith(V2)) {
@@ -180,6 +188,9 @@ object AlertedMessage {
         val sentAt = key.substring(last + 1).toLongOrNull() ?: return null
         return key.substring(0, mid) to Identity(key.substring(mid + 1, last), sentAt, 0L)
     }
+
+    /** The queue row id as the notice set and the held-wake settle compare it: trimmed, lower case. */
+    fun queueKey(queuedId: String): String = normalise(queuedId)
 
     private fun normalise(senderId: String): String = senderId.trim().lowercase()
 }

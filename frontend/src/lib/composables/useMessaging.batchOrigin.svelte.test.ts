@@ -138,6 +138,24 @@ describe('what a batch of messages IS decides whether it notifies', () => {
     });
   });
 
+  it('hands the queue row of each message with the banner, the id a wake notice announced it by', async () => {
+    const messaging = useMessaging();
+    const { ctx, sendSystemNotification } = makeContext();
+
+    await messaging.batchAddMessages(
+      messages('f').map((m, i) => ({ ...m, frameId: `queue-row-${i + 1}` })),
+      CONVO,
+      ctx,
+      'arrival'
+    );
+
+    await vi.waitFor(() => expect(sendSystemNotification).toHaveBeenCalledTimes(1));
+    const native = sendSystemNotification.mock.calls[0][4] as NativeMessageNotification;
+    // A mutation sending '' (or a frame of another row) fails here: the Android builder recognises a
+    // message a wake notice announced by this id alone.
+    expect(native.announced?.map((a) => a.frameId)).toEqual(['queue-row-1', 'queue-row-2']);
+  });
+
   it('stays silent for a restore, however new the rows look to this device', async () => {
     const messaging = useMessaging();
     const { ctx, sendSystemNotification } = makeContext();
