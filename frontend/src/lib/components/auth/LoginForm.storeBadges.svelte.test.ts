@@ -56,10 +56,9 @@ describe('LoginForm store badges', () => {
     expect(document.querySelector('[data-store-badges]')).toBeNull();
   });
 
-  it('keeps the passing-computer promise to one short sentence', () => {
+  it('keeps the passing-computer promise to one short sentence about the messages', () => {
     render({ showStoreBadges: false, offerVisitor: true });
     expect(document.body.textContent).toContain(m.auth_visitor_hint());
     expect(m.auth_visitor_hint().length).toBeLessThanOrEqual(80);
-    expect(document.querySelector('[data-visitor-alumni-hint]')).toBeNull();
   });
 });

@@ -13,7 +13,7 @@
   "auth_test_login_password": "Sign in with a password",
   "auth_secure_login": "Secure login with your Mines account",
   "auth_visitor_label": "Shared or borrowed computer",
-  "auth_visitor_hint": "Nothing stays on this computer after you sign out (12 h at most).",
+  "auth_visitor_hint": "Your messages are erased from this computer when you sign out (12 h at most).",
   "auth_visitor_refused_durable": "This computer already keeps your Canari account: sign in without ticking \"Shared or borrowed computer\". To make it keep nothing, remove it under \"Security & devices\" on another of your devices. Nothing was erased.",
   "auth_device_retiring_reset": "This device belonged to a \"Shared or borrowed computer\" session that has ended: it was reset. Sign in again to use it as a new device.",
   "auth_visitor_device_changed_reset": "This \"Shared or borrowed computer\" session was already using another device: it was ended and this browser reset. Sign in again to open a new one.",

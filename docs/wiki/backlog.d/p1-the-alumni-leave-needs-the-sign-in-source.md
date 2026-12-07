@@ -26,7 +26,6 @@ until then the claim is absent and every leave ends on the CAS, accused - the ol
 3. An Alumni sign-in through the shared enrolment flow (a first sign-in of a new Alumni account) too.
 4. No `[SIGNIN_SOURCE_UNKNOWN]` in core-service's log and no `no signin_via_alumni` warning in the client.
 
-PASS on all four: delete the "residual risks" sentence of the mechanism, and this file. (The login card no
-longer carries the Alumni caveat: owner, 2026-12-07, two lines at most.) FAIL on 2 or 3 with an
+PASS on all four: delete the "residual risks" sentence of the mechanism, and this file. (Residual risk, stated plainly: the login card no longer carries the Alumni caveat - owner, 2026-12-07, the text was too long - so until this reading passes an Alumni session can stay open on a shared computer, and the Alumni-then-CAS enrolment case (c) of the mechanism stays open even after the fix.) FAIL on 2 or 3 with an
 unknown claim: read the stamp and the logged exception (`exc_type`, `trace` in the mapping's warning) on
 the test stack before changing the mapping.
