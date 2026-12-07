@@ -13,14 +13,20 @@
 edition = "2021"
 rust-version = "1.77.2"
 name = "tauri-plugin-keystore"
-version = "2.1.0-alpha.1"
+version = "2.1.0-alpha.2"
 authors = ["daniel-mader"]
 build = "build.rs"
 links = "tauri-plugin-keystore"
 exclude = [
+    "/.github",
+    "/.releaserc.yaml",
     "/dist-js",
     "/guest-js",
     "/node_modules",
+    "/package.json",
+    "/pnpm-lock.yaml",
+    "/rollup.config.js",
+    "/tsconfig.json",
 ]
 autolib = false
 autobins = false
@@ -31,6 +37,29 @@ description = "Interact with the device-native key storage (Android Keystore, iO
 readme = "README.md"
 license = "Apache-2.0"
 repository = "https://github.com/impierce/tauri-plugin-keystore"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-linux-android"]
+
+[package.metadata.platforms.support.windows]
+level = "none"
+notes = ""
+
+[package.metadata.platforms.support.linux]
+level = "none"
+notes = ""
+
+[package.metadata.platforms.support.macos]
+level = "none"
+notes = ""
+
+[package.metadata.platforms.support.android]
+level = "full"
+notes = ""
+
+[package.metadata.platforms.support.ios]
+level = "full"
+notes = ""
 
 [lib]
 name = "tauri_plugin_keystore"
@@ -44,11 +73,11 @@ features = ["apple-native"]
 version = "1.0"
 
 [dependencies.tauri]
-version = "2.2.4"
+version = "2.8"
 
 [dependencies.thiserror]
 version = "2"
 
 [build-dependencies.tauri-plugin]
-version = "2.0.3"
+version = "2.6"
 features = ["build"]
