@@ -7,6 +7,8 @@
  * original bytes are never the fallback.
  */
 
+import { concatParts } from '$lib/utils/animatedImageClean';
+
 /** A GIF whose structure is not the regular one this rewriter accepts. */
 export class IrregularGifError extends Error {
   constructor(reason: string) {
@@ -94,11 +96,5 @@ export function cleanGif(bytes: Uint8Array): Uint8Array {
     }
   }
   if (images === 0) throw new IrregularGifError('no image');
-  const out = new Uint8Array(kept.reduce((n, p) => n + p.length, 0));
-  let offset = 0;
-  for (const part of kept) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
+  return concatParts(kept);
 }
