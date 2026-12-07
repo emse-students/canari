@@ -4342,10 +4342,9 @@ refuses it `SEAT_HOLD_NOT_AVAILABLE`, as does an uncapped one), and a guest of a
   its own `try`) deletes the dead rows one form at a time under the seat lock and promotes the waiting list into
   the places they freed in the same transaction (`hold-expiry`; a release by the person is `hold-release`).
   It is not load-bearing for capacity.
-- **The page** (`seatHold.ts`, `routes/forms/[id]/+page.svelte`): "Réserver ma place" is offered to a signed-in
-  person on an open capped named form with a seat free (`seatHoldOffered`; the server re-checks each rule), then a
-  countdown card with "Libérer ma place", then the expired state ("la place a peut-être été prise", "Réserver à
-  nouveau"). The countdown runs on `performance.now()` from the seconds the server answered, never from a wall
+- **The page** (`seatHold.ts`, `routes/forms/[id]/+page.svelte`): the hold is taken AUTOMATICALLY at the person's
+  first answer input (amendment of 2026-12-07 below), then a countdown card with "Libérer ma place", then the
+  expired state. The countdown runs on `performance.now()` from the seconds the server answered, never from a wall
   clock. `check` carries `seatHold: { secondsLeft } | null`.
 - **Erasure**: `form_seat_holds.userId` is deleted with the account (`account-erasure.ts`).
 
@@ -4353,7 +4352,24 @@ refuses it `SEAT_HOLD_NOT_AVAILABLE`, as does an uncapped one), and a guest of a
 the cascade, a second press, the holder against everybody else, the submit spending it, expiry with no sweep and
 the sweep, a lapsed hold restarting, the release, two presses for the last seat, the sweep promoting the first in
 line, the refusals, the erasure statement; the mocked service specs answer the hold count 0; `seatHold.test.ts`
-for the offer rule and the countdown. The reading on a phone is a backlog entry.
+for the offer rule, the due rule and the countdown; `page.seatHold.svelte.test.ts` for the page wiring. The
+reading on a phone is a backlog entry.
+
+**Amendment, 2026-12-07 (owner): the "Réserver ma place" button is removed.** Where a hold is available
+(`seatHoldOffered`: capped, named, signed in, not answered, not full), the page takes it at the person's FIRST
+answer input, through the same `POST forms/:id/seat-hold` (idempotent, a live hold keeps its clock); sending
+stays the only gesture. Decisions, all in `seatHoldDue` and the page:
+
+- **The trigger is the input event, never a clock and never page open.** `input`, `change` and a click on a
+  button of a question (a product grid's +/-) bubble to the questions container. A restored local draft and a
+  prefill write the state directly and fire no DOM event, so only the person's own edit holds a seat.
+- **Once per hold.** `holdTaken` is set when a hold is adopted; no second request while it lives. A lapse clears
+  it, so the next input takes the seat again; the server refuses `FORM_FULL` when it went, the page re-reads
+  `check`, shows the form full (or the waiting list) and offers nothing more: no retry loop, one request per
+  input at most (`holdBusy` guards the flight).
+- **A release is respected.** "Libérer ma place" leaves `holdTaken` set: the next keystroke does not undo it.
+- **Texts.** Kept: the countdown line and its note, "Libérer ma place". The expired line now says it is taken
+  again at the next input. Deleted: `form_seat_hold_title`, `_note`, `_button`, `_again_button`.
 
 ## "Tester l'envoi" in the preview (owner, 2026-11-17; built 2026-11-26)
 
