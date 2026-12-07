@@ -176,10 +176,12 @@ class RefreshOwnRowGone extends Error {
 
 /**
  * ONE DESTINATION, ONE OWNER: runs `write` (the caller's own row: an upsert or an update) and removes
- * the rows of every OTHER account naming the FCM/APNs `token` or the PushKit `voipToken` that
- * `userId`'s device now holds (they name one install). Runs in the caller's transaction; the caller's
- * own account is never evicted, so its other devices stay. Answers the (userId, deviceId) of each
- * removed row. Served by migration 059's indexes.
+ * every OTHER row naming the FCM/APNs `token` or the PushKit `voipToken` that `userId`'s device now
+ * holds (they name one install): other accounts' rows, and this account's rows under ANOTHER
+ * `deviceId` (a reinstall or a device-key reset mints a new one and leaves the old row naming the
+ * token its device no longer owns). The allowlist is the token itself: a row of this account naming
+ * a different token (its other devices) is never reached. Runs in the caller's transaction.
+ * Answers the (userId, deviceId) of each removed row. Served by migration 059's indexes.
  *
  * NO DEADLOCK BETWEEN TWO OF THEM: a register and a refresh-token on the same install, for two
  * accounts, each wrote its own row and then removed the other's - each holding the lock the other
@@ -225,7 +227,9 @@ async function claimDestination(
   const locked = (await manager.query(
     `SELECT id, "userId", "deviceId" FROM push_token
       WHERE ("userId" = $1 AND "deviceId" = $2)${
-        others.length ? ` OR ("userId" <> $1 AND (${others.join(' OR ')}))` : ''
+        others.length
+          ? ` OR (NOT ("userId" = $1 AND "deviceId" = $2) AND (${others.join(' OR ')}))`
+          : ''
       }
       ORDER BY id FOR UPDATE`,
     params
@@ -240,7 +244,7 @@ async function claimDestination(
     .createQueryBuilder()
     .delete()
     .from(PushToken)
-    .where('"userId" <> :userId', { userId });
+    .where('NOT ("userId" = :userId AND "deviceId" = :deviceId)', { userId, deviceId });
   if (token && voipToken) {
     qb.andWhere('(token = :token OR "voipToken" = :voipToken)', { token, voipToken });
   } else if (token) {
@@ -584,8 +588,8 @@ export class PushController {
     // install, so once THIS account registers it, any OTHER account's row naming it is stale - an
     // account that signed out offline on a shared phone, so the server never ended its session nor
     // its row. Left, the next call for that account rang on THIS account's screen (the ids alone say
-    // who is being called: principle 1). The eviction is of other USERS' rows only; this user's other
-    // devices are never reached.
+    // who is being called: principle 1). The same user's row under a rotated deviceId and naming the
+    // same token goes too; this user's other devices (other tokens) are never reached.
     const evicted = await this.pushTokenRepo.manager.transaction((manager) =>
       claimDestination(manager, userId, deviceId, { token, voipToken }, () =>
         manager.getRepository(PushToken).upsert(
@@ -1032,9 +1036,13 @@ export class PushController {
   ): Promise<void> {
     for (const row of evicted) {
       this.logger.warn(
-        `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
-          `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
-          `this install without its registration ending)`
+        row.userId === userId
+          ? `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
+              `the same user under device=${cutDeviceId(row.deviceId)} - that row is deleted (a reinstall ` +
+              `or a device-key reset minted a new deviceId without ending the old registration)`
+          : `[PUSH_REGISTER] user=${userId} device=${deviceId} took over a destination still listed for ` +
+              `user=${row.userId} device=${cutDeviceId(row.deviceId)} - that row is deleted (the account left ` +
+              `this install without its registration ending)`
       );
       try {
         await sweepDeviceEnvelopes(this.pushTokenRepo.manager, row.userId, row.deviceId);
