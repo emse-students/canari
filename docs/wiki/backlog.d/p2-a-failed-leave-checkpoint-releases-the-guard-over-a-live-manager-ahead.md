@@ -23,6 +23,6 @@ manager mutex, so the fact must be an atomic the manager's flag setters keep, ne
 there. Tests: a Rust test driving an export, a failed write, then a background send refused; the
 shape test of the route.
 
-Related: [the failed hold](hand-off-hold-failure-stops-the-ratchet.md), the other way a leave hands
-over a ratchet still moving. Where it is described:
+Related: [the port hold](hand-off-hold-failure-stops-the-ratchet.md), the
+other way a leave hands over a ratchet still moving. Where it is described:
 [mobile](../frontend/mobile.md#one-notification-delegate-and-a-tap-that-waits-for-the-page-2026-11-01).

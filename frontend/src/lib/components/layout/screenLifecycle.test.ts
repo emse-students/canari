@@ -484,15 +484,19 @@ describe('runLeave', () => {
     ]);
   });
 
-  // A GUARD: `runLeavingFlushes` catches per delivery and never rejects today. Should it ever, the
-  // hold is not taken yet, so the same rule holds.
-  it('a rejected leaving delivery takes no hold and releases nothing', async () => {
+  // A failed leaving delivery must not skip the hold: that skip was a window in which this page
+  // advanced the ratchet with nothing parked. The hold is taken, the leave then completes.
+  it('a rejected leaving delivery is said, and the hold is still taken and released', async () => {
     const l = leaveSteps({ deliverLeaving: new Error('read mark') });
     await runLeave(l.steps, () => true);
-    expect(l.events.slice(0, 1)).toEqual(['deliverLeaving']);
-    expect(l.events).not.toContain('handOff');
-    expect(l.events).not.toContain('release');
-    expect(l.events).not.toContain('stop-heartbeat');
+    expect(l.events).toEqual([
+      'deliverLeaving',
+      'error [MLS] A leaving delivery failed - the hand-off still runs:',
+      'handOff',
+      'checkpoint',
+      'release',
+      'stop-heartbeat',
+    ]);
   });
 
   it('a leave a later edge superseded releases, and leaves the heartbeat to the newest leave', async () => {

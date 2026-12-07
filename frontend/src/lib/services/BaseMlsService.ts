@@ -2740,6 +2740,12 @@ export abstract class BaseMlsService implements IMlsService {
    * a decrypt, a commit - spends a generation the native side may spend too (`SecretReuseError` at
    * the peer), and turns the return's reload into `live-ahead`, whose persist erases the native
    * side's advance. With every operation parked from the export to the reload, there is none.
+   *
+   * THIS ACQUISITION CANNOT REJECT IN PROCESS, and that is why it has no failure path: it awaits
+   * {@link waitForCatchUpIdle} (a gate only a session's end resolves), `acquireMlsLock` (a promise
+   * with a resolver and no rejection), {@link beginCatchUp} (synchronous bookkeeping) and a resolver
+   * pushed for the sends past the gate. A rejection exists only across the MLS port, where the call
+   * is a message (`hand-off-hold-failure-stops-the-ratchet.md`).
    */
   async holdForHandOff(): Promise<void> {
     // The acquisition first: `handOff` is set before it has finished, and a second leave must wait
@@ -2760,22 +2766,14 @@ export abstract class BaseMlsService implements IMlsService {
         // and one taken now would land on a dead client for good.
         if (this.isDestroyed()) {
           releaseMutex();
+          console.log('[MLS] hand-off not taken: the client was destroyed while it waited');
           return;
         }
         // THE HOLD EXISTS BEFORE THE GATE'S WAIT, IN THE SAME TURN AS THE CHECK ABOVE (review of
         // #4249): a sequential decrypt session reads `handOff` to decide whether to wait, and does
         // not wait at the gate itself - set only after the sends past the gate had finished, it let
         // one open in between and advance a receive ratchet after the checkpoint.
-        let resolveTakenBack!: () => void;
-        const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
-        this.handOff = {
-          takenBack,
-          release: () => {
-            this.endCatchUp(HAND_OFF_SESSION);
-            releaseMutex();
-            resolveTakenBack();
-          },
-        };
+        const takenBack = this.installHandOff(releaseMutex);
         await this.beginCatchUpAfterSends(HAND_OFF_SESSION, true);
         // Ended meanwhile (the client destroyed): nothing is handed off, and nothing is said.
         if (this.handOff?.takenBack !== takenBack) return;
@@ -2788,6 +2786,21 @@ export abstract class BaseMlsService implements IMlsService {
       this.handOffAcquiring = null;
     });
     return this.handOffAcquiring;
+  }
+
+  /** Installs {@link handOff} over a taken mutex; returns the promise parked callers wait on. */
+  private installHandOff(releaseMutex: () => void): Promise<void> {
+    let resolveTakenBack!: () => void;
+    const takenBack = new Promise<void>((resolve) => (resolveTakenBack = resolve));
+    this.handOff = {
+      takenBack,
+      release: () => {
+        this.endCatchUp(HAND_OFF_SESSION);
+        releaseMutex();
+        resolveTakenBack();
+      },
+    };
+    return takenBack;
   }
 
   /**

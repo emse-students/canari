@@ -16,7 +16,9 @@ slice 3 is five pull requests (approved plan, 2026-12-06): 1 the host interface 
 host and no behaviour change (built), 2 the worker hosts the real `WebMlsService` with the three
 page workers inline, 3 the socket and the persister move in, 4 the boot is wired (with the gate
 review's three items), 5 the switch on for dev with the leader-tab deletion; then slices 4 and 5
-([the slices](../frontend/mls-shared-worker.md#the-slices)).
+([the slices](../frontend/mls-shared-worker.md#the-slices)). **PR 2 owes the port-side answer of
+[hand-off-hold-failure-stops-the-ratchet](hand-off-hold-failure-stops-the-ratchet.md)**: a hold the
+port rejects is a hold not taken, and the page stops its ratchet on it.
 
 **What the spike settled** (Chrome 158, Firefox 161 and a WebKit build, measured with
 `tools/shared-worker-probe/`; sources for the rest are on the page):
