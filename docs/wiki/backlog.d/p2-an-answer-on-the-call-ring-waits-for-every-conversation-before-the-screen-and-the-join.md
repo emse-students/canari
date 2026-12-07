@@ -1,6 +1,6 @@
-## P2 - an answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
+## P2 - Reading owed - An answer on the call ring waited for every conversation's catch-up before the screen and the join (2026-11-28)
 
-target: 1.9.1
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.1 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

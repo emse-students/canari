@@ -2,6 +2,8 @@
 
 target: 1.9.2
 
+_Opened 2026-11-07._
+
 The first condition of lifting `FURTHER_DEVICE_SELF_JOIN_OPEN`
 ([the gate](../protocols/mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client),
 review of #2832). Not reachable while the door is shut.

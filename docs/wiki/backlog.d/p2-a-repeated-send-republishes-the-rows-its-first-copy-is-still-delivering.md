@@ -1,6 +1,6 @@
-## P2 - Reading owed - a Welcome sent again is published once
+## P2 - Reading owed - A Welcome sent again is published once
 
-target: 1.9.2
+target: 1.9.0
 
 _2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
 

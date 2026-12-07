@@ -2,6 +2,8 @@
 
 target: 1.9.1
 
+_Opened 2026-12-07._
+
 #4566 makes the not-loaded notice announce its queue row, and the page's post recognises it
 (`AlertedMessage.coveredByNotice`) and goes silent. The REPLAY of a held wake that later fetches
 successfully draws the real banner through its own path (`wakeLineShade(mentionsOnly = true)` and the
